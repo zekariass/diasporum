@@ -359,7 +359,7 @@ export default function CreateEventScreen() {
             accessibilityLabel={step === 0 ? "Go back" : "Previous step"}
             style={({ pressed }) => [
               s.headerButton,
-              { backgroundColor: theme.backgroundElement },
+              { backgroundColor: theme.background, borderColor: theme.border },
               pressed && s.pressed,
             ]}
           >
@@ -916,13 +916,14 @@ const s = StyleSheet.create({
   headerButton: {
     width: 40,
     height: 40,
+    borderWidth: StyleSheet.hairlineWidth,
     borderRadius: BorderRadius.full,
     alignItems: "center",
     justifyContent: "center",
   },
   headerCopy: { flex: 1 },
-  headerTitle: { fontSize: 18, lineHeight: 22, fontWeight: "800" },
-  headerSubtitle: { fontSize: 11, lineHeight: 15, marginTop: 1 },
+  headerTitle: { fontSize: 24, lineHeight: 30, fontWeight: "800" },
+  headerSubtitle: { fontSize: 13, lineHeight: 17, marginTop: 1 },
   stepCount: {
     minWidth: 44,
     height: 32,

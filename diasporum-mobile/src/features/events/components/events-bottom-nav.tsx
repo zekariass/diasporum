@@ -56,7 +56,7 @@ const TABS: {
     label: "Tickets",
     icon: "ticket-outline",
     iconActive: "ticket",
-    href: "/(app)/events/my",
+    href: "/(app)/events/tickets",
   },
   {
     key: "account",
@@ -67,7 +67,8 @@ const TABS: {
   },
 ];
 
-export function EventsBottomNav({ active }: { active: EventsTab }) {
+/** `active` is omitted on screens reached from a header link (e.g. My events). */
+export function EventsBottomNav({ active }: { active?: EventsTab }) {
   const theme = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();

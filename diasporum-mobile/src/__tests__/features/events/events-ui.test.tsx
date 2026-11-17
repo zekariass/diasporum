@@ -18,6 +18,7 @@ import EventDetailScreen from "@/features/events/screens/event-detail-screen";
 import CreateEventScreen from "@/features/events/screens/create-event-screen";
 import EventParticipantsScreen from "@/features/events/screens/event-participants-screen";
 import { deviceTimezone, zonedToUtc } from "@/features/events/utils/event-time";
+import { ApiError } from "@/core/api/api-error";
 import type {
   EventDetail,
   EventItem,
@@ -258,6 +259,8 @@ describe("Events discovery screen", () => {
     expect(await screen.findByText("Coffee night")).toBeTruthy();
     expect(screen.getAllByText("Social").length).toBeGreaterThan(0);
     expect(screen.getByText("3 going · 5 interested · 30 spots")).toBeTruthy();
+    // The list API carries no price data — the card must not invent one.
+    expect(screen.queryByText("Free")).toBeNull();
   });
 
   it("opens the event detail when a card is pressed", async () => {
@@ -376,6 +379,116 @@ describe("Event detail screen", () => {
     await renderScreen(<EventDetailScreen />);
 
     expect(await screen.findByText("Failed to load event.")).toBeTruthy();
+  });
+});
+
+describe("Event detail ticketing", () => {
+  const TICKET_TYPE = {
+    id: "type-1",
+    eventId: "event-1",
+    name: "General admission",
+    description: "Entry for one",
+    priceAmount: 25,
+    currencyCode: "EUR",
+    quantityTotal: 100,
+    quantitySold: 10,
+    quantityReserved: 0,
+    quantityAvailable: 90,
+    maxPerOrder: 4,
+    salesStartAt: null,
+    salesEndAt: null,
+    sortOrder: 0,
+    active: true,
+  };
+
+  beforeEach(() => {
+    mockParams = { id: "event-1" };
+  });
+
+  it("shows no price and no Get tickets bar for a non-ticketed event", async () => {
+    await renderScreen(<EventDetailScreen />);
+
+    expect(await screen.findByText("Coffee night")).toBeTruthy();
+    expect(screen.queryByText("Free")).toBeNull();
+    expect(screen.queryByLabelText("Get tickets")).toBeNull();
+    expect(mockClient.get).toHaveBeenCalledWith(
+      "/api/v1/events/event-1/ticket-types",
+      { authenticated: true },
+    );
+  });
+
+  it("shows real prices and reserves the chosen tickets, then opens checkout", async () => {
+    const baseGet = mockClient.get.getMockImplementation();
+    mockClient.get.mockImplementation((url: string) =>
+      url === "/api/v1/events/event-1/ticket-types"
+        ? Promise.resolve({ items: [TICKET_TYPE] })
+        : (baseGet as (u: string) => Promise<unknown>)(url),
+    );
+    mockClient.post.mockImplementation((url: string) =>
+      url === "/api/v1/events/event-1/tickets/reserve"
+        ? Promise.resolve({
+            id: "res-1",
+            eventId: "event-1",
+            ticketTypeId: "type-1",
+            quantity: 2,
+            status: "ACTIVE",
+            expiresAt: "2030-01-01T00:15:00Z",
+          })
+        : Promise.resolve({}),
+    );
+
+    await renderScreen(<EventDetailScreen />);
+    expect(await screen.findByText("General admission")).toBeTruthy();
+    expect(screen.getAllByText("€25.00").length).toBeGreaterThan(0);
+
+    await fireEvent.press(screen.getByLabelText("Get tickets"));
+    await fireEvent.press(await screen.findByLabelText("More tickets"));
+    await fireEvent.changeText(screen.getByLabelText("Promo code"), "early");
+    await fireEvent.press(await screen.findByText("Reserve 2 × General admission"));
+
+    await waitFor(() =>
+      expect(mockClient.post).toHaveBeenCalledWith(
+        "/api/v1/events/event-1/tickets/reserve",
+        { ticketTypeId: "type-1", quantity: 2 },
+        { authenticated: true },
+      ),
+    );
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalled());
+    const target = String(mockRouter.push.mock.calls.at(-1)?.[0]);
+    expect(target.startsWith("/(app)/events/checkout/res-1?")).toBe(true);
+    expect(target).toContain("promo=EARLY");
+    expect(target).toContain("quantity=2");
+  });
+
+  it("maps a sold-out reservation to friendly copy", async () => {
+    const baseGet = mockClient.get.getMockImplementation();
+    mockClient.get.mockImplementation((url: string) =>
+      url === "/api/v1/events/event-1/ticket-types"
+        ? Promise.resolve({ items: [TICKET_TYPE] })
+        : (baseGet as (u: string) => Promise<unknown>)(url),
+    );
+    mockClient.post.mockImplementation((url: string) =>
+      url === "/api/v1/events/event-1/tickets/reserve"
+        ? Promise.reject(
+            new ApiError({
+              code: "UNKNOWN",
+              httpStatus: 409,
+              message: "TICKETS_SOLD_OUT",
+              backendCode: "TICKETS_SOLD_OUT",
+            }),
+          )
+        : Promise.resolve({}),
+    );
+
+    await renderScreen(<EventDetailScreen />);
+    await fireEvent.press(await screen.findByLabelText("Get tickets"));
+    await fireEvent.press(await screen.findByText("Reserve 1 × General admission"));
+    expect(
+      await screen.findByText(/there aren't enough tickets left/),
+    ).toBeTruthy();
+    expect(mockRouter.push).not.toHaveBeenCalledWith(
+      expect.stringContaining("/checkout/"),
+    );
   });
 });
 
@@ -554,7 +667,7 @@ describe("Event participants screen", () => {
 });
 
 describe("Events bottom nav", () => {
-  it("navigates to Posts feed, Saved, My events and Account", async () => {
+  it("navigates to Posts feed, Saved, the ticket wallet and Account", async () => {
     await renderScreen(<EventsBottomNav active="discover" />);
 
     fireEvent.press(screen.getByLabelText("Posts"));
@@ -564,7 +677,7 @@ describe("Events bottom nav", () => {
     expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/events/saved");
 
     fireEvent.press(screen.getByLabelText("Tickets"));
-    expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/events/my");
+    expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/events/tickets");
 
     fireEvent.press(screen.getByLabelText("Account"));
     expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/(tabs)/profile");

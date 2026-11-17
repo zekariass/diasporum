@@ -813,8 +813,8 @@ const s = StyleSheet.create({
   },
   pressed: { opacity: 0.72 },
   section: {
-    borderWidth: 1,
-    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: BorderRadius.lg,
     padding: Spacing.three,
     gap: Spacing.three,
   },

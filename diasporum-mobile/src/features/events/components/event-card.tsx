@@ -1,8 +1,14 @@
 /**
- * EventCard — compact horizontal card: cover thumbnail on the left, bold
- * title with inline share + save icons, date · location meta line, "Free"
- * price line, participant counts and status badges on the right. Tapping
- * opens the detail screen.
+ * EventCard — two layouts sharing one data model:
+ *  - "hero" (default; discovery / saved / my events): full-width rounded
+ *    cover with the urgency badge, bold title with share + save on the
+ *    right, a "date · time · place" meta line, attendance counts and status
+ *    tags — the Eventbrite-style direction from screen-designs.
+ *  - "compact": cover thumbnail on the left (profile Events tab).
+ *
+ * No price is shown: the event APIs carry no ticketing data, so a price line
+ * here would be a guess (the detail screen shows real prices from the
+ * ticket-types endpoint).
  */
 
 import React from "react";
@@ -29,175 +35,249 @@ interface Props {
   onPress: (eventId: string) => void;
   /** Called with the desired new saved state; parent owns the mutation. */
   onToggleSave?: (eventId: string, saved: boolean) => void;
+  variant?: "hero" | "compact";
 }
 
-export function EventCard({ item, onPress, onToggleSave }: Props) {
-  const theme = useTheme();
+/** "Few spots left" — capacity nearly full or already waitlisting. */
+export function hasFewSpotsLeft(item: EventItem): boolean {
   const e = item.event;
-  const cancelled = e.cancelledAt !== null;
-  const isDraft = e.status === "DRAFT";
-  const isOnline = e.eventMode === "ONLINE_EXTERNAL";
-
-  // "Few spots left" urgency badge — event has a capacity and is nearly
-  // full or already waitlisting.
-  const fewSpotsLeft =
-    !cancelled &&
+  return (
+    e.cancelledAt === null &&
     e.capacity !== null &&
     e.capacity > 0 &&
-    (item.counts.waitlisted > 0 || item.counts.going / e.capacity >= 0.8);
+    (item.counts.waitlisted > 0 || item.counts.going / e.capacity >= 0.8)
+  );
+}
 
-  const shareEvent = async () => {
-    try {
-      await Share.share({
-        message: `${e.title} — ${formatEventDate(e.startsAt, e.timezone)}\ndiasporummobile://events/${e.id}`,
-      });
-    } catch {
-      // User dismissed the sheet — not an error.
-    }
-  };
+export async function shareEvent(e: EventItem["event"]) {
+  try {
+    await Share.share({
+      message: `${e.title} — ${formatEventDate(e.startsAt, e.timezone)}\ndiasporummobile://events/${e.id}`,
+    });
+  } catch {
+    // User dismissed the sheet — not an error.
+  }
+}
+
+function placeLabel(e: EventItem["event"]): string {
+  return e.eventMode === "ONLINE_EXTERNAL" ? "Online" : (e.locationName ?? "Location TBA");
+}
+
+function Actions({
+  item,
+  onToggleSave,
+  size,
+}: {
+  item: EventItem;
+  onToggleSave?: Props["onToggleSave"];
+  size: number;
+}) {
+  const theme = useTheme();
+  const e = item.event;
+  return (
+    <View style={styles.actions}>
+      {e.status !== "DRAFT" && (
+        <Pressable
+          onPress={() => void shareEvent(e)}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Share event"
+        >
+          <Ionicons name="share-social-outline" size={size} color={theme.text} />
+        </Pressable>
+      )}
+      {onToggleSave && (
+        <Pressable
+          onPress={() => onToggleSave(e.id, !item.saved)}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={item.saved ? "Remove from saved events" : "Save event"}
+        >
+          <Ionicons
+            name={item.saved ? "heart" : "heart-outline"}
+            size={size}
+            color={item.saved ? BrandColors.primary : theme.text}
+          />
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+function Tags({ item }: { item: EventItem }) {
+  const theme = useTheme();
+  const cancelled = item.event.cancelledAt !== null;
+  const isDraft = item.event.status === "DRAFT";
+  if (!item.category && !cancelled && !isDraft && !item.myRsvp) return null;
+  return (
+    <View style={styles.tagRow}>
+      {item.category && (
+        <View style={[styles.tag, { backgroundColor: theme.primarySurface }]}>
+          <ThemedText style={[styles.tagText, { color: theme.primary }]}>
+            {item.category.displayName}
+          </ThemedText>
+        </View>
+      )}
+      {cancelled && (
+        <View style={[styles.tag, { backgroundColor: theme.errorSurface }]}>
+          <ThemedText style={[styles.tagText, { color: theme.error }]}>Cancelled</ThemedText>
+        </View>
+      )}
+      {isDraft && (
+        <View style={[styles.tag, { backgroundColor: theme.backgroundSelected }]}>
+          <ThemedText style={styles.tagText} themeColor="textSecondary">
+            Draft
+          </ThemedText>
+        </View>
+      )}
+      {item.myRsvp && !cancelled && (
+        <View style={[styles.tag, { backgroundColor: theme.primarySurface }]}>
+          <ThemedText style={[styles.tagText, { color: theme.primary }]}>
+            {RSVP_LABEL[item.myRsvp]}
+          </ThemedText>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function CoverBadge({ item }: { item: EventItem }) {
+  if (hasFewSpotsLeft(item)) {
+    return (
+      <View style={[styles.badge, styles.urgencyBadge]}>
+        <Ionicons name="flame" size={12} color="#3F6212" />
+        <ThemedText style={styles.urgencyText}>Few spots left</ThemedText>
+      </View>
+    );
+  }
+  if (item.event.visibilityScope === "COUNTRY") {
+    return (
+      <View style={[styles.badge, styles.scopeBadge]}>
+        <Ionicons name="globe-outline" size={11} color={BrandColors.white} />
+        <ThemedText style={styles.scopeBadgeText}>Country-wide</ThemedText>
+      </View>
+    );
+  }
+  return null;
+}
+
+export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Props) {
+  const theme = useTheme();
+  const e = item.event;
+  const when = formatEventDate(e.startsAt, e.timezone);
+  const counts = countsSummary(item.counts.going, item.counts.interested, item.counts.waitlisted);
+  const capacity = e.capacity !== null ? ` · ${e.capacity} spots` : "";
+
+  if (variant === "compact") {
+    return (
+      <Pressable
+        onPress={() => onPress(e.id)}
+        accessibilityRole="button"
+        accessibilityLabel={`${e.title} event, ${when}`}
+        style={({ pressed }) => [
+          styles.compactCard,
+          { borderColor: theme.border, backgroundColor: theme.background, opacity: pressed ? 0.92 : 1 },
+        ]}
+      >
+        <View style={styles.compactCoverWrap}>
+          <EventCover eventId={e.id} coverMediaId={e.coverMediaId} style={styles.compactCover} />
+        </View>
+        <View style={styles.compactBody}>
+          <ThemedText style={[styles.compactDate, { color: theme.primary }]} numberOfLines={1}>
+            {when}
+          </ThemedText>
+          <View style={styles.titleRow}>
+            <ThemedText style={styles.compactTitle} numberOfLines={2}>
+              {e.title}
+            </ThemedText>
+            <Actions item={item} onToggleSave={onToggleSave} size={19} />
+          </View>
+          <ThemedText style={styles.meta} themeColor="textSecondary" numberOfLines={1}>
+            {placeLabel(e)}
+          </ThemedText>
+          <ThemedText style={styles.counts} themeColor="textSecondary" numberOfLines={1}>
+            {counts}
+            {capacity}
+          </ThemedText>
+          <Tags item={item} />
+        </View>
+      </Pressable>
+    );
+  }
 
   return (
     <Pressable
       onPress={() => onPress(e.id)}
       accessibilityRole="button"
-      accessibilityLabel={`${e.title} event, ${formatEventDate(e.startsAt, e.timezone)}`}
-      style={({ pressed }) => [
-        styles.card,
-        {
-          borderColor: theme.border,
-          backgroundColor: theme.backgroundElement,
-          opacity: pressed ? 0.92 : 1,
-        },
-      ]}
+      accessibilityLabel={`${e.title} event, ${when}`}
+      style={({ pressed }) => [styles.heroCard, { opacity: pressed ? 0.94 : 1 }]}
     >
-      {/* Cover thumbnail — left column, fills the card height */}
-      <View style={styles.coverWrap}>
-        <EventCover
-          eventId={e.id}
-          coverMediaId={e.coverMediaId}
-          style={styles.cover}
-        />
-        {fewSpotsLeft && (
-          <View style={styles.urgencyBadge}>
-            <Ionicons name="flame" size={10} color="#3F6212" />
-            <ThemedText style={styles.urgencyText}>Few spots left</ThemedText>
-          </View>
-        )}
-        {e.visibilityScope === "COUNTRY" && !fewSpotsLeft && (
-          <View style={styles.scopeBadge}>
-            <Ionicons name="globe-outline" size={10} color={BrandColors.white} />
-            <ThemedText style={styles.scopeBadgeText}>Country-wide</ThemedText>
-          </View>
-        )}
+      <View style={styles.heroCoverWrap}>
+        <EventCover eventId={e.id} coverMediaId={e.coverMediaId} style={styles.heroCover} />
+        <CoverBadge item={item} />
       </View>
-
-      {/* Body — right column */}
-      <View style={styles.body}>
-        <ThemedText style={styles.date} numberOfLines={1}>
-          {formatEventDate(e.startsAt, e.timezone)}
+      <View style={styles.titleRow}>
+        <ThemedText style={styles.heroTitle} numberOfLines={2}>
+          {e.title}
         </ThemedText>
-
-        <View style={styles.titleRow}>
-          <ThemedText style={styles.title} numberOfLines={2}>
-            {e.title}
-          </ThemedText>
-          <View style={styles.titleActions}>
-            <Pressable
-              onPress={() => void shareEvent()}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Share event"
-            >
-              <Ionicons
-                name="share-social-outline"
-                size={20}
-                color={theme.text}
-              />
-            </Pressable>
-            <Pressable
-              onPress={() => onToggleSave?.(e.id, !item.saved)}
-              disabled={!onToggleSave}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel={
-                item.saved ? "Remove from saved events" : "Save event"
-              }
-            >
-              <Ionicons
-                name={item.saved ? "heart" : "heart-outline"}
-                size={20}
-                color={item.saved ? BrandColors.primary : theme.text}
-              />
-            </Pressable>
-          </View>
-        </View>
-
-        <ThemedText
-          style={styles.meta}
-          themeColor="textSecondary"
-          numberOfLines={1}
-        >
-          {isOnline ? "Online" : (e.locationName ?? "Location TBA")}
-        </ThemedText>
-
-        <View style={styles.footRow}>
-          <ThemedText style={styles.footPrice}>Free</ThemedText>
-          <ThemedText style={styles.foot} themeColor="textSecondary">
-            ·
-          </ThemedText>
-          <ThemedText
-            style={[styles.foot, styles.footCounts]}
-            themeColor="textSecondary"
-            numberOfLines={1}
-          >
-            {countsSummary(
-              item.counts.going,
-              item.counts.interested,
-              item.counts.waitlisted,
-            )}
-            {e.capacity !== null ? ` · ${e.capacity} spots` : ""}
-          </ThemedText>
-        </View>
-
-        {(item.category || cancelled || isDraft || item.myRsvp) && (
-          <View style={styles.tagRow}>
-            {item.category && (
-              <View style={[styles.tag, { backgroundColor: theme.primarySurface }]}>
-                <ThemedText style={[styles.tagText, { color: theme.primary }]}>
-                  {item.category.displayName}
-                </ThemedText>
-              </View>
-            )}
-            {cancelled && (
-              <View style={[styles.tag, styles.cancelTag]}>
-                <ThemedText style={[styles.tagText, { color: BrandColors.error }]}>
-                  Cancelled
-                </ThemedText>
-              </View>
-            )}
-            {isDraft && (
-              <View style={[styles.tag, { backgroundColor: theme.backgroundSelected }]}>
-                <ThemedText style={styles.tagText} themeColor="textSecondary">
-                  Draft
-                </ThemedText>
-              </View>
-            )}
-            {item.myRsvp && !cancelled && (
-              <View style={[styles.tag, styles.rsvpTag]}>
-                <ThemedText style={[styles.tagText, { color: BrandColors.primary }]}>
-                  {RSVP_LABEL[item.myRsvp]}
-                </ThemedText>
-              </View>
-            )}
-          </View>
-        )}
+        <Actions item={item} onToggleSave={onToggleSave} size={23} />
       </View>
+      <ThemedText style={styles.heroMeta} themeColor="textSecondary" numberOfLines={1}>
+        {when} · {placeLabel(e)}
+      </ThemedText>
+      <ThemedText style={styles.heroCounts} numberOfLines={1}>
+        {counts}
+        {capacity}
+      </ThemedText>
+      <Tags item={item} />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
+  // hero
+  heroCard: {
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.three,
+    paddingBottom: Spacing.two,
+    gap: 6,
+  },
+  heroCoverWrap: { position: "relative", marginBottom: Spacing.two },
+  heroCover: { width: "100%", aspectRatio: 16 / 9, borderRadius: BorderRadius.lg },
+  heroTitle: { flex: 1, fontSize: 20, fontWeight: "800", lineHeight: 26 },
+  heroMeta: { fontSize: 15, lineHeight: 21 },
+  heroCounts: { fontSize: 15, fontWeight: "700", lineHeight: 21 },
+  badge: {
+    position: "absolute",
+    top: Spacing.two,
+    right: Spacing.two,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    borderRadius: BorderRadius.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  urgencyBadge: { backgroundColor: "#D9F99D" },
+  urgencyText: {
+    color: "#3F6212",
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
+  },
+  scopeBadge: { backgroundColor: "rgba(17,24,39,0.72)" },
+  scopeBadgeText: { color: BrandColors.white, fontSize: 11, fontWeight: "700" },
+  // shared
+  titleRow: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.two },
+  actions: { flexDirection: "row", alignItems: "center", gap: 14, paddingTop: 2 },
+  meta: { fontSize: 13, lineHeight: 18 },
+  counts: { fontSize: 12, lineHeight: 16 },
+  tagRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 2 },
+  tag: { borderRadius: BorderRadius.full, paddingHorizontal: 9, paddingVertical: 3 },
+  tagText: { fontSize: 11, fontWeight: "700" },
+  // compact
+  compactCard: {
     flexDirection: "row",
     alignItems: "stretch",
     gap: 12,
@@ -206,81 +286,10 @@ const styles = StyleSheet.create({
     marginHorizontal: Spacing.one,
     marginVertical: Spacing.two,
     padding: Spacing.two,
-    shadowColor: BrandColors.black,
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 3,
   },
-  coverWrap: { position: "relative", width: 116, minHeight: 104 },
-  cover: {
-    width: "100%",
-    height: "100%",
-    aspectRatio: undefined,
-    borderRadius: BorderRadius.md,
-  },
-  urgencyBadge: {
-    position: "absolute",
-    top: Spacing.one,
-    left: Spacing.one,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    borderRadius: BorderRadius.sm,
-    backgroundColor: "#D9F99D",
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-  },
-  urgencyText: {
-    color: "#3F6212",
-    fontSize: 9,
-    fontWeight: "800",
-    letterSpacing: 0.3,
-    textTransform: "uppercase",
-  },
-  scopeBadge: {
-    position: "absolute",
-    top: Spacing.one,
-    left: Spacing.one,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    borderRadius: BorderRadius.sm,
-    backgroundColor: "rgba(17,24,39,0.72)",
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-  },
-  scopeBadgeText: { color: BrandColors.white, fontSize: 9, fontWeight: "700" },
-  body: { flex: 1, gap: 3 },
-  date: {
-    fontSize: 12,
-    fontWeight: "700",
-    lineHeight: 15,
-    color: BrandColors.primary,
-  },
-  titleRow: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.two },
-  title: { flex: 1, fontSize: 16, fontWeight: "800", lineHeight: 21 },
-  titleActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingTop: 2,
-  },
-  meta: { fontSize: 13, lineHeight: 18 },
-  footRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  foot: { fontSize: 12, lineHeight: 16 },
-  footPrice: { fontSize: 12, fontWeight: "800", lineHeight: 16 },
-  footCounts: { flexShrink: 1 },
-  tagRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 },
-  tag: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  tagText: { fontSize: 11, fontWeight: "600" },
-  cancelTag: { backgroundColor: BrandColors.errorSurface },
-  rsvpTag: { backgroundColor: BrandColors.primarySurface },
+  compactCoverWrap: { width: 116, minHeight: 104 },
+  compactCover: { width: "100%", height: "100%", aspectRatio: undefined, borderRadius: BorderRadius.md },
+  compactBody: { flex: 1, gap: 3 },
+  compactDate: { fontSize: 12, fontWeight: "700", lineHeight: 15 },
+  compactTitle: { flex: 1, fontSize: 16, fontWeight: "800", lineHeight: 21 },
 });

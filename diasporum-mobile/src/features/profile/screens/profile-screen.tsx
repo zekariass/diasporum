@@ -526,6 +526,7 @@ export default function ProfileScreen() {
           return (
             <EventCard
               item={item.item}
+              variant="compact"
               onPress={(id) => router.push(`/(app)/events/${id}` as never)}
             />
           );

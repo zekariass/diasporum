@@ -250,7 +250,7 @@ export default function EventsScreen() {
   const listData = useMemo(() => items, [items]);
 
   return (
-    <ThemedView style={s.root}>
+    <ThemedView style={[s.root, { backgroundColor: theme.backgroundElement }]}>
       <StatusBar style="auto" />
       <SafeAreaView style={s.safeArea} edges={["top", "left", "right"]}>
         {/* Header — Eventbrite-style search/location pill + filters circle */}
@@ -259,14 +259,14 @@ export default function EventsScreen() {
             style={[
               s.searchPill,
               {
-                backgroundColor: theme.backgroundElement,
+                backgroundColor: theme.background,
                 borderColor: theme.border,
               },
             ]}
           >
             <Ionicons
               name="search"
-              size={19}
+              size={22}
               color={theme.text}
               style={s.searchIcon}
             />
@@ -308,7 +308,7 @@ export default function EventsScreen() {
                 { backgroundColor: theme.background, borderColor: theme.border },
               ]}
             >
-              <Ionicons name="options-outline" size={17} color={theme.text} />
+              <Ionicons name="options-outline" size={20} color={theme.text} />
               {filterCount > 0 && (
                 <View style={s.filtersDot}>
                   <ThemedText style={s.filtersDotText}>{filterCount}</ThemedText>
@@ -446,30 +446,35 @@ const s = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two,
-    paddingHorizontal: Spacing.one,
+    paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
-    paddingBottom: Spacing.three,
+    paddingBottom: Spacing.two,
   },
   searchPill: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderRadius: BorderRadius.full,
-    paddingLeft: Spacing.three,
-    paddingRight: Spacing.one,
-    paddingVertical: 7,
-    minHeight: 56,
+    paddingLeft: Spacing.three + 4,
+    paddingRight: Spacing.two,
+    paddingVertical: Spacing.two,
+    minHeight: 68,
+    shadowColor: BrandColors.black,
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
-  searchIcon: { marginRight: Spacing.two },
+  searchIcon: { marginRight: Spacing.three },
   searchTextCol: { flex: 1, justifyContent: "center" },
-  searchInput: { fontSize: 13, padding: 0, margin: 0 },
-  searchLocation: { fontSize: 15, fontWeight: "700", marginTop: 1 },
-  searchClear: { marginRight: Spacing.one },
+  searchInput: { fontSize: 16, padding: 0, margin: 0 },
+  searchLocation: { fontSize: 18, fontWeight: "800", marginTop: 1 },
+  searchClear: { marginRight: Spacing.two },
   filtersCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
@@ -496,8 +501,7 @@ const s = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two,
-    paddingHorizontal: Spacing.one,
-    paddingRight: Spacing.one,
+    paddingHorizontal: Spacing.three,
   },
   chip: {
     flexDirection: "row",

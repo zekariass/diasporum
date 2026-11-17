@@ -1,0 +1,196 @@
+/**
+ * Pure ticketing display/state rules. Nothing here derives money — amounts
+ * come from the server and are only formatted.
+ */
+
+import { formatAmount } from "@/features/billing/utils/billing-format";
+import type {
+  IssuedTicket,
+  IssuedTicketStatus,
+  TicketOrder,
+  TicketOrderStatus,
+  TicketType,
+} from "../types/ticket-types";
+
+export type StatusTone = "success" | "warning" | "error" | "neutral" | "info";
+
+const ORDER_LABELS: Record<TicketOrderStatus, string> = {
+  PENDING: "Pending",
+  RESERVED: "Awaiting checkout",
+  PAYMENT_PENDING: "Awaiting payment",
+  PAID: "Paid",
+  CANCELLED: "Cancelled",
+  REFUND_REQUESTED: "Refund requested",
+  PARTIALLY_REFUNDED: "Partially refunded",
+  REFUNDED: "Refunded",
+  EXPIRED: "Expired",
+};
+
+const ORDER_TONES: Record<TicketOrderStatus, StatusTone> = {
+  PENDING: "warning",
+  RESERVED: "warning",
+  PAYMENT_PENDING: "warning",
+  PAID: "success",
+  CANCELLED: "neutral",
+  REFUND_REQUESTED: "info",
+  PARTIALLY_REFUNDED: "info",
+  REFUNDED: "neutral",
+  EXPIRED: "neutral",
+};
+
+export function orderStatusLabel(status: string): string {
+  return ORDER_LABELS[status as TicketOrderStatus] ?? status;
+}
+
+export function orderStatusTone(status: string): StatusTone {
+  return ORDER_TONES[status as TicketOrderStatus] ?? "neutral";
+}
+
+/** Unpaid and still open — shows the expiry countdown. */
+export function isAwaitingPayment(status: string): boolean {
+  return status === "PENDING" || status === "RESERVED" || status === "PAYMENT_PENDING";
+}
+
+/** Mirrors the backend's cancellable states (RESERVED / PAYMENT_PENDING). */
+export function canCancelOrder(status: string): boolean {
+  return status === "RESERVED" || status === "PAYMENT_PENDING";
+}
+
+/**
+ * Paid orders (fully or partially) may request a refund while at least one
+ * ticket is still VALID. When tickets are unknown (list rows) the backend is
+ * the judge; policy (NO_REFUNDS / window) is only enforced server-side.
+ */
+export function canRequestRefund(order: Pick<TicketOrder, "status" | "tickets">): boolean {
+  if (order.status !== "PAID" && order.status !== "PARTIALLY_REFUNDED") return false;
+  if (!order.tickets) return true;
+  return order.tickets.some((t) => t.status === "VALID");
+}
+
+const TICKET_LABELS: Record<IssuedTicketStatus, string> = {
+  VALID: "Valid",
+  CHECKED_IN: "Checked in",
+  CANCELLED: "Cancelled",
+  REFUNDED: "Refunded",
+  EXPIRED: "Expired",
+  TRANSFERRED: "Transferred",
+};
+
+const TICKET_TONES: Record<IssuedTicketStatus, StatusTone> = {
+  VALID: "success",
+  CHECKED_IN: "info",
+  CANCELLED: "neutral",
+  REFUNDED: "neutral",
+  EXPIRED: "neutral",
+  TRANSFERRED: "neutral",
+};
+
+export function ticketStatusLabel(status: string): string {
+  return TICKET_LABELS[status as IssuedTicketStatus] ?? status;
+}
+
+export function ticketStatusTone(status: string): StatusTone {
+  return TICKET_TONES[status as IssuedTicketStatus] ?? "neutral";
+}
+
+/** Whole seconds until `expiresAt` (never negative); 0 when absent/invalid. */
+export function remainingSeconds(expiresAt: string | null | undefined, now: number = Date.now()): number {
+  if (!expiresAt) return 0;
+  const end = Date.parse(expiresAt);
+  if (Number.isNaN(end)) return 0;
+  return Math.max(0, Math.floor((end - now) / 1000));
+}
+
+/** "mm:ss" (or "h:mm:ss" past an hour). */
+export function formatCountdown(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
+}
+
+export function formatPrice(amount: number, currencyCode: string): string {
+  return amount === 0 ? "Free" : formatAmount(amount, currencyCode);
+}
+
+/**
+ * Price line for an event from its active ticket types: "Free", a single
+ * price, "Free – {highest}" for mixed free/paid, or "From {lowest}".
+ * null when nothing is on sale (not ticketed).
+ */
+export function priceSummary(types: TicketType[]): string | null {
+  const active = types.filter((t) => t.active);
+  if (active.length === 0) return null;
+  const lowest = active.reduce((min, t) => (t.priceAmount < min.priceAmount ? t : min));
+  const allSame = active.every(
+    (t) => t.priceAmount === lowest.priceAmount && t.currencyCode === lowest.currencyCode,
+  );
+  if (allSame) return formatPrice(lowest.priceAmount, lowest.currencyCode);
+  if (lowest.priceAmount === 0) {
+    const highest = active.reduce((max, t) => (t.priceAmount > max.priceAmount ? t : max));
+    return `Free – ${formatPrice(highest.priceAmount, highest.currencyCode)}`;
+  }
+  return `From ${formatPrice(lowest.priceAmount, lowest.currencyCode)}`;
+}
+
+export type Availability =
+  | { kind: "available"; label: string; remaining: number }
+  | { kind: "sold-out"; label: string }
+  | { kind: "not-started"; label: string }
+  | { kind: "ended"; label: string };
+
+/** Sales window first (mirrors the backend's TICKET_SALES_CLOSED), then stock. */
+export function availability(type: TicketType, now: number = Date.now()): Availability {
+  if (type.salesStartAt && Date.parse(type.salesStartAt) > now) {
+    return { kind: "not-started", label: "Sales not open yet" };
+  }
+  if (type.salesEndAt && Date.parse(type.salesEndAt) <= now) {
+    return { kind: "ended", label: "Sales ended" };
+  }
+  if (type.quantityAvailable <= 0) return { kind: "sold-out", label: "Sold out" };
+  const label = type.quantityAvailable <= 10 ? `${type.quantityAvailable} left` : "Available";
+  return { kind: "available", label, remaining: type.quantityAvailable };
+}
+
+/** Upper bound for the quantity stepper. */
+export function maxSelectable(type: TicketType): number {
+  return Math.max(0, Math.min(type.maxPerOrder, type.quantityAvailable));
+}
+
+/** True when nothing can be bought right now (all types sold out / closed). */
+export function allUnavailable(types: TicketType[], now: number = Date.now()): boolean {
+  return types.every((t) => availability(t, now).kind !== "available");
+}
+
+export interface TicketGroup {
+  eventId: string;
+  eventTitle: string;
+  eventStartsAt: string;
+  data: IssuedTicket[];
+}
+
+/** Groups wallet tickets by event, preserving the server's order (starts_at). */
+export function groupTicketsByEvent(tickets: IssuedTicket[]): TicketGroup[] {
+  const groups = new Map<string, TicketGroup>();
+  for (const t of tickets) {
+    let g = groups.get(t.eventId);
+    if (!g) {
+      g = { eventId: t.eventId, eventTitle: t.eventTitle, eventStartsAt: t.eventStartsAt, data: [] };
+      groups.set(t.eventId, g);
+    }
+    g.data.push(t);
+  }
+  return [...groups.values()];
+}
+
+const FEE_NOTES: Record<string, string> = {
+  BUYER_PAYS: "Service fee paid by you",
+  SPLIT: "Service fee shared with the organiser",
+  ORGANISER_ABSORBS: "Service fee covered by the organiser",
+};
+
+export function feeNote(feePaidBy: string | null): string | null {
+  return feePaidBy ? (FEE_NOTES[feePaidBy] ?? null) : null;
+}

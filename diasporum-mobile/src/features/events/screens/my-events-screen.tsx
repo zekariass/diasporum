@@ -15,7 +15,6 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
 import { safeBack } from "@/core/navigation/safe-back";
 
 import { ThemedText } from "@/components/themed-text";
@@ -28,6 +27,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import type { EventItem } from "../types/event-types";
 import { EventCard } from "../components/event-card";
+import { EventsHeader } from "../components/events-header";
 import { EventsBottomNav } from "../components/events-bottom-nav";
 import { EventsEmpty, EventsSkeleton } from "../components/event-states";
 
@@ -180,26 +180,25 @@ export default function MyEventsScreen() {
   }, [items, role, now]);
 
   return (
-    <ThemedView style={s.root}>
+    <ThemedView style={[s.root, { backgroundColor: theme.backgroundElement }]}>
       <StatusBar style="auto" />
       <SafeAreaView style={s.safeArea} edges={["top", "left", "right"]}>
-        <View style={[s.header, { borderBottomColor: theme.border }]}>
-          <Pressable
-            onPress={safeBack}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-          >
-            <Ionicons name="chevron-back" size={24} color={theme.text} />
-          </Pressable>
-          <ThemedText type="title" style={s.headerTitle}>
-            My events
-          </ThemedText>
-          <View style={s.headerSpacer} />
-        </View>
+        <EventsHeader
+          title="My events"
+          subtitle="Events you organize or attend"
+          onBack={safeBack}
+          actions={[
+            {
+              key: "tickets",
+              icon: "ticket-outline",
+              label: "My tickets",
+              onPress: () => router.push("/(app)/events/tickets" as never),
+            },
+          ]}
+        />
 
-        {/* Role tabs */}
-        <View style={[s.tabBar, { borderBottomColor: theme.border }]}>
+        {/* Role tabs — pill segmented control */}
+        <View style={[s.tabBar, { backgroundColor: theme.backgroundSelected }]}>
           {(["organized", "participating"] as Role[]).map((r) => (
             <Pressable
               key={r}
@@ -209,24 +208,14 @@ export default function MyEventsScreen() {
                 r === "organized" ? "Events you organize" : "Events you attend"
               }
               accessibilityState={{ selected: role === r }}
-              style={s.tabBtn}
+              style={[s.tabBtn, role === r && { backgroundColor: theme.background }]}
             >
               <ThemedText
-                style={[
-                  s.tabLabel,
-                  role === r && {
-                    color: BrandColors.primary,
-                    fontWeight: "700",
-                  },
-                ]}
+                style={[s.tabLabel, role === r && { fontWeight: "800" }]}
+                themeColor={role === r ? "text" : "textSecondary"}
               >
                 {r === "organized" ? "Organizing" : "Attending"}
               </ThemedText>
-              {role === r && (
-                <View
-                  style={[s.tabLine, { backgroundColor: BrandColors.primary }]}
-                />
-              )}
             </Pressable>
           ))}
         </View>
@@ -242,7 +231,7 @@ export default function MyEventsScreen() {
           )}
           renderSectionHeader={({ section }) => (
             <ThemedText
-              style={[s.sectionHeader, { backgroundColor: theme.background }]}
+              style={s.sectionHeader}
               themeColor="textSecondary"
             >
               {section.title}
@@ -313,11 +302,11 @@ export default function MyEventsScreen() {
           }
           showsVerticalScrollIndicator={false}
           contentContainerStyle={
-            items.length === 0 ? { flexGrow: 1 } : undefined
+            items.length === 0 ? { flexGrow: 1 } : { paddingBottom: Spacing.three }
           }
         />
       </SafeAreaView>
-      <EventsBottomNav active="tickets" />
+      <EventsBottomNav />
     </ThemedView>
   );
 }
@@ -325,20 +314,15 @@ export default function MyEventsScreen() {
 const s = StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
-  header: {
+  tabBar: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    marginHorizontal: Spacing.three,
+    marginBottom: Spacing.one,
+    padding: 4,
+    borderRadius: 999,
   },
-  headerTitle: { fontSize: 18 },
-  headerSpacer: { width: 24 },
-  tabBar: { flexDirection: "row", borderBottomWidth: StyleSheet.hairlineWidth },
-  tabBtn: { flex: 1, alignItems: "center", paddingVertical: Spacing.two },
-  tabLabel: { fontSize: 14, fontWeight: "500" },
-  tabLine: { height: 2, width: 36, borderRadius: 1, marginTop: 2 },
+  tabBtn: { flex: 1, alignItems: "center", paddingVertical: 9, borderRadius: 999 },
+  tabLabel: { fontSize: 14, fontWeight: "600" },
   sectionHeader: {
     fontSize: 12,
     fontWeight: "800",
