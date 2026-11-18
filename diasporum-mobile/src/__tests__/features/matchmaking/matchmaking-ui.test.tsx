@@ -36,6 +36,8 @@ import CandidateProfileScreen from "@/features/matchmaking/screens/candidate-pro
 import OwnProfileScreen from "@/features/matchmaking/screens/own-profile-screen";
 import EditProfileScreen from "@/features/matchmaking/screens/edit-profile-screen";
 import MatchmakingSettingsScreen from "@/features/matchmaking/screens/matchmaking-settings-screen";
+import BlockedUsersScreen from "@/features/matchmaking/screens/blocked-users-screen";
+import { MatchmakingPhotoManager } from "@/features/matchmaking/components/photo-manager";
 import { usePagedMatchmaking } from "@/features/matchmaking/hooks/use-paged-matchmaking";
 import { pickAndUploadMatchmakingPhotos } from "@/features/matchmaking/services/matchmaking-media-api";
 import { loadWizardDraft } from "@/features/matchmaking/utils/wizard-progress";
@@ -282,6 +284,29 @@ beforeEach(() => {
 });
 
 afterEach(() => jest.restoreAllMocks());
+
+// Each screen's first render pays a one-time module-load cost (the entry and swipe
+// screens 10–15 s on a cold or busy run, others a few seconds). Take the largest here
+// and give the rest headroom over Jest's 5 s default.
+jest.setTimeout(15_000);
+
+beforeAll(async () => {
+  const warmUps: [MatchmakingEligibility, string][] = [
+    [eligibility({ reason: "NO_PROFILE" }), "Find meaningful connections"],
+    [
+      eligibility({ reason: "DOB_REQUIRED", adult: false, hasDateOfBirth: false }),
+      "When is your birthday?",
+    ],
+    [ELIGIBLE, "Ada, 36"],
+  ];
+  for (const [state, text] of warmUps) {
+    mockGets(state);
+    const view = await mount(<MatchmakingEntryScreen />);
+    await screen.findByText(text, undefined, { timeout: 60_000 });
+    await view.unmount();
+  }
+  saveDiscoveryMode("swipe");
+}, 120_000);
 
 describe("Dating entry — server-driven eligibility", () => {
   it("shows the intro screen when the user has no Dating profile", async () => {
@@ -1768,5 +1793,238 @@ describe("Own profile, editing and settings", () => {
     expect(jest.mocked(router.push)).toHaveBeenCalledWith(
       "/(app)/matchmaking/preferences",
     );
+  });
+});
+
+const AUTH = { authenticated: true };
+
+describe("Rewind, safety actions, blocked members and photo gallery", () => {
+  it("rewinds the latest swipe and reloads the deck", async () => {
+    mockGets(ELIGIBLE);
+    mockClient.post.mockResolvedValue({
+      action: "PASS",
+      status: "ACTIVE",
+      matched: false,
+      matchId: null,
+      conversationId: null,
+    });
+    await mount(<DiscoveryScreen />);
+    expect(await screen.findByText("Ada, 36")).toBeTruthy();
+    const discoverCalls = () =>
+      mockClient.get.mock.calls.filter((c) =>
+        String(c[0]).startsWith("/api/v1/matchmaking/discover"),
+      ).length;
+    const before = discoverCalls();
+
+    await fireEvent.press(screen.getByLabelText("Rewind latest swipe"));
+
+    await waitFor(() =>
+      expect(mockClient.post).toHaveBeenCalledWith(
+        "/api/v1/matchmaking/rewind",
+        {},
+        AUTH,
+      ),
+    );
+    await waitFor(() => expect(discoverCalls()).toBeGreaterThan(before));
+  });
+
+  it("explains when there is nothing to rewind", async () => {
+    mockGets(ELIGIBLE);
+    mockClient.post.mockRejectedValue(new Error("no eligible swipe"));
+    await mount(<DiscoveryScreen />);
+    await screen.findByText("Ada, 36");
+
+    await fireEvent.press(screen.getByLabelText("Rewind latest swipe"));
+
+    expect(
+      await screen.findByText("There is no eligible swipe to rewind."),
+    ).toBeTruthy();
+    expect(screen.getByText("Ada, 36")).toBeTruthy();
+  });
+
+  function mockCandidate() {
+    mockClient.get.mockImplementation((path: string) => {
+      if (path.endsWith("/api/v1/matchmaking/profiles/u2"))
+        return Promise.resolve(candidate);
+      if (path.endsWith("/reference-data")) return Promise.resolve(references);
+      return Promise.resolve({ items: [], nextCursor: null });
+    });
+  }
+
+  it("sends a profile report only after a reason is chosen", async () => {
+    mockCandidate();
+    mockClient.post.mockResolvedValue({ id: "report-1" });
+    await mount(<CandidateProfileScreen />);
+    await fireEvent.press(
+      await screen.findByLabelText("Profile safety options"),
+    );
+    await fireEvent.press(await screen.findByLabelText("Report member"));
+
+    expect(
+      screen.getByLabelText("Send report").props.accessibilityState?.disabled,
+    ).toBe(true);
+    await fireEvent.press(screen.getByLabelText("Report reason: choose"));
+    await fireEvent.press(
+      await screen.findByLabelText("Report reason: harassment"),
+    );
+    await fireEvent.changeText(
+      screen.getByLabelText("What happened? (optional)"),
+      "Rude messages",
+    );
+    await fireEvent.press(screen.getByLabelText("Send report"));
+
+    await waitFor(() =>
+      expect(mockClient.post).toHaveBeenCalledWith(
+        "/api/v1/matchmaking/profiles/u2/report",
+        { reason: "HARASSMENT", details: "Rude messages" },
+        AUTH,
+      ),
+    );
+    expect(
+      await screen.findByText("Report sent. Your identity is kept private."),
+    ).toBeTruthy();
+  });
+
+  it("blocks a candidate only after confirmation", async () => {
+    mockCandidate();
+    mockClient.post.mockResolvedValue({ blocked: true });
+    await mount(<CandidateProfileScreen />);
+    await fireEvent.press(
+      await screen.findByLabelText("Profile safety options"),
+    );
+    await fireEvent.press(await screen.findByLabelText("Block member"));
+    expect(mockClient.post).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByLabelText("Confirm block"));
+
+    await waitFor(() =>
+      expect(mockClient.post).toHaveBeenCalledWith(
+        "/api/v1/social/blocks/u2",
+        {},
+        AUTH,
+      ),
+    );
+  });
+
+  it("reports and blocks from a match without sending empty details", async () => {
+    mockClient.get.mockImplementation((path: string) => {
+      if (path.endsWith("/reference-data")) return Promise.resolve(references);
+      if (path.endsWith("/matches/match-1")) return Promise.resolve(match);
+      return Promise.reject(new Error("unexpected " + path));
+    });
+    mockClient.post.mockResolvedValue({ id: "report-1" });
+    await mount(<MatchDetailScreen />);
+
+    await fireEvent.press(await screen.findByLabelText("Report member"));
+    await fireEvent.press(screen.getByLabelText("Report reason: choose"));
+    await fireEvent.press(await screen.findByLabelText("Report reason: spam"));
+    await fireEvent.press(screen.getByLabelText("Send report"));
+    await waitFor(() =>
+      expect(mockClient.post).toHaveBeenCalledWith(
+        "/api/v1/matchmaking/matches/match-1/report",
+        { reason: "SPAM" },
+        AUTH,
+      ),
+    );
+
+    await fireEvent.press(screen.getByLabelText("Block member"));
+    await fireEvent.press(screen.getByLabelText("Confirm block"));
+    await waitFor(() =>
+      expect(mockClient.post).toHaveBeenCalledWith(
+        "/api/v1/social/blocks/u2",
+        {},
+        AUTH,
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Block member")).toBeNull(),
+    );
+  });
+
+  it("lists blocked members and unblocks one", async () => {
+    mockClient.get.mockResolvedValue({
+      items: [
+        { id: "u3", username: "sam", displayName: "Sam" },
+        { id: "u4", username: null, displayName: "Lia" },
+      ],
+    });
+    mockClient.delete.mockResolvedValue(undefined);
+    await mount(<BlockedUsersScreen />);
+
+    expect(await screen.findByText("@sam")).toBeTruthy();
+    expect(mockClient.get).toHaveBeenCalledWith(
+      "/api/v1/matchmaking/blocked",
+      AUTH,
+    );
+    await fireEvent.press(screen.getByLabelText("Unblock Sam"));
+
+    await waitFor(() => expect(screen.queryByText("Sam")).toBeNull());
+    expect(mockClient.delete).toHaveBeenCalledWith(
+      "/api/v1/social/blocks/u3",
+      AUTH,
+    );
+    expect(screen.getByText("Lia")).toBeTruthy();
+  });
+
+  it("keeps a member listed when unblocking fails, then shows the empty state", async () => {
+    mockClient.get.mockResolvedValue({
+      items: [{ id: "u3", username: "sam", displayName: "Sam" }],
+    });
+    mockClient.delete
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce(undefined);
+    await mount(<BlockedUsersScreen />);
+
+    await fireEvent.press(await screen.findByLabelText("Unblock Sam"));
+    expect(
+      await screen.findByText("The member could not be unblocked."),
+    ).toBeTruthy();
+    expect(screen.getByText("Sam")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Unblock Sam"));
+    expect(await screen.findByText("No blocked members")).toBeTruthy();
+  });
+
+  it("sets the primary photo and reorders through the gallery endpoints", async () => {
+    const photo = (id: string, sortOrder: number, isPrimary = false) => ({
+      id,
+      mediaId: `m-${id}`,
+      sortOrder,
+      isPrimary,
+      url: `https://cdn.test/${id}.jpg`,
+    });
+    const photos = [photo("p1", 0, true), photo("p2", 1), photo("p3", 2)];
+    const updated = { photos, maxPhotos: 6 };
+    mockClient.put.mockResolvedValue(updated);
+    const onChange = jest.fn();
+    await mount(
+      <MatchmakingPhotoManager
+        photos={photos}
+        maxPhotos={6}
+        onChange={onChange}
+      />,
+    );
+
+    expect(
+      screen.getAllByLabelText("Move photo earlier")[0].props.accessibilityState
+        ?.disabled,
+    ).toBe(true);
+    await fireEvent.press(screen.getAllByLabelText("Make primary")[0]);
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(updated));
+    expect(mockClient.put).toHaveBeenCalledWith(
+      "/api/v1/matchmaking/profile/photos/p2/primary",
+      {},
+      AUTH,
+    );
+
+    await fireEvent.press(screen.getAllByLabelText("Move photo later")[0]);
+    await waitFor(() =>
+      expect(mockClient.put).toHaveBeenCalledWith(
+        "/api/v1/matchmaking/profile/photos/order",
+        { photoIds: ["p2", "p1", "p3"] },
+        AUTH,
+      ),
+    );
+    expect(onChange).toHaveBeenCalledTimes(2);
   });
 });
