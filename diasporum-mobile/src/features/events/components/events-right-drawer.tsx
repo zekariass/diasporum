@@ -5,7 +5,8 @@
  *    Create event (same destinations as the events bottom nav + more);
  *  - when Discover supplies `discovery`: the discovery filters (migrated from
  *    the old local left EventFilterDrawer) as a draft, applied with
- *    "Show events".
+ *    "Show events";
+ *  - for platform admins only: Ticketing admin (payouts + payout accounts).
  * events/_layout registers the navigation-only form for every Events screen.
  */
 
@@ -13,6 +14,7 @@ import React, { useState, type ComponentProps } from "react";
 import { usePathname, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
+import { usePlatformAdmin } from "@/core/admin/use-platform-admin";
 import { useNavigationDrawers } from "@/core/navigation/drawer-context";
 import {
   DrawerBody,
@@ -53,6 +55,7 @@ export function EventsRightDrawer({ discovery }: { discovery?: EventsDrawerDisco
   const router = useRouter();
   const pathname = usePathname();
   const { close } = useNavigationDrawers();
+  const isAdmin = usePlatformAdmin();
   const [draft, setDraft] = useState<EventFilterSelection>(
     discovery?.selection ?? EMPTY_FILTER_SELECTION,
   );
@@ -75,6 +78,19 @@ export function EventsRightDrawer({ discovery }: { discovery?: EventsDrawerDisco
             />
           ))}
         </DrawerSection>
+        {isAdmin ? (
+          <DrawerSection title="Admin">
+            <DrawerItem
+              label="Ticketing admin"
+              icon="shield-checkmark-outline"
+              active={pathname.startsWith("/events/admin")}
+              onPress={() => {
+                close();
+                router.push("/(app)/events/admin" as never);
+              }}
+            />
+          </DrawerSection>
+        ) : null}
         {discovery ? (
           <>
             <DrawerSection title="Date">

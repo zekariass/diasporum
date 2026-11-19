@@ -43,6 +43,7 @@ import { RowSkeleton, StateView } from "@/shared/components/screen-states";
 import { Sheet } from "@/shared/components/sheet";
 import { BrandColors } from "@/shared/theme/colors";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { ReasonSheet, type ReasonPrompt } from "../components/reason-sheet";
 import { StatusChip, SummaryRow } from "../components/ticket-ui";
 import { createEventApi } from "../services/event-api";
 import { createTicketSalesApi } from "../services/ticket-sales-api";
@@ -88,14 +89,6 @@ function when(iso: string | null): string {
     ? ""
     : d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
-
-type ReasonPrompt = {
-  title: string;
-  label: string;
-  confirmLabel: string;
-  required: boolean;
-  onSubmit: (text: string) => Promise<string | null>;
-};
 
 export default function EventSalesScreen() {
   const theme = useTheme();
@@ -669,57 +662,6 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
   );
 }
 
-function ReasonSheet({ prompt, onClose }: { prompt: ReasonPrompt; onClose: () => void }) {
-  const theme = useTheme();
-  const [text, setText] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const submit = async () => {
-    const value = text.trim();
-    if (prompt.required && !value) {
-      setError("Please add a reason.");
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    const failure = await prompt.onSubmit(value);
-    setSaving(false);
-    if (failure) setError(failure);
-    else onClose();
-  };
-  return (
-    <Sheet
-      visible
-      title={prompt.title}
-      onClose={onClose}
-      footer={
-        <View style={styles.sheetFooter}>
-          {error ? (
-            <ThemedText style={[styles.error, { color: theme.error }]} accessibilityRole="alert">
-              {error}
-            </ThemedText>
-          ) : null}
-          <PrimaryButton label={prompt.confirmLabel} onPress={() => void submit()} loading={saving} />
-        </View>
-      }
-    >
-      <ThemedText style={styles.cardTitle}>{prompt.label}</ThemedText>
-      <TextInput
-        value={text}
-        onChangeText={setText}
-        multiline
-        maxLength={2000}
-        accessibilityLabel={prompt.label}
-        placeholderTextColor={theme.textSecondary}
-        style={[
-          styles.reasonInput,
-          { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
-        ]}
-      />
-    </Sheet>
-  );
-}
-
 const styles = StyleSheet.create({
   root: { flex: 1 },
   header: {
@@ -811,15 +753,4 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   footer: { paddingVertical: Spacing.four },
-  sheetFooter: { gap: Spacing.two },
-  error: { fontSize: 13, lineHeight: 18 },
-  reasonInput: {
-    marginTop: Spacing.two,
-    borderWidth: 1,
-    borderRadius: BorderRadius.md,
-    padding: Spacing.three,
-    minHeight: 96,
-    textAlignVertical: "top",
-    fontSize: 15,
-  },
 });
