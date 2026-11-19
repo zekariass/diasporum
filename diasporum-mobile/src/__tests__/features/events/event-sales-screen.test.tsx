@@ -20,6 +20,8 @@ jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
 jest.mock("expo-crypto", () => ({ randomUUID: () => "payout-key-1" }));
 jest.mock("expo-router", () => ({
+  // Runs like a mount/dep-change effect — enough for "refresh on focus".
+  useFocusEffect: (cb: () => void) => jest.requireActual("react").useEffect(cb, [cb]),
   useRouter: () => mockRouter,
   useLocalSearchParams: () => ({ id: "e1" }),
   get router() {

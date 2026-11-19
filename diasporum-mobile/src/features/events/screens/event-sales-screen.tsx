@@ -28,7 +28,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Crypto from "expo-crypto";
 
@@ -120,6 +120,17 @@ export default function EventSalesScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [prompt, setPrompt] = useState<ReasonPrompt | null>(null);
   const payoutKey = useRef<string>(Crypto.randomUUID());
+  const [accountId, setAccountId] = useState<string | null>(null);
+
+  const loadAccounts = useCallback(
+    (businessAccountId: string | null) => {
+      api
+        .payoutAccounts(businessAccountId)
+        .then((a) => setAccounts(a.items))
+        .catch(() => setAccounts([]));
+    },
+    [api],
+  );
 
   const load = useCallback(async () => {
     try {
@@ -137,11 +148,6 @@ export default function EventSalesScreen() {
       setRefunds(r.items);
       setPayouts(p.items);
       setLoadError(null);
-      // Payout accounts only matter for requesting a payout; never block the dashboard.
-      api
-        .payoutAccounts(detail.event.businessAccountId)
-        .then((a) => setAccounts(a.items))
-        .catch(() => setAccounts([]));
     } catch (err) {
       const forbidden = ApiError.isApiError(err) && err.httpStatus === 403;
       setLoadError({
@@ -159,6 +165,17 @@ export default function EventSalesScreen() {
   useEffect(() => {
     void Promise.resolve().then(load);
   }, [load]);
+
+  // Payout accounts only matter for requesting a payout, so they load on their
+  // own (never blocking the dashboard) — once the event is known, and again
+  // whenever the screen regains focus (back from adding an account).
+  const businessAccountId = event?.event.businessAccountId ?? null;
+  const eventLoaded = event != null;
+  useFocusEffect(
+    useCallback(() => {
+      if (eventLoaded) loadAccounts(businessAccountId);
+    }, [eventLoaded, businessAccountId, loadAccounts]),
+  );
 
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -241,7 +258,16 @@ export default function EventSalesScreen() {
       },
     });
 
-  const account = pickPayoutAccount(accounts);
+  const usableAccounts = accounts.filter((a) => a.verificationStatus !== "REJECTED");
+  const account = usableAccounts.find((a) => a.id === accountId) ?? pickPayoutAccount(accounts);
+  const openAccounts = () =>
+    router.push({
+      pathname: "/(app)/events/payout-accounts",
+      params: {
+        ...(businessAccountId ? { businessAccountId } : {}),
+        ...(summary?.currencyCode ? { currency: summary.currencyCode } : {}),
+      },
+    } as never);
   const requestPayout = () => {
     if (!summary || !account) return;
     Alert.alert(
@@ -531,6 +557,30 @@ export default function EventSalesScreen() {
               <ThemedText style={styles.cardText} themeColor="textSecondary">
                 {payoutStatusLine(summary.payout, currency)}
               </ThemedText>
+              {usableAccounts.length > 1 ? (
+                <View style={styles.accountChips}>
+                  {usableAccounts.map((a) => (
+                    <Pressable
+                      key={a.id}
+                      onPress={() => setAccountId(a.id)}
+                      style={[
+                        styles.accountChip,
+                        {
+                          borderColor: a.id === account?.id ? theme.primary : theme.border,
+                          backgroundColor: a.id === account?.id ? theme.primarySurface : theme.background,
+                        },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: a.id === account?.id }}
+                      accessibilityLabel={`Pay out to ${payoutAccountLabel(a)}`}
+                    >
+                      <ThemedText style={styles.accountChipText} numberOfLines={1}>
+                        {payoutAccountLabel(a)}
+                      </ThemedText>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
               {account ? (
                 <ThemedText style={styles.cardText} themeColor="textSecondary">
                   To {payoutAccountLabel(account)}
@@ -547,6 +597,11 @@ export default function EventSalesScreen() {
                 loading={busy === "payout"}
                 disabled={!summary.payout.eligible || !account}
               />
+              <Pressable onPress={openAccounts} accessibilityRole="button" style={styles.linkBtn}>
+                <ThemedText style={[styles.link, { color: theme.primary }]}>
+                  {accounts.length ? "Manage payout accounts" : "Add payout account"}
+                </ThemedText>
+              </Pressable>
             </Card>
             {payouts.length ? (
               <ThemedText style={styles.sectionLabel} themeColor="textSecondary">
@@ -706,6 +761,16 @@ const styles = StyleSheet.create({
   cardText: { fontSize: 14, lineHeight: 20 },
   bigMoney: { fontSize: 28, lineHeight: 34, fontWeight: "800" },
   linkBtn: { minHeight: 36, justifyContent: "center", alignSelf: "flex-start" },
+  accountChips: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
+  accountChip: {
+    maxWidth: "100%",
+    minHeight: 36,
+    paddingHorizontal: Spacing.three,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+    justifyContent: "center",
+  },
+  accountChipText: { fontSize: 13, fontWeight: "600" },
   link: { fontSize: 14, fontWeight: "700" },
   sectionLabel: { fontSize: 12, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.5 },
   row: {

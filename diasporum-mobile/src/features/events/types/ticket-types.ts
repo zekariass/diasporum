@@ -292,6 +292,41 @@ export interface PayoutAccount {
   mobileMoneyPhone: string | null;
   verificationStatus: "PENDING" | "VERIFIED" | "REJECTED" | string;
   isDefault: boolean;
+  countryId?: string;
+  /** Masked extra bank fields (sort_code, swift_code, …). */
+  bankDetails?: Record<string, string> | null;
+  otherDetails?: Record<string, string> | null;
+  verificationNotes?: string | null;
+  createdAt?: string;
+}
+
+export type PayoutMethod = "BANK_ACCOUNT" | "MOBILE_MONEY" | "OTHER";
+
+/** GET /api/v1/payout-account-requirements?countryId= → { items } */
+export interface PayoutFieldRequirement {
+  payoutMethod: PayoutMethod;
+  requiredFields: string[];
+  optionalFields: string[];
+  fieldLabels: Record<string, string>;
+  /** Java regexes; the backend is the authority. */
+  fieldPatterns: Record<string, string>;
+}
+
+/** POST /api/v1/me/payout-accounts (AccountCommand). */
+export interface PayoutAccountCommand {
+  businessAccountId?: string | null;
+  payoutMethod: PayoutMethod;
+  countryId: string;
+  currencyCode: string;
+  accountHolderName: string;
+  bankName?: string;
+  iban?: string;
+  accountNumber?: string;
+  bankDetails?: Record<string, string>;
+  mobileMoneyProvider?: string;
+  mobileMoneyPhone?: string;
+  otherDetails?: Record<string, string>;
+  isDefault?: boolean;
 }
 
 /** POST /api/v1/events/{eventId}/ticketing/refunds */
