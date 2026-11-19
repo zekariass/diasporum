@@ -142,3 +142,79 @@ export interface RefundRequest {
   ticketIds?: string[];
   reason: string;
 }
+
+// ── Organiser ticketing setup (EventTicketingController /
+//    EventTicketingSetupService records) ─────────────────────────────────────
+
+export type RefundPolicy =
+  | "NO_REFUNDS"
+  | "ORGANISER_DISCRETION"
+  | "REFUND_UNTIL_EVENT"
+  | "REFUND_UNTIL_CUTOFF";
+
+export type DiscountType = "PERCENTAGE" | "FIXED_AMOUNT";
+
+/** GET / PUT /api/v1/events/{eventId}/ticketing */
+export interface TicketingSettings {
+  eventId: string;
+  ticketed: boolean;
+  currencyCode: string | null;
+  /** Event override; null = platform default (see effectiveFeeModel). */
+  feeModel: FeePaidBy | null;
+  effectiveFeeModel: FeePaidBy;
+  refundPolicy: RefundPolicy;
+  refundCutoffHours: number | null;
+}
+
+/** PUT body. Omitted currency keeps the current one; null feeModel = default. */
+export interface TicketingSettingsUpdate {
+  ticketed: boolean;
+  currencyCode?: string;
+  feeModel?: FeePaidBy | null;
+  refundPolicy?: RefundPolicy;
+  refundCutoffHours?: number | null;
+}
+
+/** POST / PATCH ticket-types body — PATCH treats omitted fields as unchanged. */
+export interface TicketTypeInput {
+  name?: string;
+  description?: string | null;
+  priceAmount?: number;
+  quantityTotal?: number;
+  maxPerOrder?: number;
+  salesStartAt?: string;
+  salesEndAt?: string;
+  sortOrder?: number;
+  active?: boolean;
+}
+
+/** GET /api/v1/events/{eventId}/ticketing/promo-codes → { items } */
+export interface PromoCode {
+  id: string;
+  eventId: string;
+  code: string;
+  discountType: DiscountType;
+  discountValue: number;
+  currencyCode: string | null;
+  maxUses: number | null;
+  usedCount: number;
+  maxUsesPerUser: number | null;
+  /** null = every ticket type. */
+  applicableTicketTypeIds: string[] | null;
+  validFrom: string;
+  validUntil: string | null;
+  active: boolean;
+}
+
+/** POST / PATCH promo-codes body. code and discountType are fixed after create. */
+export interface PromoCodeInput {
+  code?: string;
+  discountType?: DiscountType;
+  discountValue?: number;
+  maxUses?: number | null;
+  maxUsesPerUser?: number | null;
+  applicableTicketTypeIds?: string[] | null;
+  validFrom?: string;
+  validUntil?: string | null;
+  active?: boolean;
+}

@@ -839,6 +839,15 @@ export default function EventDetailScreen() {
                     router.push(`/(app)/events/edit/${e.id}` as never)
                   }
                 />
+                {!cancelled && (
+                  <ManageBtn
+                    label="Tickets"
+                    icon="ticket-outline"
+                    onPress={() =>
+                      router.push(`/(app)/events/ticketing/${e.id}` as never)
+                    }
+                  />
+                )}
                 {isDraft && (
                   <ManageBtn
                     label="Publish"
