@@ -23,7 +23,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
@@ -91,6 +91,7 @@ type Editor =
 
 export default function EventTicketingScreen() {
   const theme = useTheme();
+  const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { apiClient } = useSession();
   const eventApi = useMemo(() => createEventApi(apiClient), [apiClient]);
@@ -300,6 +301,16 @@ export default function EventTicketingScreen() {
           </ThemedText>
         ) : null}
       </View>
+      {e && !isDraft ? (
+        <Pressable
+          onPress={() => router.push(`/(app)/events/sales/${id}` as never)}
+          style={[styles.backBtn, { backgroundColor: theme.backgroundElement }]}
+          accessibilityRole="button"
+          accessibilityLabel="Sales dashboard"
+        >
+          <Ionicons name="stats-chart-outline" size={20} color={theme.text} />
+        </Pressable>
+      ) : null}
     </View>
   );
 

@@ -218,3 +218,87 @@ export interface PromoCodeInput {
   validUntil?: string | null;
   active?: boolean;
 }
+
+// ── Organiser sales dashboard (OrganiserPayoutService / TicketRefundService /
+//    PayoutAccountService records) ───────────────────────────────────────────
+
+/** SalesSummary.payout — whether the available balance can be paid out now. */
+export interface PayoutEligibility {
+  ledgerBalance: number;
+  pendingPayouts: number;
+  availableBalance: number;
+  minPayoutAmount: number;
+  payoutDelayDays: number;
+  eligibleAt: string;
+  feeConfigured: boolean;
+  eligible: boolean;
+  /** PAYOUT_NOT_YET_ELIGIBLE | PAYOUT_BELOW_MINIMUM | null */
+  blockedReason: string | null;
+}
+
+/** GET /api/v1/events/{eventId}/ticketing/summary */
+export interface SalesSummary {
+  eventId: string;
+  currencyCode: string | null;
+  ordersPaid: number;
+  ticketsSold: number;
+  ticketsCheckedIn: number;
+  ticketsRefunded: number;
+  /** Ledger entry type (TICKET_SALE, PLATFORM_FEE, …) → { credit, debit }. */
+  ledgerByEntryType: Record<string, { credit: number; debit: number }>;
+  payout: PayoutEligibility;
+}
+
+export type OrganiserPayoutStatus =
+  | "PENDING"
+  | "ON_HOLD"
+  | "PROCESSING"
+  | "COMPLETED"
+  | "FAILED"
+  | "CANCELLED";
+
+/** PayoutView */
+export interface OrganiserPayout {
+  id: string;
+  eventId: string;
+  payoutAccountId: string;
+  periodStart: string;
+  periodEnd: string;
+  grossRevenue: number;
+  totalPlatformFees: number;
+  totalRefundsDeducted: number;
+  netPayoutAmount: number;
+  currencyCode: string;
+  ticketsSoldCount: number;
+  ticketsRefundedCount: number;
+  status: OrganiserPayoutStatus | string;
+  transferReference: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+/** AccountView (organiser-facing, masked). */
+export interface PayoutAccount {
+  id: string;
+  businessAccountId: string | null;
+  payoutMethod: string;
+  currencyCode: string;
+  accountHolderName: string | null;
+  bankName: string | null;
+  iban: string | null;
+  accountNumber: string | null;
+  mobileMoneyProvider: string | null;
+  mobileMoneyPhone: string | null;
+  verificationStatus: "PENDING" | "VERIFIED" | "REJECTED" | string;
+  isDefault: boolean;
+}
+
+/** POST /api/v1/events/{eventId}/ticketing/refunds */
+export interface OrganiserRefundRequest {
+  orderId: string;
+  /** Omit = every refundable ticket on the order. */
+  ticketIds?: string[];
+  refundType: "ORGANISER_INITIATED" | "EVENT_CANCELLED";
+  reason: string;
+}

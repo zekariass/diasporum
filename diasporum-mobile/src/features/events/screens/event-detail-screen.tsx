@@ -848,6 +848,15 @@ export default function EventDetailScreen() {
                     }
                   />
                 )}
+                {!isDraft && (
+                  <ManageBtn
+                    label="Sales"
+                    icon="stats-chart-outline"
+                    onPress={() =>
+                      router.push(`/(app)/events/sales/${e.id}` as never)
+                    }
+                  />
+                )}
                 {isDraft && (
                   <ManageBtn
                     label="Publish"

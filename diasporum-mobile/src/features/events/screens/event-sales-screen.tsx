@@ -1,0 +1,760 @@
+/**
+ * EventSalesScreen — organiser sales dashboard for one event
+ * (route: /(app)/events/sales/[id]).
+ *
+ * Tabs:
+ * - Overview: tickets sold / checked in / refunded, money from the event
+ *   ledger (sales, fees, refunds, paid out, balance) and payout readiness.
+ * - Orders: paged order list; a paid order can be refunded by the organiser
+ *   (reason required; EVENT_CANCELLED when the event was cancelled).
+ * - Refunds: buyer requests to approve / reject, plus refund history.
+ * - Payouts: request the available balance to a payout account, history.
+ *
+ * Reads need an event manager; money actions need the owner / a business
+ * finance manager — the backend enforces both and the copy explains a 403.
+ */
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import * as Crypto from "expo-crypto";
+
+import { ThemedText } from "@/components/themed-text";
+import { ThemedView } from "@/components/themed-view";
+import { ApiError } from "@/core/api/api-error";
+import { safeBack } from "@/core/navigation/safe-back";
+import { useSession } from "@/core/session/session-provider";
+import { useTheme } from "@/hooks/use-theme";
+import { PrimaryButton } from "@/shared/components/primary-button";
+import { RowSkeleton, StateView } from "@/shared/components/screen-states";
+import { Sheet } from "@/shared/components/sheet";
+import { BrandColors } from "@/shared/theme/colors";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { StatusChip, SummaryRow } from "../components/ticket-ui";
+import { createEventApi } from "../services/event-api";
+import { createTicketSalesApi } from "../services/ticket-sales-api";
+import type { EventDetail } from "../types/event-types";
+import type {
+  OrganiserPayout,
+  PayoutAccount,
+  SalesSummary,
+  TicketOrder,
+  TicketRefund,
+} from "../types/ticket-types";
+import { orderStatusLabel, orderStatusTone } from "../utils/ticket-order-state";
+import {
+  money,
+  payoutAccountLabel,
+  payoutDescription,
+  payoutStatusLabel,
+  payoutStatusLine,
+  payoutStatusTone,
+  pickPayoutAccount,
+  refundStatusLabel,
+  refundStatusTone,
+  refundTypeLabel,
+  salesErrorMessage,
+  salesMoney,
+  sortRefunds,
+} from "../utils/ticket-sales";
+
+type Tab = "overview" | "orders" | "refunds" | "payouts";
+const TABS: { key: Tab; label: string }[] = [
+  { key: "overview", label: "Overview" },
+  { key: "orders", label: "Orders" },
+  { key: "refunds", label: "Refunds" },
+  { key: "payouts", label: "Payouts" },
+];
+
+const REFUNDABLE_ORDER = new Set(["PAID", "PARTIALLY_REFUNDED", "REFUND_REQUESTED"]);
+
+function when(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? ""
+    : d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+type ReasonPrompt = {
+  title: string;
+  label: string;
+  confirmLabel: string;
+  required: boolean;
+  onSubmit: (text: string) => Promise<string | null>;
+};
+
+export default function EventSalesScreen() {
+  const theme = useTheme();
+  const router = useRouter();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { apiClient } = useSession();
+  const eventApi = useMemo(() => createEventApi(apiClient), [apiClient]);
+  const api = useMemo(() => createTicketSalesApi(apiClient), [apiClient]);
+
+  const [tab, setTab] = useState<Tab>("overview");
+  const [event, setEvent] = useState<EventDetail | null>(null);
+  const [summary, setSummary] = useState<SalesSummary | null>(null);
+  const [orders, setOrders] = useState<TicketOrder[]>([]);
+  const [ordersCursor, setOrdersCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [refunds, setRefunds] = useState<TicketRefund[]>([]);
+  const [payouts, setPayouts] = useState<OrganiserPayout[]>([]);
+  const [accounts, setAccounts] = useState<PayoutAccount[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<{ message: string; forbidden: boolean } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState<ReasonPrompt | null>(null);
+  const payoutKey = useRef<string>(Crypto.randomUUID());
+
+  const load = useCallback(async () => {
+    try {
+      const [detail, s, o, r, p] = await Promise.all([
+        eventApi.eventDetail(id),
+        api.summary(id),
+        api.orders(id),
+        api.refunds(id),
+        api.payouts(id),
+      ]);
+      setEvent(detail);
+      setSummary(s);
+      setOrders(o.items);
+      setOrdersCursor(o.nextCursor);
+      setRefunds(r.items);
+      setPayouts(p.items);
+      setLoadError(null);
+      // Payout accounts only matter for requesting a payout; never block the dashboard.
+      api
+        .payoutAccounts(detail.event.businessAccountId)
+        .then((a) => setAccounts(a.items))
+        .catch(() => setAccounts([]));
+    } catch (err) {
+      const forbidden = ApiError.isApiError(err) && err.httpStatus === 403;
+      setLoadError({
+        forbidden,
+        message: forbidden
+          ? "Only the event's organisers can see sales."
+          : salesErrorMessage(err, "Check your connection and try again."),
+      });
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [api, eventApi, id]);
+
+  useEffect(() => {
+    void Promise.resolve().then(load);
+  }, [load]);
+
+  const refresh = useCallback(() => {
+    setRefreshing(true);
+    void load();
+  }, [load]);
+
+  const loadMoreOrders = useCallback(async () => {
+    if (!ordersCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await api.orders(id, ordersCursor);
+      setOrders((prev) => [...prev, ...page.items.filter((o) => !prev.some((x) => x.id === o.id))]);
+      setOrdersCursor(page.nextCursor);
+    } catch {
+      /* the footer keeps offering more; pull-to-refresh resets */
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [api, id, loadingMore, ordersCursor]);
+
+  const currency = summary?.currencyCode ?? null;
+  const cancelled = !!event?.event.cancelledAt;
+  const pending = refunds.filter((r) => r.status === "PENDING");
+  const orderNumber = useCallback(
+    (orderId: string) => orders.find((o) => o.id === orderId)?.orderNumber ?? null,
+    [orders],
+  );
+
+  // ── actions ───────────────────────────────────────────────────────────────
+
+  const refundOrder = (o: TicketOrder) =>
+    setPrompt({
+      title: `Refund ${o.orderNumber}`,
+      label: "Reason (shown to the buyer)",
+      confirmLabel: "Refund order",
+      required: true,
+      onSubmit: async (reason) => {
+        try {
+          const res = await api.refundOrder(id, {
+            orderId: o.id,
+            refundType: cancelled ? "EVENT_CANCELLED" : "ORGANISER_INITIATED",
+            reason,
+          });
+          setRefunds((prev) => [...res.items, ...prev.filter((r) => !res.items.some((x) => x.id === r.id))]);
+          void load();
+          return null;
+        } catch (err) {
+          return salesErrorMessage(err);
+        }
+      },
+    });
+
+  const approve = async (r: TicketRefund) => {
+    setBusy(r.id);
+    try {
+      const next = await api.approveRefund(r.id);
+      setRefunds((prev) => prev.map((x) => (x.id === r.id ? next : x)));
+      void load();
+    } catch (err) {
+      Alert.alert("Couldn't approve", salesErrorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const reject = (r: TicketRefund) =>
+    setPrompt({
+      title: "Reject refund",
+      label: "Note to the buyer (optional)",
+      confirmLabel: "Reject refund",
+      required: false,
+      onSubmit: async (note) => {
+        try {
+          const next = await api.rejectRefund(r.id, note || undefined);
+          setRefunds((prev) => prev.map((x) => (x.id === r.id ? next : x)));
+          return null;
+        } catch (err) {
+          return salesErrorMessage(err);
+        }
+      },
+    });
+
+  const account = pickPayoutAccount(accounts);
+  const requestPayout = () => {
+    if (!summary || !account) return;
+    Alert.alert(
+      "Request payout?",
+      `${money(summary.payout.availableBalance, currency)} will be sent to ${payoutAccountLabel(account)} once Diasporum approves it.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Request payout",
+          onPress: async () => {
+            setBusy("payout");
+            try {
+              const p = await api.requestPayout(id, account.id, payoutKey.current);
+              payoutKey.current = Crypto.randomUUID();
+              setPayouts((prev) => [p, ...prev.filter((x) => x.id !== p.id)]);
+              void load();
+            } catch (err) {
+              Alert.alert("Couldn't request payout", salesErrorMessage(err));
+            } finally {
+              setBusy(null);
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  // ── render ────────────────────────────────────────────────────────────────
+
+  const header = (
+    <View style={[styles.header, { borderBottomColor: theme.border }]}>
+      <Pressable
+        onPress={safeBack}
+        hitSlop={8}
+        style={[styles.backBtn, { backgroundColor: theme.backgroundElement }]}
+        accessibilityRole="button"
+        accessibilityLabel="Back"
+      >
+        <Ionicons name="chevron-back" size={20} color={theme.text} />
+      </Pressable>
+      <View style={styles.headerCopy}>
+        <ThemedText style={styles.headerTitle}>Sales</ThemedText>
+        {event ? (
+          <ThemedText style={styles.headerSub} themeColor="textSecondary" numberOfLines={1}>
+            {event.event.title}
+          </ThemedText>
+        ) : null}
+      </View>
+      <Pressable
+        onPress={() => router.push(`/(app)/events/ticketing/${id}` as never)}
+        style={[styles.backBtn, { backgroundColor: theme.backgroundElement }]}
+        accessibilityRole="button"
+        accessibilityLabel="Ticket setup"
+      >
+        <Ionicons name="options-outline" size={20} color={theme.text} />
+      </Pressable>
+    </View>
+  );
+
+  const tabBar = (
+    <View style={[styles.tabBar, { borderBottomColor: theme.border }]} accessibilityRole="tablist">
+      {TABS.map((t) => {
+        const active = t.key === tab;
+        const count = t.key === "refunds" ? pending.length : 0;
+        return (
+          <Pressable
+            key={t.key}
+            onPress={() => setTab(t.key)}
+            style={styles.tab}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: active }}
+            accessibilityLabel={count ? `${t.label}, ${count} awaiting decision` : t.label}
+          >
+            <View style={styles.tabLabelRow}>
+              <ThemedText
+                style={[styles.tabLabel, active && { color: theme.primary, fontWeight: "700" }]}
+                themeColor={active ? undefined : "textSecondary"}
+              >
+                {t.label}
+              </ThemedText>
+              {count ? (
+                <View style={[styles.tabBadge, { backgroundColor: BrandColors.warning }]}>
+                  <ThemedText style={styles.tabBadgeText}>{count}</ThemedText>
+                </View>
+              ) : null}
+            </View>
+            <View style={[styles.tabLine, active && { backgroundColor: theme.primary }]} />
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
+  const refreshControl = (
+    <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={BrandColors.primary} />
+  );
+
+  let body: React.ReactNode;
+  if (loading) {
+    body = <RowSkeleton rows={5} avatarSize={36} label="Loading sales" />;
+  } else if (loadError || !summary || !event) {
+    body = loadError?.forbidden ? (
+      <StateView icon="lock-closed-outline" title="Organisers only" body={loadError.message} />
+    ) : (
+      <StateView
+        icon="cloud-offline-outline"
+        tone="error"
+        title="Couldn't load sales"
+        body={loadError?.message}
+        actionLabel="Try again"
+        actionIcon="refresh"
+        onAction={() => {
+          setLoading(true);
+          void load();
+        }}
+      />
+    );
+  } else if (!currency) {
+    body = (
+      <StateView
+        icon="ticket-outline"
+        tone="primary"
+        title="No ticket sales yet"
+        body="Turn on ticket sales and add ticket types to start selling."
+        actionLabel="Set up tickets"
+        onAction={() => router.push(`/(app)/events/ticketing/${id}` as never)}
+      />
+    );
+  } else if (tab === "overview") {
+    const m = salesMoney(summary);
+    body = (
+      <ScrollView contentContainerStyle={styles.content} refreshControl={refreshControl}>
+        {pending.length ? (
+          <Pressable
+            onPress={() => setTab("refunds")}
+            style={[styles.banner, { backgroundColor: theme.warningSurface }]}
+            accessibilityRole="button"
+          >
+            <Ionicons name="alert-circle-outline" size={18} color={theme.warning} />
+            <ThemedText style={[styles.bannerText, { color: theme.warning }]}>
+              {pending.length === 1 ? "1 refund request needs" : `${pending.length} refund requests need`} your decision
+            </ThemedText>
+            <Ionicons name="chevron-forward" size={16} color={theme.warning} />
+          </Pressable>
+        ) : null}
+        <View style={styles.stats}>
+          <Stat label="Tickets sold" value={summary.ticketsSold} />
+          <Stat label="Checked in" value={summary.ticketsCheckedIn} />
+          <Stat label="Refunded" value={summary.ticketsRefunded} />
+          <Stat label="Paid orders" value={summary.ordersPaid} />
+        </View>
+        <Card title="Money">
+          <SummaryRow label="Ticket sales" value={money(m.gross, currency)} />
+          <SummaryRow label="Booking fees you covered" value={`− ${money(m.fees, currency)}`} />
+          <SummaryRow label="Refunds" value={`− ${money(m.refunds, currency)}`} />
+          <SummaryRow label="Paid out" value={`− ${money(m.paidOut, currency)}`} />
+          <SummaryRow label="Balance" value={money(m.balance, currency)} emphasis />
+          {summary.payout.pendingPayouts > 0 ? (
+            <SummaryRow
+              label="In requested payouts"
+              value={money(summary.payout.pendingPayouts, currency)}
+            />
+          ) : null}
+        </Card>
+        <Card title="Payout">
+          <ThemedText style={styles.cardText}>{payoutStatusLine(summary.payout, currency)}</ThemedText>
+          <Pressable onPress={() => setTab("payouts")} accessibilityRole="button" style={styles.linkBtn}>
+            <ThemedText style={[styles.link, { color: theme.primary }]}>Go to payouts</ThemedText>
+          </Pressable>
+        </Card>
+      </ScrollView>
+    );
+  } else if (tab === "orders") {
+    body = (
+      <FlatList
+        data={orders}
+        keyExtractor={(o) => o.id}
+        refreshControl={refreshControl}
+        onEndReached={() => void loadMoreOrders()}
+        onEndReachedThreshold={0.4}
+        contentContainerStyle={orders.length ? styles.listContent : styles.emptyContent}
+        ListEmptyComponent={
+          <StateView icon="receipt-outline" title="No orders yet" body="Orders appear here as people buy tickets." />
+        }
+        ListFooterComponent={
+          loadingMore ? <ActivityIndicator style={styles.footer} color={theme.textSecondary} /> : undefined
+        }
+        renderItem={({ item: o }) => (
+          <View style={[styles.row, { borderBottomColor: theme.border }]}>
+            <View style={styles.rowMain}>
+              <View style={styles.rowTitleLine}>
+                <ThemedText style={styles.rowTitle}>{o.orderNumber}</ThemedText>
+                <StatusChip label={orderStatusLabel(o.status)} tone={orderStatusTone(o.status)} />
+              </View>
+              <ThemedText style={styles.rowSub} themeColor="textSecondary">
+                {[
+                  o.quantity ? `${o.quantity} ticket${o.quantity === 1 ? "" : "s"}` : null,
+                  money(o.totalAmount, o.currencyCode),
+                  o.discountAmount > 0 ? `${money(o.discountAmount, o.currencyCode)} off` : null,
+                  when(o.paidAt ?? o.createdAt),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </ThemedText>
+            </View>
+            {REFUNDABLE_ORDER.has(o.status) ? (
+              <Pressable
+                onPress={() => refundOrder(o)}
+                style={[styles.smallBtn, { borderColor: theme.border }]}
+                accessibilityRole="button"
+                accessibilityLabel={`Refund order ${o.orderNumber}`}
+              >
+                <ThemedText style={styles.smallBtnText}>Refund</ThemedText>
+              </Pressable>
+            ) : null}
+          </View>
+        )}
+      />
+    );
+  } else if (tab === "refunds") {
+    const sorted = sortRefunds(refunds);
+    body = (
+      <FlatList
+        data={sorted}
+        keyExtractor={(r) => r.id}
+        refreshControl={refreshControl}
+        contentContainerStyle={sorted.length ? styles.listContent : styles.emptyContent}
+        ListEmptyComponent={
+          <StateView icon="return-down-back-outline" title="No refunds" body="Refund requests from buyers show up here." />
+        }
+        renderItem={({ item: r }) => {
+          const number = orderNumber(r.orderId);
+          return (
+            <View style={[styles.refundRow, { borderBottomColor: theme.border }]}>
+              <View style={styles.rowTitleLine}>
+                <ThemedText style={styles.rowTitle}>{money(r.refundAmount, r.currencyCode)}</ThemedText>
+                <StatusChip label={refundStatusLabel(r.status)} tone={refundStatusTone(r.status)} />
+              </View>
+              <ThemedText style={styles.rowSub} themeColor="textSecondary">
+                {[refundTypeLabel(r.refundType), number, when(r.createdAt)].filter(Boolean).join(" · ")}
+              </ThemedText>
+              {r.reason ? <ThemedText style={styles.reason}>“{r.reason}”</ThemedText> : null}
+              {r.status === "PENDING" ? (
+                <View style={styles.decisionRow}>
+                  <Pressable
+                    onPress={() => reject(r)}
+                    disabled={busy === r.id}
+                    style={[styles.decisionBtn, { borderColor: theme.border }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Reject refund"
+                  >
+                    <ThemedText style={styles.smallBtnText}>Reject</ThemedText>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void approve(r)}
+                    disabled={busy === r.id}
+                    style={[styles.decisionBtn, { backgroundColor: BrandColors.primary, borderColor: BrandColors.primary }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Approve refund"
+                  >
+                    {busy === r.id ? (
+                      <ActivityIndicator size="small" color={BrandColors.white} />
+                    ) : (
+                      <ThemedText style={[styles.smallBtnText, { color: BrandColors.white }]}>Approve</ThemedText>
+                    )}
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
+          );
+        }}
+      />
+    );
+  } else {
+    body = (
+      <FlatList
+        data={payouts}
+        keyExtractor={(p) => p.id}
+        refreshControl={refreshControl}
+        contentContainerStyle={styles.listContent}
+        ListHeaderComponent={
+          <View style={styles.content}>
+            <Card title="Available to pay out">
+              <ThemedText style={styles.bigMoney}>
+                {money(summary.payout.availableBalance, currency)}
+              </ThemedText>
+              <ThemedText style={styles.cardText} themeColor="textSecondary">
+                {payoutStatusLine(summary.payout, currency)}
+              </ThemedText>
+              {account ? (
+                <ThemedText style={styles.cardText} themeColor="textSecondary">
+                  To {payoutAccountLabel(account)}
+                  {account.verificationStatus === "VERIFIED" ? "" : " (awaiting verification)"}
+                </ThemedText>
+              ) : (
+                <ThemedText style={styles.cardText} themeColor="textSecondary">
+                  You don&apos;t have a payout account yet. Add one to get paid.
+                </ThemedText>
+              )}
+              <PrimaryButton
+                label="Request payout"
+                onPress={requestPayout}
+                loading={busy === "payout"}
+                disabled={!summary.payout.eligible || !account}
+              />
+            </Card>
+            {payouts.length ? (
+              <ThemedText style={styles.sectionLabel} themeColor="textSecondary">
+                History
+              </ThemedText>
+            ) : null}
+          </View>
+        }
+        renderItem={({ item: p }) => (
+          <View style={[styles.row, { borderBottomColor: theme.border }]}>
+            <View style={styles.rowMain}>
+              <View style={styles.rowTitleLine}>
+                <ThemedText style={styles.rowTitle}>{money(p.netPayoutAmount, p.currencyCode)}</ThemedText>
+                <StatusChip label={payoutStatusLabel(p.status)} tone={payoutStatusTone(p.status)} />
+              </View>
+              <ThemedText style={styles.rowSub} themeColor="textSecondary">
+                {payoutDescription(p)}
+              </ThemedText>
+              {p.failureReason ? (
+                <ThemedText style={[styles.rowSub, { color: theme.error }]}>{p.failureReason}</ThemedText>
+              ) : null}
+            </View>
+          </View>
+        )}
+      />
+    );
+  }
+
+  return (
+    <ThemedView style={styles.root}>
+      <StatusBar style="auto" />
+      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
+        {header}
+        {!loading && !loadError && currency ? tabBar : null}
+        {body}
+      </SafeAreaView>
+      {prompt ? <ReasonSheet prompt={prompt} onClose={() => setPrompt(null)} /> : null}
+    </ThemedView>
+  );
+}
+
+// ── pieces ──────────────────────────────────────────────────────────────────
+
+function Stat({ label, value }: { label: string; value: number }) {
+  const theme = useTheme();
+  return (
+    <View style={[styles.stat, { backgroundColor: theme.backgroundElement }]}>
+      <ThemedText style={styles.statValue}>{value}</ThemedText>
+      <ThemedText style={styles.statLabel} themeColor="textSecondary">
+        {label}
+      </ThemedText>
+    </View>
+  );
+}
+
+function Card({ title, children }: { title: string; children: React.ReactNode }) {
+  const theme = useTheme();
+  return (
+    <View style={[styles.card, { borderColor: theme.border, backgroundColor: theme.background }]}>
+      <ThemedText style={styles.cardTitle} accessibilityRole="header">
+        {title}
+      </ThemedText>
+      {children}
+    </View>
+  );
+}
+
+function ReasonSheet({ prompt, onClose }: { prompt: ReasonPrompt; onClose: () => void }) {
+  const theme = useTheme();
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const submit = async () => {
+    const value = text.trim();
+    if (prompt.required && !value) {
+      setError("Please add a reason.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    const failure = await prompt.onSubmit(value);
+    setSaving(false);
+    if (failure) setError(failure);
+    else onClose();
+  };
+  return (
+    <Sheet
+      visible
+      title={prompt.title}
+      onClose={onClose}
+      footer={
+        <View style={styles.sheetFooter}>
+          {error ? (
+            <ThemedText style={[styles.error, { color: theme.error }]} accessibilityRole="alert">
+              {error}
+            </ThemedText>
+          ) : null}
+          <PrimaryButton label={prompt.confirmLabel} onPress={() => void submit()} loading={saving} />
+        </View>
+      }
+    >
+      <ThemedText style={styles.cardTitle}>{prompt.label}</ThemedText>
+      <TextInput
+        value={text}
+        onChangeText={setText}
+        multiline
+        maxLength={2000}
+        accessibilityLabel={prompt.label}
+        placeholderTextColor={theme.textSecondary}
+        style={[
+          styles.reasonInput,
+          { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
+        ]}
+      />
+    </Sheet>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.two,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  backBtn: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  headerCopy: { flex: 1, minWidth: 0 },
+  headerTitle: { fontSize: 17, fontWeight: "700" },
+  headerSub: { fontSize: 13 },
+  tabBar: { flexDirection: "row", borderBottomWidth: StyleSheet.hairlineWidth },
+  tab: { flex: 1, alignItems: "center", minHeight: 44, justifyContent: "flex-end", paddingTop: Spacing.two },
+  tabLabelRow: { flexDirection: "row", alignItems: "center", gap: 4, paddingBottom: Spacing.two },
+  tabLabel: { fontSize: 14, fontWeight: "500" },
+  tabBadge: { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: "center", justifyContent: "center" },
+  tabBadgeText: { color: BrandColors.white, fontSize: 11, lineHeight: 14, fontWeight: "800" },
+  tabLine: { height: 2, width: 32, borderRadius: 1 },
+  content: { padding: Spacing.three, gap: Spacing.three },
+  listContent: { paddingBottom: Spacing.six },
+  emptyContent: { flexGrow: 1 },
+  banner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.two,
+    padding: Spacing.three,
+    borderRadius: BorderRadius.lg,
+  },
+  bannerText: { flex: 1, fontSize: 13, fontWeight: "700" },
+  stats: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
+  stat: { flexGrow: 1, flexBasis: "45%", borderRadius: BorderRadius.lg, padding: Spacing.three, gap: 2 },
+  statValue: { fontSize: 22, lineHeight: 28, fontWeight: "800" },
+  statLabel: { fontSize: 13 },
+  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: BorderRadius.lg, padding: Spacing.three, gap: Spacing.two },
+  cardTitle: { fontSize: 15, fontWeight: "700" },
+  cardText: { fontSize: 14, lineHeight: 20 },
+  bigMoney: { fontSize: 28, lineHeight: 34, fontWeight: "800" },
+  linkBtn: { minHeight: 36, justifyContent: "center", alignSelf: "flex-start" },
+  link: { fontSize: 14, fontWeight: "700" },
+  sectionLabel: { fontSize: 12, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.5 },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.three,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  refundRow: {
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.three,
+    gap: 4,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  rowMain: { flex: 1, minWidth: 0, gap: 2 },
+  rowTitleLine: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
+  rowTitle: { fontSize: 15, fontWeight: "700" },
+  rowSub: { fontSize: 13, lineHeight: 18 },
+  reason: { fontSize: 14, lineHeight: 20, fontStyle: "italic" },
+  smallBtn: {
+    minHeight: 36,
+    paddingHorizontal: Spacing.three,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  smallBtnText: { fontSize: 13, fontWeight: "700" },
+  decisionRow: { flexDirection: "row", gap: Spacing.two, marginTop: Spacing.two },
+  decisionBtn: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  footer: { paddingVertical: Spacing.four },
+  sheetFooter: { gap: Spacing.two },
+  error: { fontSize: 13, lineHeight: 18 },
+  reasonInput: {
+    marginTop: Spacing.two,
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.three,
+    minHeight: 96,
+    textAlignVertical: "top",
+    fontSize: 15,
+  },
+});
