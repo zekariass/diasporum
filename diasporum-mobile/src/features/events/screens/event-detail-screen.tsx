@@ -848,6 +848,15 @@ export default function EventDetailScreen() {
                     }
                   />
                 )}
+                {!isDraft && !cancelled && (
+                  <ManageBtn
+                    label="Check in"
+                    icon="qr-code-outline"
+                    onPress={() =>
+                      router.push(`/(app)/events/check-in/${e.id}` as never)
+                    }
+                  />
+                )}
                 {!isDraft && (
                   <ManageBtn
                     label="Sales"

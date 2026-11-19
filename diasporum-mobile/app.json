@@ -57,6 +57,15 @@
       ],
       "expo-asset",
       [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Diasporum to use the camera to scan tickets when checking people in to your events.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ],
+      [
         "@stripe/stripe-react-native",
         {
           "enableGooglePay": false

@@ -337,3 +337,38 @@ export interface OrganiserRefundRequest {
   refundType: "ORGANISER_INITIATED" | "EVENT_CANCELLED";
   reason: string;
 }
+
+// ── Door check-in (TicketCheckInService records) ─────────────────────────────
+
+export type ScanOutcome =
+  | "VALID"
+  | "ALREADY_CHECKED_IN"
+  | "INVALID"
+  | "REFUNDED"
+  | "CANCELLED"
+  | "EXPIRED"
+  | "TRANSFERRED";
+
+/** POST /api/v1/tickets/check-in body (and batch items). */
+export interface TicketScan {
+  /** Scanned QR payload; or `ticketCode` for manual entry. */
+  qrPayload?: string;
+  ticketCode?: string;
+  /** The event being scanned for — a ticket for another event is INVALID. */
+  eventId: string;
+  deviceId?: string;
+  /** Device time; only honoured by the offline batch sync. */
+  scannedAt?: string;
+}
+
+/** Every scan — including re-scans — answers 200 with one of these. */
+export interface TicketScanResult {
+  scanResult: ScanOutcome | string;
+  ticketId: string | null;
+  eventId: string | null;
+  ticketCode: string | null;
+  holderName: string | null;
+  ticketTypeName: string | null;
+  checkedInAt: string | null;
+  logged: boolean;
+}
