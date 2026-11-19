@@ -9,7 +9,8 @@
  * - "Checked in / sold" counter from the sales summary, plus recent scans.
  * - No connection: the scan is queued and synced through the offline batch
  *   endpoint (device time preserved) automatically or via "Sync now". The
- *   queue lives for as long as the scanner screen is open.
+ *   queue is kept on the device (per user and event), so it survives leaving
+ *   the scanner or restarting the app, and syncs when the scanner reopens.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -50,6 +51,7 @@ import {
   scanView,
   type ScanView,
 } from "../utils/check-in";
+import { loadOfflineScans, saveOfflineScans } from "../utils/offline-scan-store";
 
 const SYNC_EVERY_MS = 20_000;
 
@@ -66,7 +68,8 @@ function isOffline(err: unknown): boolean {
 export default function EventCheckInScreen() {
   const theme = useTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { apiClient } = useSession();
+  const { apiClient, session } = useSession();
+  const userId = session?.me.id ?? "";
   const api = useMemo(() => createCheckInApi(apiClient), [apiClient]);
   const eventApi = useMemo(() => createEventApi(apiClient), [apiClient]);
   const salesApi = useMemo(() => createTicketSalesApi(apiClient), [apiClient]);
@@ -82,6 +85,7 @@ export default function EventCheckInScreen() {
   const [recent, setRecent] = useState<RecentScan[]>([]);
   const [queue, setQueue] = useState<TicketScan[]>([]);
   const [syncing, setSyncing] = useState(false);
+  const [restored, setRestored] = useState(false);
   const busy = useRef(false);
   const last = useRef<{ code: string; at: number } | null>(null);
   const queueRef = useRef<TicketScan[]>([]);
@@ -143,6 +147,30 @@ export default function EventCheckInScreen() {
     const t = setInterval(() => void syncQueue(), SYNC_EVERY_MS);
     return () => clearInterval(t);
   }, [queue.length, syncQueue]);
+
+  // Restore scans saved offline in an earlier session, then keep the device
+  // copy in step with the queue (cleared as scans sync).
+  useEffect(() => {
+    let cancelled = false;
+    void loadOfflineScans(userId, id).then((saved) => {
+      if (cancelled) return;
+      setQueue((q) => saved.reduce(enqueueOffline, q));
+      setRestored(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, id]);
+
+  useEffect(() => {
+    if (restored) void saveOfflineScans(userId, id, queue);
+  }, [restored, userId, id, queue]);
+
+  useEffect(() => {
+    if (restored) void Promise.resolve().then(syncQueue);
+    // Only once, right after restoring — the interval handles later retries.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restored]);
 
   const submit = useCallback(
     async (raw: string, kind: "qr" | "manual") => {
@@ -286,7 +314,7 @@ export default function EventCheckInScreen() {
             <View style={[styles.offline, { backgroundColor: theme.backgroundElement }]}>
               <Ionicons name="cloud-offline-outline" size={18} color={theme.textSecondary} />
               <ThemedText style={styles.offlineText}>
-                {queue.length} scan{queue.length === 1 ? "" : "s"} waiting to sync
+                {queue.length} scan{queue.length === 1 ? "" : "s"} saved on this device, waiting to sync
               </ThemedText>
               <Pressable
                 onPress={() => void syncQueue()}

@@ -12,7 +12,9 @@ import { ApiError } from "@/core/api/api-error";
 import EventCheckInScreen from "@/features/events/screens/event-check-in-screen";
 import { createCheckInApi } from "@/features/events/services/check-in-api";
 import type { TicketScanResult } from "@/features/events/types/ticket-types";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { batches, enqueueOffline, isRepeatScan, scanView } from "@/features/events/utils/check-in";
+import { queueKey } from "@/features/events/utils/offline-scan-store";
 
 jest.setTimeout(20000);
 
@@ -20,6 +22,9 @@ const mockClient = { get: jest.fn(), post: jest.fn(), put: jest.fn(), patch: jes
 const mockPermission = { current: { granted: true, canAskAgain: true } as { granted: boolean; canAskAgain: boolean } };
 const mockRequest = jest.fn();
 
+jest.mock("@react-native-async-storage/async-storage", () =>
+  jest.requireActual("@react-native-async-storage/async-storage/jest/async-storage-mock"),
+);
 jest.mock("@/global.css", () => ({}));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
@@ -121,8 +126,9 @@ async function mount() {
 }
 
 describe("EventCheckInScreen", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await AsyncStorage.clear();
     mockPermission.current = { granted: true, canAskAgain: true };
     routeGets();
   });
@@ -172,7 +178,13 @@ describe("EventCheckInScreen", () => {
     await mount();
     await fireEvent.press(await screen.findByLabelText("scan QR-A"));
     expect((await screen.findAllByText("Saved offline")).length).toBeGreaterThan(0);
-    expect(screen.getByText("1 scan waiting to sync")).toBeTruthy();
+    expect(screen.getByText("1 scan saved on this device, waiting to sync")).toBeTruthy();
+    // Kept on the device so it survives leaving the scanner.
+    await waitFor(async () =>
+      expect(JSON.parse((await AsyncStorage.getItem(queueKey("me", "e1"))) ?? "[]")).toEqual([
+        expect.objectContaining({ qrPayload: "QR-A" }),
+      ]),
+    );
     await fireEvent.press(screen.getByLabelText("Sync now"));
     await waitFor(() =>
       expect(mockClient.post).toHaveBeenCalledWith(
@@ -182,6 +194,25 @@ describe("EventCheckInScreen", () => {
       ),
     );
     await waitFor(() => expect(screen.queryByText(/waiting to sync/)).toBeNull());
+    await waitFor(async () => expect(await AsyncStorage.getItem(queueKey("me", "e1"))).toBeNull());
+  });
+
+  it("restores scans saved offline earlier and syncs them on open", async () => {
+    await AsyncStorage.setItem(
+      queueKey("me", "e1"),
+      JSON.stringify([{ eventId: "e1", qrPayload: "QR-SAVED", scannedAt: "2026-06-01T18:00:00Z" }]),
+    );
+    mockClient.post.mockResolvedValue({ items: [result({ holderName: "Abebe K." })] });
+    await mount();
+    await waitFor(() =>
+      expect(mockClient.post).toHaveBeenCalledWith(
+        "/api/v1/tickets/check-in/batch",
+        { scans: [{ eventId: "e1", qrPayload: "QR-SAVED", scannedAt: "2026-06-01T18:00:00Z" }] },
+        { authenticated: true },
+      ),
+    );
+    expect((await screen.findAllByText(/Abebe K\./)).length).toBeGreaterThan(0);
+    await waitFor(async () => expect(await AsyncStorage.getItem(queueKey("me", "e1"))).toBeNull());
   });
 
   it("asks for the camera and still allows typed codes", async () => {
