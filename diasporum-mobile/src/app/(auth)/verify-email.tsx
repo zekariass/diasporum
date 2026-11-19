@@ -4,20 +4,24 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Link, useLocalSearchParams } from 'expo-router';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
+import { useTheme } from '@/hooks/use-theme';
 import { PrimaryButton } from '@/shared/components/primary-button';
+import {
+  AuthFooterLink,
+  AuthHeading,
+  AuthScreen,
+  authStyles,
+  ErrorBanner,
+} from '@/features/authentication/components/auth-screen';
+import { StatusIllustration } from '@/features/authentication/components/status-illustration';
 import { createAuthApi } from '@/features/authentication/services/auth-api';
 import { createApiClient } from '@/core/api/api-client';
 import { useAuth } from '@/core/auth/auth-provider';
 import { ApiError } from '@/core/api/api-error';
-import { BrandColors } from '@/shared/theme/colors';
-import { Spacing } from '@/shared/theme/spacing';
-import { useTheme } from '@/hooks/use-theme';
 
 const RESEND_COOLDOWN_S = 60;
 
@@ -77,63 +81,61 @@ export default function VerifyEmailScreen() {
     }
   };
 
-  return (
-    <ThemedView style={styles.root}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedText type="title" style={styles.center}>
-          {verified ? 'Email verified' : verifying ? 'Verifying…' : 'Check your email'}
-        </ThemedText>
+  const toLogin = () => router.replace('/(auth)/login' as never);
 
-        <View style={styles.body}>
-          {verified ? (
-            <ThemedText style={styles.center}>
-              Your email is confirmed. You can sign in now.
-            </ThemedText>
-          ) : verifying ? (
-            <ThemedText style={[styles.center, { color: theme.textSecondary }]}>
-              Confirming your verification link…
-            </ThemedText>
-          ) : (
-            <>
-              {verifyError ? (
-                <ThemedText style={styles.errorText}>{verifyError}</ThemedText>
-              ) : (
-                <ThemedText style={[styles.center, { color: theme.textSecondary }]}>
-                  We sent a verification link{email ? ` to ${email}` : ''}. Open it
-                  on this device to activate your account.
-                </ThemedText>
-              )}
-              {resent ? (
-                <ThemedText style={[styles.center, { color: BrandColors.primary }]}>
-                  Verification email resent.
-                </ThemedText>
-              ) : null}
-              {email ? (
-                <PrimaryButton
-                  label={cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend email'}
-                  onPress={() => void resend()}
-                  loading={sending}
-                  disabled={cooldown > 0 || sending}
-                  variant="secondary"
-                />
-              ) : null}
-            </>
-          )}
+  if (verifying) {
+    return (
+      <AuthScreen>
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={theme.primary} />
+          <ThemedText style={styles.centerText} themeColor="textSecondary">
+            Confirming your verification link…
+          </ThemedText>
         </View>
+      </AuthScreen>
+    );
+  }
 
-        <Link href="/(auth)/login" style={styles.link}>
-          {verified ? 'Continue to sign in' : 'Back to sign in'}
-        </Link>
-      </SafeAreaView>
-    </ThemedView>
+  if (verified) {
+    return (
+      <AuthScreen>
+        <StatusIllustration icon="checkmark" tone="success" />
+        <AuthHeading title="Email verified" subtitle="Your email is confirmed. You can log in now." />
+        <PrimaryButton label="Continue to log in" onPress={toLogin} style={authStyles.cta} />
+      </AuthScreen>
+    );
+  }
+
+  return (
+    <AuthScreen onBack={toLogin}>
+      <StatusIllustration icon="mail-unread-outline" tone={verifyError && token ? 'error' : 'brand'} />
+      <AuthHeading
+        title={verifyError && token ? 'Link not valid' : 'Check your email'}
+        subtitle={`We sent a verification link${email ? ` to ${email}` : ''}. Open it on this device to activate your account.`}
+      />
+      {verifyError ? <ErrorBanner message={verifyError} /> : null}
+      {resent ? (
+        <ThemedText style={[styles.resent, { color: theme.success }]}>
+          Verification email resent.
+        </ThemedText>
+      ) : null}
+      {email ? (
+        <PrimaryButton
+          label={cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend email'}
+          onPress={() => void resend()}
+          loading={sending}
+          disabled={cooldown > 0 || sending}
+          variant="secondary"
+          style={authStyles.cta}
+        />
+      ) : null}
+      <AuthFooterLink prompt="Already verified?" action="Log in" onPress={toLogin} />
+    </AuthScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  safeArea: { flex: 1, paddingHorizontal: Spacing.four, justifyContent: 'center', gap: Spacing.five },
-  center: { textAlign: 'center' },
-  body: { gap: Spacing.three, alignSelf: 'center', maxWidth: 380, width: '100%' },
-  errorText: { color: '#DC2626', textAlign: 'center' },
-  link: { color: BrandColors.primary, fontWeight: '600', textAlign: 'center' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, paddingVertical: 64 },
+  centerText: { fontSize: 15, textAlign: 'center' },
+  resent: { fontSize: 14, fontWeight: '600' },
 });

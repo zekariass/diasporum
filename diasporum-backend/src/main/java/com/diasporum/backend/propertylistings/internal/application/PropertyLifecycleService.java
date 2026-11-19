@@ -106,6 +106,8 @@ public class PropertyLifecycleService {
         // resend the owning account and can never transfer somebody else's listing.
         var effective = withOwnership(command, current);
         var type = validate(actor, effective);
+        UUID previousAddressId = jdbc.queryForObject("SELECT address_id FROM property_listings"
+                + " WHERE id=?", UUID.class, propertyId);
         UUID addressId = effective.address() == null ? null
                 : createAddress(actor, effective.countryId(), effective.address());
         String attributesJson = attributes.validate(effective.additionalAttributes(),
@@ -129,6 +131,11 @@ public class PropertyLifecycleService {
                 effective.rentalDeposit(), effective.billsIncluded(),
                 effective.minimumTenancyMonths(), sqlDate(effective), effective.tenure(),
                 effective.conditionKey(), propertyId);
+        if (previousAddressId != null && !previousAddressId.equals(addressId)) {
+            // Each listing address is created exclusively for that listing and holds
+            // the exact (PRIVATE) street address/coordinates: never leave it orphaned.
+            jdbc.update("DELETE FROM addresses WHERE id=?", previousAddressId);
+        }
         replaceAssociations(propertyId, effective);
         return queryService.detail(actor, propertyId);
     }

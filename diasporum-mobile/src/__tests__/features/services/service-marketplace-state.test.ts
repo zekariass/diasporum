@@ -1,13 +1,23 @@
 import { mergeProviders } from "@/features/services/screens/provider-collection-screen";
-import { mergeRequests } from "@/features/services/screens/request-collection-screen";
+import {
+  canFindWork,
+  mergeRequests,
+} from "@/features/services/screens/request-collection-screen";
+import { onboardingProgress } from "@/features/services/screens/provider-detail-screen";
 import { mergeResponses } from "@/features/services/screens/response-collection-screen";
 import { validateReview } from "@/features/services/screens/review-editor-screen";
-import { buildCategorySections } from "@/features/services/screens/services-screen";
+import {
+  buildCategorySections,
+  requestCreateRoute,
+} from "@/features/services/screens/services-screen";
 import {
   validateQuoteForm,
   type QuoteFormState,
 } from "@/features/services/screens/quote-collection-screen";
-import type { ServiceCategory } from "@/features/services/types/service-marketplace-types";
+import type {
+  ServiceCategory,
+  ServiceProvider,
+} from "@/features/services/types/service-marketplace-types";
 
 jest.mock("expo-router", () => ({
   useLocalSearchParams: jest.fn(() => ({})),
@@ -123,5 +133,33 @@ describe("Service Marketplace client state", () => {
     );
     expect(validateReview(1, "x".repeat(4000))).toBeNull();
     expect(validateReview(5, "Clear communication")).toBeNull();
+  });
+
+  it("builds request-wizard deep links with optional location", () => {
+    expect(requestCreateRoute()).toBe("/(app)/services/requests/create");
+    expect(requestCreateRoute("cat-1", "svc-1")).toBe(
+      "/(app)/services/requests/create?categoryId=cat-1&serviceId=svc-1",
+    );
+    expect(
+      requestCreateRoute("cat-1", "svc-1", { latitude: 52.5, longitude: -0.12 }),
+    ).toBe(
+      "/(app)/services/requests/create?categoryId=cat-1&serviceId=svc-1&latitude=52.5&longitude=-0.12",
+    );
+  });
+
+  it("only lets approved, active providers look for work", () => {
+    const base = { onboardingStatus: "APPROVED", status: "ACTIVE" } as ServiceProvider;
+    expect(canFindWork(base)).toBe(true);
+    expect(canFindWork({ ...base, status: "PAUSED" })).toBe(false);
+    expect(canFindWork({ ...base, onboardingStatus: "SUBMITTED" })).toBe(false);
+  });
+
+  it("maps provider onboarding status to tracker progress", () => {
+    const provider = (onboardingStatus: ServiceProvider["onboardingStatus"]) =>
+      ({ onboardingStatus }) as ServiceProvider;
+    expect(onboardingProgress(provider("DRAFT"))).toMatchObject({ step: 0, failed: false });
+    expect(onboardingProgress(provider("SUBMITTED"))).toMatchObject({ step: 1, failed: false });
+    expect(onboardingProgress(provider("REJECTED"))).toMatchObject({ step: 1, failed: true, tone: "error" });
+    expect(onboardingProgress(provider("APPROVED"))).toMatchObject({ step: 3, tone: "success" });
   });
 });

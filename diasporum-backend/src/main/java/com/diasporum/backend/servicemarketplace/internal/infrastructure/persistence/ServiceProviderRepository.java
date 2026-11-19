@@ -150,6 +150,14 @@ public class ServiceProviderRepository {
         return jdbc.query(sql.toString(), ServiceProviderRepository::provider, args.toArray());
     }
 
+    /** Whether the request's location lies inside this provider's service radius. */
+    public boolean servesRequestLocation(UUID providerId, UUID requestId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM service_providers sp "
+                + "JOIN service_requests sr ON sr.id=? WHERE sp.id=? "
+                + "AND ST_DWithin(sr.location,sp.base_location,sp.radius_km*1000))",
+                Boolean.class, requestId, providerId));
+    }
+
     public Optional<Provider> eligibleProviderForRequest(UUID actorUserId, UUID requestId) {
         return jdbc.query("SELECT " + COLS + " FROM service_providers sp "
                 + "JOIN service_requests sr ON sr.id=? "

@@ -13,6 +13,7 @@ import type {
   CreatePollRequest,
   CreatePostRequest,
   FeedPage,
+  FeedPostFilter,
   MinePage,
   Poll,
   PostRow,
@@ -41,9 +42,10 @@ export function createFeedApi(client: ApiClient) {
       cursor?: string,
       size = 20,
       tag?: string,
+      postType?: FeedPostFilter,
     ) =>
       client.get<FeedPage>(
-        `/api/v1/feed/community?communityId=${communityId}&mode=${mode}${categoryId ? `&categoryId=${categoryId}` : ""}${tag ? `&tag=${encodeURIComponent(tag)}` : ""}&size=${size}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+        `/api/v1/feed/community?communityId=${communityId}&mode=${mode}${categoryId ? `&categoryId=${categoryId}` : ""}${tag ? `&tag=${encodeURIComponent(tag)}` : ""}${postType ? `&postType=${postType}` : ""}&size=${size}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
         { authenticated: true },
       ),
 
@@ -107,6 +109,13 @@ export function createFeedApi(client: ApiClient) {
     memberCount: (communityId: string) =>
       client.get<{ total: number }>(
         `/api/v1/communities/${communityId}/members?page=0&size=1`,
+        { authenticated: true },
+      ),
+
+    /** Another member's published posts (profile screen), audience-gated. */
+    authorPosts: (authorId: string, cursor?: string, size = 20) =>
+      client.get<FeedPage>(
+        `/api/v1/feed/authors/${authorId}/posts?size=${size}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
         { authenticated: true },
       ),
 

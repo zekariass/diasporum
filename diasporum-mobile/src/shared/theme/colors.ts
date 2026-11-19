@@ -14,6 +14,9 @@ export const BrandColors = {
   white: '#FFFFFF',
   black: '#000000',
 
+  /** Like / heart reaction (posts, comments, reels) */
+  reaction: '#FF3040',
+
   /** Semantic */
   success: '#16A34A',
   successSurface: '#DCFCE7',

@@ -56,17 +56,19 @@ const mockFeedState = {
   items: [] as FeedItem[],
   categories: [],
   categoryId: null,
+  postType: null,
   loading: false,
   refreshing: false,
   loadingMore: false,
   error: null,
   updatePost: jest.fn(),
-  deletePost: jest.fn(),
+  deletePost: jest.fn(() => Promise.resolve(true)),
   react: jest.fn(),
   toggleSave: jest.fn(),
   loadMore: jest.fn(),
   refresh: jest.fn(),
   setCategory: jest.fn(),
+  setPostType: jest.fn(),
 };
 
 jest.mock("@/global.css", () => ({}));
@@ -113,6 +115,7 @@ jest.mock("@/features/feed/components/composer-bar", () => ({
 }));
 jest.mock("@/features/feed/components/feed-controls", () => ({
   CategoryFilter: () => null,
+  FeedModeTabs: () => null,
 }));
 jest.mock("@/features/feed/components/media-image", () => ({
   MediaImage: () => null,
@@ -576,11 +579,18 @@ describe("Feed Poll workflows", () => {
     expect(mockFeedState.refresh).not.toHaveBeenCalled();
   });
 
-  it("routes the Poll feature to the Poll composer deep link", async () => {
+  it("filters the feed to polls from the Polls tab instead of opening the composer", async () => {
     await mount(<HomeFeedScreen />);
     await fireEvent.press(screen.getByLabelText("Polls"));
-    expect(mockRouter.push).toHaveBeenCalledWith(
+    await waitFor(() =>
+      expect(mockFeedState.setPostType).toHaveBeenCalledWith("POLL"),
+    );
+    expect(mockRouter.push).not.toHaveBeenCalledWith(
       "/(app)/posts/create?mode=poll",
+    );
+    await fireEvent.press(screen.getByLabelText("Help"));
+    await waitFor(() =>
+      expect(mockFeedState.setPostType).toHaveBeenCalledWith("COMMUNITY_HELP"),
     );
   });
 

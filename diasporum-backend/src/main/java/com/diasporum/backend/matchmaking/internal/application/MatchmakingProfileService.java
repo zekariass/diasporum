@@ -1,5 +1,6 @@
 package com.diasporum.backend.matchmaking.internal.application;
 
+import com.diasporum.backend.media.MediaApi;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ProfileCommand;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ProfileView;
 import com.diasporum.backend.matchmaking.internal.infrastructure.persistence.MatchmakingRepository;
@@ -59,14 +60,16 @@ public class MatchmakingProfileService {
     private final MatchmakingAccess access;
     private final MatchmakingPhotoService photos;
     private final MatchmakingProperties properties;
+    private final MediaApi media;
 
     public MatchmakingProfileService(MatchmakingRepository repository,
             MatchmakingAccess access, MatchmakingPhotoService photos,
-            MatchmakingProperties properties) {
+            MatchmakingProperties properties, MediaApi media) {
         this.repository = repository;
         this.access = access;
         this.photos = photos;
         this.properties = properties;
+        this.media = media;
     }
 
     @Transactional(readOnly = true)
@@ -84,7 +87,9 @@ public class MatchmakingProfileService {
         if (command == null) throw MatchmakingSupport.bad("INVALID_MATCHMAKING_PROFILE");
         repository.actorLock(actor);
         repository.profile(actor).ifPresent(current -> {
-            if ("DRAFT".equals(command.status()) && !"DRAFT".equals(current.status())) {
+            // A deleted (erased) profile can be created again from scratch.
+            if ("DRAFT".equals(command.status()) && !"DRAFT".equals(current.status())
+                    && !"DELETED".equals(current.status())) {
                 throw MatchmakingSupport.conflict("MATCHMAKING_PROFILE_NOT_EDITABLE");
             }
             if ("REJECTED".equals(current.verificationStatus()) || "REVOKED".equals(current.verificationStatus())) {
@@ -103,7 +108,7 @@ public class MatchmakingProfileService {
                 command.anonymousAlias(), command.status());
         validate(actor, normalized);
         repository.profile(actor).ifPresent(current -> {
-            if ("SUSPENDED".equals(current.status()) || "DELETED".equals(current.status())) {
+            if ("SUSPENDED".equals(current.status())) {
                 throw MatchmakingSupport.conflict("MATCHMAKING_PROFILE_NOT_EDITABLE");
             }
         });
@@ -122,12 +127,26 @@ public class MatchmakingProfileService {
         return profile(actor);
     }
 
+    /**
+     * Deletes the member's dating profile: live matches close, and religion,
+     * family, lifestyle, location, photos (incl. blurred derivatives),
+     * preferences and swipe behaviour are erased (V44
+     * matchmaking_erase_profile_data). Erasure is not eligibility-gated — a
+     * member who is no longer eligible (or is suspended) can still delete.
+     * A minimal tombstone remains so matches/history/reports stay intact and a
+     * moderation suspension or verification rejection cannot be bypassed by
+     * delete-and-recreate; otherwise the member may create a new profile.
+     */
     @Transactional
     public void delete(UUID actor) {
-        access.requireAdult(actor);
+        repository.actorLock(actor);
         if (repository.profile(actor).isEmpty()) return;
+        List<UUID> mediaIds = repository.matchmakingMediaIds(actor);
         repository.closeActiveMatchesForUser(actor);
-        repository.markProfileDeleted(actor);
+        repository.eraseProfileData(actor);
+        for (UUID mediaId : mediaIds) {
+            media.deleteAsset(actor, mediaId);
+        }
     }
 
     private void validate(UUID actor, ProfileCommand c) {

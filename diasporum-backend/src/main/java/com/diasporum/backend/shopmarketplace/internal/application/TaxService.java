@@ -95,29 +95,101 @@ public class TaxService {
                 UUID.class, providerKey, result.providerCalculationId());
     }
 
-    /** Commits the stored calculation once the order exists and links per-item tax lines. */
-    public void commit(UUID taxCalculationId, UUID orderId, Map<UUID, TaxProvider.LineTax> itemTaxes,
-            Map<UUID, TaxProvider.LineTax> sellerOrderShippingTaxes, Map<UUID, UUID> itemToSellerOrder,
-            Map<UUID, UUID> sellerOrderSeller, String currency) {
-        jdbc.update("UPDATE tax_calculations SET order_id=?,status='COMMITTED',committed_at=now() WHERE id=?", orderId,
-                taxCalculationId);
-        itemTaxes.forEach((orderItemId, tax) -> insertLine(taxCalculationId, orderItemId,
-                itemToSellerOrder.get(orderItemId), "ITEM", tax, currency, sellerOrderSeller.get(itemToSellerOrder.get(orderItemId))));
-        sellerOrderShippingTaxes.forEach((sellerOrderId, tax) -> insertLine(taxCalculationId, null, sellerOrderId, "SHIPPING",
-                tax, currency, sellerOrderSeller.get(sellerOrderId)));
+    // Calculations are committed and their per-line taxable/tax amounts linked at order creation by
+    // OrderLifecycleService.linkTax.
+
+    /**
+     * Files committed calculations of paid orders as provider tax transactions (e.g. Stripe Tax),
+     * so liability is reported to the provider, not only calculated. Each row is retried up to
+     * {@code MAX_TRANSACTION_ATTEMPTS} times under a stable idempotency key; failures are kept on
+     * the row for operators. Refund-driven tax reversals are not filed yet.
+     */
+    public int recordPaidTransactions() {
+        List<TaxProvider> recording = providers.stream().filter(TaxProvider::recordsTransactions)
+                .filter(TaxProvider::available).toList();
+        int recorded = 0;
+        for (TaxProvider provider : recording) {
+            for (Object[] row : jdbc.query("SELECT tc.id,tc.provider_calculation_id,o.order_number FROM tax_calculations tc "
+                    + "JOIN orders o ON o.id=tc.order_id WHERE tc.status='COMMITTED' AND tc.provider_transaction_id IS NULL "
+                    + "AND tc.provider_key=? AND tc.transaction_attempts<? AND EXISTS(SELECT 1 FROM marketplace_payments mp "
+                    + "WHERE mp.order_id=o.id AND mp.status IN ('SUCCEEDED','PARTIALLY_REFUNDED')) "
+                    + "ORDER BY tc.committed_at LIMIT 50", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
+                            rs.getString(2), rs.getString(3)}, provider.key(), MAX_TRANSACTION_ATTEMPTS)) {
+                UUID calculationId = (UUID) row[0];
+                try {
+                    String transactionId = provider.recordTransaction((String) row[1], (String) row[2],
+                            "tax-transaction:" + calculationId);
+                    if (transactionId == null || transactionId.isBlank()) {
+                        throw new IllegalStateException("provider returned no transaction id");
+                    }
+                    jdbc.update("UPDATE tax_calculations SET provider_transaction_id=?,transaction_recorded_at=now(),"
+                            + "transaction_last_error=NULL WHERE id=? AND provider_transaction_id IS NULL",
+                            transactionId, calculationId);
+                    recorded++;
+                } catch (RuntimeException e) {
+                    String message = String.valueOf(e.getMessage());
+                    jdbc.update("UPDATE tax_calculations SET transaction_attempts=transaction_attempts+1,"
+                            + "transaction_last_error=? WHERE id=?", message.substring(0, Math.min(500, message.length())),
+                            calculationId);
+                }
+            }
+        }
+        return recorded;
     }
 
-    private void insertLine(UUID calculationId, UUID orderItemId, UUID sellerOrderId, String chargeType,
-            TaxProvider.LineTax tax, String currency, UUID sellerId) {
-        jdbc.update("INSERT INTO tax_calculation_lines(tax_calculation_id,order_item_id,seller_order_id,charge_type,tax_type,"
-                + "jurisdiction_code,tax_rate,taxable_amount_minor,tax_amount_minor,currency_code) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                calculationId, orderItemId, sellerOrderId, chargeType, tax.taxType() == null ? "OTHER" : tax.taxType(),
-                tax.jurisdictionCode() == null ? "UNKNOWN" : tax.jurisdictionCode(), tax.rate(), 0, tax.taxMinor(), currency);
-        jdbc.update("INSERT INTO tax_liability_records(tax_calculation_id,seller_order_id,liable_party,liable_seller_id,"
-                + "jurisdiction_code,tax_type,decision_source,reason_snapshot) "
-                + "SELECT ?,?, CASE WHEN ? IS NULL THEN 'MARKETPLACE' ELSE 'SELLER' END, ?,?,?, 'PROVIDER', ?",
-                calculationId, sellerOrderId, sellerId, sellerId,
-                tax.jurisdictionCode() == null ? "UNKNOWN" : tax.jurisdictionCode(),
-                tax.taxType() == null ? "OTHER" : tax.taxType(), "Provider-calculated tax for checkout line");
+    /**
+     * Files a partial reversal of the order's recorded tax transaction for every succeeded refund.
+     * A refund waits until the order's transaction is recorded ({@link #recordPaidTransactions}),
+     * so refunds made before filing are reversed afterwards. Each reversal uses the refund id as
+     * its unique reference and idempotency key; after {@code MAX_TRANSACTION_ATTEMPTS} failures it
+     * is marked FAILED for manual filing.
+     */
+    public int recordRefundReversals() {
+        Map<String, TaxProvider> recording = new java.util.HashMap<>();
+        providers.stream().filter(TaxProvider::recordsTransactions).filter(TaxProvider::available)
+                .forEach(p -> recording.put(p.key(), p));
+        if (recording.isEmpty()) {
+            return 0;
+        }
+        // Queue one reversal per succeeded refund on an order whose tax transaction is recorded.
+        jdbc.update("INSERT INTO tax_transaction_reversals(tax_calculation_id,refund_id,amount_minor,currency_code) "
+                + "SELECT DISTINCT ON (r.id) tc.id,r.id,r.amount_minor,r.currency_code FROM marketplace_refunds r "
+                + "JOIN marketplace_payments mp ON mp.id=r.payment_id JOIN tax_calculations tc ON tc.order_id=mp.order_id "
+                + "AND tc.status='COMMITTED' AND tc.provider_transaction_id IS NOT NULL WHERE r.status='SUCCEEDED' "
+                + "AND r.amount_minor>0 AND tc.provider_key IN (" + String.join(",",
+                        java.util.Collections.nCopies(recording.size(), "?")) + ") "
+                + "AND NOT EXISTS(SELECT 1 FROM tax_transaction_reversals x WHERE x.refund_id=r.id) "
+                + "ORDER BY r.id,tc.committed_at DESC ON CONFLICT (refund_id) DO NOTHING",
+                recording.keySet().toArray());
+        int recorded = 0;
+        for (Object[] row : jdbc.query("SELECT x.id,x.refund_id,x.amount_minor,tc.provider_transaction_id,tc.provider_key "
+                + "FROM tax_transaction_reversals x JOIN tax_calculations tc ON tc.id=x.tax_calculation_id "
+                + "WHERE x.status='PENDING' ORDER BY x.created_at LIMIT 50", (rs, i) -> new Object[] {
+                        rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getLong(3), rs.getString(4),
+                        rs.getString(5)})) {
+            UUID reversalId = (UUID) row[0];
+            TaxProvider provider = recording.get((String) row[4]);
+            if (provider == null) {
+                continue;
+            }
+            try {
+                String providerId = provider.reverseTransaction((String) row[3], "refund-" + row[1], (Long) row[2],
+                        "tax-reversal:" + row[1]);
+                if (providerId == null || providerId.isBlank()) {
+                    throw new IllegalStateException("provider returned no reversal id");
+                }
+                jdbc.update("UPDATE tax_transaction_reversals SET status='RECORDED',provider_reversal_id=?,"
+                        + "recorded_at=now(),last_error=NULL WHERE id=? AND status='PENDING'", providerId, reversalId);
+                recorded++;
+            } catch (RuntimeException e) {
+                String message = String.valueOf(e.getMessage());
+                jdbc.update("UPDATE tax_transaction_reversals SET attempts=attempts+1,last_error=?,"
+                        + "status=CASE WHEN attempts+1>=? THEN 'FAILED' ELSE status END WHERE id=? AND status='PENDING'",
+                        message.substring(0, Math.min(500, message.length())), MAX_TRANSACTION_ATTEMPTS, reversalId);
+            }
+        }
+        return recorded;
     }
+
+    private static final int MAX_TRANSACTION_ATTEMPTS = 10;
 }

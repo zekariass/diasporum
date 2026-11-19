@@ -5,6 +5,8 @@ import com.diasporum.backend.community.CommunityApi;
 import com.diasporum.backend.feed.FeedApi;
 import com.diasporum.backend.identity.IdentityApi;
 import com.diasporum.backend.media.MediaApi;
+import com.diasporum.backend.moderation.ModerationApi;
+import com.diasporum.backend.notifications.NotificationsApi;
 import com.diasporum.backend.servicemarketplace.ServiceMarketplaceApi;
 import com.diasporum.backend.servicemarketplace.ServiceMarketplaceApi.ServiceConversationContext;
 import com.diasporum.backend.shopmarketplace.ShopMarketplaceApi;
@@ -73,12 +75,17 @@ public class MessagingService {
     private final ServiceMarketplaceApi serviceMarketplace;
     private final ShopMarketplaceApi shopMarketplace;
     private final MessagingProperties props;
+    private final ModerationApi moderation;
+    private final NotificationsApi notifications;
 
     public MessagingService(JdbcTemplate jdbc, IdentityApi identity,
             SocialApi social, CommunityApi community,
             BusinessAccountsApi businesses, FeedApi feed, MediaApi media,
             ServiceMarketplaceApi serviceMarketplace, ShopMarketplaceApi shopMarketplace,
-            MessagingProperties props) {
+            MessagingProperties props, ModerationApi moderation,
+            NotificationsApi notifications) {
+        this.moderation = moderation;
+        this.notifications = notifications;
         this.jdbc = jdbc;
         this.identity = identity;
         this.social = social;
@@ -480,13 +487,7 @@ public class MessagingService {
     }
 
     private void requireNotDmMuted(UUID userId) {
-        boolean muted = Boolean.TRUE.equals(jdbc.queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM user_mutes WHERE user_id=?"
-                        + " AND revoked_at IS NULL AND scope IN"
-                        + " ('DIRECT_MESSAGES','ALL') AND starts_at<=now()"
-                        + " AND (ends_at IS NULL OR ends_at>now()))",
-                Boolean.class, userId));
-        if (muted) {
+        if (moderation.isRestricted(userId, "DIRECT_MESSAGES", null)) {
             throw forbidden("DIRECT_MESSAGES_MUTED");
         }
     }
@@ -688,6 +689,9 @@ public class MessagingService {
             sendInternal(actor, requireConversation(convId), self,
                     cmd.initialMessage(), cmd.clientMessageId(), null,
                     requestId, List.of());
+        } else if (requestId != null) {
+            // A request without an opening message still reaches the recipient.
+            notifyRecipient(requireConversation(convId), self, actor, null, requestId);
         }
         return toView(requireConversation(convId), actor, self);
     }
@@ -710,8 +714,7 @@ public class MessagingService {
                     recipient.userId(), sender.businessAccountId(),
                     recipient.businessAccountId());
         } catch (DataIntegrityViolationException e) {
-            throw bad("MESSAGE_REQUEST_REJECTED:" + e.getMostSpecificCause()
-                    .getMessage());
+            throw bad("MESSAGE_REQUEST_REJECTED");
         }
     }
 
@@ -1282,6 +1285,7 @@ public class MessagingService {
                             + self.businessAccountId() + "\"")
                             + ",\"createdAt\":\"" + createdAt + "\"}",
                     "dm-created:" + id);
+            notifyRecipient(c, self, actor, finalBody, messageRequestId);
             return new MessageView(id, c.id(), seq, actor,
                     self.businessAccountId(), finalBody, msgType,
                     replyToMessageId, createdAt, null, savedAtts);
@@ -1290,9 +1294,9 @@ public class MessagingService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "MESSAGE_CONFLICT", e);
         } catch (DataIntegrityViolationException e) {
+            // Trigger-level rejection: stable code only, never the DB text.
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "MESSAGE_REJECTED:" + e.getMostSpecificCause().getMessage(),
-                    e);
+                    "MESSAGE_REJECTED", e);
         }
     }
 
@@ -1310,15 +1314,15 @@ public class MessagingService {
         }
         for (UUID assetId : attachmentIds) {
             var asset = media.asset(assetId)
-                    .orElseThrow(() -> bad("ATTACHMENT_NOT_FOUND:" + assetId));
+                    .orElseThrow(() -> bad("ATTACHMENT_NOT_FOUND"));
             if (!asset.ownerId().equals(owner)) {
-                throw forbidden("ATTACHMENT_NOT_OWNER:" + assetId);
+                throw forbidden("ATTACHMENT_NOT_OWNER");
             }
             if (!ATTACHMENT_PURPOSES.contains(asset.purpose())) {
-                throw bad("ATTACHMENT_INVALID_PURPOSE:" + assetId);
+                throw bad("ATTACHMENT_INVALID_PURPOSE");
             }
             if (!"READY".equals(asset.status())) {
-                throw bad("ATTACHMENT_NOT_READY:" + assetId);
+                throw bad("ATTACHMENT_NOT_READY");
             }
         }
     }
@@ -1448,7 +1452,65 @@ public class MessagingService {
             }
         }
         partners.remove(userId);  // never include self
+        // Presence must never reach (or leak to) a blocked pair, either direction.
+        partners.removeAll(social.blockedWith(userId, partners));
         return partners;
+    }
+
+    /**
+     * In-app notification for a personal counterparty. A pending request
+     * notifies once per request ({@code DM_REQUEST}); accepted threads coalesce
+     * per unread episode - the dedupe key carries the recipient's read cursor,
+     * so a burst of messages yields one {@code DM_MESSAGE} until the thread is
+     * read, and the next message after that notifies again. Muted threads never
+     * notify; blocked pairs never reach this point (send is rejected first).
+     * Business sides are reached through their inbox, not personal notifications.
+     */
+    private void notifyRecipient(ConversationRow c, Endpoint self, UUID actor,
+            String body, UUID requestId) {
+        Endpoint other = self.key().equals(c.endpointA().key())
+                ? c.endpointB() : c.endpointA();
+        if (other.business() || other.userId() == null
+                || other.userId().equals(actor)) {
+            return;
+        }
+        UUID recipient = other.userId();
+        var state = jdbc.query("SELECT COALESCE(last_read_seq,0),"
+                        + " COALESCE(muted_until>now(),false)"
+                        + " FROM direct_conversation_participants"
+                        + " WHERE conversation_id=? AND side=? AND user_id=?",
+                (rs, i) -> new Object[]{rs.getLong(1), rs.getBoolean(2)},
+                c.id(), c.sideOf(other), recipient).stream().findFirst();
+        if (state.isPresent() && (Boolean) state.get()[1]) {
+            return;
+        }
+        long lastRead = state.map(s -> (Long) s[0]).orElse(0L);
+        String sender = senderName(actor, self);
+        // Text-less sends are attachment-only messages, or a bare request.
+        String preview = body == null || body.isBlank()
+                ? (requestId != null ? null : "Sent an attachment")
+                : body.length() > 140 ? body.substring(0, 140) + "…" : body;
+        if (requestId != null) {
+            notifications.notifyFrom(actor, recipient, "DM_REQUEST",
+                    sender + " wants to send you a message", preview,
+                    "CONVERSATION", c.id(), "dm-request:" + requestId);
+        } else {
+            notifications.notifyFrom(actor, recipient, "DM_MESSAGE", sender, preview,
+                    "CONVERSATION", c.id(),
+                    "dm:" + c.id() + ":" + recipient + ":" + lastRead);
+        }
+    }
+
+    private String senderName(UUID actor, Endpoint self) {
+        if (self.business()) {
+            return businesses.accountSummary(self.businessAccountId())
+                    .map(s -> s.accountName()).orElse("A business");
+        }
+        String name = identity.profileSummary(actor)
+                .map(p -> p.displayName() != null ? p.displayName() : p.username())
+                .filter(n -> n != null && !n.isBlank())
+                .orElse("Someone");
+        return name.length() > 100 ? name.substring(0, 100) : name;
     }
 
     /**
@@ -1601,6 +1663,9 @@ public class MessagingService {
                         + (self.businessAccountId() == null ? "p"
                         : self.businessAccountId())
                         + ":" + target);
+        if (!self.business()) {
+            notifications.markTargetRead(actor, "CONVERSATION", c.id());
+        }
         return Map.of("conversationId", c.id(), "lastReadSeq", target);
     }
 
@@ -1754,5 +1819,8 @@ public class MessagingService {
         enqueueConversationStatus(convId, accept ? "ACCEPTED" : "DECLINED",
                 "conv-" + (accept ? "accepted" : "declined") + ":" + convId
                         + ":" + requestId);
+        if (recipientBiz == null) {
+            notifications.markTargetRead(actor, "CONVERSATION", convId);
+        }
     }
 }

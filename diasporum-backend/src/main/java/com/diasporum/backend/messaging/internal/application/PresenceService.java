@@ -1,14 +1,17 @@
 package com.diasporum.backend.messaging.internal.application;
 
 import com.diasporum.backend.messaging.internal.realtime.AblyGateway;
+import com.diasporum.backend.social.SocialApi;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * M4 — Online/offline presence. Clients send periodic POST heartbeats;
@@ -30,9 +33,11 @@ public class PresenceService {
     private final AblyGateway ably;
     private final MessagingService messaging;
     private final MessagingProperties props;
+    private final SocialApi social;
 
     public PresenceService(PresenceTracker tracker, AblyGateway ably,
-            MessagingService messaging, MessagingProperties props) {
+            MessagingService messaging, MessagingProperties props, SocialApi social) {
+        this.social = social;
         this.tracker = tracker;
         this.ably = ably;
         this.messaging = messaging;
@@ -68,6 +73,25 @@ public class PresenceService {
      */
     public boolean isOnline(UUID userId) {
         return tracker.isTracked(userId);
+    }
+
+    /**
+     * Online state of each participant user of a conversation the actor
+     * belongs to. A participant blocked with the actor (either direction) is
+     * always reported offline so presence cannot leak across a block.
+     */
+    public Map<String, Boolean> conversationPresence(UUID actor, UUID conversationId) {
+        Set<UUID> participants = messaging.conversationParticipantUserIds(conversationId);
+        if (!participants.contains(actor)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "NOT_CONVERSATION_PARTICIPANT");
+        }
+        Set<UUID> blocked = social.blockedWith(actor, participants);
+        Map<String, Boolean> out = new java.util.LinkedHashMap<>();
+        for (UUID id : participants) {
+            out.put(id.toString(), !blocked.contains(id) && tracker.isTracked(id));
+        }
+        return out;
     }
 
     /** Scheduled expiry: evict stale users and publish PRESENCE_OFFLINE. */

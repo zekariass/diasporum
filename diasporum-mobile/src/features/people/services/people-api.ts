@@ -1,7 +1,7 @@
 /**
- * People API — members / followers / following pages plus relationship
- * actions. Mirrors CommunityController.members + SocialController pages;
- * all return { items, total, page, size }.
+ * People API — members / followers / following pages, batched relationship
+ * flags, follow-graph suggestions, another member's profile card and the
+ * follow/block actions. Mirrors CommunityController.members + SocialController.
  */
 
 import type { ApiClient } from '@/core/api/api-client';
@@ -14,6 +14,24 @@ export interface PeoplePage {
   page: number;
   size: number;
 }
+
+/** SocialService.Suggestion */
+export interface PersonSuggestion {
+  profile: ProfileSummary;
+  mutualCount: number;
+  followsYou: boolean;
+}
+
+/** SocialService.ProfileView */
+export interface PersonProfile {
+  profile: ProfileSummary;
+  followerCount: number;
+  followingCount: number;
+  relationship: RelationshipView;
+}
+
+/** Backend cap for one batched relationship lookup. */
+export const RELATIONSHIP_BATCH = 100;
 
 export function createPeopleApi(client: ApiClient) {
   return {
@@ -37,11 +55,33 @@ export function createPeopleApi(client: ApiClient) {
         `/api/v1/social/relationship/${userId}`,
         { authenticated: true }),
 
+    /** One request for a whole page of rows (max RELATIONSHIP_BATCH ids). */
+    relationships: (userIds: string[]) =>
+      client.get<{ items: Record<string, RelationshipView> }>(
+        `/api/v1/social/relationships?ids=${userIds.map(encodeURIComponent).join(',')}`,
+        { authenticated: true }),
+
+    suggestions: (size = 10) =>
+      client.get<{ items: PersonSuggestion[] }>(
+        `/api/v1/social/suggestions?size=${size}`,
+        { authenticated: true }),
+
+    profile: (userId: string) =>
+      client.get<PersonProfile>(
+        `/api/v1/social/profiles/${userId}`,
+        { authenticated: true }),
+
     follow: (userId: string) =>
       client.post(`/api/v1/social/follows/${userId}`, {}, { authenticated: true }),
 
     unfollow: (userId: string) =>
       client.delete(`/api/v1/social/follows/${userId}`, { authenticated: true }),
+
+    block: (userId: string) =>
+      client.post(`/api/v1/social/blocks/${userId}`, {}, { authenticated: true }),
+
+    unblock: (userId: string) =>
+      client.delete(`/api/v1/social/blocks/${userId}`, { authenticated: true }),
   };
 }
 

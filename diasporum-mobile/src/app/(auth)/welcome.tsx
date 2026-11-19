@@ -1,167 +1,156 @@
 /**
- * Welcome — the application's introduction (unauthenticated).
- * Design ref: screen 1 — Diasporum identity, headline, full-screen welcome
- * artwork (01_welcome_diaspora), "Get Started" + a clear login route.
+ * Welcome — the app's front door (unauthenticated).
+ * Brand lockup, community artwork blended in with wave edges, headline,
+ * primary "Create account" / "Log in" routes and one-tap social sign-in.
  */
 
-import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
+import { Image } from 'expo-image';
+import Svg, { Path } from 'react-native-svg';
 
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
+import { useTheme } from '@/hooks/use-theme';
 import { PrimaryButton } from '@/shared/components/primary-button';
-import { BrandColors } from '@/shared/theme/colors';
+import { WaveEdge } from '@/shared/components/wave-edge';
+import { BrandLogo } from '@/features/authentication/components/brand-logo';
+import {
+  authStyles,
+  ErrorBanner,
+} from '@/features/authentication/components/auth-screen';
+import { SocialAuthButtons } from '@/features/authentication/components/social-auth-buttons';
+import { useAuthFlow } from '@/features/authentication/hooks/use-auth-flow';
+import { isAppleSignInAvailable } from '@/features/authentication/services/provider-signin';
 import { Spacing } from '@/shared/theme/spacing';
+
+const HERO = require('../../../assets/images/backgrounds/01_welcome_diaspora.png');
 
 export default function WelcomeScreen() {
   const router = useRouter();
+  const theme = useTheme();
+  const { height } = useWindowDimensions();
+  const { state, loginWithGoogle, loginWithApple, clearError } = useAuthFlow();
+  const [appleAvailable, setAppleAvailable] = useState(false);
+
+  useEffect(() => {
+    void isAppleSignInAvailable().then(setAppleAvailable);
+  }, []);
+
+  const heroHeight = Math.min(Math.max(height * 0.36, 230), 360);
 
   return (
-    <ThemedView style={styles.root}>
+    <View style={[styles.root, { backgroundColor: theme.background }]}>
       <StatusBar style="auto" />
-      <SafeAreaView style={styles.safeArea}>
-        {/* Brand */}
-        <View style={styles.brandRow}>
-          <View style={[styles.logoBadge, { backgroundColor: BrandColors.primary }]}>
-            <ThemedText style={styles.logoLetter}>D</ThemedText>
-          </View>
-          <ThemedText style={styles.appName}>Diasporum</ThemedText>
-        </View>
-
-        {/* Emblem — concentric rings with community glyphs, replaces artwork */}
-        <View style={styles.emblemArea}>
-          <View style={[styles.ringOuter, { backgroundColor: BrandColors.primarySurface }]}>
-            <View style={[styles.ringMid, { backgroundColor: BrandColors.primaryLight + '55' }]}>
-              <View style={[styles.emblemCore, { backgroundColor: BrandColors.primary }]}>
-                <ThemedText style={styles.emblemGlyph}>🌍</ThemedText>
-              </View>
-            </View>
-            <View style={[styles.orbitDot, styles.dotTL]}>
-              <ThemedText style={styles.orbitGlyph}>🤝</ThemedText>
-            </View>
-            <View style={[styles.orbitDot, styles.dotBR]}>
-              <ThemedText style={styles.orbitGlyph}>✈️</ThemedText>
-            </View>
-            <View style={[styles.orbitDot, styles.dotBL]}>
-              <ThemedText style={styles.orbitGlyph}>💬</ThemedText>
-            </View>
-          </View>
-        </View>
-
-        {/* Copy + CTA anchored to the lower third, above the CTA footer */}
-        <View style={styles.lower}>
-          <View style={styles.copy}>
-            <ThemedText style={styles.headline}>
-              Connect with your diaspora community
-            </ThemedText>
-            <ThemedText style={styles.subline} themeColor="textSecondary">
-              People, opportunities, support and more — for diaspora communities
-              worldwide.
-            </ThemedText>
+      <SafeAreaView style={styles.flex} edges={['top', 'bottom']}>
+        <ScrollView
+          contentContainerStyle={styles.scroll}
+          showsVerticalScrollIndicator={false}
+          bounces={false}>
+          <View style={styles.logo}>
+            <BrandLogo size="lg" />
           </View>
 
-          <View style={styles.footer}>
-            <PrimaryButton
-              label="Get Started"
-              onPress={() => router.push('/(auth)/sign-up' as never)}
+          <View style={[styles.hero, { height: heroHeight }]}>
+            <Image
+              source={HERO}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              contentPosition={{ top: '58%', left: '50%' }}
+              accessibilityLabel="Friends from the diaspora smiling together"
             />
-            <Pressable
-              onPress={() => router.push('/(auth)/login' as never)}
-              accessibilityRole="button"
-              accessibilityLabel="Log in"
-              style={styles.loginRow}>
-              <ThemedText style={styles.loginText} themeColor="textSecondary">
-                Already have an account?{' '}
-              </ThemedText>
-              <ThemedText style={[styles.loginText, { color: BrandColors.primary }]}>
-                Log in
-              </ThemedText>
-            </Pressable>
+            <WaveEdge edge="top" color={theme.background} height={30} />
+            <WaveEdge
+              edge="bottom"
+              color={theme.background}
+              accent={theme.primarySurface}
+              height={44}
+            />
           </View>
-        </View>
+
+          <View style={styles.content}>
+            <View style={styles.copy}>
+              <ThemedText style={styles.headline} accessibilityRole="header">
+                Your world.{'\n'}Your people.
+              </ThemedText>
+              <Svg width={128} height={12} viewBox="0 0 128 12" style={styles.swoosh}>
+                <Path
+                  d="M3 9 C 40 2, 88 2, 125 6"
+                  stroke={theme.primaryLight}
+                  strokeWidth={4}
+                  strokeLinecap="round"
+                  fill="none"
+                />
+              </Svg>
+              <ThemedText style={styles.subline} themeColor="textSecondary">
+                Stay connected to your community, wherever life takes you.
+              </ThemedText>
+            </View>
+
+            {state.error ? <ErrorBanner message={state.error} onDismiss={clearError} /> : null}
+
+            <View style={styles.actions}>
+              <PrimaryButton
+                label="Create account"
+                onPress={() => router.push('/(auth)/register' as never)}
+                disabled={state.isLoading}
+                style={authStyles.cta}
+              />
+              <PrimaryButton
+                label="Log in"
+                variant="secondary"
+                onPress={() => router.push('/(auth)/login' as never)}
+                disabled={state.isLoading}
+                style={{ ...authStyles.cta, backgroundColor: theme.background, borderColor: theme.primary }}
+              />
+              <SocialAuthButtons
+                compact
+                appleAvailable={appleAvailable}
+                onApple={() => void loginWithApple()}
+                onGoogle={() => void loginWithGoogle()}
+                disabled={state.isLoading}
+              />
+            </View>
+
+            <ThemedText style={styles.legal} themeColor="textSecondary">
+              By continuing, you agree to our{' '}
+              <ThemedText style={[styles.legal, styles.legalLink, { color: theme.primary }]}>
+                Terms of Service
+              </ThemedText>{' '}
+              and{' '}
+              <ThemedText style={[styles.legal, styles.legalLink, { color: theme.primary }]}>
+                Privacy Policy
+              </ThemedText>
+              .
+            </ThemedText>
+          </View>
+        </ScrollView>
       </SafeAreaView>
-    </ThemedView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  safeArea: { flex: 1 },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.two,
-    paddingTop: Spacing.two,
-  },
-  logoBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logoLetter: { fontSize: 20, fontWeight: '700', color: '#FFFFFF', lineHeight: 24 },
-  appName: { fontSize: 20, fontWeight: '700', letterSpacing: -0.3 },
-  emblemArea: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  ringOuter: {
-    width: 230,
-    height: 230,
-    borderRadius: 115,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ringMid: {
-    width: 168,
-    height: 168,
-    borderRadius: 84,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emblemCore: {
-    width: 104,
-    height: 104,
-    borderRadius: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emblemGlyph: { fontSize: 46 },
-  orbitDot: {
-    position: 'absolute',
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOpacity: 0.12,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 3,
-  },
-  dotTL: { top: 8, left: 18 },
-  dotBR: { bottom: 12, right: 14 },
-  dotBL: { bottom: 26, left: -6 },
-  orbitGlyph: { fontSize: 22 },
-  lower: {
+  flex: { flex: 1 },
+  scroll: { flexGrow: 1, paddingBottom: Spacing.three },
+  logo: { paddingTop: Spacing.three, paddingBottom: Spacing.two },
+  hero: { width: '100%', overflow: 'hidden' },
+  content: {
+    flex: 1,
     paddingHorizontal: Spacing.four,
     gap: Spacing.four,
-    paddingBottom: Spacing.four,
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
   },
-  copy: { gap: Spacing.two, alignItems: 'center' },
-  headline: {
-    fontSize: 28,
-    fontWeight: '700',
-    lineHeight: 34,
-    textAlign: 'center',
-    letterSpacing: -0.4,
-  },
-  subline: { fontSize: 15, lineHeight: 22, textAlign: 'center', paddingHorizontal: Spacing.two },
-  footer: { gap: Spacing.two, alignItems: 'center' },
-  loginRow: { flexDirection: 'row', padding: Spacing.two },
-  loginText: { fontSize: 14, fontWeight: '500' },
+  copy: { gap: Spacing.one },
+  headline: { fontSize: 36, lineHeight: 40, fontWeight: '800', letterSpacing: -1 },
+  swoosh: { marginTop: -2, marginLeft: 2 },
+  subline: { fontSize: 16, lineHeight: 23, marginTop: Spacing.two },
+  actions: { gap: Spacing.two + 4 },
+  legal: { fontSize: 12, lineHeight: 18, textAlign: 'center' },
+  legalLink: { fontWeight: '600' },
 });

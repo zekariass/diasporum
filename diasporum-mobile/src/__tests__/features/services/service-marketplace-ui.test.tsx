@@ -41,6 +41,10 @@ let mockSession: { profile?: { currentCountryId?: string } } | null = null;
 
 jest.mock("@/global.css", () => ({}));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
+jest.mock("@react-native-community/datetimepicker", () => ({
+  __esModule: true,
+  default: () => null,
+}));
 jest.mock("expo-location", () => ({
   Accuracy: { Balanced: 3 },
   requestForegroundPermissionsAsync: jest.fn(),
@@ -166,7 +170,7 @@ describe("Service Marketplace mobile workflows", () => {
   it("submits a completed-service review and returns to the provider", async () => {
     mockParams = { id: "request-1", providerId: "provider-1" };
     await renderScreen(<ReviewEditorScreen />);
-    await fireEvent.press(screen.getByText("5 stars"));
+    await fireEvent.press(screen.getByLabelText("5 stars"));
     await fireEvent.changeText(
       screen.getByLabelText("Review text"),
       "  Clear communication  ",
@@ -405,6 +409,7 @@ describe("Service Marketplace mobile workflows", () => {
         { authenticated: true },
       ),
     );
-    expect(await screen.findByText("Provider · ACCEPTED")).toBeTruthy();
+    expect(await screen.findByText("Accepted")).toBeTruthy();
+    expect(screen.queryByText("Accept response")).toBeNull();
   });
 });

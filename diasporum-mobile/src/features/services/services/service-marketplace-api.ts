@@ -2,7 +2,9 @@ import type { ApiClient } from "@/core/api/api-client";
 import type {
   EngagementAction,
   LeadAccess,
+  LeadQuote,
   Page,
+  PurchasedLead,
   ProviderDiscoveryFilters,
   ProviderInput,
   ProviderResponse,
@@ -322,6 +324,24 @@ export function createServiceMarketplaceApi(client: ApiClient) {
           enableChat,
           unlockContactDetails,
         },
+        auth,
+      ),
+    /** Server-computed price, ownership and credit eligibility — call before purchasing. */
+    leadQuote: (requestId: string, serviceProviderId: string) =>
+      client.get<LeadQuote>(
+        `${BASE}/requests/${requestId}/lead-access/quote${query([
+          ["serviceProviderId", serviceProviderId],
+        ])}`,
+        auth,
+      ),
+    /** Purchased-lead history (every managed provider when none is given), newest first. */
+    purchasedLeads: (serviceProviderId?: string, cursor?: string, size = 20) =>
+      client.get<Page<PurchasedLead>>(
+        `${BASE}/lead-access/me${query([
+          ["serviceProviderId", serviceProviderId],
+          ["cursor", cursor],
+          ["size", size],
+        ])}`,
         auth,
       ),
     leadAccess: (leadAccessId: string) =>

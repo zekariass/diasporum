@@ -30,6 +30,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
 import { useFocusEffect, useRouter } from "expo-router";
 import * as Linking from "expo-linking";
 import { ReelPlayer } from "../components/reel-player";
@@ -303,6 +304,10 @@ export function ReelItem({
     ? ` · ${Math.floor(durMs / 60000)}:${String(Math.round(durMs / 1000) % 60).padStart(2, "0")}`
     : "";
 
+  function openAuthor() {
+    if (authorId) router.push(`/(app)/people/${authorId}` as never);
+  }
+
   function togglePlay() {
     setPaused((p) => !p);
   }
@@ -325,7 +330,9 @@ export function ReelItem({
       rollback?.();
       setActionError(
         ApiError.isApiError(error)
-          ? error.userMessage
+          ? error.backendCode === "FOLLOW_NOT_ALLOWED"
+            ? `${authorName} isn't accepting new followers.`
+            : error.userMessage
           : "Action failed. Please try again.",
       );
     } finally {
@@ -466,7 +473,7 @@ export function ReelItem({
               handlePlaybackError(initialTime);
             }}
           >
-            <ThemedText style={styles.stateBtnText}>Retry</ThemedText>
+            <ThemedText style={styles.stateBtnText}>Try again</ThemedText>
           </Pressable>
         </View>
       ) : loading || !uri || !shouldLoad ? (
@@ -507,7 +514,7 @@ export function ReelItem({
           },
         ]}
       >
-        <Ionicons name="heart" size={110} color="#fff" />
+        <Ionicons name="heart" size={110} color={BrandColors.white} />
       </Animated.View>
 
       {/* Bottom scrim for overlay legibility */}
@@ -523,7 +530,7 @@ export function ReelItem({
         <RailAction
           icon={liked ? "heart" : "heart-outline"}
           count={item.reactionCount}
-          iconColor={liked ? "#FF3B5C" : "#fff"}
+          iconColor={liked ? BrandColors.reaction : BrandColors.white}
           onPress={toggleLike}
           label={liked ? "Unlike" : "Like"}
           selected={liked}
@@ -544,7 +551,7 @@ export function ReelItem({
         />
         <RailAction
           icon={saved ? "bookmark" : "bookmark-outline"}
-          iconColor={saved ? BrandColors.primaryLight : "#fff"}
+          iconColor={saved ? BrandColors.primaryLight : BrandColors.white}
           onPress={toggleSave}
           label={saved ? "Unsave" : "Save"}
           selected={saved}
@@ -566,19 +573,23 @@ export function ReelItem({
         ]}
       >
         <View style={styles.authorRow}>
-          <Avatar
-            name={authorName}
-            mediaId={item.author?.avatarMediaId}
-            userId={item.author?.id}
-            size={38}
-          />
+          <Pressable
+            onPress={openAuthor}
+            accessible={false}
+            importantForAccessibility="no-hide-descendants"
+          >
+            <Avatar
+              name={authorName}
+              mediaId={item.author?.avatarMediaId}
+              userId={item.author?.id}
+              size={38}
+            />
+          </Pressable>
           <Pressable
             style={styles.authorText}
             accessibilityRole="link"
             accessibilityLabel={`View ${authorName}'s profile`}
-            onPress={() =>
-              authorId && router.push(`/(app)/people/${authorId}` as never)
-            }
+            onPress={openAuthor}
           >
             <ThemedText style={styles.authorName} numberOfLines={1}>
               {authorName}
@@ -711,7 +722,7 @@ function RailAction({
       <Ionicons
         name={icon}
         size={30}
-        color={iconColor ?? "#fff"}
+        color={iconColor ?? BrandColors.white}
         style={TEXT_SHADOW}
       />
       {count !== undefined && (
@@ -1015,7 +1026,7 @@ export default function ReelsScreen() {
           <RefreshControl
             refreshing={reels.refreshing}
             onRefresh={reels.refresh}
-            tintColor="#fff"
+            tintColor={BrandColors.white}
           />
         }
         ListEmptyComponent={
@@ -1029,8 +1040,17 @@ export default function ReelsScreen() {
               icon="cloud-offline-outline"
               title="Couldn't load reels"
               body={reels.error}
-              actionLabel="Retry"
+              actionLabel="Try again"
               onAction={reels.refresh}
+            />
+          ) : reels.mode === "following" && !reels.hasMore ? (
+            <StatePage
+              height={screenH}
+              icon="people-outline"
+              title="No reels from people you follow"
+              body="Follow more people to fill this feed, or browse your community's reels."
+              actionLabel="Find people"
+              onAction={() => router.push("/(app)/people" as never)}
             />
           ) : (
             <StatePage
@@ -1069,8 +1089,9 @@ export default function ReelsScreen() {
             accessibilityRole="button"
             accessibilityLabel="Back"
           >
-            <Ionicons name="chevron-back" size={24} color="#fff" />
+            <Ionicons name="chevron-back" size={24} color={BrandColors.white} />
           </Pressable>
+          <NavDrawerButton color={BrandColors.white} background="rgba(0,0,0,0.25)" size={22} />
           <View style={styles.modeBar}>
             {(["community", "following"] as const).map((m) => (
               <Pressable
@@ -1104,7 +1125,7 @@ export default function ReelsScreen() {
             accessibilityRole="button"
             accessibilityLabel="Create reel"
           >
-            <Ionicons name="add" size={26} color="#fff" />
+            <Ionicons name="add" size={26} color={BrandColors.white} />
           </Pressable>
         </View>
       </SafeAreaView>
@@ -1139,7 +1160,7 @@ export default function ReelsScreen() {
           accessibilityLabel="Retry loading more reels"
         >
           <ThemedText style={styles.stateBtnText}>
-            Couldn’t load more. Retry
+            Couldn’t load more. Try again
           </ThemedText>
         </Pressable>
       )}
@@ -1177,7 +1198,7 @@ export default function ReelsScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#000" },
+  root: { flex: 1, backgroundColor: BrandColors.black },
   header: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 10 },
   headerRow: {
     flexDirection: "row",
@@ -1214,15 +1235,15 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "500",
   },
-  modeLabelActive: { color: "#fff", fontWeight: "700" },
+  modeLabelActive: { color: BrandColors.white, fontWeight: "700" },
   modeLine: {
     height: 2,
     width: 32,
     borderRadius: 1,
-    backgroundColor: "#fff",
+    backgroundColor: BrandColors.white,
     marginTop: 2,
   },
-  reel: { backgroundColor: "#000", overflow: "hidden" },
+  reel: { backgroundColor: BrandColors.black, overflow: "hidden" },
   videoPlaceholder: {
     flex: 1,
     alignItems: "center",
@@ -1239,7 +1260,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  scrimStep: { height: 34, backgroundColor: "#000" },
+  scrimStep: { height: 34, backgroundColor: BrandColors.black },
   scrimTop: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 5 },
   scrimBottom: { position: "absolute", bottom: 0, left: 0, right: 0 },
   actionRail: {
@@ -1272,9 +1293,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingRight: 24,
   },
-  descriptionToggleText: { color: "#fff", fontSize: 14, fontWeight: "700" },
+  descriptionToggleText: { color: BrandColors.white, fontSize: 14, fontWeight: "700" },
   actionError: {
-    color: "#fff",
+    color: BrandColors.white,
     backgroundColor: "rgba(100,0,20,0.85)",
     padding: 8,
     borderRadius: 8,
@@ -1287,7 +1308,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 24,
     overflow: "hidden",
   },
-  railCount: { fontSize: 11, color: "#fff", marginTop: 2, fontWeight: "600" },
+  railCount: { fontSize: 11, color: BrandColors.white, marginTop: 2, fontWeight: "600" },
   bottomOverlay: {
     position: "absolute",
     bottom: 0,
@@ -1312,14 +1333,14 @@ const styles = StyleSheet.create({
   authorName: {
     fontSize: 14,
     fontWeight: "700",
-    color: "#fff",
+    color: BrandColors.white,
     ...TEXT_SHADOW,
   },
   authorMeta: { fontSize: 11, color: "rgba(255,255,255,0.8)", ...TEXT_SHADOW },
   followBtn: {
     marginLeft: Spacing.two,
     borderWidth: 1,
-    borderColor: "#fff",
+    borderColor: BrandColors.white,
     borderRadius: 8,
     paddingHorizontal: Spacing.three,
     paddingVertical: 5,
@@ -1330,16 +1351,16 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.4)",
     backgroundColor: "rgba(255,255,255,0.15)",
   },
-  followBtnText: { fontSize: 12, fontWeight: "700", color: "#fff" },
+  followBtnText: { fontSize: 12, fontWeight: "700", color: BrandColors.white },
   followingBtnText: { color: "rgba(255,255,255,0.85)" },
-  caption: { fontSize: 14, color: "#fff", lineHeight: 20, ...TEXT_SHADOW },
+  caption: { fontSize: 14, color: BrandColors.white, lineHeight: 20, ...TEXT_SHADOW },
   statePage: {
     alignItems: "center",
     justifyContent: "center",
     gap: Spacing.two,
     paddingHorizontal: Spacing.five,
   },
-  stateTitle: { fontSize: 18, fontWeight: "700", color: "#fff" },
+  stateTitle: { fontSize: 18, fontWeight: "700", color: BrandColors.white },
   stateBody: {
     fontSize: 14,
     color: "rgba(255,255,255,0.6)",
@@ -1354,6 +1375,6 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: "center",
   },
-  stateBtnText: { color: "#fff", fontWeight: "700", fontSize: 14 },
+  stateBtnText: { color: BrandColors.white, fontWeight: "700", fontSize: 14 },
   moreSpinner: { position: "absolute", bottom: 110, alignSelf: "center" },
 });

@@ -54,6 +54,12 @@ public class SocialApiImpl implements SocialApi {
     }
 
     @Override
+    public java.util.Map<UUID, RelationshipView> relationships(UUID viewer,
+            java.util.Collection<UUID> targets) {
+        return service.relationships(viewer, targets);
+    }
+
+    @Override
     public List<UUID> friendIds(UUID userId) {
         return service.friends(userId, 0, MAX_ID_LIST);
     }

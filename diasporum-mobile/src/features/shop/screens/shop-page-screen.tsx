@@ -12,7 +12,10 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
-import { RatingStars, SectionTitle, SellerTypeBadge, ShopProductCard } from "../components/shop-ui";
+import { RatingStars, SegmentedTabs, SellerTypeBadge, ShopProductCard } from "../components/shop-ui";
+import { ReviewList } from "../components/review-list";
+import { ReportSheet } from "../components/report-sheet";
+import { ShopCommunityChips } from "../components/shop-community-chips";
 import type { ProductCard, ShopDetail } from "../types/shop-types";
 
 const COVER_HEIGHT = 148;
@@ -34,6 +37,10 @@ export default function ShopPageScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const loadingRef = useRef(false);
+  const [tab, setTab] = useState<"items" | "reviews">("items");
+  const [reporting, setReporting] = useState(false);
+  const loadReviews = useCallback(
+    (reviewCursor?: string) => api.shopReviews(id!, reviewCursor), [api, id]);
 
   const load = useCallback(async (nextCursor?: string) => {
     if (!id || !market || loadingRef.current) return;
@@ -73,13 +80,15 @@ export default function ShopPageScreen() {
     <ThemedView style={{ flex: 1 }}>
       <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
         <FlatList
-          data={items}
+          data={tab === "items" ? items : []}
           keyExtractor={(i) => i.id}
           numColumns={2}
           columnWrapperStyle={{ gap: 12 }}
           contentContainerStyle={{ paddingHorizontal: 16, rowGap: 14, paddingBottom: insets.bottom + 24 }}
           onEndReachedThreshold={0.5}
-          onEndReached={() => { if (cursor) void load(cursor); }}
+          onEndReached={() => { if (tab === "items" && cursor) void load(cursor); }}
+          ListFooterComponent={tab === "reviews"
+            ? <ReviewList title="Shop reviews" loadPage={loadReviews} showProduct /> : undefined}
           renderItem={({ item }) => (
             <ShopProductCard product={item} width={cardWidth}
               onPress={() => router.push(`/(app)/shop/product/${item.id}?market=${market}` as never)} />
@@ -101,6 +110,12 @@ export default function ShopPageScreen() {
                     borderRadius: 18, backgroundColor: theme.background,
                     alignItems: "center", justifyContent: "center" }}>
                   <Ionicons name="arrow-back" size={20} color={theme.text} />
+                </Pressable>
+                <Pressable onPress={() => setReporting(true)} accessibilityLabel="Report shop"
+                  style={{ position: "absolute", top: 12, right: 16, width: 36, height: 36,
+                    borderRadius: 18, backgroundColor: theme.background,
+                    alignItems: "center", justifyContent: "center" }}>
+                  <Ionicons name="flag-outline" size={18} color={theme.text} />
                 </Pressable>
               </View>
 
@@ -153,6 +168,7 @@ export default function ShopPageScreen() {
                       {shop.description}
                     </ThemedText>
                   ) : null}
+                  <ShopCommunityChips communities={shop.communities ?? []} />
                 </View>
 
                 {/* Message CTA */}
@@ -168,13 +184,19 @@ export default function ShopPageScreen() {
                   <ThemedText type="smallBold" style={{ color: theme.primary }}>Message shop</ThemedText>
                 </Pressable>
 
-                <View style={{ marginTop: 16 }}>
-                  <SectionTitle title="Items" />
+                <View style={{ marginTop: 16, marginHorizontal: -16 }}>
+                  <SegmentedTabs
+                    tabs={[{ key: "items", label: `Items (${shop.productCount})` },
+                      { key: "reviews", label: `Reviews (${shop.badge.ratingCount})` }] as const}
+                    active={tab}
+                    onChange={setTab} />
                 </View>
               </View>
             </View>
           }
         />
+        <ReportSheet visible={reporting} title="Report this shop" onClose={() => setReporting(false)}
+          onSubmit={(input) => api.reportShop(shop.badge.shopId, input)} />
       </SafeAreaView>
     </ThemedView>
   );

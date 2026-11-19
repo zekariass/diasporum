@@ -1,7 +1,9 @@
 /**
  * FeatureDrawer — LEFT-side drawer for main feature navigation.
- * Slides in/out with an animated panel + fading backdrop, mirroring
- * CommunityDrawer (right side) so the two drawers behave identically.
+ * Slides in/out with an animated panel + fading backdrop (the same recipe as
+ * RightDrawerShell and CommunityDrawer). Reachable from every top-level
+ * feature screen (NavDrawerButton) and the left edge swipe. The footer is the
+ * community-switching entry point (opens CommunityDrawer).
  *
  * Menu items are gated by the backend-provided community module snapshot
  * (session.access) — in Extended communities only permitted modules appear.
@@ -204,7 +206,7 @@ const SECTIONS: { title: string | null; items: DrawerFeature[] }[] = [
 interface Props {
   visible: boolean;
   onClose: () => void;
-  /** Opens the community (right) drawer — used by the footer shortcut. */
+  /** Opens the community switcher — used by the footer shortcut. */
   onSwitchCommunity: () => void;
 }
 
@@ -449,7 +451,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
             })}
           </ScrollView>
 
-          {/* Footer — bridges to the community switcher (right drawer) */}
+          {/* Footer — the community switcher entry point */}
           <Pressable
             onPress={onSwitchCommunity}
             style={[

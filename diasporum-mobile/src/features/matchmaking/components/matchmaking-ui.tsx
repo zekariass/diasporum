@@ -25,6 +25,7 @@ import {
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
+import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { FormInput } from "@/shared/components/form-input";
 import { matchmakingError } from "../services/matchmaking-errors";
@@ -46,17 +47,20 @@ export function ScreenHeader({
   title,
   subtitle,
   back = true,
+  navMenu = false,
   action,
 }: {
   title: string;
   subtitle?: string;
   back?: boolean;
+  /** Feature root (Dating entry states): global-nav hamburger instead of back. */
+  navMenu?: boolean;
   action?: React.ReactNode;
 }) {
   const theme = useTheme();
   return (
     <View style={[styles.header, { borderBottomColor: theme.border }]}>
-      {back ? (
+      {navMenu ? <NavDrawerButton /> : back ? (
         <Pressable
           onPress={() => router.back()}
           style={styles.back}

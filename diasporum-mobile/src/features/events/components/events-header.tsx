@@ -10,6 +10,7 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
+import { FeatureDrawerButton } from "@/core/navigation/nav-drawer-button";
 import { Spacing } from "@/shared/theme/spacing";
 
 export interface HeaderAction {
@@ -61,6 +62,13 @@ export function EventsHeader({
               <ThemedText style={s.actionText}>{a.label}</ThemedText>
             </Pressable>
           ))}
+          {/* Events' feature drawer (registered in events/_layout) */}
+          <FeatureDrawerButton
+            icon="menu-outline"
+            label="Events menu"
+            background={theme.background}
+            style={[s.menuButton, { borderColor: theme.border }]}
+          />
         </View>
       </View>
       <ThemedText style={s.title} accessibilityRole="header" numberOfLines={2}>
@@ -96,7 +104,8 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  actions: { flexDirection: "row", gap: Spacing.two },
+  actions: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
+  menuButton: { borderWidth: StyleSheet.hairlineWidth },
   actionPill: {
     flexDirection: "row",
     alignItems: "center",

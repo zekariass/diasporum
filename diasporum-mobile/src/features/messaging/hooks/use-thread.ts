@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Crypto from 'expo-crypto';
-import { ApiError } from '@/core/api/api-error';
+import { isPermanentSendError, messagingErrorMessage } from '../utils/messaging-errors';
 import { useSession } from '@/core/session/session-provider';
 import { createMessagingApi } from '../services/messaging-api';
 import { useMessagingRealtime } from './use-realtime';
@@ -48,9 +48,7 @@ const initial: ThreadState = {
 
 const TYPING_EXPIRY_MS = 8000;
 
-function errMsg(err: unknown, fallback: string): string {
-  return ApiError.isApiError(err) ? err.userMessage : fallback;
-}
+const errMsg = messagingErrorMessage;
 
 export function useThread(conversationId: string, viewerUserId: string) {
   const { apiClient } = useSession();
@@ -150,13 +148,19 @@ export function useThread(conversationId: string, viewerUserId: string) {
       markRead();
     } catch (err) {
       if (!mountedRef.current) return;
+      // Blocked / restricted / closed: retrying can never succeed, so drop the
+      // bubble and surface why; transient failures stay as "tap to retry".
+      const permanent = isPermanentSendError(err);
       setState(s => ({
         ...s, sending: false,
-        pending: s.pending.map(p => p.localId === local.localId ? { ...p, status: 'failed' as const } : p),
+        pending: permanent
+          ? s.pending.filter(p => p.localId !== local.localId)
+          : s.pending.map(p => p.localId === local.localId ? { ...p, status: 'failed' as const } : p),
         error: errMsg(err, 'Message could not be sent.'),
       }));
+      if (permanent) void refreshDetail();
     }
-  }, [api, conversationId, markRead]);
+  }, [api, conversationId, markRead, refreshDetail]);
 
   /** Send text, optional attachments, or both. Stops typing on send. */
   const send = useCallback(async (body: string, attachmentIds: string[] = []) => {
@@ -173,7 +177,7 @@ export function useThread(conversationId: string, viewerUserId: string) {
       createdAt: new Date().toISOString(),
       status: 'sending',
     };
-    setState(s => ({ ...s, sending: true, pending: [...s.pending, local] }));
+    setState(s => ({ ...s, sending: true, error: null, pending: [...s.pending, local] }));
     await postMessage(local);
   }, [postMessage, state.sending, viewerUserId, api, conversationId]);
 
@@ -240,9 +244,9 @@ export function useThread(conversationId: string, viewerUserId: string) {
         if (connected && recovered) void load();
       }),
     ];
+    const timers = typingTimers.current;
     return () => {
       offs.forEach(off => off());
-      const timers = typingTimers.current;
       Object.values(timers).forEach(clearTimeout);
     };
   }, [realtime, conversationId, viewerUserId, mergeLatest, refreshDetail, load]);
@@ -260,8 +264,11 @@ export function useThread(conversationId: string, viewerUserId: string) {
     ...state.items.map(m => ({ kind: 'server' as const, message: m })),
   ], [state.items, state.pending]);
 
+  const dismissError = useCallback(() => setState(s => ({ ...s, error: null })), []);
+
   return {
     conversation: state.conversation,
+    dismissError,
     items,
     loading: state.loading,
     loadingOlder: state.loadingOlder,

@@ -405,7 +405,7 @@ public class BillingService implements BillingApi {
                     "BILLING_TARGET_REQUIRED");
         }
         VAllowance allowance = resolveAllowance(feature, true, userId,
-                targetType, targetId, 1);
+                targetType, targetId, 1, true);
         if (!allowance.enabled()) {
             return ActionEligibility.denied("ENTITLEMENT_NOT_CONFIGURED");
         }
@@ -418,6 +418,58 @@ public class BillingService implements BillingApi {
         return new ActionEligibility(allowed, false, true, 1,
                 allowance.remainingFreeQuota(1), null, "PLAN_ENTITLEMENT",
                 allowed ? "OK" : "ENTITLEMENT_QUOTA_EXCEEDED");
+    }
+
+    @Override
+    @Transactional
+    public ActionEligibility preview(UUID userId, UUID businessAccountId, String featureKey,
+            String targetType, UUID targetId, long quantity) {
+        if ((userId == null) == (businessAccountId == null) || featureKey == null
+                || !featureKey.matches("[A-Za-z0-9_]+") || quantity <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "INVALID_CONSUMPTION_REQUEST");
+        }
+        String key = featureKey.trim().toUpperCase(Locale.ROOT);
+        VFeature feature = jdbc.query("SELECT id,quota_scope FROM billing_features "
+                        + "WHERE feature_key=? AND is_active",
+                (rs, i) -> new VFeature(rs.getObject("id", UUID.class),
+                        rs.getString("quota_scope")), key)
+                .stream().findFirst().orElse(null);
+        if (feature == null) {
+            return ActionEligibility.denied("ENTITLEMENT_NOT_CONFIGURED");
+        }
+        if (!validTarget(feature, targetType, targetId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "BILLING_TARGET_REQUIRED");
+        }
+        boolean personal = userId != null;
+        VAllowance allowance;
+        try {
+            allowance = resolveAllowance(feature, personal, personal ? userId : businessAccountId,
+                    targetType, targetId, quantity, false);
+        } catch (ResponseStatusException e) {
+            return ActionEligibility.denied("ENTITLEMENT_NOT_CONFIGURED");
+        }
+        if (!allowance.enabled()) {
+            return ActionEligibility.denied("ENTITLEMENT_NOT_CONFIGURED");
+        }
+        boolean allowed = allowance.canConsume(quantity);
+        String reason = allowed ? "OK" : "ENTITLEMENT_QUOTA_EXCEEDED";
+        if (allowance.grant() != null) {
+            String accountColumn = personal ? "user_id" : "business_account_id";
+            // The balance shown to the account is every active grant, not only
+            // the one the next unit would be taken from. NULL = unlimited.
+            Long balance = jdbc.queryForObject("SELECT CASE WHEN bool_or(quantity_granted IS NULL) "
+                    + "THEN NULL ELSE COALESCE(sum(quantity_granted-quantity_used),0) END "
+                    + "FROM billing_entitlement_grants WHERE feature_id=? AND " + accountColumn
+                    + "=? AND status='ACTIVE' AND starts_at<=now() "
+                    + "AND (expires_at IS NULL OR expires_at>now())", Long.class, feature.id(),
+                    personal ? userId : businessAccountId);
+            return new ActionEligibility(allowed, true, true, quantity, null,
+                    balance, "CREDIT_GRANT", reason);
+        }
+        return new ActionEligibility(allowed, false, true, quantity,
+                allowance.remainingFreeQuota(quantity), null, "PLAN_ENTITLEMENT", reason);
     }
 
     @Override
@@ -443,7 +495,7 @@ public class BillingService implements BillingApi {
             return new QuotaConsumption(existing.id(), true);
         }
         VAllowance allowance = resolveAllowance(feature, personal, accountId,
-                command.targetType(), command.targetId(), command.quantity());
+                command.targetType(), command.targetId(), command.quantity(), true);
         if (!allowance.enabled()) {
             throw notConfigured();
         }
@@ -489,13 +541,13 @@ public class BillingService implements BillingApi {
     }
 
     private VAllowance resolveAllowance(VFeature feature, boolean personal, UUID accountId,
-            String targetType, UUID targetId, long quantity) {
+            String targetType, UUID targetId, long quantity, boolean lock) {
         String accountColumn = personal ? "user_id" : "business_account_id";
         List<VGrant> grants = jdbc.query("SELECT id,quantity_granted,quantity_used "
                         + "FROM billing_entitlement_grants WHERE feature_id=? AND "
                         + accountColumn + "=? AND status='ACTIVE' AND starts_at<=now() "
                         + "AND (expires_at IS NULL OR expires_at>now()) "
-                        + "ORDER BY expires_at NULLS LAST,created_at,id FOR UPDATE",
+                        + "ORDER BY expires_at NULLS LAST,created_at,id" + (lock ? " FOR UPDATE" : ""),
                 (rs, i) -> new VGrant(rs.getObject("id", UUID.class),
                         rs.getObject("quantity_granted", Long.class),
                         rs.getLong("quantity_used")), feature.id(), accountId);

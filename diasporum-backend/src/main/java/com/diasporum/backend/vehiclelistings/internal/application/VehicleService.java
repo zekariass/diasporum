@@ -284,20 +284,27 @@ public class VehicleService {
         VehicleSearch filters = validateSearch(input);
         String json = mapper.writeValueAsString(filters);
         var existing = repository.savedSearchIdByFilters(actor, json);
-        if (existing.isPresent()) {
-            return repository.savedSearches(actor).stream()
-                    .filter(row -> row.id().equals(existing.get())).findFirst()
-                    .map(row -> new VehicleSavedSearch(row.id(), actor, row.name(), filters,
-                            row.createdAt()))
-                    .orElseThrow(VehicleService::notFound);
-        }
+        if (existing.isPresent()) return existingSavedSearch(actor, existing.get(), filters);
         if (repository.countSavedSearches(actor) >= MAX_SAVED_SEARCHES) {
             throw conflict("SAVED_SEARCH_LIMIT");
         }
         String label = name == null || name.isBlank() ? "Saved search" : name.trim();
         if (label.length() > 160) throw bad("INVALID_SEARCH_NAME");
-        UUID id = repository.insertSavedSearch(actor, label, json);
-        return new VehicleSavedSearch(id, actor, label, filters, Instant.now());
+        var inserted = repository.insertSavedSearch(actor, label, json);
+        if (inserted.isEmpty()) {
+            // A concurrent request saved identical filters first; return that row.
+            return existingSavedSearch(actor, repository.savedSearchIdByFilters(actor, json)
+                    .orElseThrow(VehicleService::notFound), filters);
+        }
+        return new VehicleSavedSearch(inserted.get(), actor, label, filters, Instant.now());
+    }
+
+    private VehicleSavedSearch existingSavedSearch(UUID actor, UUID id, VehicleSearch filters) {
+        return repository.savedSearches(actor).stream()
+                .filter(row -> row.id().equals(id)).findFirst()
+                .map(row -> new VehicleSavedSearch(row.id(), actor, row.name(), filters,
+                        row.createdAt()))
+                .orElseThrow(VehicleService::notFound);
     }
 
     public void deleteSavedSearch(UUID actor, UUID id) {

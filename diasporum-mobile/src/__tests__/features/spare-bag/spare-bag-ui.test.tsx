@@ -2,6 +2,10 @@ import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import SpareBagScreen from "@/features/spare-bag/screens/spare-bag-screen";
+import { NavigationDrawerProvider } from "@/core/navigation/drawer-context";
+import { FeatureRightDrawerScope } from "@/core/navigation/feature-right-drawer";
+import { RightDrawerHost } from "@/core/navigation/right-drawer-shell";
+import { SpareBagRightDrawer } from "@/features/spare-bag/components/spare-bag-right-drawer";
 import DiscoveryScreen from "@/features/spare-bag/screens/discovery-screen";
 import ListingEditorScreen from "@/features/spare-bag/screens/listing-editor-screen";
 import ListingDetailScreen from "@/features/spare-bag/screens/listing-detail-screen";
@@ -27,6 +31,7 @@ jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
   useLocalSearchParams: () => mockParams,
   usePathname: () => "/spare-bag",
+  useIsFocused: () => true,
 }));
 jest.mock("@/core/session/session-provider", () => ({
   useSession: () => ({ apiClient: mockClient, session: { me: { id: "user-1" }, memberships: mockMemberships } }),
@@ -128,8 +133,17 @@ beforeEach(() => {
   mockClient.delete.mockResolvedValue({});
 });
 
+// Same structure as the app: drawer provider + the spare-bag/_layout scope
+// (feature right drawer = SpareBagRightDrawer) + the app-level drawer host.
 function renderScreen(component: React.ReactElement) {
-  return render(<SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } }}>{component}</SafeAreaProvider>);
+  return render(
+    <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } }}>
+      <NavigationDrawerProvider>
+        <FeatureRightDrawerScope fallback={<SpareBagRightDrawer />}>{component}</FeatureRightDrawerScope>
+        <RightDrawerHost />
+      </NavigationDrawerProvider>
+    </SafeAreaProvider>,
+  );
 }
 
 async function chooseAirport(field: string, option: string) {

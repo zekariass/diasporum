@@ -1,0 +1,147 @@
+package com.diasporum.backend.shopmarketplace;
+
+import com.diasporum.backend.shopmarketplace.internal.application.PaymentProvider;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * TEST DOUBLE — not a provider integration. Records every call and behaves like an idempotent
+ * provider (same idempotency key ⇒ same object), so the marketplace state machine, ledger and
+ * retry logic can be exercised deterministically. It never talks to a network and is only
+ * wired into tests; results produced with it must not be reported as Stripe integration tests.
+ */
+public class RecordingPaymentProvider implements PaymentProvider {
+    public static final String KEY = "TESTPAY";
+
+    public final Map<String, CheckoutStatus> checkouts = new ConcurrentHashMap<>();
+    public final Map<String, TransferResult> transfersByKey = new ConcurrentHashMap<>();
+    public final Map<String, Long> transferAmountByKey = new ConcurrentHashMap<>();
+    public final Map<String, RefundResult> refundsByKey = new ConcurrentHashMap<>();
+    public final Map<String, Long> refundAmountByKey = new ConcurrentHashMap<>();
+    public final Map<String, Long> reversalAmountByKey = new ConcurrentHashMap<>();
+    public final Map<String, WebhookEvent> webhookEvents = new ConcurrentHashMap<>();
+    public final List<String> expiredCheckouts = new ArrayList<>();
+    public final AtomicInteger transferCalls = new AtomicInteger();
+    public final AtomicInteger refundCalls = new AtomicInteger();
+    /** Number of upcoming transfer calls that throw (simulated timeout = uncertain outcome). */
+    public final AtomicInteger transferTimeouts = new AtomicInteger();
+    /** Number of upcoming checkout lookups that throw (simulated provider outage). */
+    public final AtomicInteger checkoutLookupFailures = new AtomicInteger();
+    private volatile String lastSuccessUrl;
+
+    /** The success URL of the most recent hosted checkout (provider redirect target). */
+    public String lastSuccessUrl() {
+        return lastSuccessUrl;
+    }
+
+    public void reset() {
+        lastSuccessUrl = null;
+        checkouts.clear();
+        transfersByKey.clear();
+        transferAmountByKey.clear();
+        refundsByKey.clear();
+        refundAmountByKey.clear();
+        reversalAmountByKey.clear();
+        webhookEvents.clear();
+        expiredCheckouts.clear();
+        transferCalls.set(0);
+        refundCalls.set(0);
+        transferTimeouts.set(0);
+        checkoutLookupFailures.set(0);
+    }
+
+    public void markPaid(String checkoutId) {
+        checkouts.put(checkoutId, new CheckoutStatus("PAID", "pi_" + checkoutId, "ch_" + checkoutId, null, null));
+    }
+
+    @Override
+    public String key() {
+        return KEY;
+    }
+
+    @Override
+    public boolean available() {
+        return true;
+    }
+
+    @Override
+    public HostedCheckout createHostedCheckout(HostedCheckoutRequest request) {
+        String id = "cs_" + request.idempotencyKey();
+        lastSuccessUrl = request.successUrl();
+        checkouts.putIfAbsent(id, new CheckoutStatus("OPEN", null, null, null, null));
+        return new HostedCheckout(id, "https://pay.test.invalid/" + id, request.expiresAt());
+    }
+
+    @Override
+    public CheckoutStatus retrieveHostedCheckout(String providerCheckoutId) {
+        if (checkoutLookupFailures.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            throw new IllegalStateException("simulated provider outage");
+        }
+        return checkouts.getOrDefault(providerCheckoutId, new CheckoutStatus("OPEN", null, null, null, null));
+    }
+
+    @Override
+    public void expireHostedCheckout(String providerCheckoutId) {
+        expiredCheckouts.add(providerCheckoutId);
+    }
+
+    @Override
+    public String createConnectedAccount(String idempotencyKey, String countryIso2, String businessType,
+            String companyName, Map<String, String> metadata) {
+        return "acct_" + idempotencyKey;
+    }
+
+    @Override
+    public OnboardingLinkResult accountLink(String connectedAccountId, String returnUrl, String refreshUrl) {
+        return new OnboardingLinkResult("https://onboard.test.invalid/" + connectedAccountId, Instant.now().plusSeconds(300));
+    }
+
+    @Override
+    public ConnectedAccountStatus retrieveConnectedAccount(String connectedAccountId) {
+        return new ConnectedAccountStatus(connectedAccountId, "GB", true, true, true, List.of(), false, null);
+    }
+
+    @Override
+    public TransferResult transfer(String idempotencyKey, long amountMinor, String currency, String destination,
+            String transferGroup, String sourceChargeId) {
+        transferCalls.incrementAndGet();
+        if (transferTimeouts.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            // The provider DID create it, but the response was lost.
+            transfersByKey.computeIfAbsent(idempotencyKey, k -> new TransferResult("tr_" + k, "SUCCEEDED", null));
+            transferAmountByKey.putIfAbsent(idempotencyKey, amountMinor);
+            throw new IllegalStateException("simulated timeout");
+        }
+        transferAmountByKey.putIfAbsent(idempotencyKey, amountMinor);
+        return transfersByKey.computeIfAbsent(idempotencyKey, k -> new TransferResult("tr_" + k, "SUCCEEDED", null));
+    }
+
+    @Override
+    public RefundResult refund(String idempotencyKey, String paymentIntentId, long amountMinor, String reason) {
+        refundCalls.incrementAndGet();
+        refundAmountByKey.putIfAbsent(idempotencyKey, amountMinor);
+        return refundsByKey.computeIfAbsent(idempotencyKey, k -> new RefundResult("re_" + k, "SUCCEEDED", null));
+    }
+
+    @Override
+    public TransferResult reverseTransfer(String idempotencyKey, String transferId, long amountMinor) {
+        reversalAmountByKey.putIfAbsent(idempotencyKey, amountMinor);
+        return new TransferResult("trr_" + idempotencyKey, "SUCCEEDED", null);
+    }
+
+    @Override
+    public WebhookEvent verifyWebhook(String payload, String signatureHeader) {
+        WebhookEvent event = webhookEvents.get(payload);
+        if (event == null || !"valid".equals(signatureHeader)) {
+            throw new IllegalArgumentException("WEBHOOK_SIGNATURE_INVALID");
+        }
+        return event;
+    }
+
+    public void registerEvent(String id, String type, String account, Map<String, Object> object) {
+        webhookEvents.put(id, new WebhookEvent(id, type, account, object, Map.of("id", id, "type", type)));
+    }
+}

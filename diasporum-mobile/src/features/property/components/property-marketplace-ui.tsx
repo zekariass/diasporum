@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { safeBack } from "@/core/navigation/safe-back";
+import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
 import { BrandColors } from "@/shared/theme/colors";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { ListingPurpose, PropertyItem } from "../types/property-types";
@@ -12,13 +13,23 @@ type Icon = React.ComponentProps<typeof Ionicons>["name"];
 export function PropertyHeader({
   children,
   branding = false,
+  navMenu = false,
 }: {
   children?: React.ReactNode;
   branding?: boolean;
+  /** Top-level feature screen: global-nav hamburger instead of back. */
+  navMenu?: boolean;
 }) {
   return (
     <View style={styles.header}>
-      <HeaderAction label="Go back" icon="chevron-back" onPress={safeBack} />
+      {navMenu ? (
+        <NavDrawerButton
+          color={BrandColors.white}
+          background="rgba(255,255,255,0.14)"
+        />
+      ) : (
+        <HeaderAction label="Go back" icon="chevron-back" onPress={safeBack} />
+      )}
       <View style={styles.brand}>
         {branding ? (
           <>

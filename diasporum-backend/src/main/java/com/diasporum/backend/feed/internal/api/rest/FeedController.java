@@ -134,10 +134,11 @@ public class FeedController {
             @RequestParam(defaultValue = "FOR_YOU") String mode,
             @RequestParam(required = false) UUID categoryId,
             @RequestParam(required = false) String tag,
+            @RequestParam(required = false) String postType,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int size) {
         return service.communityFeed(principal.userId(), communityId, mode,
-                categoryId, tag, cursor, size);
+                categoryId, tag, postType, cursor, size);
     }
 
     // ---- hashtags ----
@@ -299,6 +300,15 @@ public class FeedController {
             @RequestParam List<UUID> ids) {
         principal.userId(); // authenticated check — profileSummaries is already public-safe
         return identity.profileSummaries(ids);
+    }
+
+    /** Another member's published posts (profile screen), audience-gated per post. */
+    @GetMapping("/authors/{authorId}/posts")
+    public FeedPage authorPosts(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID authorId,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int size) {
+        return service.authorFeed(principal.userId(), authorId, cursor, size);
     }
 
     // ---- polls ----

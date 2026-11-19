@@ -19,6 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.diasporum.backend.identity.IdentityTestSupport;
 import com.diasporum.backend.messaging.internal.application.MessagingService;
+import com.diasporum.backend.messaging.internal.application.PresenceService;
 import com.diasporum.backend.messaging.internal.application.MessagingService.CreateConversationCommand;
 import com.diasporum.backend.messaging.internal.realtime.AblyGateway;
 import com.diasporum.backend.messaging.internal.realtime.AblyGateway.AblyPublishException;
@@ -79,6 +80,7 @@ class MessagingRealtimeIntegrationTest {
 
     @Autowired MessagingService service;
     @Autowired OutboxDispatcher dispatcher;
+    @Autowired PresenceService presence;
     @Autowired RealtimeTokenService tokens;
     @Autowired ApplicationContext ctx;
     @Autowired JdbcTemplate jdbc;
@@ -154,7 +156,7 @@ class MessagingRealtimeIntegrationTest {
     @BeforeEach
     void clean() {
         Mockito.reset(ably);
-        for (String t : new String[]{"direct_messages", "message_requests",
+        for (String t : new String[]{"notifications", "direct_messages", "message_requests",
                 "direct_conversations", "outbox_events", "matchmaking_matches",
                 "matchmaking_profiles", "user_follows", "user_blocks", "user_mutes",
                 "user_privacy_settings", "external_identities", "profiles"}) {
@@ -280,6 +282,9 @@ class MessagingRealtimeIntegrationTest {
             var c = service.createConversation(u1, general(r));
             service.sendMessage(u1, c.id(), "m" + i, null, null);
         }
+        // Each send also queues the recipient's notification ping; this test is
+        // about claim disjointness over the message events only.
+        jdbc.update("DELETE FROM outbox_events WHERE event_type='NOTIFICATION_CREATED'");
         Set<UUID> first = new HashSet<>();
         Set<UUID> second = new HashSet<>();
         var gate = new CountDownLatch(1);
@@ -424,9 +429,11 @@ class MessagingRealtimeIntegrationTest {
                 u1, u2);
         closeMatch(matchId);
         dispatcher.dispatch();
+        // Includes the DM notification's badge ping: consumed, never published.
         verify(ably, never()).publish(anyString(), anyString(), anyMap());
+        // PUSH rows belong to the push worker, not the Ably dispatcher.
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM outbox_events"
-                + " WHERE published_at IS NULL", Integer.class));
+                + " WHERE published_at IS NULL AND destination='ABLY'", Integer.class));
     }
 
     @Test
@@ -516,5 +523,99 @@ class MessagingRealtimeIntegrationTest {
         assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode());
         verify(ably, never()).createTokenRequest(anyString(), anyString(),
                 org.mockito.ArgumentMatchers.anyLong());
+    }
+
+    // =================== social notifications ===================
+
+    private List<Map<String, Object>> notificationsOf(UUID recipient) {
+        return jdbc.queryForList("SELECT type::text AS type,title,body,target_id,"
+                + "actor_user_id,is_read FROM notifications WHERE recipient_user_id=?"
+                + " ORDER BY created_at", recipient);
+    }
+
+    @Test
+    void dmNotificationsCoalescePerUnreadEpisodeClearOnReadAndRespectMute() {
+        allowAll(u2);
+        var c = service.createConversation(u1, general(u2));
+        service.sendMessage(u1, c.id(), "first", null, null);
+        service.sendMessage(u1, c.id(), "second", null, null);   // same unread episode
+        var rows = notificationsOf(u2);
+        assertEquals(1, rows.size());
+        assertEquals("DM_MESSAGE", rows.get(0).get("type"));
+        assertEquals("first", rows.get(0).get("body"));
+        assertEquals(c.id(), rows.get(0).get("target_id"));
+        assertEquals(u1, rows.get(0).get("actor_user_id"));
+        assertTrue(notificationsOf(u1).isEmpty());                 // never the sender
+
+        service.markRead(u2, c.id(), null);                        // clears the episode
+        assertEquals(Boolean.TRUE, notificationsOf(u2).get(0).get("is_read"));
+        service.sendMessage(u1, c.id(), "third", null, null);      // new episode
+        assertEquals(2, notificationsOf(u2).size());
+
+        service.markRead(u2, c.id(), null);
+        service.setMuted(u2, c.id(), 60);
+        service.sendMessage(u1, c.id(), "muted", null, null);
+        assertEquals(2, notificationsOf(u2).size());               // muted: no notification
+    }
+
+    @Test
+    void messageRequestNotifiesRecipientOnceAndResponseClearsIt() {
+        // Default privacy (INTERACTED_USERS) turns a stranger's DM into a request.
+        var c = service.createConversation(u1, new CreateConversationCommand(
+                "GENERAL", null, u2, null, null, "hello there", null));
+        assertEquals("REQUESTED", c.status());
+        var rows = notificationsOf(u2);
+        assertEquals(1, rows.size());
+        assertEquals("DM_REQUEST", rows.get(0).get("type"));
+        assertEquals("hello there", rows.get(0).get("body"));
+        // The schema allows exactly one opening message per pending request.
+        assertThrows(ResponseStatusException.class,
+                () -> service.sendMessage(u1, c.id(), "follow-up", null, null));
+        assertEquals(1, notificationsOf(u2).size());
+        UUID requestId = jdbc.queryForObject("SELECT id FROM message_requests"
+                + " WHERE conversation_id=?", UUID.class, c.id());
+        service.respondToRequest(u2, requestId, true);
+        assertEquals(Boolean.TRUE, notificationsOf(u2).get(0).get("is_read"));
+    }
+
+    @Test
+    void notificationPingReachesOnlyTheRecipientWithoutTheActorId() {
+        when(ably.isUsable()).thenReturn(true);
+        allowAll(u2);
+        var c = service.createConversation(u1, general(u2));
+        service.sendMessage(u1, c.id(), "ping", null, null);
+        dispatcher.dispatch();
+        verify(ably).publish(eq("user:" + u2), eq("NOTIFICATION_CREATED"),
+                org.mockito.ArgumentMatchers.argThat(m -> "DM_MESSAGE".equals(
+                        m.get("notificationType")) && m.get("notificationId") != null
+                        && !m.containsKey("actorUserId")));
+        verify(ably, never()).publish(eq("user:" + u1), eq("NOTIFICATION_CREATED"), anyMap());
+    }
+
+    @Test
+    void blockHidesPresenceInBothDirections() {
+        allowAll(u2);
+        var c = service.createConversation(u1, general(u2));
+        presence.heartbeat(u1);
+        presence.heartbeat(u2);
+        assertEquals(Boolean.TRUE, presence.conversationPresence(u1, c.id()).get(u2.toString()));
+        jdbc.update("INSERT INTO user_blocks(blocker_user_id,blocked_user_id) VALUES(?,?)",
+                u2, u1);
+        assertEquals(Boolean.FALSE, presence.conversationPresence(u1, c.id()).get(u2.toString()));
+        assertEquals(Boolean.FALSE, presence.conversationPresence(u2, c.id()).get(u1.toString()));
+        assertTrue(service.acceptedConversationPartnerIds(u1).isEmpty());
+        assertThrows(ResponseStatusException.class,
+                () -> presence.conversationPresence(u3, c.id()));
+        presence.goOffline(u1);
+        presence.goOffline(u2);
+    }
+
+    @Test
+    void rejectedMessagesNeverLeakDatabaseDetail() {
+        allowAll(u2);
+        var c = service.createConversation(u1, general(u2));
+        var e = assertThrows(ResponseStatusException.class, () -> service.sendMessage(
+                u1, c.id(), null, null, null, List.of(UUID.randomUUID())));
+        assertEquals("ATTACHMENT_NOT_FOUND", e.getReason());
     }
 }

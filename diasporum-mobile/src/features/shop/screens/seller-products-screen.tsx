@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, FlatList, Image, Pressable, RefreshControl, View } from "react-native";
+import { Alert, FlatList, Image, Pressable, RefreshControl, ScrollView, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedView } from "@/components/themed-view";
@@ -12,8 +12,20 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
-import { ShopEmpty, StatusPill } from "../components/shop-ui";
+import { Chip, formatMoney, ShopEmpty, StatusPill } from "../components/shop-ui";
 import type { SellerProductRow } from "../types/shop-types";
+
+// Mirrors ProductService.STATUSES (REMOVED is moderator-only and hidden by default).
+const STATUS_FILTERS = [
+  { key: "", label: "All" },
+  { key: "PUBLISHED", label: "Live" },
+  { key: "DRAFT", label: "Drafts" },
+  { key: "PENDING_REVIEW", label: "In review" },
+  { key: "PAUSED", label: "Paused" },
+  { key: "OUT_OF_STOCK", label: "Out of stock" },
+  { key: "REJECTED", label: "Rejected" },
+  { key: "ARCHIVED", label: "Archived" },
+] as const;
 
 export default function SellerProductsScreen() {
   const { shopId } = useLocalSearchParams<{ shopId: string }>();
@@ -27,12 +39,30 @@ export default function SellerProductsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const loadingRef = useRef(false);
+  const requestSeq = useRef(0);
+  const [status, setStatus] = useState("");
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+
+  // Debounce the search box into the query sent to the backend.
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(search.trim()), 350);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const load = useCallback(async (nextCursor?: string) => {
-    if (!shopId || loadingRef.current) return;
+    if (!shopId) {
+      setLoading(false);
+      return;
+    }
+    if (loadingRef.current && nextCursor) return;
     loadingRef.current = true;
+    const seq = ++requestSeq.current;
     try {
-      const page = await api.sellerProducts(shopId, { cursor: nextCursor ?? undefined });
+      const page = await api.sellerProducts(shopId, {
+        cursor: nextCursor ?? undefined, status: status || undefined, q: query || undefined,
+      });
+      if (seq !== requestSeq.current) return; // a newer filter/search superseded this request
       setRows((current) => {
         if (!nextCursor) return page.items;
         const ids = new Set(current.map((r) => r.id));
@@ -47,9 +77,10 @@ export default function SellerProductsScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [api, shopId]);
+  }, [api, shopId, status, query]);
 
-  useEffect(() => { queueMicrotask(() => { setLoading(true); void load(); }); }, [load]);
+  // Refetch on focus so edits made in the product editor show up.
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
 
   const changeStatus = useCallback(async (row: SellerProductRow, action: "publish" | "pause" | "archive") => {
     try {
@@ -79,7 +110,27 @@ export default function SellerProductsScreen() {
             <Ionicons name="add" size={20} color="#fff" />
           </Pressable>
         </View>
-        {error ? <ErrorState message={error} onRetry={() => void load()} /> : (
+        <View style={{ paddingHorizontal: 16, gap: 10, paddingBottom: 6 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1,
+            borderColor: theme.border, borderRadius: 10, paddingHorizontal: 10 }}>
+            <Ionicons name="search" size={16} color={theme.textMuted} />
+            <TextInput value={search} onChangeText={setSearch} placeholder="Search your products"
+              placeholderTextColor={theme.textMuted} returnKeyType="search" autoCorrect={false}
+              style={{ flex: 1, paddingVertical: 9, color: theme.text }} />
+            {search ? (
+              <Pressable onPress={() => setSearch("")} accessibilityLabel="Clear search" hitSlop={8}>
+                <Ionicons name="close-circle" size={16} color={theme.textMuted} />
+              </Pressable>
+            ) : null}
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {STATUS_FILTERS.map((f) => (
+              <Chip key={f.key || "ALL"} label={f.label} selected={status === f.key}
+                onPress={() => setStatus(f.key)} />
+            ))}
+          </ScrollView>
+        </View>
+        {error ? <ErrorState message={error} onRetry={() => { setLoading(true); void load(); }} /> : (
           <FlatList
             data={rows}
             keyExtractor={(r) => r.id}
@@ -102,7 +153,8 @@ export default function SellerProductsScreen() {
                       {row.name}
                     </ThemedText>
                     <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                      {row.variantCount} variant{row.variantCount === 1 ? "" : "s"} · {row.marketCount} market{row.marketCount === 1 ? "" : "s"}{row.lowStockVariants > 0 ? ` · ${row.lowStockVariants} low` : ""}
+                      {row.price ? `${formatMoney(row.price)} · ` : ""}{row.stockAvailable} available
+                      {row.stockOnHand !== row.stockAvailable ? ` (${row.stockOnHand} on hand)` : ""}
                     </ThemedText>
                     <StatusPill status={row.status} />
                   </View>
@@ -122,8 +174,11 @@ export default function SellerProductsScreen() {
                 </Pressable>
               </View>
             )}
-            ListEmptyComponent={<ShopEmpty icon="pricetags-outline" title="No products yet"
-              message="Add your first item to start selling." />}
+            ListEmptyComponent={status || query
+              ? <ShopEmpty icon="search-outline" title="No matching products"
+                  message="Try a different status or search." />
+              : <ShopEmpty icon="pricetags-outline" title="No products yet"
+                  message="Add your first item to start selling." />}
           />
         )}
       </SafeAreaView>

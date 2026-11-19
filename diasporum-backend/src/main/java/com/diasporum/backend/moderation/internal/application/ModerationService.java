@@ -22,12 +22,23 @@ public class ModerationService implements ModerationApi {
             "FEED_COMMENT", "CHAT_MESSAGE", "DIRECT_MESSAGE", "VOICE_ROOM",
             "VOICE_ROOM_MESSAGE", "BUSINESS", "BUSINESS_REVIEW", "EVENT", "JOB",
             "MATCHMAKING_PROFILE", "MATCHMAKING_MATCH", "SPARE_BAG_LISTING",
-            "SPARE_BAG_CONTACT_REQUEST", "VEHICLE");
+            "SPARE_BAG_CONTACT_REQUEST", "VEHICLE", "SHOP", "PRODUCT", "PRODUCT_REVIEW",
+            "SHOP_REVIEW");
 
     private final JdbcTemplate jdbc;
 
     public ModerationService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    @Override
+    public boolean isRestricted(UUID userId, String scope, UUID communityId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM user_mutes WHERE user_id=?"
+                        + " AND revoked_at IS NULL AND scope IN (?,'ALL')"
+                        + " AND (?::uuid IS NULL OR community_id IS NULL OR community_id=?)"
+                        + " AND starts_at<=now() AND (ends_at IS NULL OR ends_at>now()))",
+                Boolean.class, userId, scope, communityId, communityId));
     }
 
     @Override

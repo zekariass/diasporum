@@ -1,0 +1,1098 @@
+package com.diasporum.backend.shopmarketplace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.diasporum.backend.identity.IdentityTestSupport;
+import com.diasporum.backend.payments.PaymentsApi;
+import com.diasporum.backend.payments.PaymentsApi.PayeeRef;
+import com.diasporum.backend.shopmarketplace.internal.application.BuyerCaseService;
+import com.diasporum.backend.shopmarketplace.internal.application.CartService;
+import com.diasporum.backend.shopmarketplace.internal.application.ShopCommunityService;
+import com.diasporum.backend.shopmarketplace.internal.application.TaxService;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.BuyerCaseView;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.SearchFilters;
+import com.diasporum.backend.shopmarketplace.internal.application.CatalogQueryService;
+import com.diasporum.backend.shopmarketplace.internal.application.CheckoutService;
+import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceAdminService;
+import com.diasporum.backend.shopmarketplace.internal.application.ShopProperties;
+import com.diasporum.backend.shopmarketplace.internal.application.ShopReportService;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.OrderDetail;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.SellerOrderView;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Shipment;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShipmentInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShipmentLineInput;
+import com.diasporum.backend.shopmarketplace.internal.application.CommissionService;
+import com.diasporum.backend.shopmarketplace.internal.application.EarningsService;
+import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceFinanceAdminService;
+import com.diasporum.backend.shopmarketplace.internal.application.OrderLifecycleService;
+import com.diasporum.backend.shopmarketplace.internal.application.OrderService;
+import com.diasporum.backend.shopmarketplace.internal.application.PaymentService;
+import com.diasporum.backend.shopmarketplace.internal.application.ProductService;
+import com.diasporum.backend.shopmarketplace.internal.application.SellerOrderService;
+import com.diasporum.backend.shopmarketplace.internal.application.SellerService;
+import com.diasporum.backend.shopmarketplace.internal.application.ShippingConfigService;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.AddressInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.CheckoutQuote;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PriceInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ProductInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.QuoteRequest;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Seller;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.SellerProduct;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingMethodInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingMethodView;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingProfileInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingRules;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingZoneView;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.VariantInput;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.server.ResponseStatusException;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
+
+/**
+ * Shop payment lifecycle and payment routing on real migrated PostgreSQL/PostGIS, with a
+ * recording provider double standing in for the payment provider and a fully database-driven
+ * routing configuration (capabilities, approved provider account, collection/payout routes,
+ * settlement funding route, verified payee account).
+ *
+ * <p>Covers: balanced ledger with pending/available/reserved buckets, hold-until-delivery
+ * release, no transfer for refunded/cancelled seller orders, idempotent refunds and transfers,
+ * late payments, expired holds, allocation failure, webhook redelivery, payout matching,
+ * corridor/route/provider/verification gating, blocked payouts, database guards, admin access
+ * and internal reconciliation.
+ *
+ * <p>These are state-machine tests of Diasporum's own code; they do not exercise any real
+ * payment provider and must not be reported as provider integration tests.
+ */
+@SpringBootTest(properties = {"diasporum.shop.moderation-mode=AUTO_APPROVE",
+        "diasporum.shop.jobs.enabled=false", "diasporum.shop.tax-environment=TEST",
+        "diasporum.shop.reviews-auto-publish=false",
+        "diasporum.shop.payment-return-url=https://api.test/api/v1/shop/checkout/return?result=success&orderId={ORDER_ID}",
+        "diasporum.shop.payment-cancel-url=https://api.test/api/v1/shop/checkout/return?result=cancelled&orderId={ORDER_ID}"})
+@Testcontainers
+@Import(ShopPaymentLifecycleIntegrationTest.ProviderConfig.class)
+class ShopPaymentLifecycleIntegrationTest {
+
+    private static final String ISSUER = "http://localhost:8081/realms/diasporum";
+    private static final String KEY = RecordingPaymentProvider.KEY;
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer postgres = new PostgreSQLContainer(
+            DockerImageName.parse("postgis/postgis:17-3.5").asCompatibleSubstituteFor("postgres"));
+
+    @TestConfiguration
+    static class ProviderConfig {
+        @Bean
+        @Primary
+        RecordingPaymentProvider recordingPaymentProvider() {
+            return new RecordingPaymentProvider();
+        }
+
+        @Bean
+        RecordingTaxProvider recordingTaxProvider() {
+            return new RecordingTaxProvider();
+        }
+    }
+
+    @Autowired RecordingPaymentProvider provider;
+    @Autowired SellerService sellers;
+    @Autowired ProductService products;
+    @Autowired CartService carts;
+    @Autowired CheckoutService checkout;
+    @Autowired ShippingConfigService shipping;
+    @Autowired OrderService orders;
+    @Autowired SellerOrderService sellerOrders;
+    @Autowired OrderLifecycleService lifecycle;
+    @Autowired PaymentService payments;
+    @Autowired CommissionService commission;
+    @Autowired EarningsService earnings;
+    @Autowired MarketplaceFinanceAdminService finance;
+    @Autowired MarketplaceAdminService admin;
+    @Autowired ShopReportService reports;
+    @Autowired CatalogQueryService catalog;
+    @Autowired BuyerCaseService cases;
+    @Autowired ShopCommunityService shopCommunities;
+    @Autowired TaxService taxes;
+    @Autowired RecordingTaxProvider taxProvider;
+    @Autowired PaymentsApi paymentsApi;
+    @Autowired ApplicationContext ctx;
+    @Autowired JdbcTemplate jdbc;
+
+    private UUID sellerUser;
+    private UUID buyerUser;
+    private UUID sellerId;
+    private UUID marketCountryId;
+    private UUID otherCountryId;
+    private UUID shopId;
+    private UUID categoryId;
+    private UUID methodId;
+    private UUID variantId;
+    private UUID providerAccountId;
+    private UUID collectionRouteId;
+    private UUID payoutRouteId;
+    private UUID payeeAccountId;
+
+    @BeforeEach
+    void setup() {
+        provider.reset();
+        taxProvider.reset();
+        jdbc.execute("TRUNCATE tax_transaction_reversals, payment_reconciliation_items,payment_reconciliation_runs,marketplace_payout_attempts,"
+                + "marketplace_payout_items,marketplace_payouts,payee_payout_account_events,payee_payout_accounts,"
+                + "settlement_funding_routes,marketplace_payout_routes,marketplace_collection_routes,"
+                + "marketplace_payment_corridors,payment_provider_accounts,payment_provider_capability_history,"
+                + "payment_provider_capabilities,"
+                + "marketplace_ledger_entries,marketplace_ledger_transactions,seller_payout_records,"
+                + "seller_transfers,marketplace_refunds,marketplace_payment_transactions,marketplace_payments,"
+                + "marketplace_disputes,seller_payment_accounts,order_items,seller_orders,orders,checkout_items,"
+                + "checkout_sessions,inventory_reservations,inventory_movements,inventory_items,product_variant_prices,"
+                + "product_variant_attribute_values,product_variants,product_market_availability,"
+                + "product_media,products,shipping_method_rules,shipping_methods,"
+                + "shipping_zone_countries,shipping_zones,shop_shipping_profiles,inventory_locations,"
+                + "shop_policies,shop_media,shop_communities,shops,shopping_cart_items,shopping_carts,"
+                + "wishlist_items,wishlists,discount_redemptions,discount_codes,addresses,"
+                + "tax_calculations,marketplace_sellers,media_objects,marketplace_webhook_events,"
+                + "marketplace_country_settings,tax_provider_configurations,"
+                + "marketplace_commission_rules,product_categories CASCADE");
+        sellerUser = user("pay-seller");
+        buyerUser = user("pay-buyer");
+        List<UUID> countries = jdbc.queryForList("SELECT id FROM countries ORDER BY iso2 LIMIT 2", UUID.class);
+        marketCountryId = countries.get(0);
+        otherCountryId = countries.get(1);
+        jdbc.update("INSERT INTO marketplace_country_settings(country_id,market_status,buyer_checkout_enabled,"
+                + "seller_onboarding_enabled,shipping_enabled,tax_enabled,default_currency,supported_currencies) "
+                + "VALUES(?,'ACTIVE',true,true,true,true,'USD',ARRAY['USD'])", marketCountryId);
+        jdbc.update("INSERT INTO tax_provider_configurations(provider_key,country_id,environment,is_enabled,"
+                + "non_secret_configuration) VALUES('NO_COLLECTION',?,'TEST',true,"
+                + "'{\"approvalReference\":\"test-approval\"}'::jsonb)", marketCountryId);
+        categoryId = UUID.randomUUID();
+        jdbc.update("INSERT INTO product_categories(id,category_key,is_active) VALUES(?,?,true)", categoryId,
+                "pay-cat-" + categoryId.toString().substring(0, 8));
+        Seller seller = sellers.createSeller(sellerUser, "INDIVIDUAL", null, marketCountryId, "Seller Legal",
+                "Seller Display");
+        sellerId = seller.id();
+        shopId = sellers.createShop(sellerUser, sellerId, "Pay Shop", "Payments test shop", marketCountryId)
+                .shop().id();
+        sellers.updateShippingProfile(sellerUser, shopId, new ShippingProfileInput(
+                new AddressInput(marketCountryId, "1 Test St", null, "Testville", null, "12345"), 1, 3, null, null,
+                null, null));
+        ShippingZoneView zone = shipping.saveZone(sellerUser, shopId, null, "Domestic", List.of(marketCountryId));
+        ShippingMethodView method = shipping.saveMethod(sellerUser, shopId, zone.id(), null,
+                new ShippingMethodInput("Standard", "FLAT_RATE", "USD", new ShippingRules(500L, null, null, null, 2, 5)));
+        methodId = method.id();
+        sellers.updatePolicy(sellerUser, shopId, "RETURNS", "30-day returns accepted.");
+        sellers.submitShop(sellerUser, shopId);
+        UUID image = UUID.randomUUID();
+        jdbc.update("INSERT INTO media_objects(id,owner_user_id,bucket_name,object_key,purpose,access_scope,status,"
+                + "mime_type) VALUES(?,?,'test-bucket',?,'PRODUCT','PUBLIC','READY','image/jpeg')", image, sellerUser,
+                "k/" + image);
+        SellerProduct product = products.create(sellerUser, shopId, new ProductInput(categoryId, "Jacket", "Nice",
+                "Brand", "NEW", Map.of(), List.of(), List.of(image), List.of(marketCountryId),
+                List.of(new VariantInput(null, "M", "SKU-P", null, 500, null, null, null, List.of(),
+                        List.of(new PriceInput(marketCountryId, "USD", 4000, null)), 5))));
+        products.publish(sellerUser, shopId, product.id());
+        variantId = product.variants().getFirst().id();
+        configurePaymentRouting();
+    }
+
+    /** Database-driven routing for the test provider: the same rows an admin would create. */
+    private void configurePaymentRouting() {
+        jdbc.update("INSERT INTO payment_providers(provider_key,display_name,integration_type,is_active,adapter_status,"
+                + "operational_status) VALUES(?,'Test pay','API',true,'IMPLEMENTED','OPERATIONAL') "
+                + "ON CONFLICT (provider_key) DO UPDATE SET is_active=true,adapter_status='IMPLEMENTED',"
+                + "operational_status='OPERATIONAL'", KEY);
+        for (String[] cap : List.of(new String[] {"COLLECT_PAYMENT", "CARD"},
+                new String[] {"CONNECTED_ACCOUNT_ONBOARDING", null}, new String[] {"CREATE_TRANSFER", null})) {
+            capability(cap[0], marketCountryId, cap[1], true);
+        }
+        providerAccountId = jdbc.queryForObject("INSERT INTO payment_provider_accounts(provider_key,account_label,"
+                + "merchant_country_id,environment,secret_reference,status,compliance_approved_at,compliance_reference) "
+                + "VALUES(?,'platform',?,'TEST','TEST_SECRET','ACTIVE',now(),'TEST-APPROVAL') RETURNING id", UUID.class,
+                KEY, marketCountryId);
+        collectionRouteId = jdbc.queryForObject("INSERT INTO marketplace_collection_routes(market_country_id,currency_code,"
+                + "payment_method,provider_account_id,is_active) VALUES(?,'USD','CARD',?,true) RETURNING id", UUID.class,
+                marketCountryId, providerAccountId);
+        payoutRouteId = jdbc.queryForObject("INSERT INTO marketplace_payout_routes(payee_country_id,currency_code,"
+                + "destination_type,provider_account_id,is_active) VALUES(?,'USD','CONNECTED_ACCOUNT',?,true) RETURNING id",
+                UUID.class, marketCountryId, providerAccountId);
+        jdbc.update("INSERT INTO settlement_funding_routes(collection_account_id,payout_account_id,currency_code,"
+                + "funding_mechanism,is_active,compliance_approved_at,compliance_reference) "
+                + "VALUES(?,?,'USD','SAME_PROVIDER_BALANCE',true,now(),'TEST-APPROVAL')", providerAccountId,
+                providerAccountId);
+        UUID spa = jdbc.queryForObject("INSERT INTO seller_payment_accounts(seller_id,provider_key,connected_account_id,"
+                + "account_type,onboarding_status,charges_enabled,payouts_enabled,details_submitted) "
+                + "VALUES(?,?,'acct_seller','EXPRESS','COMPLETE',true,true,true) RETURNING id", UUID.class, sellerId, KEY);
+        payeeAccountId = paymentsApi.upsertConnectedAccount(sellerPayee(), KEY, spa, "acct_seller", marketCountryId,
+                sellerUser);
+        paymentsApi.syncConnectedAccount(spa, true, true, false, false);
+    }
+
+    private UUID capability(String capability, UUID country, String method, boolean verified) {
+        return jdbc.queryForObject("INSERT INTO payment_provider_capabilities(provider_key,capability,platform_country_id,"
+                + "country_id,currency_code,payment_method,verification_status,source_url,verified_on,is_enabled) "
+                + "VALUES(?,?,?,?,'USD',?,?,'https://example.invalid/docs',current_date,?) RETURNING id", UUID.class,
+                KEY, capability, marketCountryId, country, method,
+                verified ? "VERIFIED_SUPPORTED" : "REQUIRES_PROVIDER_CONFIRMATION", verified);
+    }
+
+    private PayeeRef sellerPayee() {
+        return new PayeeRef(PaymentsApi.PAYEE_MARKETPLACE_SELLER, sellerId, marketCountryId);
+    }
+
+    private UUID user(String subject) {
+        UUID userId = IdentityTestSupport.provision(ctx, ISSUER, subject + "-" + UUID.randomUUID());
+        jdbc.update("UPDATE profiles SET profile_completed_at=now() WHERE id=?", userId);
+        return userId;
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private CheckoutQuote quote(int quantity) {
+        carts.add(buyerUser, variantId, quantity, marketCountryId, "USD");
+        var address = carts.createAddress(buyerUser, new AddressInput(marketCountryId, "9 Buyer Rd", null, "Town", null,
+                "10001"));
+        return checkout.quote(buyerUser, new QuoteRequest(marketCountryId, "USD", address.id(), "Buyer", null,
+                Map.of(shopId, "METHOD:" + methodId), List.of()));
+    }
+
+    private UUID placeOrder(int quantity) {
+        CheckoutQuote quote = quote(quantity);
+        assertTrue(quote.canPlaceOrder(), () -> "blocking=" + quote.blockingIssues());
+        return checkout.place(buyerUser, quote.checkoutSessionId(), quote.paymentMethods().getFirst().optionKey())
+                .orderId();
+    }
+
+    private String checkoutId(UUID orderId) {
+        return jdbc.queryForObject("SELECT provider_checkout_id FROM marketplace_payments WHERE order_id=?", String.class,
+                orderId);
+    }
+
+    private void pay(UUID orderId) {
+        provider.markPaid(checkoutId(orderId));
+        payments.reconcilePayment(orderId);
+    }
+
+    private UUID sellerOrder(UUID orderId) {
+        return jdbc.queryForObject("SELECT id FROM seller_orders WHERE order_id=?", UUID.class, orderId);
+    }
+
+    /** Signed balance: debits positive for PLATFORM.CASH; credits positive for liability/revenue accounts. */
+    private long balance(String account) {
+        String sign = "PLATFORM.CASH".equals(account) || "PLATFORM.DISPUTE_LOSSES".equals(account)
+                ? "CASE entry_side WHEN 'DEBIT' THEN 1 ELSE -1 END" : "CASE entry_side WHEN 'CREDIT' THEN 1 ELSE -1 END";
+        return jdbc.queryForObject("SELECT COALESCE(sum(" + sign + "*amount_minor),0) FROM marketplace_ledger_entries "
+                + "WHERE ledger_account_code=?", Long.class, account);
+    }
+
+    private long onHand() {
+        return jdbc.queryForObject("SELECT COALESCE(sum(quantity_on_hand),0) FROM inventory_items WHERE variant_id=?",
+                Long.class, variantId);
+    }
+
+    private void tenPercentCommission() {
+        jdbc.update("INSERT INTO marketplace_commission_rules(commission_basis_points,priority,status) "
+                + "VALUES(1000,0,'ACTIVE')");
+    }
+
+    private void deliveredDaysAgo(UUID sellerOrderId, int days) {
+        jdbc.update("UPDATE seller_orders SET status='DELIVERED',dispatched_at=now()-make_interval(days=>?+1),"
+                + "delivered_at=now()-make_interval(days=>?) WHERE id=?", days, days, sellerOrderId);
+    }
+
+    private UUID admin() {
+        UUID admin = user("pay-admin");
+        jdbc.update("INSERT INTO global_user_roles(user_id,role_key,scope_type) VALUES(?,'PLATFORM_ADMIN','GLOBAL')", admin);
+        return admin;
+    }
+
+    // ------------------------------------------------------------------ lifecycle
+
+    @Test
+    void earningsAreHeldUntilDeliveryPlusHoldThenTransferredOnce() {
+        UUID orderId = placeOrder(1); // 4000 + 500 shipping, no commission rule configured
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        assertEquals("PLACED", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, orderId));
+        assertEquals(4, onHand());
+        assertEquals(4500, balance("SELLER.PENDING"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertEquals(0, balance("PLATFORM.CLEARING"));
+
+        lifecycle.processPendingTransfers();
+        assertEquals(0, provider.transferCalls.get()); // nothing is payable before release
+
+        deliveredDaysAgo(so, 3); // hold is 7 days
+        assertEquals(0, lifecycle.releaseDueEarnings());
+        deliveredDaysAgo(so, 8);
+        assertEquals(1, lifecycle.releaseDueEarnings());
+        assertEquals(0, balance("SELLER.PENDING"));
+        assertEquals(4500, balance("SELLER.RESERVED"));
+        assertEquals(payeeAccountId, jdbc.queryForObject("SELECT payee_payout_account_id FROM seller_transfers",
+                UUID.class));
+
+        lifecycle.processPendingTransfers();
+        lifecycle.processPendingTransfers();
+        assertEquals(1, provider.transferCalls.get());
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertEquals(0, balance("PLATFORM.CASH"));
+
+        payments.reconcilePayment(orderId); // replay is a no-op
+        assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions "
+                + "WHERE event_type='ORDER_PAYMENT'", Integer.class));
+        var view = earnings.earnings(sellerUser, shopId).balances().getFirst();
+        assertEquals(4500, view.paidOut().amountMinor());
+        assertEquals(0, view.pending().amountMinor());
+    }
+
+    @Test
+    void sellerCancelBeforeReleaseRefundsFromHeldEarningsAndNeverPays() {
+        tenPercentCommission();
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        sellerOrders.cancel(sellerUser, shopId, so, "out of stock");
+
+        lifecycle.releaseDueEarnings();
+        lifecycle.processPendingTransfers();
+        assertEquals(0, provider.transferCalls.get());
+        assertEquals(1, provider.refundCalls.get());
+        assertEquals(4500L, provider.refundAmountByKey.get("refund-so-cancel:" + so));
+        assertEquals(0, balance("SELLER.PENDING"));
+        assertEquals(0, balance("PLATFORM.COMMISSION_REVENUE"));
+        assertEquals(0, balance("PLATFORM.CASH"));
+        assertEquals("REFUNDED", jdbc.queryForObject("SELECT refund_status FROM seller_orders WHERE id=?",
+                String.class, so));
+    }
+
+    @Test
+    void refundAfterTransferReversesOnlyTheSellerShare() {
+        tenPercentCommission();
+        UUID orderId = placeOrder(1); // gross 4500, commission 450, net 4050
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        lifecycle.releaseSellerOrder(so);
+        lifecycle.processPendingTransfers();
+        sellerOrders.cancel(sellerUser, shopId, so, null);
+
+        assertEquals(4050L, provider.reversalAmountByKey.get("reversal-so-cancel:" + so));
+        assertEquals("REVERSED", jdbc.queryForObject("SELECT status FROM seller_transfers WHERE seller_order_id=?",
+                String.class, so));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("PLATFORM.COMMISSION_REVENUE"));
+        assertEquals(0, balance("PLATFORM.CASH"));
+        assertEquals(0, balance("PLATFORM.CLEARING"));
+    }
+
+    @Test
+    void refundOfReservedUnsentTransferReducesItAndReleasesTheReservation() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        lifecycle.releaseSellerOrder(so); // transfer queued + reserved, not yet sent
+        lifecycle.refundSellerOrder(so, 1000, "GOODWILL", null, "goodwill:reserved");
+        assertEquals(3500, (long) jdbc.queryForObject("SELECT transfer_amount_minor FROM seller_transfers", Long.class));
+        assertEquals(3500, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        lifecycle.processPendingTransfers();
+        assertEquals(3500L, provider.transferAmountByKey.values().iterator().next());
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("PLATFORM.CASH"));
+    }
+
+    @Test
+    void refundsAreIdempotentPerLogicalKey() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        UUID first = lifecycle.refundSellerOrder(so, 1000, "GOODWILL", null, "goodwill:1");
+        UUID second = lifecycle.refundSellerOrder(so, 1000, "GOODWILL", null, "goodwill:1");
+        assertEquals(first, second);
+        assertEquals(1, provider.refundCalls.get());
+        assertEquals(1000, (long) jdbc.queryForObject("SELECT refunded_amount_minor FROM seller_orders WHERE id=?",
+                Long.class, so));
+        assertEquals("PARTIALLY_REFUNDED", jdbc.queryForObject("SELECT status FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId));
+        assertEquals(3500, balance("SELLER.PENDING"));
+    }
+
+    @Test
+    void paymentSettlingAfterBuyerCancelIsRefundedNotFulfilled() {
+        UUID orderId = placeOrder(1);
+        String checkoutId = checkoutId(orderId);
+        orders.cancelOrder(buyerUser, orderId);
+        assertEquals(List.of(checkoutId), provider.expiredCheckouts);
+
+        provider.markPaid(checkoutId);
+        provider.registerEvent("evt_late", "checkout.session.completed", null, Map.of("id", checkoutId));
+        payments.handleWebhook("evt_late", "valid");
+
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, orderId));
+        assertEquals("REFUNDED", jdbc.queryForObject("SELECT status FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId));
+        assertEquals(4500L, provider.refundAmountByKey.get("refund-late-payment:"
+                + jdbc.queryForObject("SELECT id FROM marketplace_payments WHERE order_id=?", UUID.class, orderId)));
+        assertEquals(0, (int) jdbc.queryForObject("SELECT count(*) FROM seller_transfers", Integer.class));
+        assertEquals(5, onHand());
+        assertEquals(0, balance("PLATFORM.CASH"));
+        assertEquals(0, balance("SELLER.PENDING"));
+    }
+
+    @Test
+    void paymentAfterReservationExpiredStillDecrementsStock() {
+        UUID orderId = placeOrder(2);
+        jdbc.update("UPDATE inventory_reservations SET expires_at=now()-interval '1 minute',"
+                + "created_at=now()-interval '2 hours'");
+        lifecycle.expireStaleSessions(); // provider still OPEN: hold lapses, order stays pending
+        assertEquals("PAYMENT_PENDING", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, orderId));
+
+        pay(orderId);
+        assertEquals("PLACED", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, orderId));
+        assertEquals(3, onHand());
+    }
+
+    @Test
+    void paymentAfterStockSoldOutRefundsThatSellerOrderAndNeverPays() {
+        UUID orderId = placeOrder(2);
+        jdbc.update("UPDATE inventory_items SET quantity_on_hand=1 WHERE variant_id=?", variantId);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM seller_orders WHERE id=?", String.class, so));
+        assertEquals("REFUNDED", jdbc.queryForObject("SELECT refund_status FROM seller_orders WHERE id=?",
+                String.class, so));
+        assertEquals(1, onHand());
+        lifecycle.releaseDueEarnings();
+        assertEquals(0, (int) jdbc.queryForObject("SELECT count(*) FROM seller_transfers", Integer.class));
+        assertEquals(0, balance("SELLER.PENDING"));
+        assertEquals(0, balance("PLATFORM.CASH"));
+    }
+
+    @Test
+    void failedWebhookIsReprocessedOnRedeliveryThenAcknowledged() {
+        UUID orderId = placeOrder(1);
+        String checkoutId = checkoutId(orderId);
+        provider.markPaid(checkoutId);
+        provider.checkoutLookupFailures.set(1);
+        provider.registerEvent("evt_retry", "checkout.session.completed", null, Map.of("id", checkoutId));
+
+        assertThrows(IllegalStateException.class, () -> payments.handleWebhook("evt_retry", "valid"));
+        assertEquals("RETRY", jdbc.queryForObject("SELECT processing_status FROM marketplace_webhook_events "
+                + "WHERE external_event_id='evt_retry'", String.class));
+
+        payments.handleWebhook("evt_retry", "valid");
+        assertEquals("PLACED", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, orderId));
+        payments.handleWebhook("evt_retry", "valid");
+        assertEquals(2, (int) jdbc.queryForObject("SELECT attempt_count FROM marketplace_webhook_events "
+                + "WHERE external_event_id='evt_retry'", Integer.class));
+    }
+
+    @Test
+    void payoutWebhookMatchesTheConnectedAccountNotTheBankDestination() {
+        provider.registerEvent("evt_payout", "payout.paid", "acct_seller", Map.of("id", "po_1", "amount", 4000,
+                "currency", "usd", "destination", "ba_bank_account"));
+        payments.handleWebhook("evt_payout", "valid");
+        assertEquals("PAID", jdbc.queryForObject("SELECT status FROM seller_payout_records WHERE provider_payout_id='po_1'",
+                String.class));
+    }
+
+    @Test
+    void uncertainTransferIsRetriedWithTheSameKeyAndPostedOnce() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        lifecycle.releaseSellerOrder(sellerOrder(orderId));
+        provider.transferTimeouts.set(1);
+        lifecycle.processPendingTransfers();
+        assertEquals("PROVIDER_UNCERTAIN", jdbc.queryForObject("SELECT failure_code FROM seller_transfers", String.class));
+        assertEquals(4500, balance("SELLER.RESERVED")); // uncertain: reservation kept
+
+        lifecycle.processPendingTransfers();
+        assertEquals("SUCCEEDED", jdbc.queryForObject("SELECT status FROM seller_transfers", String.class));
+        assertEquals(1, provider.transfersByKey.size());
+        assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions "
+                + "WHERE event_type='SELLER_TRANSFER'", Integer.class));
+        assertEquals(0, balance("SELLER.RESERVED"));
+    }
+
+    @Test
+    void disputeIsBookedAgainstThePlatformAndReversedWhenWon() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        String charge = jdbc.queryForObject("SELECT provider_charge_id FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId);
+        provider.registerEvent("evt_dp", "charge.dispute.created", null, Map.of("id", "dp_1", "charge", charge,
+                "amount", 4500, "currency", "usd"));
+        payments.handleWebhook("evt_dp", "valid");
+        assertEquals(4500, balance("PLATFORM.DISPUTE_LOSSES"));
+        provider.registerEvent("evt_dp_won", "charge.dispute.closed", null, Map.of("id", "dp_1", "status", "won"));
+        payments.handleWebhook("evt_dp_won", "valid");
+        assertEquals(0, balance("PLATFORM.DISPUTE_LOSSES"));
+        assertEquals("WON", jdbc.queryForObject("SELECT status FROM marketplace_disputes", String.class));
+    }
+
+    @Test
+    void categoryCommissionRuleOnlyAppliesToItsOwnCategory() {
+        UUID otherCategory = UUID.randomUUID();
+        jdbc.update("INSERT INTO product_categories(id,category_key,is_active) VALUES(?,?,true)", otherCategory,
+                "other-" + otherCategory.toString().substring(0, 8));
+        jdbc.update("INSERT INTO marketplace_commission_rules(category_id,commission_basis_points,priority,status) "
+                + "VALUES(?,5000,0,'ACTIVE')", otherCategory);
+        tenPercentCommission();
+        long fee = commission.commission(shopId, List.of(new CommissionService.Line(categoryId, 1000),
+                new CommissionService.Line(otherCategory, 1000)), 500, "USD");
+        assertEquals(100 + 500 + 50, fee); // 10% of own-category line, 50% of other line, 10% of shipping
+    }
+
+    // ------------------------------------------------------------------ routing
+
+    @Test
+    void checkoutOffersOnlyConfiguredEligibleMethods() {
+        CheckoutQuote quote = quote(1);
+        assertEquals(1, quote.paymentMethods().size());
+        assertEquals("CARD", quote.paymentMethods().getFirst().paymentMethod());
+        assertEquals(KEY, quote.paymentMethods().getFirst().providerKey());
+    }
+
+    @Test
+    void noCollectionRouteBlocksCheckout() {
+        jdbc.update("UPDATE marketplace_collection_routes SET is_active=false WHERE id=?", collectionRouteId);
+        CheckoutQuote quote = quote(1);
+        assertFalse(quote.canPlaceOrder());
+        assertTrue(quote.paymentMethods().isEmpty());
+        assertTrue(quote.blockingIssues().contains("PAYMENT_UNAVAILABLE:NO_COLLECTION_ROUTE"), quote.blockingIssues()::toString);
+    }
+
+    @Test
+    void suspendingAProviderRemovesItWithoutADeployment() {
+        jdbc.update("UPDATE payment_providers SET operational_status='SUSPENDED' WHERE provider_key=?", KEY);
+        assertFalse(quote(1).canPlaceOrder());
+        jdbc.update("UPDATE payment_providers SET operational_status='OPERATIONAL' WHERE provider_key=?", KEY);
+        assertTrue(quote(1).canPlaceOrder());
+    }
+
+    @Test
+    void disablingACapabilityTakesEffectImmediatelyEvenWithAnActiveRoute() {
+        jdbc.update("UPDATE payment_provider_capabilities SET is_enabled=false WHERE capability='COLLECT_PAYMENT'");
+        assertFalse(quote(1).canPlaceOrder());
+    }
+
+    @Test
+    void sellerWithoutVerifiedPayoutAccountCannotBeBoughtFrom() {
+        jdbc.update("UPDATE payee_payout_accounts SET verification_status='PENDING_VERIFICATION',is_default=false "
+                + "WHERE id=?", payeeAccountId);
+        CheckoutQuote quote = quote(1);
+        assertFalse(quote.canPlaceOrder());
+        assertTrue(quote.blockingIssues().contains("PAYMENT_UNAVAILABLE:PAYEE_HAS_NO_VERIFIED_PAYOUT_ACCOUNT"),
+                quote.blockingIssues()::toString);
+    }
+
+    @Test
+    void collectionWithoutApprovedSettlementFundingRouteIsNotOffered() {
+        jdbc.update("UPDATE settlement_funding_routes SET is_active=false");
+        CheckoutQuote quote = quote(1);
+        assertFalse(quote.canPlaceOrder());
+        assertTrue(quote.blockingIssues().contains("PAYMENT_UNAVAILABLE:NO_SETTLEMENT_FUNDING_ROUTE"),
+                quote.blockingIssues()::toString);
+    }
+
+    @Test
+    void crossBorderSaleNeedsAnApprovedCorridor() {
+        jdbc.update("UPDATE marketplace_sellers SET legal_country_id=? WHERE id=?", otherCountryId, sellerId);
+        CheckoutQuote blocked = quote(1);
+        assertTrue(blocked.blockingIssues().contains("PAYMENT_UNAVAILABLE:CROSS_BORDER_CORRIDOR_NOT_APPROVED"),
+                blocked.blockingIssues()::toString);
+        assertThrows(DataAccessException.class, () -> jdbc.update("INSERT INTO marketplace_payment_corridors("
+                + "market_country_id,payee_country_id,transaction_currency,settlement_currency,is_active) "
+                + "VALUES(?,?,'USD','USD',true)", marketCountryId, otherCountryId)); // not approved
+        jdbc.update("INSERT INTO marketplace_payment_corridors(market_country_id,payee_country_id,transaction_currency,"
+                + "settlement_currency,is_active,compliance_approved_at,compliance_reference) "
+                + "VALUES(?,?,'USD','USD',true,now(),'LEGAL-1')", marketCountryId, otherCountryId);
+        assertTrue(quote(1).canPlaceOrder());
+    }
+
+    @Test
+    void releasedEarningsWithoutPayoutRouteBecomeAVisibleBlockedPayoutAndRetry() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        jdbc.update("UPDATE marketplace_payout_routes SET is_active=false WHERE id=?", payoutRouteId);
+        lifecycle.releaseSellerOrder(so);
+        assertEquals("BLOCKED", jdbc.queryForObject("SELECT status FROM marketplace_payouts", String.class));
+        assertEquals("NO_ELIGIBLE_PAYOUT_ROUTE", jdbc.queryForObject("SELECT blocked_reason FROM marketplace_payouts",
+                String.class));
+        assertEquals(4500, balance("SELLER.PAYABLE"));
+        assertEquals(1, earnings.earnings(sellerUser, shopId).blockedPayouts().size());
+
+        jdbc.update("UPDATE marketplace_payout_routes SET is_active=true WHERE id=?", payoutRouteId);
+        lifecycle.retryBlockedPayouts();
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM marketplace_payouts", String.class));
+        assertEquals(4500, balance("SELLER.RESERVED"));
+        assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM seller_transfers", Integer.class));
+    }
+
+    @Test
+    void ineligiblePayoutAccountCannotBecomeDefaultAndOwnershipIsImmutable() {
+        jdbc.update("UPDATE payee_payout_accounts SET verification_status='SUSPENDED',is_default=false,"
+                + "status_reason='test' WHERE id=?", payeeAccountId);
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> paymentsApi.setDefaultPayoutAccount(sellerPayee(), payeeAccountId, sellerUser));
+        assertEquals(409, ex.getStatusCode().value());
+        UUID otherSeller = jdbc.queryForObject("INSERT INTO marketplace_sellers(seller_type,owner_user_id,legal_country_id,"
+                + "legal_name,display_name) VALUES('INDIVIDUAL',?,?,'Other','Other') RETURNING id", UUID.class, buyerUser,
+                marketCountryId);
+        assertThrows(DataAccessException.class, () -> jdbc.update("UPDATE payee_payout_accounts SET "
+                + "marketplace_seller_id=? WHERE id=?", otherSeller, payeeAccountId));
+        assertTrue(jdbc.queryForObject("SELECT count(*) FROM payee_payout_account_events WHERE payout_account_id=?",
+                Integer.class, payeeAccountId) >= 3); // created, verified, suspended
+    }
+
+    @Test
+    void unverifiedCapabilitiesAndUnsupportedRoutesAreRejectedByTheDatabase() {
+        UUID unverified = capability("PAYOUT_TO_BANK", otherCountryId, null, false);
+        assertThrows(DataAccessException.class, () -> jdbc.update(
+                "UPDATE payment_provider_capabilities SET is_enabled=true WHERE id=?", unverified));
+        assertThrows(DataAccessException.class, () -> jdbc.update("INSERT INTO marketplace_payout_routes(payee_country_id,"
+                + "currency_code,destination_type,provider_account_id,is_active) VALUES(?,'USD','BANK_ACCOUNT',?,true)",
+                otherCountryId, providerAccountId));
+        assertThrows(DataAccessException.class, () -> jdbc.update("INSERT INTO payment_provider_accounts(provider_key,"
+                + "account_label,merchant_country_id,environment,secret_reference,status) "
+                + "VALUES(?,'unapproved',?,'LIVE','X','ACTIVE')", KEY, marketCountryId));
+        assertTrue(jdbc.queryForObject("SELECT count(*) FROM payment_provider_capability_history WHERE capability_id=?",
+                Integer.class, unverified) >= 1);
+    }
+
+    @Test
+    void payoutMethodsComeFromRoutesAndExternalRailsAreNotFaked() {
+        var methods = paymentsApi.payoutMethods(marketCountryId);
+        assertEquals(1, methods.size());
+        assertEquals("CONNECTED_ACCOUNT", methods.getFirst().destinationType());
+        assertTrue(paymentsApi.payoutMethods(otherCountryId).isEmpty());
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> paymentsApi.registerExternalAccount(sellerPayee(), "BANK_ACCOUNT", KEY, "USD", sellerUser));
+        assertEquals("PAYOUT_METHOD_NOT_AVAILABLE", ex.getReason());
+    }
+
+    // ------------------------------------------------------------------ admin & reconciliation
+
+    @Test
+    void financeAdminRequiresPlatformAdminAndAdjustmentsAreAudited() {
+        assertThrows(ResponseStatusException.class, () -> finance.failures(sellerUser));
+        UUID admin = admin();
+        assertThrows(ResponseStatusException.class, () -> finance.adjust(admin, sellerId,
+                new MarketplaceFinanceAdminService.AdjustmentInput("USD", 500L, "CREDIT", "short", "adj-1")));
+        finance.adjust(admin, sellerId, new MarketplaceFinanceAdminService.AdjustmentInput("USD", 500L, "CREDIT",
+                "Goodwill credit for delayed payout", "adj-1"));
+        finance.adjust(admin, sellerId, new MarketplaceFinanceAdminService.AdjustmentInput("USD", 500L, "CREDIT",
+                "Goodwill credit for delayed payout", "adj-1"));
+        assertEquals(500, balance("SELLER.PAYABLE"));
+        assertEquals(admin, jdbc.queryForObject("SELECT actor_user_id FROM marketplace_ledger_transactions "
+                + "WHERE event_type='MANUAL_ADJUSTMENT'", UUID.class));
+        assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE action_key='SHOP_LEDGER_ADJUSTMENT' "
+                + "AND actor_user_id=?", Integer.class, admin));
+    }
+
+    @Test
+    void internalReconciliationMatchesPaymentsRefundsAndTransfers() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        lifecycle.refundSellerOrder(so, 500, "GOODWILL", null, "recon:1");
+        lifecycle.releaseSellerOrder(so);
+        lifecycle.processPendingTransfers();
+        Map<String, Object> result = finance.reconcile(admin(), Instant.now().minusSeconds(3600),
+                Instant.now().plusSeconds(60));
+        assertEquals(3L, ((Number) result.get("items")).longValue());
+        assertEquals(0L, ((Number) result.get("exceptions")).longValue());
+        assertEquals(0, balance("SELLER.PAYABLE") + balance("SELLER.PENDING") + balance("SELLER.RESERVED"));
+    }
+
+    // ------------------------------------------------------------------ delivery, returns, moderation, reports
+
+    /** A paid order whose only seller order has been accepted, shipped in full and dispatched. */
+    private UUID dispatchedOrder() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        sellerOrders.accept(sellerUser, shopId, so);
+        UUID itemId = jdbc.queryForObject("SELECT id FROM order_items WHERE seller_order_id=?", UUID.class, so);
+        Shipment shipment = sellerOrders.createShipment(sellerUser, shopId, so, new ShipmentInput("EXTERNAL",
+                List.of(new ShipmentLineInput(itemId, 1)), List.of(), "Test Carrier", null, "TRK-1", null, null));
+        sellerOrders.dispatch(sellerUser, shopId, so, shipment.id());
+        assertEquals("DISPATCHED", jdbc.queryForObject("SELECT status FROM seller_orders WHERE id=?", String.class, so));
+        return orderId;
+    }
+
+    private UUID moderator() {
+        UUID moderator = user("pay-moderator");
+        jdbc.update("INSERT INTO global_user_roles(user_id,role_key,scope_type) VALUES(?,'PLATFORM_MODERATOR','GLOBAL')",
+                moderator);
+        return moderator;
+    }
+
+    private long notifications(UUID recipient, String type, String title) {
+        return jdbc.queryForObject("SELECT count(*) FROM notifications WHERE recipient_user_id=? "
+                + "AND type=?::notification_type AND title=?", Long.class, recipient, type, title);
+    }
+
+    @Test
+    void buyerConfirmsReceiptOfDispatchedOrderAndCanThenReturnIt() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        SellerOrderView before = orders.detail(buyerUser, orderId).sellerOrders().getFirst();
+        assertTrue(before.canConfirmDelivery());
+        assertFalse(before.canRequestReturn());
+        UUID stranger = user("pay-stranger");
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> orders.confirmDelivery(stranger, so)).getStatusCode().value());
+
+        OrderDetail after = orders.confirmDelivery(buyerUser, so);
+        SellerOrderView delivered = after.sellerOrders().getFirst();
+        assertEquals("DELIVERED", delivered.status());
+        assertFalse(delivered.canConfirmDelivery());
+        assertTrue(delivered.canRequestReturn());
+        assertEquals("FULFILLED", after.status());
+        assertEquals("DELIVERED", jdbc.queryForObject("SELECT status FROM shipments WHERE seller_order_id=?",
+                String.class, so));
+        assertEquals(1, notifications(sellerUser, "MARKETPLACE_ORDER_UPDATE", "Order delivered"));
+        ResponseStatusException twice = assertThrows(ResponseStatusException.class,
+                () -> orders.confirmDelivery(buyerUser, so));
+        assertEquals("DELIVERY_NOT_CONFIRMABLE", twice.getReason());
+
+        UUID itemId = delivered.items().getFirst().id();
+        orders.requestReturn(buyerUser, so, "DAMAGED", "Torn sleeve",
+                List.of(new OrderService.ReturnItemInput(itemId, 1, "REFUND")), List.of());
+        var returns = orders.myReturns(buyerUser, null, 10);
+        assertEquals(1, returns.items().size());
+        assertEquals(orderId, returns.items().getFirst().orderId());
+        assertEquals("DAMAGED", returns.items().getFirst().reasonCode());
+        assertTrue(orders.myReturns(stranger, null, 10).items().isEmpty());
+    }
+
+    @Test
+    void dispatchedOrdersAreAutoConfirmedAfterTheMarketWindow() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        assertEquals(0, lifecycle.autoConfirmDeliveries());
+        jdbc.update("UPDATE seller_orders SET dispatched_at=now()-interval '31 days' WHERE id=?", so);
+        assertEquals(1, lifecycle.autoConfirmDeliveries());
+        assertEquals("DELIVERED", jdbc.queryForObject("SELECT status FROM seller_orders WHERE id=?", String.class, so));
+        assertEquals(1, notifications(buyerUser, "MARKETPLACE_SHIPMENT_UPDATE", "Order marked delivered"));
+        assertEquals(0, lifecycle.autoConfirmDeliveries());
+    }
+
+    @Test
+    void shipmentActionsAreScopedToTheOwningShop() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        UUID shipmentId = jdbc.queryForObject("SELECT id FROM shipments WHERE seller_order_id=?", UUID.class, so);
+        UUID otherUser = user("pay-other-seller");
+        UUID otherSeller = sellers.createSeller(otherUser, "INDIVIDUAL", null, marketCountryId, "Other Legal",
+                "Other Display").id();
+        UUID otherShop = sellers.createShop(otherUser, otherSeller, "Other Shop", "Another shop", marketCountryId)
+                .shop().id();
+        assertEquals(404, assertThrows(ResponseStatusException.class, () -> sellerOrders.addTrackingEvent(otherUser,
+                otherShop, so, shipmentId, "DELIVERED", null)).getStatusCode().value());
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> sellerOrders.labelUrl(otherUser, otherShop, so, shipmentId)).getStatusCode().value());
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> sellerOrders.voidLabel(otherUser, otherShop, so, shipmentId)).getStatusCode().value());
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> sellerOrders.dispatch(otherUser, otherShop, so, shipmentId)).getStatusCode().value());
+        assertEquals("IN_TRANSIT", jdbc.queryForObject("SELECT status FROM shipments WHERE id=?", String.class,
+                shipmentId));
+        // A shipment id paired with the wrong seller order of the right shop is rejected too.
+        UUID secondOrder = placeOrder(1);
+        pay(secondOrder);
+        assertEquals(404, assertThrows(ResponseStatusException.class, () -> sellerOrders.addTrackingEvent(sellerUser,
+                shopId, sellerOrder(secondOrder), shipmentId, "DELIVERED", null)).getStatusCode().value());
+    }
+
+    @Test
+    void productsPendingReviewArePublishedOrTakenDownByModerators() {
+        UUID productId = jdbc.queryForObject("SELECT product_id FROM product_variants WHERE id=?", UUID.class, variantId);
+        jdbc.update("UPDATE products SET status='PENDING_REVIEW' WHERE id=?", productId);
+        UUID moderator = moderator();
+        assertEquals(403, assertThrows(ResponseStatusException.class,
+                () -> admin.pendingProducts(buyerUser, null, null)).getStatusCode().value());
+        assertTrue(admin.pendingProducts(moderator, null, null).items().stream()
+                .anyMatch(p -> p.productId().equals(productId)));
+        admin.moderateProduct(moderator, productId, "APPROVE", "Listing meets the policy");
+        assertEquals("PUBLISHED", jdbc.queryForObject("SELECT status FROM products WHERE id=?", String.class, productId));
+        assertEquals(1, notifications(sellerUser, "MODERATION", "Listing approved: Jacket"));
+        assertEquals("PRODUCT_NOT_MODERATABLE_FROM_PUBLISHED", assertThrows(ResponseStatusException.class,
+                () -> admin.moderateProduct(moderator, productId, "APPROVE", "again")).getReason());
+        admin.moderateProduct(moderator, productId, "REMOVE", "Counterfeit goods");
+        assertEquals("REMOVED", jdbc.queryForObject("SELECT status FROM products WHERE id=?", String.class, productId));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM moderation_actions WHERE target_id=? "
+                + "AND action_type='REMOVE_CONTENT'", Long.class, productId));
+        assertThrows(ResponseStatusException.class, () -> products.publish(sellerUser, shopId, productId));
+    }
+
+    @Test
+    void shopModerationNotifiesTheSellerAndMoneySettingsNeedAnAdmin() {
+        jdbc.update("UPDATE shops SET status='PENDING_REVIEW' WHERE id=?", shopId);
+        UUID moderator = moderator();
+        admin.moderateShop(moderator, shopId, "APPROVE", "Looks good");
+        assertEquals("ACTIVE", jdbc.queryForObject("SELECT status FROM shops WHERE id=?", String.class, shopId));
+        assertEquals(1, notifications(sellerUser, "MODERATION", "Your shop was approved"));
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE action_key='SHOP_MODERATED' "
+                + "AND target_id=?", Long.class, shopId));
+
+        ResponseStatusException market = assertThrows(ResponseStatusException.class, () -> admin.updateMarket(moderator,
+                marketCountryId, new MarketplaceAdminService.MarketUpdate(null, null, null, null, false, null, null,
+                        null)));
+        assertEquals("PLATFORM_ADMIN_REQUIRED", market.getReason());
+        assertEquals("PLATFORM_ADMIN_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> admin.createCommissionRule(moderator, new MarketplaceAdminService.CommissionRuleInput(null, null,
+                        500, null, null, null, null, null))).getReason());
+        assertTrue(admin.updateMarket(admin(), marketCountryId, new MarketplaceAdminService.MarketUpdate(null, null,
+                null, null, true, null, null, null)).taxEnabled());
+    }
+
+    @Test
+    void reviewsWaitForModerationAndTheSellerIsToldWhenTheyPublish() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        orders.confirmDelivery(buyerUser, so);
+        var review = orders.reviewShop(buyerUser, so, 5, "Fast and friendly");
+        assertEquals("PENDING_REVIEW", review.status());
+        assertTrue(catalog.shopReviews(shopId, false, null, 10).items().isEmpty());
+        assertEquals(1, sellerOrders.shopReviews(sellerUser, shopId, null, 10).items().size());
+
+        UUID moderator = moderator();
+        assertTrue(admin.pendingReviews(moderator, "SHOP", null, null).items().stream()
+                .anyMatch(r -> r.reviewId().equals(review.id())));
+        admin.moderateReview(moderator, "SHOP", review.id(), "APPROVE", "Genuine purchase");
+        assertEquals(1, catalog.shopReviews(shopId, false, null, 10).items().size());
+        assertEquals(1, notifications(sellerUser, "MARKETPLACE_ORDER_UPDATE", "New review"));
+        admin.moderateReview(moderator, "SHOP", review.id(), "HIDE", "Contains personal data");
+        assertTrue(catalog.shopReviews(shopId, false, null, 10).items().isEmpty());
+        assertEquals(1, notifications(sellerUser, "MARKETPLACE_ORDER_UPDATE", "New review"));
+    }
+
+    @Test
+    void buyersReportProductsAndShopsOncePerTarget() {
+        UUID productId = jdbc.queryForObject("SELECT product_id FROM product_variants WHERE id=?", UUID.class, variantId);
+        UUID reportId = reports.reportProduct(buyerUser, productId, "scam", "Looks counterfeit");
+        assertEquals("PRODUCT", jdbc.queryForObject("SELECT target_type::text FROM reports WHERE id=?", String.class,
+                reportId));
+        assertEquals(marketCountryId, jdbc.queryForObject("SELECT country_id FROM reports WHERE id=?", UUID.class,
+                reportId));
+        assertEquals("REPORT_DUPLICATE", assertThrows(ResponseStatusException.class,
+                () -> reports.reportProduct(buyerUser, productId, "SCAM", null)).getReason());
+        reports.reportShop(buyerUser, shopId, "OTHER", null);
+        assertEquals("CANNOT_REPORT_OWN_SHOP", assertThrows(ResponseStatusException.class,
+                () -> reports.reportShop(sellerUser, shopId, "SPAM", null)).getReason());
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> reports.reportProduct(buyerUser, UUID.randomUUID(), "SPAM", null)).getStatusCode().value());
+    }
+
+    @Test
+    void ordersAreOnlyReconciledForTheirOwner() {
+        UUID orderId = placeOrder(1);
+        UUID stranger = user("pay-peeker");
+        provider.markPaid(checkoutId(orderId));
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> orders.detail(stranger, orderId)).getStatusCode().value());
+        assertEquals("CREATED", jdbc.queryForObject("SELECT status FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId));
+        assertEquals("PLACED", orders.detail(buyerUser, orderId).status());
+    }
+
+    @Test
+    void anUnavailableCarrierRateMethodDoesNotHideTheShopsOwnMethods() {
+        UUID zoneId = jdbc.queryForObject("SELECT shipping_zone_id FROM shipping_methods WHERE id=?", UUID.class,
+                methodId);
+        jdbc.update("INSERT INTO shipping_methods(shop_id,shipping_zone_id,method_name,method_type,currency_code) "
+                + "VALUES(?,?,'Carrier rates','SHIPPO_CALCULATED','USD')", shopId, zoneId);
+        CheckoutQuote quote = quote(1);
+        assertTrue(quote.canPlaceOrder(), () -> "blocking=" + quote.blockingIssues());
+        assertEquals(List.of("METHOD:" + methodId), quote.groups().getFirst().shippingOptions().stream()
+                .map(o -> o.optionKey()).toList());
+    }
+
+    @Test
+    void placementFailsClosedWithoutHostedCheckoutReturnUrls() {
+        CheckoutQuote quote = quote(1);
+        ShopProperties unset = new ShopProperties("AUTO_APPROVE", false, null, null, null, null, null, null, null,
+                "TEST", null, null);
+        assertEquals(null, unset.paymentReturnUrlFor(quote.checkoutSessionId()));
+        assertEquals("diasporummobile://shop/orders/" + quote.checkoutSessionId() + "?payment=cancelled",
+                unset.appOrderUrlFor(quote.checkoutSessionId(), "cancelled"));
+        UUID orderId = checkout.place(buyerUser, quote.checkoutSessionId(), quote.paymentMethods().getFirst().optionKey())
+                .orderId();
+        assertEquals("https://api.test/api/v1/shop/checkout/return?result=success&orderId=" + orderId,
+                provider.lastSuccessUrl());
+    }
+
+    // ------------------------------------------------------------------ buyer cases
+
+    @Test
+    void anOpenBuyerCaseHoldsEarningsUntilAModeratorRefundsIt() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        SellerOrderView before = orders.detail(buyerUser, orderId).sellerOrders().getFirst();
+        assertTrue(before.canOpenCase());
+        assertNull(before.openCaseId());
+        UUID stranger = user("pay-case-stranger");
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> cases.open(stranger, so, "NOT_RECEIVED", "Where is it?")).getStatusCode().value());
+        assertEquals("INVALID_CASE_REASON", assertThrows(ResponseStatusException.class,
+                () -> cases.open(buyerUser, so, "BOGUS", "Where is it?")).getReason());
+
+        BuyerCaseView opened = cases.open(buyerUser, so, "not_received", "Tracking has not moved for two weeks");
+        assertEquals("NEEDS_RESPONSE", opened.status());
+        assertEquals("NOT_RECEIVED", opened.reasonCode());
+        assertEquals(4500, opened.disputedAmount().amountMinor());
+        assertTrue(opened.sellerResponseDueAt().isAfter(Instant.now()));
+        assertEquals("CASE_ALREADY_OPEN", assertThrows(ResponseStatusException.class,
+                () -> cases.open(buyerUser, so, "OTHER", "Again")).getReason());
+        SellerOrderView during = orders.detail(buyerUser, orderId).sellerOrders().getFirst();
+        assertFalse(during.canOpenCase());
+        assertEquals(opened.id(), during.openCaseId());
+        assertEquals(1, notifications(sellerUser, "MARKETPLACE_ORDER_UPDATE", "A buyer opened a case"));
+
+        deliveredDaysAgo(so, 30);
+        assertEquals(0, lifecycle.releaseDueEarnings());
+
+        assertEquals(1, cases.shopCases(sellerUser, shopId, null, 10).items().size());
+        BuyerCaseView responded = cases.respond(sellerUser, shopId, opened.id(), "Shipped with tracking TRK-1");
+        assertEquals("UNDER_REVIEW", responded.status());
+        assertEquals("CASE_NOT_AWAITING_RESPONSE", assertThrows(ResponseStatusException.class,
+                () -> cases.respond(sellerUser, shopId, opened.id(), "Again")).getReason());
+
+        UUID moderator = moderator();
+        assertEquals(403, assertThrows(ResponseStatusException.class,
+                () -> cases.openCases(buyerUser, null, null)).getStatusCode().value());
+        assertTrue(cases.openCases(moderator, null, null).items().stream().anyMatch(c -> c.id().equals(opened.id())));
+        assertEquals("RESOLUTION_NOTE_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> cases.resolve(moderator, opened.id(), "DECLINE", null, null)).getReason());
+        BuyerCaseView resolved = cases.resolve(moderator, opened.id(), "REFUND", 1500L, "Partial refund agreed");
+        assertEquals("CLOSED", resolved.status());
+        assertEquals("REFUNDED", resolved.resolution());
+        assertEquals(1500, resolved.refunded().amountMinor());
+        assertEquals(1500L, jdbc.queryForObject("SELECT refunded_amount_minor FROM seller_orders WHERE id=?", Long.class,
+                so));
+        assertEquals(1, notifications(buyerUser, "MARKETPLACE_ORDER_UPDATE", "Case resolved"));
+        assertEquals("CASE_NOT_OPEN", assertThrows(ResponseStatusException.class,
+                () -> cases.resolve(moderator, opened.id(), "REFUND", null, null)).getReason());
+        assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE action_key='SHOP_CASE_REFUNDED' "
+                + "AND target_id=?", Long.class, opened.id()));
+
+        assertEquals(1, lifecycle.releaseDueEarnings());
+        assertEquals(3000, balance("SELLER.PAYABLE") + balance("SELLER.RESERVED"));
+    }
+
+    @Test
+    void buyerCasesCanBeWithdrawnOrDeclinedAndCloseWithThePayoutWindow() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        BuyerCaseView first = cases.open(buyerUser, so, "DAMAGED", "Arrived broken");
+        UUID stranger = user("pay-case-other");
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> cases.withdraw(stranger, first.id())).getStatusCode().value());
+        assertEquals("WITHDRAWN", cases.withdraw(buyerUser, first.id()).resolution());
+        assertEquals("CASE_NOT_OPEN", assertThrows(ResponseStatusException.class,
+                () -> cases.withdraw(buyerUser, first.id())).getReason());
+
+        BuyerCaseView second = cases.open(buyerUser, so, "NOT_AS_DESCRIBED", "Wrong colour");
+        BuyerCaseView declined = cases.resolve(moderator(), second.id(), "DECLINE", null, "Matches the listing photos");
+        assertEquals("DECLINED", declined.resolution());
+        assertNull(declined.refunded());
+        assertEquals(2, cases.myCases(buyerUser, null, 10).items().size());
+        assertTrue(cases.myCases(stranger, null, 10).items().isEmpty());
+
+        deliveredDaysAgo(so, 30);
+        assertEquals(1, lifecycle.releaseDueEarnings());
+        assertFalse(orders.detail(buyerUser, orderId).sellerOrders().getFirst().canOpenCase());
+        assertEquals("CASE_WINDOW_CLOSED", assertThrows(ResponseStatusException.class,
+                () -> cases.open(buyerUser, so, "OTHER", "Late complaint")).getReason());
+    }
+
+    // ------------------------------------------------------------------ tax reversals
+
+    @Test
+    void succeededRefundsAreFiledAsTaxReversalsAfterTheOrderTransaction() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        jdbc.update("INSERT INTO tax_calculations(order_id,provider_key,provider_calculation_id,currency_code,"
+                + "total_tax_minor,status,committed_at) VALUES(?,?,'taxcalc_1','USD',0,'COMMITTED',now())", orderId,
+                RecordingTaxProvider.KEY);
+        UUID refundId = lifecycle.refundSellerOrder(so, 700, "GOODWILL", null, "tax-reversal:1");
+        assertEquals(0, taxes.recordRefundReversals()); // the order's transaction is not filed yet
+        assertEquals(1, taxes.recordPaidTransactions());
+
+        taxProvider.failReversals = true;
+        assertEquals(0, taxes.recordRefundReversals());
+        assertEquals(1, jdbc.queryForObject("SELECT attempts FROM tax_transaction_reversals WHERE refund_id=?",
+                Integer.class, refundId));
+        taxProvider.failReversals = false;
+        assertEquals(1, taxes.recordRefundReversals());
+        assertEquals(1, taxProvider.reversals.size());
+        Object[] reversal = taxProvider.reversals.getFirst();
+        assertEquals("tax_txn_taxcalc_1", reversal[0]);
+        assertEquals("refund-" + refundId, reversal[1]);
+        assertEquals(700L, reversal[2]);
+        assertEquals("RECORDED", jdbc.queryForObject("SELECT status FROM tax_transaction_reversals WHERE refund_id=?",
+                String.class, refundId));
+        assertEquals(0, taxes.recordRefundReversals());
+        assertEquals(1, taxProvider.reversals.size());
+    }
+
+    // ------------------------------------------------------------------ community targeting
+
+    private UUID community(String slug, UUID origin, UUID destination) {
+        return jdbc.queryForObject("INSERT INTO communities(name,slug,origin_country_id,destination_country_id) "
+                + "VALUES(?,?,?,?) ON CONFLICT (origin_country_id,destination_country_id) DO UPDATE SET is_active=true "
+                + "RETURNING id", UUID.class, "Community " + slug, slug + "-" + UUID.randomUUID(), origin, destination);
+    }
+
+    @Test
+    void shopsMarketToCommunitiesAndBuyersCanFilterByThem() {
+        UUID home = community("shop-home", otherCountryId, marketCountryId);
+        UUID other = community("shop-other", marketCountryId, otherCountryId);
+        assertEquals("HOME_COMMUNITY_MEMBERSHIP_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> shopCommunities.replace(sellerUser, shopId, List.of(other), home)).getReason());
+        jdbc.update("INSERT INTO community_memberships(community_id,user_id) VALUES(?,?)", home, sellerUser);
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> shopCommunities.replace(buyerUser, shopId, List.of(other), null)).getStatusCode().value());
+        assertEquals("COMMUNITY_NOT_AVAILABLE", assertThrows(ResponseStatusException.class,
+                () -> shopCommunities.replace(sellerUser, shopId, List.of(UUID.randomUUID()), null)).getReason());
+
+        var saved = shopCommunities.replace(sellerUser, shopId, List.of(other), home);
+        assertEquals(List.of(home, other), saved.stream().map(c -> c.communityId()).toList());
+        assertTrue(saved.getFirst().home());
+        assertEquals(saved, catalog.shop(buyerUser, shopId).communities());
+
+        SearchFilters inHome = new SearchFilters(marketCountryId, "USD", null, null, null, List.of(), null, null, null,
+                Map.of(), false, null, home);
+        assertEquals(1, catalog.search(buyerUser, inHome, null, null).items().size());
+        shopCommunities.replace(sellerUser, shopId, List.of(other), null);
+        assertTrue(catalog.search(buyerUser, inHome, null, null).items().isEmpty());
+        // Without a community filter discovery is unchanged.
+        assertEquals(1, catalog.search(buyerUser, new SearchFilters(marketCountryId, "USD", null, null, null,
+                List.of(), null, null, null, Map.of(), false, null, null), null, null).items().size());
+    }
+}

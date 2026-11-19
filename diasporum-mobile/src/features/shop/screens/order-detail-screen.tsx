@@ -1,9 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Image, Pressable, ScrollView, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import * as Linking from "expo-linking";
 
 import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
@@ -14,42 +13,86 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
+import { openOrderPayment } from "../services/payment-session";
 import { formatMoney, SectionTitle, StatusPill } from "../components/shop-ui";
+import { OrderSellerCard } from "../components/order-seller-card";
 import type { OrderDetail } from "../types/shop-types";
 
+/** Payment rows that still accept a hosted payment (mirrors OrderService.paymentUrl). */
+const OPEN_PAYMENT_STATUSES = new Set(["CREATED", "REQUIRES_ACTION", "PROCESSING"]);
+/** Webhook/reconcile confirms payment asynchronously — re-check a couple of times. */
+const CONFIRM_RETRY_DELAYS_MS = [2500, 6000];
+
 export default function OrderDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, payment } = useLocalSearchParams<{ id: string; payment?: string }>();
   const router = useRouter();
   const theme = useTheme();
   const { apiClient } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
   const [order, setOrder] = useState<OrderDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [acting, setActing] = useState(false);
+  const [paymentResult, setPaymentResult] = useState<string | null>(payment ?? null);
+  const orderRef = useRef<OrderDetail | null>(null);
+
+  useEffect(() => { queueMicrotask(() => setPaymentResult(payment ?? null)); }, [payment]);
 
   const load = useCallback(async () => {
-    if (!id) return;
+    if (!id) {
+      setLoading(false);
+      return;
+    }
     try {
-      setOrder(await api.order(id));
+      const next = await api.order(id);
+      orderRef.current = next;
+      setOrder(next);
       setError(null);
     } catch (cause) {
       setError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load the order.");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [api, id]);
 
-  useEffect(() => { queueMicrotask(() => { setLoading(true); void load(); }); }, [load]);
+  // Refetch whenever the screen regains focus (back from payment, review, return or case screens).
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
+
+  // After a successful payment redirect the order may still be PAYMENT_PENDING briefly.
+  useEffect(() => {
+    if (paymentResult !== "success") return;
+    const timers = CONFIRM_RETRY_DELAYS_MS.map((delay) => setTimeout(() => {
+      if (orderRef.current?.status === "PAYMENT_PENDING") void load();
+    }, delay));
+    return () => timers.forEach(clearTimeout);
+  }, [paymentResult, load]);
+
+  const completePayment = useCallback(async () => {
+    const current = orderRef.current;
+    if (!current?.paymentUrl) return;
+    setActing(true);
+    try {
+      const outcome = await openOrderPayment(current.paymentUrl, current.id);
+      setPaymentResult(outcome);
+    } catch {
+      Alert.alert("Payment", "Could not open the payment page. Try again.");
+    } finally {
+      setActing(false);
+      void load();
+    }
+  }, [load]);
 
   const cancel = useCallback(() => {
+    if (!id) return;
     Alert.alert("Cancel order", "Are you sure?", [
       { text: "Keep order", style: "cancel" },
       { text: "Cancel order", style: "destructive", onPress: async () => {
         setActing(true);
         try {
-          await api.cancelOrder(id!);
-          void load();
+          await api.cancelOrder(id);
+          await load();
         } catch (cause) {
           Alert.alert("Could not cancel", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
         } finally {
@@ -57,21 +100,21 @@ export default function OrderDetailScreen() {
         }
       } },
     ]);
-  }, [api, id]);
+  }, [api, id, load]);
 
-  const requestReturn = useCallback((sellerOrderId: string) => {
-    Alert.alert("Return this order?", "The seller will review your request.", [
-      { text: "Back", style: "cancel" },
-      { text: "Request return", onPress: async () => {
+  const confirmDelivery = useCallback((sellerOrderId: string) => {
+    Alert.alert("Confirm received", "Confirm you received every item from this seller?", [
+      { text: "Not yet", style: "cancel" },
+      { text: "Confirm", onPress: async () => {
         setActing(true);
         try {
-          await api.requestReturn(sellerOrderId, { reasonCode: "BUYER_REQUEST", items: order?.sellerOrders
-            .find((x) => x.id === sellerOrderId)?.items
-            .filter((i) => i.returnableQuantity > 0)
-            .map((i) => ({ orderItemId: i.id, quantity: i.returnableQuantity, resolution: "REFUND" })) ?? [] });
-          void load();
+          const next = await api.confirmDelivery(sellerOrderId);
+          orderRef.current = next;
+          setOrder(next);
         } catch (cause) {
-          Alert.alert("Return failed", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+          Alert.alert("Could not confirm",
+            ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+          void load();
         } finally {
           setActing(false);
         }
@@ -84,13 +127,18 @@ export default function OrderDetailScreen() {
     return (
       <ThemedView style={{ flex: 1 }}>
         <SafeAreaView style={{ flex: 1 }}>
-          <ErrorState message={error ?? "Order not found"} onRetry={() => void load()} />
+          <ErrorState message={error ?? "Order not found"}
+            onRetry={() => { setLoading(true); void load(); }} />
         </SafeAreaView>
       </ThemedView>
     );
   }
 
-  const cancellable = order.status === "PENDING_PAYMENT" || order.status === "PLACED";
+  const cancellable = order.status === "PAYMENT_PENDING";
+  const paymentOpen = !!order.paymentUrl
+    && (order.paymentStatus == null || OPEN_PAYMENT_STATUSES.has(order.paymentStatus));
+  const confirming = paymentResult === "success" && order.status === "PAYMENT_PENDING";
+  const address = order.shippingAddress;
 
   return (
     <ThemedView style={{ flex: 1 }}>
@@ -104,131 +152,62 @@ export default function OrderDetailScreen() {
           </View>
           <StatusPill status={order.status} />
         </View>
-        <ScrollView contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 40 }}>
-          {order.paymentUrl ? (
-            <PrimaryButton label="Complete payment"
-              onPress={() => void Linking.openURL(order.paymentUrl!)} />
+        <ScrollView contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 40 }}
+          refreshControl={<RefreshControl refreshing={refreshing}
+            onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.primary} />}>
+          {confirming ? (
+            <Banner tone="success" icon="checkmark-circle-outline"
+              title="Payment received — confirming…"
+              message="This usually takes a few seconds. Pull to refresh if it doesn't update." />
+          ) : null}
+          {paymentResult === "cancelled" && paymentOpen ? (
+            <Banner tone="warning" icon="close-circle-outline" title="Payment was cancelled"
+              message="Your order is reserved until the payment window expires." />
+          ) : null}
+          {paymentOpen && !confirming ? (
+            <View style={{ backgroundColor: theme.warningSurface, borderRadius: 14, padding: 14, gap: 10 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Ionicons name="card-outline" size={18} color={theme.warning} />
+                <ThemedText type="smallBold" style={{ color: theme.warning, flex: 1 }}>
+                  Payment pending — complete payment
+                </ThemedText>
+              </View>
+              <PrimaryButton label="Complete payment" loading={acting}
+                onPress={() => void completePayment()} />
+            </View>
           ) : null}
           {order.paymentFailure ? (
-            <ThemedText type="small" style={{ color: theme.error }}>
-              Payment failed: {order.paymentFailure}
-            </ThemedText>
+            <Banner tone="error" icon="alert-circle-outline" title="Payment failed"
+              message={order.paymentFailure} />
           ) : null}
 
           {order.sellerOrders.map((so) => (
-            <View key={so.id} style={{ backgroundColor: theme.backgroundElement,
-              borderRadius: 14, padding: 14, gap: 10 }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <ThemedText type="smallBold" style={{ color: theme.text }}>{so.shopName}</ThemedText>
-                <StatusPill status={so.status} />
-              </View>
-              {so.items.map((item) => (
-                <View key={item.id} style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
-                  <Image source={{ uri: item.imageUrl ?? undefined }}
-                    style={{ width: 44, height: 55, borderRadius: 8,
-                      backgroundColor: theme.backgroundSelected }} />
-                  <View style={{ flex: 1 }}>
-                    <ThemedText numberOfLines={2} style={{ color: theme.text }}>
-                      {item.productName}
-                    </ThemedText>
-                    <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                      ×{item.quantity}
-                    </ThemedText>
-                    {!item.reviewed && ["DELIVERED", "PARTIALLY_RETURNED", "RETURNED",
-                      "PARTIALLY_REFUNDED", "REFUNDED"].includes(so.status) ? (
-                      <Pressable onPress={() => router.push(
-                        `/(app)/shop/review?orderItemId=${item.id}&productName=${encodeURIComponent(item.productName)}` as never)}>
-                        <ThemedText type="small" style={{ color: theme.primary }}>
-                          Review this item
-                        </ThemedText>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                  <ThemedText style={{ color: theme.text }}>{formatMoney(item.lineTotal)}</ThemedText>
-                </View>
-              ))}
-              {so.shipments.map((shipment) => (
-                <View key={shipment.id} style={{ gap: 6, borderTopWidth: 1,
-                  borderTopColor: theme.border, paddingTop: 10 }}>
-                  <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-                    <Ionicons name="cube-outline" size={16} color={theme.primary} />
-                    <ThemedText type="small" style={{ color: theme.text, flex: 1 }}>
-                      {[shipment.carrierName, shipment.trackingNumber].filter(Boolean).join(" · ") || "Shipment"}
-                    </ThemedText>
-                    <StatusPill status={shipment.status} />
-                  </View>
-                  {shipment.trackingUrl ?? undefined ? (
-                    <Pressable onPress={() => void Linking.openURL(shipment.trackingUrl ?? undefined!)}>
-                      <ThemedText type="small" style={{ color: theme.primary }}>Track shipment</ThemedText>
-                    </Pressable>
-                  ) : null}
-                  {(shipment.events ?? []).length > 0 ? (
-                    <View style={{ gap: 0, marginTop: 2 }}>
-                      {(shipment.events ?? []).map((event, index, list) => (
-                        <View key={`${event.eventCode}-${event.occurredAt}`}
-                          style={{ flexDirection: "row", gap: 10 }}>
-                          <View style={{ alignItems: "center", width: 14 }}>
-                            <View style={{ width: 8, height: 8, borderRadius: 4, marginTop: 5,
-                              backgroundColor: index === 0 ? theme.primary : theme.textMuted }} />
-                            {index < list.length - 1 ? (
-                              <View style={{ flex: 1, width: 1.5, backgroundColor: theme.border }} />
-                            ) : null}
-                          </View>
-                          <View style={{ flex: 1, paddingBottom: index < list.length - 1 ? 10 : 0 }}>
-                            <ThemedText type="small" style={{ color: theme.text }}>
-                              {event.description}{event.location ? ` — ${event.location}` : ""}
-                            </ThemedText>
-                            <ThemedText type="small" style={{ color: theme.textMuted }}>
-                              {event.occurredAt.slice(0, 16).replace("T", " ")}
-                            </ThemedText>
-                          </View>
-                        </View>
-                      ))}
-                    </View>
-                  ) : null}
-                </View>
-              ))}
-              <View style={{ flexDirection: "row", gap: 14, borderTopWidth: 1,
-                borderTopColor: theme.border, paddingTop: 10 }}>
-                {so.canRequestReturn ? (
-                  <Pressable onPress={() => requestReturn(so.id)} disabled={acting}>
-                    <ThemedText type="small" style={{ color: theme.primary }}>Request return</ThemedText>
-                  </Pressable>
-                ) : null}
-                {so.canReviewShop && !so.shopReviewed ? (
-                  <Pressable onPress={() => router.push(
-                    `/(app)/shop/review?sellerOrderId=${so.id}&shopName=${encodeURIComponent(so.shopName)}` as never)}>
-                    <ThemedText type="small" style={{ color: theme.primary }}>Review this shop</ThemedText>
-                  </Pressable>
-                ) : null}
-                {so.sellerUserId ? (
-                  <Pressable onPress={() => router.push(`/(app)/shop/message?sellerOrderId=${so.id}` as never)}>
-                    <ThemedText type="small" style={{ color: theme.primary }}>Message seller</ThemedText>
-                  </Pressable>
-                ) : null}
-              </View>
-              {so.returns.map((ret) => (
-                <View key={ret.id} style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-                  <Ionicons name="return-down-back-outline" size={14} color={theme.warning} />
-                  <ThemedText type="small" style={{ color: theme.textSecondary, flex: 1 }}>
-                    Return {ret.status.replaceAll("_", " ").toLowerCase()}
-                  </ThemedText>
-                </View>
-              ))}
-            </View>
+            <OrderSellerCard key={so.id} sellerOrder={so} acting={acting}
+              onReviewItem={(orderItemId, productName) => router.push(
+                `/(app)/shop/review?orderItemId=${orderItemId}&productName=${encodeURIComponent(productName)}` as never)}
+              onReviewShop={() => router.push(
+                `/(app)/shop/review?sellerOrderId=${so.id}&shopName=${encodeURIComponent(so.shopName)}` as never)}
+              onMessage={() => router.push(`/(app)/shop/message?sellerOrderId=${so.id}` as never)}
+              onRequestReturn={() => router.push(
+                `/(app)/shop/return?orderId=${order.id}&sellerOrderId=${so.id}` as never)}
+              onConfirmDelivery={() => confirmDelivery(so.id)}
+              onOpenCase={() => router.push(
+                `/(app)/shop/open-case?sellerOrderId=${so.id}&orderNumber=${encodeURIComponent(so.sellerOrderNumber)}&shopName=${encodeURIComponent(so.shopName)}` as never)}
+              onViewCase={(caseId) => router.push(`/(app)/shop/cases/${caseId}` as never)} />
           ))}
 
-          <View style={{ gap: 6 }}>
-            <SectionTitle title="Delivery address" />
-            <ThemedText style={{ color: theme.textSecondary }}>
-              {[
-                order.shippingAddress.recipientName, order.shippingAddress.line1,
-                order.shippingAddress.line2,
-                `${order.shippingAddress.city}${order.shippingAddress.region ? `, ${order.shippingAddress.region}` : ""} ${order.shippingAddress.postalCode}`,
-                order.shippingAddress.countryCode,
-              ].filter(Boolean).join("\n")}
-            </ThemedText>
-          </View>
+          {address ? (
+            <View style={{ gap: 6 }}>
+              <SectionTitle title="Delivery address" />
+              <ThemedText style={{ color: theme.textSecondary }}>
+                {[
+                  address.recipientName, address.line1, address.line2,
+                  `${address.city}${address.region ? `, ${address.region}` : ""} ${address.postalCode}`,
+                  address.countryCode,
+                ].filter(Boolean).join("\n")}
+              </ThemedText>
+            </View>
+          ) : null}
 
           <View style={{ gap: 6 }}>
             <SectionTitle title="Payment" />
@@ -253,5 +232,29 @@ export default function OrderDetailScreen() {
         </ScrollView>
       </SafeAreaView>
     </ThemedView>
+  );
+}
+
+function Banner({ tone, icon, title, message }: {
+  tone: "success" | "warning" | "error";
+  icon: keyof typeof Ionicons.glyphMap;
+  title: string;
+  message?: string;
+}) {
+  const theme = useTheme();
+  const colors = tone === "success" ? { bg: theme.successSurface, fg: theme.success }
+    : tone === "warning" ? { bg: theme.warningSurface, fg: theme.warning }
+    : { bg: theme.errorSurface, fg: theme.error };
+  return (
+    <View style={{ backgroundColor: colors.bg, borderRadius: 14, padding: 14, gap: 6 }}
+      accessibilityRole="alert">
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Ionicons name={icon} size={18} color={colors.fg} />
+        <ThemedText type="smallBold" style={{ color: colors.fg, flex: 1 }}>{title}</ThemedText>
+      </View>
+      {message ? (
+        <ThemedText type="small" style={{ color: theme.text }}>{message}</ThemedText>
+      ) : null}
+    </View>
   );
 }

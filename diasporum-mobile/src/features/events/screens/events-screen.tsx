@@ -37,15 +37,25 @@ import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import type { EventCategory, EventItem } from "../types/event-types";
 import { EventCard } from "../components/event-card";
+import { SponsoredCard } from "@/features/ads/components/sponsored-card";
+import {
+  sponsoredRowKey,
+  useSponsoredList,
+} from "@/features/ads/hooks/use-sponsored-list";
 import { EventsBottomNav } from "../components/events-bottom-nav";
 import { EventsEmpty, EventsSkeleton } from "../components/event-states";
 import {
   activeFilterCount,
   EMPTY_FILTER_SELECTION,
-  EventFilterDrawer,
   type DateFilter,
   type EventFilterSelection,
 } from "../components/event-filter-drawer";
+import { EventsRightDrawer } from "../components/events-right-drawer";
+import { useNavigationDrawers } from "@/core/navigation/drawer-context";
+import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
+import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
+
+const eventKey = (item: EventItem) => item.event.id;
 
 const DATE_CHIP_LABEL: Record<Exclude<DateFilter, "ANY">, string> = {
   TODAY: "Today",
@@ -87,7 +97,6 @@ export default function EventsScreen() {
   const [filters, setFilters] = useState<EventFilterSelection>(
     EMPTY_FILTER_SELECTION,
   );
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [categories, setCategories] = useState<EventCategory[]>([]);
@@ -247,7 +256,17 @@ export default function EventsScreen() {
     return list;
   }, [filters, categories]);
 
-  const listData = useMemo(() => items, [items]);
+  const sponsored = useSponsoredList("EVENTS_NATIVE", items, eventKey);
+
+  // Events' feature drawer on Discover: navigation + the discovery filters
+  // (bound to this screen). events/_layout supplies the navigation-only
+  // fallback for every other Events screen.
+  const { openRight } = useNavigationDrawers();
+  useFeatureRightDrawer(
+    <EventsRightDrawer
+      discovery={{ selection: filters, categories, onApply: setFilters }}
+    />,
+  );
 
   return (
     <ThemedView style={[s.root, { backgroundColor: theme.backgroundElement }]}>
@@ -255,6 +274,7 @@ export default function EventsScreen() {
       <SafeAreaView style={s.safeArea} edges={["top", "left", "right"]}>
         {/* Header — Eventbrite-style search/location pill + filters circle */}
         <View style={s.headerRow}>
+          <NavDrawerButton background={theme.background} />
           <View
             style={[
               s.searchPill,
@@ -300,7 +320,7 @@ export default function EventsScreen() {
               </Pressable>
             )}
             <Pressable
-              onPress={() => setDrawerOpen(true)}
+              onPress={openRight}
               accessibilityRole="button"
               accessibilityLabel="Open filters"
               style={[
@@ -357,15 +377,21 @@ export default function EventsScreen() {
 
         {/* List */}
         <FlatList
-          data={listData}
-          renderItem={({ item }) => (
-            <EventCard
-              item={item}
-              onPress={openDetail}
-              onToggleSave={toggleSave}
-            />
-          )}
-          keyExtractor={(item) => item.event.id}
+          data={sponsored.rows}
+          renderItem={({ item: row }) =>
+            row.kind === "ad" ? (
+              <SponsoredCard slot={row.slot} onPress={sponsored.open} />
+            ) : (
+              <EventCard
+                item={row.item}
+                onPress={openDetail}
+                onToggleSave={toggleSave}
+              />
+            )
+          }
+          keyExtractor={sponsoredRowKey}
+          onViewableItemsChanged={sponsored.onViewableItemsChanged}
+          viewabilityConfig={sponsored.viewabilityConfig}
           onEndReached={loadMore}
           onEndReachedThreshold={0.4}
           refreshControl={
@@ -424,17 +450,6 @@ export default function EventsScreen() {
 
       <EventsBottomNav active="discover" />
 
-      {drawerOpen && (
-        <EventFilterDrawer
-          selection={filters}
-          categories={categories}
-          onApply={(sel) => {
-            setFilters(sel);
-            setDrawerOpen(false);
-          }}
-          onClose={() => setDrawerOpen(false)}
-        />
-      )}
     </ThemedView>
   );
 }

@@ -39,6 +39,17 @@ public interface BillingApi {
     ActionEligibility previewPersonalFeature(UUID userId, String featureKey,
             String targetType, UUID targetId);
 
+    /**
+     * Non-mutating counterpart of {@link #consume(ConsumptionCommand)} for a
+     * personal ({@code userId}) or business ({@code businessAccountId})
+     * account — exactly one is required. Reports whether {@code quantity}
+     * units could be consumed now, and the remaining credit-grant balance or
+     * plan quota. Never consumes, and never throws for a missing or disabled
+     * configuration (that is a denial with ENTITLEMENT_NOT_CONFIGURED).
+     */
+    ActionEligibility preview(UUID userId, UUID businessAccountId, String featureKey,
+            String targetType, UUID targetId, long quantity);
+
     /** Marks successful usage reversed and restores any associated finite grant. */
     void reverseUsage(UUID usageRecordId, UUID actorUserId, String reason);
 

@@ -1,15 +1,11 @@
 /**
- * Shared content-section states for the profile tabs — section header,
- * loading skeleton, empty state, error row, media grid tile.
+ * Profile content-section pieces — the "My X" section header and the media
+ * grid tile. Loading / empty / error states use the shared RowSkeleton and
+ * StateView from `@/shared/components/screen-states`.
  */
 
 import React from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  View,
-} from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
@@ -18,7 +14,6 @@ import { BrandColors } from "@/shared/theme/colors";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { MediaImage } from "@/features/feed/components/media-image";
 import type { FeedItem } from "@/features/feed/types/feed-types";
-import type { IconName } from "../types/profile-content";
 
 /** "My X" section title + optional count + optional See all link. */
 export function SectionHeader({
@@ -35,122 +30,32 @@ export function SectionHeader({
   const theme = useTheme();
   return (
     <View style={styles.sectionHeader}>
-      <ThemedText style={styles.sectionTitle}>{title}</ThemedText>
+      <ThemedText style={styles.sectionTitle} accessibilityRole="header">
+        {title}
+      </ThemedText>
       {count != null ? (
-        <ThemedText style={styles.sectionCount} themeColor="textSecondary">
-          {count}
-        </ThemedText>
+        <View
+          style={[styles.countPill, { backgroundColor: theme.backgroundElement }]}
+          accessibilityLabel={`${count} total`}
+        >
+          <ThemedText style={styles.sectionCount} themeColor="textSecondary">
+            {count}
+          </ThemedText>
+        </View>
       ) : null}
       <View style={styles.flex} />
       {onSeeAll ? (
         <Pressable
           onPress={onSeeAll}
-          hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel={seeAllLabel ?? `See all ${title}`}
+          style={({ pressed }) => [styles.seeAllBtn, pressed && styles.pressed]}
         >
           <ThemedText style={[styles.seeAll, { color: theme.primary }]}>
             See all
           </ThemedText>
         </Pressable>
       ) : null}
-    </View>
-  );
-}
-
-/** Neutral loading block shown while a tab fetches its first page. */
-export function ProfileListSkeleton() {
-  const theme = useTheme();
-  return (
-    <View
-      style={styles.skeletonWrap}
-      accessibilityLabel="Loading content"
-      accessibilityRole="progressbar"
-    >
-      {[0, 1, 2].map((i) => (
-        <View
-          key={i}
-          style={[styles.skeletonRow, { backgroundColor: theme.backgroundElement }]}
-        >
-          <View style={[styles.skeletonAvatar, { backgroundColor: theme.border }]} />
-          <View style={styles.skeletonLines}>
-            <View style={[styles.skeletonLine, { backgroundColor: theme.border, width: "55%" }]} />
-            <View style={[styles.skeletonLine, { backgroundColor: theme.border, width: "85%" }]} />
-            <View style={[styles.skeletonLine, { backgroundColor: theme.border, width: "70%" }]} />
-          </View>
-        </View>
-      ))}
-      <ActivityIndicator style={styles.skeletonSpinner} color={BrandColors.primary} />
-    </View>
-  );
-}
-
-/** Empty tab content — explains what appears here + optional create CTA. */
-export function ProfileEmpty({
-  icon,
-  title,
-  message,
-  actionLabel,
-  onAction,
-}: {
-  icon: IconName;
-  title: string;
-  message: string;
-  actionLabel?: string;
-  onAction?: () => void;
-}) {
-  const theme = useTheme();
-  return (
-    <View style={styles.empty}>
-      <View style={[styles.emptyIcon, { backgroundColor: theme.backgroundElement }]}>
-        <Ionicons name={icon} size={30} color={theme.textSecondary} />
-      </View>
-      <ThemedText style={styles.emptyTitle}>{title}</ThemedText>
-      <ThemedText style={styles.emptyMessage} themeColor="textSecondary">
-        {message}
-      </ThemedText>
-      {actionLabel && onAction ? (
-        <Pressable
-          onPress={onAction}
-          accessibilityRole="button"
-          accessibilityLabel={actionLabel}
-          style={({ pressed }) => [
-            styles.emptyCta,
-            { backgroundColor: theme.primary },
-            pressed && { opacity: 0.85 },
-          ]}
-        >
-          <ThemedText style={styles.emptyCtaText}>{actionLabel}</ThemedText>
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
-/** Inline error with retry — used both for empty lists and page failures. */
-export function ProfileError({
-  message,
-  onRetry,
-}: {
-  message: string;
-  onRetry: () => void;
-}) {
-  const theme = useTheme();
-  return (
-    <View style={styles.errorWrap} accessibilityRole="alert">
-      <ThemedText style={styles.errorText} themeColor="textSecondary">
-        {message}
-      </ThemedText>
-      <Pressable
-        onPress={onRetry}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel="Retry loading content"
-      >
-        <ThemedText style={[styles.retry, { color: theme.primary }]}>
-          Retry
-        </ThemedText>
-      </Pressable>
     </View>
   );
 }
@@ -172,13 +77,11 @@ export function MediaTile({
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={
-        isVideo ? "Open video post" : "Open post image"
-      }
+      accessibilityLabel={isVideo ? "Open video post" : "Open post image"}
       style={({ pressed }) => [
         styles.tile,
         { backgroundColor: theme.backgroundElement },
-        pressed && { opacity: 0.85 },
+        pressed && styles.tilePressed,
       ]}
     >
       <MediaImage mediaId={mediaId} style={styles.tileImage} />
@@ -187,7 +90,7 @@ export function MediaTile({
           <Ionicons
             name={isVideo ? "play" : "copy-outline"}
             size={13}
-            color="#FFFFFF"
+            color={BrandColors.white}
           />
         </View>
       ) : null}
@@ -199,63 +102,32 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   sectionHeader: {
     flexDirection: "row",
-    alignItems: "baseline",
-    gap: 6,
-    paddingHorizontal: Spacing.three,
+    alignItems: "center",
+    gap: Spacing.two,
+    paddingLeft: Spacing.three,
+    paddingRight: Spacing.two,
     marginTop: Spacing.three,
-    marginBottom: Spacing.one,
+    minHeight: 44,
   },
   sectionTitle: { fontSize: 16, fontWeight: "800", lineHeight: 22 },
-  sectionCount: { fontSize: 13, lineHeight: 18 },
-  seeAll: { fontSize: 13, fontWeight: "700" },
-
-  skeletonWrap: { paddingVertical: Spacing.three, gap: Spacing.three },
-  skeletonRow: {
-    flexDirection: "row",
-    gap: Spacing.three,
-    marginHorizontal: Spacing.three,
-    borderRadius: BorderRadius.lg,
-    padding: Spacing.three,
-  },
-  skeletonAvatar: { width: 40, height: 40, borderRadius: 20 },
-  skeletonLines: { flex: 1, gap: 8, justifyContent: "center" },
-  skeletonLine: { height: 10, borderRadius: 5 },
-  skeletonSpinner: { marginTop: Spacing.one },
-
-  empty: {
-    alignItems: "center",
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.five,
-    gap: Spacing.two,
-  },
-  emptyIcon: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: Spacing.one,
-  },
-  emptyTitle: { fontSize: 16, fontWeight: "700", textAlign: "center" },
-  emptyMessage: { fontSize: 13, lineHeight: 19, textAlign: "center" },
-  emptyCta: {
-    marginTop: Spacing.two,
+  countPill: {
+    minWidth: 24,
+    paddingHorizontal: 7,
+    paddingVertical: 1,
     borderRadius: BorderRadius.full,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 9,
-  },
-  emptyCtaText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
-
-  errorWrap: {
     alignItems: "center",
-    gap: Spacing.two,
-    paddingVertical: Spacing.five,
-    paddingHorizontal: Spacing.four,
   },
-  errorText: { fontSize: 14, textAlign: "center" },
-  retry: { fontSize: 14, fontWeight: "700" },
+  sectionCount: { fontSize: 12, lineHeight: 18, fontWeight: "700" },
+  seeAllBtn: {
+    minHeight: 44,
+    paddingHorizontal: Spacing.two,
+    justifyContent: "center",
+  },
+  seeAll: { fontSize: 13, fontWeight: "700" },
+  pressed: { opacity: 0.6 },
 
   tile: { flex: 1, aspectRatio: 1 },
+  tilePressed: { opacity: 0.85 },
   tileImage: { width: "100%", aspectRatio: 1, borderRadius: 0 },
   tileBadge: {
     position: "absolute",

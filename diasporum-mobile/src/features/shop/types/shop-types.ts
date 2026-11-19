@@ -23,8 +23,11 @@ export interface Market {
   marketStatus: string;
   buyerCheckoutEnabled: boolean;
   sellerOnboardingEnabled: boolean;
+  shippingEnabled: boolean;
+  taxEnabled: boolean;
   defaultCurrency: string;
   supportedCurrencies: string[];
+  disabledReason: string | null;
 }
 
 export interface Category {
@@ -34,6 +37,7 @@ export interface Category {
   name: string;
   description: string | null;
   sortOrder: number;
+  hasChildren: boolean;
 }
 
 export interface AttributeOption {
@@ -52,6 +56,7 @@ export interface AttributeDefinition {
   required: boolean;
   filterable: boolean;
   variantLevel: boolean;
+  validationConfig: Record<string, unknown> | null;
   sortOrder: number;
   options: AttributeOption[];
 }
@@ -87,6 +92,8 @@ export interface SearchFilters {
   maxPriceMinor?: number;
   inStockOnly?: boolean;
   sort?: string;
+  /** Discovery filter only — shops that market to this community. */
+  communityId?: string;
 }
 
 export interface MediaItem {
@@ -186,6 +193,21 @@ export interface ShopDetail {
   policies: Record<string, string>;
   productCount: number;
   publishedAt: string | null;
+  communities: ShopCommunityView[];
+}
+
+/** A community the shop markets to; `home` = the shop's own community. */
+export interface ShopCommunityView {
+  communityId: string;
+  name: string;
+  slug: string;
+  home: boolean;
+}
+
+/** PUT /seller/shops/{id}/communities body — ≤10 ids; home needs an active membership. */
+export interface ShopCommunitiesInput {
+  communityIds: string[];
+  homeCommunityId: string | null;
 }
 
 export interface Review {
@@ -200,6 +222,8 @@ export interface Review {
   respondedAt: string | null;
   createdAt: string;
   productName: string | null;
+  /** Photos attached to a product review; always [] for shop reviews. */
+  media: MediaItem[];
 }
 
 // ------------------------------------------------------------------ seller
@@ -245,7 +269,9 @@ export interface Shop {
   slug: string;
   description: string | null;
   status: string;
+  publishedAt: string | null;
   createdAt: string;
+  updatedAt: string | null;
 }
 
 export interface SellerShop {
@@ -253,11 +279,15 @@ export interface SellerShop {
   sellerId: string;
   sellerDisplayName: string;
   sellerType: string;
+  sellerStatus: string;
   name: string;
   slug: string;
   status: string;
-  marketCountryName: string;
-  productCount: number;
+  logoMediaId: string | null;
+  logoUrl: string | null;
+  primaryMarketCountryId: string;
+  role: string;
+  capabilities: string[];
 }
 
 export interface PolicyView {
@@ -363,7 +393,8 @@ export interface Dashboard {
   openReturns: number;
   sellerStatus: string;
   sellerVerificationStatus: string;
-  paymentAccount: PaymentAccount;
+  /** Null when the viewer cannot see finance or the seller has no payment account. */
+  paymentAccount: PaymentAccount | null;
   recentActivity: ActivityItem[];
   financeVisible: boolean;
 }
@@ -458,6 +489,8 @@ export interface SellerProduct {
   moderationRequired: boolean;
   publishedAt: string | null;
   updatedAt: string | null;
+  /** Machine codes explaining why the product cannot be published (e.g. MEDIA_REQUIRED). */
+  publishIssues: string[];
 }
 
 export interface SellerProductRow {
@@ -466,9 +499,9 @@ export interface SellerProductRow {
   status: string;
   imageMediaId: string | null;
   imageUrl: string | null;
-  variantCount: number;
-  marketCount: number;
-  lowStockVariants: number;
+  price: Money | null;
+  stockOnHand: number;
+  stockAvailable: number;
   updatedAt: string | null;
 }
 
@@ -550,8 +583,8 @@ export interface ShippingOption {
   methodType: string;
   providerKey: string | null;
   amount: Money;
-  transitMinDays: number | null;
-  transitMaxDays: number | null;
+  estimatedMinDays: number | null;
+  estimatedMaxDays: number | null;
 }
 
 export interface CheckoutLine {
@@ -559,8 +592,12 @@ export interface CheckoutLine {
   productId: string;
   productName: string;
   variantLabel: string;
+  imageMediaId: string | null;
+  imageUrl: string | null;
   quantity: number;
   unitPrice: Money;
+  discount: Money;
+  tax: Money;
   lineTotal: Money;
 }
 
@@ -569,9 +606,15 @@ export interface CheckoutGroup {
   shopName: string;
   items: CheckoutLine[];
   subtotal: Money;
-  shippingOptions: ShippingOption[];
-  selectedShipping: ShippingOption | null;
   discount: Money;
+  shippingOptions: ShippingOption[];
+  /** The option the backend priced this quote with (default when the buyer has not chosen). */
+  selectedOptionKey: string | null;
+  shipping: Money;
+  tax: Money;
+  total: Money;
+  appliedDiscountCode: string | null;
+  issues: string[];
 }
 
 export interface CheckoutTotals {
@@ -594,7 +637,20 @@ export interface CheckoutQuote {
   blockingIssues: string[];
   canPlaceOrder: boolean;
   expiresAt: string;
-  shippingAddress: AddressView;
+  shippingAddress: AddressView | null;
+  /**
+   * Payment methods eligible for this exact checkout, decided by the backend routing engine
+   * (market, buyer country, currency, amount, every seller's payout route). Render only these.
+   */
+  paymentMethods: PaymentMethodOption[];
+}
+
+export interface PaymentMethodOption {
+  /** Opaque; send back as `paymentOptionKey` when placing the order. */
+  optionKey: string;
+  /** e.g. CARD, APPLE_PAY, MOBILE_MONEY — display only, never used to decide availability. */
+  paymentMethod: string;
+  providerKey: string;
 }
 
 export interface QuoteRequest {
@@ -611,7 +667,7 @@ export interface PlacedOrder {
   orderId: string;
   orderNumber: string;
   status: string;
-  paymentStatus: string;
+  paymentStatus: string | null;
   paymentUrl: string | null;
 }
 
@@ -711,6 +767,7 @@ export interface ReturnItemView {
 
 export interface ReturnRequestView {
   id: string;
+  orderId: string;
   sellerOrderId: string;
   sellerOrderNumber: string;
   shopId: string;
@@ -746,11 +803,59 @@ export interface SellerOrderView {
   returns: ReturnRequestView[];
   refunds: RefundView[];
   canRequestReturn: boolean;
+  /** True while the buyer may confirm receipt of this seller order. */
+  canConfirmDelivery: boolean;
   canReviewShop: boolean;
   shopReviewed: boolean;
   sellerUserId: string | null;
   sellerBusinessAccountId: string | null;
   createdAt: string;
+  /** True while the buyer may open a case with the marketplace about this seller order. */
+  canOpenCase: boolean;
+  /** The buyer's currently open case on this seller order, if any. */
+  openCaseId: string | null;
+}
+
+// ------------------------------------------------------------------ buyer cases
+
+export type CaseReasonCode =
+  | "NOT_RECEIVED"
+  | "NOT_AS_DESCRIBED"
+  | "DAMAGED"
+  | "RETURN_REFUSED"
+  | "OTHER";
+
+/** NEEDS_RESPONSE (waiting for the seller until sellerResponseDueAt), UNDER_REVIEW, CLOSED. */
+export type CaseStatus = "NEEDS_RESPONSE" | "UNDER_REVIEW" | "CLOSED";
+
+/** Set once a case is CLOSED. */
+export type CaseResolution = "REFUNDED" | "DECLINED" | "WITHDRAWN";
+
+/** A buyer case (marketplace dispute) on one seller order — mirrors ShopModels.BuyerCaseView. */
+export interface BuyerCaseView {
+  id: string;
+  orderId: string;
+  sellerOrderId: string;
+  sellerOrderNumber: string;
+  shopId: string;
+  shopName: string;
+  reasonCode: string;
+  buyerStatement: string | null;
+  sellerResponse: string | null;
+  sellerRespondedAt: string | null;
+  sellerResponseDueAt: string | null;
+  status: string;
+  resolution: string | null;
+  resolutionNote: string | null;
+  refunded: Money | null;
+  disputedAmount: Money;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface OpenCaseInput {
+  reasonCode: CaseReasonCode;
+  statement: string;
 }
 
 export interface OrderAddress {
@@ -771,10 +876,10 @@ export interface OrderDetail {
   totals: CheckoutTotals;
   placedAt: string | null;
   createdAt: string;
-  paymentStatus: string;
+  paymentStatus: string | null;
   paymentFailure: string | null;
   paymentUrl: string | null;
-  shippingAddress: OrderAddress;
+  shippingAddress: OrderAddress | null;
   sellerOrders: SellerOrderView[];
 }
 
@@ -801,11 +906,13 @@ export interface SellerOrderDetail {
   discount: Money;
   shipping: Money;
   tax: Money;
-  commission: Money;
-  sellerNet: Money;
+  /** Null when !financeVisible. */
+  commission: Money | null;
+  /** Null when !financeVisible. */
+  sellerNet: Money | null;
   financeVisible: boolean;
   shippingMethodName: string | null;
-  shippingAddress: OrderAddress;
+  shippingAddress: OrderAddress | null;
   customerDisplayName: string;
   customerUserId: string;
   shipments: Shipment[];
@@ -884,7 +991,7 @@ export interface ShippingZoneView {
 export interface ShippingConfig {
   profile: ShippingProfile | null;
   zones: ShippingZoneView[];
-  providerCalculatedAvailable: boolean;
+  shippoAvailable: boolean;
 }
 
 export interface ShippingMethodInput {
@@ -909,6 +1016,7 @@ export interface DiscountCode {
   startsAt: string | null;
   endsAt: string | null;
   status: string;
+  redemptionCount: number;
 }
 
 export interface DiscountCodeInput {
@@ -929,7 +1037,7 @@ export interface TransferView {
   sellerOrderNumber: string;
   gross: Money;
   commission: Money;
-  transfer: Money;
+  transferAmount: Money;
   reversed: Money;
   status: string;
   failureCode: string | null;
@@ -956,7 +1064,7 @@ export interface EarningsTotals {
   sellerNet: Money;
   pendingTransfers: Money;
   transferred: Money;
-  transferReversals: Money;
+  reversed: Money;
   paidOut: Money;
 }
 
@@ -966,12 +1074,84 @@ export interface Earnings {
   totals: EarningsTotals[];
   transfers: TransferView[];
   payouts: PayoutView[];
-  paymentAccount: PaymentAccount;
+  paymentAccount: PaymentAccount | null;
+  /** Ledger buckets per currency — the source of truth for "what can be paid out". */
+  balances: LedgerBalance[];
+  /** Released earnings that cannot be paid out yet, with the backend's reason code. */
+  blockedPayouts: BlockedPayout[];
+}
+
+export interface LedgerBalance {
+  currencyCode: string;
+  /** Held until delivery + the market's hold period. */
+  pending: Money;
+  /** Releasable; negative means the seller owes the platform (refund after payout). */
+  available: Money;
+  /** In an in-flight payout. */
+  reserved: Money;
+  paidOut: Money;
+}
+
+export interface BlockedPayout {
+  id: string;
+  amount: Money;
+  reason: string;
+  createdAt: string;
+}
+
+export interface PayoutMethod {
+  destinationType: "CONNECTED_ACCOUNT" | "BANK_ACCOUNT" | "MOBILE_MONEY" | string;
+  providerKey: string;
+  providerDisplayName: string;
+  currencyCode: string;
+}
+
+export interface PayoutAccount {
+  id: string;
+  destinationType: string;
+  providerKey: string;
+  providerDisplayName: string;
+  currencyCode: string | null;
+  displayLabel: string | null;
+  verificationStatus: string;
+  onboardingStatus: string;
+  isDefault: boolean;
+  eligibleForPayout: boolean;
+  ineligibleReason: string | null;
+  createdAt: string;
+}
+
+export interface PayoutSettings {
+  /** Only methods with an active route, enabled capability and implemented adapter for the seller's verified country. */
+  availableMethods: PayoutMethod[];
+  accounts: PayoutAccount[];
+  sellerInitiatedPayouts: boolean;
+  holdDays: number;
 }
 
 export interface OnboardingLink {
   url: string;
   expiresAt: string;
+}
+
+// ------------------------------------------------------------------ returns / reports
+
+export type ReturnResolution = "REFUND" | "REPLACEMENT" | "EXCHANGE";
+
+export interface ReturnRequestInput {
+  reasonCode: string;
+  description?: string;
+  items: { orderItemId: string; quantity: number; resolution: ReturnResolution }[];
+  mediaIds?: string[];
+}
+
+export interface ReportInput {
+  reason: string;
+  details?: string;
+}
+
+export interface ReportCreated {
+  reportId: string;
 }
 
 /** Messaging conversation context types that belong to the shop marketplace

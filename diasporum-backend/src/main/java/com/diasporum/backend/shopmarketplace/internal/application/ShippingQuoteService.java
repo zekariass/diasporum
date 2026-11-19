@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Per-seller shipping options at checkout. Rule-based methods (flat, weight, free,
@@ -63,6 +64,7 @@ public class ShippingQuoteService {
             return List.of();
         }
         List<ShippingOption> options = new ArrayList<>();
+        ResponseStatusException providerFailure = null;
         Object[] args = new Object[1 + zones.size()];
         args[0] = shopId;
         for (int i = 0; i < zones.size(); i++) {
@@ -114,10 +116,21 @@ public class ShippingQuoteService {
                     Integer[] transit = transit(methodId);
                     options.add(option(ctx, shopId, methodId, (String) method[1], type, null, price, transit[0], transit[1], null));
                 }
-                case "SHIPPO_CALCULATED" -> options.addAll(shippoRates(ctx, shopId, methodId, (String) method[1], parcels));
+                case "SHIPPO_CALCULATED" -> {
+                    // A carrier-rate outage must not hide the shop's own flat/weight/free methods:
+                    // drop only this method and surface the provider error if nothing else ships.
+                    try {
+                        options.addAll(shippoRates(ctx, shopId, methodId, (String) method[1], parcels));
+                    } catch (ResponseStatusException e) {
+                        providerFailure = e;
+                    }
+                }
                 default -> {
                 }
             }
+        }
+        if (options.isEmpty() && providerFailure != null) {
+            throw providerFailure;
         }
         if (freeShippingCodeApplied && !options.isEmpty()) {
             options = options.stream().map(o -> new ShippingOption(o.optionKey(), o.methodId(), o.name(), o.methodType(),

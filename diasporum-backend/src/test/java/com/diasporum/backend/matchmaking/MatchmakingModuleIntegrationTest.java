@@ -606,7 +606,8 @@ class MatchmakingModuleIntegrationTest {
         mvc.perform(get("/api/v1/matchmaking/eligibility").with(authentication(auth(u1))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("PROFILE_PAUSED"));
-        jdbc.update("UPDATE matchmaking_profiles SET status='SUSPENDED' WHERE user_id=?", u1);
+        jdbc.update("UPDATE matchmaking_profiles SET status='SUSPENDED',"
+                + "suspension_reason='MODERATION' WHERE user_id=?", u1);
         mvc.perform(get("/api/v1/matchmaking/eligibility").with(authentication(auth(u1))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("PROFILE_SUSPENDED"));
@@ -877,5 +878,110 @@ class MatchmakingModuleIntegrationTest {
                 .andExpect(jsonPath("$.matchId").exists())
                 .andExpect(jsonPath("$.conversationId").exists());
         assertEquals(1, count("matchmaking_matches"));
+    }
+
+    // ---------------- V44: erasure + reversible system suspensions ----------------
+
+    private String scalar(String sql, Object... args) {
+        return jdbc.queryForObject(sql, String.class, args);
+    }
+
+    private UUID matchPair() {
+        activate(u1, "FEMALE");
+        activate(u2, "MALE");
+        swipes.record(u1, u2, "LIKE");
+        return swipes.record(u2, u1, "LIKE").matchId();
+    }
+
+    @Test
+    void deletingProfileErasesDatingDataAndAllowsANewProfile() {
+        UUID matchId = matchPair();
+        UUID conversation = jdbc.queryForObject("SELECT id FROM direct_conversations"
+                + " WHERE matchmaking_match_id=?", UUID.class, matchId);
+
+        profiles.delete(u1);
+
+        assertEquals("DELETED", scalar("SELECT status::text FROM matchmaking_profiles WHERE user_id=?", u1));
+        // Sensitive attributes are gone from the tombstone.
+        assertEquals(Boolean.TRUE, jdbc.queryForObject("SELECT height_cm IS NULL AND smoking IS NULL"
+                + " AND wants_children IS NULL AND has_children IS NULL AND activity_level IS NULL"
+                + " AND religion_importance IS NULL AND anonymous_alias='Diasporum member'"
+                + " FROM matchmaking_profiles WHERE user_id=?", Boolean.class, u1));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM matchmaking_profile_photos WHERE user_id=?", Integer.class, u1));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM matchmaking_preferences WHERE user_id=?", Integer.class, u1));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM matchmaking_swipes WHERE swiper_user_id=? OR target_user_id=?", Integer.class, u1, u1));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM matchmaking_swipe_history WHERE swiper_user_id=?", Integer.class, u1));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM media_objects WHERE owner_user_id=?"
+                + " AND purpose LIKE 'MATCHMAKING_%' AND status<>'DELETED'", Integer.class, u1));
+        // The member's own decision: closed by them, not a restorable system closure.
+        assertEquals("CLOSED", scalar("SELECT status::text FROM matchmaking_matches WHERE id=?", matchId));
+        assertEquals(u1, jdbc.queryForObject("SELECT closed_by FROM matchmaking_matches WHERE id=?", UUID.class, matchId));
+        assertNull(scalar("SELECT system_close_reason FROM matchmaking_matches WHERE id=?", matchId));
+        assertEquals("CLOSED", scalar("SELECT status::text FROM direct_conversations WHERE id=?", conversation));
+
+        // Not locked out: a fresh profile can be created again.
+        profiles.save(u1, profile("FEMALE", "DRAFT"));
+        assertEquals("DRAFT", profiles.profile(u1).status());
+    }
+
+    @Test
+    void deletionIsNotEligibilityGatedAndModerationSuspensionSurvivesIt() {
+        activate(u1, "FEMALE");
+        activate(u2, "MALE");
+        // An ineligible member (age confirmation withdrawn) can still erase.
+        jdbc.update("UPDATE profiles SET age_eligibility_confirmed_at=NULL WHERE id=?", u2);
+        assertEquals("ELIGIBILITY", scalar("SELECT suspension_reason FROM matchmaking_profiles WHERE user_id=?", u2));
+        profiles.delete(u2);
+        assertEquals("DELETED", scalar("SELECT status::text FROM matchmaking_profiles WHERE user_id=?", u2));
+        assertNull(scalar("SELECT suspension_reason FROM matchmaking_profiles WHERE user_id=?", u2));
+
+        // A moderation suspension cannot be shed by delete-and-recreate.
+        jdbc.update("UPDATE matchmaking_profiles SET status='SUSPENDED',suspension_reason='MODERATION'"
+                + " WHERE user_id=?", u1);
+        profiles.delete(u1);
+        assertEquals("SUSPENDED", scalar("SELECT status::text FROM matchmaking_profiles WHERE user_id=?", u1));
+        assertEquals(Boolean.TRUE, jdbc.queryForObject("SELECT height_cm IS NULL FROM matchmaking_profiles"
+                + " WHERE user_id=?", Boolean.class, u1));
+        assertThrows(ResponseStatusException.class, () -> profiles.save(u1, profile("FEMALE", "DRAFT")));
+    }
+
+    @Test
+    void eligibilitySuspensionAndItsMatchClosureAreRestoredOnReconfirmation() {
+        UUID matchId = matchPair();
+        UUID conversation = jdbc.queryForObject("SELECT id FROM direct_conversations"
+                + " WHERE matchmaking_match_id=?", UUID.class, matchId);
+
+        jdbc.update("UPDATE profiles SET age_eligibility_confirmed_at=NULL WHERE id=?", u2);
+        assertEquals("SUSPENDED", scalar("SELECT status::text FROM matchmaking_profiles WHERE user_id=?", u2));
+        assertEquals("CLOSED", scalar("SELECT status::text FROM matchmaking_matches WHERE id=?", matchId));
+        assertEquals("ELIGIBILITY", scalar("SELECT system_close_reason FROM matchmaking_matches WHERE id=?", matchId));
+        assertNull(jdbc.queryForObject("SELECT closed_by FROM matchmaking_matches WHERE id=?", UUID.class, matchId));
+        assertEquals("CLOSED", scalar("SELECT status::text FROM direct_conversations WHERE id=?", conversation));
+
+        jdbc.update("UPDATE profiles SET age_eligibility_confirmed_at=now() WHERE id=?", u2);
+        // Profile returns PAUSED (the member chooses when to reappear) ...
+        assertEquals("PAUSED", scalar("SELECT status::text FROM matchmaking_profiles WHERE user_id=?", u2));
+        assertNull(scalar("SELECT suspension_reason FROM matchmaking_profiles WHERE user_id=?", u2));
+        // ... and the system-closed match and its chat come back.
+        assertEquals("MATCHED", scalar("SELECT status::text FROM matchmaking_matches WHERE id=?", matchId));
+        assertEquals("ACCEPTED", scalar("SELECT status::text FROM direct_conversations WHERE id=?", conversation));
+        assertTrue(messagingService.canAccess(u1, conversation));
+        profiles.save(u2, profile("MALE", "ACTIVE"));
+        assertEquals("ACTIVE", profiles.profile(u2).status());
+    }
+
+    @Test
+    void accountReactivationRestoresProfileButNeverABlockedPair() {
+        UUID matchId = matchPair();
+        jdbc.update("UPDATE users SET account_status='SUSPENDED' WHERE id=?", u2);
+        assertEquals("ACCOUNT", scalar("SELECT suspension_reason FROM matchmaking_profiles WHERE user_id=?", u2));
+        assertEquals("ACCOUNT", scalar("SELECT system_close_reason FROM matchmaking_matches WHERE id=?", matchId));
+
+        jdbc.update("INSERT INTO user_blocks(blocker_user_id,blocked_user_id) VALUES(?,?)", u1, u2);
+        assertEquals("BLOCKED", scalar("SELECT status::text FROM matchmaking_matches WHERE id=?", matchId));
+
+        jdbc.update("UPDATE users SET account_status='ACTIVE' WHERE id=?", u2);
+        assertEquals("PAUSED", scalar("SELECT status::text FROM matchmaking_profiles WHERE user_id=?", u2));
+        assertEquals("BLOCKED", scalar("SELECT status::text FROM matchmaking_matches WHERE id=?", matchId));
     }
 }

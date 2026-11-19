@@ -14,10 +14,8 @@ import { useSession } from '@/core/session/session-provider';
 import type { OnboardingStep } from '@/core/session/session-types';
 
 export const STEP_ROUTES: Record<OnboardingStep, `/${string}`> = {
-  'country-origin': '/(onboarding)/country-origin',
-  'country-current': '/(onboarding)/country-current',
+  details: '/(onboarding)/details',
   'community-preview': '/(onboarding)/community-preview',
-  profile: '/(onboarding)/profile',
   complete: '/(onboarding)/complete',
   'main-app': '/(app)/(tabs)',
 };

@@ -9,13 +9,7 @@
  * stays mounted once opened, so switching back is instant and cached.
  */
 
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -26,15 +20,16 @@ import {
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
+import { RowSkeleton, StateView } from "@/shared/components/screen-states";
 import { BrandColors } from "@/shared/theme/colors";
-import { Spacing } from "@/shared/theme/spacing";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 
 import { PostItem } from "@/features/feed/components/post-item";
 import { openPostDetail } from "@/features/feed/utils/post-detail-seed";
@@ -73,16 +68,11 @@ import { useMyPosts, type MyPosts } from "../hooks/use-my-posts";
 import { ProfileCover } from "../components/profile-cover";
 import { ProfileIdentity } from "../components/profile-identity";
 import { SubscriptionEntryCard } from "@/features/billing/components/subscription-entry-card";
+import { AdsEntryCard } from "@/features/ads/components/ads-entry-card";
 import { WorkspaceCard } from "../components/workspace-card";
 import { ProfileStats } from "../components/profile-stats";
 import { ProfileFeatureTabs } from "../components/profile-feature-tabs";
-import {
-  MediaTile,
-  ProfileEmpty,
-  ProfileError,
-  ProfileListSkeleton,
-  SectionHeader,
-} from "../components/profile-states";
+import { MediaTile, SectionHeader } from "../components/profile-states";
 import {
   PROFILE_TABS,
   type ProfileRow,
@@ -92,6 +82,34 @@ import {
 } from "../types/profile-content";
 
 const PAGE_SIZE = 20;
+
+type PostCollectionKey = "posts" | "media" | "polls";
+
+/**
+ * Optimistic deletions applied on top of a collection's server total.
+ * `base` pins the total the offset was taken against, so a fresh page
+ * (whose total already reflects the deletion) drops the offset.
+ */
+type RemovedOffset = { base: number | null; count: number };
+const NO_OFFSET: RemovedOffset = { base: null, count: 0 };
+const NO_REMOVALS: Record<PostCollectionKey, RemovedOffset> = {
+  posts: NO_OFFSET,
+  media: NO_OFFSET,
+  polls: NO_OFFSET,
+};
+
+function adjustTotal(total: number | null, offset: RemovedOffset) {
+  if (total == null) return null;
+  return offset.base === total ? Math.max(0, total - offset.count) : total;
+}
+
+/** Puts `item` back at `index` unless it is already present. */
+function restoreAt(items: FeedItem[], item: FeedItem, index: number) {
+  if (items.some((i) => i.sourceId === item.sourceId)) return items;
+  const next = items.slice();
+  next.splice(Math.min(index, next.length), 0, item);
+  return next;
+}
 
 export default function ProfileScreen() {
   const theme = useTheme();
@@ -244,34 +262,83 @@ export default function ProfileScreen() {
       .then((r) => setSocial((s) => ({ ...s, following: r.total })))
       .catch(() => {});
   }, [socialApi]);
-  const statsStarted = useRef(false);
-  useEffect(() => {
-    if (!statsStarted.current) {
-      statsStarted.current = true;
-      loadStats();
-    }
-  }, [loadStats]);
+  // Re-read on every focus: follows made on People / person profiles while
+  // this tab stays mounted would otherwise leave the counts stale.
+  useFocusEffect(loadStats);
 
   // ---- poll management (same wiring as the home feed) ------------------
+  // A poll is listed under both Posts and Polls — keep the two in sync.
+  const { updatePost: updateInPosts } = posts;
+  const { updatePost: updateInPolls } = polls;
   const updatePoll = useCallback(
-    (col: MyPosts, item: FeedItem, poll: Poll) => {
-      col.updatePost(item.sourceId, { payload: { ...item.payload, poll } });
+    (item: FeedItem, poll: Poll) => {
+      const updates = { payload: { ...item.payload, poll } };
+      updateInPosts(item.sourceId, updates);
+      updateInPolls(item.sourceId, updates);
     },
-    [],
+    [updateInPosts, updateInPolls],
   );
   const closePoll = useCallback(
-    async (col: MyPosts, item: FeedItem) => {
+    async (item: FeedItem) => {
       try {
         const updated = await feedApi.closePoll(item.sourceId);
-        updatePoll(col, item, updated);
+        updatePoll(item, updated);
       } catch (cause) {
         Alert.alert(
-          "Could not close poll",
+          "Couldn't close poll",
           ApiError.isApiError(cause) ? cause.userMessage : "Please try again.",
         );
       }
     },
     [feedApi, updatePoll],
+  );
+
+  // ---- delete: optimistic across Posts / Media / Polls, with rollback --
+  const [removed, setRemoved] = useState(NO_REMOVALS);
+
+  const deletePost = useCallback(
+    async (item: FeedItem) => {
+      const id = item.sourceId;
+      const cols: [PostCollectionKey, MyPosts][] = [
+        ["posts", posts],
+        ["media", mediaPosts],
+        ["polls", polls],
+      ];
+      const hits = cols.flatMap(([key, col]) => {
+        const index = col.items.findIndex((i) => i.sourceId === id);
+        return index < 0 ? [] : [{ key, col, index, original: col.items[index] }];
+      });
+      const shift = (delta: 1 | -1) =>
+        setRemoved((prev) => {
+          const next = { ...prev };
+          for (const { key, col } of hits) {
+            const cur = prev[key].base === col.total ? prev[key] : NO_OFFSET;
+            next[key] = {
+              base: col.total,
+              count: Math.max(0, cur.count + delta),
+            };
+          }
+          return next;
+        });
+
+      for (const { col } of hits) {
+        col.setItems((items) => items.filter((i) => i.sourceId !== id));
+      }
+      shift(1);
+      try {
+        await feedApi.deletePost(id);
+      } catch {
+        for (const { col, index, original } of hits) {
+          col.setItems((items) => restoreAt(items, original, index));
+        }
+        shift(-1);
+        Alert.alert(
+          "Couldn't delete post",
+          "It has been restored. Please try again.",
+        );
+      }
+    },
+    [posts, mediaPosts, polls, feedApi],
   );
 
   const renderPost = useCallback(
@@ -287,13 +354,13 @@ export default function ProfileScreen() {
         onEdit={() =>
           router.push(`/(app)/posts/edit/${item.sourceId}` as never)
         }
-        onDelete={() => void col.deletePost(item.sourceId)}
+        onDelete={() => void deletePost(item)}
         onPollVote={item.contentType === "POLL" ? feedApi.vote : undefined}
-        onPollChange={(poll) => updatePoll(col, item, poll)}
-        onClosePoll={() => void closePoll(col, item)}
+        onPollChange={(poll) => updatePoll(item, poll)}
+        onClosePoll={() => void closePoll(item)}
       />
     ),
-    [router, feedApi.vote, updatePoll, closePoll],
+    [router, feedApi.vote, updatePoll, closePoll, deletePost],
   );
 
   // ---- per-tab row data + active collection ----------------------------
@@ -405,13 +472,14 @@ export default function ProfileScreen() {
     spareBag.items,
   ]);
 
+  const postsTotal = adjustTotal(posts.total, removed.posts);
   const sectionCount =
     activeTab === "posts"
-      ? posts.total
+      ? postsTotal
       : activeTab === "media"
-        ? mediaPosts.total
+        ? adjustTotal(mediaPosts.total, removed.media)
         : activeTab === "polls"
-          ? polls.total
+          ? adjustTotal(polls.total, removed.polls)
           : null;
 
   const seeAllRoute =
@@ -423,8 +491,23 @@ export default function ProfileScreen() {
 
   const onRefresh = useCallback(() => {
     loadStats();
+    // The refreshed page's total already reflects any deletions.
+    setRemoved(NO_REMOVALS);
     activeCollection.refresh();
   }, [loadStats, activeCollection]);
+
+  // A failed next page retries that page; anything else reloads the tab.
+  const retryActive =
+    activeCollection.items.length > 0 &&
+    activeCollection.hasMore &&
+    activeCollection.token != null
+      ? activeCollection.loadMore
+      : activeCollection.refresh;
+
+  const openPeople = useCallback(
+    () => router.push("/(app)/people" as never),
+    [router],
+  );
 
   // ---- header ----------------------------------------------------------
 
@@ -448,11 +531,14 @@ export default function ProfileScreen() {
       <SubscriptionEntryCard
         onPress={() => router.push("/(app)/billing" as never)}
       />
+      <AdsEntryCard onPress={() => router.push("/(app)/ads" as never)} />
       <ProfileStats
-        posts={posts.total}
+        posts={postsTotal}
         followers={social.followers}
         following={social.following}
         onPostsPress={() => setActiveTab("posts")}
+        onFollowersPress={openPeople}
+        onFollowingPress={openPeople}
       />
       <ProfileFeatureTabs active={activeTab} onSelect={setActiveTab} />
       <SectionHeader
@@ -463,13 +549,14 @@ export default function ProfileScreen() {
         }
       />
       {activeTab === "services" ? (
-        <View style={styles.segmentRow}>
+        <View style={styles.segmentRow} accessibilityRole="tablist">
           {(["requests", "providers"] as ServiceSegment[]).map((seg) => {
             const selected = seg === serviceSegment;
             return (
               <Pressable
                 key={seg}
                 onPress={() => setServiceSegment(seg)}
+                hitSlop={{ top: 4, bottom: 4 }}
                 accessibilityRole="tab"
                 accessibilityLabel={
                   seg === "requests"
@@ -477,13 +564,14 @@ export default function ProfileScreen() {
                     : "My service provider profiles"
                 }
                 accessibilityState={{ selected }}
-                style={[
+                style={({ pressed }) => [
                   styles.segmentChip,
                   {
                     backgroundColor: selected
                       ? theme.backgroundElement
                       : "transparent",
                   },
+                  pressed && !selected && styles.pressed,
                 ]}
               >
                 <ThemedText
@@ -517,9 +605,7 @@ export default function ProfileScreen() {
             <MediaTile
               post={item.post}
               mediaId={item.mediaId}
-              onPress={() =>
-                router.push(`/(app)/posts/${item.post.sourceId}` as never)
-              }
+              onPress={() => openPostDetail(router, item.post)}
             />
           );
         case "event":
@@ -589,24 +675,35 @@ export default function ProfileScreen() {
           />
         }
         ListEmptyComponent={
-          !activeCollection.loaded || activeCollection.loading ? (
-            <ProfileListSkeleton />
-          ) : activeCollection.error ? (
-            <ProfileError
-              message={activeCollection.error}
-              onRetry={activeCollection.refresh}
+          // Error first: a failed first load never sets `loaded`, so the
+          // skeleton used to spin forever instead of offering a retry.
+          activeCollection.error && !activeCollection.loading ? (
+            <StateView
+              icon="cloud-offline-outline"
+              tone="error"
+              title={`Couldn't load ${tabDef.sectionTitle.toLowerCase()}`}
+              body={activeCollection.error}
+              actionLabel="Try again"
+              actionIcon="refresh"
+              onAction={activeCollection.refresh}
+              style={styles.state}
             />
+          ) : !activeCollection.loaded || activeCollection.loading ? (
+            <RowSkeleton rows={4} avatarSize={40} label="Loading content" />
           ) : (
-            <ProfileEmpty
+            <StateView
               icon={tabDef.icon}
+              tone="primary"
               title={tabDef.emptyTitle}
-              message={tabDef.emptyMessage}
+              body={tabDef.emptyMessage}
               actionLabel={tabDef.createLabel}
+              actionIcon="add"
               onAction={
                 tabDef.createRoute
                   ? () => router.push(tabDef.createRoute as never)
                   : undefined
               }
+              style={styles.state}
             />
           )
         }
@@ -617,9 +714,15 @@ export default function ProfileScreen() {
               color={BrandColors.primary}
             />
           ) : activeCollection.error && rows.length > 0 ? (
-            <ProfileError
-              message={activeCollection.error}
-              onRetry={activeCollection.refresh}
+            <StateView
+              icon="cloud-offline-outline"
+              tone="error"
+              title="Couldn't load more"
+              body={activeCollection.error}
+              actionLabel="Try again"
+              actionIcon="refresh"
+              onAction={retryActive}
+              style={styles.footerState}
             />
           ) : (
             <View style={styles.footer} />
@@ -646,10 +749,14 @@ const styles = StyleSheet.create({
     marginTop: Spacing.two,
   },
   segmentChip: {
-    borderRadius: 999,
+    minHeight: 36,
+    justifyContent: "center",
+    borderRadius: BorderRadius.full,
     paddingHorizontal: 14,
-    paddingVertical: 6,
   },
   segmentLabel: { fontSize: 13, lineHeight: 18 },
+  pressed: { opacity: 0.6 },
+  state: { paddingTop: Spacing.five, paddingBottom: Spacing.four },
+  footerState: { paddingTop: Spacing.three, paddingBottom: Spacing.four },
   footer: { paddingVertical: Spacing.four },
 });

@@ -7,6 +7,7 @@ import { openBrowserAsync, WebBrowserPresentationStyle } from "expo-web-browser"
 import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
 import { LoadingScreen } from "@/shared/components/loading-screen";
+import { ErrorState } from "@/shared/components/error-state";
 import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { useSession } from "@/core/session/session-provider";
@@ -15,24 +16,19 @@ import { ApiError } from "@/core/api/api-error";
 import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
 import type { CountryView } from "@/features/communities/types/community-types";
 import { createShopApi } from "../services/shop-api";
-import { Chip, formatMoney, SegmentedTabs, StatusPill } from "../components/shop-ui";
-import {
-  AddressFields,
-  FieldCell,
-  FieldRow,
-  FormInput,
-  addressDraftToInput,
-  emptyAddressDraft,
-  type AddressDraft,
-} from "../components/shop-forms";
+import { Chip, SegmentedTabs, StatusPill } from "../components/shop-ui";
+import { SellerInventoryPanel } from "../components/seller-inventory-panel";
 import type {
   DiscountCode,
   Earnings,
   InventoryLocation,
   InventoryRow,
   PaymentAccount,
+  PayoutMethod,
+  PayoutSettings,
   ShippingConfig,
 } from "../types/shop-types";
+import { SellerPayoutPanel } from "../components/seller-payout-panel";
 
 const TABS = ["inventory", "shipping", "earnings", "discounts"] as const;
 
@@ -52,6 +48,7 @@ export default function SellerManageScreen() {
   const [shipping, setShipping] = useState<ShippingConfig | null>(null);
   const [earnings, setEarnings] = useState<Earnings | null>(null);
   const [paymentAccount, setPaymentAccount] = useState<PaymentAccount | null>(null);
+  const [payoutSettings, setPayoutSettings] = useState<PayoutSettings | null>(null);
   const [payoutBusy, setPayoutBusy] = useState(false);
   const [discounts, setDiscounts] = useState<DiscountCode[] | null>(null);
   const [code, setCode] = useState("");
@@ -60,137 +57,72 @@ export default function SellerManageScreen() {
   const [minOrder, setMinOrder] = useState("");
   const [usageLimit, setUsageLimit] = useState("");
   const [saving, setSaving] = useState(false);
-
-  // Stock adjustment state — the row whose editor is open.
-  const [adjustingId, setAdjustingId] = useState<string | null>(null);
-  const [adjustType, setAdjustType] = useState("RECEIPT");
-  const [adjustDelta, setAdjustDelta] = useState("");
-  const [adjustReason, setAdjustReason] = useState("");
-  const [adjustThreshold, setAdjustThreshold] = useState("");
-
-  // New-location form state.
-  const [locationFormOpen, setLocationFormOpen] = useState(false);
-  const [locationName, setLocationName] = useState("");
-  const [locationAddress, setLocationAddress] = useState<AddressDraft>(emptyAddressDraft());
+  const [lowOnly, setLowOnly] = useState(false);
+  /** Error for the active tab's load; rendered as ErrorState with retry instead of a false empty state. */
+  const [tabError, setTabError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!shopId) return;
-    if (active === "inventory") {
-      const [rows, locs] = await Promise.all([
-        api.inventory(shopId).catch(() => []),
-        api.locations(shopId).catch(() => []),
-      ]);
-      setInventory(rows);
-      setLocations(locs);
-      if (!countries.length) {
-        void taxonomy.activeCountries()
-          .then((page) => setCountries(page.items ?? []))
-          .catch(() => {});
+    setTabError(null);
+    try {
+      if (active === "inventory") {
+        const [rows, locs] = await Promise.all([api.inventory(shopId, lowOnly), api.locations(shopId)]);
+        setInventory(rows);
+        setLocations(locs);
+        if (!countries.length) {
+          void taxonomy.activeCountries()
+            .then((page) => setCountries(page.items ?? []))
+            .catch(() => {});
+        }
       }
+      if (active === "shipping") setShipping(await api.shippingConfig(shopId));
+      if (active === "earnings") {
+        const [earn, account, settings] = await Promise.all([
+          api.earnings(shopId),
+          // No payment account yet is a normal state, not an error.
+          api.paymentAccount(shopId).catch(() => null),
+          api.payoutSettings(shopId),
+        ]);
+        setEarnings(earn);
+        setPaymentAccount(account);
+        setPayoutSettings(settings);
+      }
+      if (active === "discounts") setDiscounts(await api.discounts(shopId));
+    } catch (cause) {
+      setTabError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load this section.");
     }
-    if (active === "shipping") setShipping(await api.shippingConfig(shopId).catch(() => null));
-    if (active === "earnings") {
-      const [earn, account] = await Promise.all([
-        api.earnings(shopId).catch(() => null),
-        api.paymentAccount(shopId).catch(() => null),
-      ]);
-      setEarnings(earn);
-      setPaymentAccount(account);
-    }
-    if (active === "discounts") setDiscounts(await api.discounts(shopId).catch(() => []));
-  }, [api, taxonomy, shopId, active, countries.length]);
+  }, [api, taxonomy, shopId, active, countries.length, lowOnly]);
 
   useEffect(() => { queueMicrotask(() => void load()); }, [load]);
 
-  const refreshPaymentAccount = useCallback(async () => {
-    if (!shopId) return;
-    setPaymentAccount(await api.paymentAccount(shopId).catch(() => null));
-  }, [api, shopId]);
-
-  const payoutLink = async () => {
-    if (!shopId) return;
+  const runPayoutAction = async (action: () => Promise<unknown>) => {
     setPayoutBusy(true);
     try {
-      const link = await api.paymentOnboardingLink(shopId);
-      if (link.url) {
-        // Hosted Stripe onboarding in an in-app browser — resolves when the
-        // seller returns, then we re-sync account status from the provider.
-        await openBrowserAsync(link.url, {
-          presentationStyle: WebBrowserPresentationStyle.AUTOMATIC,
-        });
-        await refreshPaymentAccount();
-      }
+      await action();
+      // Re-sync earnings/payout state; a failure surfaces as the tab's ErrorState.
+      await load();
     } catch (cause) {
-      Alert.alert("Payouts", cause instanceof Error ? cause.message : "Try again.");
+      Alert.alert("Payouts", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
     } finally {
       setPayoutBusy(false);
     }
   };
 
-  const openAdjust = (row: InventoryRow) => {
-    setAdjustingId(row.inventoryItemId);
-    setAdjustType("RECEIPT");
-    setAdjustDelta("");
-    setAdjustReason("");
-    setAdjustThreshold(String(row.lowStockThreshold ?? ""));
-  };
-
-  const saveAdjust = async (row: InventoryRow) => {
-    const delta = parseInt(adjustDelta, 10);
-    const threshold = adjustThreshold.trim() ? parseInt(adjustThreshold, 10) : null;
-    const hasDelta = Number.isFinite(delta) && delta !== 0;
-    if (!hasDelta && threshold == null) {
-      Alert.alert("Adjustment", "Enter a quantity change (+/-) or a low-stock threshold.");
+  /** Adds one of the server-offered methods: connected accounts use the provider's hosted onboarding. */
+  const addPayoutMethod = (method: PayoutMethod) => runPayoutAction(async () => {
+    if (!shopId) return;
+    if (method.destinationType === "CONNECTED_ACCOUNT") {
+      const link = await api.paymentOnboardingLink(shopId);
+      if (link.url) {
+        // Hosted provider onboarding in an in-app browser; status is re-synced on return.
+        await openBrowserAsync(link.url, { presentationStyle: WebBrowserPresentationStyle.AUTOMATIC });
+      }
       return;
     }
-    if (hasDelta && !adjustReason.trim()) {
-      Alert.alert("Adjustment", "A reason is required for stock changes.");
-      return;
-    }
-    if ((adjustType === "DAMAGE" || adjustType === "WRITE_OFF") && hasDelta && delta > 0) {
-      Alert.alert("Adjustment", "Damage and write-offs must decrease stock.");
-      return;
-    }
-    setSaving(true);
-    try {
-      await api.adjustInventory(shopId!, {
-        variantId: row.variantId,
-        locationId: row.locationId,
-        delta: hasDelta ? delta : 0,
-        movementType: adjustType,
-        reason: adjustReason.trim() || undefined,
-        lowStockThreshold: threshold ?? undefined,
-      });
-      setAdjustingId(null);
-      await load();
-    } catch (cause) {
-      Alert.alert("Could not adjust stock",
-        ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const saveLocation = async () => {
-    const address = addressDraftToInput(locationAddress);
-    if (!locationName.trim() || !address) {
-      Alert.alert("Location", "Name the location and complete its address.");
-      return;
-    }
-    setSaving(true);
-    try {
-      await api.createLocation(shopId!, locationName.trim(), address);
-      setLocationFormOpen(false);
-      setLocationName("");
-      setLocationAddress(emptyAddressDraft());
-      await load();
-    } catch (cause) {
-      Alert.alert("Could not add location",
-        ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
-    } finally {
-      setSaving(false);
-    }
-  };
+    await api.registerPayoutAccount(shopId, {
+      destinationType: method.destinationType, providerKey: method.providerKey, currencyCode: method.currencyCode,
+    });
+  });
 
   const card = { backgroundColor: theme.backgroundElement, borderRadius: 12, padding: 12, gap: 6 };
 
@@ -209,108 +141,16 @@ export default function SellerManageScreen() {
           />
         </View>
         <KeyboardAwareScrollView contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: insets.bottom + 24 }}>
-          {active === "inventory" && (inventory === null ? <LoadingScreen /> : (
-            <View style={{ gap: 10 }}>
-              {/* ---------- locations ---------- */}
-              <View style={{ flexDirection: "row", alignItems: "center" }}>
-                <ThemedText type="smallBold" style={{ color: theme.text, flex: 1 }}>
-                  Locations
-                </ThemedText>
-                <Pressable onPress={() => setLocationFormOpen((o) => !o)}
-                  style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                  <Ionicons name="add-circle-outline" size={18} color={theme.primary} />
-                  <ThemedText type="smallBold" style={{ color: theme.primary }}>Add</ThemedText>
-                </Pressable>
-              </View>
-              {(locations ?? []).map((loc) => (
-                <View key={loc.id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Ionicons name="business-outline" size={16} color={theme.textSecondary} />
-                  <ThemedText type="small" style={{ color: theme.text, flex: 1 }}>{loc.name}</ThemedText>
-                  <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                    {loc.address.city}, {loc.address.countryCode}
-                  </ThemedText>
-                </View>
-              ))}
-              {locationFormOpen ? (
-                <View style={[card, { borderWidth: 1, borderColor: theme.primary, gap: 8 }]}>
-                  <FormInput label="Location name" value={locationName}
-                    onChangeText={setLocationName} placeholder="e.g. Home, Studio, Warehouse" />
-                  <AddressFields draft={locationAddress} countries={countries}
-                    onChange={(patch) => setLocationAddress((a) => ({ ...a, ...patch }))} />
-                  <View style={{ flexDirection: "row", gap: 8 }}>
-                    <View style={{ flex: 1 }}>
-                      <PrimaryButton label="Add location" loading={saving}
-                        onPress={() => void saveLocation()} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <PrimaryButton label="Cancel" variant="secondary"
-                        onPress={() => setLocationFormOpen(false)} />
-                    </View>
-                  </View>
-                </View>
-              ) : null}
-
-              {/* ---------- stock rows ---------- */}
-              <ThemedText type="smallBold" style={{ color: theme.text, marginTop: 6 }}>
-                Stock
-              </ThemedText>
-              {inventory.length === 0 ? (
-                <ThemedText style={{ color: theme.textSecondary }}>No inventory items yet.</ThemedText>
-              ) : inventory.map((row) => (
-                <View key={row.inventoryItemId} style={card}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                    <View style={{ flex: 1 }}>
-                      <ThemedText style={{ color: theme.text }} numberOfLines={1}>
-                        {row.productName} — {row.variantLabel}
-                      </ThemedText>
-                      <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                        {row.locationName}{row.low ? " · low stock" : ""}
-                      </ThemedText>
-                    </View>
-                    <ThemedText type="smallBold"
-                      style={{ color: row.available < 3 ? theme.error : theme.text }}>
-                      {row.available} in stock
-                    </ThemedText>
-                    <Pressable onPress={() => adjustingId === row.inventoryItemId
-                      ? setAdjustingId(null) : openAdjust(row)}
-                      accessibilityLabel={`Adjust ${row.productName}`} hitSlop={6}>
-                      <Ionicons name="create-outline" size={18} color={theme.primary} />
-                    </Pressable>
-                  </View>
-                  {adjustingId === row.inventoryItemId ? (
-                    <View style={{ borderTopWidth: 1, borderTopColor: theme.border,
-                      paddingTop: 10, gap: 8 }}>
-                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                        {([
-                          ["RECEIPT", "Restock"], ["ADJUSTMENT", "Correction"],
-                          ["DAMAGE", "Damage"], ["WRITE_OFF", "Write-off"],
-                        ] as const).map(([key, label]) => (
-                          <Chip key={key} label={label}
-                            selected={adjustType === key} onPress={() => setAdjustType(key)} />
-                        ))}
-                      </View>
-                      <FieldRow>
-                        <FieldCell>
-                          <FormInput label="Change (+/-)" value={adjustDelta}
-                            onChangeText={setAdjustDelta} keyboardType="numbers-and-punctuation"
-                            placeholder="e.g. 10 or -2" />
-                        </FieldCell>
-                        <FieldCell>
-                          <FormInput label="Low-stock alert at" value={adjustThreshold}
-                            onChangeText={setAdjustThreshold} keyboardType="number-pad" />
-                        </FieldCell>
-                      </FieldRow>
-                      <FormInput label="Reason (required for stock change)" value={adjustReason}
-                        onChangeText={setAdjustReason} placeholder="e.g. Restock, damaged in storage" />
-                      <PrimaryButton label="Apply adjustment" loading={saving}
-                        onPress={() => void saveAdjust(row)} />
-                    </View>
-                  ) : null}
-                </View>
-              ))}
-            </View>
+          {tabError ? (
+            <ErrorState message={tabError} onRetry={() => void load()} />
+          ) : null}
+          {!tabError && active === "inventory" && (inventory === null || locations === null ? <LoadingScreen /> : (
+            <SellerInventoryPanel api={api} shopId={shopId!} rows={inventory} locations={locations}
+              countries={countries} lowOnly={lowOnly}
+              onLowOnlyChange={(value) => { setInventory(null); setLowOnly(value); }}
+              onChanged={load} />
           ))}
-          {active === "shipping" && (shipping === null ? <LoadingScreen /> : (
+          {!tabError && active === "shipping" && (shipping === null ? <LoadingScreen /> : (
             <View style={{ gap: 10 }}>
               {shipping.profile ? (
                 <View style={card}>
@@ -356,85 +196,14 @@ export default function SellerManageScreen() {
                 onPress={() => router.push(`/(app)/shop/seller/shipping?shopId=${shopId}` as never)} />
             </View>
           ))}
-          {active === "earnings" && (earnings === null && paymentAccount === null ? <LoadingScreen /> : (
-            <View style={{ gap: 10 }}>
-              {/* Payout account card — status drives the CTA label */}
-              <View style={{ backgroundColor: theme.backgroundElement, borderRadius: 12,
-                padding: 14, gap: 8 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Ionicons name="card-outline" size={16} color={theme.textSecondary} />
-                  <ThemedText type="smallBold" style={{ color: theme.text, flex: 1 }}>
-                    Payout account
-                  </ThemedText>
-                  {paymentAccount ? <StatusPill status={paymentAccount.onboardingStatus} /> : null}
-                </View>
-                {paymentAccount ? (
-                  <>
-                    <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                      {paymentAccount.onboardingStatus === "COMPLETE"
-                        ? "Your account is verified — payouts go to your linked bank."
-                        : paymentAccount.detailsSubmitted
-                          ? "Stripe is reviewing your details."
-                          : "Finish Stripe onboarding to receive payouts."}
-                    </ThemedText>
-                    {paymentAccount.requirementsDue.length > 0 ? (
-                      <View style={{ gap: 4 }}>
-                        {paymentAccount.requirementsDue.slice(0, 4).map((req) => (
-                          <View key={req} style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-                            <Ionicons name="alert-circle" size={13} color={theme.warning} />
-                            <ThemedText type="small" style={{ color: theme.textSecondary, flex: 1 }}>
-                              {req.replaceAll("_", " ").replaceAll(".", " › ")}
-                            </ThemedText>
-                          </View>
-                        ))}
-                        {paymentAccount.requirementsDue.length > 4 ? (
-                          <ThemedText type="small" style={{ color: theme.textMuted }}>
-                            +{paymentAccount.requirementsDue.length - 4} more
-                          </ThemedText>
-                        ) : null}
-                      </View>
-                    ) : null}
-                  </>
-                ) : (
-                  <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                    Connect a payout account to get paid for your sales.
-                  </ThemedText>
-                )}
-                {paymentAccount?.onboardingStatus !== "COMPLETE" ? (
-                  <PrimaryButton
-                    label={paymentAccount ? "Continue payout setup" : "Set up payouts"}
-                    variant="secondary" loading={payoutBusy}
-                    onPress={() => void payoutLink()} />
-                ) : (
-                  <View style={{ flexDirection: "row", gap: 8, marginTop: 2 }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                      <Ionicons name={paymentAccount.chargesEnabled ? "checkmark-circle" : "close-circle"}
-                        size={14} color={paymentAccount.chargesEnabled ? theme.success : theme.textMuted} />
-                      <ThemedText type="small" style={{ color: theme.textSecondary }}>Charges</ThemedText>
-                    </View>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                      <Ionicons name={paymentAccount.payoutsEnabled ? "checkmark-circle" : "close-circle"}
-                        size={14} color={paymentAccount.payoutsEnabled ? theme.success : theme.textMuted} />
-                      <ThemedText type="small" style={{ color: theme.textSecondary }}>Payouts</ThemedText>
-                    </View>
-                  </View>
-                )}
-              </View>
-
-              {earnings ? (["availableBalance", "pendingBalance", "lifetimeEarnings"] as const).map((key) => (
-                <View key={key} style={{ flexDirection: "row", justifyContent: "space-between",
-                  backgroundColor: theme.backgroundElement, borderRadius: 12, padding: 14 }}>
-                  <ThemedText style={{ color: theme.textSecondary }}>
-                    {key === "availableBalance" ? "Available" : key === "pendingBalance" ? "Pending" : "Lifetime"}
-                  </ThemedText>
-                  <ThemedText type="smallBold" style={{ color: theme.text }}>
-                    {formatMoney(earnings.totals[0] ? earnings.totals[0][key === "availableBalance" ? "sellerNet" : key === "pendingBalance" ? "pendingTransfers" : "grossSales"] : null)}
-                  </ThemedText>
-                </View>
-              )) : null}
-            </View>
+          {!tabError && active === "earnings" && (earnings === null || payoutSettings === null ? <LoadingScreen /> : (
+            <SellerPayoutPanel earnings={earnings} settings={payoutSettings} paymentAccount={paymentAccount}
+              busy={payoutBusy}
+              onAddMethod={(method) => void addPayoutMethod(method)}
+              onSetDefault={(id) => void runPayoutAction(() => api.setDefaultPayoutAccount(shopId!, id))}
+              onRemove={(id) => void runPayoutAction(() => api.removePayoutAccount(shopId!, id))} />
           ))}
-          {active === "discounts" && (
+          {!tabError && active === "discounts" && (discounts === null ? <LoadingScreen /> : (
             <View style={{ gap: 10 }}>
               <View style={{ backgroundColor: theme.backgroundElement, borderRadius: 12,
                 padding: 12, gap: 8 }}>
@@ -486,14 +255,14 @@ export default function SellerManageScreen() {
                         setDiscounts(await api.discounts(shopId!));
                       } catch (cause) {
                         Alert.alert("Could not create code",
-                          cause instanceof Error ? cause.message : "Try again.");
+                          ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
                       } finally {
                         setSaving(false);
                       }
                     })();
                   }} />
               </View>
-              {(discounts ?? []).map((d) => (
+              {discounts.map((d) => (
                 <View key={d.id} style={{ backgroundColor: theme.backgroundElement,
                   borderRadius: 12, padding: 12, gap: 6 }}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -507,6 +276,10 @@ export default function SellerManageScreen() {
                     {d.minimumOrderAmountMinor ? ` · min ${(d.minimumOrderAmountMinor / 100).toFixed(2)}` : ""}
                     {d.endsAt ? ` · ends ${d.endsAt.slice(0, 10)}` : ""}
                   </ThemedText>
+                  <ThemedText type="small" style={{ color: theme.textSecondary }}>
+                    Used {d.redemptionCount} time{d.redemptionCount === 1 ? "" : "s"}
+                    {d.totalUsageLimit != null ? ` of ${d.totalUsageLimit}` : ""}
+                  </ThemedText>
                   {d.status === "ACTIVE" || d.status === "PAUSED" ? (
                     <PrimaryButton
                       label={d.status === "ACTIVE" ? "Pause" : "Activate"}
@@ -514,15 +287,16 @@ export default function SellerManageScreen() {
                       onPress={() => void api
                         .setDiscountStatus(shopId!, d.id, d.status === "ACTIVE" ? "PAUSED" : "ACTIVE")
                         .then(() => api.discounts(shopId!)).then(setDiscounts)
-                        .catch(() => Alert.alert("Could not update", "Try again."))} />
+                        .catch((cause: unknown) => Alert.alert("Could not update",
+                          ApiError.isApiError(cause) ? cause.userMessage : "Try again."))} />
                   ) : null}
                 </View>
               ))}
-              {discounts && discounts.length === 0 ? (
+              {discounts.length === 0 ? (
                 <ThemedText style={{ color: theme.textSecondary }}>No discount codes yet.</ThemedText>
               ) : null}
             </View>
-          )}
+          ))}
         </KeyboardAwareScrollView>
       </SafeAreaView>
     </ThemedView>

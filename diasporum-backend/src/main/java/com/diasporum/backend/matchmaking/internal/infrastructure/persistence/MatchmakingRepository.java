@@ -82,9 +82,16 @@ public class MatchmakingRepository {
                 c.anonymousAlias(), c.status(), c.status(), c.status());
     }
 
-    public void markProfileDeleted(UUID userId) {
-        jdbc.update("UPDATE matchmaking_profiles SET status='DELETED',updated_at=now()"
-                + " WHERE user_id=? AND status<>'DELETED'", userId);
+    /** Erases the member's dating data, leaving a tombstone (V44). */
+    public void eraseProfileData(UUID userId) {
+        jdbc.query("SELECT matchmaking_erase_profile_data(?)", rs -> null, userId);
+    }
+
+    /** Every live matchmaking photo/derivative the member owns (for erasure). */
+    public List<UUID> matchmakingMediaIds(UUID userId) {
+        return jdbc.queryForList("SELECT id FROM media_objects WHERE owner_user_id=?"
+                + " AND purpose IN ('MATCHMAKING_PROFILE_PHOTO','MATCHMAKING_PROFILE_BLURRED')"
+                + " AND status<>'DELETED'", UUID.class, userId);
     }
 
     public Optional<PreferenceView> preferences(UUID userId) {

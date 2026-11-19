@@ -56,4 +56,17 @@ diasporum:
     # moderation queue, and the demo marketplace fixture (demo seller, shop and
     # a dozen products) seeds on boot. Never enable demo seed outside local.
     moderation-mode: ${DIASPORUM_SHOP_MODERATION_MODE:AUTO_APPROVE}
+    reviews-auto-publish: ${DIASPORUM_SHOP_REVIEWS_AUTO_PUBLISH:true}
     demo-seed-enabled: ${DIASPORUM_SHOP_DEMO_SEED_ENABLED:true}
+    # Seeded/dev tax provider configurations are TEST.
+    tax-environment: ${DIASPORUM_SHOP_TAX_ENVIRONMENT:TEST}
+    # Stripe test mode accepts http://localhost redirects; the landing page
+    # then opens the app via diasporummobile://shop/orders/{id}.
+    payment-return-url: ${DIASPORUM_SHOP_PAYMENT_RETURN_URL:http://localhost:8080/api/v1/shop/checkout/return?result=success&orderId={ORDER_ID}}
+    payment-cancel-url: ${DIASPORUM_SHOP_PAYMENT_CANCEL_URL:http://localhost:8080/api/v1/shop/checkout/return?result=cancelled&orderId={ORDER_ID}}
+  ads:
+    # Local dev: campaigns approve and activate on submit (no review queue),
+    # and funding is posted automatically — free campaigns until the admin
+    # console exists. Never enable outside local/dev.
+    moderation-mode: ${DIASPORUM_ADS_MODERATION_MODE:AUTO_APPROVE}
+    funding-mode: ${DIASPORUM_ADS_FUNDING_MODE:AUTO_FUND}

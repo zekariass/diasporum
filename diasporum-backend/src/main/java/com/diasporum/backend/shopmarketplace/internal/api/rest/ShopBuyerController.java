@@ -1,12 +1,14 @@
 package com.diasporum.backend.shopmarketplace.internal.api.rest;
 
 import com.diasporum.backend.security.DiasporumUserPrincipal;
+import com.diasporum.backend.shopmarketplace.internal.application.BuyerCaseService;
 import com.diasporum.backend.shopmarketplace.internal.application.CartService;
 import com.diasporum.backend.shopmarketplace.internal.application.CheckoutService;
 import com.diasporum.backend.shopmarketplace.internal.application.OrderService;
 import com.diasporum.backend.shopmarketplace.internal.application.OrderService.ReturnItemInput;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.AddressInput;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.AddressView;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.BuyerCaseView;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Cart;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.CheckoutQuote;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.OrderDetail;
@@ -49,8 +51,11 @@ public class ShopBuyerController {
     private final CartService cart;
     private final CheckoutService checkout;
     private final OrderService orders;
+    private final BuyerCaseService cases;
 
-    public ShopBuyerController(CartService cart, CheckoutService checkout, OrderService orders) {
+    public ShopBuyerController(CartService cart, CheckoutService checkout, OrderService orders,
+            BuyerCaseService cases) {
+        this.cases = cases;
         this.cart = cart;
         this.checkout = checkout;
         this.orders = orders;
@@ -153,10 +158,13 @@ public class ShopBuyerController {
         return checkout.quote(p.userId(), body);
     }
 
+    /** Body is optional for backwards compatibility; required when the quote offered several methods. */
     @PostMapping("/checkout/{sessionId}/place")
     public PlacedOrder place(@AuthenticationPrincipal DiasporumUserPrincipal p,
-            @PathVariable UUID sessionId) {
-        return checkout.place(p.userId(), sessionId);
+            @PathVariable UUID sessionId,
+            @RequestBody(required = false)
+            com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PlaceOrderRequest body) {
+        return checkout.place(p.userId(), sessionId, body == null ? null : body.paymentOptionKey());
     }
 
     // ------------------------------------------------------------------ orders
@@ -193,6 +201,47 @@ public class ShopBuyerController {
             @PathVariable UUID sellerOrderId, @Valid @RequestBody ReturnRequestBody body) {
         return orders.requestReturn(p.userId(), sellerOrderId, body.reasonCode(), body.description(),
                 body.items(), body.mediaIds() == null ? List.of() : body.mediaIds());
+    }
+
+    @GetMapping("/returns")
+    public Page<ReturnRequestView> myReturns(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) Integer size) {
+        return orders.myReturns(p.userId(), cursor, size);
+    }
+
+    /** The buyer confirms they received a fully dispatched seller order. */
+    @PostMapping("/seller-orders/{sellerOrderId}/confirm-delivery")
+    public OrderDetail confirmDelivery(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID sellerOrderId) {
+        return orders.confirmDelivery(p.userId(), sellerOrderId);
+    }
+
+    /** Opens a case with the marketplace about one seller order (while its earnings are still held). */
+    @PostMapping("/seller-orders/{sellerOrderId}/cases")
+    @ResponseStatus(HttpStatus.CREATED)
+    public BuyerCaseView openCase(@AuthenticationPrincipal DiasporumUserPrincipal p, @PathVariable UUID sellerOrderId,
+            @Valid @RequestBody CaseBody body) {
+        return cases.open(p.userId(), sellerOrderId, body.reasonCode(), body.statement());
+    }
+
+    @GetMapping("/cases")
+    public Page<BuyerCaseView> myCases(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @RequestParam(required = false) String cursor, @RequestParam(required = false) Integer size) {
+        return cases.myCases(p.userId(), cursor, size);
+    }
+
+    @GetMapping("/cases/{caseId}")
+    public BuyerCaseView myCase(@AuthenticationPrincipal DiasporumUserPrincipal p, @PathVariable UUID caseId) {
+        return cases.myCase(p.userId(), caseId);
+    }
+
+    @PostMapping("/cases/{caseId}/withdraw")
+    public BuyerCaseView withdrawCase(@AuthenticationPrincipal DiasporumUserPrincipal p, @PathVariable UUID caseId) {
+        return cases.withdraw(p.userId(), caseId);
+    }
+
+    public record CaseBody(@NotBlank @Size(max = 40) String reasonCode, @NotBlank @Size(max = 5000) String statement) {
     }
 
     public record ProductReviewBody(@Min(1) @Max(5) int rating,

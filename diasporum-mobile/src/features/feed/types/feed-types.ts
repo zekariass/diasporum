@@ -162,7 +162,10 @@ export type PostType =
   | "REEL"
   | "COMMUNITY_HELP";
 export type ReactionKey = "LIKE" | "LOVE" | "HELPFUL" | "INSIGHTFUL" | "THANKS";
-export type FeedMode = "FOR_YOU" | "LATEST";
+/** FOLLOWING = posts from people the viewer follows, across communities. */
+export type FeedMode = "FOR_YOU" | "FOLLOWING" | "LATEST";
+/** Home-feed content filter behind the Help / Polls tabs (server-side). */
+export type FeedPostFilter = "POLL" | "COMMUNITY_HELP";
 /** Reels screen mode — distinct from the timeline FOR_YOU/LATEST modes. */
 export type ReelsMode = "community" | "following";
 export type HelpKind = "REQUEST" | "OFFER";

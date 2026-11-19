@@ -117,6 +117,14 @@ public class CommunityAccessPolicyService {
         return context;
     }
 
+    /** Module authorization plus the Extended-community view entitlement. */
+    public CommunityContext requireReadableModule(UUID userId, UUID communityId,
+            String moduleKey) {
+        var context = requireModule(userId, communityId, moduleKey);
+        requireActivatable(userId, context);
+        return context;
+    }
+
     public MyAccessView myAccess(UUID userId) {
         UUID defaultId = defaultCommunityId(userId).orElse(null);
         var contexts = communities.membershipsOf(userId).stream().map(m -> {

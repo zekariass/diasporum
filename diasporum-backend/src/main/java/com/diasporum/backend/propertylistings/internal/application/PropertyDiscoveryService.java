@@ -63,7 +63,8 @@ public class PropertyDiscoveryService {
         String sort = options.sort() == null ? "NEWEST" : options.sort();
         boolean priceSort = !"NEWEST".equals(sort);
         String direction = "PRICE_ASC".equals(sort) ? "ASC" : "DESC";
-        String column = priceSort ? "p.price_amount" : "COALESCE(p.published_at,p.created_at)";
+        // published_at is guaranteed for PUBLISHED rows (V45) and indexed per country.
+        String column = priceSort ? "p.price_amount" : "p.published_at";
         int limit = clamp(size);
         var args = new ArrayList<Object>();
         args.add(viewer);
@@ -92,7 +93,7 @@ public class PropertyDiscoveryService {
         List<Listed> rows = jdbc.query("SELECT " + PropertyRepository.LIST_COLS
                         + ",EXISTS(SELECT 1 FROM property_listing_saves s"
                         + " WHERE s.property_listing_id=p.id AND s.user_id=?) AS saved,"
-                        + "COALESCE(p.published_at,p.created_at) AS cursor_time" + PropertyRepository.LIST_FROM
+                        + "p.published_at AS cursor_time" + PropertyRepository.LIST_FROM
                         + where + " ORDER BY " + column + " " + direction + ",p.id " + direction + " LIMIT ?",
                 repository::listed, args.toArray());
         String next = null;

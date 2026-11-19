@@ -40,9 +40,15 @@ export function useConversations() {
   const api = useMemo(() => createMessagingApi(apiClient), [apiClient]);
   const [state, setState] = useState<ConversationsState>(initial);
   const requestRef = useRef(false);
+  // A first-page reload requested while a page is in flight (realtime burst,
+  // reconnect) runs right after it instead of being silently dropped.
+  const reloadQueued = useRef(false);
 
   const fetchPage = useCallback(async (cursor: string | null, append: boolean) => {
-    if (requestRef.current) return;
+    if (requestRef.current) {
+      if (!append) reloadQueued.current = true;
+      return;
+    }
     requestRef.current = true;
     setState(s => ({ ...s, loading: !append, loadingMore: append, error: null }));
     try {
@@ -61,6 +67,10 @@ export function useConversations() {
         refreshing: false, error: message(err, 'Failed to load conversations.') }));
     } finally {
       requestRef.current = false;
+      if (reloadQueued.current) {
+        reloadQueued.current = false;
+        void fetchPage(null, false);
+      }
     }
   }, [api]);
 

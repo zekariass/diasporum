@@ -8,6 +8,8 @@ import {
 import { Alert, Linking } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import JobsScreen from "@/features/jobs/screens/jobs-screen";
+import { NavigationDrawerProvider } from "@/core/navigation/drawer-context";
+import { RightDrawerHost } from "@/core/navigation/right-drawer-shell";
 import JobDetailScreen from "@/features/jobs/screens/job-detail-screen";
 import JobEditorScreen from "@/features/jobs/screens/job-editor-screen";
 import JobCollectionScreen from "@/features/jobs/screens/job-collection-screen";
@@ -45,8 +47,11 @@ jest.mock("@react-native-community/datetimepicker", () => ({
 }));
 jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
-  router: mockRouter,
+  get router() {
+    return mockRouter;
+  },
   useLocalSearchParams: () => mockParams,
+  usePathname: () => "/jobs",
 }));
 jest.mock("@/core/session/session-provider", () => ({
   useSession: () => ({
@@ -178,12 +183,73 @@ function renderScreen(component: React.ReactElement) {
         insets: { top: 0, left: 0, right: 0, bottom: 0 },
       }}
     >
-      {component}
+      {/* Real drawer provider + host: Jobs' filters live in its feature
+          (right) drawer, opened through the drawer context. */}
+      <NavigationDrawerProvider>
+        {component}
+        <RightDrawerHost />
+      </NavigationDrawerProvider>
     </SafeAreaProvider>,
   );
 }
 
 describe("Jobs discovery", () => {
+  it("interleaves a JOBS_NATIVE sponsored slot and opens its promoted listing", async () => {
+    const base = mockClient.get.getMockImplementation()!;
+    mockClient.get.mockImplementation((url: string) => {
+      if (url.startsWith("/api/v1/ads/serve"))
+        return Promise.resolve({
+          items: [
+            {
+              campaignId: "camp-1",
+              creativeId: "cr-1",
+              placementCode: "JOBS_NATIVE",
+              communityId: "community-1",
+              format: "NATIVE_CARD",
+              advertiserName: "Acme Recruiting",
+              headline: "Hiring nurses now",
+              primaryText: null,
+              description: null,
+              callToActionCode: null,
+              callToActionLabel: null,
+              callToActionUrl: null,
+              sourceType: "JOB_LISTING",
+              sourceId: "job-9",
+              assets: [],
+              attributes: null,
+            },
+          ],
+        });
+      if (url.startsWith("/api/v1/jobs?"))
+        return Promise.resolve({
+          items: [1, 2, 3, 4, 5].map((n) =>
+            makeItem({}, { id: `job-${n}`, title: `Role ${n}` }),
+          ),
+          nextCursor: null,
+        });
+      return base(url);
+    });
+    mockClient.post.mockResolvedValue({ counted: true, billable: false });
+
+    await renderScreen(<JobsScreen />);
+    expect(await screen.findByText("Hiring nurses now")).toBeTruthy();
+    expect(mockClient.get).toHaveBeenCalledWith(
+      "/api/v1/ads/serve?placement=JOBS_NATIVE&limit=2&communityId=community-1",
+      { authenticated: true },
+    );
+    expect(screen.getByText("Role 5")).toBeTruthy();
+
+    await fireEvent.press(screen.getByText("Hiring nurses now"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/jobs/job-9");
+    await waitFor(() =>
+      expect(mockClient.post).toHaveBeenCalledWith(
+        "/api/v1/ads/clicks",
+        expect.objectContaining({ campaignId: "camp-1", placementCode: "JOBS_NATIVE" }),
+        { authenticated: true },
+      ),
+    );
+  });
+
   it("renders results, applies debounced search, and loads the next cursor", async () => {
     await renderScreen(<JobsScreen />);
     expect(await screen.findByText("Backend engineer")).toBeTruthy();
@@ -255,6 +321,9 @@ describe("Jobs discovery", () => {
       ),
     );
 
+    // The drawer (which also lists "Temporary") unmounts after its exit
+    // animation; then only the screen's quick chip remains.
+    await waitFor(() => expect(screen.getAllByLabelText("Temporary")).toHaveLength(1));
     await fireEvent.press(screen.getByLabelText("Temporary"));
     await waitFor(() =>
       expect(mockClient.get).toHaveBeenCalledWith(
@@ -271,6 +340,23 @@ describe("Jobs discovery", () => {
         { authenticated: true },
       ),
     );
+  });
+
+  it("merges the Jobs menu and filters into one right drawer", async () => {
+    await renderScreen(<JobsScreen />);
+    // The left hamburger is global navigation; the old left filter drawer and
+    // right menu button are gone.
+    expect(screen.getByLabelText("Open navigation menu")).toBeTruthy();
+    expect(screen.queryByLabelText("Jobs menu")).toBeNull();
+
+    await fireEvent.press(await screen.findByLabelText("Filters"));
+    expect(await screen.findByLabelText("Show results")).toBeTruthy();
+    expect(screen.getByLabelText("Job category")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Saved jobs"));
+    await waitFor(() =>
+      expect(mockRouter.push).toHaveBeenCalledWith("/(app)/jobs/saved"),
+    );
+    await waitFor(() => expect(screen.queryByLabelText("Show results")).toBeNull());
   });
 
   it("shows empty and error states", async () => {

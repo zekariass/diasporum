@@ -43,6 +43,8 @@ import {
   DiscoveryCardSkeleton,
   DiscoveryListingCard,
 } from "../components/discovery-card";
+import { SponsoredCard } from "@/features/ads/components/sponsored-card";
+import { sponsoredRowKey, useSponsoredList } from "@/features/ads/hooks/use-sponsored-list";
 import {
   CreateListingSheet,
   DateRangeSheet,
@@ -73,6 +75,8 @@ const DEFAULT_SORT: Record<ListingType, DiscoverySort> = {
   SENDER_REQUEST: "NEWEST",
 };
 
+const listingKey = (item: Listing) => item.id;
+
 export default function DiscoveryScreen() {
   const theme = useTheme();
   const router = useRouter();
@@ -81,6 +85,7 @@ export default function DiscoveryScreen() {
   const api = useMemo(() => createSpareBagApi(apiClient), [apiClient]);
 
   const [items, setItems] = useState<Listing[]>([]);
+  const sponsored = useSponsoredList("SPARE_BAG_NATIVE", items, listingKey);
   const [airports, setAirports] = useState<Airport[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [counts, setCounts] = useState<ListingCounts | null>(null);
@@ -532,16 +537,22 @@ export default function DiscoveryScreen() {
           }
         />
         <FlatList
-          data={items}
-          keyExtractor={(item) => item.id}
-          renderItem={({ item }) => (
-            <DiscoveryListingCard
-              client={apiClient}
-              listing={item}
-              onToggleSave={() => void toggleSave(item)}
-              saveLoading={savingId === item.id}
-            />
-          )}
+          data={sponsored.rows}
+          keyExtractor={sponsoredRowKey}
+          renderItem={({ item: row }) =>
+            row.kind === "ad" ? (
+              <SponsoredCard slot={row.slot} onPress={sponsored.open} style={styles.sponsored} />
+            ) : (
+              <DiscoveryListingCard
+                client={apiClient}
+                listing={row.item}
+                onToggleSave={() => void toggleSave(row.item)}
+                saveLoading={savingId === row.item.id}
+              />
+            )
+          }
+          onViewableItemsChanged={sponsored.onViewableItemsChanged}
+          viewabilityConfig={sponsored.viewabilityConfig}
           ListHeaderComponent={header}
           ListEmptyComponent={
             loading ? (
@@ -817,6 +828,7 @@ function FilterChip({
 }
 
 const styles = StyleSheet.create({
+  sponsored: { marginHorizontal: 0, marginVertical: 0 },
   root: { flex: 1 },
   listContent: {
     padding: Spacing.three,

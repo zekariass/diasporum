@@ -2,6 +2,7 @@ package com.diasporum.backend.social.internal.application;
 
 import com.diasporum.backend.identity.IdentityApi;
 import com.diasporum.backend.media.MediaApi;
+import com.diasporum.backend.notifications.NotificationsApi;
 import com.diasporum.backend.social.SocialApi.RelationshipView;
 import java.util.List;
 import java.util.UUID;
@@ -19,11 +20,14 @@ public class SocialService {
     private final JdbcTemplate jdbc;
     private final IdentityApi identity;
     private final MediaApi media;
+    private final NotificationsApi notifications;
 
-    public SocialService(JdbcTemplate jdbc, IdentityApi identity, MediaApi media) {
+    public SocialService(JdbcTemplate jdbc, IdentityApi identity, MediaApi media,
+            NotificationsApi notifications) {
         this.jdbc = jdbc;
         this.identity = identity;
         this.media = media;
+        this.notifications = notifications;
     }
 
     private boolean exists(String sql, Object... args) {
@@ -73,14 +77,24 @@ public class SocialService {
         requireTarget(target);
         requireNotBlocked(actor, target, "FOLLOW");
         requireFollowersAllowed(target);
-        insertFollow(actor, target);
+        if (insertFollow(actor, target)) {
+            // Same durable notification path every other module uses. The dedupe
+            // key is per pair, so unfollow/refollow cycles cannot spam the target.
+            String name = identity.profileSummary(actor)
+                    .map(p -> p.displayName() != null ? p.displayName() : p.username())
+                    .filter(n -> n != null && !n.isBlank())
+                    .orElse("Someone");
+            notifications.notifyFrom(actor, target, "FOLLOW", "New follower",
+                    name + " started following you", "USER", actor,
+                    "follow:" + actor + ":" + target);
+        }
     }
 
-    private void insertFollow(UUID follower, UUID followed) {
+    private boolean insertFollow(UUID follower, UUID followed) {
         // ON CONFLICT keeps the transaction healthy — a caught duplicate-key
         // error would abort the whole PostgreSQL transaction (25P02).
-        jdbc.update("INSERT INTO user_follows(follower_user_id,followed_user_id)"
-                + " VALUES(?,?) ON CONFLICT DO NOTHING", follower, followed);
+        return jdbc.update("INSERT INTO user_follows(follower_user_id,followed_user_id)"
+                + " VALUES(?,?) ON CONFLICT DO NOTHING", follower, followed) > 0;
     }
 
     public void unfollow(UUID actor, UUID target) {
@@ -118,18 +132,8 @@ public class SocialService {
     }
 
     // ---- durable friendships and independent mutual-follow state ----
-
-    /** Legacy friend-intent endpoint: it remains a directional follow action. */
-    @Transactional
-    public void addFriend(UUID actor, UUID target) {
-        follow(actor, target);
-    }
-
-    /** Legacy removal endpoint: it removes only the actor's follow edge. */
-    @Transactional
-    public void removeFriend(UUID actor, UUID target) {
-        unfollow(actor, target);
-    }
+    // Friendships are created only by matchmaking (a mutual match is the
+    // consent); people-to-people connection is follow / follow back ("mutual").
 
     public boolean isFriend(UUID a, UUID b) {
         return exists("SELECT 1 FROM friendships WHERE user_a_id=least(?::uuid,?::uuid)"
@@ -229,6 +233,137 @@ public class SocialService {
         boolean fb = isFollowing(target, viewer);
         return new RelationshipView(f, fb, f && fb, isFriend(viewer, target),
                 isBlockedByMe(viewer, target));
+    }
+
+    /** Upper bound on targets per batched relationship lookup (one list page). */
+    public static final int MAX_RELATIONSHIP_BATCH = 100;
+
+    /**
+     * Batched relationship flags — four set queries regardless of the batch
+     * size, mirroring {@link #blockedWith}. Blocked-BY stays undisclosed: a
+     * target who blocked the viewer simply reports no edges (follow edges are
+     * severed by the block anyway).
+     */
+    public java.util.Map<UUID, RelationshipView> relationships(UUID viewer,
+            java.util.Collection<UUID> targets) {
+        var ids = new java.util.LinkedHashSet<UUID>(targets == null ? List.of() : targets);
+        ids.remove(viewer);
+        if (ids.isEmpty()) {
+            return java.util.Map.of();
+        }
+        if (ids.size() > MAX_RELATIONSHIP_BATCH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "TOO_MANY_IDS");
+        }
+        String ph = String.join(",", java.util.Collections.nCopies(ids.size(), "?::uuid"));
+        var following = idSet("SELECT followed_user_id FROM user_follows"
+                + " WHERE follower_user_id=? AND followed_user_id IN (" + ph + ")", viewer, ids);
+        var followedBy = idSet("SELECT follower_user_id FROM user_follows"
+                + " WHERE followed_user_id=? AND follower_user_id IN (" + ph + ")", viewer, ids);
+        var blockedByMe = idSet("SELECT blocked_user_id FROM user_blocks"
+                + " WHERE blocker_user_id=? AND blocked_user_id IN (" + ph + ")", viewer, ids);
+        var friendArgs = new java.util.ArrayList<Object>();
+        friendArgs.add(viewer);
+        friendArgs.add(viewer);
+        friendArgs.addAll(ids);
+        friendArgs.add(viewer);
+        friendArgs.addAll(ids);
+        var friends = new java.util.HashSet<>(jdbc.queryForList(
+                "SELECT CASE WHEN user_a_id=? THEN user_b_id ELSE user_a_id END"
+                        + " FROM friendships WHERE (user_a_id=? AND user_b_id IN (" + ph + "))"
+                        + " OR (user_b_id=? AND user_a_id IN (" + ph + "))",
+                UUID.class, friendArgs.toArray()));
+        var out = new java.util.LinkedHashMap<UUID, RelationshipView>();
+        for (UUID id : ids) {
+            boolean f = following.contains(id);
+            boolean fb = followedBy.contains(id);
+            out.put(id, new RelationshipView(f, fb, f && fb, friends.contains(id),
+                    blockedByMe.contains(id)));
+        }
+        return out;
+    }
+
+    private java.util.Set<UUID> idSet(String sql, UUID viewer, java.util.Collection<UUID> ids) {
+        var args = new java.util.ArrayList<Object>(ids.size() + 1);
+        args.add(viewer);
+        args.addAll(ids);
+        return new java.util.HashSet<>(jdbc.queryForList(sql, UUID.class, args.toArray()));
+    }
+
+    // ---- people views ----
+
+    /** Another member's public profile card as the viewer may see it. */
+    public record ProfileView(IdentityApi.ProfileSummary profile, int followerCount,
+            int followingCount, RelationshipView relationship) {
+    }
+
+    /**
+     * Profile card for {@code target}. A target who blocked the viewer — or an
+     * inactive account — is indistinguishable from a missing one (404), so the
+     * block is never disclosed; a target the viewer blocked stays visible so it
+     * can be unblocked.
+     */
+    public ProfileView profileView(UUID viewer, UUID target) {
+        var profile = identity.profileSummary(target)
+                .filter(p -> "ACTIVE".equals(p.accountStatus()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "USER_NOT_FOUND"));
+        if (!viewer.equals(target) && isBlockedByMe(target, viewer)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND");
+        }
+        var relationship = viewer.equals(target)
+                ? new RelationshipView(false, false, false, false, false)
+                : relationship(viewer, target);
+        return new ProfileView(profile, followerCount(target), followingCount(target),
+                relationship);
+    }
+
+    /** A suggested person: shared connections and whether they already follow the viewer. */
+    public record Suggestion(IdentityApi.ProfileSummary profile, int mutualCount,
+            boolean followsYou) {
+    }
+
+    /**
+     * "People you may know" from the follow graph: users who follow the viewer
+     * but are not followed back come first, then users followed by the people
+     * the viewer follows, ranked by how many of them do. Already-followed users,
+     * the viewer, blocked pairs (either direction) and inactive accounts are
+     * excluded.
+     */
+    public List<Suggestion> suggestions(UUID viewer, int size) {
+        int limit = size <= 0 ? 10 : Math.min(size, 30);
+        var rows = jdbc.query("WITH mine AS (SELECT followed_user_id AS id FROM user_follows"
+                        + " WHERE follower_user_id=?),"
+                        + " cand AS ("
+                        + "  SELECT f.followed_user_id AS id, 1 AS mutual, false AS follows_me"
+                        + "  FROM user_follows f JOIN mine m ON m.id=f.follower_user_id"
+                        + "  UNION ALL"
+                        + "  SELECT follower_user_id, 0, true FROM user_follows"
+                        + "  WHERE followed_user_id=?)"
+                        + " SELECT c.id, sum(c.mutual)::int AS mutuals, bool_or(c.follows_me) AS fm"
+                        + " FROM cand c WHERE c.id<>?"
+                        + " AND NOT EXISTS (SELECT 1 FROM mine m WHERE m.id=c.id)"
+                        + " AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE"
+                        + "  (b.blocker_user_id=? AND b.blocked_user_id=c.id)"
+                        + "  OR (b.blocker_user_id=c.id AND b.blocked_user_id=?))"
+                        + " GROUP BY c.id ORDER BY bool_or(c.follows_me) DESC,"
+                        + " sum(c.mutual) DESC, c.id LIMIT ?",
+                (rs, i) -> new Object[]{rs.getObject("id", UUID.class),
+                        rs.getInt("mutuals"), rs.getBoolean("fm")},
+                viewer, viewer, viewer, viewer, viewer, limit * 2);
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        var profiles = new java.util.HashMap<UUID, IdentityApi.ProfileSummary>();
+        identity.profileSummaries(rows.stream().map(r -> (UUID) r[0]).toList())
+                .forEach(p -> profiles.put(p.id(), p));
+        var out = new java.util.ArrayList<Suggestion>();
+        for (Object[] r : rows) {
+            var p = profiles.get((UUID) r[0]);
+            if (p != null && "ACTIVE".equals(p.accountStatus()) && out.size() < limit) {
+                out.add(new Suggestion(p, (Integer) r[1], (Boolean) r[2]));
+            }
+        }
+        return out;
     }
 
     // ---- profile media ----

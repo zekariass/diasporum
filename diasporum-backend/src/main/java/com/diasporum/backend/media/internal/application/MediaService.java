@@ -51,6 +51,8 @@ public class MediaService {
                     "text/plain")),
             Map.entry("PRODUCT", List.of("image/jpeg", "image/png", "image/webp")),
             Map.entry("SHOP", List.of("image/jpeg", "image/png", "image/webp")),
+            // Ads module creatives (V48): images for cards/banners/carousels, mp4 for VIDEO.
+            Map.entry("AD_CREATIVE", List.of("image/jpeg", "image/png", "image/webp", "video/mp4")),
             Map.entry("OTHER", List.of("image/jpeg", "image/png", "image/webp")),
             Map.entry("MESSAGE_IMAGE", List.of("image/jpeg", "image/png", "image/webp")),
             Map.entry("MESSAGE_DOCUMENT", List.of("application/pdf", "application/msword",

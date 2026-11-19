@@ -80,16 +80,43 @@ export function conditionLabel(condition: string | null | undefined): string {
   return CONDITION_LABELS[condition] ?? condition.replaceAll("_", " ").toLowerCase();
 }
 
+// Human labels for statuses whose code reads poorly when de-underscored.
+const STATUS_LABELS: Record<string, string> = {
+  PAYMENT_PENDING: "Awaiting payment",
+  PARTIALLY_FULFILLED: "Partly fulfilled",
+  FULFILLED: "Fulfilled",
+  RETURN_REQUESTED: "Return requested",
+  LABEL_PENDING: "Label pending",
+  LABEL_CREATED: "Label ready",
+  READY_TO_DISPATCH: "Ready to dispatch",
+  PARTIALLY_DISPATCHED: "Partly dispatched",
+  PARTIALLY_RETURNED: "Partly returned",
+  PARTIALLY_REFUNDED: "Partly refunded",
+  CANCEL_REQUESTED: "Cancel requested",
+  AWAITING_RETURN: "Awaiting return",
+  RETURN_IN_TRANSIT: "Return in transit",
+  // buyer cases
+  NEEDS_RESPONSE: "Needs response",
+  UNDER_REVIEW: "Under review",
+};
+
+export function statusLabel(status: string): string {
+  return STATUS_LABELS[status] ?? status.replaceAll("_", " ").toLowerCase();
+}
+
 export function StatusPill({ status }: { status: string }) {
   const theme = useTheme();
   const tone = ((): { bg: ColorValue; fg: ColorValue } => {
     switch (status) {
       case "ACTIVE": case "PUBLISHED": case "PAID": case "DELIVERED": case "SUCCEEDED":
-      case "APPROVED": case "COMPLETED":
+      case "APPROVED": case "COMPLETED": case "FULFILLED": case "REFUNDED":
         return { bg: theme.successSurface, fg: theme.success };
       case "PENDING_REVIEW": case "PROCESSING": case "ACCEPTED": case "IN_TRANSIT":
       case "OUT_FOR_DELIVERY": case "PAYMENT_PENDING": case "PENDING": case "REQUESTED":
-      case "DISPATCHED":
+      case "DISPATCHED": case "PARTIALLY_FULFILLED": case "RETURN_REQUESTED":
+      case "LABEL_PENDING": case "READY_TO_DISPATCH": case "PARTIALLY_DISPATCHED":
+      case "CANCEL_REQUESTED": case "AWAITING_RETURN": case "RETURN_IN_TRANSIT":
+      case "NEEDS_RESPONSE": case "UNDER_REVIEW":
         return { bg: theme.warningSurface, fg: theme.warning };
       case "REJECTED": case "SUSPENDED": case "CANCELLED": case "FAILED":
       case "PAYMENT_FAILED": case "RETURNED_TO_SENDER":
@@ -101,7 +128,7 @@ export function StatusPill({ status }: { status: string }) {
   return (
     <View style={[styles.pill, { backgroundColor: tone.bg }]}>
       <Text style={[styles.pillText, { color: tone.fg }]}>
-        {status.replaceAll("_", " ")}
+        {statusLabel(status)}
       </Text>
     </View>
   );

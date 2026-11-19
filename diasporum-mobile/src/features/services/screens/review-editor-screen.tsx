@@ -2,26 +2,41 @@ import React, { useMemo, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
-  TextInput,
+  StyleSheet,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
-import { PrimaryButton } from "@/shared/components/primary-button";
+import { FormInput } from "@/shared/components/form-input";
 import { useSession } from "@/core/session/session-provider";
 import { ApiError } from "@/core/api/api-error";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { Spacing } from "@/shared/theme/spacing";
 import { createServiceMarketplaceApi } from "../services/service-marketplace-api";
-import { ScreenHeader, serviceStyles } from "../components/service-ui";
+import {
+  BottomActionBar,
+  Card,
+  EmptyState,
+  InlineAlert,
+  Notice,
+  ScreenHeader,
+  ServiceButton,
+  serviceStyles,
+} from "../components/service-ui";
+
+const MAX_REVIEW_LENGTH = 4000;
+const RATING_WORDS = ["", "Poor", "Fair", "Good", "Very good", "Excellent"];
 
 export function validateReview(rating: number, text: string) {
   if (!Number.isInteger(rating) || rating < 1 || rating > 5)
     return "Choose a rating from 1 to 5.";
-  if (text.length > 4000) return "Review text cannot exceed 4000 characters.";
+  if (text.length > MAX_REVIEW_LENGTH)
+    return "Review text cannot exceed 4000 characters.";
   return null;
 }
 
@@ -43,12 +58,14 @@ export default function ReviewEditorScreen() {
   const [error, setError] = useState<string | null>(null);
 
   async function save() {
+    if (saving) return;
     const validation = validateReview(rating, text);
     if (validation || !id || !providerId) {
       setError(validation ?? "The completed service engagement is missing.");
       return;
     }
     setSaving(true);
+    setError(null);
     try {
       await api.createReview(id, providerId, rating, text.trim() || undefined);
       router.replace(`/(app)/services/providers/${providerId}` as never);
@@ -63,10 +80,31 @@ export default function ReviewEditorScreen() {
     }
   }
 
+  if (!id || !providerId) {
+    return (
+      <ThemedView style={serviceStyles.root}>
+        <SafeAreaView style={serviceStyles.root} edges={["top", "left", "right"]}>
+          <ScreenHeader back title="Leave a review" />
+          <EmptyState
+            icon="star-outline"
+            title="Nothing to review here"
+            hint="Reviews are opened from a completed service. Go to your requests to find it."
+            actionLabel="My requests"
+            onAction={() =>
+              router.replace("/(app)/services/requests/mine" as never)
+            }
+          />
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
+
+  const tooLong = text.length > MAX_REVIEW_LENGTH;
+
   return (
     <ThemedView style={serviceStyles.root}>
       <SafeAreaView style={serviceStyles.root} edges={["top", "left", "right"]}>
-        <ScreenHeader back title="Review completed service" />
+        <ScreenHeader back title="Leave a review" />
         <KeyboardAvoidingView
           style={serviceStyles.keyboard}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -75,51 +113,105 @@ export default function ReviewEditorScreen() {
             contentContainerStyle={serviceStyles.content}
             keyboardShouldPersistTaps="handled"
           >
-            <ThemedText type="small" themeColor="textSecondary">
-              Only a completed service engagement can be reviewed. Share
-              feedback about the completed work.
-            </ThemedText>
-            <ThemedText type="subtitle">Rating</ThemedText>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {[1, 2, 3, 4, 5].map((value) => (
-                <PrimaryButton
-                  key={value}
-                  label={`${value} star${value === 1 ? "" : "s"}`}
-                  variant={rating === value ? "primary" : "secondary"}
-                  onPress={() => setRating(value)}
-                />
-              ))}
+            <View style={styles.intro}>
+              <ThemedText style={styles.title}>How did it go?</ThemedText>
+              <ThemedText themeColor="textSecondary">
+                Your review helps others in the community choose the right
+                provider.
+              </ThemedText>
             </View>
-            <TextInput
-              accessibilityLabel="Review text"
-              placeholder="Describe the completed service (optional)"
+
+            <Card>
+              <View
+                style={styles.stars}
+                accessibilityRole="radiogroup"
+                accessibilityLabel="Rating"
+              >
+                {[1, 2, 3, 4, 5].map((value) => {
+                  const active = value <= rating;
+                  return (
+                    <Pressable
+                      key={value}
+                      accessibilityRole="radio"
+                      accessibilityLabel={`${value} star${value === 1 ? "" : "s"}`}
+                      accessibilityState={{ checked: rating === value }}
+                      onPress={() => {
+                        setRating(value);
+                        setError(null);
+                      }}
+                      hitSlop={4}
+                      style={({ pressed }) => [
+                        styles.star,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Ionicons
+                        name={active ? "star" : "star-outline"}
+                        size={40}
+                        color={active ? theme.warning : theme.textMuted}
+                      />
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <ThemedText
+                style={[
+                  styles.ratingWord,
+                  { color: rating ? theme.text : theme.textSecondary },
+                ]}
+                accessibilityLiveRegion="polite"
+              >
+                {rating ? RATING_WORDS[rating] : "Tap a star to rate"}
+              </ThemedText>
+            </Card>
+
+            <FormInput
+              label="Review text"
+              placeholder="What went well? Would you recommend them? (optional)"
               value={text}
               onChangeText={setText}
               multiline
-              maxLength={4000}
-              style={[
-                serviceStyles.input,
-                serviceStyles.multiline,
-                { color: theme.text, borderColor: theme.border },
-              ]}
+              maxLength={MAX_REVIEW_LENGTH}
+              error={tooLong ? "Review text cannot exceed 4000 characters." : null}
+              hint={`${text.length}/${MAX_REVIEW_LENGTH}`}
             />
-            {error ? (
-              <ThemedText
-                accessibilityRole="alert"
-                style={{ color: BrandColors.error }}
-              >
-                {error}
-              </ThemedText>
-            ) : null}
-            <PrimaryButton
+
+            <Notice
+              icon="eye-outline"
+              body="Reviews are public and shown on the provider's profile. Only completed services can be reviewed."
+            />
+
+            <InlineAlert message={error} />
+          </ScrollView>
+          <BottomActionBar>
+            <ServiceButton
               label="Publish review"
+              icon="send"
               loading={saving}
-              disabled={!rating}
+              disabled={!rating || tooLong}
               onPress={() => void save()}
             />
-          </ScrollView>
+          </BottomActionBar>
         </KeyboardAvoidingView>
       </SafeAreaView>
     </ThemedView>
   );
 }
+
+const styles = StyleSheet.create({
+  intro: { gap: Spacing.one },
+  title: { fontSize: 24, lineHeight: 30, fontWeight: "800" },
+  stars: {
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: Spacing.two,
+  },
+  star: { padding: 2 },
+  pressed: { opacity: 0.6, transform: [{ scale: 0.92 }] },
+  ratingWord: {
+    textAlign: "center",
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: "700",
+  },
+});

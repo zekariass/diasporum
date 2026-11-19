@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
+import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
 
@@ -44,6 +45,7 @@ export function BillingShell({ title, children, backFallback }: BillingShellProp
         <ThemedText type="subtitle" style={styles.title}>
           {title}
         </ThemedText>
+        <NavDrawerButton />
       </View>
       <ScrollView
         contentContainerStyle={[
@@ -67,6 +69,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
   },
-  title: { fontSize: 22, lineHeight: 28 },
+  title: { flex: 1, fontSize: 22, lineHeight: 28 },
   content: { padding: Spacing.three, gap: Spacing.three },
 });

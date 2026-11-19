@@ -81,19 +81,7 @@ public class SocialController {
                 social.followingCount(me), page, size(s));
     }
 
-    // friends
-    @PostMapping("/friends/{t}")
-    public Map<String, Object> addFriend(@AuthenticationPrincipal DiasporumUserPrincipal principal,
-            @PathVariable("t") UUID t) {
-        social.addFriend(principal.userId(), t);
-        return Map.of("friends", true);
-    }
-
-    @DeleteMapping("/friends/{t}")
-    public void removeFriend(@AuthenticationPrincipal DiasporumUserPrincipal principal, @PathVariable("t") UUID t) {
-        social.removeFriend(principal.userId(), t);
-    }
-
+    // friends — durable matchmaking connections (read-only; created by a mutual match)
     @GetMapping("/friends")
     public Map<String, Object> friends(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @RequestParam(defaultValue = "0") int page,
@@ -136,5 +124,29 @@ public class SocialController {
     public RelationshipView relationship(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable("t") UUID t) {
         return social.relationship(principal.userId(), t);
+    }
+
+    /** Batched relationships for list rendering: {@code ?ids=a,b,c} (max 100). */
+    @GetMapping("/relationships")
+    public Map<String, Object> relationships(
+            @AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestParam List<UUID> ids) {
+        return Map.of("items", social.relationships(principal.userId(), ids));
+    }
+
+    /** Another member's profile card (404 when missing, inactive or blocked by them). */
+    @GetMapping("/profiles/{t}")
+    public SocialService.ProfileView profile(
+            @AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable("t") UUID t) {
+        return social.profileView(principal.userId(), t);
+    }
+
+    /** "People you may know" from the viewer's follow graph. */
+    @GetMapping("/suggestions")
+    public Map<String, Object> suggestions(
+            @AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestParam(defaultValue = "10") int size) {
+        return Map.of("items", social.suggestions(principal.userId(), size));
     }
 }

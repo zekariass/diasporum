@@ -3,7 +3,6 @@ import { Alert, Pressable, ScrollView, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import * as Linking from "expo-linking";
 
 import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
@@ -15,8 +14,10 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
+import { openOrderPayment } from "../services/payment-session";
 import { formatMoney, ShopEmpty } from "../components/shop-ui";
 import type { AddressView, CheckoutQuote } from "../types/shop-types";
+import { checkoutIssueMessage, paymentMethodLabel } from "../utils/payment-labels";
 
 export default function CheckoutScreen() {
   const { market } = useLocalSearchParams<{ market?: string }>();
@@ -37,6 +38,10 @@ export default function CheckoutScreen() {
   const [quoting, setQuoting] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [paymentOptionKey, setPaymentOptionKey] = useState<string | null>(null);
+  // Only methods the backend returned for this quote can be selected; a stale choice falls back to the first.
+  const selectedPayment = quote?.paymentMethods.find((m) => m.optionKey === paymentOptionKey)
+    ?? quote?.paymentMethods[0] ?? null;
 
   const load = useCallback(async () => {
     try {
@@ -99,20 +104,27 @@ export default function CheckoutScreen() {
   }, [discountCode, appliedCodes, addressId, selections, requote]);
 
   const placeOrder = useCallback(async () => {
-    if (!market || !addressId || !quote) return;
+    if (!market || !addressId || !quote || !selectedPayment) return;
     setPlacing(true);
     try {
-      const placed = await api.place(quote!.checkoutSessionId);
+      const placed = await api.place(quote.checkoutSessionId, selectedPayment.optionKey);
+      let outcome: "success" | "cancelled" | null = null;
       if (placed.paymentUrl) {
-        await Linking.openURL(placed.paymentUrl);
+        try {
+          // Auth session closes itself when the backend redirects to the app's order deep link.
+          outcome = await openOrderPayment(placed.paymentUrl, placed.orderId);
+        } catch {
+          outcome = null;
+        }
       }
-      router.replace(`/(app)/shop/orders/${placed.orderId}` as never);
+      // Whatever the browser result, land on the order — it refetches and shows payment state.
+      router.replace(`/(app)/shop/orders/${placed.orderId}${outcome ? `?payment=${outcome}` : ""}` as never);
     } catch (cause) {
       Alert.alert("Order failed", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
     } finally {
       setPlacing(false);
     }
-  }, [api, market, addressId, form.recipientName, selections, appliedCodes, router]);
+  }, [api, market, addressId, quote, selectedPayment, router]);
 
   if (loading) return <LoadingScreen />;
 
@@ -193,12 +205,12 @@ export default function CheckoutScreen() {
                       style={{ flexDirection: "row", gap: 10, alignItems: "center",
                         borderWidth: 1.5, borderRadius: 12, padding: 12,
                         borderColor: selections[group.shopId] === option.optionKey
-                          || (!selections[group.shopId] && group.selectedShipping?.optionKey === option.optionKey)
+                          || (!selections[group.shopId] && group.selectedOptionKey === option.optionKey)
                           ? theme.primary : theme.border }}>
                       <ThemedText style={{ color: theme.text, flex: 1 }}>
                         {option.name}
-                        {option.transitMinDays != null
-                          ? ` · ${option.transitMinDays}–${option.transitMaxDays ?? option.transitMinDays} days` : ""}
+                        {option.estimatedMinDays != null
+                          ? ` · ${option.estimatedMinDays}–${option.estimatedMaxDays ?? option.estimatedMinDays} days` : ""}
                       </ThemedText>
                       <ThemedText type="smallBold" style={{ color: theme.text }}>
                         {formatMoney(option.amount)}
@@ -242,7 +254,28 @@ export default function CheckoutScreen() {
                   </ThemedText>
                 </View>
               </View>
-              {quote.blockingIssues.map((issue) => (
+              {quote.paymentMethods.length > 0 ? (
+                <View style={{ gap: 8 }} accessibilityRole="radiogroup">
+                  <ThemedText type="subtitle" style={{ color: theme.text }}>Payment method</ThemedText>
+                  {quote.paymentMethods.map((method) => {
+                    const selected = selectedPayment?.optionKey === method.optionKey;
+                    return (
+                      <Pressable key={method.optionKey} onPress={() => setPaymentOptionKey(method.optionKey)}
+                        accessibilityRole="radio" accessibilityState={{ selected }}
+                        style={{ flexDirection: "row", gap: 10, alignItems: "center",
+                          borderWidth: 1.5, borderRadius: 12, padding: 12,
+                          borderColor: selected ? theme.primary : theme.border }}>
+                        <Ionicons name={selected ? "radio-button-on" : "radio-button-off"}
+                          size={18} color={selected ? theme.primary : theme.textMuted} />
+                        <ThemedText style={{ color: theme.text, flex: 1 }}>
+                          {paymentMethodLabel(method.paymentMethod)}
+                        </ThemedText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
+              {Array.from(new Set(quote.blockingIssues.map(checkoutIssueMessage))).map((issue) => (
                 <ThemedText key={issue} type="small" style={{ color: theme.error }}>• {issue}</ThemedText>
               ))}
             </>
@@ -251,7 +284,7 @@ export default function CheckoutScreen() {
               message="You need a shipping address to check out." />
           ) : null}
         </ScrollView>
-        {quote?.canPlaceOrder ? (
+        {quote?.canPlaceOrder && selectedPayment ? (
           <View style={{ padding: 16, paddingTop: 12, paddingBottom: 28,
             backgroundColor: theme.background,
             borderTopWidth: 1, borderTopColor: theme.border }}>

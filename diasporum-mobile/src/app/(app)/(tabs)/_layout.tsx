@@ -22,6 +22,8 @@ import { useTheme } from "@/hooks/use-theme";
 import { CreateSheet } from "@/shared/components/create-sheet";
 import { useSession } from "@/core/session/session-provider";
 import { isCommunityModuleEnabled } from "@/core/session/community-capabilities";
+import { useActivity } from "@/features/notifications/hooks/use-activity";
+import { BrandColors } from "@/shared/theme/colors";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -60,6 +62,7 @@ export default function TabsLayout() {
   const { session } = useSession();
   const [createOpen, setCreateOpen] = useState(false);
   const roomsEnabled = isCommunityModuleEnabled(session?.access, "VOICE_ROOMS");
+  const { messagesUnread } = useActivity();
 
   return (
     <>
@@ -125,7 +128,17 @@ export default function TabsLayout() {
         />
         <Tabs.Screen
           name="messages"
-          options={{ title: "Messages", tabBarIcon: tabIcon("messages") }}
+          options={{
+            title: "Messages",
+            tabBarIcon: tabIcon("messages"),
+            tabBarBadge:
+              messagesUnread > 0
+                ? messagesUnread > 99
+                  ? "99+"
+                  : messagesUnread
+                : undefined,
+            tabBarBadgeStyle: styles.badge,
+          }}
         />
         <Tabs.Screen
           name="profile"
@@ -142,6 +155,12 @@ export default function TabsLayout() {
 
 const styles = StyleSheet.create({
   tabItem: { paddingVertical: 0 },
+  badge: {
+    backgroundColor: BrandColors.primary,
+    color: BrandColors.white,
+    fontSize: 10,
+    fontWeight: "800",
+  },
   tabLabel: { fontSize: 10, lineHeight: 13, fontWeight: "600", marginTop: 2 },
   createWrap: { flex: 1, alignItems: "center", justifyContent: "center" },
   createBtn: {

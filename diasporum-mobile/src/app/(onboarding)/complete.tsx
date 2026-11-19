@@ -1,69 +1,59 @@
 /**
- * Step 5 of 5 — Onboarding completion ("You're in").
- * Creates the user's default community membership via
- * POST /me/onboarding/complete (idempotent, backend-authoritative) on mount,
- * celebrates the join, then hands off to the main app.
- * Design ref: screen 7 — celebration artwork + next-step highlights.
+ * Onboarding completion — "You're in the right place".
+ * Creates the default community membership via POST /me/onboarding/complete
+ * (idempotent, backend-authoritative) on mount, then celebrates the join and
+ * hands off to the main app or to Edit profile for optional personalisation.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Image } from 'expo-image';
+import { Ionicons } from '@expo/vector-icons';
 
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { PrimaryButton } from '@/shared/components/primary-button';
-import { OnboardingHeader } from '@/shared/components/onboarding-header';
-import { ErrorState } from '@/shared/components/error-state';
-import { LoadingScreen } from '@/shared/components/loading-screen';
-import { BrandColors } from '@/shared/theme/colors';
-import { BorderRadius, Spacing } from '@/shared/theme/spacing';
-import { createCommunityApi } from '@/features/communities/services/community-api';
-import { useSession } from '@/core/session/session-provider';
-import type { OnboardingCompleteResponse } from '@/features/communities/types/community-types';
-import { ApiError } from '@/core/api/api-error';
 import { useTheme } from '@/hooks/use-theme';
-
-const NEXT_STEPS = [
-  { icon: '🧑‍🤝‍🧑', label: 'Connect with people' },
-  { icon: '📅', label: 'Join community events' },
-  { icon: '💼', label: 'Explore jobs and opportunities' },
-  { icon: '🧭', label: 'Discover other communities' },
-] as const;
+import { PrimaryButton } from '@/shared/components/primary-button';
+import { WaveEdge } from '@/shared/components/wave-edge';
+import { authStyles } from '@/features/authentication/components/auth-screen';
+import { StatusIllustration } from '@/features/authentication/components/status-illustration';
+import { communityArtwork } from '@/features/onboarding/utils/community-artwork';
+import { createCommunityApi } from '@/features/communities/services/community-api';
+import type { OnboardingCompleteResponse } from '@/features/communities/types/community-types';
+import { useSession } from '@/core/session/session-provider';
+import { ApiError } from '@/core/api/api-error';
+import { Spacing } from '@/shared/theme/spacing';
 
 export default function CompleteScreen() {
   const router = useRouter();
-  const { apiClient, refresh } = useSession();
   const theme = useTheme();
+  const { height } = useWindowDimensions();
+  const { apiClient, refresh } = useSession();
+  const { dest } = useLocalSearchParams<{ dest?: string }>();
 
   const [result, setResult] = useState<OnboardingCompleteResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [entering, setEntering] = useState(false);
+  const [leaving, setLeaving] = useState<'home' | 'profile' | null>(null);
   const started = useRef(false);
 
   const join = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
-      const api = createCommunityApi(apiClient);
-      const res = await api.completeOnboarding();
-      setResult(res);
-      setError(null);
+      setResult(await createCommunityApi(apiClient).completeOnboarding());
     } catch (err) {
-      if (ApiError.isApiError(err) && err.httpStatus === 404) {
-        setError('Community not available. Please contact support.');
-      } else {
-        setError(
-          ApiError.isApiError(err) ? err.userMessage : 'Something went wrong. Please try again.'
-        );
-      }
+      setError(
+        ApiError.isApiError(err) && err.httpStatus === 404
+          ? 'This community is not available right now. Please contact support.'
+          : ApiError.isApiError(err) ? err.userMessage : 'Something went wrong. Please try again.',
+      );
     } finally {
       setLoading(false);
     }
   }, [apiClient]);
-
-  const retry = () => { setLoading(true); setError(null); void join(); };
 
   useEffect(() => {
     if (started.current) return;
@@ -71,152 +61,130 @@ export default function CompleteScreen() {
     void join();
   }, [join]);
 
-  async function handleGoHome() {
-    setEntering(true);
+  async function leave(to: 'home' | 'profile') {
+    setLeaving(to);
     try {
-      // Refresh session state so the app lands on the new active community.
+      // Refresh so the app lands on the new active community.
       await refresh();
     } finally {
-      router.replace('/(app)/(tabs)' as never);
+      router.replace((to === 'home' ? '/(app)/(tabs)' : '/(app)/profile/edit') as never);
     }
   }
 
   if (loading) {
     return (
-      <ThemedView style={styles.root}>
-        <LoadingScreen message="Setting up your community…" />
-      </ThemedView>
+      <View style={[styles.root, styles.center, { backgroundColor: theme.background }]}>
+        <ActivityIndicator size="large" color={theme.primary} />
+        <ThemedText themeColor="textSecondary">Setting up your community…</ThemedText>
+      </View>
     );
   }
 
-  if (error) {
+  if (error || !result) {
     return (
-      <ThemedView style={styles.root}>
-        <SafeAreaView style={styles.safeArea}>
-          <OnboardingHeader
-            currentStep="complete"
-            showBack
-            onBack={() => router.replace('/(onboarding)/profile')}
-          />
-          <View style={styles.centered}>
-            <ErrorState message={error} onRetry={retry} />
-          </View>
-        </SafeAreaView>
-      </ThemedView>
-    );
-  }
-
-  return (
-    <ThemedView style={styles.root}>
-      <StatusBar style="auto" />
-      <SafeAreaView style={styles.safeArea}>
-        <OnboardingHeader
-          currentStep="complete"
-          showBack
-          onBack={() => router.replace('/(onboarding)/profile')}
-        />
-
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          showsVerticalScrollIndicator={false}>
-
-          {/* Success emblem */}
-          <View style={styles.checkWrap}>
-            <View style={[styles.checkRing, { backgroundColor: BrandColors.successSurface }]}>
-              <View style={[styles.checkCircle, { backgroundColor: BrandColors.success }]}>
-                <ThemedText style={styles.checkGlyph}>✓</ThemedText>
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.hero}>
-            <ThemedText style={styles.title}>You&apos;re in!</ThemedText>
-            <ThemedText style={styles.subtitle}>Welcome to Diasporum.</ThemedText>
-            <ThemedText style={styles.joined} themeColor="textSecondary">
-              You&apos;ve joined{' '}
-              <ThemedText style={[styles.joined, { color: BrandColors.primary, fontWeight: '700' }]}>
-                {result?.community.name}
-              </ThemedText>
-              .
-            </ThemedText>
-          </View>
-
-          {/* Next steps */}
-          <View style={styles.nextSteps}>
-            {NEXT_STEPS.map((s) => (
-              <View
-                key={s.label}
-                style={[styles.nextRow, { backgroundColor: theme.backgroundElement }]}>
-                <ThemedText style={styles.nextIcon}>{s.icon}</ThemedText>
-                <ThemedText style={styles.nextLabel}>{s.label}</ThemedText>
-              </View>
-            ))}
-          </View>
-        </ScrollView>
-
-        <View style={styles.footer}>
+      <SafeAreaView style={[styles.root, { backgroundColor: theme.background }]}>
+        <View style={[styles.center, styles.pad]}>
+          <StatusIllustration icon="cloud-offline-outline" tone="error" />
+          <ThemedText style={styles.errorTitle}>We couldn&apos;t join you just yet</ThemedText>
+          <ThemedText style={styles.body} themeColor="textSecondary">
+            {error ?? 'Something went wrong. Please try again.'}
+          </ThemedText>
+          <PrimaryButton label="Try again" onPress={() => void join()} style={authStyles.cta} />
           <PrimaryButton
-            label="Go to Home →"
-            onPress={() => void handleGoHome()}
-            loading={entering}
-            disabled={entering}
+            label="Back to my community"
+            variant="ghost"
+            onPress={() =>
+              router.canGoBack() ? router.back() : router.replace('/(onboarding)/community-preview' as never)}
+            style={authStyles.cta}
           />
         </View>
       </SafeAreaView>
-    </ThemedView>
+    );
+  }
+
+  const heroHeight = Math.min(Math.max(height * 0.4, 240), 380);
+
+  return (
+    <View style={[styles.root, { backgroundColor: theme.background }]}>
+      <StatusBar style="light" />
+      <ScrollView contentContainerStyle={styles.scroll} bounces={false} showsVerticalScrollIndicator={false}>
+        <View style={[styles.hero, { height: heroHeight }]}>
+          <Image
+            source={communityArtwork(dest)}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            contentPosition={{ top: '60%', left: '50%' }}
+          />
+          <WaveEdge color={theme.background} accent={theme.primarySurface} height={56} />
+        </View>
+
+        <SafeAreaView edges={['bottom']} style={styles.content}>
+          <View style={[styles.check, { backgroundColor: theme.successSurface, borderColor: theme.background }]}>
+            <Ionicons name="checkmark" size={30} color={theme.success} />
+          </View>
+          <ThemedText style={styles.title} accessibilityRole="header">
+            You&apos;re in the{'\n'}right place
+          </ThemedText>
+          <ThemedText style={styles.body} themeColor="textSecondary">
+            <ThemedText style={[styles.body, styles.strong]}>{result.community.name}</ThemedText>
+            {' '}is ready for you. Meet people, discover events and find useful local support.
+          </ThemedText>
+
+          <View style={styles.actions}>
+            <PrimaryButton
+              label="Explore my community"
+              onPress={() => void leave('home')}
+              loading={leaving === 'home'}
+              disabled={leaving !== null}
+              style={authStyles.cta}
+            />
+            <PrimaryButton
+              label="Personalise my profile"
+              variant="secondary"
+              onPress={() => void leave('profile')}
+              loading={leaving === 'profile'}
+              disabled={leaving !== null}
+              style={{ ...authStyles.cta, backgroundColor: theme.background, borderColor: theme.border }}
+            />
+            <ThemedText style={styles.hint} themeColor="textSecondary">
+              Add a photo, bio and more whenever you like.
+            </ThemedText>
+          </View>
+        </SafeAreaView>
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  safeArea: { flex: 1 },
-  centered: {
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.three },
+  pad: { paddingHorizontal: Spacing.four },
+  scroll: { flexGrow: 1 },
+  hero: { width: '100%', overflow: 'hidden' },
+  content: {
     flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.four,
-  },
-  scroll: {
-    flexGrow: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
-    justifyContent: 'center',
-    paddingBottom: Spacing.three,
-  },
-  checkWrap: { alignItems: 'center' },
-  checkRing: {
-    width: 120,
-    height: 120,
-    borderRadius: 60,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkCircle: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkGlyph: { fontSize: 38, fontWeight: '700', color: '#FFFFFF', lineHeight: 44 },
-  hero: { alignItems: 'center', gap: Spacing.one },
-  title: { fontSize: 32, fontWeight: '700', lineHeight: 38, letterSpacing: -0.4 },
-  subtitle: { fontSize: 20, fontWeight: '700', lineHeight: 26 },
-  joined: { fontSize: 15, lineHeight: 22, textAlign: 'center', marginTop: Spacing.one },
-  nextSteps: { gap: Spacing.two },
-  nextRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: BorderRadius.lg,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.three - 4,
-    gap: Spacing.three,
-  },
-  nextIcon: { fontSize: 18 },
-  nextLabel: { fontSize: 14, fontWeight: '600' },
-  footer: {
     paddingHorizontal: Spacing.four,
     paddingBottom: Spacing.four,
-    paddingTop: Spacing.two,
+    gap: Spacing.three,
+    marginTop: -40,
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
   },
+  check: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    borderWidth: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: { fontSize: 32, lineHeight: 38, fontWeight: '800', letterSpacing: -0.8, textAlign: 'center' },
+  body: { fontSize: 15, lineHeight: 22, textAlign: 'center' },
+  strong: { fontWeight: '700' },
+  errorTitle: { fontSize: 22, lineHeight: 28, fontWeight: '800', textAlign: 'center' },
+  actions: { alignSelf: 'stretch', gap: Spacing.two + 4, marginTop: Spacing.two },
+  hint: { fontSize: 12, lineHeight: 16, textAlign: 'center' },
 });

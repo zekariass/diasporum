@@ -3,8 +3,7 @@
  * ModeToggle (For You / Latest pill). Both restrained so the timeline leads.
  */
 import React from "react";
-import { Pressable, ScrollView, StyleSheet } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { BrandColors } from "@/shared/theme/colors";
@@ -74,12 +73,14 @@ export function CategoryFilter({
   );
 }
 
-const MODE_LABEL: Record<FeedMode, string> = {
-  FOR_YOU: "For you",
-  LATEST: "Latest",
-};
+const MODES: { key: FeedMode; label: string }[] = [
+  { key: "FOR_YOU", label: "For you" },
+  { key: "FOLLOWING", label: "Following" },
+  { key: "LATEST", label: "Latest" },
+];
 
-export function ModeToggle({
+/** Timeline mode tabs: For you (ranked) / Following / Latest. */
+export function FeedModeTabs({
   mode,
   onChange,
 }: {
@@ -87,21 +88,41 @@ export function ModeToggle({
   onChange: (m: FeedMode) => void;
 }) {
   const theme = useTheme();
-  const next: FeedMode = mode === "FOR_YOU" ? "LATEST" : "FOR_YOU";
   return (
-    <Pressable
-      onPress={() => onChange(next)}
-      style={({ pressed }) => [
-        styles.mode,
-        { backgroundColor: theme.backgroundElement },
-        pressed && styles.pressed,
-      ]}
-      accessibilityRole="button"
-      accessibilityLabel={`Feed mode: ${MODE_LABEL[mode]}. Tap for ${MODE_LABEL[next]}.`}
+    <View
+      style={[styles.modes, { borderBottomColor: theme.border }]}
+      accessibilityRole="tablist"
     >
-      <ThemedText style={styles.modeText}>{MODE_LABEL[mode]}</ThemedText>
-      <Ionicons name="chevron-down" size={14} color={theme.text} />
-    </Pressable>
+      {MODES.map((m) => {
+        const active = m.key === mode;
+        return (
+          <Pressable
+            key={m.key}
+            onPress={() => onChange(m.key)}
+            style={({ pressed }) => [styles.modeTab, pressed && styles.pressed]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: active }}
+            accessibilityLabel={`${m.label} feed`}
+          >
+            <ThemedText
+              style={[
+                styles.modeText,
+                { color: active ? theme.text : theme.textSecondary },
+                active && styles.modeTextActive,
+              ]}
+            >
+              {m.label}
+            </ThemedText>
+            <View
+              style={[
+                styles.modeUnderline,
+                { backgroundColor: active ? theme.text : "transparent" },
+              ]}
+            />
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 
@@ -122,15 +143,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   chipText: { fontSize: 12, fontWeight: "600", lineHeight: 17 },
-  mode: {
+  modes: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    paddingLeft: 12,
-    paddingRight: 8,
-    paddingVertical: 6,
-    borderRadius: BorderRadius.full,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: Spacing.two,
   },
-  modeText: { fontSize: 13, fontWeight: "600", lineHeight: 18 },
+  modeTab: { flex: 1, alignItems: "center", paddingTop: 10 },
+  modeText: { fontSize: 14, fontWeight: "600", lineHeight: 20 },
+  modeTextActive: { fontWeight: "800" },
+  modeUnderline: { height: 2, width: 36, borderRadius: 1, marginTop: 8 },
   pressed: { opacity: 0.7 },
 });

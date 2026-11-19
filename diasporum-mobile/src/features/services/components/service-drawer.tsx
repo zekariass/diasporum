@@ -1,109 +1,29 @@
 /**
- * Services menu drawer — slide-in panel for the Service Marketplace.
- * Mount conditionally (`{open && <ServicesMenuDrawer/>}`); it slides in on
- * mount and animates out before `onClose`, mirroring JobsMenuDrawer.
+ * ServicesRightDrawer — the Service Marketplace's right drawer (inside the
+ * shared RightDrawerShell). Migrated from the old local ServicesMenuDrawer
+ * (its own shell, opened from the hero and ScreenHeader menu buttons):
+ *  - feature sub-navigation ("Find help" / "Work with us");
+ *  - on the home screen (`discovery`): the service category filter — the
+ *    current category path, "Choose a category" (opens the cascading picker)
+ *    and "Clear category".
+ * services/_layout registers the menu-only form for every Services screen.
  */
-import React, { useCallback, useEffect, useMemo, useState, type ComponentProps } from "react";
-import {
-  Animated,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-} from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import React, { type ComponentProps } from "react";
 import { usePathname, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
-import { ThemedText } from "@/components/themed-text";
-import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
-
-function DrawerShell({
-  onClose,
-  children,
-}: {
-  /** Called after the exit animation completes. */
-  onClose: () => void;
-  children: (close: (after?: () => void) => void) => React.ReactNode;
-}) {
-  const theme = useTheme();
-  const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  const drawerWidth = Math.min(340, Math.round(width * 0.85));
-
-  const [slide] = useState(() => new Animated.Value(drawerWidth));
-
-  useEffect(() => {
-    Animated.timing(slide, {
-      toValue: 0,
-      duration: 280,
-      useNativeDriver: true,
-    }).start();
-  }, [slide]);
-
-  const close = useCallback(
-    (after?: () => void) => {
-      Animated.timing(slide, {
-        toValue: drawerWidth,
-        duration: 220,
-        useNativeDriver: true,
-      }).start(() => {
-        onClose();
-        after?.();
-      });
-    },
-    [slide, drawerWidth, onClose],
-  );
-
-  const backdropOpacity = slide.interpolate({
-    inputRange: [0, drawerWidth],
-    outputRange: [0.5, 0],
-    extrapolate: "clamp",
-  });
-
-  return (
-    <Modal
-      visible
-      transparent
-      animationType="none"
-      statusBarTranslucent
-      onRequestClose={() => close()}
-    >
-      <View style={s.overlay}>
-        <Animated.View style={[s.backdrop, { opacity: backdropOpacity }]}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => close()}
-            accessibilityLabel="Close menu"
-            accessibilityRole="button"
-          />
-        </Animated.View>
-        <Animated.View
-          style={[
-            s.panel,
-            {
-              width: drawerWidth,
-              backgroundColor: theme.background,
-              paddingTop: insets.top,
-              paddingBottom: insets.bottom,
-              transform: [{ translateX: slide }],
-            },
-          ]}
-        >
-          {children(close)}
-        </Animated.View>
-      </View>
-    </Modal>
-  );
-}
+import { useNavigationDrawers } from "@/core/navigation/drawer-context";
+import {
+  DrawerBody,
+  DrawerHeader,
+  DrawerItem,
+  DrawerSection,
+} from "@/core/navigation/right-drawer-shell";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
-interface DrawerItem {
+interface MenuItemDef {
   key: string;
   label: string;
   icon: IconName;
@@ -111,15 +31,15 @@ interface DrawerItem {
   isActive: (pathname: string) => boolean;
 }
 
-interface DrawerSection {
+interface MenuSectionDef {
   title: string;
-  items: DrawerItem[];
+  items: MenuItemDef[];
 }
 
 const startsWith = (prefix: string) => (pathname: string) =>
   pathname.startsWith(prefix);
 
-const SECTIONS: DrawerSection[] = [
+const SECTIONS: MenuSectionDef[] = [
   {
     title: "Find help",
     items: [
@@ -133,15 +53,15 @@ const SECTIONS: DrawerSection[] = [
       },
       {
         key: "request",
-        label: "Request a service",
+        label: "Post a request",
         icon: "add-circle-outline",
         route: "/(app)/services/requests/create",
         isActive: startsWith("/services/requests/create"),
       },
       {
         key: "my-jobs",
-        label: "My jobs",
-        icon: "briefcase-outline",
+        label: "My requests",
+        icon: "document-text-outline",
         route: "/(app)/services/requests/mine",
         isActive: startsWith("/services/requests/mine"),
       },
@@ -159,7 +79,7 @@ const SECTIONS: DrawerSection[] = [
     items: [
       {
         key: "offer",
-        label: "Offer services",
+        label: "My provider profiles",
         icon: "storefront-outline",
         route: "/(app)/services/providers/mine",
         isActive: startsWith("/services/providers/mine"),
@@ -185,213 +105,78 @@ const SECTIONS: DrawerSection[] = [
         route: "/(app)/services/responses",
         isActive: startsWith("/services/responses"),
       },
+      {
+        key: "leads",
+        label: "Purchased leads",
+        icon: "key-outline",
+        route: "/(app)/services/leads",
+        isActive: startsWith("/services/leads"),
+      },
     ],
   },
 ];
 
-export function ServicesMenuDrawer({ onClose }: { onClose: () => void }) {
-  const theme = useTheme();
-  const router = useRouter();
-  const pathname = usePathname();
-
-  const go = useCallback(
-    (item: DrawerItem, close: (after?: () => void) => void) => {
-      close(() => router.push(item.route as never));
-    },
-    [router],
-  );
-
-  const sections = useMemo(
-    () =>
-      SECTIONS.map((section) => ({
-        ...section,
-        items: section.items.map((item) => ({
-          ...item,
-          active: item.isActive(pathname),
-        })),
-      })),
-    [pathname],
-  );
-
-  return (
-    <DrawerShell onClose={onClose}>
-      {(close) => (
-        <>
-          <View style={[s.header, { borderBottomColor: theme.border }]}>
-            <View style={s.brand}>
-              <View style={[s.brandMark, { borderColor: theme.primary }]}>
-                <Ionicons
-                  name="construct-outline"
-                  size={15}
-                  color={theme.primary}
-                />
-              </View>
-              <ThemedText style={[s.brandText, { color: theme.primary }]}>
-                Services
-              </ThemedText>
-            </View>
-            <Pressable
-              onPress={() => close()}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Close menu"
-              style={[s.closeBtn, { backgroundColor: theme.backgroundElement }]}
-            >
-              <Ionicons name="close" size={18} color={theme.text} />
-            </Pressable>
-          </View>
-
-          <ScrollView
-            style={s.scroll}
-            contentContainerStyle={s.menuContent}
-            showsVerticalScrollIndicator={false}
-          >
-            {sections.map((section) => (
-              <View key={section.title} style={s.menuSection}>
-                <ThemedText
-                  type="small"
-                  themeColor="textSecondary"
-                  style={s.menuSectionTitle}
-                >
-                  {section.title.toUpperCase()}
-                </ThemedText>
-                {section.items.map((item) => (
-                  <Pressable
-                    key={item.key}
-                    onPress={() => go(item, close)}
-                    accessibilityRole="button"
-                    accessibilityLabel={item.label}
-                    accessibilityState={{ selected: item.active }}
-                    style={({ pressed }) => [
-                      s.item,
-                      item.active && { backgroundColor: theme.primarySurface },
-                      pressed && !item.active && s.itemPressed,
-                    ]}
-                  >
-                    <View
-                      style={[
-                        s.itemIcon,
-                        {
-                          backgroundColor: item.active
-                            ? theme.primary
-                            : theme.backgroundElement,
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name={item.icon}
-                        size={19}
-                        color={
-                          item.active ? BrandColors.white : theme.textSecondary
-                        }
-                      />
-                    </View>
-                    <ThemedText
-                      style={[
-                        s.itemLabel,
-                        item.active && {
-                          color: theme.primary,
-                          fontWeight: "800",
-                        },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {item.label}
-                    </ThemedText>
-                    <Ionicons
-                      name="chevron-forward"
-                      size={16}
-                      color={
-                        item.active ? theme.primary : theme.textSecondary
-                      }
-                    />
-                  </Pressable>
-                ))}
-              </View>
-            ))}
-          </ScrollView>
-        </>
-      )}
-    </DrawerShell>
-  );
+export interface ServicesDrawerDiscovery {
+  /** Selected category path labels, root first ([] = none). */
+  categoryPath: string[];
+  onPickCategory: () => void;
+  onClearCategory: () => void;
 }
 
-const s = StyleSheet.create({
-  overlay: { flex: 1 },
-  backdrop: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: BrandColors.black,
-  },
-  panel: {
-    position: "absolute",
-    right: 0,
-    top: 0,
-    bottom: 0,
-    shadowColor: BrandColors.black,
-    shadowOpacity: 0.2,
-    shadowRadius: 16,
-    shadowOffset: { width: -4, height: 0 },
-    elevation: 12,
-  },
-  header: {
-    minHeight: 60,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: Spacing.one,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  brand: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  brandMark: {
-    width: 30,
-    height: 30,
-    borderRadius: BorderRadius.sm,
-    borderWidth: 2,
-    alignItems: "center",
-    justifyContent: "center",
-    transform: [{ rotate: "45deg" }],
-  },
-  brandText: { fontSize: 18, fontWeight: "800", letterSpacing: 0.3 },
-  closeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: BorderRadius.full,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  scroll: { flex: 1 },
-  menuContent: {
-    paddingVertical: Spacing.three,
-    paddingHorizontal: Spacing.one,
-    gap: Spacing.four,
-  },
-  menuSection: { gap: Spacing.one },
-  menuSectionTitle: {
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 1,
-    paddingHorizontal: 1,
-    marginBottom: Spacing.one,
-  },
-  item: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
-    borderRadius: BorderRadius.md,
-    paddingHorizontal: 2,
-    paddingVertical: Spacing.two,
-  },
-  itemPressed: { opacity: 0.7 },
-  itemIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: BorderRadius.md,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  itemLabel: { flex: 1, fontSize: 15, fontWeight: "600" },
-});
+export function ServicesRightDrawer({ discovery }: { discovery?: ServicesDrawerDiscovery }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const { close } = useNavigationDrawers();
+
+  return (
+    <>
+      <DrawerHeader title="Services" icon="construct-outline" />
+      <DrawerBody>
+        {discovery ? (
+          <DrawerSection
+            title={
+              discovery.categoryPath.length
+                ? `Category: ${discovery.categoryPath.join(" › ")}`
+                : "Category"
+            }
+          >
+            <DrawerItem
+              label={discovery.categoryPath.length ? "Change category" : "Choose a category"}
+              icon="grid-outline"
+              onPress={() => {
+                close();
+                discovery.onPickCategory();
+              }}
+            />
+            {discovery.categoryPath.length ? (
+              <DrawerItem
+                label="Clear category"
+                icon="close-circle-outline"
+                onPress={() => {
+                  discovery.onClearCategory();
+                  close();
+                }}
+              />
+            ) : null}
+          </DrawerSection>
+        ) : null}
+        {SECTIONS.map((section) => (
+          <DrawerSection key={section.title} title={section.title}>
+            {section.items.map((item) => (
+              <DrawerItem
+                key={item.key}
+                label={item.label}
+                icon={item.icon}
+                active={item.isActive(pathname)}
+                onPress={() => {
+                  close();
+                  router.push(item.route as never);
+                }}
+              />
+            ))}
+          </DrawerSection>
+        ))}
+      </DrawerBody>
+    </>
+  );
+}

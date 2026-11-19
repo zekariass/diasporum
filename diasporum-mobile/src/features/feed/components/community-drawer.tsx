@@ -1,5 +1,7 @@
 /**
- * CommunityDrawer — right-side drawer opened from the header's menu icon.
+ * CommunityDrawer — community switching (slides in from the right). Opened
+ * via openCommunity() from the FeatureDrawer footer and the feed header swap
+ * button; the right edge swipe never opens it (that belongs to features).
  * Slides in/out with an animated panel + fading backdrop.
  * Sections: current community · communities to join (origin match) ·
  * manage footer with safe-area padding.

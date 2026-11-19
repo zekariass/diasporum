@@ -12,6 +12,21 @@ public interface NotificationsApi {
     void notify(UUID recipientUserId, String type, String title, String body,
             String targetType, UUID targetId, String dedupeKey);
 
+    /**
+     * Social notification caused by {@code actorUserId} (follow, comment,
+     * reaction, message). Never created for oneself or across a block in
+     * either direction, and later hidden from the inbox if a block appears.
+     */
+    void notifyFrom(UUID actorUserId, UUID recipientUserId, String type, String title,
+            String body, String targetType, UUID targetId, String dedupeKey);
+
+    /**
+     * Marks every unread notification of {@code recipientUserId} that points
+     * at {@code targetType}/{@code targetId} as read — e.g. messaging clears a
+     * conversation's DM notifications once the recipient has read the thread.
+     */
+    void markTargetRead(UUID recipientUserId, String targetType, UUID targetId);
+
     record NotificationCommand(UUID recipientUserId, String type, String title,
             String body, String targetType, UUID targetId, String dedupeKey) {
     }

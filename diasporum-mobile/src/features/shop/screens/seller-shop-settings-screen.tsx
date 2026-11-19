@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Image, Pressable, TextInput, View } from "react-native";
+import { Alert, Image, Pressable, ScrollView, TextInput, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -17,10 +17,14 @@ import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { uploadShopImage } from "../services/shop-media";
 import { StatusPill } from "../components/shop-ui";
+import { ShopPolicyEditor } from "../components/shop-policy-editor";
+import { ShopCommunitiesEditor } from "../components/shop-communities-editor";
+import { buildShopMediaPayload, MAX_SHOP_GALLERY, type ShopMediaPayload } from "../utils/shop-media-payload";
 import type { SellerShopDetail } from "../types/shop-types";
 
 /**
- * Edit the shop identity — name, description, logo and cover — plus the shop
+ * Edit the shop identity — name, description, logo, cover, gallery, target
+ * communities and policies — plus the shop
  * lifecycle actions (pause an ACTIVE shop, resume a PAUSED one). The individual
  * "Start selling" fast path auto-creates a shop named "{display name}'s shop"
  * with no prompt; this screen is where that gets corrected afterwards.
@@ -71,32 +75,62 @@ export default function SellerShopSettingsScreen() {
     }
   };
 
-  const pickImage = async (role: "logo" | "cover") => {
+  /** PUT /media replaces everything — always send the full current state with one field changed. */
+  const saveMedia = async (patch: Partial<ShopMediaPayload>) => {
+    if (!shopId || !detail) return;
+    setDetail(await api.updateShopMedia(shopId, buildShopMediaPayload(detail, patch)));
+  };
+
+  const pickImage = async (role: "logo" | "cover" | "gallery") => {
     if (!shopId || !detail) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       Alert.alert("Photos", "Photo library access is required.");
       return;
     }
+    const galleryRoom = MAX_SHOP_GALLERY - detail.gallery.length;
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["images"], allowsMultipleSelection: false, quality: 0.9,
+      mediaTypes: ["images"], quality: 0.9,
+      ...(role === "gallery"
+        ? { allowsMultipleSelection: true, selectionLimit: galleryRoom }
+        : { allowsMultipleSelection: false }),
       ...(role === "cover" ? { aspect: [16, 9] as [number, number], allowsEditing: true } : {}),
     });
     if (result.canceled || !result.assets[0]) return;
-    const asset = result.assets[0];
     setUploading(role);
     try {
-      const mediaId = await uploadShopImage(apiClient, asset.uri,
-        (asset.mimeType ?? "image/jpeg").toLowerCase(), "SHOP");
-      await api.updateShopMedia(shopId, role === "logo"
-        ? { logoMediaId: mediaId }
-        : { coverMediaId: mediaId });
-      await load();
+      const assets = role === "gallery" ? result.assets.slice(0, galleryRoom) : [result.assets[0]];
+      const mediaIds: string[] = [];
+      for (const asset of assets) {
+        mediaIds.push(await uploadShopImage(apiClient, asset.uri,
+          (asset.mimeType ?? "image/jpeg").toLowerCase(), "SHOP"));
+      }
+      await saveMedia(role === "logo" ? { logoMediaId: mediaIds[0] }
+        : role === "cover" ? { coverMediaId: mediaIds[0] }
+        : { galleryMediaIds: [...detail.gallery.map((g) => g.mediaId), ...mediaIds] });
     } catch (cause) {
       Alert.alert("Upload failed", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      void load();
     } finally {
       setUploading(null);
     }
+  };
+
+  const removeGalleryImage = (mediaId: string) => {
+    if (!detail) return;
+    Alert.alert("Remove photo", "Remove this photo from your shop gallery?", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Remove", style: "destructive", onPress: async () => {
+        setUploading("gallery");
+        try {
+          await saveMedia({ galleryMediaIds: detail.gallery.map((g) => g.mediaId).filter((id) => id !== mediaId) });
+        } catch (cause) {
+          Alert.alert("Could not remove", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+        } finally {
+          setUploading(null);
+        }
+      } },
+    ]);
   };
 
   const setPaused = (paused: boolean) => {
@@ -194,6 +228,51 @@ export default function SellerShopSettingsScreen() {
                   minHeight: 96, textAlignVertical: "top" }} />
             </View>
             <PrimaryButton label="Save" onPress={() => void save()} loading={saving} disabled={!name.trim()} />
+
+            <View style={{ gap: 8 }}>
+              <ThemedText type="subtitle" style={{ color: theme.text }}>
+                Gallery ({detail?.gallery.length ?? 0}/{MAX_SHOP_GALLERY})
+              </ThemedText>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                {(detail?.gallery ?? []).map((item) => (
+                  <View key={item.mediaId} style={{ width: 84, height: 84, borderRadius: 10, overflow: "hidden",
+                    backgroundColor: theme.backgroundElement, alignItems: "center", justifyContent: "center" }}>
+                    {item.url ? (
+                      <Image source={{ uri: item.url }} style={{ width: 84, height: 84 }} />
+                    ) : (
+                      <Ionicons name="image-outline" size={22} color={theme.textMuted} />
+                    )}
+                    <Pressable accessibilityLabel="Remove gallery photo" disabled={uploading != null}
+                      onPress={() => removeGalleryImage(item.mediaId)}
+                      style={{ position: "absolute", top: 2, right: 2, backgroundColor: "#000a",
+                        borderRadius: 10, padding: 2 }}>
+                      <Ionicons name="close" size={14} color="#fff" />
+                    </Pressable>
+                  </View>
+                ))}
+                {(detail?.gallery.length ?? 0) < MAX_SHOP_GALLERY ? (
+                  <Pressable onPress={() => void pickImage("gallery")} accessibilityLabel="Add gallery photos"
+                    disabled={uploading != null}
+                    style={{ width: 84, height: 84, borderRadius: 10, borderWidth: 1,
+                      borderColor: theme.border, borderStyle: "dashed",
+                      alignItems: "center", justifyContent: "center" }}>
+                    {uploading === "gallery" ? (
+                      <ThemedText type="small" style={{ color: theme.textSecondary }}>Uploading…</ThemedText>
+                    ) : (
+                      <Ionicons name="add" size={24} color={theme.textMuted} />
+                    )}
+                  </Pressable>
+                ) : null}
+              </ScrollView>
+            </View>
+
+            {shopId && detail ? <ShopCommunitiesEditor shopId={shopId} api={api} /> : null}
+
+            {detail ? (
+              <ShopPolicyEditor policies={detail.policies}
+                onSave={async (policyType, text) => setDetail(await api.updatePolicy(shopId!, policyType, text))}
+                onEditReturns={() => router.push(`/(app)/shop/seller/shipping?shopId=${shopId}` as never)} />
+            ) : null}
 
             {status === "ACTIVE" || status === "PAUSED" ? (
               <View style={{ borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 16 }}>

@@ -58,10 +58,11 @@ public class SellerOrderService {
     private final ShippingQuoteService quotes;
     private final List<ShippingProvider> providers;
     private final ShopProperties properties;
+    private final CatalogQueryService catalog;
 
     public SellerOrderService(ShopSupport support, SellerAccessPolicy policy, OrderService orders,
             OrderLifecycleService lifecycle, ShippingQuoteService quotes, List<ShippingProvider> providers,
-            ShopProperties properties) {
+            ShopProperties properties, CatalogQueryService catalog) {
         this.jdbc = support.jdbc();
         this.support = support;
         this.policy = policy;
@@ -70,6 +71,23 @@ public class SellerOrderService {
         this.quotes = quotes;
         this.providers = providers;
         this.properties = properties;
+        this.catalog = catalog;
+    }
+
+    /**
+     * Locks the seller order and proves it belongs to {@code shopId}; with a shipment, also that
+     * the shipment belongs to the seller order. Every shipment action goes through this so one
+     * shop can never read or change another shop's shipments, labels or tracking.
+     */
+    private void requireShipmentScope(UUID shopId, UUID sellerOrderId, UUID shipmentId) {
+        if (!Boolean.TRUE.equals(jdbc.query("SELECT 1 FROM seller_orders WHERE id=? AND shop_id=? FOR UPDATE",
+                (org.springframework.jdbc.core.ResultSetExtractor<Boolean>) rs -> rs.next(), sellerOrderId, shopId))) {
+            throw notFound("SELLER_ORDER_NOT_FOUND");
+        }
+        if (shipmentId != null && !Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM shipments "
+                + "WHERE id=? AND seller_order_id=?)", Boolean.class, shipmentId, sellerOrderId))) {
+            throw notFound("SHIPMENT_NOT_FOUND");
+        }
     }
 
     // ------------------------------------------------------------------ list / detail
@@ -212,11 +230,17 @@ public class SellerOrderService {
         if (shipped || !Set.of("PLACED", "ACCEPTED", "PROCESSING").contains(so[0])) {
             throw conflict("SELLER_ORDER_NOT_CANCELLABLE");
         }
-        lifecycle.refundSellerOrder(sellerOrderId, (Long) so[2],
-                "SELLER_CANCELLED" + (trim(reason) == null ? "" : ":" + reason.trim()), actor);
+        long remaining = jdbc.queryForObject("SELECT subtotal_amount_minor+shipping_amount_minor-discount_amount_minor"
+                + "+tax_amount_minor-refunded_amount_minor FROM seller_orders WHERE id=?", Long.class, sellerOrderId);
+        if (remaining > 0) {
+            lifecycle.refundSellerOrder(sellerOrderId, remaining,
+                    "SELLER_CANCELLED" + (trim(reason) == null ? "" : ":" + reason.trim()), actor,
+                    "so-cancel:" + sellerOrderId);
+        }
+        String before = jdbc.queryForObject("SELECT status FROM seller_orders WHERE id=?", String.class, sellerOrderId);
         jdbc.update("UPDATE seller_orders SET status='CANCELLED',updated_at=now() WHERE id=?", sellerOrderId);
-        jdbc.update("INSERT INTO seller_order_status_history(seller_order_id,to_status,reason,actor_user_id) "
-                + "VALUES(?,'CANCELLED',?,?)", sellerOrderId, trim(reason), actor);
+        jdbc.update("INSERT INTO seller_order_status_history(seller_order_id,from_status,to_status,reason,actor_user_id) "
+                + "VALUES(?,?,'CANCELLED',?,?)", sellerOrderId, before, trim(reason), actor);
         lifecycle.refreshParentStatus(jdbc.queryForObject("SELECT order_id FROM seller_orders WHERE id=?", UUID.class,
                 sellerOrderId));
         return detail(actor, shopId, sellerOrderId);
@@ -305,6 +329,7 @@ public class SellerOrderService {
     /** Shippo rates for a LABEL_PENDING shipment — the provider is backend-only. */
     public List<RateView> labelRates(UUID actor, UUID shopId, UUID sellerOrderId, UUID shipmentId) {
         policy.requireShop(actor, shopId, ORDERS);
+        requireShipmentScope(shopId, sellerOrderId, shipmentId);
         Object[] shipment = jdbc.query("SELECT provider_key,status FROM shipments WHERE id=? AND seller_order_id=?",
                 rs -> rs.next() ? new Object[] {rs.getString(1), rs.getString(2)} : null, shipmentId, sellerOrderId);
         if (shipment == null || !"SHIPPO".equals(shipment[0]) || !"LABEL_PENDING".equals(shipment[1])) {
@@ -350,6 +375,7 @@ public class SellerOrderService {
     @Transactional
     public Shipment buyLabel(UUID actor, UUID shopId, UUID sellerOrderId, UUID shipmentId, String rateId) {
         policy.requireShop(actor, shopId, ORDERS);
+        requireShipmentScope(shopId, sellerOrderId, shipmentId);
         Object[] shipment = jdbc.query("SELECT provider_key,status FROM shipments WHERE id=? AND seller_order_id=? "
                 + "FOR UPDATE", rs -> rs.next() ? new Object[] {rs.getString(1), rs.getString(2)} : null,
                 shipmentId, sellerOrderId);
@@ -384,6 +410,7 @@ public class SellerOrderService {
     /** Fresh label URL on demand; provider URLs are treated as non-permanent. */
     public String labelUrl(UUID actor, UUID shopId, UUID sellerOrderId, UUID shipmentId) {
         policy.requireShop(actor, shopId, ORDERS);
+        requireShipmentScope(shopId, sellerOrderId, shipmentId);
         String transaction = jdbc.query("SELECT l.provider_transaction_id FROM shipping_labels l JOIN shipment_packages p "
                 + "ON p.id=l.shipment_package_id WHERE p.shipment_id=? AND l.status='PURCHASED' "
                 + "ORDER BY l.purchased_at DESC LIMIT 1", rs -> rs.next() ? rs.getString(1) : null, shipmentId);
@@ -397,6 +424,7 @@ public class SellerOrderService {
     @Transactional
     public Shipment voidLabel(UUID actor, UUID shopId, UUID sellerOrderId, UUID shipmentId) {
         policy.requireShop(actor, shopId, ORDERS);
+        requireShipmentScope(shopId, sellerOrderId, shipmentId);
         Object[] label = jdbc.query("SELECT l.id,l.provider_transaction_id FROM shipping_labels l JOIN shipment_packages p "
                 + "ON p.id=l.shipment_package_id WHERE p.shipment_id=? AND l.status='PURCHASED' LIMIT 1",
                 rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2)} : null, shipmentId);
@@ -422,6 +450,7 @@ public class SellerOrderService {
     @Transactional
     public SellerOrderDetail dispatch(UUID actor, UUID shopId, UUID sellerOrderId, UUID shipmentId) {
         policy.requireShop(actor, shopId, ORDERS);
+        requireShipmentScope(shopId, sellerOrderId, shipmentId);
         String status = jdbc.query("SELECT status FROM shipments WHERE id=? AND seller_order_id=? FOR UPDATE",
                 rs -> rs.next() ? rs.getString(1) : null, shipmentId, sellerOrderId);
         if (status == null) {
@@ -477,6 +506,7 @@ public class SellerOrderService {
     public Shipment addTrackingEvent(UUID actor, UUID shopId, UUID sellerOrderId, UUID shipmentId, String eventCode,
             String description) {
         policy.requireShop(actor, shopId, ORDERS);
+        requireShipmentScope(shopId, sellerOrderId, shipmentId);
         String provider = jdbc.query("SELECT provider_key,status FROM shipments WHERE id=? AND seller_order_id=?",
                 rs -> rs.next() ? rs.getString(1) : null, shipmentId, sellerOrderId);
         if (provider == null) {
@@ -625,7 +655,7 @@ public class SellerOrderService {
         jdbc.update("INSERT INTO return_status_history(return_request_id,from_status,to_status,actor_user_id) "
                 + "VALUES(?,?,'REFUND_PENDING',?)", returnId, r[1], actor);
         if (refund > 0) {
-            lifecycle.refundSellerOrder(sellerOrderId, refund, "RETURN:" + returnId, actor);
+            lifecycle.refundSellerOrder(sellerOrderId, refund, "RETURN:" + returnId, actor, "return:" + returnId);
         }
         String outcome = refund > 0 ? "REFUNDED" : "CLOSED";
         jdbc.update("UPDATE return_requests SET status=?,resolved_at=now(),updated_at=now() WHERE id=?", outcome, returnId);
@@ -664,12 +694,9 @@ public class SellerOrderService {
         }
     }
 
-    public List<Review> shopReviews(UUID actor, UUID shopId) {
+    /** Every review of the seller's shop, including ones still in moderation, newest first. */
+    public Page<Review> shopReviews(UUID actor, UUID shopId, String cursor, Integer size) {
         policy.requireShop(actor, shopId, null);
-        return jdbc.query("SELECT r.id,r.shop_id,r.reviewer_user_id,r.rating,r.review_text,r.status,r.seller_response,"
-                + "r.responded_at,r.created_at FROM shop_reviews r WHERE r.shop_id=? ORDER BY r.created_at DESC LIMIT 100",
-                (rs, i) -> new Review(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                        rs.getObject(3, UUID.class), null, rs.getInt(4), rs.getString(5), rs.getString(6),
-                        rs.getString(7), instant(rs, "responded_at"), instant(rs, "created_at"), null), shopId);
+        return catalog.shopReviews(shopId, true, cursor, size);
     }
 }

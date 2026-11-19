@@ -1,121 +1,164 @@
 /**
- * Registration screen — email + password with confirmation and terms consent.
- * On success the user is sent to the verification screen.
+ * Create account — full name, email and password with a live requirement
+ * checklist. On success the user is signed in straight away and lands in
+ * onboarding (the name pre-fills their display name there). If automatic
+ * sign-in is not possible, they are sent to Log in with the email filled.
  */
 
-import React, { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Link, router } from 'expo-router';
+import React, { useEffect, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { FormInput } from '@/shared/components/form-input';
-import { PasswordInput } from '@/shared/components/password-input';
-import { PrimaryButton } from '@/shared/components/primary-button';
-import { useAuthFlow } from '@/features/authentication/hooks/use-auth-flow';
-import { BrandColors } from '@/shared/theme/colors';
-import { Spacing } from '@/shared/theme/spacing';
 import { useTheme } from '@/hooks/use-theme';
-
-const MIN_PASSWORD = 8; // backend requirement: 8–128 chars
+import { PrimaryButton } from '@/shared/components/primary-button';
+import { AuthField, type AuthFieldHandle } from '@/features/authentication/components/auth-field';
+import {
+  AuthFooterLink,
+  AuthHeading,
+  AuthScreen,
+  authStyles,
+  ErrorBanner,
+} from '@/features/authentication/components/auth-screen';
+import { PasswordChecklist } from '@/features/authentication/components/password-checklist';
+import {
+  OrDivider,
+  SocialAuthButtons,
+} from '@/features/authentication/components/social-auth-buttons';
+import { useAuthFlow } from '@/features/authentication/hooks/use-auth-flow';
+import { isAppleSignInAvailable } from '@/features/authentication/services/provider-signin';
+import {
+  isPasswordAcceptable,
+  isValidEmail,
+} from '@/features/authentication/utils/password-rules';
+import { rememberRegistrationName } from '@/features/onboarding/utils/pending-registration';
+import { safeBack } from '@/core/navigation/safe-back';
 
 export default function RegisterScreen() {
   const theme = useTheme();
-  const { state, register, clearError } = useAuthFlow();
+  const router = useRouter();
+  const { state, register, loginWithPassword, loginWithGoogle, loginWithApple, clearError } =
+    useAuthFlow();
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [confirm, setConfirm] = useState('');
-  const [accepted, setAccepted] = useState(false);
   const [touched, setTouched] = useState(false);
+  const [appleAvailable, setAppleAvailable] = useState(false);
+  const emailRef = useRef<AuthFieldHandle>(null);
+  const passwordRef = useRef<AuthFieldHandle>(null);
+
+  useEffect(() => {
+    void isAppleSignInAvailable().then(setAppleAvailable);
+  }, []);
 
   const errors = {
-    email: !/\S+@\S+\.\S+/.test(email) ? 'Enter a valid email address.' : null,
-    password: password.length < MIN_PASSWORD
-      ? `Password must be at least ${MIN_PASSWORD} characters.`
-      : password.length > 128 ? 'Password must be at most 128 characters.' : null,
-    confirm: confirm !== password ? 'Passwords do not match.' : null,
-    terms: !accepted ? 'You must accept the terms to continue.' : null,
+    name: !name.trim() ? 'Enter your name.' : name.trim().length > 80 ? 'Maximum 80 characters.' : null,
+    email: !isValidEmail(email) ? 'Enter a valid email address.' : null,
+    password: !isPasswordAcceptable(password) ? 'Your password needs all of the above.' : null,
   };
-  const valid = !errors.email && !errors.password && !errors.confirm && !errors.terms;
+  const valid = !errors.name && !errors.email && !errors.password;
 
   const submit = async () => {
     setTouched(true);
-    if (!valid) return;
-    const ok = await register(email, password);
-    if (ok) {
-      // Email verification is disabled — send the user straight to login.
-      router.replace('/(auth)/login' as never);
+    if (!valid || state.isLoading) return;
+    if (!(await register(email, password))) return;
+    rememberRegistrationName(name);
+    // Signing in flips the auth state; the root guards route into onboarding.
+    if (!(await loginWithPassword(email, password))) {
+      router.replace({ pathname: '/(auth)/login', params: { email: email.trim() } } as never);
     }
   };
 
   return (
-    <ThemedView style={styles.root}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}>
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}>
-          <SafeAreaView style={styles.safeArea}>
-          <ThemedText type="title">Create your account</ThemedText>
+    <AuthScreen onBack={() => (router.canGoBack() ? safeBack() : router.replace('/(auth)/welcome' as never))}>
+      <AuthHeading
+        title="Create your account"
+        subtitle="Join a thriving diaspora community and stay connected, supported and inspired."
+      />
 
-          {state.error ? (
-            <Pressable style={styles.errorBox} onPress={clearError} accessibilityRole="alert">
-              <ThemedText style={styles.errorText}>{state.error}</ThemedText>
-            </Pressable>
-          ) : null}
+      {state.error ? <ErrorBanner message={state.error} onDismiss={clearError} /> : null}
 
-          <View style={styles.form}>
-            <FormInput label="Email" required value={email} onChangeText={setEmail}
-              autoCapitalize="none" keyboardType="email-address" autoComplete="email"
-              error={touched ? errors.email : null} />
-            <PasswordInput label="Password" required value={password} onChangeText={setPassword}
-              autoComplete="new-password"
-              hint={`At least ${MIN_PASSWORD} characters.`}
-              error={touched ? errors.password : null} />
-            <PasswordInput label="Confirm password" required value={confirm} onChangeText={setConfirm}
-              error={touched ? errors.confirm : null} />
-
-            <Pressable style={styles.termsRow} onPress={() => setAccepted(!accepted)}
-              accessibilityRole="checkbox" accessibilityState={{ checked: accepted }}>
-              <View style={[styles.checkbox, { borderColor: theme.border },
-                accepted && { backgroundColor: BrandColors.primary, borderColor: BrandColors.primary }]} />
-              <ThemedText style={styles.termsText}>
-                I agree to Diasporum&apos;s Terms of Service and Privacy Policy.
-              </ThemedText>
-            </Pressable>
-            {touched && errors.terms ? (
-              <ThemedText style={styles.errorText}>{errors.terms}</ThemedText>
-            ) : null}
-
-            <PrimaryButton label="Create account" onPress={() => void submit()}
-              loading={state.isLoading} disabled={state.isLoading} />
-          </View>
-
-          <ThemedText style={{ color: theme.textSecondary, textAlign: 'center' }}>
-            Already have an account?{' '}
-            <Link href="/(auth)/login" style={styles.link}>Sign in</Link>
+      <View style={authStyles.form}>
+        <AuthField
+          label="Full name"
+          icon="person-outline"
+          value={name}
+          onChangeText={setName}
+          autoCapitalize="words"
+          autoComplete="name"
+          textContentType="name"
+          maxLength={80}
+          returnKeyType="next"
+          onSubmitEditing={() => emailRef.current?.focus()}
+          error={touched ? errors.name : null}
+        />
+        <AuthField
+          ref={emailRef}
+          label="Email address"
+          icon="mail-outline"
+          value={email}
+          onChangeText={setEmail}
+          autoCapitalize="none"
+          autoComplete="email"
+          keyboardType="email-address"
+          textContentType="emailAddress"
+          returnKeyType="next"
+          onSubmitEditing={() => passwordRef.current?.focus()}
+          error={touched ? errors.email : null}
+        />
+        <AuthField
+          ref={passwordRef}
+          label="Password"
+          icon="lock-closed-outline"
+          password
+          value={password}
+          onChangeText={setPassword}
+          autoComplete="new-password"
+          textContentType="newPassword"
+          maxLength={128}
+          returnKeyType="go"
+          onSubmitEditing={() => void submit()}
+          hint={<PasswordChecklist password={password} showUnmet={touched} />}
+        />
+        <PrimaryButton
+          label="Create account"
+          onPress={() => void submit()}
+          loading={state.isLoading}
+          disabled={state.isLoading}
+          style={authStyles.cta}
+        />
+        <ThemedText style={styles.legal} themeColor="textSecondary">
+          By creating an account, you agree to our{' '}
+          <ThemedText style={[styles.legal, styles.legalLink, { color: theme.primary }]}>
+            Terms of Service
+          </ThemedText>{' '}
+          and{' '}
+          <ThemedText style={[styles.legal, styles.legalLink, { color: theme.primary }]}>
+            Privacy Policy
           </ThemedText>
-          </SafeAreaView>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </ThemedView>
+          .
+        </ThemedText>
+      </View>
+
+      <OrDivider />
+
+      <SocialAuthButtons
+        appleAvailable={appleAvailable}
+        onApple={() => void loginWithApple()}
+        onGoogle={() => void loginWithGoogle()}
+        disabled={state.isLoading}
+      />
+
+      <AuthFooterLink
+        prompt="Already have an account?"
+        action="Log in"
+        onPress={() => router.replace('/(auth)/login' as never)}
+      />
+    </AuthScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  flex: { flex: 1 },
-  scroll: { flexGrow: 1 },
-  safeArea: { flex: 1, paddingHorizontal: Spacing.four, justifyContent: 'center', gap: Spacing.four, paddingVertical: Spacing.six },
-  form: { gap: Spacing.two, width: '100%', maxWidth: 380, alignSelf: 'center' },
-  termsRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  checkbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 2 },
-  termsText: { flex: 1, fontSize: 13, lineHeight: 18 },
-  errorBox: { backgroundColor: '#FEE2E2', borderRadius: 12, padding: Spacing.three },
-  errorText: { color: '#DC2626', fontSize: 13 },
-  link: { color: BrandColors.primary, fontWeight: '600' },
+  legal: { fontSize: 12, lineHeight: 18, textAlign: 'center' },
+  legalLink: { fontWeight: '600' },
 });

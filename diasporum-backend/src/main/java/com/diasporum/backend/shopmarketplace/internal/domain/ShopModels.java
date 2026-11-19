@@ -61,7 +61,7 @@ public final class ShopModels {
 
     public record SearchFilters(UUID marketCountryId, String currencyCode, String q, UUID categoryId,
             UUID shopId, List<String> conditions, String brand, Long minPriceMinor, Long maxPriceMinor,
-            Map<String, List<String>> attributeOptions, boolean inStockOnly, String sort) {
+            Map<String, List<String>> attributeOptions, boolean inStockOnly, String sort, UUID communityId) {
     }
 
     public record MediaItem(UUID mediaId, String url, String role, int displayOrder, String altText) {
@@ -107,12 +107,16 @@ public final class ShopModels {
 
     public record ShopDetail(SellerBadge badge, String description, UUID coverMediaId,
             String coverUrl, List<MediaItem> gallery, Map<String, String> policies,
-            long productCount, Instant publishedAt) {
+            long productCount, Instant publishedAt, List<ShopCommunityView> communities) {
+    }
+
+    /** A community the shop markets to; {@code home} = the shop's own community. */
+    public record ShopCommunityView(UUID communityId, String name, String slug, boolean home) {
     }
 
     public record Review(UUID id, UUID targetId, UUID reviewerUserId, String reviewerDisplayName,
             int rating, String text, String status, String sellerResponse, Instant respondedAt,
-            Instant createdAt, String productName) {
+            Instant createdAt, String productName, List<MediaItem> media) {
     }
 
     // ------------------------------------------------------------------ sellers / shops
@@ -285,7 +289,19 @@ public final class ShopModels {
     public record CheckoutQuote(UUID checkoutSessionId, UUID marketCountryId, String currencyCode,
             String status, List<CheckoutGroup> groups, CheckoutTotals totals, String taxStatus,
             String taxProvider, List<String> blockingIssues, boolean canPlaceOrder, Instant expiresAt,
-            AddressView shippingAddress) {
+            AddressView shippingAddress, List<PaymentMethodOption> paymentMethods) {
+    }
+
+    /**
+     * A buyer payment method that is eligible for this exact checkout (market, buyer country,
+     * currency, amount, every seller's payout route and cross-border corridor). The client
+     * renders only these and sends {@code optionKey} back when placing the order.
+     */
+    public record PaymentMethodOption(String optionKey, String paymentMethod, String providerKey) {
+    }
+
+    /** Optional body of POST /checkout/{sessionId}/place. */
+    public record PlaceOrderRequest(String paymentOptionKey) {
     }
 
     public record QuoteRequest(UUID marketCountryId, String currencyCode, UUID shippingAddressId,
@@ -337,7 +353,7 @@ public final class ShopModels {
     public record ReturnRequestView(UUID id, UUID sellerOrderId, String sellerOrderNumber, UUID shopId,
             String shopName, String reasonCode, String description, String status, String decisionReason,
             Instant requestedAt, Instant decidedAt, List<ReturnItemView> items, List<UUID> mediaIds,
-            List<RefundView> refunds, String customerDisplayName) {
+            List<RefundView> refunds, String customerDisplayName, UUID orderId) {
     }
 
     public record SellerOrderView(UUID id, String sellerOrderNumber, UUID shopId, String shopName,
@@ -345,7 +361,20 @@ public final class ShopModels {
             Money subtotal, Money discount, Money shipping, Money tax, Money total,
             String shippingMethodName, List<Shipment> shipments, List<ReturnRequestView> returns,
             List<RefundView> refunds, boolean canRequestReturn, boolean canReviewShop,
-            boolean shopReviewed, UUID sellerUserId, UUID sellerBusinessAccountId, Instant createdAt) {
+            boolean shopReviewed, UUID sellerUserId, UUID sellerBusinessAccountId, Instant createdAt,
+            boolean canConfirmDelivery, boolean canOpenCase, UUID openCaseId) {
+    }
+
+    /**
+     * A buyer case (BUYER_SELLER_CASE dispute) on one seller order. Status: NEEDS_RESPONSE (waiting
+     * for the seller until {@code sellerResponseDueAt}), UNDER_REVIEW, CLOSED. Resolution once
+     * closed: REFUNDED, DECLINED or WITHDRAWN.
+     */
+    public record BuyerCaseView(UUID id, UUID orderId, UUID sellerOrderId, String sellerOrderNumber,
+            UUID shopId, String shopName, String reasonCode, String buyerStatement, String sellerResponse,
+            Instant sellerRespondedAt, Instant sellerResponseDueAt, String status, String resolution,
+            String resolutionNote, Money refunded, Money disputedAmount, Instant createdAt,
+            Instant resolvedAt) {
     }
 
     public record OrderAddress(String recipientName, String line1, String line2, String city,
@@ -441,7 +470,37 @@ public final class ShopModels {
     }
 
     public record Earnings(UUID shopId, UUID sellerId, List<EarningsTotals> totals,
-            List<TransferView> transfers, List<PayoutView> payouts, PaymentAccount paymentAccount) {
+            List<TransferView> transfers, List<PayoutView> payouts, PaymentAccount paymentAccount,
+            List<LedgerBalance> balances, List<BlockedPayoutView> blockedPayouts) {
+    }
+
+    /**
+     * Ledger-derived seller balance per currency. {@code pending} is held until delivery plus the
+     * market's hold period; {@code available} is releasable (negative = the seller owes the
+     * platform, e.g. a refund after payout); {@code reserved} is in an in-flight payout.
+     */
+    public record LedgerBalance(String currencyCode, Money pending, Money available, Money reserved,
+            Money paidOut) {
+    }
+
+    /** Released earnings that could not be paid out, and why (no route, unverified account, ...). */
+    public record BlockedPayoutView(UUID id, Money amount, String reason, Instant createdAt) {
+    }
+
+    public record PayoutSettings(List<PayoutMethodView> availableMethods, List<PayoutAccountView> accounts,
+            boolean sellerInitiatedPayouts, int holdDays) {
+    }
+
+    public record PayoutMethodView(String destinationType, String providerKey, String providerDisplayName,
+            String currencyCode) {
+    }
+
+    public record PayoutAccountView(UUID id, String destinationType, String providerKey, String providerDisplayName,
+            String currencyCode, String displayLabel, String verificationStatus, String onboardingStatus,
+            boolean isDefault, boolean eligibleForPayout, String ineligibleReason, Instant createdAt) {
+    }
+
+    public record RegisterPayoutAccountRequest(String destinationType, String providerKey, String currencyCode) {
     }
 
     public record OnboardingLink(String url, Instant expiresAt) {

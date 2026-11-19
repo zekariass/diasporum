@@ -137,6 +137,64 @@ export interface LeadAccess {
   contactAddress: ContactAddress | null;
 }
 
+/**
+ * Why a lead can or cannot be purchased right now. Server-computed by
+ * `GET /requests/{id}/lead-access/quote`; the client never derives it.
+ */
+export type LeadQuoteReason =
+  | "OK"
+  | "ALREADY_PURCHASED"
+  | "LEAD_ACCESS_REVOKED"
+  | "INSUFFICIENT_LEAD_CREDITS"
+  | "REQUEST_NOT_OPEN"
+  | "PROVIDER_ONBOARDING_NOT_APPROVED"
+  | "PROVIDER_NOT_ACTIVE"
+  | "PROVIDER_CATEGORY_MISMATCH"
+  | "PROVIDER_OUT_OF_SERVICE_AREA"
+  | "SERVICE_PROVIDER_CAPACITY_REACHED"
+  | "CUSTOMER_CANNOT_PURCHASE_OWN_LEAD";
+
+/** Server-side purchase terms for one provider and one request. */
+export interface LeadQuote {
+  serviceRequestId: string;
+  serviceProviderId: string;
+  price: number;
+  currency: string;
+  free: boolean;
+  purchased: boolean;
+  leadAccessId: string | null;
+  chatEnabled: boolean;
+  contactDetailsUnlocked: boolean;
+  canPurchase: boolean;
+  reason: LeadQuoteReason | string;
+  /** CREDIT_GRANT (prepaid lead credits), PLAN_ENTITLEMENT (plan allowance), NONE, or null for free leads. */
+  creditSource: string | null;
+  /** Prepaid lead-credit balance; null when unlimited or not credit-based. */
+  availableCredits: number | null;
+  /** Leads left in the current plan period; null when unlimited or not plan-based. */
+  remainingIncludedLeads: number | null;
+  billedToBusiness: boolean;
+}
+
+/** A provider's purchased lead with the request summary it unlocked. */
+export interface PurchasedLead {
+  id: string;
+  serviceRequestId: string;
+  serviceProviderId: string;
+  providerDisplayName: string;
+  requestTitle: string;
+  categoryDisplayName: string;
+  requestStatus: RequestStatus | string;
+  customerUserId: string;
+  customerDisplayName: string;
+  chatEnabled: boolean;
+  contactDetailsUnlocked: boolean;
+  status: "ACTIVE" | "REVOKED";
+  leadPrice: number;
+  leadCurrency: string;
+  accessedAt: string;
+}
+
 export interface ServiceConfiguration {
   maxProvidersPerRequest: number;
   leadPrice: number;

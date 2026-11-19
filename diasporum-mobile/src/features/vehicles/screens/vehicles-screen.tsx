@@ -22,6 +22,9 @@ import { ApiError } from "@/core/api/api-error";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { BrandColors } from "@/shared/theme/colors";
+import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
+import { FeatureDrawerButton } from "@/core/navigation/nav-drawer-button";
+import { VehiclesRightDrawer } from "../components/vehicles-right-drawer";
 import { Sheet } from "@/shared/components/sheet";
 import { SelectField } from "@/shared/components/select-field";
 import { PrimaryButton } from "@/shared/components/primary-button";
@@ -48,6 +51,13 @@ import type {
   VehicleView,
 } from "../types/vehicle-types";
 import { vehicleLabel } from "../utils/vehicle-format";
+import { SponsoredCard } from "@/features/ads/components/sponsored-card";
+import {
+  sponsoredRowKey,
+  useSponsoredList,
+} from "@/features/ads/hooks/use-sponsored-list";
+
+const vehicleKey = (item: VehicleView) => item.listing.id;
 
 const FUEL = [
   "PETROL",
@@ -88,6 +98,7 @@ export default function VehiclesScreen() {
   const [models, setModels] = useState<VehicleCatalogItem[]>([]);
   const [variants, setVariants] = useState<VehicleCatalogItem[]>([]);
   const [items, setItems] = useState<VehicleView[]>([]);
+  const sponsored = useSponsoredList("VEHICLE_NATIVE", items, vehicleKey);
   const [keyword, setKeyword] = useState("");
   const [debouncedKeyword, setDebouncedKeyword] = useState("");
   const [purpose, setPurpose] = useState<VehiclePurpose | null>(null);
@@ -552,6 +563,23 @@ export default function VehiclesScreen() {
     setFilterSection(section);
     setShowFilters(true);
   };
+  // Vehicles' feature drawer on discovery: sorting + filter shortcuts +
+  // saved searches + menu. vehicles/_layout supplies the menu-only fallback.
+  useFeatureRightDrawer(
+    <VehiclesRightDrawer
+      discovery={{
+        sort,
+        onSort: (value) => {
+          if (value === "DISTANCE" && !origin) void requestMyLocation();
+          else setSort(value);
+        },
+        activeFilters,
+        onOpenFilters: openFilters,
+        onClearFilters: clearFilters,
+        onOpenSavedSearches: () => setShowSearches(true),
+      }}
+    />,
+  );
   const sectionLayout = (name: string, y: number) => {
     filterSections.current[name] = y;
     if (filterSection === name)
@@ -572,7 +600,7 @@ export default function VehiclesScreen() {
         style={[styles.root, { backgroundColor: BrandColors.primaryDark }]}
         edges={["top", "left", "right"]}
       >
-        <MarketplaceHeader branding>
+        <MarketplaceHeader branding navMenu>
           <HeaderAction
             icon="car-outline"
             label="My vehicle listings"
@@ -582,6 +610,12 @@ export default function VehiclesScreen() {
             icon="add"
             label="Create vehicle"
             onPress={() => router.push("/(app)/vehicles/create" as never)}
+          />
+          <FeatureDrawerButton
+            icon="options-outline"
+            label="Vehicle filters and sorting"
+            color={BrandColors.white}
+            background="rgba(255,255,255,0.14)"
           />
         </MarketplaceHeader>
         <View style={[styles.body, { backgroundColor: theme.background }]}>
@@ -904,20 +938,33 @@ export default function VehiclesScreen() {
               </>
             }
             testID="vehicles-discovery-list"
-            data={items}
-            keyExtractor={(item) => item.listing.id}
-            renderItem={({ item }) => (
-              <VehicleCard
-                item={item}
-                onToggleSave={(value) => void toggleSave(value)}
-                onPress={(id) => router.push(`/(app)/vehicles/${id}` as never)}
-                onContact={
-                  !item.canManage && item.listing.status === "PUBLISHED"
-                    ? (value) => void contactSeller(value)
-                    : undefined
-                }
-              />
-            )}
+            data={sponsored.rows}
+            keyExtractor={sponsoredRowKey}
+            renderItem={({ item: row }) => {
+              if (row.kind === "ad")
+                return (
+                  <SponsoredCard
+                    slot={row.slot}
+                    onPress={sponsored.open}
+                    style={styles.sponsored}
+                  />
+                );
+              const item = row.item;
+              return (
+                <VehicleCard
+                  item={item}
+                  onToggleSave={(value) => void toggleSave(value)}
+                  onPress={(id) => router.push(`/(app)/vehicles/${id}` as never)}
+                  onContact={
+                    !item.canManage && item.listing.status === "PUBLISHED"
+                      ? (value) => void contactSeller(value)
+                      : undefined
+                  }
+                />
+              );
+            }}
+            onViewableItemsChanged={sponsored.onViewableItemsChanged}
+            viewabilityConfig={sponsored.viewabilityConfig}
             onEndReached={() => {
               if (cursor && !loadingRef.current) void load(filterKey, cursor);
             }}
@@ -1924,6 +1971,7 @@ const styles = StyleSheet.create({
     marginVertical: 2,
   },
   list: { paddingBottom: 88 },
+  sponsored: { marginHorizontal: Spacing.four, marginTop: 0, marginBottom: Spacing.four },
   state: {
     alignItems: "center",
     justifyContent: "center",

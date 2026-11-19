@@ -58,6 +58,16 @@ public interface CommunityApi {
     /** Fail-closed authorization in the user's persisted active community. */
     CommunityContext requireActiveModule(UUID userId, String moduleKey);
 
+    /**
+     * Fail-closed READ authorization for community-scoped content: everything
+     * {@link #requireModule} checks plus, for a non-Default (SECONDARY)
+     * membership, the {@code VIEW_SAME_ORIGIN_COMMUNITY_CONTENT} entitlement —
+     * the same gate that guards activating that community. Every module that
+     * lists or opens community-scoped content must use this, so cross-community
+     * reads cannot bypass the entitlement by passing an explicit community id.
+     */
+    CommunityContext requireReadableModule(UUID userId, UUID communityId, String moduleKey);
+
     /** Non-mutating action decision; community and feature are server-resolved. */
     ActionEligibility actionEligibility(UUID userId, String actionKey);
 

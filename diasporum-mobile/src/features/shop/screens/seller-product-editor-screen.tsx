@@ -1,67 +1,61 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Alert, Image, Pressable, ScrollView, TextInput, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Pressable, TextInput, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
+import { LoadingScreen } from "@/shared/components/loading-screen";
+import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
-import { Chip } from "../components/shop-ui";
-import type { AttributeDefinition, Category, Market } from "../types/shop-types";
+import { uploadShopImage } from "../services/shop-media";
+import { Chip, StatusPill } from "../components/shop-ui";
+import {
+  newVariant,
+  nextDraftKey,
+  PhotoStrip,
+  publishIssueLabel,
+  VariantCard,
+  variantDraftFrom,
+  variantInputFrom,
+  type PhotoDraft,
+  type VariantDraft,
+} from "../components/product-editor-parts";
+import { currencyExponent } from "../utils/money-input";
+import type { AttributeDefinition, Category, Market, SellerProduct } from "../types/shop-types";
 
 // Must match products.condition CHECK in V28.
 const CONDITIONS = ["NEW", "LIKE_NEW", "USED_GOOD", "USED_FAIR", "REFURBISHED", "OTHER"];
 const MAX_PHOTOS = 8;
 
-interface VariantDraft {
-  key: number;
-  label: string;
-  sku: string;
-  barcode: string;
-  price: string;
-  compareAt: string;
-  stock: string;
-  weightGrams: string;
-  lengthMm: string;
-  widthMm: string;
-  heightMm: string;
-  /** definitionId -> optionId (ENUM) or raw value (TEXT/NUMBER/DATE) */
-  attrs: Record<string, string>;
-}
-
-interface PhotoDraft {
-  uri: string;
-  mediaId: string | null;
-  uploading: boolean;
-}
-
-let variantSeq = 1;
-const newVariant = (): VariantDraft => ({
-  key: variantSeq++, label: "", sku: "", barcode: "", price: "", compareAt: "",
-  stock: "1", weightGrams: "", lengthMm: "", widthMm: "", heightMm: "", attrs: {},
-});
-
+/**
+ * Create or edit a product. With `productId` the product is loaded, prefilled
+ * (media, attributes, variants with their ids, prices, markets) and saved with
+ * PUT; otherwise a new product is created. Prices are edited for the shop's
+ * primary market; prices for any other markets are preserved.
+ */
 export default function SellerProductEditorScreen() {
-  const { shopId } = useLocalSearchParams<{ shopId: string }>();
+  const { shopId, productId } = useLocalSearchParams<{ shopId: string; productId?: string }>();
+  const isEdit = !!productId;
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const theme = useTheme();
-  const { apiClient, session } = useSession();
+  const { apiClient } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
+
   const [categories, setCategories] = useState<Category[]>([]);
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [market, setMarket] = useState<Market | null>(null);
-  useEffect(() => {
-    api.categories().then((list) => { setCategories(list); setCategoryId(list[0]?.id ?? null); }).catch(() => {});
-    const countryId = session?.profile?.currentCountryId ?? session?.profile?.originCountryId;
-    if (countryId) api.market(countryId).then(setMarket).catch(() => {});
-  }, [api, session?.profile]);
+  const [marketError, setMarketError] = useState<string | null>(null);
+  const [product, setProduct] = useState<SellerProduct | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [brand, setBrand] = useState("");
@@ -70,11 +64,65 @@ export default function SellerProductEditorScreen() {
   const [attrDefs, setAttrDefs] = useState<AttributeDefinition[]>([]);
   const [productAttrs, setProductAttrs] = useState<Record<string, string>>({});
   const [variants, setVariants] = useState<VariantDraft[]>([newVariant()]);
+  const [photos, setPhotos] = useState<PhotoDraft[]>([]);
+  const [saving, setSaving] = useState(false);
+  /** Product attributes to apply once the loaded product's category definitions arrive. */
+  const pendingAttrs = useRef<{ categoryId: string; values: Record<string, string> } | null>(null);
+
+  const load = useCallback(async () => {
+    if (!shopId) return;
+    setLoadError(null);
+    try {
+      const [cats, detail, existing] = await Promise.all([
+        api.categories(),
+        api.shopDetail(shopId),
+        productId ? api.sellerProduct(shopId, productId) : Promise.resolve(null),
+      ]);
+      setCategories(cats);
+      // Prices are entered for the shop's primary market, not the user's profile country.
+      try {
+        setMarket(await api.market(detail.shop.primaryMarketCountryId));
+        setMarketError(null);
+      } catch (cause) {
+        setMarketError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load your shop's market.");
+      }
+      if (existing) {
+        setProduct(existing);
+        setName(existing.name);
+        setDescription(existing.description ?? "");
+        setBrand(existing.brand ?? "");
+        setTags(existing.tags.join(", "));
+        setCondition(existing.condition ?? "LIKE_NEW");
+        pendingAttrs.current = {
+          categoryId: existing.categoryId,
+          values: Object.fromEntries(Object.entries(existing.attributes ?? {})
+            .filter(([, v]) => v != null && v !== "")
+            .map(([k, v]) => [k, String(v)])),
+        };
+        setCategoryId(existing.categoryId);
+        setPhotos([...existing.media].sort((a, b) => a.displayOrder - b.displayOrder)
+          .map((m) => ({ key: m.mediaId, uri: m.url, mediaId: m.mediaId, uploading: false })));
+        const primary = detail.shop.primaryMarketCountryId;
+        setVariants(existing.variants.length
+          ? existing.variants.map((v) => variantDraftFrom(v, primary)) : [newVariant()]);
+      } else {
+        setCategoryId((current) => current ?? cats[0]?.id ?? null);
+      }
+    } catch (cause) {
+      setLoadError(ApiError.isApiError(cause) ? cause.userMessage
+        : isEdit ? "Could not load this product." : "Could not load the editor.");
+    } finally {
+      setLoading(false);
+    }
+  }, [api, shopId, productId, isEdit]);
+
+  useEffect(() => { queueMicrotask(() => void load()); }, [load]);
 
   // Category drives which attributes (color, size, material…) exist.
   useEffect(() => {
     queueMicrotask(() => {
-      setProductAttrs({});
+      const pending = pendingAttrs.current;
+      setProductAttrs(pending && pending.categoryId === categoryId ? pending.values : {});
       if (!categoryId) { setAttrDefs([]); return; }
       void api.attributes(categoryId).then(setAttrDefs).catch(() => setAttrDefs([]));
     });
@@ -86,26 +134,9 @@ export default function SellerProductEditorScreen() {
   const variantDefs = useMemo(
     () => attrDefs.filter((d) => d.variantLevel).sort((a, b) => a.sortOrder - b.sortOrder),
     [attrDefs]);
-  const [photos, setPhotos] = useState<PhotoDraft[]>([]);
-  const [saving, setSaving] = useState(false);
+
   const input = { borderWidth: 1, borderColor: theme.border, borderRadius: 10,
     paddingHorizontal: 12, paddingVertical: 10, color: theme.text } as const;
-
-  const uploadPhoto = async (uri: string, mimeType: string): Promise<string> => {
-    const file = await (await fetch(uri)).blob();
-    const init = await apiClient.post<{ assetId: string; uploadUrl: string }>(
-      "/api/v1/media/uploads",
-      { purpose: "PRODUCT", mimeType, declaredSizeBytes: file.size },
-      { authenticated: true },
-    );
-    const put = await fetch(init.uploadUrl, {
-      method: "PUT", body: file, headers: { "Content-Type": mimeType },
-    });
-    if (!put.ok) throw new Error("Photo upload failed.");
-    await apiClient.post(`/api/v1/media/uploads/${init.assetId}/complete`,
-      { declaredSizeBytes: file.size }, { authenticated: true });
-    return init.assetId;
-  };
 
   const addPhotos = async () => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -113,32 +144,38 @@ export default function SellerProductEditorScreen() {
       Alert.alert("Photos", "Photo library access is required.");
       return;
     }
+    const room = MAX_PHOTOS - photos.length;
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["images"], allowsMultipleSelection: true, quality: 0.9,
-      selectionLimit: MAX_PHOTOS - photos.length,
+      mediaTypes: ["images"], allowsMultipleSelection: true, quality: 0.9, selectionLimit: room,
     });
     if (result.canceled) return;
-    for (const asset of result.assets.slice(0, MAX_PHOTOS)) {
-      const draft: PhotoDraft = { uri: asset.uri, mediaId: null, uploading: true };
-      setPhotos((current) => [...current, draft]);
+    for (const asset of result.assets.slice(0, room)) {
+      const key = nextDraftKey();
+      setPhotos((current) => [...current, { key, uri: asset.uri, mediaId: null, uploading: true }]);
       try {
-        const mediaId = await uploadPhoto(asset.uri, (asset.mimeType ?? "image/jpeg").toLowerCase());
-        setPhotos((current) => current.map((p) =>
-          p.uri === asset.uri ? { ...p, mediaId, uploading: false } : p));
+        const mediaId = await uploadShopImage(apiClient, asset.uri,
+          (asset.mimeType ?? "image/jpeg").toLowerCase(), "PRODUCT");
+        setPhotos((current) => current.map((p) => (p.key === key ? { ...p, mediaId, uploading: false } : p)));
       } catch {
-        setPhotos((current) => current.filter((p) => p.uri !== asset.uri));
+        setPhotos((current) => current.filter((p) => p.key !== key));
         Alert.alert("Upload failed", "One photo could not be uploaded.");
       }
     }
   };
 
-  const updateVariant = (key: number, patch: Partial<VariantDraft>) => {
+  const updateVariant = (key: string, patch: Partial<VariantDraft>) => {
     setVariants((current) => current.map((v) => (v.key === key ? { ...v, ...patch } : v)));
   };
 
   const save = async () => {
-    if (!categoryId || !market) {
-      Alert.alert("Check details", "Category is required.");
+    if (!shopId) return;
+    if (!market) {
+      Alert.alert("Market unavailable", marketError
+        ?? "Your shop's market could not be loaded, so prices can't be set. Try again.");
+      return;
+    }
+    if (!categoryId) {
+      Alert.alert("Check details", "Choose a category.");
       return;
     }
     const missing = productDefs.filter((d) => d.required && !productAttrs[d.attributeKey]?.trim());
@@ -146,29 +183,9 @@ export default function SellerProductEditorScreen() {
       Alert.alert("Missing details", `Required: ${missing.map((d) => d.displayName).join(", ")}`);
       return;
     }
-    const built = variants.map((v) => ({
-      label: v.label.trim(),
-      sku: v.sku.trim() || null,
-      barcode: v.barcode.trim() || null,
-      weightGrams: v.weightGrams ? parseInt(v.weightGrams, 10) : null,
-      lengthMm: v.lengthMm ? parseInt(v.lengthMm, 10) : null,
-      widthMm: v.widthMm ? parseInt(v.widthMm, 10) : null,
-      heightMm: v.heightMm ? parseInt(v.heightMm, 10) : null,
-      // Variant-level attributes — the backend derives the label from these
-      // (e.g. "Red / M") when no manual label is given.
-      attributes: variantDefs.filter((d) => v.attrs[d.id]?.trim()).map((d) =>
-        d.dataType === "ENUM"
-          ? { definitionId: d.id, optionId: v.attrs[d.id] }
-          : { definitionId: d.id, value: v.attrs[d.id].trim() }),
-      prices: [{
-        marketCountryId: market.countryId,
-        currencyCode: market.defaultCurrency,
-        amountMinor: Math.round(parseFloat(v.price.replace(",", ".")) * 100),
-        compareAtAmountMinor: v.compareAt.trim()
-          ? Math.round(parseFloat(v.compareAt.replace(",", ".")) * 100) : null,
-      }],
-      initialStock: Math.max(0, parseInt(v.stock, 10) || 0),
-    }));
+    const priced = { countryId: market.countryId, currencyCode: market.defaultCurrency,
+      exponent: currencyExponent(market.defaultCurrency) };
+    const built = variants.map((v) => variantInputFrom(v, variantDefs, priced));
     if (!name.trim() || built.length === 0
         || built.some((v) => !Number.isFinite(v.prices[0].amountMinor) || v.prices[0].amountMinor <= 0)) {
       Alert.alert("Check details", "Name and a valid price for every variant are required.");
@@ -178,22 +195,25 @@ export default function SellerProductEditorScreen() {
       Alert.alert("Photos", "Wait for photos to finish uploading.");
       return;
     }
+    const marketCountryIds = Array.from(new Set([...(product?.marketCountryIds ?? []), market.countryId]));
+    const body = {
+      name: name.trim(),
+      description: description.trim() || null,
+      brand: brand.trim() || null,
+      condition,
+      attributes: Object.fromEntries(productDefs
+        .filter((d) => productAttrs[d.attributeKey]?.trim())
+        .map((d) => [d.attributeKey, productAttrs[d.attributeKey].trim()])),
+      tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
+      categoryId,
+      mediaIds: photos.map((p) => p.mediaId).filter((id): id is string => !!id),
+      marketCountryIds,
+      variants: built,
+    };
     setSaving(true);
     try {
-      await api.createProduct(shopId!, {
-        name: name.trim(),
-        description: description.trim() || null,
-        brand: brand.trim() || null,
-        condition,
-        attributes: Object.fromEntries(productDefs
-          .filter((d) => productAttrs[d.attributeKey]?.trim())
-          .map((d) => [d.attributeKey, productAttrs[d.attributeKey].trim()])),
-        tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
-        categoryId,
-        mediaIds: photos.map((p) => p.mediaId!).filter(Boolean),
-        marketCountryIds: [market.countryId],
-        variants: built,
-      });
+      if (isEdit) await api.updateProduct(shopId, productId!, body);
+      else await api.createProduct(shopId, body);
       router.back();
     } catch (cause) {
       Alert.alert("Could not save", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
@@ -202,196 +222,132 @@ export default function SellerProductEditorScreen() {
     }
   };
 
+  if (loading) return <LoadingScreen />;
+
+  const categoryMissing = !!product && !categories.some((c) => c.id === product.categoryId);
+
   return (
     <ThemedView style={{ flex: 1 }}>
       <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
         <View style={{ flexDirection: "row", alignItems: "center", padding: 16, gap: 12 }}>
-          <Pressable onPress={() => router.back()}><Ionicons name="arrow-back" size={22} color={theme.text} /></Pressable>
-          <ThemedText style={{ color: theme.text, fontSize: 20, fontWeight: "700" }}>New product</ThemedText>
+          <Pressable onPress={() => router.back()} accessibilityLabel="Back">
+            <Ionicons name="arrow-back" size={22} color={theme.text} />
+          </Pressable>
+          <ThemedText style={{ color: theme.text, fontSize: 20, fontWeight: "700", flex: 1 }}>
+            {isEdit ? "Edit product" : "New product"}
+          </ThemedText>
+          {product ? <StatusPill status={product.status} /> : null}
         </View>
-        <KeyboardAwareScrollView contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: insets.bottom + 24 }}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 8 }}>
-            {photos.map((p) => (
-              <View key={p.uri} style={{ width: 84, height: 84, borderRadius: 10, overflow: "hidden" }}>
-                <Image source={{ uri: p.uri }} style={{ width: 84, height: 84 }} />
-                {p.uploading ? (
-                  <View style={{ position: "absolute", inset: 0, backgroundColor: "#0008",
-                    alignItems: "center", justifyContent: "center" }}>
-                    <ThemedText type="small" style={{ color: "#fff" }}>…</ThemedText>
-                  </View>
-                ) : null}
-                <Pressable accessibilityLabel="Remove photo"
-                  onPress={() => setPhotos((c) => c.filter((x) => x.uri !== p.uri))}
-                  style={{ position: "absolute", top: 2, right: 2, backgroundColor: "#000a",
-                    borderRadius: 10, padding: 2 }}>
-                  <Ionicons name="close" size={14} color="#fff" />
+        {loadError ? (
+          <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />
+        ) : (
+          <KeyboardAwareScrollView contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: insets.bottom + 24 }}>
+            {product && product.publishIssues.length > 0 ? (
+              <View style={{ backgroundColor: theme.warningSurface, borderRadius: 12, padding: 12, gap: 6 }}>
+                <ThemedText type="smallBold" style={{ color: theme.warning }}>Before this can be published</ThemedText>
+                {product.publishIssues.map((issue) => (
+                  <ThemedText key={issue} type="small" style={{ color: theme.text }}>
+                    • {publishIssueLabel(issue)}
+                  </ThemedText>
+                ))}
+              </View>
+            ) : null}
+            {marketError ? (
+              <View style={{ backgroundColor: theme.errorSurface, borderRadius: 12, padding: 12, gap: 6 }}>
+                <ThemedText type="small" style={{ color: theme.error }}>{marketError}</ThemedText>
+                <Pressable onPress={() => { setLoading(true); void load(); }}>
+                  <ThemedText type="smallBold" style={{ color: theme.primary }}>Retry</ThemedText>
                 </Pressable>
               </View>
-            ))}
-            {photos.length < MAX_PHOTOS ? (
-              <Pressable onPress={() => void addPhotos()} accessibilityLabel="Add photos"
-                style={{ width: 84, height: 84, borderRadius: 10, borderWidth: 1,
-                  borderColor: theme.border, borderStyle: "dashed",
-                  alignItems: "center", justifyContent: "center" }}>
-                <Ionicons name="camera-outline" size={24} color={theme.textMuted} />
-              </Pressable>
             ) : null}
-          </ScrollView>
 
-          <TextInput value={name} onChangeText={setName} placeholder="Title" placeholderTextColor={theme.textMuted} style={input} />
-          <TextInput value={description} onChangeText={setDescription} placeholder="Description" multiline
-            placeholderTextColor={theme.textMuted} style={[input, { minHeight: 90, textAlignVertical: "top" }]} />
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <TextInput value={brand} onChangeText={setBrand} placeholder="Brand (optional)"
-              placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
-            <TextInput value={tags} onChangeText={setTags} placeholder="Tags, comma-separated"
-              placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
-          </View>
+            <PhotoStrip photos={photos} max={MAX_PHOTOS} onAdd={() => void addPhotos()}
+              onRemove={(key) => setPhotos((c) => c.filter((x) => x.key !== key))} />
 
-          <ThemedText type="small" style={{ color: theme.textSecondary }}>Category</ThemedText>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {categories.map((c) => (
-              <Chip key={c.id} label={c.name} selected={categoryId === c.id}
-                onPress={() => setCategoryId(c.id)} />
-            ))}
-          </View>
-          <ThemedText type="small" style={{ color: theme.textSecondary }}>Condition</ThemedText>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {CONDITIONS.map((c) => (
-              <Chip key={c} label={c.replaceAll("_", " ").toLowerCase()} selected={condition === c}
-                onPress={() => setCondition(c)} />
-            ))}
-          </View>
-
-          {/* Product-level attributes defined by the chosen category (color, material…) */}
-          {productDefs.map((d) => (
-            <View key={d.id} style={{ gap: 6 }}>
-              <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                {d.displayName}{d.required ? " *" : ""}
-              </ThemedText>
-              {d.dataType === "ENUM" ? (
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                  {d.options.map((o) => (
-                    <Chip key={o.id} label={o.displayValue}
-                      selected={productAttrs[d.attributeKey] === o.optionKey}
-                      onPress={() => setProductAttrs((c) => ({
-                        ...c,
-                        [d.attributeKey]: c[d.attributeKey] === o.optionKey ? "" : o.optionKey,
-                      }))} />
-                  ))}
-                </View>
-              ) : d.dataType === "BOOLEAN" ? (
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  {(["true", "false"] as const).map((b) => (
-                    <Chip key={b} label={b === "true" ? "Yes" : "No"}
-                      selected={productAttrs[d.attributeKey] === b}
-                      onPress={() => setProductAttrs((c) => ({ ...c, [d.attributeKey]: b }))} />
-                  ))}
-                </View>
-              ) : (
-                <TextInput
-                  value={productAttrs[d.attributeKey] ?? ""}
-                  onChangeText={(t) => setProductAttrs((c) => ({ ...c, [d.attributeKey]: t }))}
-                  placeholder={d.dataType === "DATE" ? "YYYY-MM-DD" : d.displayName}
-                  keyboardType={d.dataType === "NUMBER" ? "decimal-pad" : "default"}
-                  autoCapitalize="none"
-                  placeholderTextColor={theme.textMuted} style={input} />
-              )}
+            <TextInput value={name} onChangeText={setName} placeholder="Title" placeholderTextColor={theme.textMuted} style={input} />
+            <TextInput value={description} onChangeText={setDescription} placeholder="Description" multiline
+              placeholderTextColor={theme.textMuted} style={[input, { minHeight: 90, textAlignVertical: "top" }]} />
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <TextInput value={brand} onChangeText={setBrand} placeholder="Brand (optional)"
+                placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
+              <TextInput value={tags} onChangeText={setTags} placeholder="Tags, comma-separated"
+                placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
             </View>
-          ))}
 
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-            <ThemedText type="small" style={{ color: theme.textSecondary }}>Variants</ThemedText>
-            <Pressable onPress={() => setVariants((c) => [...c, newVariant()])}>
-              <ThemedText type="link" style={{ color: theme.primary }}>+ Add variant</ThemedText>
-            </Pressable>
-          </View>
-          {variants.map((v, i) => (
-            <View key={v.key} style={{ backgroundColor: theme.backgroundElement,
-              borderRadius: 12, padding: 12, gap: 8 }}>
-              {/* Variant-level attributes (Color, Size…) — these name the variant */}
-              {variantDefs.map((d) => (
-                <View key={d.id} style={{ gap: 4 }}>
-                  <ThemedText type="small" style={{ color: theme.textMuted, fontSize: 11 }}>
-                    {d.displayName}{d.required ? " *" : ""}
-                  </ThemedText>
-                  {d.dataType === "ENUM" ? (
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                      {d.options.map((o) => (
-                        <Chip key={o.id} label={o.displayValue}
-                          selected={v.attrs[d.id] === o.id}
-                          onPress={() => updateVariant(v.key, {
-                            attrs: { ...v.attrs, [d.id]: v.attrs[d.id] === o.id ? "" : o.id },
-                          })} />
-                      ))}
-                    </View>
-                  ) : (
-                    <TextInput value={v.attrs[d.id] ?? ""}
-                      onChangeText={(t) => updateVariant(v.key, { attrs: { ...v.attrs, [d.id]: t } })}
-                      placeholder={d.dataType === "DATE" ? "YYYY-MM-DD" : d.displayName}
-                      keyboardType={d.dataType === "NUMBER" ? "decimal-pad" : "default"}
-                      autoCapitalize="none"
-                      placeholderTextColor={theme.textMuted} style={input} />
-                  )}
-                </View>
+            <ThemedText type="small" style={{ color: theme.textSecondary }}>Category</ThemedText>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {categoryMissing && product ? (
+                <Chip label={product.categoryName} selected={categoryId === product.categoryId}
+                  onPress={() => setCategoryId(product.categoryId)} />
+              ) : null}
+              {categories.map((c) => (
+                <Chip key={c.id} label={c.name} selected={categoryId === c.id}
+                  onPress={() => setCategoryId(c.id)} />
               ))}
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <TextInput value={v.label} onChangeText={(t) => updateVariant(v.key, { label: t })}
-                  placeholder={variantDefs.length
-                    ? "Variant name (optional — auto from options)"
-                    : i === 0 ? "Variant label (e.g. Default)" : `Variant ${i + 1} label`}
-                  placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
-                {variants.length > 1 ? (
-                  <Pressable accessibilityLabel="Remove variant"
-                    onPress={() => setVariants((c) => c.filter((x) => x.key !== v.key))}>
-                    <Ionicons name="trash-outline" size={18} color={theme.error} />
-                  </Pressable>
-                ) : null}
-              </View>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <TextInput value={v.price} onChangeText={(t) => updateVariant(v.key, { price: t })}
-                  placeholder={`Price (${market?.defaultCurrency ?? ""})`} keyboardType="decimal-pad"
-                  placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
-                <TextInput value={v.compareAt} onChangeText={(t) => updateVariant(v.key, { compareAt: t })}
-                  placeholder="Compare-at (optional)" keyboardType="decimal-pad"
-                  placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
-              </View>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <TextInput value={v.stock} onChangeText={(t) => updateVariant(v.key, { stock: t })}
-                  placeholder="Stock" keyboardType="number-pad"
-                  placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
-                <TextInput value={v.weightGrams} onChangeText={(t) => updateVariant(v.key, { weightGrams: t })}
-                  placeholder="Weight g (optional)" keyboardType="number-pad"
-                  placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
-              </View>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <TextInput value={v.sku} onChangeText={(t) => updateVariant(v.key, { sku: t })}
-                  placeholder="SKU (optional)" autoCapitalize="characters"
-                  placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
-                <TextInput value={v.barcode} onChangeText={(t) => updateVariant(v.key, { barcode: t })}
-                  placeholder="Barcode (optional)" autoCapitalize="none"
-                  placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
-              </View>
-              <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-                <ThemedText type="small" style={{ color: theme.textMuted, fontSize: 11 }}>
-                  Parcel mm
-                </ThemedText>
-                <TextInput value={v.lengthMm} onChangeText={(t) => updateVariant(v.key, { lengthMm: t })}
-                  placeholder="L" keyboardType="number-pad"
-                  placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
-                <TextInput value={v.widthMm} onChangeText={(t) => updateVariant(v.key, { widthMm: t })}
-                  placeholder="W" keyboardType="number-pad"
-                  placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
-                <TextInput value={v.heightMm} onChangeText={(t) => updateVariant(v.key, { heightMm: t })}
-                  placeholder="H" keyboardType="number-pad"
-                  placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
-              </View>
             </View>
-          ))}
+            <ThemedText type="small" style={{ color: theme.textSecondary }}>Condition</ThemedText>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {CONDITIONS.map((c) => (
+                <Chip key={c} label={c.replaceAll("_", " ").toLowerCase()} selected={condition === c}
+                  onPress={() => setCondition(c)} />
+              ))}
+            </View>
 
-          <PrimaryButton label="Save product" onPress={() => void save()} loading={saving} />
-        </KeyboardAwareScrollView>
+            {/* Product-level attributes defined by the chosen category (color, material…) */}
+            {productDefs.map((d) => (
+              <View key={d.id} style={{ gap: 6 }}>
+                <ThemedText type="small" style={{ color: theme.textSecondary }}>
+                  {d.displayName}{d.required ? " *" : ""}
+                </ThemedText>
+                {d.dataType === "ENUM" ? (
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                    {d.options.map((o) => (
+                      <Chip key={o.id} label={o.displayValue}
+                        selected={productAttrs[d.attributeKey] === o.optionKey}
+                        onPress={() => setProductAttrs((c) => ({
+                          ...c,
+                          [d.attributeKey]: c[d.attributeKey] === o.optionKey ? "" : o.optionKey,
+                        }))} />
+                    ))}
+                  </View>
+                ) : d.dataType === "BOOLEAN" ? (
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    {(["true", "false"] as const).map((b) => (
+                      <Chip key={b} label={b === "true" ? "Yes" : "No"}
+                        selected={productAttrs[d.attributeKey] === b}
+                        onPress={() => setProductAttrs((c) => ({ ...c, [d.attributeKey]: b }))} />
+                    ))}
+                  </View>
+                ) : (
+                  <TextInput
+                    value={productAttrs[d.attributeKey] ?? ""}
+                    onChangeText={(t) => setProductAttrs((c) => ({ ...c, [d.attributeKey]: t }))}
+                    placeholder={d.dataType === "DATE" ? "YYYY-MM-DD" : d.displayName}
+                    keyboardType={d.dataType === "NUMBER" ? "decimal-pad" : "default"}
+                    autoCapitalize="none"
+                    placeholderTextColor={theme.textMuted} style={input} />
+                )}
+              </View>
+            ))}
+
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <ThemedText type="small" style={{ color: theme.textSecondary }}>
+                Variants{market ? ` · prices for ${market.countryName}` : ""}
+              </ThemedText>
+              <Pressable onPress={() => setVariants((c) => [...c, newVariant()])}>
+                <ThemedText type="link" style={{ color: theme.primary }}>+ Add variant</ThemedText>
+              </Pressable>
+            </View>
+            {variants.map((v, i) => (
+              <VariantCard key={v.key} variant={v} index={i} variantDefs={variantDefs}
+                currencyCode={market?.defaultCurrency ?? null} canRemove={variants.length > 1}
+                onChange={(patch) => updateVariant(v.key, patch)}
+                onRemove={() => setVariants((c) => c.filter((x) => x.key !== v.key))} />
+            ))}
+
+            <PrimaryButton label={isEdit ? "Save changes" : "Save product"} onPress={() => void save()} loading={saving} />
+          </KeyboardAwareScrollView>
+        )}
       </SafeAreaView>
     </ThemedView>
   );

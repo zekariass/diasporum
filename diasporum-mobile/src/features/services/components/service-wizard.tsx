@@ -2,6 +2,7 @@
  * Service Marketplace onboarding wizard — the same step-by-step chrome used
  * for customer (request) and provider onboarding: segmented progress header,
  * a question block per step, card/row pickers and a Continue footer.
+ * Theme-aware (light + dark) via useTheme tokens and the kit's brand fill.
  */
 import React, { useEffect, useState, type ComponentProps } from "react";
 import {
@@ -21,8 +22,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
+import { useColorScheme } from "@/hooks/use-color-scheme";
 import { BrandColors } from "@/shared/theme/colors";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { SERVICE_GUTTER, useBrandFill } from "./service-ui";
 
 export type WizardIcon = ComponentProps<typeof Ionicons>["name"];
 
@@ -39,6 +42,8 @@ export function WizardScaffold({
   continueLabel = "Continue",
   submitting = false,
   onContinue,
+  stepLabel,
+  footerNote,
   children,
 }: {
   step: number;
@@ -49,9 +54,14 @@ export function WizardScaffold({
   continueLabel?: string;
   submitting?: boolean;
   onContinue: () => void;
+  /** Name of the current step, shown under the stage title. */
+  stepLabel?: string;
+  /** Small muted line above the Continue button. */
+  footerNote?: string;
   children: React.ReactNode;
 }) {
   const theme = useTheme();
+  const fill = useBrandFill();
   const insets = useSafeAreaInsets();
   const [keyboardOpen, setKeyboardOpen] = useState(false);
 
@@ -90,10 +100,25 @@ export function WizardScaffold({
             <Ionicons name="chevron-back" size={20} color={theme.text} />
           </Pressable>
           <View style={styles.stageHeading}>
-            <Ionicons name="construct-outline" size={17} color={theme.primary} />
-            <ThemedText style={styles.stageTitle} numberOfLines={1}>
-              {title}
-            </ThemedText>
+            <View style={styles.stageTitleRow}>
+              <Ionicons name="construct-outline" size={16} color={theme.primary} />
+              <ThemedText
+                style={styles.stageTitle}
+                numberOfLines={1}
+                accessibilityRole="header"
+              >
+                {title}
+              </ThemedText>
+            </View>
+            {stepLabel ? (
+              <ThemedText
+                style={styles.stepLabel}
+                themeColor="textSecondary"
+                numberOfLines={1}
+              >
+                {stepLabel}
+              </ThemedText>
+            ) : null}
           </View>
           <ThemedText
             type="small"
@@ -106,7 +131,7 @@ export function WizardScaffold({
         <View
           style={styles.segments}
           accessibilityRole="progressbar"
-          accessibilityLabel={`Step ${step + 1} of ${total}`}
+          accessibilityLabel={`Step ${step + 1} of ${total}${stepLabel ? `: ${stepLabel}` : ""}`}
           accessibilityValue={{ min: 0, max: total, now: step + 1 }}
         >
           {Array.from({ length: total }, (_, index) => (
@@ -117,7 +142,7 @@ export function WizardScaffold({
                 index === step && styles.segmentCurrent,
                 {
                   backgroundColor:
-                    index <= step ? theme.primary : theme.backgroundElement,
+                    index <= step ? fill : theme.backgroundSelected,
                 },
               ]}
             />
@@ -138,22 +163,36 @@ export function WizardScaffold({
           styles.footer,
           {
             borderTopColor: theme.border,
+            backgroundColor: theme.background,
             paddingBottom: keyboardOpen
               ? Spacing.two
-              : Math.max(Spacing.four, insets.bottom + Spacing.two),
+              : Math.max(Spacing.three, insets.bottom + Spacing.two),
           },
         ]}
       >
+        {footerNote ? (
+          <ThemedText
+            type="small"
+            themeColor="textSecondary"
+            style={styles.footerNote}
+          >
+            {footerNote}
+          </ThemedText>
+        ) : null}
         <Pressable
           onPress={onContinue}
           disabled={!canContinue || submitting}
           accessibilityRole="button"
           accessibilityLabel={continueLabel}
-          accessibilityState={{ disabled: !canContinue, busy: submitting }}
+          accessibilityState={{
+            disabled: !canContinue || submitting,
+            busy: submitting,
+          }}
           style={({ pressed }) => [
             styles.continue,
-            { backgroundColor: BrandColors.primary },
-            (pressed || !canContinue) && styles.continueDim,
+            { backgroundColor: fill },
+            !canContinue && styles.continueDim,
+            pressed && styles.pressed,
           ]}
         >
           {submitting ? (
@@ -192,7 +231,9 @@ export function WizardQuestion({
       >
         <Ionicons name={icon} size={24} color={theme.primary} />
       </View>
-      <ThemedText style={styles.questionTitle}>{title}</ThemedText>
+      <ThemedText style={styles.questionTitle} accessibilityRole="header">
+        {title}
+      </ThemedText>
       {description ? (
         <ThemedText
           style={styles.questionDescription}
@@ -228,17 +269,20 @@ export function WizardStepTransition({
   }, [step, progress]);
   return (
     <Animated.View
-      style={{
-        opacity: progress,
-        transform: [
-          {
-            translateX: progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [direction * 28, 0],
-            }),
-          },
-        ],
-      }}
+      style={[
+        styles.transition,
+        {
+          opacity: progress,
+          transform: [
+            {
+              translateX: progress.interpolate({
+                inputRange: [0, 1],
+                outputRange: [direction * 28, 0],
+              }),
+            },
+          ],
+        },
+      ]}
     >
       {children}
     </Animated.View>
@@ -264,6 +308,8 @@ export function WizardImageCard({
   onPress: () => void;
 }) {
   const theme = useTheme();
+  const fill = useBrandFill();
+  const dark = useColorScheme() === "dark";
   const [failed, setFailed] = useState(false);
   return (
     <Pressable
@@ -273,11 +319,19 @@ export function WizardImageCard({
       accessibilityState={{ selected }}
       style={({ pressed }) => [
         styles.imageCard,
-        { borderColor: selected ? theme.primary : theme.border },
+        {
+          borderColor: selected ? theme.primary : theme.border,
+          backgroundColor: selected ? theme.primarySurface : theme.background,
+        },
         pressed && styles.pressed,
       ]}
     >
-      <View style={[styles.imageCardArt, { backgroundColor: tint }]}>
+      <View
+        style={[
+          styles.imageCardArt,
+          { backgroundColor: dark ? theme.surface : tint },
+        ]}
+      >
         {image && !failed ? (
           <Image
             source={{ uri: image }}
@@ -288,7 +342,11 @@ export function WizardImageCard({
             accessibilityIgnoresInvertColors
           />
         ) : (
-          <Ionicons name={icon} size={30} color={BrandColors.primaryDark} />
+          <Ionicons
+            name={icon}
+            size={30}
+            color={dark ? theme.primary : theme.primaryDark}
+          />
         )}
       </View>
       <View style={styles.imageCardBody}>
@@ -305,8 +363,8 @@ export function WizardImageCard({
         ) : null}
       </View>
       {selected ? (
-        <View style={[styles.imageCardCheck, { backgroundColor: BrandColors.primary }]}>
-          <Ionicons name="checkmark" size={12} color={BrandColors.white} />
+        <View style={[styles.imageCardCheck, { backgroundColor: fill }]}>
+          <Ionicons name="checkmark" size={13} color={BrandColors.white} />
         </View>
       ) : null}
     </Pressable>
@@ -350,6 +408,7 @@ export function WizardOptionRow({
   onPress: () => void;
 }) {
   const theme = useTheme();
+  const fill = useBrandFill();
   return (
     <Pressable
       onPress={onPress}
@@ -371,7 +430,7 @@ export function WizardOptionRow({
         <View
           style={[
             styles.rowIcon,
-            { backgroundColor: selected ? BrandColors.primary : theme.background },
+            { backgroundColor: selected ? fill : theme.background },
           ]}
         >
           <Ionicons
@@ -400,7 +459,7 @@ export function WizardOptionRow({
           color={theme.textSecondary}
         />
       ) : selected ? (
-        <Ionicons name="checkmark-circle" size={20} color={theme.primary} />
+        <Ionicons name="checkmark-circle" size={22} color={theme.primary} />
       ) : (
         <View style={[styles.rowCircle, { borderColor: theme.border }]} />
       )}
@@ -419,6 +478,7 @@ export function WizardChip({
   onPress: () => void;
 }) {
   const theme = useTheme();
+  const fill = useBrandFill();
   return (
     <Pressable
       onPress={onPress}
@@ -428,16 +488,24 @@ export function WizardChip({
       style={({ pressed }) => [
         styles.chip,
         {
-          backgroundColor: selected ? BrandColors.primary : theme.backgroundElement,
-          borderColor: selected ? BrandColors.primary : theme.border,
+          backgroundColor: selected ? fill : theme.backgroundElement,
+          borderColor: selected ? fill : theme.border,
         },
         pressed && styles.pressed,
       ]}
     >
       {selected ? (
         <Ionicons name="checkmark" size={14} color={BrandColors.white} />
-      ) : null}
-      <ThemedText style={[styles.chipText, selected && styles.chipTextActive]}>
+      ) : (
+        <Ionicons name="add" size={14} color={theme.textSecondary} />
+      )}
+      <ThemedText
+        style={[
+          styles.chipText,
+          { color: selected ? BrandColors.white : theme.text },
+        ]}
+        numberOfLines={1}
+      >
         {label}
       </ThemedText>
     </Pressable>
@@ -448,15 +516,30 @@ export function WizardChip({
 export function WizardFieldLabel({
   label,
   required = false,
+  detail,
 }: {
   label: string;
   required?: boolean;
+  /** Optional muted text on the right (e.g. "3 selected"). */
+  detail?: string;
 }) {
+  const theme = useTheme();
   return (
-    <ThemedText style={styles.fieldLabel}>
-      {label}
-      {required ? " *" : ""}
-    </ThemedText>
+    <View style={styles.fieldLabelRow}>
+      <ThemedText style={styles.fieldLabel} accessibilityRole="header">
+        {label}
+        {required ? (
+          <ThemedText style={[styles.fieldLabel, { color: theme.error }]}>
+            {" *"}
+          </ThemedText>
+        ) : null}
+      </ThemedText>
+      {detail ? (
+        <ThemedText type="small" themeColor="textSecondary">
+          {detail}
+        </ThemedText>
+      ) : null}
+    </View>
   );
 }
 
@@ -472,8 +555,14 @@ export function WizardSummaryRow({
 }) {
   const theme = useTheme();
   return (
-    <View style={[styles.summaryRow, { borderBottomColor: theme.border }]}>
-      <Ionicons name={icon} size={16} color={theme.primary} />
+    <View
+      style={[styles.summaryRow, { borderBottomColor: theme.border }]}
+      accessible
+      accessibilityLabel={`${label}: ${value}`}
+    >
+      <View style={[styles.summaryIcon, { backgroundColor: theme.primarySurface }]}>
+        <Ionicons name={icon} size={15} color={theme.primary} />
+      </View>
       <ThemedText
         type="small"
         themeColor="textSecondary"
@@ -484,7 +573,7 @@ export function WizardSummaryRow({
       <ThemedText
         type="small"
         style={styles.summaryValue}
-        numberOfLines={2}
+        numberOfLines={3}
       >
         {value}
       </ThemedText>
@@ -496,41 +585,45 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   header: {
     gap: Spacing.three,
-    paddingHorizontal: 6,
+    paddingHorizontal: SERVICE_GUTTER,
     paddingTop: Spacing.three,
     paddingBottom: Spacing.two,
   },
   headerRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
   backButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
   },
-  stageHeading: {
-    flex: 1,
+  stageHeading: { flex: 1, alignItems: "center", gap: 1 },
+  stageTitleRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: Spacing.one,
   },
-  stageTitle: { fontSize: 14, fontWeight: "700", flexShrink: 1 },
-  counter: { fontWeight: "600", width: 44, textAlign: "right" },
+  stageTitle: { fontSize: 15, lineHeight: 20, fontWeight: "800", flexShrink: 1 },
+  stepLabel: { fontSize: 12, lineHeight: 16, fontWeight: "600" },
+  counter: { fontWeight: "700", width: 48, textAlign: "right" },
   segments: { flexDirection: "row", gap: Spacing.one },
   segment: { flex: 1, height: 4, borderRadius: BorderRadius.full },
   segmentCurrent: { height: 6, marginTop: -1 },
   content: {
     paddingVertical: Spacing.four,
-    paddingHorizontal: 6,
+    paddingHorizontal: SERVICE_GUTTER,
     paddingBottom: Spacing.six,
     gap: Spacing.three,
   },
+  transition: { gap: Spacing.three },
   footer: {
-    paddingTop: Spacing.four,
-    paddingHorizontal: 6,
+    paddingTop: Spacing.three,
+    paddingHorizontal: SERVICE_GUTTER,
     borderTopWidth: StyleSheet.hairlineWidth,
+    gap: Spacing.two,
   },
+  footerNote: { textAlign: "center" },
   continue: {
     minHeight: 54,
     borderRadius: BorderRadius.full,
@@ -539,9 +632,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: Spacing.two,
   },
-  continueDim: { opacity: 0.55 },
+  continueDim: { opacity: 0.5 },
   continueText: { color: BrandColors.white, fontSize: 16, fontWeight: "700" },
-  pressed: { opacity: 0.75, transform: [{ scale: 0.98 }] },
+  pressed: { opacity: 0.8, transform: [{ scale: 0.98 }] },
   question: { gap: Spacing.two, marginBottom: Spacing.one },
   questionIcon: {
     width: 52,
@@ -554,12 +647,12 @@ const styles = StyleSheet.create({
   questionTitle: {
     fontSize: 24,
     lineHeight: 30,
-    fontWeight: "700",
+    fontWeight: "800",
     letterSpacing: -0.3,
   },
   questionDescription: { fontSize: 15, lineHeight: 22 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.three },
-  gridItem: { flexBasis: "46%", flexGrow: 1 },
+  gridItem: { flexBasis: "45%", flexGrow: 1 },
   gridItemWide: { flexBasis: "100%" },
   imageCard: {
     borderWidth: 1.5,
@@ -572,15 +665,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  imageCardBody: { padding: Spacing.two, gap: 2, minHeight: 52 },
-  imageCardLabel: { fontSize: 14, fontWeight: "700" },
+  imageCardBody: { padding: Spacing.two + 2, gap: 2, minHeight: 52 },
+  imageCardLabel: { fontSize: 14, lineHeight: 19, fontWeight: "700" },
   imageCardCheck: {
     position: "absolute",
     top: 8,
     right: 8,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -611,19 +704,31 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderRadius: BorderRadius.full,
     paddingHorizontal: Spacing.three,
-    paddingVertical: 10,
+    minHeight: 40,
+    maxWidth: "100%",
   },
-  chipText: { fontSize: 14, fontWeight: "600" },
-  chipTextActive: { color: BrandColors.white },
-  fieldLabel: { fontSize: 15, fontWeight: "600" },
+  chipText: { fontSize: 14, fontWeight: "600", flexShrink: 1 },
+  fieldLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: Spacing.two,
+  },
+  fieldLabel: { fontSize: 15, lineHeight: 21, fontWeight: "700" },
   summaryRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.two,
-    paddingVertical: Spacing.two,
+    gap: Spacing.two + 2,
+    paddingVertical: Spacing.two + 2,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  summaryLabel: { width: 92 },
+  summaryIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  summaryLabel: { width: 84 },
   summaryValue: { flex: 1, fontWeight: "600", textAlign: "right" },
 });
-

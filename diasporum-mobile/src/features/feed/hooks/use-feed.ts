@@ -1,13 +1,19 @@
 /**
- * Feed state hook — cursor pagination, mode + category filtering,
- * community switching. Single source of truth for the community feed.
+ * Feed state hook — cursor pagination, mode + category filtering, the
+ * Help / Polls post-type filter and community switching. Single source of
+ * truth for the community feed.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { createFeedApi } from "../services/feed-api";
 import { useSession } from "@/core/session/session-provider";
-import type { FeedItem, FeedMode, CategoryView } from "../types/feed-types";
+import type {
+  CategoryView,
+  FeedItem,
+  FeedMode,
+  FeedPostFilter,
+} from "../types/feed-types";
 import { ApiError } from "@/core/api/api-error";
 import { subscribeFeedUpdates } from "../utils/feed-updates";
 
@@ -21,7 +27,14 @@ interface FeedState {
   hasMore: boolean;
   mode: FeedMode;
   categoryId: string | null;
+  postType: FeedPostFilter | null;
   categories: CategoryView[];
+}
+
+interface FeedQuery {
+  mode: FeedMode;
+  categoryId: string | null;
+  postType: FeedPostFilter | null;
 }
 
 const initial: FeedState = {
@@ -34,6 +47,7 @@ const initial: FeedState = {
   hasMore: true,
   mode: "FOR_YOU",
   categoryId: null,
+  postType: null,
   categories: [],
 };
 
@@ -56,12 +70,8 @@ export function useFeed() {
   const communityId = session?.activeCommunityId ?? "";
 
   const fetch = useCallback(
-    async (
-      mode: FeedMode,
-      categoryId: string | null,
-      cursor: string | null,
-      append: boolean,
-    ) => {
+    async (query: FeedQuery, cursor: string | null, append: boolean) => {
+      const { mode, categoryId, postType } = query;
       if (requestRef.current) {
         // A request is in flight — queue non-append calls so refreshes and
         // category/mode switches aren't swallowed (which would leave the
@@ -69,7 +79,7 @@ export function useFeed() {
         if (!append) {
           queuedFetch.current = () => {
             setState((s) => ({ ...s, refreshing: true }));
-            void fetch(mode, categoryId, cursor, append);
+            void fetch(query, cursor, append);
           };
         }
         return;
@@ -82,12 +92,21 @@ export function useFeed() {
         error: null,
       }));
       try {
-        const page = await feedApi.communityFeed(
-          communityId,
-          mode,
-          categoryId ?? undefined,
-          cursor ?? undefined,
-        );
+        // Following spans every community the viewer can read, so it has no
+        // community or category filter. The Help / Polls filter always reads
+        // the community feed (server-side post-type filter).
+        const page =
+          mode === "FOLLOWING" && !postType
+            ? await feedApi.followingFeed(cursor ?? undefined)
+            : await feedApi.communityFeed(
+                communityId,
+                mode === "FOLLOWING" ? "FOR_YOU" : mode,
+                postType ? undefined : (categoryId ?? undefined),
+                cursor ?? undefined,
+                20,
+                undefined,
+                postType ?? undefined,
+              );
         setState((s) => ({
           ...s,
           items: append
@@ -128,21 +147,53 @@ export function useFeed() {
 
   const loadMore = useCallback(() => {
     if (state.hasMore && !state.loadingMore && !state.loading)
-      void fetch(state.mode, state.categoryId, state.cursor, true);
+      void fetch(
+        { mode: state.mode, categoryId: state.categoryId, postType: state.postType },
+        state.cursor,
+        true,
+      );
   }, [state, fetch]);
 
   const refresh = useCallback(() => {
     setState((s) => ({ ...s, refreshing: true, cursor: null, hasMore: true }));
-    void fetch(state.mode, state.categoryId, null, false);
-  }, [state.mode, state.categoryId, fetch]);
+    void fetch(
+      { mode: state.mode, categoryId: state.categoryId, postType: state.postType },
+      null,
+      false,
+    );
+  }, [state.mode, state.categoryId, state.postType, fetch]);
 
   const setMode = useCallback(
     (mode: FeedMode) => {
       if (mode === state.mode) return;
       setState((s) => ({ ...s, mode, items: [], cursor: null, hasMore: true }));
-      void fetch(mode, state.categoryId, null, false);
+      void fetch(
+        { mode, categoryId: state.categoryId, postType: state.postType },
+        null,
+        false,
+      );
     },
-    [state.mode, state.categoryId, fetch],
+    [state.mode, state.categoryId, state.postType, fetch],
+  );
+
+  /** Help / Polls tabs: narrow the feed to one post type (null = everything). */
+  const setPostType = useCallback(
+    (postType: FeedPostFilter | null) => {
+      if (postType === state.postType) return;
+      setState((s) => ({
+        ...s,
+        postType,
+        items: [],
+        cursor: null,
+        hasMore: true,
+      }));
+      void fetch(
+        { mode: state.mode, categoryId: state.categoryId, postType },
+        null,
+        false,
+      );
+    },
+    [state.mode, state.categoryId, state.postType, fetch],
   );
 
   const setCategory = useCallback(
@@ -154,9 +205,13 @@ export function useFeed() {
         cursor: null,
         hasMore: true,
       }));
-      void fetch(state.mode, categoryId, null, false);
+      void fetch(
+        { mode: state.mode, categoryId, postType: state.postType },
+        null,
+        false,
+      );
     },
-    [state.mode, fetch],
+    [state.mode, state.postType, fetch],
   );
 
   // Load FEED categories for the active community's destination country.
@@ -196,13 +251,17 @@ export function useFeed() {
       prevCommunityId.current = communityId;
       setState({ ...initial });
       setDestCountryId(null);
-      void fetch("FOR_YOU", null, null, false);
+      void fetch(
+        { mode: "FOR_YOU", categoryId: null, postType: null },
+        null,
+        false,
+      );
     }
   }, [communityId, fetch]);
 
   // Initial load
   useEffect(() => {
-    void fetch("FOR_YOU", null, null, false);
+    void fetch({ mode: "FOR_YOU", categoryId: null, postType: null }, null, false);
   }, [fetch]);
 
   // Mutations that update items in-place
@@ -271,19 +330,31 @@ export function useFeed() {
     [state.items, feedApi, updateItem],
   );
 
+  /** Optimistic removal; restores the post at its position if the delete fails. */
   const deletePost = useCallback(
-    async (postId: string) => {
+    async (postId: string): Promise<boolean> => {
+      const index = state.items.findIndex((i) => i.sourceId === postId);
+      const removed = index >= 0 ? state.items[index] : null;
       setState((s) => ({
         ...s,
         items: s.items.filter((i) => i.sourceId !== postId),
       }));
       try {
         await feedApi.deletePost(postId);
+        return true;
       } catch {
-        /* post already removed optimistically — silently re-fetch on next refresh */
+        if (removed) {
+          setState((s) => {
+            if (s.items.some((i) => i.sourceId === postId)) return s;
+            const items = [...s.items];
+            items.splice(Math.min(index, items.length), 0, removed);
+            return { ...s, items };
+          });
+        }
+        return false;
       }
     },
-    [feedApi],
+    [feedApi, state.items],
   );
 
   const updatePost = useCallback(
@@ -299,6 +370,7 @@ export function useFeed() {
     loadMore,
     setMode,
     setCategory,
+    setPostType,
     react,
     toggleSave,
     deletePost,

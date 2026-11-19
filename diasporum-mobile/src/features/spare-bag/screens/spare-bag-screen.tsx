@@ -14,14 +14,21 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { createSpareBagApi } from "../services/spare-bag-api";
 import type { Listing, ListingCounts, ListingType } from "../types/spare-bag-types";
 import { DiscoveryCardSkeleton, DiscoveryListingCard } from "../components/discovery-card";
+import { SponsoredCard } from "@/features/ads/components/sponsored-card";
+import { sponsoredRowKey, useSponsoredList } from "@/features/ads/hooks/use-sponsored-list";
 import { CreateListingSheet } from "../components/discovery-sheets";
 import { SafetyNotice, ScreenHeader } from "../components/spare-bag-ui";
-import { SpareBagMenuDrawer } from "../components/spare-bag-menu-drawer";
+import {
+  FeatureDrawerButton,
+  NavDrawerButton,
+} from "@/core/navigation/nav-drawer-button";
 
 const TABS: { value: ListingType; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
   { value: "SENDER_REQUEST", label: "Sender Requests", icon: "cube-outline" },
   { value: "PASSENGER_OFFER", label: "Traveller Offers", icon: "airplane-outline" },
 ];
+
+const listingKey = (item: Listing) => item.id;
 
 export default function SpareBagScreen() {
   const theme = useTheme();
@@ -31,6 +38,7 @@ export default function SpareBagScreen() {
   const api = useMemo(() => createSpareBagApi(apiClient), [apiClient]);
 
   const [items, setItems] = useState<Listing[]>([]);
+  const sponsored = useSponsoredList("SPARE_BAG_NATIVE", items, listingKey);
   const [tab, setTab] = useState<ListingType>("SENDER_REQUEST");
   const [counts, setCounts] = useState<ListingCounts | null>(null);
   const [loading, setLoading] = useState(true);
@@ -38,7 +46,6 @@ export default function SpareBagScreen() {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const requestSerial = useRef(0);
 
   const load = useCallback(() => {
@@ -197,18 +204,9 @@ export default function SpareBagScreen() {
       <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
         <ScreenHeader
           title="Spare Bag"
-          left={
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Spare Bag menu"
-              onPress={() => setMenuOpen(true)}
-              hitSlop={8}
-              style={({ pressed }) => [styles.menuButton, pressed && styles.pressed]}
-            >
-              <Ionicons name="menu" size={24} color={theme.text} />
-            </Pressable>
-          }
+          left={<NavDrawerButton background="transparent" />}
           right={
+            <View style={styles.headerRight}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Create a listing"
@@ -222,19 +220,28 @@ export default function SpareBagScreen() {
               <Ionicons name="add" size={19} color="#fff" />
               <ThemedText style={styles.createLabel}>Create</ThemedText>
             </Pressable>
+            {/* Spare Bag's feature drawer (registered in spare-bag/_layout) */}
+            <FeatureDrawerButton icon="menu-outline" label="Spare Bag menu" background="transparent" />
+            </View>
           }
         />
         <FlatList
-          data={items}
-          keyExtractor={(item) => item.id}
-          renderItem={({ item }) => (
-            <DiscoveryListingCard
-              client={apiClient}
-              listing={item}
-              onToggleSave={() => void toggleSave(item)}
-              saveLoading={savingId === item.id}
-            />
-          )}
+          data={sponsored.rows}
+          keyExtractor={sponsoredRowKey}
+          renderItem={({ item: row }) =>
+            row.kind === "ad" ? (
+              <SponsoredCard slot={row.slot} onPress={sponsored.open} style={styles.sponsored} />
+            ) : (
+              <DiscoveryListingCard
+                client={apiClient}
+                listing={row.item}
+                onToggleSave={() => void toggleSave(row.item)}
+                saveLoading={savingId === row.item.id}
+              />
+            )
+          }
+          onViewableItemsChanged={sponsored.onViewableItemsChanged}
+          viewabilityConfig={sponsored.viewabilityConfig}
           ListHeaderComponent={header}
           ListEmptyComponent={
             loading ? (
@@ -279,7 +286,6 @@ export default function SpareBagScreen() {
           }
         />
       </SafeAreaView>
-      {menuOpen ? <SpareBagMenuDrawer onClose={() => setMenuOpen(false)} /> : null}
       <CreateListingSheet
         visible={createOpen}
         onSelect={(type) =>
@@ -296,6 +302,8 @@ export default function SpareBagScreen() {
 }
 
 const styles = StyleSheet.create({
+  sponsored: { marginHorizontal: 0, marginVertical: 0 },
+  headerRight: { flexDirection: "row", alignItems: "center", gap: 6 },
   root: { flex: 1 },
   content: { padding: Spacing.three, paddingTop: Spacing.two, gap: Spacing.three, flexGrow: 1, width: "100%", maxWidth: 720, alignSelf: "center" },
   headerContent: { gap: Spacing.three, paddingBottom: Spacing.one },
@@ -308,7 +316,6 @@ const styles = StyleSheet.create({
   sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: Spacing.two },
   sectionTitle: { fontSize: 20, lineHeight: 26, fontWeight: "700" },
   seeAll: { flexDirection: "row", alignItems: "center", gap: 2 },
-  menuButton: { width: 36, height: 40, alignItems: "center", justifyContent: "center", marginLeft: -Spacing.two },
   createButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: Spacing.one, minHeight: 40, borderRadius: BorderRadius.full, paddingHorizontal: Spacing.three },
   createLabel: { color: "#fff", fontSize: 14, lineHeight: 20, fontWeight: "700" },
   errorBanner: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.two, borderRadius: BorderRadius.md, padding: Spacing.three },

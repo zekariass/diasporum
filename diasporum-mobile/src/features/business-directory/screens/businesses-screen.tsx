@@ -15,6 +15,12 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
+import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
+import {
+  FeatureDrawerButton,
+  NavDrawerButton,
+} from "@/core/navigation/nav-drawer-button";
+import { DirectoryRightDrawer } from "../components/directory-right-drawer";
 import { ThemedView } from "@/components/themed-view";
 import { ApiError } from "@/core/api/api-error";
 import { useSession } from "@/core/session/session-provider";
@@ -180,6 +186,28 @@ export default function BusinessesScreen() {
     void loadPage();
   }, [loadPage]);
 
+  // Directory's feature drawer (before the loading early-return so hooks
+  // stay in order): sorting, visibility, trust and category filters + menu.
+  // businesses/_layout supplies the menu-only fallback for sub-screens.
+  useFeatureRightDrawer(
+    <DirectoryRightDrawer
+      discovery={{
+        sort,
+        onSort: (value) => {
+          setSort(value);
+          if (value === "distance") setShowNearby(true);
+        },
+        communityOnly: activeCommunityId ? communityOnly : null,
+        onCommunityOnly: setCommunityOnly,
+        verifiedOnly,
+        onVerifiedOnly: setVerifiedOnly,
+        categories,
+        categoryId,
+        onCategory: setCategoryId,
+      }}
+    />,
+  );
+
   if (loading && items.length === 0 && !refreshing) return <LoadingScreen />;
 
   return (
@@ -187,7 +215,10 @@ export default function BusinessesScreen() {
       <StatusBar style="auto" />
       <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
-          <ThemedText type="title">Businesses</ThemedText>
+          <View style={styles.headerLead}>
+            <NavDrawerButton />
+            <ThemedText type="title">Businesses</ThemedText>
+          </View>
           <View style={styles.headerActions}>
             <HeaderButton
               label="Saved businesses"
@@ -205,6 +236,7 @@ export default function BusinessesScreen() {
               onPress={() => router.push("/(app)/businesses/create" as never)}
               primary
             />
+            <FeatureDrawerButton icon="options-outline" label="Directory filters and menu" />
           </View>
         </View>
 
@@ -432,6 +464,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerActions: { flexDirection: "row", gap: Spacing.two },
+  headerLead: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
   headerButton: {
     width: 36,
     height: 36,

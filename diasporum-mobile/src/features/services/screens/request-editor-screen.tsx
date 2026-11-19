@@ -15,8 +15,8 @@ import * as Location from "expo-location";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
-import { PrimaryButton } from "@/shared/components/primary-button";
 import { FormInput } from "@/shared/components/form-input";
+import { DatePickerField } from "@/shared/components/date-picker-field";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { useSession } from "@/core/session/session-provider";
 import { ApiError } from "@/core/api/api-error";
@@ -33,13 +33,24 @@ import type {
   ServiceRequestInput,
 } from "../types/service-marketplace-types";
 import {
+  BottomActionBar,
   Card,
-  LeadMarketplaceNotice,
+  Chip,
+  InlineAlert,
+  Notice,
   ScreenHeader,
   SectionLabel,
   SelectField,
+  ServiceButton,
+  ServiceRequestImage,
   serviceStyles,
 } from "../components/service-ui";
+import {
+  endOfLocalDayIso,
+  formatBudget,
+  formatServiceDate,
+  toLocalDateOnly,
+} from "../utils/service-format";
 import { categoryVisual } from "../utils/category-visuals";
 import {
   childrenOf,
@@ -60,6 +71,19 @@ import {
 } from "../components/service-wizard";
 
 export const MAX_REQUEST_IMAGES = 5;
+
+/** Coordinates need a minus sign — iOS decimal-pad has none. */
+export const COORDINATE_KEYBOARD = Platform.select({
+  ios: "numbers-and-punctuation",
+  default: "numeric",
+} as const);
+
+/** Input helpers only — any three-letter code can still be typed. */
+const QUICK_CURRENCIES = ["USD", "EUR", "GBP"] as const;
+
+const DRAFT_NOTE =
+  "Saving creates a draft — publishing uses one job post from your plan.";
+const PUBLISHED_EDIT_NOTE = "Saving these edits doesn't use another job post.";
 
 export interface RequestFormState {
   parentCategoryId: string;
@@ -92,6 +116,8 @@ export function validateRequestForm(form: RequestFormState): string | null {
 }
 
 function validateRequestLocation(form: RequestFormState): string | null {
+  if (!form.latitude.trim() || !form.longitude.trim())
+    return "Provide a valid approximate request location.";
   const latitude = Number(form.latitude);
   const longitude = Number(form.longitude);
   if (
@@ -107,8 +133,18 @@ function validateRequestLocation(form: RequestFormState): string | null {
   return null;
 }
 
+function isBudgetNumber(value: string): boolean {
+  const amount = Number(value);
+  return Number.isFinite(amount) && amount >= 0;
+}
+
 function validateRequestBudget(form: RequestFormState): string | null {
   const hasBudget = Boolean(form.budgetMin.trim() || form.budgetMax.trim());
+  if (
+    (form.budgetMin.trim() && !isBudgetNumber(form.budgetMin)) ||
+    (form.budgetMax.trim() && !isBudgetNumber(form.budgetMax))
+  )
+    return "Enter budgets as positive numbers.";
   if (hasBudget && !/^[A-Za-z]{3}$/.test(form.currencyCode))
     return "Add a three-letter budget currency.";
   if (!hasBudget && form.currencyCode.trim())
@@ -125,6 +161,57 @@ function validateRequestBudget(form: RequestFormState): string | null {
   if (form.expiresAt && Number.isNaN(Date.parse(form.expiresAt)))
     return "Use a valid ISO expiry date/time.";
   return null;
+}
+
+type RequestField =
+  | "parentCategoryId"
+  | "categoryId"
+  | "title"
+  | "description"
+  | "location"
+  | "budgetMin"
+  | "budgetMax"
+  | "currencyCode"
+  | "preferredDate"
+  | "expiresAt"
+  | "mediaIds";
+
+/** Per-field messages for inline validation (display only). */
+export function requestFieldErrors(
+  form: RequestFormState,
+): Partial<Record<RequestField, string>> {
+  const errors: Partial<Record<RequestField, string>> = {};
+  if (!form.parentCategoryId) errors.parentCategoryId = "Choose a category.";
+  if (!form.categoryId) errors.categoryId = "Choose the service you need.";
+  if (!form.title.trim()) errors.title = "Add a short title for your job.";
+  if (!form.description.trim())
+    errors.description = "Describe the job so pros can respond.";
+  const location = validateRequestLocation(form);
+  if (location) errors.location = "Set an approximate location for the job.";
+  const hasBudget = Boolean(form.budgetMin.trim() || form.budgetMax.trim());
+  if (form.budgetMin.trim() && !isBudgetNumber(form.budgetMin))
+    errors.budgetMin = "Enter a positive number.";
+  if (form.budgetMax.trim() && !isBudgetNumber(form.budgetMax))
+    errors.budgetMax = "Enter a positive number.";
+  if (
+    !errors.budgetMin &&
+    !errors.budgetMax &&
+    form.budgetMin.trim() &&
+    form.budgetMax.trim() &&
+    Number(form.budgetMin) > Number(form.budgetMax)
+  )
+    errors.budgetMax = "Maximum must be at least the minimum.";
+  if (hasBudget && !/^[A-Za-z]{3}$/.test(form.currencyCode))
+    errors.currencyCode = "Add a three-letter currency, e.g. USD.";
+  if (!hasBudget && form.currencyCode.trim())
+    errors.currencyCode = "Remove the currency or add a budget.";
+  if (form.preferredDate && !/^\d{4}-\d{2}-\d{2}$/.test(form.preferredDate))
+    errors.preferredDate = "Pick a valid date.";
+  if (form.expiresAt && Number.isNaN(Date.parse(form.expiresAt)))
+    errors.expiresAt = "Pick a valid date.";
+  if (form.mediaIds.length > MAX_REQUEST_IMAGES)
+    errors.mediaIds = "A request can contain at most five images.";
+  return errors;
 }
 
 export function toRequestInput(
@@ -156,10 +243,23 @@ const WIZARD_STEPS = [
   "Service",
   "Details",
   "Location",
-  "Budget",
+  "Budget & timing",
   "Photos",
   "Review",
 ] as const;
+
+/** Fields validated when leaving each wizard step. */
+const STEP_FIELDS: Record<number, RequestField[]> = {
+  2: ["title", "description"],
+  3: ["location"],
+  4: ["budgetMin", "budgetMax", "currencyCode", "preferredDate", "expiresAt"],
+  5: ["mediaIds"],
+};
+
+function todayStart(): Date {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}
 
 export default function RequestEditorScreen() {
   const { id, categoryId, serviceId, latitude, longitude } =
@@ -197,10 +297,16 @@ export default function RequestEditorScreen() {
     [],
   );
   const [loading, setLoading] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [locating, setLocating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [publishedEdit, setPublishedEdit] = useState(false);
   const [requestCountryId, setRequestCountryId] = useState("");
+  const [manualLocation, setManualLocation] = useState(false);
+  // Inline field errors appear only after the user tries to move on / save.
+  const [attempted, setAttempted] = useState<Record<number, boolean>>({});
+  const [saveAttempted, setSaveAttempted] = useState(false);
   // Deep links can preselect the service — skip past those wizard steps.
   const [step, setStep] = useState(() =>
     !id && serviceId ? 2 : !id && categoryId ? 1 : 0,
@@ -261,10 +367,22 @@ export default function RequestEditorScreen() {
     return () => {
       active = false;
     };
-  }, [api, id]);
+  }, [api, id, reloadKey]);
 
   function patch(value: Partial<RequestFormState>) {
     setForm((current) => ({ ...current, ...value }));
+  }
+
+  const fieldErrors = useMemo(() => requestFieldErrors(form), [form]);
+  /** Error for a field, only once the user has tried to continue / save. */
+  function fieldError(field: RequestField): string | undefined {
+    const visible = id
+      ? saveAttempted
+      : Object.entries(STEP_FIELDS).some(
+          ([stepIndex, fields]) =>
+            attempted[Number(stepIndex)] && fields.includes(field),
+        ) || attempted[WIZARD_STEPS.length - 1];
+    return visible ? fieldErrors[field] : undefined;
   }
 
   const parentCategories = categories.filter(
@@ -296,16 +414,24 @@ export default function RequestEditorScreen() {
   const selectedService =
     categories.find((item) => item.id === form.categoryId) ?? null;
   const imageCount = form.mediaIds.length + pendingImages.length;
+  const locationSet = validateRequestLocation(form) == null;
+  const budgetText = formatBudget(
+    form.budgetMin.trim() ? Number(form.budgetMin) : null,
+    form.budgetMax.trim() ? Number(form.budgetMax) : null,
+    form.currencyCode,
+  );
 
   async function pickCurrentLocation() {
-    const permission = await Location.requestForegroundPermissionsAsync();
-    if (!permission.granted) {
-      setError(
-        "Location permission was denied. Enter approximate coordinates instead.",
-      );
-      return;
-    }
+    setLocating(true);
     try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (!permission.granted) {
+        setManualLocation(true);
+        setError(
+          "Location permission was denied. Enter approximate coordinates instead.",
+        );
+        return;
+      }
       const position = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
@@ -315,7 +441,10 @@ export default function RequestEditorScreen() {
       });
       setError(null);
     } catch {
+      setManualLocation(true);
       setError("Location is unavailable. Enter approximate coordinates.");
+    } finally {
+      setLocating(false);
     }
   }
 
@@ -343,9 +472,12 @@ export default function RequestEditorScreen() {
         size: asset.fileSize ?? 0,
       },
     ]);
+    setError(null);
   }
 
   async function save() {
+    if (saving) return;
+    setSaveAttempted(true);
     const validation = validateRequestForm(form);
     const effectiveCountryId = requestCountryId || countryId;
     if (validation || !effectiveCountryId) {
@@ -396,20 +528,11 @@ export default function RequestEditorScreen() {
         return Boolean(form.parentCategoryId);
       case 1:
         return Boolean(form.categoryId);
-      case 2:
-        return Boolean(form.title.trim() && form.description.trim());
-      case 3:
-        return validateRequestLocation(form) == null;
-      case 4:
-        return validateRequestBudget(form) == null;
-      case 5:
-        return form.mediaIds.length + pendingImages.length <= MAX_REQUEST_IMAGES;
-      case 6:
-        return validateRequestForm(form) == null;
       default:
-        return false;
+        // Form steps validate on press so the user sees what is missing.
+        return true;
     }
-  }, [form, id, pendingImages.length, step]);
+  }, [form.categoryId, form.parentCategoryId, id, step]);
 
   function goBack() {
     if (step === 0) {
@@ -423,13 +546,254 @@ export default function RequestEditorScreen() {
   }
 
   function goNext() {
-    setDirection(1);
+    const fields = STEP_FIELDS[step] ?? [];
+    if (fields.some((field) => fieldErrors[field])) {
+      setAttempted((current) => ({ ...current, [step]: true }));
+      if (step === 3) setManualLocation(true);
+      return;
+    }
     if (step === WIZARD_STEPS.length - 1) {
+      setAttempted((current) => ({ ...current, [step]: true }));
       void save();
       return;
     }
+    setDirection(1);
     setStep((current) => current + 1);
     setError(null);
+  }
+
+  // ------------------------------------------------------------ shared blocks
+
+  function locationBlock(editMode: boolean) {
+    const locationError = fieldError("location");
+    return (
+      <>
+        {publishedEdit ? null : (
+          <ServiceButton
+            label={
+              locationSet && !editMode
+                ? "Update to my current location"
+                : "Use approximate current location"
+            }
+            accessibilityLabel="Use approximate current location"
+            icon="navigate-outline"
+            variant={locationSet ? "outline" : "primary"}
+            loading={locating}
+            onPress={() => void pickCurrentLocation()}
+          />
+        )}
+        {locationSet ? (
+          <Notice
+            tone="success"
+            icon="location"
+            title="Approximate location set"
+            body="Providers only see the general area until you share contact details."
+          />
+        ) : locationError ? (
+          <InlineAlert message={locationError} />
+        ) : null}
+        {editMode || manualLocation ? (
+          <>
+            <View style={styles.pair}>
+              <View style={styles.flex}>
+                <FormInput
+                  label={editMode ? "Request latitude" : "Latitude"}
+                  placeholder="e.g. 52.52"
+                  keyboardType={COORDINATE_KEYBOARD}
+                  editable={!publishedEdit}
+                  value={form.latitude}
+                  onChangeText={(value) => patch({ latitude: value.trim() })}
+                />
+              </View>
+              <View style={styles.flex}>
+                <FormInput
+                  label={editMode ? "Request longitude" : "Longitude"}
+                  placeholder="e.g. 13.40"
+                  keyboardType={COORDINATE_KEYBOARD}
+                  editable={!publishedEdit}
+                  value={form.longitude}
+                  onChangeText={(value) => patch({ longitude: value.trim() })}
+                />
+              </View>
+            </View>
+            <FormInput
+              label="Private address ID"
+              placeholder="Optional"
+              autoCapitalize="none"
+              editable={!publishedEdit}
+              value={form.addressId}
+              onChangeText={(value) => patch({ addressId: value })}
+              hint="Only used for the city filter and when you unlock contact details; never shown publicly."
+            />
+          </>
+        ) : (
+          <ServiceButton
+            label="Enter coordinates manually"
+            variant="ghost"
+            size="sm"
+            icon="create-outline"
+            onPress={() => setManualLocation(true)}
+          />
+        )}
+      </>
+    );
+  }
+
+  function budgetBlock() {
+    return (
+      <>
+        <View style={styles.pair}>
+          <View style={styles.flex}>
+            <FormInput
+              label="Minimum budget"
+              placeholder="Optional"
+              keyboardType="decimal-pad"
+              value={form.budgetMin}
+              onChangeText={(value) => patch({ budgetMin: value })}
+              error={fieldError("budgetMin")}
+            />
+          </View>
+          <View style={styles.flex}>
+            <FormInput
+              label="Maximum budget"
+              placeholder="Optional"
+              keyboardType="decimal-pad"
+              value={form.budgetMax}
+              onChangeText={(value) => patch({ budgetMax: value })}
+              error={fieldError("budgetMax")}
+            />
+          </View>
+        </View>
+        <FormInput
+          label="Budget currency"
+          placeholder="e.g. USD"
+          autoCapitalize="characters"
+          autoCorrect={false}
+          maxLength={3}
+          value={form.currencyCode}
+          onChangeText={(value) => patch({ currencyCode: value.toUpperCase() })}
+          error={fieldError("currencyCode")}
+          hint={
+            form.budgetMin.trim() || form.budgetMax.trim()
+              ? "Required when you add a budget."
+              : "Only needed when you add a budget."
+          }
+        />
+        <View style={serviceStyles.wrap}>
+          {QUICK_CURRENCIES.map((code) => (
+            <Chip
+              key={code}
+              label={code}
+              accessibilityLabel={`Use ${code}`}
+              selected={form.currencyCode.toUpperCase() === code}
+              onPress={() =>
+                patch({
+                  currencyCode:
+                    form.currencyCode.toUpperCase() === code ? "" : code,
+                })
+              }
+            />
+          ))}
+        </View>
+        {budgetText ? (
+          <ThemedText type="small" themeColor="textSecondary">
+            Shown to pros as {budgetText}
+          </ThemedText>
+        ) : null}
+        <DatePickerField
+          label="Preferred date"
+          value={form.preferredDate}
+          onChange={(value) => patch({ preferredDate: value })}
+          minimumDate={todayStart()}
+          placeholder="Flexible — pick a date (optional)"
+          error={fieldError("preferredDate")}
+        />
+        <DatePickerField
+          label="Stop accepting responses after"
+          value={toLocalDateOnly(form.expiresAt)}
+          onChange={(value) =>
+            patch({ expiresAt: value ? endOfLocalDayIso(value) : "" })
+          }
+          minimumDate={todayStart()}
+          placeholder="No end date (optional)"
+          hint="Your request closes to new responses at the end of this day."
+          error={fieldError("expiresAt")}
+        />
+      </>
+    );
+  }
+
+  function photosBlock() {
+    return (
+      <>
+        <View style={styles.images}>
+          {id
+            ? form.mediaIds.map((mediaId, index) => (
+                <View key={mediaId} style={styles.previewWrap}>
+                  <ServiceRequestImage
+                    client={apiClient}
+                    requestId={id}
+                    mediaId={mediaId}
+                    style={styles.preview}
+                  />
+                  <RemoveBadge
+                    label={`Remove attached image ${index + 1}`}
+                    onPress={() =>
+                      patch({
+                        mediaIds: form.mediaIds.filter(
+                          (item) => item !== mediaId,
+                        ),
+                      })
+                    }
+                  />
+                </View>
+              ))
+            : null}
+          {pendingImages.map((image, index) => (
+            <View key={image.uri} style={styles.previewWrap}>
+              <Image
+                source={{ uri: image.uri }}
+                style={styles.preview}
+                accessibilityLabel={`Pending image ${index + 1}`}
+              />
+              <RemoveBadge
+                label={`Remove pending image ${index + 1}`}
+                onPress={() =>
+                  setPendingImages((current) =>
+                    current.filter((_, i) => i !== index),
+                  )
+                }
+              />
+            </View>
+          ))}
+          {imageCount < MAX_REQUEST_IMAGES ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Add request image"
+              onPress={() => void pickImage()}
+              style={({ pressed }) => [
+                styles.addTile,
+                {
+                  borderColor: theme.primary,
+                  backgroundColor: theme.primarySurface,
+                },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="camera-outline" size={24} color={theme.primary} />
+              <ThemedText type="smallBold" style={{ color: theme.primary }}>
+                Add photo
+              </ThemedText>
+            </Pressable>
+          ) : null}
+        </View>
+        <ThemedText type="small" themeColor="textSecondary">
+          {imageCount} of {MAX_REQUEST_IMAGES} photos · photos upload when you
+          save.
+        </ThemedText>
+        <InlineAlert message={fieldError("mediaIds")} />
+      </>
+    );
   }
 
   function wizardStep() {
@@ -470,9 +834,16 @@ export default function RequestEditorScreen() {
               })}
             </WizardGrid>
             {!parentCategories.length ? (
-              <ThemedText type="small" themeColor="textSecondary">
-                No service categories available yet.
-              </ThemedText>
+              <Notice
+                icon="construct-outline"
+                title="No service categories yet"
+                body="Categories appear here once they are published."
+                actionLabel="Try again"
+                onAction={() => {
+                  setLoading(true);
+                  setReloadKey((key) => key + 1);
+                }}
+              />
             ) : null}
           </>
         );
@@ -492,17 +863,11 @@ export default function RequestEditorScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Back to ${browseCrumb?.displayName ?? "categories"}`}
-                onPress={() =>
-                  setBrowseParentId(browseParent.parentId ?? "")
-                }
+                onPress={() => setBrowseParentId(browseParent.parentId ?? "")}
                 style={styles.browseBack}
               >
-                <Ionicons
-                  name="chevron-back"
-                  size={16}
-                  color={BrandColors.primary}
-                />
-                <ThemedText type="smallBold" style={styles.browseBackText}>
+                <Ionicons name="chevron-back" size={16} color={theme.primary} />
+                <ThemedText type="smallBold" style={{ color: theme.primary }}>
                   {browseCrumb?.displayName ?? "All categories"}
                 </ThemedText>
               </Pressable>
@@ -545,21 +910,28 @@ export default function RequestEditorScreen() {
             />
             <FormInput
               label="Request title"
-              placeholder="What service do you need?"
+              placeholder={
+                selectedService
+                  ? `e.g. ${selectedService.displayName} for a 2-bed flat`
+                  : "What do you need done?"
+              }
               value={form.title}
               onChangeText={(value) => patch({ title: value })}
               maxLength={160}
               required
+              error={fieldError("title")}
             />
             <FormInput
               label="Request description"
-              placeholder="Describe scope, timing, and important details"
+              placeholder="Scope, timing, access, materials and anything pros should know"
               value={form.description}
               onChangeText={(value) => patch({ description: value })}
               multiline
               numberOfLines={5}
               maxLength={6000}
               required
+              error={fieldError("description")}
+              hint={`${form.description.length} / 6000`}
             />
           </>
         );
@@ -571,41 +943,7 @@ export default function RequestEditorScreen() {
               title="Where is the job?"
               description="Only an approximate area is shared with providers until you share contact details."
             />
-            <PrimaryButton
-              label="Use approximate current location"
-              variant="secondary"
-              onPress={() => void pickCurrentLocation()}
-            />
-            <View style={styles.coordinatePair}>
-              <View style={styles.flex}>
-                <FormInput
-                  label="Latitude"
-                  placeholder="Approximate latitude"
-                  keyboardType="decimal-pad"
-                  value={form.latitude}
-                  onChangeText={(value) => patch({ latitude: value })}
-                  required
-                />
-              </View>
-              <View style={styles.flex}>
-                <FormInput
-                  label="Longitude"
-                  placeholder="Approximate longitude"
-                  keyboardType="decimal-pad"
-                  value={form.longitude}
-                  onChangeText={(value) => patch({ longitude: value })}
-                  required
-                />
-              </View>
-            </View>
-            <FormInput
-              label="Private address ID"
-              placeholder="Optional"
-              autoCapitalize="none"
-              value={form.addressId}
-              onChangeText={(value) => patch({ addressId: value })}
-              hint="Only used for city and contact-details unlock; never shown publicly."
-            />
+            {locationBlock(false)}
           </>
         );
       case 4:
@@ -614,48 +952,9 @@ export default function RequestEditorScreen() {
             <WizardQuestion
               icon="wallet-outline"
               title="Budget & timing"
-              description="Optional — a rough range helps pros price your job. All fields can stay empty."
+              description="Optional — a rough range helps pros price your job. Everything here can stay empty."
             />
-            <View style={styles.coordinatePair}>
-              <View style={styles.flex}>
-                <FormInput
-                  label="Minimum budget"
-                  placeholder="Optional"
-                  keyboardType="decimal-pad"
-                  value={form.budgetMin}
-                  onChangeText={(value) => patch({ budgetMin: value })}
-                />
-              </View>
-              <View style={styles.flex}>
-                <FormInput
-                  label="Maximum budget"
-                  placeholder="Optional"
-                  keyboardType="decimal-pad"
-                  value={form.budgetMax}
-                  onChangeText={(value) => patch({ budgetMax: value })}
-                />
-              </View>
-            </View>
-            <FormInput
-              label="Budget currency"
-              placeholder="e.g. USD"
-              autoCapitalize="characters"
-              maxLength={3}
-              value={form.currencyCode}
-              onChangeText={(value) => patch({ currencyCode: value })}
-            />
-            <FormInput
-              label="Preferred date"
-              placeholder="YYYY-MM-DD (optional)"
-              value={form.preferredDate}
-              onChangeText={(value) => patch({ preferredDate: value })}
-            />
-            <FormInput
-              label="Expiry date"
-              placeholder="ISO date/time (optional)"
-              value={form.expiresAt}
-              onChangeText={(value) => patch({ expiresAt: value })}
-            />
+            {budgetBlock()}
           </>
         );
       case 5:
@@ -664,83 +963,13 @@ export default function RequestEditorScreen() {
             <WizardQuestion
               icon="images-outline"
               title="Add photos"
-              description={`Optional — up to ${MAX_REQUEST_IMAGES} images help pros understand the job.`}
+              description={`Optional — up to ${MAX_REQUEST_IMAGES} photos help pros understand the job.`}
             />
             <WizardFieldLabel
-              label={`Photos · ${imageCount} of ${MAX_REQUEST_IMAGES}`}
+              label="Photos"
+              detail={`${imageCount} of ${MAX_REQUEST_IMAGES}`}
             />
-            <View style={styles.images}>
-              {pendingImages.map((image, index) => (
-                <View key={image.uri} style={styles.previewWrap}>
-                  <Image
-                    source={{ uri: image.uri }}
-                    style={styles.preview}
-                    accessibilityLabel={`Pending image ${index + 1}`}
-                  />
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Remove pending image ${index + 1}`}
-                    onPress={() =>
-                      setPendingImages((current) =>
-                        current.filter((_, i) => i !== index),
-                      )
-                    }
-                    style={styles.previewRemove}
-                  >
-                    <Ionicons
-                      name="close"
-                      size={14}
-                      color={BrandColors.white}
-                    />
-                  </Pressable>
-                </View>
-              ))}
-              {imageCount < MAX_REQUEST_IMAGES ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Add request image"
-                  onPress={() => void pickImage()}
-                  style={[styles.addTile, { borderColor: theme.border }]}
-                >
-                  <Ionicons
-                    name="camera-outline"
-                    size={22}
-                    color={BrandColors.primary}
-                  />
-                  <ThemedText
-                    type="small"
-                    style={{ color: BrandColors.primary }}
-                  >
-                    Add
-                  </ThemedText>
-                </Pressable>
-              ) : null}
-            </View>
-            {form.mediaIds.map((mediaId) => (
-              <Pressable
-                key={mediaId}
-                accessibilityRole="button"
-                accessibilityLabel="Remove attached image"
-                onPress={() =>
-                  patch({
-                    mediaIds: form.mediaIds.filter((item) => item !== mediaId),
-                  })
-                }
-                style={styles.attachedRow}
-              >
-                <Ionicons
-                  name="image-outline"
-                  size={16}
-                  color={theme.textSecondary}
-                />
-                <ThemedText type="small" style={styles.attachedLabel}>
-                  Attached image {mediaId.slice(0, 8)}
-                </ThemedText>
-                <ThemedText type="smallBold" style={{ color: BrandColors.error }}>
-                  Remove
-                </ThemedText>
-              </Pressable>
-            ))}
+            {photosBlock()}
           </>
         );
       case 6:
@@ -749,7 +978,7 @@ export default function RequestEditorScreen() {
             <WizardQuestion
               icon="checkmark-circle-outline"
               title="Review your request"
-              description="Posting creates a draft first — publish when you're ready."
+              description="Check the details — you can edit the request after saving."
             />
             <Card>
               <WizardSummaryRow
@@ -765,32 +994,41 @@ export default function RequestEditorScreen() {
               <WizardSummaryRow
                 icon="create-outline"
                 label="Title"
-                value={form.title || "—"}
+                value={form.title.trim() || "—"}
               />
               <WizardSummaryRow
                 icon="location-outline"
                 label="Location"
-                value={`${form.latitude || "—"}, ${form.longitude || "—"}`}
+                value={
+                  locationSet ? "Approximate location set" : "Not set yet"
+                }
               />
               <WizardSummaryRow
                 icon="wallet-outline"
                 label="Budget"
+                value={budgetText ?? "Open to quotes"}
+              />
+              <WizardSummaryRow
+                icon="calendar-outline"
+                label="Preferred date"
                 value={
-                  form.budgetMin || form.budgetMax
-                    ? `${form.budgetMin || "—"} – ${form.budgetMax || "—"} ${form.currencyCode.toUpperCase()}`
-                    : "Not specified"
+                  form.preferredDate
+                    ? formatServiceDate(form.preferredDate)
+                    : "Flexible"
                 }
               />
               <WizardSummaryRow
                 icon="images-outline"
                 label="Photos"
-                value={`${imageCount}`}
+                value={imageCount ? `${imageCount}` : "None"}
               />
             </Card>
-            <ThemedText type="small" themeColor="textSecondary">
-              Draft creation is free. Publishing uses one SERVICE_JOB_POST quota
-              unit.
-            </ThemedText>
+            {Object.keys(fieldErrors).length ? (
+              <InlineAlert
+                tone="warning"
+                message="Some details are missing — go back to complete the highlighted steps."
+              />
+            ) : null}
           </>
         );
       default:
@@ -808,16 +1046,20 @@ export default function RequestEditorScreen() {
           edges={["top", "left", "right"]}
         >
           {loading ? (
-            <LoadingScreen />
+            <LoadingScreen message="Loading services…" />
           ) : (
             <WizardScaffold
               step={step}
               total={WIZARD_STEPS.length}
               title="Request a service"
+              stepLabel={WIZARD_STEPS[step]}
               onBack={goBack}
               canContinue={canContinue}
               continueLabel={
                 step === WIZARD_STEPS.length - 1 ? "Create request" : "Continue"
+              }
+              footerNote={
+                step === WIZARD_STEPS.length - 1 ? DRAFT_NOTE : undefined
               }
               submitting={saving}
               onContinue={goNext}
@@ -825,14 +1067,7 @@ export default function RequestEditorScreen() {
               <WizardStepTransition step={step} direction={direction}>
                 {wizardStep()}
               </WizardStepTransition>
-              {error ? (
-                <ThemedText
-                  accessibilityRole="alert"
-                  style={[styles.error, { color: BrandColors.error }]}
-                >
-                  {error}
-                </ThemedText>
-              ) : null}
+              <InlineAlert message={error} />
             </WizardScaffold>
           )}
         </SafeAreaView>
@@ -855,12 +1090,13 @@ export default function RequestEditorScreen() {
               contentContainerStyle={serviceStyles.content}
               keyboardShouldPersistTaps="handled"
             >
-              <LeadMarketplaceNotice />
               {publishedEdit ? (
-                <ThemedText type="small" themeColor="textSecondary">
-                  Category, country, approximate location, and private address
-                  are fixed after publication.
-                </ThemedText>
+                <Notice
+                  tone="info"
+                  icon="lock-closed-outline"
+                  title="Some details are locked"
+                  body="Category, country, approximate location and private address can't change after publishing."
+                />
               ) : null}
 
               <SectionLabel label="Service needed" />
@@ -888,6 +1124,7 @@ export default function RequestEditorScreen() {
                   }
                   disabled={publishedEdit}
                   emptyText="No service categories available yet"
+                  error={saveAttempted ? fieldErrors.parentCategoryId : null}
                 />
                 <SelectField
                   label="Service"
@@ -914,201 +1151,55 @@ export default function RequestEditorScreen() {
                   onSelect={(option) => patch({ categoryId: option.id })}
                   disabled={publishedEdit || !form.parentCategoryId}
                   emptyText="No services under this category"
+                  error={saveAttempted ? fieldErrors.categoryId : null}
                 />
                 <FormInput
                   label="Request title"
-                  placeholder="What service do you need?"
+                  placeholder="What do you need done?"
                   value={form.title}
                   onChangeText={(value) => patch({ title: value })}
                   maxLength={160}
+                  error={fieldError("title")}
                 />
                 <FormInput
                   label="Request description"
-                  placeholder="Describe scope, timing, and important details"
+                  placeholder="Scope, timing, access, materials and anything pros should know"
                   value={form.description}
                   onChangeText={(value) => patch({ description: value })}
                   multiline
                   numberOfLines={4}
                   maxLength={6000}
+                  error={fieldError("description")}
                 />
               </Card>
 
               <SectionLabel label="Location" />
-              <Card>
-                {publishedEdit ? null : (
-                  <PrimaryButton
-                    label="Use approximate current location"
-                    variant="secondary"
-                    onPress={() => void pickCurrentLocation()}
-                  />
-                )}
-                <FormInput
-                  label="Request latitude"
-                  placeholder="Approximate latitude"
-                  keyboardType="decimal-pad"
-                  editable={!publishedEdit}
-                  value={form.latitude}
-                  onChangeText={(value) => patch({ latitude: value })}
-                />
-                <FormInput
-                  label="Request longitude"
-                  placeholder="Approximate longitude"
-                  keyboardType="decimal-pad"
-                  editable={!publishedEdit}
-                  value={form.longitude}
-                  onChangeText={(value) => patch({ longitude: value })}
-                />
-                <FormInput
-                  label="Private address ID"
-                  placeholder="Optional"
-                  autoCapitalize="none"
-                  editable={!publishedEdit}
-                  value={form.addressId}
-                  onChangeText={(value) => patch({ addressId: value })}
-                  hint="Only used for city and contact-details unlock; never shown publicly."
-                />
-              </Card>
+              <Card>{locationBlock(true)}</Card>
 
               <SectionLabel label="Budget & timing" />
-              <Card>
-                <FormInput
-                  label="Minimum budget"
-                  placeholder="Optional"
-                  keyboardType="decimal-pad"
-                  value={form.budgetMin}
-                  onChangeText={(value) => patch({ budgetMin: value })}
-                />
-                <FormInput
-                  label="Maximum budget"
-                  placeholder="Optional"
-                  keyboardType="decimal-pad"
-                  value={form.budgetMax}
-                  onChangeText={(value) => patch({ budgetMax: value })}
-                />
-                <FormInput
-                  label="Budget currency"
-                  placeholder="e.g. USD"
-                  autoCapitalize="characters"
-                  maxLength={3}
-                  value={form.currencyCode}
-                  onChangeText={(value) => patch({ currencyCode: value })}
-                />
-                <FormInput
-                  label="Preferred date"
-                  placeholder="YYYY-MM-DD (optional)"
-                  value={form.preferredDate}
-                  onChangeText={(value) => patch({ preferredDate: value })}
-                />
-                <FormInput
-                  label="Expiry date"
-                  placeholder="ISO date/time (optional)"
-                  value={form.expiresAt}
-                  onChangeText={(value) => patch({ expiresAt: value })}
-                />
-              </Card>
+              <Card>{budgetBlock()}</Card>
 
               <SectionLabel label={`Photos · ${imageCount} of ${MAX_REQUEST_IMAGES}`} />
-              <Card>
-                <View style={styles.images}>
-                  {pendingImages.map((image, index) => (
-                    <View key={image.uri} style={styles.previewWrap}>
-                      <Image
-                        source={{ uri: image.uri }}
-                        style={styles.preview}
-                        accessibilityLabel={`Pending image ${index + 1}`}
-                      />
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Remove pending image ${index + 1}`}
-                        onPress={() =>
-                          setPendingImages((current) =>
-                            current.filter((_, i) => i !== index),
-                          )
-                        }
-                        style={styles.previewRemove}
-                      >
-                        <Ionicons
-                      name="close"
-                      size={14}
-                      color={BrandColors.white}
-                    />
-                      </Pressable>
-                    </View>
-                  ))}
-                  {imageCount < MAX_REQUEST_IMAGES ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Add request image"
-                      onPress={() => void pickImage()}
-                      style={[
-                        styles.addTile,
-                        { borderColor: theme.border },
-                      ]}
-                    >
-                      <Ionicons
-                        name="camera-outline"
-                        size={22}
-                        color={BrandColors.primary}
-                      />
-                      <ThemedText
-                        type="small"
-                        style={{ color: BrandColors.primary }}
-                      >
-                        Add
-                      </ThemedText>
-                    </Pressable>
-                  ) : null}
-                </View>
-                {form.mediaIds.map((mediaId) => (
-                  <Pressable
-                    key={mediaId}
-                    accessibilityRole="button"
-                    accessibilityLabel="Remove attached image"
-                    onPress={() =>
-                      patch({
-                        mediaIds: form.mediaIds.filter(
-                          (item) => item !== mediaId,
-                        ),
-                      })
-                    }
-                    style={styles.attachedRow}
-                  >
-                    <Ionicons
-                      name="image-outline"
-                      size={16}
-                      color={theme.textSecondary}
-                    />
-                    <ThemedText type="small" style={styles.attachedLabel}>
-                      Attached image {mediaId.slice(0, 8)}
-                    </ThemedText>
-                    <ThemedText
-                      type="smallBold"
-                      style={{ color: BrandColors.error }}
-                    >
-                      Remove
-                    </ThemedText>
-                  </Pressable>
-                ))}
-              </Card>
-              {error ? (
-                <ThemedText
-                  accessibilityRole="alert"
-                  style={{ color: BrandColors.error }}
-                >
-                  {error}
-                </ThemedText>
-              ) : null}
-              <PrimaryButton
+              <Card>{photosBlock()}</Card>
+
+              <InlineAlert message={error} />
+            </ScrollView>
+            <BottomActionBar>
+              <ThemedText
+                type="small"
+                themeColor="textSecondary"
+                style={styles.center}
+              >
+                {publishedEdit ? PUBLISHED_EDIT_NOTE : DRAFT_NOTE}
+              </ThemedText>
+              <ServiceButton
                 label="Save changes"
+                icon="checkmark"
                 loading={saving}
+                disabled={saving}
                 onPress={() => void save()}
               />
-              <ThemedText type="small" themeColor="textSecondary">
-                {publishedEdit
-                  ? "Safe edits do not use another SERVICE_JOB_POST quota unit."
-                  : "Draft creation is free. Publishing uses one SERVICE_JOB_POST quota unit."}
-              </ThemedText>
-            </ScrollView>
+            </BottomActionBar>
           </KeyboardAvoidingView>
         )}
       </SafeAreaView>
@@ -1116,7 +1207,30 @@ export default function RequestEditorScreen() {
   );
 }
 
+function RemoveBadge({
+  label,
+  onPress,
+}: {
+  label: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      hitSlop={8}
+      style={styles.previewRemove}
+    >
+      <Ionicons name="close" size={14} color={BrandColors.white} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  center: { textAlign: "center" },
+  pressed: { opacity: 0.75 },
   images: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -1127,24 +1241,20 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    marginTop: -Spacing.two,
-    marginBottom: Spacing.two,
     alignSelf: "flex-start",
     paddingVertical: 4,
   },
-  browseBackText: { color: BrandColors.primary },
-  coordinatePair: { flexDirection: "row", gap: Spacing.two },
-  flex: { flex: 1 },
-  error: { marginTop: Spacing.three },
+  pair: { flexDirection: "row", gap: Spacing.two },
   previewWrap: { position: "relative" },
   preview: { width: 96, height: 96, borderRadius: BorderRadius.md },
   previewRemove: {
     position: "absolute",
     top: 4,
     right: 4,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    // Scrim over a photo — constant in both schemes.
     backgroundColor: "rgba(0,0,0,0.6)",
     alignItems: "center",
     justifyContent: "center",
@@ -1153,17 +1263,10 @@ const styles = StyleSheet.create({
     width: 96,
     height: 96,
     borderRadius: BorderRadius.md,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderStyle: "dashed",
     alignItems: "center",
     justifyContent: "center",
     gap: 4,
   },
-  attachedRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
-    paddingVertical: Spacing.one,
-  },
-  attachedLabel: { flex: 1 },
 });

@@ -10,6 +10,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { ThemedView } from "@/components/themed-view";
+import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
 import { ThemedText } from "@/components/themed-text";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
@@ -340,7 +341,8 @@ export default function DiscoveryScreen() {
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top"]}>
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
-          <View style={styles.headerSide}>
+          <View style={[styles.headerSide, styles.headerLead]}>
+            <NavDrawerButton />
             <ModeSwitch mode={viewMode} onChange={changeViewMode} />
           </View>
           <Pressable
@@ -596,6 +598,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerSide: { flex: 1, alignItems: "flex-start" },
+  headerLead: { flexDirection: "row", alignItems: "center", gap: 8 },
   headerSideRight: { alignItems: "flex-end" },
   postsButton: {
     height: 46,

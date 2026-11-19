@@ -1,8 +1,10 @@
 /**
  * DrawerEdgeGestures — wraps the app content and detects swipes that START
  * within a thin band at the screen edges:
- *   left edge  + swipe right → open the feature navigation drawer
- *   right edge + swipe left  → open the community switcher drawer
+ *   left edge  + swipe right → open the global feature navigation drawer
+ *   right edge + swipe left  → open the CURRENT FEATURE's drawer (inert in
+ *                              features that register none; never opens the
+ *                              community switcher)
  *
  * The pan responder lives on an ancestor of the content, so every inner view
  * (scroll views, dating cards, reels pager, tabs) gets first refusal — the

@@ -293,6 +293,73 @@ class FeedModuleIntegrationTest {
     }
 
     @Test
+    void authorFeedPagesOneAuthorAndHonoursBlocks() throws Exception {
+        UUID first = makePost(u1, "GENERAL");
+        UUID second = makePost(u1, "GENERAL");
+        makePost(u2, "GENERAL");                  // another author: never included
+        var page = service.authorFeed(u2, u1, null, 1);
+        assertEquals(List.of("FEED_POST:" + second),
+                page.items().stream().map(i -> i.itemId()).toList());
+        assertNotNull(page.nextCursor());
+        var rest = service.authorFeed(u2, u1, page.nextCursor(), 1);
+        assertEquals("FEED_POST:" + first, rest.items().get(0).itemId());
+        var asU2 = authentication(new UsernamePasswordAuthenticationToken(
+                new DiasporumUserPrincipal(u2, UUID.randomUUID(), "f2@test.com", List.of()),
+                null, List.of()));
+        mvc.perform(get("/api/v1/feed/authors/" + u1 + "/posts").with(asU2))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2));
+        blockUser(u1, u2);                        // either direction hides everything
+        assertEquals(0, service.authorFeed(u2, u1, null, 10).items().size());
+        assertEquals(2, service.authorFeed(u1, u1, null, 10).items().size());
+    }
+
+    @Test
+    void firstReactionNotifiesTheAuthorOncePerActor() {
+        jdbc.update("DELETE FROM notifications WHERE recipient_user_id IN (?,?)", u1, u2);
+        UUID post = makePost(u1, "GENERAL");
+        service.react(u2, post, "LIKE");
+        service.react(u2, post, "LOVE");          // switching reaction: no new notification
+        service.unreact(u2, post);
+        service.react(u2, post, "LIKE");          // re-react: deduped per (post, actor)
+        service.react(u1, post, "LIKE");          // own post: never notifies
+        var rows = jdbc.queryForList("SELECT type::text AS type,title,actor_user_id,target_id"
+                + " FROM notifications WHERE recipient_user_id=?", u1);
+        assertEquals(1, rows.size());
+        assertEquals("REACTION", rows.get(0).get("type"));
+        assertTrue(String.valueOf(rows.get(0).get("title")).endsWith(" liked your post"));
+        assertEquals(u2, rows.get(0).get("actor_user_id"));
+        assertEquals(post, rows.get(0).get("target_id"));
+    }
+
+    @Test
+    void communityFeedFiltersHelpAndPollPosts() throws Exception {
+        UUID general = makePost(u1, "GENERAL");
+        UUID poll = service.createPoll(u1, community, category, "Q?",
+                List.of("Yes", "No"), null).postId();
+        UUID help = ((FeedService.PostRow) service.createHelpPost(u1, community,
+                category, "REQUEST", "Need help", "moving boxes", null, null,
+                List.of()).get("post")).id();
+        java.util.function.Function<String, List<String>> ids = type ->
+                service.communityFeed(u2, community, "LATEST", null, null, type,
+                        null, 20).items().stream().map(i -> i.itemId()).toList();
+        assertEquals(List.of("FEED_POST:" + poll), ids.apply("POLL"));
+        assertEquals(List.of("FEED_POST:" + help), ids.apply("community_help"));
+        assertTrue(ids.apply(null).containsAll(List.of("FEED_POST:" + general,
+                "FEED_POST:" + poll, "FEED_POST:" + help)));
+        assertEquals("INVALID_POST_TYPE", reason(() -> service.communityFeed(u2,
+                community, "LATEST", null, null, "REEL", null, 20)));
+        var asU2 = authentication(new UsernamePasswordAuthenticationToken(
+                new DiasporumUserPrincipal(u2, UUID.randomUUID(), "f2@test.com", List.of()),
+                null, List.of()));
+        mvc.perform(get("/api/v1/feed/community?communityId=" + community
+                        + "&postType=POLL").with(asU2))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].contentType").value("POLL"));
+    }
+
+    @Test
     void communityFeedRequiresMembership() {
         UUID outsider = user("f3");
         assertThrows(ResponseStatusException.class,
@@ -950,5 +1017,129 @@ class FeedModuleIntegrationTest {
         assertEquals(3L, jdbc.queryForObject("SELECT impressions_count"
                 + " FROM feed_post_community_stats WHERE post_id=? AND community_id=?"
                 + " AND metric_date=CURRENT_DATE", Long.class, id, community));
+    }
+
+    // ---- cross-module consistency (social review) ----
+
+    private String reason(org.junit.jupiter.api.function.Executable call) {
+        return assertThrows(ResponseStatusException.class, call).getReason();
+    }
+
+    @Test
+    void targetedPostsAreInteractableByTheAudienceThatListsThem() {
+        setupMultiCommunityFixtures();
+        enableFreePlanEntitlement("TARGET_ALL_SAME_ORIGIN_COMMUNITIES");
+        enableFreePlanEntitlement("POST_IN_SAME_ORIGIN_COMMUNITY");
+        // u4 is PRIMARY in communityB only — never a member of u1's home community.
+        UUID u4 = user("f4");
+        var gb = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='GB'", UUID.class);
+        jdbc.update("UPDATE profiles SET origin_country_id=?,current_country_id=? WHERE id=?",
+                origin, gb, u4);
+        communityService.join(u4, communityB);
+        var broadcast = service.createPost(u1, community, "GENERAL", "t", "b", null,
+                "COMMUNITY", category, null, null, "ALL_SAME_ORIGIN", null, null, null);
+        var selected = service.createPost(u1, community, "GENERAL", "t2", "b2", null,
+                "COMMUNITY", category, null, null, "SELECTED_COMMUNITIES",
+                List.of(community, communityB), null, null);
+        var single = makePost(u1, "GENERAL");
+
+        // Listed in communityB's feed, so detail + interactions must work too.
+        assertEquals(2, service.communityFeed(u4, communityB, null, null, null, 10)
+                .items().size());
+        for (UUID id : List.of(broadcast.id(), selected.id())) {
+            assertTrue(api.canView(u4, id));
+            service.react(u4, id, "LIKE");
+            service.comment(u4, id, null, "hello from GB");
+            service.recordView(u4, "FEED_POST", id);
+        }
+        // A single-community post stays private to its community ...
+        assertFalse(api.canView(u4, single));
+        // ... and the different-origin user is outside every audience.
+        assertFalse(api.canView(u3, broadcast.id()));
+        assertFalse(api.canView(u3, selected.id()));
+    }
+
+    @Test
+    void extendedCommunityReadsRequireTheViewEntitlementOnceConfigured() {
+        setupMultiCommunityFixtures();                  // u1: SECONDARY in communityB
+        UUID u4 = user("f4");
+        var gb = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='GB'", UUID.class);
+        jdbc.update("UPDATE profiles SET origin_country_id=?,current_country_id=? WHERE id=?",
+                origin, gb, u4);
+        communityService.join(u4, communityB);          // PRIMARY there
+        UUID post = service.createPost(u4, communityB, "GENERAL", "t", "b", null,
+                "COMMUNITY", null, null).id();
+        // Launch default: unconfigured view entitlement is free.
+        assertEquals(1, service.communityFeed(u1, communityB, null, null, null, 10)
+                .items().size());
+        String config = jdbc.queryForObject("SELECT config::text FROM feature_access_rules"
+                + " WHERE feature_key='VIEW_SAME_ORIGIN_COMMUNITY_CONTENT'"
+                + " AND community_id IS NULL AND country_id IS NULL", String.class);
+        try {
+            jdbc.update("UPDATE feature_access_rules SET config='{}'::jsonb"
+                    + " WHERE feature_key='VIEW_SAME_ORIGIN_COMMUNITY_CONTENT'");
+            // An explicit communityId no longer bypasses the gate that guards
+            // switching into the community.
+            assertEquals("COMMUNITY_ACCESS_DENIED", reason(() ->
+                    service.communityFeed(u1, communityB, null, null, null, 10)));
+            assertEquals("COMMUNITY_ACCESS_DENIED", reason(() ->
+                    service.tagFeed(u1, communityB, "anything", null, 10)));
+            assertFalse(api.canView(u1, post));
+            assertThrows(ResponseStatusException.class, () -> service.react(u1, post, "LIKE"));
+            // The Default community is never gated.
+            assertEquals(1, service.communityFeed(u4, communityB, null, null, null, 10)
+                    .items().size());
+        } finally {
+            jdbc.update("UPDATE feature_access_rules SET config=?::jsonb"
+                    + " WHERE feature_key='VIEW_SAME_ORIGIN_COMMUNITY_CONTENT'", config);
+        }
+    }
+
+    @Test
+    void postingRestrictionsBlockPostsCommentsAndHelpLikeDmMutes() {
+        UUID post = makePost(u1, "GENERAL");
+        // Community-scoped mute issued by a community moderator (the schema's
+        // validate_user_mute_scope() rule).
+        jdbc.update("UPDATE community_memberships SET role='MODERATOR'"
+                + " WHERE user_id=? AND community_id=?", u1, community);
+        jdbc.update("INSERT INTO user_mutes(user_id,muted_by,community_id,scope,reason)"
+                + " VALUES(?,?,?,'POSTING','spam')", u2, u1, community);
+        assertEquals("POSTING_RESTRICTED", reason(() -> makePost(u2, "GENERAL")));
+        assertEquals("POSTING_RESTRICTED", reason(() ->
+                service.comment(u2, post, null, "muted")));
+        assertEquals("POSTING_RESTRICTED", reason(() -> service.createHelpPost(u2,
+                community, category, "REQUEST", "t", "b", null)));
+        service.react(u2, post, "LIKE");                // reading/reacting is not posting
+        // A revoked restriction no longer applies.
+        jdbc.update("UPDATE user_mutes SET revoked_at=now() WHERE user_id=?", u2);
+        assertNotNull(makePost(u2, "GENERAL"));
+    }
+
+    @Test
+    void commentsAndRepliesNotifyThroughNotificationsApi() {
+        UUID post = makePost(u1, "GENERAL");
+        var comment = service.comment(u2, post, null, "Great post");
+        service.comment(u1, post, comment.id(), "Thanks!");   // author replies
+        service.comment(u1, post, null, "Own comment");       // self: no notification
+        assertEquals(List.of("COMMENT"), jdbc.queryForList("SELECT type::text"
+                + " FROM notifications WHERE recipient_user_id=? AND target_id=?",
+                String.class, u1, post));
+        assertEquals(List.of("REPLY"), jdbc.queryForList("SELECT type::text"
+                + " FROM notifications WHERE recipient_user_id=? AND target_id=?",
+                String.class, u2, post));
+    }
+
+    @Test
+    void reelsFeedPaginatesOverReelsOnly() {
+        UUID video = readyMedia(u1, "FEED_VIDEO", "video/mp4", 30_000L);
+        var reel = service.createPost(u1, community, "REEL", null, "cap", null,
+                "COMMUNITY", null, List.of(video));
+        for (int i = 0; i < 3; i++) {
+            makePost(u1, "GENERAL");                   // newer non-reel posts
+        }
+        var page = service.reelsFeed(u2, community, "community", null, 1);
+        assertEquals(1, page.items().size());
+        assertEquals("FEED_POST:" + reel.id(), page.items().get(0).itemId());
+        assertNull(page.nextCursor());
     }
 }

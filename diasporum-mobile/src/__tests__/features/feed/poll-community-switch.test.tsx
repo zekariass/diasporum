@@ -93,6 +93,9 @@ describe("Poll Feed community switching", () => {
       "FOR_YOU",
       undefined,
       undefined,
+      20,
+      undefined,
+      undefined,
     );
     expect(renderedItems.some((item) => item.communityId === "community-1")).toBe(false);
   });

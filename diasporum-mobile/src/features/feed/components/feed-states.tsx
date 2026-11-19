@@ -7,6 +7,7 @@ import { Animated, Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
+import { BrandColors } from "@/shared/theme/colors";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 
 export function FeedSkeleton() {
@@ -105,12 +106,77 @@ export function FeedEmpty({
   filtered,
   onCreate,
   onClear,
+  following = false,
+  onFindPeople,
+  kind,
+  onCreateKind,
 }: {
+  /** Help / Polls tab: empty state for that post type. */
+  kind?: "help" | "poll";
+  onCreateKind?: () => void;
   filtered: boolean;
   onCreate: () => void;
   onClear: () => void;
+  /** Following mode: nudge towards People instead of posting. */
+  following?: boolean;
+  onFindPeople?: () => void;
 }) {
   const theme = useTheme();
+  if (kind) {
+    const help = kind === "help";
+    return (
+      <View style={styles.empty}>
+        <View style={[styles.emptyIcon, { backgroundColor: theme.primarySurface }]}>
+          <Ionicons
+            name={help ? "hand-left-outline" : "stats-chart-outline"}
+            size={28}
+            color={theme.primary}
+          />
+        </View>
+        <ThemedText style={styles.emptyTitle}>
+          {help ? "No help posts yet" : "No polls yet"}
+        </ThemedText>
+        <ThemedText style={styles.emptyBody} themeColor="textSecondary">
+          {help
+            ? "Ask your community for a hand, or offer yours."
+            : "Ask your community a question and let them vote."}
+        </ThemedText>
+        {onCreateKind ? (
+          <Pressable
+            onPress={onCreateKind}
+            style={[styles.emptyBtn, { backgroundColor: theme.primary }]}
+            accessibilityRole="button"
+          >
+            <ThemedText style={[styles.emptyBtnText, { color: BrandColors.white }]}>
+              {help ? "Ask for help" : "Create a poll"}
+            </ThemedText>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
+  if (following) {
+    return (
+      <View style={styles.empty}>
+        <View style={[styles.emptyIcon, { backgroundColor: theme.primarySurface }]}>
+          <Ionicons name="people-outline" size={28} color={theme.primary} />
+        </View>
+        <ThemedText style={styles.emptyTitle}>No posts from people you follow</ThemedText>
+        <ThemedText style={styles.emptyBody} themeColor="textSecondary">
+          Follow people in your community and their posts will appear here.
+        </ThemedText>
+        <Pressable
+          onPress={onFindPeople}
+          style={[styles.emptyBtn, { backgroundColor: theme.primary }]}
+          accessibilityRole="button"
+        >
+          <ThemedText style={[styles.emptyBtnText, { color: BrandColors.white }]}>
+            Find people
+          </ThemedText>
+        </Pressable>
+      </View>
+    );
+  }
   return (
     <View style={styles.empty}>
       <View
@@ -131,7 +197,7 @@ export function FeedEmpty({
         style={[styles.emptyBtn, { backgroundColor: theme.primary }]}
         accessibilityRole="button"
       >
-        <ThemedText style={[styles.emptyBtnText, { color: "#FFFFFF" }]}>
+        <ThemedText style={[styles.emptyBtnText, { color: BrandColors.white }]}>
           {filtered ? "Show all posts" : "Create a post"}
         </ThemedText>
       </Pressable>

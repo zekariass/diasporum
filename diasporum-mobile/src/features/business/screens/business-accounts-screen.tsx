@@ -14,6 +14,7 @@ import * as SecureStore from "expo-secure-store";
 import { useFocusEffect, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
+import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
 import { ThemedView } from "@/components/themed-view";
 import { ApiError } from "@/core/api/api-error";
 import { safeBack } from "@/core/navigation/safe-back";
@@ -134,7 +135,7 @@ export default function BusinessAccountsScreen() {
             <Ionicons name="arrow-back" size={24} color={theme.text} />
           </Pressable>
           <ThemedText style={styles.navTitle}>Business Workspace</ThemedText>
-          <View style={styles.navSpacer} />
+          <NavDrawerButton />
         </View>
 
         <ScrollView

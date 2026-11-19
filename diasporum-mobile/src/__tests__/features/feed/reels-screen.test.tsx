@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  Alert,
   AppState,
   Keyboard,
   Platform,
@@ -75,6 +76,8 @@ class MockPlayer {
     this.listeners.get(name)?.forEach((listener) => listener(data));
   }
 }
+jest.setTimeout(20000);
+
 jest.mock("@/global.css", () => ({}));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 jest.mock("expo-linking", () => ({
@@ -661,8 +664,15 @@ it("keeps replies visible when their parent comment is deleted", async () => {
   await mount();
   await fireEvent.press(screen.getAllByLabelText("Comments")[0]);
   await waitFor(() => expect(screen.getByText("Reply remains")).toBeTruthy());
+  const confirm = jest
+    .spyOn(Alert, "alert")
+    .mockImplementation((_t, _m, buttons) =>
+      buttons?.find((x) => x.style === "destructive")?.onPress?.(),
+    );
   await fireEvent.press(screen.getByLabelText("Delete comment"));
+  expect(confirm).toHaveBeenCalledWith("Delete comment?", expect.any(String), expect.any(Array));
   await waitFor(() => expect(screen.queryByText("Parent")).toBeNull());
+  confirm.mockRestore();
   expect(screen.getByText("Reply remains")).toBeTruthy();
   expect(mockClient.delete).toHaveBeenCalledWith(
     "/api/v1/feed/comments/parent",

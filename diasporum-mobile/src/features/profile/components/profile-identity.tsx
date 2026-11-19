@@ -26,13 +26,12 @@ interface Props {
   verified: boolean;
 }
 
-export function ProfileIdentity({
-  displayName,
-  username,
-  bio,
-  city,
-  verified,
-}: Props) {
+/**
+ * Expandable bio. Keyed by the bio text in ProfileIdentity so an edited bio
+ * starts collapsed and re-measures (otherwise a shortened bio kept a stale
+ * "more" toggle from the previous text).
+ */
+function Bio({ bio }: { bio: string }) {
   const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
   const [canExpand, setCanExpand] = useState(false);
@@ -46,6 +45,41 @@ export function ProfileIdentity({
     },
     [canExpand],
   );
+
+  return (
+    <View>
+      <ThemedText
+        style={styles.bio}
+        numberOfLines={expanded ? undefined : BIO_LINES}
+        onTextLayout={onBioLayout}
+      >
+        {bio}
+      </ThemedText>
+      {canExpand ? (
+        <Pressable
+          onPress={() => setExpanded((v) => !v)}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 16 }}
+          accessibilityRole="button"
+          accessibilityLabel={expanded ? "Show less bio" : "Show full bio"}
+          style={({ pressed }) => [styles.moreBtn, pressed && styles.pressed]}
+        >
+          <ThemedText style={[styles.more, { color: theme.primary }]}>
+            {expanded ? "Show less" : "more"}
+          </ThemedText>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+export function ProfileIdentity({
+  displayName,
+  username,
+  bio,
+  city,
+  verified,
+}: Props) {
+  const theme = useTheme();
 
   return (
     <View style={styles.wrap}>
@@ -82,29 +116,7 @@ export function ProfileIdentity({
         </View>
       ) : null}
 
-      {bio ? (
-        <View>
-          <ThemedText
-            style={styles.bio}
-            numberOfLines={expanded ? undefined : BIO_LINES}
-            onTextLayout={onBioLayout}
-          >
-            {bio}
-          </ThemedText>
-          {canExpand ? (
-            <Pressable
-              onPress={() => setExpanded((v) => !v)}
-              hitSlop={6}
-              accessibilityRole="button"
-              accessibilityLabel={expanded ? "Show less bio" : "Show full bio"}
-            >
-              <ThemedText style={[styles.more, { color: theme.primary }]}>
-                {expanded ? "Show less" : "more"}
-              </ThemedText>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
+      {bio ? <Bio key={bio} bio={bio} /> : null}
     </View>
   );
 }
@@ -129,5 +141,7 @@ const styles = StyleSheet.create({
   },
   meta: { fontSize: 13, lineHeight: 18 },
   bio: { fontSize: 14, lineHeight: 20, marginTop: Spacing.one },
-  more: { fontSize: 13, fontWeight: "600", marginTop: 2 },
+  moreBtn: { alignSelf: "flex-start", paddingVertical: Spacing.one },
+  more: { fontSize: 13, fontWeight: "600" },
+  pressed: { opacity: 0.6 },
 });

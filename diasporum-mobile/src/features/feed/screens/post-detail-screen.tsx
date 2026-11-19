@@ -5,7 +5,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
+  Alert,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -24,8 +24,7 @@ import { safeBack } from "@/core/navigation/safe-back";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { LoadingScreen } from "@/shared/components/loading-screen";
-import { ErrorState } from "@/shared/components/error-state";
+import { RowSkeleton, StateView } from "@/shared/components/screen-states";
 import { useSession } from "@/core/session/session-provider";
 import { createFeedApi } from "../services/feed-api";
 import type {
@@ -48,7 +47,7 @@ import { Avatar } from "../components/avatar";
 import { consumePostDetailSeed } from "../utils/post-detail-seed";
 import { publishFeedUpdate } from "../utils/feed-updates";
 
-const LIKE_COLOR = "#FF3040";
+const LIKE_COLOR = BrandColors.reaction;
 
 export default function PostDetailScreen({
   postId,
@@ -84,6 +83,7 @@ export default function PostDetailScreen({
   const [commentsLoading, setCommentsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [body, setBody] = useState("");
   const [replyTo, setReplyTo] = useState<CommentRow | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -139,6 +139,7 @@ export default function PostDetailScreen({
       setSaved(p.saved);
       setShareCount(p.post.shareCount);
       setError(null);
+      setUnavailable(false);
       // Batch-resolve authors in the background — post author may already be
       // seeded; merge rather than replace so seeded data never pops out.
       const allIds = [
@@ -166,6 +167,10 @@ export default function PostDetailScreen({
         err.httpStatus === 403 ||
         err.httpStatus === 404;
       if (blocking) {
+        setUnavailable(
+          ApiError.isApiError(err) &&
+            (err.httpStatus === 403 || err.httpStatus === 404),
+        );
         setError(
           ApiError.isApiError(err) ? err.userMessage : "Failed to load post.",
         );
@@ -290,6 +295,22 @@ export default function PostDetailScreen({
     });
   };
 
+  const openProfile = (userId: string) => {
+    if (userId === session?.me.id) return;
+    onClose?.();
+    router.push(`/(app)/people/${userId}` as never);
+  };
+
+  const confirmDeleteComment = (c: CommentRow) =>
+    Alert.alert("Delete comment?", "This can't be undone.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: () => void deleteComment(c),
+      },
+    ]);
+
   const deleteComment = async (c: CommentRow) => {
     if (deleting.current.has(c.id)) return;
     deleting.current.add(c.id);
@@ -305,9 +326,65 @@ export default function PostDetailScreen({
     }
   };
 
-  if (loading) return <LoadingScreen />;
-  if (error || !post)
-    return <ErrorState message={error ?? "Post not found."} onRetry={load} />;
+  const navBar = (
+    <View style={[styles.navBar, { borderBottomColor: theme.border }]}>
+      <Pressable
+        onPress={() => (onClose ? onClose() : safeBack())}
+        hitSlop={8}
+        accessibilityLabel={commentsOnly ? "Close comments" : "Back"}
+        accessibilityRole="button"
+        style={[styles.backCircle, { backgroundColor: theme.backgroundElement }]}
+      >
+        <Ionicons
+          name={commentsOnly ? "close" : "chevron-back"}
+          size={20}
+          color={theme.text}
+        />
+      </Pressable>
+      <ThemedText style={styles.navTitle}>
+        {commentsOnly ? "Comments" : "Post"}
+      </ThemedText>
+      <View style={styles.navSpacer} />
+    </View>
+  );
+
+  if (loading || error || !post) {
+    return (
+      <ThemedView style={styles.root}>
+        {!commentsOnly && <StatusBar style="auto" />}
+        <SafeAreaView
+          style={styles.safeArea}
+          edges={commentsOnly ? ["bottom"] : ["top", "bottom"]}
+        >
+          {navBar}
+          {loading ? (
+            <RowSkeleton rows={4} avatarSize={commentsOnly ? 34 : 42} label="Loading post" />
+          ) : unavailable ? (
+            <StateView
+              icon="eye-off-outline"
+              title="This post isn't available"
+              body="It may have been deleted, or you no longer have access to it."
+              secondaryLabel={commentsOnly ? undefined : "Go back"}
+              onSecondary={commentsOnly ? undefined : () => safeBack()}
+            />
+          ) : (
+            <StateView
+              icon="cloud-offline-outline"
+              tone="error"
+              title="Couldn't load this post"
+              body={error ?? "Please try again."}
+              actionLabel="Try again"
+              actionIcon="refresh"
+              onAction={() => {
+                setLoading(true);
+                void load();
+              }}
+            />
+          )}
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
 
   const author = authorOf(post.authorId);
   const authorName =
@@ -333,24 +410,7 @@ export default function PostDetailScreen({
         style={styles.safeArea}
         edges={commentsOnly ? ["bottom"] : ["top", "bottom"]}
       >
-        <View style={[styles.navBar, { borderBottomColor: theme.border }]}>
-          <Pressable
-            onPress={() => (onClose ? onClose() : safeBack())}
-            hitSlop={8}
-            accessibilityLabel={commentsOnly ? "Close comments" : "Back"}
-            accessibilityRole="button"
-            style={[
-              styles.backCircle,
-              { backgroundColor: theme.backgroundElement },
-            ]}
-          >
-            <Ionicons name="chevron-back" size={20} color={theme.text} />
-          </Pressable>
-          <ThemedText style={styles.navTitle}>
-            {commentsOnly ? "Comments" : "Post"}
-          </ThemedText>
-          <View style={styles.navSpacer} />
-        </View>
+        {navBar}
 
         <KeyboardAvoidingView
           style={styles.flex}
@@ -396,7 +456,13 @@ export default function PostDetailScreen({
                     { borderBottomColor: theme.border },
                   ]}
                 >
-                  <View style={styles.postHeader}>
+                  <Pressable
+                    style={styles.postHeader}
+                    onPress={() => openProfile(post.authorId)}
+                    disabled={post.authorId === session?.me.id}
+                    accessibilityRole="link"
+                    accessibilityLabel={`View ${authorName}'s profile`}
+                  >
                     <Avatar
                       name={authorName}
                       mediaId={author?.avatarMediaId}
@@ -415,7 +481,7 @@ export default function PostDetailScreen({
                         {timeAgo(post.publishedAt)}
                       </ThemedText>
                     </View>
-                  </View>
+                  </Pressable>
                   {post.title ? (
                     <ThemedText style={styles.postTitle}>
                       {post.title}
@@ -536,7 +602,10 @@ export default function PostDetailScreen({
                   </View>
 
                   {comments.length > 0 && (
-                    <ThemedText style={styles.commentsHeader}>
+                    <ThemedText
+                      style={styles.commentsHeader}
+                      themeColor="textSecondary"
+                    >
                       Replies
                     </ThemedText>
                   )}
@@ -555,15 +624,14 @@ export default function PostDetailScreen({
                   setReplyTo(c);
                   inputRef.current?.focus();
                 }}
-                onDelete={() => void deleteComment(c)}
+                onDelete={() => confirmDeleteComment(c)}
+                onOpenAuthor={() => openProfile(c.authorId)}
                 theme={theme}
               />
             )}
             ListEmptyComponent={
               commentsLoading ? (
-                <View style={styles.noCommentsWrap}>
-                  <ActivityIndicator size="small" color={BrandColors.primary} />
-                </View>
+                <RowSkeleton rows={3} avatarSize={34} label="Loading comments" />
               ) : (
                 <View style={styles.noCommentsWrap}>
                   <Ionicons
@@ -668,10 +736,10 @@ export default function PostDetailScreen({
                   <Ionicons
                     name="ellipsis-horizontal"
                     size={18}
-                    color="#FFFFFF"
+                    color={BrandColors.white}
                   />
                 ) : (
-                  <Ionicons name="arrow-up" size={19} color="#FFFFFF" />
+                  <Ionicons name="arrow-up" size={19} color={BrandColors.white} />
                 )}
               </Pressable>
             </View>
@@ -691,6 +759,7 @@ function CommentItem({
   isOwn,
   onReply,
   onDelete,
+  onOpenAuthor,
   theme,
 }: {
   comment: CommentRow;
@@ -701,6 +770,7 @@ function CommentItem({
   isOwn: boolean;
   onReply: () => void;
   onDelete: () => void;
+  onOpenAuthor: () => void;
   theme: ReturnType<typeof useTheme>;
 }) {
   return (
@@ -717,7 +787,13 @@ function CommentItem({
           style={[styles.replyLine, { backgroundColor: theme.border }]}
         />
       ) : null}
-      <View style={styles.commentAvatarCol}>
+      <Pressable
+        style={styles.commentAvatarCol}
+        onPress={onOpenAuthor}
+        disabled={isOwn}
+        accessibilityRole="link"
+        accessibilityLabel={`View ${authorName}'s profile`}
+      >
         <Avatar
           name={authorName}
           mediaId={author?.avatarMediaId}
@@ -729,7 +805,7 @@ function CommentItem({
             style={[styles.threadLine, { backgroundColor: theme.border }]}
           />
         ) : null}
-      </View>
+      </Pressable>
       <View style={styles.commentBody}>
         <View style={styles.commentMetaRow}>
           <ThemedText style={styles.commentAuthor} numberOfLines={1}>
@@ -831,7 +907,6 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
     letterSpacing: 0.5,
     marginTop: Spacing.three,
-    color: "#8E8E93",
   },
   comment: {
     flexDirection: "row",

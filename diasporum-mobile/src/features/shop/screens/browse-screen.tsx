@@ -14,16 +14,36 @@ import { BrandColors } from "@/shared/theme/colors";
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
 import { ShopEmpty, ShopProductCard } from "../components/shop-ui";
-import { ShopCategoriesDrawer, ShopFilterSortDrawer } from "../components/shop-filter-drawers";
+import { ShopRightDrawer } from "../components/shop-filter-drawers";
+import { communitySearchFilter } from "../utils/shop-communities";
+import { useNavigationDrawers } from "@/core/navigation/drawer-context";
+import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
+import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
 import type { Category, ProductCard } from "../types/shop-types";
+import { SponsoredCard } from "@/features/ads/components/sponsored-card";
+import { sponsoredRowKey, useSponsoredList } from "@/features/ads/hooks/use-sponsored-list";
+
+type ProductPair = readonly ProductCard[];
+const pairKey = (pair: ProductPair) => pair.map((p) => p.id).join("+");
+
+/** Two products per grid row, so full-width ads can sit between rows. */
+export function pairProducts(items: readonly ProductCard[]): ProductPair[] {
+  const pairs: ProductPair[] = [];
+  for (let i = 0; i < items.length; i += 2) pairs.push(items.slice(i, i + 2));
+  return pairs;
+}
 
 /** Browse tab — full search with category, condition, price and sort filters. */
 export default function BrowseScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const { apiClient } = useSession();
+  const { apiClient, session } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
   const { market } = useMarket();
+  // "My community" discovery filter — the user's active community from the session.
+  const activeCommunityId = session?.activeCommunityId ?? null;
+  const [myCommunity, setMyCommunity] = useState(false);
+  const communityId = communitySearchFilter(myCommunity, activeCommunityId);
   const { width } = useWindowDimensions();
   const cardWidth = (width - 16 * 2 - 12) / 2;
 
@@ -33,8 +53,28 @@ export default function BrowseScreen() {
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [condition, setCondition] = useState<string | null>(null);
   const [sort, setSort] = useState("RELEVANCE");
-  const [drawer, setDrawer] = useState<"categories" | "filters" | null>(null);
   const [items, setItems] = useState<ProductCard[]>([]);
+  const pairs = useMemo(() => pairProducts(items), [items]);
+  const sponsored = useSponsoredList("MARKETPLACE_NATIVE", pairs, pairKey, {
+    firstAfter: 2,
+    every: 5,
+  });
+  // Shopping's feature drawer on Browse: category + sort + condition (one
+  // draft) + shop menu. shop/_layout supplies the menu-only fallback.
+  const { openRight } = useNavigationDrawers();
+  useFeatureRightDrawer(
+    <ShopRightDrawer
+      discovery={{
+        categories,
+        selection: { categoryId, sort, condition },
+        onApply: (sel) => {
+          setCategoryId(sel.categoryId);
+          setSort(sel.sort);
+          setCondition(sel.condition);
+        },
+      }}
+    />,
+  );
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -50,6 +90,7 @@ export default function BrowseScreen() {
         categoryId: categoryId ?? undefined,
         conditions: condition ? [condition] : undefined,
         sort: submitted ? sort : (sort === "RELEVANCE" ? "NEWEST" : sort),
+        communityId,
       }, nextCursor, 20);
       setItems((current) => {
         if (!nextCursor) return page.items;
@@ -65,7 +106,7 @@ export default function BrowseScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [api, market, submitted, categoryId, condition, sort]);
+  }, [api, market, submitted, categoryId, condition, sort, communityId]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -91,8 +132,10 @@ export default function BrowseScreen() {
     <ThemedView style={{ flex: 1 }}>
       <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
         <View style={{ padding: 16, paddingBottom: 8, gap: 10 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <NavDrawerButton />
           <View style={{
-            flexDirection: "row", alignItems: "center", gap: 8,
+            flex: 1, flexDirection: "row", alignItems: "center", gap: 8,
             backgroundColor: theme.backgroundElement, borderRadius: 12, paddingHorizontal: 12,
           }}>
             <Ionicons name="search" size={18} color={theme.textSecondary} />
@@ -111,26 +154,47 @@ export default function BrowseScreen() {
                 onPress={() => { setQ(""); setSubmitted(""); }} />
             )}
           </View>
-          <View style={{ flexDirection: "row", gap: 10 }}>
+          </View>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
             <DrawerButton
               icon="grid-outline"
               label="Categories"
               activeCount={categoryId ? 1 : 0}
-              onPress={() => setDrawer("categories")}
+              onPress={openRight}
             />
             <DrawerButton
               icon="options-outline"
               label="Filter & Sort"
               activeCount={(condition ? 1 : 0) + (sort !== "RELEVANCE" ? 1 : 0)}
-              onPress={() => setDrawer("filters")}
+              onPress={openRight}
             />
+            {activeCommunityId ? (
+              <Pressable
+                onPress={() => setMyCommunity((on) => !on)}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: myCommunity }}
+                accessibilityLabel="Only shops in my community"
+                style={({ pressed }) => [{
+                  flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 999,
+                  paddingHorizontal: 14, paddingVertical: 9,
+                  backgroundColor: myCommunity ? theme.text : theme.backgroundElement,
+                }, pressed && { opacity: 0.85 }]}
+              >
+                <Ionicons name="people-outline" size={16}
+                  color={myCommunity ? theme.background : theme.text} />
+                <ThemedText style={{ fontSize: 13, fontWeight: "600",
+                  color: myCommunity ? theme.background : theme.text }}>
+                  My community
+                </ThemedText>
+              </Pressable>
+            ) : null}
           </View>
         </View>
         <FlatList
-          data={items}
-          keyExtractor={(item) => item.id}
-          numColumns={2}
-          columnWrapperStyle={{ gap: 12 }}
+          data={sponsored.rows}
+          keyExtractor={sponsoredRowKey}
+          onViewableItemsChanged={sponsored.onViewableItemsChanged}
+          viewabilityConfig={sponsored.viewabilityConfig}
           contentContainerStyle={{ padding: 16, gap: 12, paddingTop: 4, paddingBottom: 100 }}
           refreshControl={<RefreshControl refreshing={refreshing}
             onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.primary} />}
@@ -138,36 +202,32 @@ export default function BrowseScreen() {
           onEndReached={() => { if (cursor) void load(cursor); }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="none"
-          renderItem={({ item }) => (
-            <ShopProductCard product={item} width={cardWidth}
-              onPress={() => router.push(`/(app)/shop/product/${item.id}?market=${market?.countryId}` as never)}
-              onFavourite={() => toggleFavourite(item)} />
-          )}
+          renderItem={({ item: row }) =>
+            row.kind === "ad" ? (
+              <SponsoredCard slot={row.slot} onPress={sponsored.open}
+                style={{ marginHorizontal: 0, marginVertical: 0 }} />
+            ) : (
+              <View style={{ flexDirection: "row", gap: 12 }}>
+                {row.item.map((item) => (
+                  <ShopProductCard key={item.id} product={item} width={cardWidth}
+                    onPress={() => router.push(`/(app)/shop/product/${item.id}?market=${market?.countryId}` as never)}
+                    onFavourite={() => toggleFavourite(item)} />
+                ))}
+              </View>
+            )
+          }
           ListEmptyComponent={
             loading ? <></> : error ? (
               <ErrorState message={error} onRetry={() => void load()} />
             ) : (
               <ShopEmpty icon="search" title="No results"
-                message={submitted ? `Nothing found for "${submitted}".` : "Try a search or browse categories."} />
+                message={communityId
+                  ? "No items from shops in your community yet. Turn off “My community” to see everything."
+                  : submitted ? `Nothing found for "${submitted}".` : "Try a search or browse categories."} />
             )
           }
         />
       </SafeAreaView>
-      {drawer === "categories" && (
-        <ShopCategoriesDrawer
-          categories={categories}
-          selectedId={categoryId}
-          onApply={(id) => { setCategoryId(id); setDrawer(null); }}
-          onClose={() => setDrawer(null)}
-        />
-      )}
-      {drawer === "filters" && (
-        <ShopFilterSortDrawer
-          selection={{ sort, condition }}
-          onApply={(sel) => { setSort(sel.sort); setCondition(sel.condition); setDrawer(null); }}
-          onClose={() => setDrawer(null)}
-        />
-      )}
     </ThemedView>
   );
 }

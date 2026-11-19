@@ -1,6 +1,7 @@
 package com.diasporum.backend.notifications.internal.application;
 
 import com.diasporum.backend.notifications.NotificationsApi;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -10,6 +11,10 @@ import org.springframework.transaction.annotation.Transactional;
 /** Durable notification writer; existing outbox work handles delivery. */
 @Service
 public class NotificationService implements NotificationsApi {
+
+    /** Schema CHECKs: title &lt;= 180, body &lt;= 1500 characters. */
+    private static final int MAX_TITLE = 180;
+    private static final int MAX_BODY = 1500;
 
     private final JdbcTemplate jdbc;
 
@@ -50,10 +55,80 @@ public class NotificationService implements NotificationsApi {
             }
             if (!allowed) return;
         }
-        jdbc.update("INSERT INTO notifications(recipient_user_id,type,title,body,"
-                + "target_type,target_id,dedupe_key) VALUES(?,?::notification_type,"
-                + "?,?,?,?,?) ON CONFLICT(recipient_user_id,dedupe_key) "
-                + "WHERE dedupe_key IS NOT NULL DO NOTHING", recipientUserId, type,
-                title, body, targetType, targetId, dedupeKey);
+        insert(null, recipientUserId, type, title, body, targetType, targetId, dedupeKey);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRED)
+    public void notifyFrom(UUID actorUserId, UUID recipientUserId, String type,
+            String title, String body, String targetType, UUID targetId, String dedupeKey) {
+        if (actorUserId == null || actorUserId.equals(recipientUserId)) {
+            return;
+        }
+        insert(actorUserId, recipientUserId, type, title, body, targetType, targetId,
+                dedupeKey);
+    }
+
+    /**
+     * Single insert path. A per-type in-app opt-out suppresses the row (and
+     * therefore its push work, which the insert trigger enqueues); an actor
+     * blocked with the recipient in either direction never produces one.
+     */
+    private void insert(UUID actorUserId, UUID recipientUserId, String type, String title,
+            String body, String targetType, UUID targetId, String dedupeKey) {
+        List<UUID> created = jdbc.queryForList("INSERT INTO notifications("
+                + "recipient_user_id,actor_user_id,type,title,body,target_type,target_id,"
+                + "dedupe_key) SELECT ?::uuid,?::uuid,?::notification_type,?::text,?::text,"
+                + "?::text,?::uuid,?::text"
+                + " WHERE NOT EXISTS ("
+                + " SELECT 1 FROM notification_preferences WHERE user_id=?"
+                + " AND category_key=? AND NOT in_app_enabled)"
+                + " AND NOT " + BLOCKED_PAIR
+                + " ON CONFLICT(recipient_user_id,dedupe_key)"
+                + " WHERE dedupe_key IS NOT NULL DO NOTHING RETURNING id", UUID.class,
+                recipientUserId, actorUserId, type, truncate(title, MAX_TITLE),
+                truncate(body, MAX_BODY), targetType, targetId, dedupeKey,
+                recipientUserId, type,
+                actorUserId, recipientUserId, actorUserId, actorUserId, recipientUserId);
+        for (UUID id : created) {
+            enqueueRealtime(recipientUserId, actorUserId, id, type);
+        }
+    }
+
+    /** True when actor (param 1) is non-null and blocked with the recipient (2,3 / 4,5). */
+    private static final String BLOCKED_PAIR = "(?::uuid IS NOT NULL AND EXISTS ("
+            + "SELECT 1 FROM user_blocks b WHERE (b.blocker_user_id=? AND b.blocked_user_id=?)"
+            + " OR (b.blocker_user_id=? AND b.blocked_user_id=?)))";
+
+    @Override
+    @Transactional
+    public void markTargetRead(UUID recipientUserId, String targetType, UUID targetId) {
+        jdbc.update("UPDATE notifications SET is_read=true, read_at=now()"
+                + " WHERE recipient_user_id=? AND target_type=? AND target_id=?"
+                + " AND NOT is_read", recipientUserId, targetType, targetId);
+    }
+
+    /**
+     * Live in-app signal on the recipient's personal channel (badge refresh).
+     * Same transactional outbox as messaging — committed with the row, shipped
+     * by the dispatcher, and only ids/type are published (never the text).
+     */
+    private void enqueueRealtime(UUID recipientUserId, UUID actorUserId,
+            UUID notificationId, String type) {
+        // actorUserId lets the dispatcher drop the ping if a block appears
+        // before delivery; it is stripped from what the client receives.
+        jdbc.update("INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,"
+                + "destination,destination_key,payload,event_dedupe_key)"
+                + " VALUES('USER',?,'NOTIFICATION_CREATED','ABLY',?,"
+                + "jsonb_strip_nulls(jsonb_build_object('notificationId',?::text,"
+                + "'notificationType',?::text,'actorUserId',?::text)),?)"
+                + " ON CONFLICT(event_dedupe_key) DO NOTHING",
+                recipientUserId, "user:" + recipientUserId, notificationId.toString(),
+                type, actorUserId == null ? null : actorUserId.toString(),
+                "notification-realtime:" + notificationId);
+    }
+
+    private static String truncate(String value, int max) {
+        return value == null || value.length() <= max ? value : value.substring(0, max - 1) + "…";
     }
 }

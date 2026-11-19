@@ -11,6 +11,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
+import { safeBack } from '@/core/navigation/safe-back';
+import { Avatar } from '@/features/feed/components/avatar';
+import { BrandColors } from '@/shared/theme/colors';
+import { StateView } from '@/shared/components/screen-states';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -47,13 +51,13 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
     return (
       <View style={[styles.bubbleRow, styles.rowMine]}>
         <View style={[styles.bubble, { backgroundColor: failed ? theme.errorSurface : theme.primary, opacity: failed ? 1 : 0.65 }]}>
-          {p.body ? <ThemedText style={[styles.bubbleText, { color: failed ? theme.error : '#fff' }]}>{p.body}</ThemedText> : null}
+          {p.body ? <ThemedText style={[styles.bubbleText, { color: failed ? theme.error : BrandColors.white }]}>{p.body}</ThemedText> : null}
           {p.attachmentIds.length > 0 && (
-            <ThemedText style={[styles.bubbleMeta, { color: failed ? theme.error : '#fff' }]}>
+            <ThemedText style={[styles.bubbleMeta, { color: failed ? theme.error : BrandColors.white }]}>
               {p.attachmentIds.length} attachment{p.attachmentIds.length > 1 ? 's' : ''}
             </ThemedText>
           )}
-          <ThemedText style={[styles.bubbleMeta, { color: failed ? theme.error : '#fff' }]}>
+          <ThemedText style={[styles.bubbleMeta, { color: failed ? theme.error : BrandColors.white }]}>
             {failed ? 'Failed — tap to retry' : 'Sending…'}
           </ThemedText>
         </View>
@@ -68,7 +72,7 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
     <View style={[styles.bubbleRow, mine ? styles.rowMine : styles.rowTheirs]}>
       <View style={[styles.bubble, mine ? { backgroundColor: theme.primary } : { backgroundColor: theme.backgroundElement }]}>
         {m.body ? (
-          <ThemedText style={[styles.bubbleText, { color: mine ? '#fff' : theme.text }]}>
+          <ThemedText style={[styles.bubbleText, { color: mine ? BrandColors.white : theme.text }]}>
             {m.body}
           </ThemedText>
         ) : null}
@@ -88,11 +92,12 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
           )
         )}
         <View style={styles.metaRow}>
-          <ThemedText style={[styles.bubbleMeta, { color: mine ? '#fff' : theme.textSecondary }]}>
+          <ThemedText style={[styles.bubbleMeta, { color: mine ? BrandColors.white : theme.textSecondary }]}>
             {timeAgo(m.createdAt)}
           </ThemedText>
           {mine && (
-            <ThemedText style={[styles.readTick, { color: isRead ? '#a5f3fc' : 'rgba(255,255,255,0.5)' }]}>
+            <ThemedText style={[styles.readTick, { color: BrandColors.white, opacity: isRead ? 1 : 0.5 }]}
+              accessibilityLabel={isRead ? 'Read' : 'Sent'}>
               {isRead ? '✓✓' : '✓'}
             </ThemedText>
           )}
@@ -115,7 +120,7 @@ export default function ConversationScreen() {
   const {
     conversation, items, loading, loadingOlder, sending, error,
     loadOlder, send, retry, anyoneTyping, partnerOnline, partnerReadSeqs,
-    notifyTyping,
+    notifyTyping, reload, dismissError,
   } = useThread(conversationId, viewerId);
 
   const atts = useAttachments(mediaApiObj);
@@ -134,7 +139,20 @@ export default function ConversationScreen() {
   );
 
   const title = conversation?.other.displayName ?? 'Conversation';
-  const canSend = conversation?.status === 'ACCEPTED';
+  // A pending outgoing request carries exactly one opening message (schema
+  // rule) — the requester may write it when the thread was opened without one
+  // (e.g. "Message" from People), then waits for acceptance.
+  const sentAnything = items.some(i => i.kind === 'pending'
+    || i.message.senderId === viewerId);
+  const canSend = conversation?.status === 'ACCEPTED'
+    || (conversation?.status === 'REQUESTED'
+      && conversation.pendingRequestDirection === 'OUTGOING' && !sentAnything);
+  const otherIsPerson = !!conversation && !conversation.other.business;
+  const openOther = () => {
+    if (otherIsPerson && conversation) {
+      router.push(`/(app)/people/${conversation.other.userId}` as never);
+    }
+  };
 
   const requestBanner = useMemo(() => {
     if (conversation?.status !== 'REQUESTED') return null;
@@ -171,9 +189,16 @@ export default function ConversationScreen() {
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
-          <Pressable onPress={() => router.back()} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Back">
+          <Pressable onPress={safeBack} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Back">
             <Ionicons name="chevron-back" size={24} color={theme.text} />
           </Pressable>
+          {conversation ? (
+            <Pressable onPress={openOther} disabled={!otherIsPerson}
+              accessibilityRole={otherIsPerson ? 'link' : undefined}
+              accessibilityLabel={otherIsPerson ? `Open ${title}'s profile` : undefined}>
+              <Avatar name={title} userId={otherIsPerson ? conversation.other.userId : null} size={36} />
+            </Pressable>
+          ) : null}
           <View style={styles.headerBody}>
             <View style={styles.headerNameRow}>
               <ThemedText style={styles.headerTitle} numberOfLines={1}>{title}</ThemedText>
@@ -192,13 +217,19 @@ export default function ConversationScreen() {
 
         <KeyboardAvoidingView style={styles.flex}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0}>
-        {loading ? (
+        {loading && !conversation ? (
           <View style={styles.center}><ActivityIndicator color={theme.primary} /></View>
-        ) : error && items.length === 0 ? (
-          <View style={styles.center}>
-            <Ionicons name="cloud-offline-outline" size={36} color={theme.textSecondary} />
-            <ThemedText themeColor="textSecondary" style={styles.errorText}>{error}</ThemedText>
-          </View>
+        ) : error && items.length === 0 && !conversation ? (
+          <StateView
+            icon="cloud-offline-outline"
+            tone="error"
+            title="Couldn't open this conversation"
+            body={error}
+            actionLabel="Try again"
+            actionIcon="refresh"
+            onAction={() => void reload()}
+            style={styles.flex}
+          />
         ) : (
           <FlatList
             data={items}
@@ -237,6 +268,19 @@ export default function ConversationScreen() {
           />
         )}
 
+        {error && conversation ? (
+          <Pressable
+            onPress={dismissError}
+            style={[styles.errorBanner, { backgroundColor: theme.errorSurface }]}
+            accessibilityRole="alert"
+            accessibilityHint="Tap to dismiss"
+          >
+            <Ionicons name="alert-circle" size={16} color={theme.error} />
+            <ThemedText style={[styles.errorBannerText, { color: theme.error }]}>{error}</ThemedText>
+            <Ionicons name="close" size={16} color={theme.error} />
+          </Pressable>
+        ) : null}
+
         <AttachmentPreviewBar
           attachments={atts.pending}
           onRemove={atts.removeAttachment}
@@ -252,7 +296,7 @@ export default function ConversationScreen() {
               </Pressable>
               <TextInput
                 style={[styles.input, { backgroundColor: theme.backgroundElement, color: theme.text }]}
-                placeholder="Message…"
+                placeholder={conversation?.status === 'REQUESTED' ? 'Write your opening message…' : 'Message…'}
                 placeholderTextColor={theme.textSecondary}
                 value={draft}
                 onChangeText={onDraftChange}
@@ -268,8 +312,8 @@ export default function ConversationScreen() {
                 accessibilityLabel="Send message"
               >
                 {sending || atts.isUploading
-                  ? <ActivityIndicator size="small" color="#fff" />
-                  : <Ionicons name="send" size={18} color="#fff" />}
+                  ? <ActivityIndicator size="small" color={BrandColors.white} />
+                  : <Ionicons name="send" size={18} color={BrandColors.white} />}
               </Pressable>
             </View>
           ) : conversation ? (
@@ -298,7 +342,8 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: 17, fontWeight: '700' },
   headerSub: { fontSize: 12 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.three, paddingHorizontal: Spacing.five },
-  errorText: { textAlign: 'center', fontSize: 14, lineHeight: 20 },
+  errorBanner: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, marginHorizontal: Spacing.three, marginBottom: Spacing.two, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, borderRadius: BorderRadius.md },
+  errorBannerText: { flex: 1, fontSize: 13, lineHeight: 18, fontWeight: '600' },
   listContent: { paddingHorizontal: Spacing.three, paddingVertical: Spacing.two },
   bubbleRow: { flexDirection: 'row', marginVertical: 2 },
   rowMine: { justifyContent: 'flex-end' },

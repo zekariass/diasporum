@@ -37,8 +37,9 @@ export function ProfileFeatureTabs({ active, onSelect }: Props) {
           <Pressable
             key={tab.key}
             onPress={() => onSelect(tab.key)}
+            hitSlop={{ top: 4, bottom: 4 }}
             accessibilityRole="tab"
-            accessibilityLabel={`${tab.label} tab`}
+            accessibilityLabel={tab.label}
             accessibilityState={{ selected }}
             style={({ pressed }) => [
               styles.chip,
@@ -47,7 +48,7 @@ export function ProfileFeatureTabs({ active, onSelect }: Props) {
                   ? theme.primarySurface
                   : "transparent",
               },
-              pressed && !selected && { opacity: 0.6 },
+              pressed && !selected && styles.pressed,
             ]}
           >
             <Ionicons
@@ -83,9 +84,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
+    minHeight: 40,
     paddingHorizontal: 14,
-    paddingVertical: 8,
     borderRadius: BorderRadius.full,
   },
   label: { fontSize: 13, lineHeight: 18 },
+  pressed: { opacity: 0.6 },
 });

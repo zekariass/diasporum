@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -69,7 +70,10 @@ import org.testcontainers.utility.DockerImageName;
  * unconfigured — those paths must fail closed, not silently succeed.
  */
 @SpringBootTest(properties = {"diasporum.shop.moderation-mode=AUTO_APPROVE",
-        "diasporum.shop.reviews-auto-publish=true"})
+        "diasporum.shop.reviews-auto-publish=true", "diasporum.shop.tax-environment=TEST",
+        "diasporum.shop.jobs.enabled=false",
+        "diasporum.shop.payment-return-url=https://api.test/api/v1/shop/checkout/return?result=success&orderId={ORDER_ID}",
+        "diasporum.shop.payment-cancel-url=https://api.test/api/v1/shop/checkout/return?result=cancelled&orderId={ORDER_ID}"})
 @Testcontainers
 @org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 class ShopMarketplaceIntegrationTest {
@@ -193,7 +197,7 @@ class ShopMarketplaceIntegrationTest {
         assertEquals("PUBLISHED", product.status());
         Page<ProductCard> page = catalog.search(buyerUser,
                 new SearchFilters(marketCountryId, "USD", "denim", null, null, List.of(), null,
-                        null, null, Map.of(), false, null), null, null);
+                        null, null, Map.of(), false, null, null), null, null);
         assertEquals(1, page.items().size());
         assertEquals("Vintage Denim Jacket", page.items().getFirst().name());
         assertEquals(4000, page.items().getFirst().price().amountMinor());
@@ -220,7 +224,7 @@ class ShopMarketplaceIntegrationTest {
         carts.addToWishlist(buyerUser, product.id());
         assertFalse(carts.wishlist(buyerUser, marketCountryId, "USD").isEmpty());
         assertTrue(catalog.search(buyerUser, new SearchFilters(marketCountryId, "USD", null, null,
-                null, List.of(), null, null, null, Map.of(), false, null), null, null)
+                null, List.of(), null, null, null, Map.of(), false, null, null), null, null)
                 .items().getFirst().favourited());
         carts.removeFromWishlist(buyerUser, product.id());
         assertTrue(carts.wishlist(buyerUser, marketCountryId, "USD").isEmpty());
@@ -245,16 +249,19 @@ class ShopMarketplaceIntegrationTest {
         CheckoutQuote quote = checkout.quote(buyerUser, new QuoteRequest(marketCountryId, "USD",
                 address.id(), "Buyer Name", null, Map.of(shopId, "METHOD:" + method.id()),
                 List.of()));
-        // Quote is valid (shipping 500, no tax, no blocking issues). Stripe is not
-        // configured, so placement must fail closed rather than create a fake order.
-        assertTrue(quote.canPlaceOrder());
+        // Shipping and totals quote correctly (shipping 500, no tax). No payment provider or
+        // collection route is configured, so the quote offers no payment method and is not
+        // placeable — checkout fails closed rather than creating an unpayable order.
         assertEquals(500, quote.totals().shipping().amountMinor(),
                 () -> "blocking=" + quote.blockingIssues());
         assertEquals(4500, quote.totals().total().amountMinor());
-        // Placement must fail closed, not create a fake order.
+        assertFalse(quote.canPlaceOrder());
+        assertTrue(quote.paymentMethods().isEmpty());
+        assertTrue(quote.blockingIssues().contains("PAYMENT_UNAVAILABLE:NO_COLLECTION_ROUTE"),
+                quote.blockingIssues()::toString);
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> checkout.place(buyerUser, quote.checkoutSessionId()));
-        assertEquals("PAYMENT_PROVIDER_UNAVAILABLE", ex.getReason());
+        assertEquals(409, ex.getStatusCode().value());
     }
 
     @Test
@@ -314,5 +321,19 @@ class ShopMarketplaceIntegrationTest {
                         .param("attribute", "colour")
                         .with(asUser(buyerUser)))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void hostedCheckoutReturnPageHandsTheBuyerBackToTheAppWithoutAuth() throws Exception {
+        UUID orderId = UUID.randomUUID();
+        mvc.perform(get("/api/v1/shop/checkout/return")
+                        .param("orderId", orderId.toString()).param("result", "cancelled"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "diasporummobile://shop/orders/" + orderId + "?payment=cancelled")));
+        mvc.perform(get("/api/v1/shop/checkout/return").param("orderId", "not-a-uuid"))
+                .andExpect(status().isBadRequest());
+        // Everything else under /api/v1/shop still requires a session.
+        mvc.perform(get("/api/v1/shop/me/returns")).andExpect(status().isUnauthorized());
     }
 }

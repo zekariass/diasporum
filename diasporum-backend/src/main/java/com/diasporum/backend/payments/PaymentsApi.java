@@ -1,0 +1,117 @@
+package com.diasporum.backend.payments;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Public API of the payments module: provider capabilities, buyer collection routing, seller
+ * payout routing and payee payout accounts. Feature modules (shop marketplace now; billing and
+ * events later) depend only on this interface — never on {@code payments.internal.*}.
+ *
+ * <p>Collection and payout are separate decisions. A collection option is only offered when the
+ * whole funds flow is possible: the collecting provider account can collect for this buyer, every
+ * payee has a verified payout destination on a route funded from that account (an ACTIVE
+ * settlement funding route), and every cross-border payee country has an approved corridor.
+ * Nothing here moves money; adapters in the feature modules do, using what this API resolved.
+ */
+public interface PaymentsApi {
+
+    String PAYEE_MARKETPLACE_SELLER = "MARKETPLACE_SELLER";
+
+    // ------------------------------------------------------------------ reference data
+
+    /** ISO 4217 minor-unit digits; throws {@code CURRENCY_NOT_SUPPORTED} for unknown/inactive codes. */
+    int currencyMinorUnit(String currencyCode);
+
+    // ------------------------------------------------------------------ collection
+
+    /**
+     * @param payees the parties that must be paid from this collection (one per seller); each
+     *     carries the payout country used for corridor checks
+     * @param executableProviders provider keys the calling module has a working adapter for
+     */
+    CollectionEligibility collectionOptions(CollectionContext context, Set<String> executableProviders);
+
+    record CollectionContext(UUID marketCountryId, UUID buyerCountryId, String currencyCode, long amountMinor,
+            List<PayeeRef> payees) {
+    }
+
+    record PayeeRef(String payeeType, UUID payeeId, UUID payoutCountryId) {
+    }
+
+    /** One selectable buyer payment method. {@code optionKey} is opaque and stable for the session. */
+    record CollectionOption(String optionKey, String paymentMethod, String providerKey, UUID providerAccountId,
+            UUID collectionRouteId, int priority) {
+    }
+
+    /**
+     * {@code blockingReasons} is non-empty whenever {@code options} is empty, with machine codes
+     * such as CROSS_BORDER_CORRIDOR_NOT_APPROVED, NO_COLLECTION_ROUTE, PAYEE_PAYOUT_NOT_AVAILABLE.
+     */
+    record CollectionEligibility(List<CollectionOption> options, List<String> blockingReasons) {
+    }
+
+    // ------------------------------------------------------------------ payout
+
+    /**
+     * Picks the payee's eligible payout destination for money collected on
+     * {@code collectionAccountId}. Eligibility always wins over the payee's preference: the
+     * default account is only preferred among eligible ones.
+     */
+    PayoutResolution resolvePayout(PayeeRef payee, UUID collectionAccountId, String currencyCode, long amountMinor);
+
+    record PayoutResolution(boolean resolved, String blockedReason, UUID payeePayoutAccountId, String destinationType,
+            String providerKey, UUID providerAccountId, UUID payoutRouteId, UUID fundingRouteId,
+            String fundingMechanism, String providerReference, UUID sellerPaymentAccountId) {
+
+        public static PayoutResolution blocked(String reason) {
+            return new PayoutResolution(false, reason, null, null, null, null, null, null, null, null, null);
+        }
+
+        /** Same-provider balance transfer to a connected account (e.g. Stripe Connect transfer). */
+        public boolean isConnectedAccountTransfer() {
+            return resolved && "CONNECTED_ACCOUNT".equals(destinationType)
+                    && "SAME_PROVIDER_BALANCE".equals(fundingMechanism);
+        }
+    }
+
+    /** Payout methods a payee in this country could register (active route + enabled capability + adapter). */
+    List<PayoutMethodOption> payoutMethods(UUID payeeCountryId);
+
+    record PayoutMethodOption(String destinationType, String providerKey, String providerDisplayName,
+            String currencyCode, boolean adapterImplemented) {
+    }
+
+    // ------------------------------------------------------------------ payee payout accounts
+
+    List<PayoutAccountView> payoutAccounts(PayeeRef payee);
+
+    /** Registers (or returns) the payout account mirroring a provider connected account. */
+    UUID upsertConnectedAccount(PayeeRef payee, String providerKey, UUID sellerPaymentAccountId,
+            String providerReference, UUID destinationCountryId, UUID actorUserId);
+
+    /** Mirrors verified provider state of a connected account (signed webhook or status pull). */
+    void syncConnectedAccount(UUID sellerPaymentAccountId, boolean payoutsEnabled, boolean detailsSubmitted,
+            boolean rejected, boolean restricted);
+
+    /**
+     * Bank / mobile-money destinations go through the provider's beneficiary API. Throws
+     * {@code PAYOUT_METHOD_NOT_AVAILABLE} if no active route exists for the payee country and
+     * {@code PAYOUT_METHOD_NOT_IMPLEMENTED} if Diasporum has no adapter for the provider.
+     */
+    UUID registerExternalAccount(PayeeRef payee, String destinationType, String providerKey, String currencyCode,
+            UUID actorUserId);
+
+    /** Only a VERIFIED account with an eligible route can become the default. */
+    void setDefaultPayoutAccount(PayeeRef payee, UUID payoutAccountId, UUID actorUserId);
+
+    void revokePayoutAccount(PayeeRef payee, UUID payoutAccountId, String reason, UUID actorUserId);
+
+    record PayoutAccountView(UUID id, String destinationType, String providerKey, String providerDisplayName,
+            UUID destinationCountryId, String currencyCode, String displayLabel, String verificationStatus,
+            String onboardingStatus, boolean isDefault, boolean eligibleForPayout, String ineligibleReason,
+            Instant createdAt, Instant updatedAt) {
+    }
+}

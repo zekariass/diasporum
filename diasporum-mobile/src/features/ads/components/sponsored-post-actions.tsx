@@ -1,0 +1,255 @@
+/**
+ * SponsoredPostActions — like / comment / share / save row for a boosted feed
+ * post (PROMOTED_CONTENT creative whose source is a FEED_POST).
+ *
+ * Engagement runs against the real feed post via the feed API, so counts stay
+ * in sync with the feed and the post detail screen (the feed-api methods also
+ * publish feed-updates for any mounted copy of the same post). Polls keep the
+ * share/save-only treatment they get in the feed.
+ */
+
+import React, { useEffect, useMemo, useState } from "react";
+import { Pressable, Share, StyleSheet, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { router } from "expo-router";
+
+import { ThemedText } from "@/components/themed-text";
+import { useSession } from "@/core/session/session-provider";
+import { createFeedApi } from "@/features/feed/services/feed-api";
+import { openPostDetail } from "@/features/feed/utils/post-detail-seed";
+import type {
+  FeedItem,
+  MediaAttachment,
+  PostRow,
+  ReactionKey,
+} from "@/features/feed/types/feed-types";
+import { useTheme } from "@/hooks/use-theme";
+import { BrandColors } from "@/shared/theme/colors";
+import { Spacing } from "@/shared/theme/spacing";
+
+const LIKE_COLOR = BrandColors.reaction;
+
+function compact(n: number): string {
+  if (n <= 0) return "";
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
+  return String(n);
+}
+
+export function SponsoredPostActions({
+  postId,
+  variant = "card",
+}: {
+  postId: string;
+  /** "post" matches PostItem's action row (inside the content column, no divider). */
+  variant?: "card" | "post";
+}) {
+  const theme = useTheme();
+  const { apiClient } = useSession();
+  const feedApi = useMemo(() => createFeedApi(apiClient), [apiClient]);
+  const [post, setPost] = useState<PostRow | null>(null);
+  const [tags, setTags] = useState<string[]>([]);
+  const [media, setMedia] = useState<MediaAttachment[]>([]);
+  const [reaction, setReaction] = useState<ReactionKey | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    feedApi
+      .getPost(postId)
+      .then((d) => {
+        if (cancelled) return;
+        setPost(d.post);
+        setTags(d.tags);
+        setMedia(d.media);
+        setReaction(d.viewerReaction);
+        setSaved(d.saved);
+      })
+      .catch(() => {}); // the card still opens the destination; hide the row
+    return () => {
+      cancelled = true;
+    };
+  }, [feedApi, postId]);
+
+  // A row loaded for a previous postId is never shown for the new one.
+  if (!post || post.id !== postId) return null;
+  const isPoll = post.postType === "POLL";
+  const asPost = variant === "post";
+
+  const like = () => {
+    const was = reaction;
+    const wasCount = post.reactionCount;
+    setReaction(was ? null : "LIKE");
+    setPost({ ...post, reactionCount: Math.max(0, wasCount + (was ? -1 : 1)) });
+    void (was ? feedApi.unreact(postId) : feedApi.react(postId, "LIKE")).catch(() => {
+      setReaction(was);
+      setPost((p) => (p ? { ...p, reactionCount: wasCount } : p));
+    });
+  };
+
+  const openPost = () => {
+    const item: FeedItem = {
+      itemId: `FEED_POST:${post.id}`,
+      contentType: post.postType,
+      sourceModule: "feed",
+      sourceId: post.id,
+      author: null,
+      communityId: post.communityId,
+      publishedAt: post.publishedAt,
+      title: post.title,
+      body: post.body,
+      mediaIds: media.map((m) => m.id),
+      media,
+      tags,
+      commentCount: post.commentCount,
+      reactionCount: post.reactionCount,
+      shareCount: post.shareCount,
+      viewerReaction: reaction,
+      viewed: true,
+      saved,
+      payload: {},
+      targetMode: post.targetMode,
+      targetCommunityIds: [],
+      ctaLabel: post.ctaLabel,
+      ctaUrl: post.ctaUrl,
+    };
+    openPostDetail(router, item);
+  };
+
+  const share = () => {
+    void feedApi
+      .sharePost(postId, "SYSTEM_SHARE")
+      .then((res) => setPost((p) => (p ? { ...p, shareCount: res.shareCount } : p)))
+      .catch(() => {});
+    void Share.share({
+      message: post.body
+        ? `${post.body.slice(0, 140)}`
+        : "Check this out on Diasporum",
+    });
+  };
+
+  const toggleSave = () => {
+    const was = saved;
+    setSaved(!was);
+    void (was ? feedApi.unsave(postId) : feedApi.save(postId)).catch(() => setSaved(was));
+  };
+
+  return (
+    <View
+      style={[
+        styles.actions,
+        asPost ? styles.postActions : { borderTopColor: theme.border },
+      ]}
+    >
+      {!isPoll ? (
+        <>
+          <Pressable
+            onPress={like}
+            style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={reaction ? "Unlike" : "Like"}
+          >
+            <Ionicons
+              name={reaction ? "heart" : "heart-outline"}
+              size={asPost ? 22 : 21}
+              color={reaction ? LIKE_COLOR : theme.textSecondary}
+            />
+            <ThemedText
+              style={[styles.count, { color: reaction ? LIKE_COLOR : theme.textSecondary }]}
+            >
+              {compact(post.reactionCount)}
+            </ThemedText>
+          </Pressable>
+
+          <Pressable
+            onPress={openPost}
+            style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`${post.commentCount} replies`}
+          >
+            <Ionicons
+              name="chatbubble-outline"
+              size={asPost ? 21 : 20}
+              color={theme.textSecondary}
+            />
+            <ThemedText style={[styles.count, { color: theme.textSecondary }]}>
+              {compact(post.commentCount)}
+            </ThemedText>
+          </Pressable>
+        </>
+      ) : null}
+
+      <Pressable
+        onPress={share}
+        style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel="Share post"
+      >
+        <Ionicons name="paper-plane-outline" size={20} color={theme.textSecondary} />
+        <ThemedText style={[styles.count, { color: theme.textSecondary }]}>
+          {isPoll ? "Share" : compact(post.shareCount)}
+        </ThemedText>
+      </Pressable>
+
+      <Pressable
+        onPress={toggleSave}
+        style={({ pressed }) => [
+          styles.action,
+          styles.saveAction,
+          pressed && styles.actionPressed,
+        ]}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={saved ? "Unsave post" : "Save post"}
+      >
+        <Ionicons
+          name={saved ? "bookmark" : "bookmark-outline"}
+          size={20}
+          color={saved ? theme.primary : theme.textSecondary}
+        />
+        {isPoll ? (
+          <ThemedText
+            style={[styles.count, { color: saved ? theme.primary : theme.textSecondary }]}
+          >
+            {saved ? "Saved" : "Save"}
+          </ThemedText>
+        ) : null}
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  actions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 20,
+    marginTop: Spacing.three,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.one + 2,
+    paddingBottom: Spacing.two,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  action: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: 4,
+  },
+  // Mirrors PostItem's `actions` row inside the content column.
+  postActions: {
+    marginTop: 8,
+    marginLeft: -4,
+    paddingHorizontal: 0,
+    paddingTop: 4,
+    paddingBottom: 0,
+    borderTopWidth: 0,
+  },
+  saveAction: { marginLeft: "auto" },
+  actionPressed: { opacity: 0.55 },
+  count: { fontSize: 13, fontWeight: "600", lineHeight: 18 },
+});

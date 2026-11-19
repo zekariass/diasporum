@@ -21,6 +21,11 @@ import { BrandColors } from "@/shared/theme/colors";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { JobCard, JobCardSkeleton } from "../components/job-card";
+import { SponsoredCard } from "@/features/ads/components/sponsored-card";
+import {
+  sponsoredRowKey,
+  useSponsoredList,
+} from "@/features/ads/hooks/use-sponsored-list";
 import {
   countActiveFilters,
   EMPTY_JOB_FILTERS,
@@ -33,13 +38,19 @@ import {
   type JobsFilterState,
   type JobSort,
 } from "../components/job-discovery-sheets";
-import { JobsFilterDrawer, JobsMenuDrawer } from "../components/job-drawers";
+import { JobsRightDrawer } from "../components/job-drawers";
+import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
+import {
+  FeatureDrawerButton,
+  NavDrawerButton,
+} from "@/core/navigation/nav-drawer-button";
 import { createJobApi } from "../services/job-api";
 import type { JobCategory, JobItem } from "../types/job-types";
 import { label } from "../utils/job-format";
 
+const jobKey = (item: JobItem) => item.job.id;
+
 type SheetKind = "location" | "sort";
-type DrawerKind = "filters" | "menu";
 
 export default function JobsScreen() {
   const theme = useTheme();
@@ -48,12 +59,12 @@ export default function JobsScreen() {
   const api = React.useMemo(() => createJobApi(apiClient), [apiClient]);
   const [categories, setCategories] = useState<JobCategory[]>([]);
   const [items, setItems] = useState<JobItem[]>([]);
+  const sponsored = useSponsoredList("JOBS_NATIVE", items, jobKey);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [filters, setFilters] = useState<JobsFilterState>(EMPTY_JOB_FILTERS);
   const [sort, setSort] = useState<JobSort>("NEWEST");
   const [sheet, setSheet] = useState<SheetKind | null>(null);
-  const [drawer, setDrawer] = useState<DrawerKind | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -202,6 +213,21 @@ export default function JobsScreen() {
     communities.find((community) => community.id === filters.communityId)
       ?.name ||
     (filters.communityId ? "Selected community" : "Anywhere");
+  // Jobs' feature drawer while discovery is mounted: filters (bound to this
+  // screen's state) + the Jobs menu. jobs/_layout supplies the menu-only
+  // fallback for the other Jobs screens.
+  useFeatureRightDrawer(
+    <JobsRightDrawer
+      discovery={{
+        filters,
+        categories,
+        communities,
+        activeCommunityId,
+        onApply: setFilters,
+      }}
+    />,
+  );
+
   const countLabel =
     items.length === 1 && !cursor
       ? "1 job"
@@ -211,43 +237,22 @@ export default function JobsScreen() {
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
-          <Pressable
-            onPress={() => setDrawer("filters")}
-            accessibilityRole="button"
-            accessibilityLabel="Filters"
-            style={[
-              styles.headerIcon,
-              { backgroundColor: theme.backgroundElement },
-            ]}
-          >
-            <Ionicons
-              name="options-outline"
-              size={20}
-              color={theme.text}
-            />
+          <NavDrawerButton />
+          <View style={styles.headerCopy} />
+          <PostJobButton
+            onPress={() => router.push("/(app)/jobs/create" as never)}
+          />
+          {/* One right drawer for Jobs: filters + the Jobs menu */}
+          <View>
+            <FeatureDrawerButton icon="options-outline" label="Filters" />
             {filterCount > 0 ? (
-              <View style={styles.headerBadge}>
+              <View style={styles.headerBadge} pointerEvents="none">
                 <ThemedText style={styles.headerBadgeText}>
                   {filterCount}
                 </ThemedText>
               </View>
             ) : null}
-          </Pressable>
-          <View style={styles.headerCopy} />
-          <PostJobButton
-            onPress={() => router.push("/(app)/jobs/create" as never)}
-          />
-          <Pressable
-            onPress={() => setDrawer("menu")}
-            accessibilityRole="button"
-            accessibilityLabel="Jobs menu"
-            style={[
-              styles.headerIcon,
-              { backgroundColor: theme.backgroundElement },
-            ]}
-          >
-            <Ionicons name="menu" size={22} color={theme.text} />
-          </Pressable>
+          </View>
         </View>
 
         <View
@@ -372,11 +377,17 @@ export default function JobsScreen() {
 
         <FlatList
           testID="jobs-discovery-list"
-          data={items}
-          keyExtractor={(item) => item.job.id}
-          renderItem={({ item }) => (
-            <JobCard item={item} onPress={openJob} onToggleSave={toggleSave} />
-          )}
+          data={sponsored.rows}
+          keyExtractor={sponsoredRowKey}
+          renderItem={({ item: row }) =>
+            row.kind === "ad" ? (
+              <SponsoredCard slot={row.slot} onPress={sponsored.open} />
+            ) : (
+              <JobCard item={row.item} onPress={openJob} onToggleSave={toggleSave} />
+            )
+          }
+          onViewableItemsChanged={sponsored.onViewableItemsChanged}
+          viewabilityConfig={sponsored.viewabilityConfig}
           onEndReached={() => {
             if (cursor && !loadingRef.current) void loadPage(cursor);
           }}
@@ -470,22 +481,6 @@ export default function JobsScreen() {
           onApply={setSort}
           onClose={() => setSheet(null)}
         />
-        {drawer === "filters" ? (
-          <JobsFilterDrawer
-            filters={filters}
-            categories={categories}
-            communities={communities}
-            activeCommunityId={activeCommunityId}
-            onApply={(next) => {
-              setFilters(next);
-              setDrawer(null);
-            }}
-            onClose={() => setDrawer(null)}
-          />
-        ) : null}
-        {drawer === "menu" ? (
-          <JobsMenuDrawer onClose={() => setDrawer(null)} />
-        ) : null}
       </SafeAreaView>
     </ThemedView>
   );

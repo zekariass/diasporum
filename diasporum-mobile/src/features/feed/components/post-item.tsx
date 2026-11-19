@@ -64,7 +64,7 @@ const TARGET_MODE_BADGE: Partial<Record<string, string>> = {
   ALL_SAME_CURRENT_COUNTRY: "Posted to all communities here",
 };
 
-const LIKE_COLOR = "#FF3040";
+const LIKE_COLOR = BrandColors.reaction;
 const MEDIA_RADIUS = 12;
 const MEDIA_MAX_HEIGHT = 320;
 const MIN_RATIO = 0.56; // 9:16 portrait
@@ -400,12 +400,23 @@ export const PostItem = React.memo(function PostItem({
       {/* Avatar column — the connector line under the avatar is the
           Threads-style thread cue; it appears when the post has replies. */}
       <View style={styles.avatarCol}>
-        <Avatar
-          name={item.author?.displayName}
-          mediaId={item.author?.avatarMediaId}
-          userId={item.author?.id}
-          size={42}
-        />
+        <Pressable
+          onPress={
+            authorId && !isOwn
+              ? () => router.push(`/(app)/people/${authorId}` as never)
+              : undefined
+          }
+          disabled={!authorId || isOwn}
+          accessibilityRole={authorId && !isOwn ? "link" : undefined}
+          accessibilityLabel={authorId && !isOwn ? `Open ${handle}'s profile` : undefined}
+        >
+          <Avatar
+            name={item.author?.displayName}
+            mediaId={item.author?.avatarMediaId}
+            userId={item.author?.id}
+            size={42}
+          />
+        </Pressable>
         {item.commentCount > 0 ? (
           <View
             style={[styles.threadLine, { backgroundColor: theme.border }]}
@@ -723,7 +734,7 @@ export const PostItem = React.memo(function PostItem({
                       onReport();
                     }}
                     style={styles.menuItem}
-                    accessibilityLabel="Report post"
+                    accessibilityLabel={isPoll ? "Report poll" : "Report post"}
                   >
                     <Ionicons
                       name="flag-outline"
@@ -1004,5 +1015,5 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.sm,
   },
   deleteBtn: { backgroundColor: BrandColors.error },
-  deleteBtnText: { color: "#FFFFFF", fontWeight: "600" },
+  deleteBtnText: { color: BrandColors.white, fontWeight: "600" },
 });

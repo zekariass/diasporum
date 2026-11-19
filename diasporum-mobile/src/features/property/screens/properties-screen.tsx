@@ -26,7 +26,12 @@ import type {
   PropertyType,
 } from "../types/property-types";
 import { PropertyCard } from "../components/property-card";
-import { PropertyMenuDrawer } from "../components/property-menu-drawer";
+import { PropertyRightDrawer } from "../components/property-right-drawer";
+import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
+import {
+  FeatureDrawerButton,
+  NavDrawerButton,
+} from "@/core/navigation/nav-drawer-button";
 import {
   PropertiesEmpty,
   PropertiesSkeleton,
@@ -37,12 +42,19 @@ import {
   type FilterSection,
 } from "../components/property-filters-sheet";
 import { usePropertyPage } from "../hooks/use-property-page";
+import { SponsoredCard } from "@/features/ads/components/sponsored-card";
+import {
+  sponsoredRowKey,
+  useSponsoredList,
+} from "@/features/ads/hooks/use-sponsored-list";
 import {
   activeFilterCount,
   discoveryFilters,
   emptyFilters,
   normalizeFilters,
 } from "../utils/property-filters";
+
+const propertyKey = (item: { property: { id: string } }) => item.property.id;
 
 const SORTS: { value: PropertySort; label: string }[] = [
   { value: "NEWEST", label: "Newest first" },
@@ -76,7 +88,6 @@ function PropertyBrowser() {
   const [sort, setSort] = useState<PropertySort>("NEWEST");
   const [section, setSection] = useState<FilterSection | null>(null);
   const [sortOpen, setSortOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [nearby, setNearby] = useState<{
     latitude: number;
     longitude: number;
@@ -127,6 +138,11 @@ function PropertyBrowser() {
     [api, queryKey],
   );
   const results = usePropertyPage(fetchPage);
+  const listed = useMemo(
+    () => (results.loading && !results.refreshing ? [] : results.page.items),
+    [results.loading, results.refreshing, results.page.items],
+  );
+  const sponsored = useSponsoredList("PROPERTY_NATIVE", listed, propertyKey);
   const active = activeFilterCount(applied) + (nearby ? 1 : 0);
   const clear = () => {
     setApplied(emptyFilters(applied.listingPurpose));
@@ -151,6 +167,20 @@ function PropertyBrowser() {
     if (minPrice && maxPrice) return `${money(minPrice)} – ${money(maxPrice)}`;
     return minPrice ? `${money(minPrice)}+` : `Up to ${money(maxPrice)}`;
   };
+  // Properties' feature drawer while discovery is mounted (menu + sorting +
+  // filter shortcuts bound to this screen); properties/_layout supplies the
+  // menu-only fallback for the other Properties screens.
+  useFeatureRightDrawer(
+    <PropertyRightDrawer
+      discovery={{
+        sort,
+        onSort: setSort,
+        activeFilters: active,
+        onOpenFilters: setSection,
+        onClearFilters: clear,
+      }}
+    />,
+  );
   const count = results.page.totalCount;
   return (
     <View style={[styles.root, { backgroundColor: theme.background }]}>
@@ -159,14 +189,7 @@ function PropertyBrowser() {
         style={{ backgroundColor: theme.backgroundElement }}
       >
         <View style={styles.header}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Menu"
-            onPress={() => setMenuOpen(true)}
-            style={styles.headerButton}
-          >
-            <Ionicons name="menu" size={24} color={theme.text} />
-          </Pressable>
+          <NavDrawerButton background="transparent" />
           <View
             style={[styles.divider, { backgroundColor: theme.border }]}
           />
@@ -189,18 +212,27 @@ function PropertyBrowser() {
               Saved
             </ThemedText>
           </Pressable>
+          <FeatureDrawerButton
+            icon="options-outline"
+            label="Property menu, sorting and filters"
+            background="transparent"
+          />
         </View>
         <View style={[styles.accentLine, { backgroundColor: accent }]} />
       </SafeAreaView>
       <SafeAreaView edges={["left", "right", "bottom"]} style={styles.root}>
         <FlatList
-          data={
-            results.loading && !results.refreshing ? [] : results.page.items
+          data={sponsored.rows}
+          keyExtractor={sponsoredRowKey}
+          renderItem={({ item: row }) =>
+            row.kind === "ad" ? (
+              <SponsoredCard slot={row.slot} onPress={sponsored.open} />
+            ) : (
+              <PropertyCard item={row.item} onPress={openDetail} origin={nearby} />
+            )
           }
-          keyExtractor={(item) => item.property.id}
-          renderItem={({ item }) => (
-            <PropertyCard item={item} onPress={openDetail} origin={nearby} />
-          )}
+          onViewableItemsChanged={sponsored.onViewableItemsChanged}
+          viewabilityConfig={sponsored.viewabilityConfig}
           onEndReached={results.more}
           onEndReachedThreshold={0.4}
           refreshControl={
@@ -455,9 +487,6 @@ function PropertyBrowser() {
           />
         ))}
       </Sheet>
-      {menuOpen ? (
-        <PropertyMenuDrawer onClose={() => setMenuOpen(false)} />
-      ) : null}
     </View>
   );
 }
