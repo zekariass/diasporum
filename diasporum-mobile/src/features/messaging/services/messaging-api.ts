@@ -4,17 +4,34 @@
 import type { ApiClient } from '@/core/api/api-client';
 import type {
   ConversationDetail, ConversationPage, ConversationView,
-  CreateConversationRequest, MessagePage, MessageRequestView,
-  MessageView, UnreadCountView,
+  CreateConversationRequest, MailboxFilter, MessagePage,
+  MessageRequestView, MessageView, UnreadCountView,
 } from '../types/messaging-types';
 
 const BASE = '/api/v1/conversations';
 
+/** Serializes a mailbox filter to query params ('' when absent/empty). */
+function filterQuery(filter?: MailboxFilter): string {
+  if (!filter) return '';
+  const mailbox = filter.mailbox?.length
+    ? `&mailbox=${filter.mailbox.join(',')}` : '';
+  const exclude = filter.excludeMailbox?.length
+    ? `&excludeMailbox=${filter.excludeMailbox.join(',')}` : '';
+  return mailbox + exclude;
+}
+
 export function createMessagingApi(client: ApiClient) {
   return {
-    conversations: (cursor?: string, size = 20, archived = false) =>
+    /**
+     * Inbox page. `businessAccountId` scopes the list to that business's
+     * workspace inbox (requires messaging-capable membership server-side);
+     * `filter` narrows to derived mailboxes (e.g. DATING, or all-but-DATING
+     * via excludeMailbox) — server-side so pages stay dense.
+     */
+    conversations: (cursor?: string, size = 20, archived = false,
+        businessAccountId?: string, filter?: MailboxFilter) =>
       client.get<ConversationPage>(
-        `${BASE}?size=${size}${archived ? '&archived=true' : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+        `${BASE}?size=${size}${archived ? '&archived=true' : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}${businessAccountId ? `&businessAccountId=${businessAccountId}` : ''}${filterQuery(filter)}`,
         { authenticated: true }
       ),
 
@@ -24,8 +41,11 @@ export function createMessagingApi(client: ApiClient) {
     conversationDetail: (conversationId: string) =>
       client.get<ConversationDetail>(`${BASE}/${conversationId}`, { authenticated: true }),
 
-    unreadCount: () =>
-      client.get<UnreadCountView>(`${BASE}/unread-count`, { authenticated: true }),
+    /** Aggregate unread — `filter` scopes to a mailbox for section badges. */
+    unreadCount: (filter?: MailboxFilter) =>
+      client.get<UnreadCountView>(
+        `${BASE}/unread-count${filterQuery(filter) ? `?${filterQuery(filter).slice(1)}` : ''}`,
+        { authenticated: true }),
 
     markRead: (conversationId: string, lastReadSeq?: number) =>
       client.post<{ conversationId: string; lastReadSeq: number }>(
@@ -76,8 +96,17 @@ export function createMessagingApi(client: ApiClient) {
         { authenticated: true }
       ),
 
-    incomingRequests: () =>
-      client.get<MessageRequestView[]>('/api/v1/message-requests', { authenticated: true }),
+    /**
+     * Pending requests — `businessAccountId` scopes to one business inbox;
+     * `filter` applies the same mailbox split as the conversation list.
+     */
+    incomingRequests: (businessAccountId?: string, filter?: MailboxFilter) => {
+      const qs = `${businessAccountId ? `businessAccountId=${businessAccountId}` : ''}${filterQuery(filter)}`
+        .replace(/^&/, '');
+      return client.get<MessageRequestView[]>(
+        `/api/v1/message-requests${qs ? `?${qs}` : ''}`,
+        { authenticated: true });
+    },
     acceptRequest: (requestId: string) =>
       client.post(`/api/v1/message-requests/${requestId}/accept`, {}, { authenticated: true }),
     declineRequest: (requestId: string) =>

@@ -1,5 +1,6 @@
 package com.diasporum.backend.shopmarketplace.internal.application;
 
+import com.diasporum.backend.payments.PaymentsApi;
 import static com.diasporum.backend.shopmarketplace.internal.application.SellerAccessPolicy.FINANCE;
 import static com.diasporum.backend.shopmarketplace.internal.application.SellerAccessPolicy.PAYMENTS;
 import static com.diasporum.backend.shopmarketplace.internal.application.SellerAccessPolicy.SHOP_ADMIN;
@@ -65,10 +66,13 @@ public class SellerService {
     private final MarketService markets;
     private final BusinessAccountsApi businesses;
     private final PaymentProvider payments;
+    private final PaymentsApi paymentsApi;
     private final ShopProperties properties;
 
     public SellerService(ShopSupport support, SellerAccessPolicy policy, MarketService markets,
-            BusinessAccountsApi businesses, PaymentProvider payments, ShopProperties properties) {
+            BusinessAccountsApi businesses, PaymentProvider payments, ShopProperties properties,
+            PaymentsApi paymentsApi) {
+        this.paymentsApi = paymentsApi;
         this.jdbc = support.jdbc();
         this.support = support;
         this.policy = policy;
@@ -559,6 +563,13 @@ public class SellerService {
             throw forbidden("SELLER_NOT_ALLOWED");
         }
         jdbc.queryForList("SELECT id FROM marketplace_sellers WHERE id=? FOR UPDATE", UUID.class, seller.id());
+        // Only offer connected-account onboarding where an active payout route for this provider exists for the
+        // seller's verified country (capability enabled, account approved) — never assume provider coverage.
+        boolean offered = paymentsApi.payoutMethods(seller.legalCountryId()).stream().anyMatch(m ->
+                "CONNECTED_ACCOUNT".equals(m.destinationType()) && m.providerKey().equals(payments.key()));
+        if (!offered) {
+            throw conflict("PAYOUT_METHOD_NOT_AVAILABLE");
+        }
         String accountId = jdbc.query("SELECT connected_account_id FROM seller_payment_accounts WHERE seller_id=? "
                 + "AND provider_key=?", rs -> rs.next() ? rs.getString(1) : null, seller.id(), payments.key());
         if (accountId == null) {
@@ -575,6 +586,10 @@ public class SellerService {
             jdbc.update("UPDATE marketplace_sellers SET verification_status='PENDING',updated_at=now() WHERE id=? "
                     + "AND verification_status='NOT_STARTED'", seller.id());
         }
+        UUID spaId = jdbc.queryForObject("SELECT id FROM seller_payment_accounts WHERE seller_id=? AND provider_key=?",
+                UUID.class, seller.id(), payments.key());
+        paymentsApi.upsertConnectedAccount(new PaymentsApi.PayeeRef(PaymentsApi.PAYEE_MARKETPLACE_SELLER, seller.id(),
+                seller.legalCountryId()), payments.key(), spaId, accountId, seller.legalCountryId(), actor);
         if (properties.connectReturnUrl() == null || properties.connectRefreshUrl() == null) {
             throw unavailable("PAYMENT_ONBOARDING_RETURN_URL_NOT_CONFIGURED");
         }
@@ -596,6 +611,14 @@ public class SellerService {
         if (sellerId != null) {
             String verification = "COMPLETE".equals(onboarding) ? "VERIFIED" : "RESTRICTED".equals(onboarding) ? "RESTRICTED" : "PENDING";
             jdbc.update("UPDATE marketplace_sellers SET verification_status=?,updated_at=now() WHERE id=?", verification, sellerId);
+            UUID spaId = jdbc.queryForObject("SELECT id FROM seller_payment_accounts WHERE provider_key=? "
+                    + "AND connected_account_id=?", UUID.class, payments.key(), status.accountId());
+            boolean rejected = status.disabled() && status.disabledReason() != null
+                    && status.disabledReason().startsWith("rejected");
+            // Separate charges and transfers: the platform charges; the seller account needs to accept
+            // transfers and pay out, so "verified" = payouts enabled and no disabling requirement.
+            paymentsApi.syncConnectedAccount(spaId, status.payoutsEnabled() && !status.disabled(),
+                    status.detailsSubmitted(), rejected, status.disabled() && !rejected);
         }
     }
 

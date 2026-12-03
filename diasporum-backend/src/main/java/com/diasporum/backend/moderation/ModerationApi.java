@@ -17,6 +17,17 @@ public interface ModerationApi {
      */
     UUID createReport(CreateReportCommand command);
 
+    /**
+     * True while the user has an active, unrevoked moderation MUTE/BAN covering
+     * {@code scope} ({@code POSTING}, {@code CHAT}, {@code DIRECT_MESSAGES},
+     * {@code VOICE}) — either for that scope or {@code ALL} — applied globally
+     * or to {@code communityId}; a null {@code communityId} (no community
+     * context, e.g. direct messages) fails closed and matches a restriction in
+     * any community. The single read path for restrictions, so every
+     * module enforces moderator decisions identically.
+     */
+    boolean isRestricted(UUID userId, String scope, UUID communityId);
+
     record CreateReportCommand(UUID reporterId, UUID countryId, UUID communityId,
             String targetType, UUID targetId, String reason, String details) {
     }

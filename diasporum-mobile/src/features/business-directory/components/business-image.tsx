@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -6,12 +6,12 @@ import {
   View,
   type ImageStyle,
   type StyleProp,
+  type ViewStyle,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
 import { createDirectoryApi } from "../services/directory-api";
 
 interface Props {
@@ -19,21 +19,32 @@ interface Props {
   mediaId: string | null;
   style?: StyleProp<ImageStyle>;
   label?: string;
+  /** Placeholder icon size when there is no image. */
+  iconSize?: number;
 }
 
-/** Public-safe image loading: the directory endpoint authorizes the parent profile. */
-export function BusinessImage({
+/**
+ * Public-safe image loading: the directory endpoint authorizes the parent
+ * profile and returns a short-lived signed URL. Keyed by media id so a new
+ * image never inherits the previous one's failed/loaded state.
+ */
+export function BusinessImage(props: Props) {
+  return <BusinessImageInner key={`${props.businessId}:${props.mediaId ?? "none"}`} {...props} />;
+}
+
+function BusinessImageInner({
   businessId,
   mediaId,
   style,
   label = "Business image",
+  iconSize = 28,
 }: Props) {
   const theme = useTheme();
   const { apiClient } = useSession();
   const [uri, setUri] = useState<string | null>(null);
-  const [loading, setLoading] = useState(Boolean(mediaId));
   const [failed, setFailed] = useState(false);
-  const [retried, setRetried] = useState(false);
+  // Signed URLs expire: when the image fails to render, fetch one fresh URL.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -41,72 +52,33 @@ export function BusinessImage({
     createDirectoryApi(apiClient)
       .mediaUrl(businessId, mediaId)
       .then((result) => {
-        if (!cancelled) {
-          setUri(result.downloadUrl);
-          setFailed(false);
-          setLoading(false);
-        }
+        if (!cancelled) setUri(result.downloadUrl);
       })
       .catch(() => {
-        if (!cancelled) {
-          setFailed(true);
-          setLoading(false);
-        }
+        if (!cancelled) setFailed(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [apiClient, businessId, mediaId]);
+  }, [apiClient, businessId, mediaId, attempt]);
 
-  const retry = useCallback(() => {
-    if (!mediaId) return;
-    if (retried) {
-      setFailed(true);
-      return;
-    }
-    setRetried(true);
-    setLoading(true);
-    createDirectoryApi(apiClient)
-      .mediaUrl(businessId, mediaId)
-      .then((result) => {
-        setUri(result.downloadUrl);
-        setLoading(false);
-      })
-      .catch(() => {
-        setFailed(true);
-        setLoading(false);
-      });
-  }, [apiClient, businessId, mediaId, retried]);
+  const placeholderStyle = [
+    styles.placeholder,
+    style as StyleProp<ViewStyle>,
+    { backgroundColor: theme.backgroundElement },
+  ];
 
   if (!mediaId || failed) {
     return (
-      <View
-        style={[
-          styles.placeholder,
-          style,
-          { backgroundColor: theme.backgroundElement },
-        ]}
-        accessibilityLabel={`No ${label.toLowerCase()}`}
-      >
-        <Ionicons
-          name="storefront-outline"
-          size={28}
-          color={theme.textSecondary}
-        />
+      <View style={placeholderStyle} accessibilityLabel={mediaId ? `${label} unavailable` : `No ${label.toLowerCase()}`}>
+        <Ionicons name={mediaId ? "image-outline" : "storefront-outline"} size={iconSize} color={theme.textMuted} />
       </View>
     );
   }
-  if (loading || !uri) {
+  if (!uri) {
     return (
-      <View
-        style={[
-          styles.placeholder,
-          style,
-          { backgroundColor: theme.backgroundElement },
-        ]}
-        accessibilityLabel={`Loading ${label.toLowerCase()}`}
-      >
-        <ActivityIndicator color={BrandColors.primary} />
+      <View style={placeholderStyle} accessibilityLabel={`Loading ${label.toLowerCase()}`}>
+        <ActivityIndicator color={theme.primary} />
       </View>
     );
   }
@@ -116,7 +88,14 @@ export function BusinessImage({
       style={[styles.image, style]}
       resizeMode="cover"
       accessibilityLabel={label}
-      onError={retry}
+      onError={() => {
+        if (attempt === 0) {
+          setUri(null);
+          setAttempt(1);
+        } else {
+          setFailed(true);
+        }
+      }}
     />
   );
 }

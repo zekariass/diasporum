@@ -1,0 +1,384 @@
+/**
+ * Buyer ticketing wire types — field names are verbatim from the backend
+ * records (TicketBuyerController / EventTicketingSetupService.TicketTypeView,
+ * TicketReservationService.ReservationView, TicketOrderService.OrderView /
+ * TicketView / OrderPage, TicketRefundService.RefundView).
+ *
+ * Money arrives as JSON numbers (BigDecimal, scale 2) in major units. The
+ * client never derives totals — it only formats what the server returned.
+ */
+
+export type TicketOrderStatus =
+  | "PENDING"
+  | "RESERVED"
+  | "PAYMENT_PENDING"
+  | "PAID"
+  | "CANCELLED"
+  | "REFUND_REQUESTED"
+  | "PARTIALLY_REFUNDED"
+  | "REFUNDED"
+  | "EXPIRED";
+
+export type IssuedTicketStatus =
+  | "VALID"
+  | "CHECKED_IN"
+  | "CANCELLED"
+  | "REFUNDED"
+  | "EXPIRED"
+  | "TRANSFERRED";
+
+export type FeePaidBy = "BUYER_PAYS" | "ORGANISER_ABSORBS" | "SPLIT";
+
+/** GET /api/v1/events/{eventId}/ticket-types → { items } */
+export interface TicketType {
+  id: string;
+  eventId: string;
+  name: string;
+  description: string | null;
+  priceAmount: number;
+  currencyCode: string;
+  quantityTotal: number;
+  quantitySold: number;
+  quantityReserved: number;
+  quantityAvailable: number;
+  maxPerOrder: number;
+  salesStartAt: string | null;
+  salesEndAt: string | null;
+  sortOrder: number;
+  active: boolean;
+}
+
+/** POST /api/v1/events/{eventId}/tickets/reserve → 201 */
+export interface Reservation {
+  id: string;
+  eventId: string;
+  ticketTypeId: string;
+  quantity: number;
+  status: string;
+  expiresAt: string;
+}
+
+export interface ReserveRequest {
+  ticketTypeId: string;
+  quantity: number;
+}
+
+/**
+ * GET /api/v1/events/{eventId}/tickets/resume → the buyer's in-flight
+ * checkout (ResumeView): the live hold, plus `orderId` when it already
+ * became an order. Both null when there is nothing to resume.
+ */
+export interface CheckoutResume {
+  reservation: Reservation | null;
+  orderId: string | null;
+}
+
+/** Issued ticket (TicketView) — /me/tickets items and OrderView.tickets. */
+export interface IssuedTicket {
+  id: string;
+  eventId: string;
+  eventTitle: string;
+  eventStartsAt: string;
+  ticketTypeId: string;
+  ticketTypeName: string;
+  ticketCode: string;
+  qrPayload: string;
+  status: IssuedTicketStatus;
+  checkedInAt: string | null;
+  holderName: string | null;
+  orderId: string;
+}
+
+/**
+ * OrderView. `clientSecret` is only present on POST /ticket-orders while the
+ * order is PAYMENT_PENDING; `tickets` is null on POST-while-pending and on
+ * list items.
+ */
+export interface TicketOrder {
+  id: string;
+  eventId: string;
+  orderNumber: string;
+  status: TicketOrderStatus;
+  currencyCode: string;
+  subtotalAmount: number;
+  discountAmount: number;
+  platformFeeAmount: number;
+  totalAmount: number;
+  feePaidBy: FeePaidBy | null;
+  quantity: number | null;
+  ticketTypeId: string | null;
+  paymentProvider: string | null;
+  createdAt: string;
+  paidAt: string | null;
+  expiresAt: string | null;
+  clientSecret: string | null;
+  tickets: IssuedTicket[] | null;
+}
+
+export interface CreateOrderRequest {
+  reservationId: string;
+  promoCode?: string;
+  /** Client-generated per attempt; retries of the same attempt reuse it. */
+  idempotencyKey: string;
+}
+
+/** GET /api/v1/me/ticket-orders */
+export interface TicketOrderPage {
+  items: TicketOrder[];
+  nextCursor: string | null;
+}
+
+/** RefundView — one row per ticket. */
+export interface TicketRefund {
+  id: string;
+  orderId: string;
+  issuedTicketId: string;
+  refundAmount: number;
+  platformFeeRefund: number;
+  currencyCode: string;
+  refundType: string;
+  status: string;
+  reason: string;
+  providerRefundId: string | null;
+  requestedBy: string;
+  approvedBy: string | null;
+  createdAt: string;
+  approvedAt: string | null;
+  processedAt: string | null;
+}
+
+export interface RefundRequest {
+  /** Omit / empty = every VALID ticket on the order. */
+  ticketIds?: string[];
+  reason: string;
+}
+
+// ── Organiser ticketing setup (EventTicketingController /
+//    EventTicketingSetupService records) ─────────────────────────────────────
+
+export type RefundPolicy =
+  | "NO_REFUNDS"
+  | "ORGANISER_DISCRETION"
+  | "REFUND_UNTIL_EVENT"
+  | "REFUND_UNTIL_CUTOFF";
+
+export type DiscountType = "PERCENTAGE" | "FIXED_AMOUNT";
+
+/** GET / PUT /api/v1/events/{eventId}/ticketing */
+export interface TicketingSettings {
+  eventId: string;
+  ticketed: boolean;
+  currencyCode: string | null;
+  /** Event override; null = platform default (see effectiveFeeModel). */
+  feeModel: FeePaidBy | null;
+  effectiveFeeModel: FeePaidBy;
+  refundPolicy: RefundPolicy;
+  refundCutoffHours: number | null;
+}
+
+/** PUT body. Omitted currency keeps the current one; null feeModel = default. */
+export interface TicketingSettingsUpdate {
+  ticketed: boolean;
+  currencyCode?: string;
+  feeModel?: FeePaidBy | null;
+  refundPolicy?: RefundPolicy;
+  refundCutoffHours?: number | null;
+}
+
+/** POST / PATCH ticket-types body — PATCH treats omitted fields as unchanged. */
+export interface TicketTypeInput {
+  name?: string;
+  description?: string | null;
+  priceAmount?: number;
+  quantityTotal?: number;
+  maxPerOrder?: number;
+  salesStartAt?: string;
+  salesEndAt?: string;
+  sortOrder?: number;
+  active?: boolean;
+}
+
+/** GET /api/v1/events/{eventId}/ticketing/promo-codes → { items } */
+export interface PromoCode {
+  id: string;
+  eventId: string;
+  code: string;
+  discountType: DiscountType;
+  discountValue: number;
+  currencyCode: string | null;
+  maxUses: number | null;
+  usedCount: number;
+  maxUsesPerUser: number | null;
+  /** null = every ticket type. */
+  applicableTicketTypeIds: string[] | null;
+  validFrom: string;
+  validUntil: string | null;
+  active: boolean;
+}
+
+/** POST / PATCH promo-codes body. code and discountType are fixed after create. */
+export interface PromoCodeInput {
+  code?: string;
+  discountType?: DiscountType;
+  discountValue?: number;
+  maxUses?: number | null;
+  maxUsesPerUser?: number | null;
+  applicableTicketTypeIds?: string[] | null;
+  validFrom?: string;
+  validUntil?: string | null;
+  active?: boolean;
+}
+
+// ── Organiser sales dashboard (OrganiserPayoutService / TicketRefundService /
+//    PayoutAccountService records) ───────────────────────────────────────────
+
+/** SalesSummary.payout — whether the available balance can be paid out now. */
+export interface PayoutEligibility {
+  ledgerBalance: number;
+  pendingPayouts: number;
+  availableBalance: number;
+  minPayoutAmount: number;
+  payoutDelayDays: number;
+  eligibleAt: string;
+  feeConfigured: boolean;
+  eligible: boolean;
+  /** PAYOUT_NOT_YET_ELIGIBLE | PAYOUT_BELOW_MINIMUM | null */
+  blockedReason: string | null;
+}
+
+/** GET /api/v1/events/{eventId}/ticketing/summary */
+export interface SalesSummary {
+  eventId: string;
+  currencyCode: string | null;
+  ordersPaid: number;
+  ticketsSold: number;
+  ticketsCheckedIn: number;
+  ticketsRefunded: number;
+  /** Ledger entry type (TICKET_SALE, PLATFORM_FEE, …) → { credit, debit }. */
+  ledgerByEntryType: Record<string, { credit: number; debit: number }>;
+  payout: PayoutEligibility;
+}
+
+export type OrganiserPayoutStatus =
+  | "PENDING"
+  | "ON_HOLD"
+  | "PROCESSING"
+  | "COMPLETED"
+  | "FAILED"
+  | "CANCELLED";
+
+/** PayoutView */
+export interface OrganiserPayout {
+  id: string;
+  eventId: string;
+  payoutAccountId: string;
+  periodStart: string;
+  periodEnd: string;
+  grossRevenue: number;
+  totalPlatformFees: number;
+  totalRefundsDeducted: number;
+  netPayoutAmount: number;
+  currencyCode: string;
+  ticketsSoldCount: number;
+  ticketsRefundedCount: number;
+  status: OrganiserPayoutStatus | string;
+  transferReference: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+/** AccountView (organiser-facing, masked). */
+export interface PayoutAccount {
+  id: string;
+  businessAccountId: string | null;
+  payoutMethod: string;
+  currencyCode: string;
+  accountHolderName: string | null;
+  bankName: string | null;
+  iban: string | null;
+  accountNumber: string | null;
+  mobileMoneyProvider: string | null;
+  mobileMoneyPhone: string | null;
+  verificationStatus: "PENDING" | "VERIFIED" | "REJECTED" | string;
+  isDefault: boolean;
+  countryId?: string;
+  /** Masked extra bank fields (sort_code, swift_code, …). */
+  bankDetails?: Record<string, string> | null;
+  otherDetails?: Record<string, string> | null;
+  verificationNotes?: string | null;
+  createdAt?: string;
+}
+
+export type PayoutMethod = "BANK_ACCOUNT" | "MOBILE_MONEY" | "OTHER";
+
+/** GET /api/v1/payout-account-requirements?countryId= → { items } */
+export interface PayoutFieldRequirement {
+  payoutMethod: PayoutMethod;
+  requiredFields: string[];
+  optionalFields: string[];
+  fieldLabels: Record<string, string>;
+  /** Java regexes; the backend is the authority. */
+  fieldPatterns: Record<string, string>;
+}
+
+/** POST /api/v1/me/payout-accounts (AccountCommand). */
+export interface PayoutAccountCommand {
+  businessAccountId?: string | null;
+  payoutMethod: PayoutMethod;
+  countryId: string;
+  currencyCode: string;
+  accountHolderName: string;
+  bankName?: string;
+  iban?: string;
+  accountNumber?: string;
+  bankDetails?: Record<string, string>;
+  mobileMoneyProvider?: string;
+  mobileMoneyPhone?: string;
+  otherDetails?: Record<string, string>;
+  isDefault?: boolean;
+}
+
+/** POST /api/v1/events/{eventId}/ticketing/refunds */
+export interface OrganiserRefundRequest {
+  orderId: string;
+  /** Omit = every refundable ticket on the order. */
+  ticketIds?: string[];
+  refundType: "ORGANISER_INITIATED" | "EVENT_CANCELLED";
+  reason: string;
+}
+
+// ── Door check-in (TicketCheckInService records) ─────────────────────────────
+
+export type ScanOutcome =
+  | "VALID"
+  | "ALREADY_CHECKED_IN"
+  | "INVALID"
+  | "REFUNDED"
+  | "CANCELLED"
+  | "EXPIRED"
+  | "TRANSFERRED";
+
+/** POST /api/v1/tickets/check-in body (and batch items). */
+export interface TicketScan {
+  /** Scanned QR payload; or `ticketCode` for manual entry. */
+  qrPayload?: string;
+  ticketCode?: string;
+  /** The event being scanned for — a ticket for another event is INVALID. */
+  eventId: string;
+  deviceId?: string;
+  /** Device time; only honoured by the offline batch sync. */
+  scannedAt?: string;
+}
+
+/** Every scan — including re-scans — answers 200 with one of these. */
+export interface TicketScanResult {
+  scanResult: ScanOutcome | string;
+  ticketId: string | null;
+  eventId: string | null;
+  ticketCode: string | null;
+  holderName: string | null;
+  ticketTypeName: string | null;
+  checkedInAt: string | null;
+  logged: boolean;
+}

@@ -24,6 +24,8 @@ import * as DocumentPicker from "expo-document-picker";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import * as Crypto from "expo-crypto";
+import { File } from "expo-file-system";
+import { fetch as expoFetch } from "expo/fetch";
 
 import { safeBack } from "@/core/navigation/safe-back";
 
@@ -40,9 +42,7 @@ import { MultiSelectField } from "@/shared/components/multi-select-field";
 import { FormattingToolbar, continueList } from "../components/formatting-toolbar";
 import type {
   CategoryView,
-  CreateHelpPostRequest,
   CreatePostRequest,
-  HelpKind,
   TagView,
   TargetMode,
 } from "../types/feed-types";
@@ -60,8 +60,9 @@ import {
 import { MAX_TAGS, normalizeTag } from "../utils/hashtags";
 import { confirmCommunityAction } from "@/core/session/community-actions";
 
-type ComposerMode = "general" | "poll" | "help" | "announcement";
+type ComposerMode = "general" | "poll" | "announcement";
 type AttachmentKind = "image" | "video" | "document" | "audio";
+
 
 interface ComposerAttachment {
   id: string;
@@ -75,7 +76,7 @@ interface ComposerAttachment {
 
 interface PendingPublication {
   fingerprint: string;
-  request: CreatePostRequest | CreateHelpPostRequest;
+  request: CreatePostRequest;
 }
 
 const MAX_ATTACHMENTS = 10;
@@ -151,23 +152,22 @@ function formatFileSize(size?: number) {
 
 export default function CreatePostScreen() {
   const theme = useTheme();
-  const params = useLocalSearchParams<{ mode?: string }>();
+  const params = useLocalSearchParams<{ mode?: string; categoryCode?: string }>();
 
   const { apiClient, session } = useSession();
   const feedApi = React.useMemo(() => createFeedApi(apiClient), [apiClient]);
 
+  // v10.17: categoryCode drives the composer. Legacy ?mode=help / ?mode=poll
+  // links map onto the canonical HELP / POLL categories.
+  const requestedCategoryCode = (
+    params.categoryCode ??
+    (params.mode === "help" ? "HELP" : params.mode === "poll" ? "POLL" : undefined)
+  )?.toUpperCase();
   const [mode, setMode] = useState<ComposerMode>(
-    params.mode === "help"
-      ? "help"
-      : params.mode === "poll"
-        ? "poll"
-        : "general",
+    requestedCategoryCode === "POLL" ? "poll" : "general",
   );
   const [body, setBody] = useState("");
   const [bodySel, setBodySel] = useState({ start: 0, end: 0 });
-  const [helpKind, setHelpKind] = useState<HelpKind>("REQUEST");
-  const [helpTitle, setHelpTitle] = useState("");
-  const [helpExpiryDays, setHelpExpiryDays] = useState<number | null>(null);
   const [poll, setPoll] = useState(emptyPollFormValue);
   const [categories, setCategories] = useState<CategoryView[]>([]);
   const [categoriesLoading, setCategoriesLoading] = useState(false);
@@ -230,8 +230,8 @@ export default function CreatePostScreen() {
           }.`
         : null;
 
-  // Categories are required for every post — module differs per mode.
-  const categoryModule = mode === "help" ? "COMMUNITY_HELP" : "FEED";
+  // Categories are required for every post — v10.17 canonical set, FEED module.
+  const categoryModule = "FEED";
   React.useEffect(() => {
     if (!communityId) return;
     let cancelled = false;
@@ -253,15 +253,22 @@ export default function CreatePostScreen() {
           // Default to the first category (ordered by admin-curated
           // sort_order server-side); re-pick when the current selection
           // isn't in the freshly loaded module/community list.
-          setCategoryId((current) =>
-            current && active.some((c) => c.id === current)
-              ? current
-              : active[0]?.id ?? null);
-          // Polls carry their own category field — same default.
-          setPoll((current) =>
-            current.categoryId && active.some((c) => c.id === current.categoryId)
-              ? current
-              : { ...current, categoryId: active[0]?.id ?? "" });
+          setCategoryId((current) => {
+            if (current && active.some((c) => c.id === current)) return current;
+            const requested = requestedCategoryCode
+              ? active.find((c) => c.categoryCode === requestedCategoryCode)
+              : undefined;
+            return requested?.id ?? active[0]?.id ?? null;
+          });
+          // Polls carry their own category field — same preselection logic.
+          setPoll((current) => {
+            if (current.categoryId && active.some((c) => c.id === current.categoryId))
+              return current;
+            const requested = requestedCategoryCode
+              ? active.find((c) => c.categoryCode === requestedCategoryCode)
+              : undefined;
+            return { ...current, categoryId: requested?.id ?? active[0]?.id ?? "" };
+          });
         }
       } catch {
         if (!cancelled) setError("Failed to load post categories.");
@@ -273,6 +280,7 @@ export default function CreatePostScreen() {
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- requestedCategoryCode is fixed at mount
   }, [communityId, feedApi, categoryModule]);
 
   // Debounced hashtag suggestions while typing in the tag field.
@@ -467,9 +475,12 @@ export default function CreatePostScreen() {
   async function uploadAttachment(
     attachment: ComposerAttachment,
   ): Promise<string> {
-    const fileResponse = await fetch(attachment.uri);
-    const file = await fileResponse.blob();
-    if (file.size > MAX_ATTACHMENT_BYTES) {
+    // expo/fetch + File stream the bytes natively — RN fetch's blob() routes
+    // through base64 and fails on multi-MB videos with a network error.
+    const file = new File(attachment.uri);
+    const sizeBytes =
+      attachment.size != null ? Math.round(attachment.size) : file.size;
+    if (sizeBytes != null && sizeBytes > MAX_ATTACHMENT_BYTES) {
       throw new Error(`${attachment.name} exceeds the 25 MB limit.`);
     }
     const purpose =
@@ -485,21 +496,22 @@ export default function CreatePostScreen() {
       {
         purpose,
         mimeType: attachment.mimeType,
-        declaredSizeBytes: file.size,
+        declaredSizeBytes: sizeBytes ?? undefined,
         durationMs: attachment.durationMs,
       },
       { authenticated: true },
     );
     try {
-      const uploadResponse = await fetch(init.uploadUrl, {
+      const uploadResponse = await expoFetch(init.uploadUrl, {
         method: "PUT",
-        body: file,
+        body: file as unknown as BodyInit,
         headers: { "Content-Type": attachment.mimeType },
       });
-      if (!uploadResponse.ok) throw new Error("Attachment upload failed.");
+      if (!uploadResponse.ok)
+        throw new Error(`Attachment upload failed (${uploadResponse.status}).`);
       await apiClient.post(
         `/api/v1/media/uploads/${init.assetId}/complete`,
-        { declaredSizeBytes: file.size, durationMs: attachment.durationMs },
+        { declaredSizeBytes: sizeBytes ?? undefined, durationMs: attachment.durationMs },
         { authenticated: true },
       );
       return init.assetId;
@@ -535,10 +547,8 @@ export default function CreatePostScreen() {
       return validatePollForm(poll);
     }
     if (!categoryId) return "Choose a category for your post.";
-    if (mode === "help" && !helpTitle.trim()) return "Give your post a title.";
-    if (mode !== "help" && !body.trim() && attachments.length === 0)
+    if (!body.trim() && attachments.length === 0)
       return "Write something first.";
-    if (mode === "help" && !body.trim()) return "Write something first.";
     return validateTargetingAndCta();
   }
 
@@ -546,8 +556,7 @@ export default function CreatePostScreen() {
     !submitting &&
     (mode === "poll"
       ? !!poll.question.trim() && !!poll.categoryId
-      : !!categoryId &&
-        (mode === "help" ? !!helpTitle.trim() && !!body.trim() : !!body.trim()));
+      : !!categoryId && !!body.trim());
 
   function publicationFingerprint() {
     return JSON.stringify({
@@ -555,9 +564,6 @@ export default function CreatePostScreen() {
       mode,
       categoryId,
       body: body.trim(),
-      helpKind,
-      helpTitle: helpTitle.trim(),
-      helpExpiryDays,
       tags,
       targetMode,
       targetCommunityIds: [...targetCommunityIds].sort(),
@@ -587,18 +593,14 @@ export default function CreatePostScreen() {
     if (!retrying) pendingPublication.current = null;
     try {
       const actionKey =
-        mode === "help" && helpKind === "REQUEST"
-          ? ("EXTENDED_COMMUNITY_HELP_REQUEST_PUBLISH" as const)
-          : mode === "general"
-            ? ("EXTENDED_FEED_POST_PUBLISH" as const)
-            : null;
+        mode === "general" ? ("EXTENDED_FEED_POST_PUBLISH" as const) : null;
       if (actionKey && !retrying) {
         const confirmed = await confirmCommunityAction(
           apiClient,
           session?.access,
           {
             actionKey,
-            title: mode === "help" ? "Publish help request?" : "Publish post?",
+            title: "Publish post?",
             confirmLabel: "Publish",
           },
         );
@@ -607,7 +609,7 @@ export default function CreatePostScreen() {
       if (mode === "poll") {
         await feedApi.createPoll(createPollRequest(poll, communityId));
       } else {
-        let request: CreatePostRequest | CreateHelpPostRequest;
+        let request: CreatePostRequest;
         const pending = retrying ? pendingPublication.current : null;
         if (pending) {
           request = pending.request;
@@ -639,45 +641,21 @@ export default function CreatePostScreen() {
             ctaLabel: ctaLabelTrim || undefined,
             ctaUrl: ctaUrlTrim || undefined,
           };
-          request =
-            mode === "help"
-              ? {
-                  communityId,
-                  categoryId: categoryId ?? undefined,
-                  helpKind,
-                  title: helpTitle.trim(),
-                  body: body.trim(),
-                  expiresAt:
-                    helpExpiryDays === null
-                      ? undefined
-                      : new Date(
-                          Date.now() + helpExpiryDays * 86_400_000,
-                        ).toISOString(),
-                  mediaIds: mediaIds.length > 0 ? mediaIds : undefined,
-                  tags: tags.length > 0 ? tags : undefined,
-                  idempotencyKey: Crypto.randomUUID(),
-                  ...targetingFields,
-                }
-              : {
-                  communityId,
-                  postType:
-                    mode === "announcement" ? "ANNOUNCEMENT" : "GENERAL",
-                  body: body.trim(),
-                  categoryId: categoryId ?? undefined,
-                  mediaIds: mediaIds.length > 0 ? mediaIds : undefined,
-                  tags: tags.length > 0 ? tags : undefined,
-                  idempotencyKey: Crypto.randomUUID(),
-                  ...targetingFields,
-                };
+          request = {
+            communityId,
+            postType: mode === "announcement" ? "ANNOUNCEMENT" : "GENERAL",
+            body: body.trim(),
+            categoryId: categoryId ?? undefined,
+            mediaIds: mediaIds.length > 0 ? mediaIds : undefined,
+            tags: tags.length > 0 ? tags : undefined,
+            idempotencyKey: Crypto.randomUUID(),
+            ...targetingFields,
+          };
           pendingPublication.current = { fingerprint, request };
         }
         setUploadProgress(null);
         try {
-          if ("helpKind" in request) {
-            await feedApi.createHelpPost(request);
-          } else {
-            await feedApi.createPost(request);
-          }
+          await feedApi.createPost(request);
           pendingPublication.current = null;
         } catch (postError) {
           // Retain the exact request after an ambiguous failure. A definite 4xx
@@ -739,24 +717,15 @@ export default function CreatePostScreen() {
           </Pressable>
           <View style={styles.navTitleWrap}>
             <ThemedText style={styles.navTitle}>
-              {mode === "poll"
-                ? "Create a Poll"
-                : mode === "help"
-                  ? "Community help"
-                  : "New post"}
+              {mode === "poll" ? "Create a Poll" : "New post"}
             </ThemedText>
             {mode === "poll" && (
               <ThemedText style={styles.navSubtitle} themeColor="textSecondary">
                 Ask your community and hear what they think.
               </ThemedText>
             )}
-            {mode === "help" && (
-              <ThemedText style={styles.navSubtitle} themeColor="textSecondary">
-                Ask for help or offer a hand.
-              </ThemedText>
-            )}
           </View>
-          {mode === "poll" || mode === "help" ? (
+          {mode === "poll" ? (
             <View style={styles.postBtnSpacer} />
           ) : (
             <Pressable
@@ -783,7 +752,7 @@ export default function CreatePostScreen() {
 
         {/* Mode tabs */}
         <View style={[styles.modeTabs, { borderBottomColor: theme.border }]}>
-          {(["general", "poll", "help"] as const).map((m) => (
+          {(["general", "poll"] as const).map((m) => (
             <Pressable
               key={m}
               onPress={() => setMode(m)}
@@ -798,7 +767,7 @@ export default function CreatePostScreen() {
                   },
                 ]}
               >
-                {m === "general" ? "Post" : m === "poll" ? "Poll" : "Help"}
+                {m === "general" ? "Post" : "Poll"}
               </ThemedText>
               {mode === m && (
                 <View
@@ -866,95 +835,6 @@ export default function CreatePostScreen() {
               </ThemedText>
             </View>
 
-            {/* Help kind toggle */}
-            {mode === "help" && (
-              <View style={styles.helpKindRow}>
-                {(["REQUEST", "OFFER"] as const).map((k) => {
-                  const selected = helpKind === k;
-                  return (
-                    <Pressable
-                      key={k}
-                      onPress={() => setHelpKind(k)}
-                      accessibilityRole="button"
-                      accessibilityLabel={
-                        k === "REQUEST" ? "Request help" : "Offer help"
-                      }
-                      accessibilityState={{ selected }}
-                      style={[
-                        styles.helpKindBtn,
-                        styles.flex,
-                        {
-                          borderColor: selected
-                            ? BrandColors.primary
-                            : theme.border,
-                          backgroundColor: selected
-                            ? BrandColors.primarySurface
-                            : "transparent",
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name={
-                          k === "REQUEST"
-                            ? "help-circle-outline"
-                            : "hand-left-outline"
-                        }
-                        size={16}
-                        color={
-                          selected ? BrandColors.primary : theme.textSecondary
-                        }
-                      />
-                      <ThemedText
-                        style={{
-                          color: selected
-                            ? BrandColors.primary
-                            : theme.textSecondary,
-                          fontSize: 13,
-                          fontWeight: "600",
-                        }}
-                      >
-                        {k === "REQUEST" ? "Request help" : "Offer help"}
-                      </ThemedText>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            )}
-
-            {/* Help title */}
-            {mode === "help" && (
-              <View style={styles.helpFieldWrap}>
-                <ThemedText
-                  style={styles.categoryLabel}
-                  themeColor="textSecondary"
-                >
-                  Title{" "}
-                  <ThemedText style={{ color: BrandColors.error }}>
-                    *
-                  </ThemedText>
-                </ThemedText>
-                <View
-                  style={[styles.helpTitleRow, { borderColor: theme.border }]}
-                >
-                  <TextInput
-                    style={[styles.helpTitleInput, { color: theme.text }]}
-                    placeholder={
-                      helpKind === "REQUEST"
-                        ? "What do you need? e.g. Ride to the airport Saturday"
-                        : "What are you offering? e.g. Spare winter coat"
-                    }
-                    placeholderTextColor={theme.textMuted}
-                    value={helpTitle}
-                    onChangeText={setHelpTitle}
-                    maxLength={200}
-                    autoFocus
-                    returnKeyType="next"
-                    accessibilityLabel="Help post title"
-                  />
-                </View>
-              </View>
-            )}
-
             {/* Poll form / text input */}
             {mode === "poll" ? (
               <PollForm
@@ -967,20 +847,6 @@ export default function CreatePostScreen() {
               />
             ) : (
               <View>
-                {mode === "help" && (
-                  <ThemedText
-                    style={[
-                      styles.categoryLabel,
-                      { marginBottom: Spacing.two },
-                    ]}
-                    themeColor="textSecondary"
-                  >
-                    Details{" "}
-                    <ThemedText style={{ color: BrandColors.error }}>
-                      *
-                    </ThemedText>
-                  </ThemedText>
-                )}
                 <FormattingToolbar
                   text={body}
                   selection={bodySel}
@@ -991,18 +857,8 @@ export default function CreatePostScreen() {
                   }}
                 />
                 <TextInput
-                  style={[
-                    styles.textInput,
-                    { color: theme.text },
-                    mode === "help" && styles.helpBodyInput,
-                  ]}
-                  placeholder={
-                    mode === "help"
-                      ? helpKind === "REQUEST"
-                        ? "Describe what you need — when, where, and anything people should know."
-                        : "Describe what you can offer and how people can reach you."
-                      : "What's happening in your community?"
-                  }
+                  style={[styles.textInput, { color: theme.text }]}
+                  placeholder="What's happening in your community?"
                   placeholderTextColor={theme.textMuted}
                   value={body}
                   onChangeText={(t) => {
@@ -1017,11 +873,9 @@ export default function CreatePostScreen() {
                   selection={bodySel}
                   onSelectionChange={(e) => setBodySel(e.nativeEvent.selection)}
                   multiline
-                  autoFocus={mode !== "help"}
+                  autoFocus
                   maxLength={4000}
-                  accessibilityLabel={
-                    mode === "help" ? "Help post details" : "Post text"
-                  }
+                  accessibilityLabel="Post text"
                 />
                 {body.length >= 3500 && (
                   <ThemedText
@@ -1314,66 +1168,6 @@ export default function CreatePostScreen() {
               </View>
             )}
 
-            {/* Help expiry — maps to expiresAt; backend lazy-expires past it */}
-            {mode === "help" && (
-              <View style={styles.helpFieldWrap}>
-                <ThemedText
-                  style={styles.categoryLabel}
-                  themeColor="textSecondary"
-                >
-                  Active for
-                </ThemedText>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  keyboardShouldPersistTaps="handled"
-                  contentContainerStyle={styles.categoryChips}
-                >
-                  {[
-                    { label: "No expiry", days: null },
-                    { label: "3 days", days: 3 },
-                    { label: "7 days", days: 7 },
-                    { label: "14 days", days: 14 },
-                    { label: "30 days", days: 30 },
-                  ].map((option) => {
-                    const selected = helpExpiryDays === option.days;
-                    return (
-                      <Pressable
-                        key={option.label}
-                        onPress={() => setHelpExpiryDays(option.days)}
-                        style={[
-                          styles.helpKindBtn,
-                          {
-                            borderColor: selected
-                              ? BrandColors.primary
-                              : theme.border,
-                            backgroundColor: selected
-                              ? BrandColors.primarySurface
-                              : "transparent",
-                          },
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Expiry ${option.label}`}
-                        accessibilityState={{ selected }}
-                      >
-                        <ThemedText
-                          style={{
-                            color: selected
-                              ? BrandColors.primary
-                              : theme.textSecondary,
-                            fontSize: 13,
-                            fontWeight: "600",
-                          }}
-                        >
-                          {option.label}
-                        </ThemedText>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              </View>
-            )}
-
             {/* Category picker — required for all post modes */}
             {mode !== "poll" && (
               <View style={styles.categoryWrap}>
@@ -1630,18 +1424,12 @@ export default function CreatePostScreen() {
               </ThemedText>
             </View>
           )}
-          {(mode === "poll" || mode === "help") && (
+          {mode === "poll" && (
             <View style={[styles.publishBar, { borderTopColor: theme.border }]}>
               <Pressable
                 onPress={handleSubmit}
                 accessibilityRole="button"
-                accessibilityLabel={
-                  mode === "poll"
-                    ? "Publish poll"
-                    : helpKind === "REQUEST"
-                      ? "Publish help request"
-                      : "Publish help offer"
-                }
+                accessibilityLabel="Publish poll"
                 disabled={!canPost}
                 accessibilityState={{ disabled: !canPost, busy: submitting }}
                 style={[
@@ -1659,11 +1447,7 @@ export default function CreatePostScreen() {
                   <ThemedText
                     style={[styles.postBtnText, !canPost && { opacity: 0.7 }]}
                   >
-                    {mode === "poll"
-                      ? "Publish Poll"
-                      : helpKind === "REQUEST"
-                        ? "Publish request"
-                        : "Publish offer"}
+                    Publish Poll
                   </ThemedText>
                 )}
               </Pressable>
@@ -1740,7 +1524,6 @@ const styles = StyleSheet.create({
   },
   avatarText: { fontSize: 17, fontWeight: "700" },
   authorName: { fontSize: 14, fontWeight: "600" },
-  helpKindRow: { flexDirection: "row", gap: Spacing.two },
   helpFieldWrap: { gap: 6 },
   helpTitleRow: {
     borderWidth: StyleSheet.hairlineWidth,
@@ -1748,7 +1531,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
   },
   helpTitleInput: { fontSize: 15, fontWeight: "600", paddingVertical: 10 },
-  helpBodyInput: { minHeight: 140 },
   categoryWrap: { gap: 6 },
   categoryLabel: {
     fontSize: 12,

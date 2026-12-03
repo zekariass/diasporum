@@ -4,7 +4,7 @@
  * Cover images upload through the media module with purpose EVENT.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -20,10 +20,23 @@ import * as ImagePicker from "expo-image-picker";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
+import { SelectField } from "@/shared/components/select-field";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { timeZoneOptions } from "@/shared/utils/time-zones";
 import { useSession } from "@/core/session/session-provider";
 import type { ApiClient } from "@/core/api/api-client";
 import { createEventApi } from "../services/event-api";
+import { CommunityListItem } from "@/features/communities/components/community-list-item";
+import { CommunityAudienceSelector } from "@/features/communities/components/community-audience-selector";
+import type {
+  CommunityRef,
+  CommunityTargeting,
+  CommunityTargetingMode,
+} from "@/features/communities/types/community-targeting.types";
 import type {
   EventCategory,
   EventDetail,
@@ -51,6 +64,9 @@ export interface EventFormState {
   description: string;
   categoryId: string | null;
   visibilityScope: VisibilityScope;
+  /** Explicit audience ids for SELECTED_COMMUNITIES — the organising
+   *  community stays a target server-side even if not listed here. */
+  communityIds: string[];
   eventMode: EventMode;
   startDate: string;
   startTime: string;
@@ -70,6 +86,7 @@ export function initialFormState(): EventFormState {
     description: "",
     categoryId: null,
     visibilityScope: "COMMUNITY",
+    communityIds: [],
     eventMode: "IN_PERSON",
     startDate: "",
     startTime: "",
@@ -91,6 +108,9 @@ export function formStateFromEvent(detail: EventDetail): EventFormState {
     description: e.description,
     categoryId: e.categoryId,
     visibilityScope: e.visibilityScope,
+    // Host stays a target server-side regardless — restore the full set so
+    // the selector shows every audience community, host included.
+    communityIds: detail.targetCommunities?.map((t) => t.id) ?? [],
     eventMode: e.eventMode,
     startDate: toDateInput(e.startsAt, e.timezone),
     startTime: toTimeInput(e.startsAt, e.timezone),
@@ -110,6 +130,8 @@ export function validateEventForm(f: EventFormState): string | null {
   if (!f.title.trim()) return "Enter a title.";
   if (!f.description.trim()) return "Enter a description.";
   if (!f.categoryId) return "Pick a category.";
+  if (f.visibilityScope === "SELECTED_COMMUNITIES" && f.communityIds.length === 0)
+    return "Pick at least one community.";
   if (!isValidDate(f.startDate)) return "Start date must be YYYY-MM-DD.";
   if (!isValidTime(f.startTime)) return "Start time must be HH:MM (24-hour).";
   if (f.hasEnd) {
@@ -172,9 +194,49 @@ export async function uploadCover(
   }
 }
 
+/** Event audience modes in display order — create and edit share them. */
+export const EVENT_AUDIENCE_MODES: readonly CommunityTargetingMode[] = [
+  "PRIMARY_COMMUNITY",
+  "ALL_SAME_ORIGIN",
+  "ALL_SAME_CURRENT_COUNTRY",
+  "SELECTED_COMMUNITIES",
+];
+
+/** Event-specific radio copy — the hosting community anchors every dynamic
+ *  scope (the backend derives the event's country and origin from it). */
+export const EVENT_AUDIENCE_LABELS: Partial<
+  Record<CommunityTargetingMode, { label?: string; description?: string }>
+> = {
+  PRIMARY_COMMUNITY: {
+    label: "Your community",
+    description: "Only members of the organising community can see it.",
+  },
+  ALL_SAME_ORIGIN: {
+    label: "All communities from the same origin",
+    description:
+      "Everyone whose origin country matches the organising community.",
+  },
+  ALL_SAME_CURRENT_COUNTRY: {
+    label: "All communities in the same current country",
+    description: "Everyone in the organising community's country.",
+  },
+  SELECTED_COMMUNITIES: {
+    label: "Select communities",
+    description:
+      "Pick one or more — the organising community is always included.",
+  },
+};
+
 interface Props {
   state: EventFormState;
   onChange: (patch: Partial<EventFormState>) => void;
+  /** The event's organising community, shown read-only in Audience & format.
+   *  communityId is fixed at creation — UpdateEventRequest has no such field,
+   *  so the form never lets it change. */
+  organisingCommunity?: CommunityRef | null;
+  /** The create flow owns the audience on its first step — hides the
+   *  in-form visibility section to avoid a conflicting second control. */
+  hideVisibilityScope?: boolean;
 }
 
 /** Which native picker is currently open, if any. */
@@ -201,7 +263,12 @@ function pickerInitialValue(dateStr: string, timeStr: string): Date {
   return zonedToUtc(date, time, DEVICE_TZ) ?? now;
 }
 
-export function EventForm({ state, onChange }: Props) {
+export function EventForm({
+  state,
+  onChange,
+  organisingCommunity,
+  hideVisibilityScope = false,
+}: Props) {
   const theme = useTheme();
   const { apiClient } = useSession();
   const [categories, setCategories] = useState<EventCategory[]>([]);
@@ -210,6 +277,8 @@ export function EventForm({ state, onChange }: Props) {
     field: PickerFieldName;
     value: Date;
   } | null>(null);
+
+  const zoneOptions = useMemo(() => timeZoneOptions([DEVICE_TZ, state.timezone]), [state.timezone]);
 
   useEffect(() => {
     createEventApi(apiClient)
@@ -263,6 +332,66 @@ export function EventForm({ state, onChange }: Props) {
         isTime ? state[field] : "12:00",
       ),
     });
+  };
+
+  // The selector's targeting model maps onto the form's scope + communityIds.
+  // Country/origin ids come from the organising community (the backend makes
+  // the same derivation at write time), not from the viewer's profile.
+  const audienceValue = React.useMemo<CommunityTargeting | null>(() => {
+    if (!organisingCommunity) return null;
+    switch (state.visibilityScope) {
+      case "COMMUNITY":
+        return {
+          mode: "PRIMARY_COMMUNITY",
+          communityId: organisingCommunity.id,
+        };
+      case "ORIGIN":
+        return organisingCommunity.originCountryId
+          ? {
+              mode: "ALL_SAME_ORIGIN",
+              originCountryId: organisingCommunity.originCountryId,
+            }
+          : null;
+      case "COUNTRY":
+        return organisingCommunity.destinationCountryId
+          ? {
+              mode: "ALL_SAME_CURRENT_COUNTRY",
+              destinationCountryId: organisingCommunity.destinationCountryId,
+            }
+          : null;
+      case "SELECTED_COMMUNITIES":
+        return {
+          mode: "SELECTED_COMMUNITIES",
+          communityIds: state.communityIds,
+        };
+    }
+  }, [state.visibilityScope, state.communityIds, organisingCommunity]);
+
+  const onAudienceChange = (t: CommunityTargeting) => {
+    switch (t.mode) {
+      case "PRIMARY_COMMUNITY":
+        onChange({ visibilityScope: "COMMUNITY", communityIds: [] });
+        return;
+      case "ALL_SAME_ORIGIN":
+        onChange({ visibilityScope: "ORIGIN", communityIds: [] });
+        return;
+      case "ALL_SAME_CURRENT_COUNTRY":
+        onChange({ visibilityScope: "COUNTRY", communityIds: [] });
+        return;
+      case "SELECTED_COMMUNITIES": {
+        // Keep the host in the explicit set — the backend unions it anyway,
+        // and seeing it in the chips makes the audience honest.
+        const host = organisingCommunity?.id;
+        const ids =
+          host && !t.communityIds.includes(host)
+            ? [host, ...t.communityIds]
+            : t.communityIds;
+        onChange({
+          visibilityScope: "SELECTED_COMMUNITIES",
+          communityIds: ids,
+        });
+      }
+    }
   };
 
   const applyPickerValue = (field: PickerFieldName, picked: Date) => {
@@ -394,24 +523,37 @@ export function EventForm({ state, onChange }: Props) {
 
         <View style={s.field}>
           <ThemedText style={s.label}>Category</ThemedText>
-          <View style={s.chipRow}>
-            {categories.map((category) => (
-              <FormChip
-                key={category.id}
-                label={category.displayName}
-                active={state.categoryId === category.id}
-                onPress={() => onChange({ categoryId: category.id })}
-              />
-            ))}
-            {categories.length === 0 && (
-              <View style={s.loadingRow}>
-                <ActivityIndicator size="small" color={theme.primary} />
-                <ThemedText style={s.hint} themeColor="textSecondary">
-                  Loading categories…
-                </ThemedText>
-              </View>
-            )}
-          </View>
+          {needsOptionSheet(categories.length) ? (
+            <OptionSheetField
+              title="Category"
+              options={categories.map((category) => ({
+                id: category.id,
+                label: category.displayName,
+              }))}
+              value={state.categoryId}
+              onChange={(categoryId) => onChange({ categoryId })}
+              clearable={false}
+            />
+          ) : (
+            <View style={s.chipRow}>
+              {categories.map((category) => (
+                <FormChip
+                  key={category.id}
+                  label={category.displayName}
+                  active={state.categoryId === category.id}
+                  onPress={() => onChange({ categoryId: category.id })}
+                />
+              ))}
+              {categories.length === 0 && (
+                <View style={s.loadingRow}>
+                  <ActivityIndicator size="small" color={theme.primary} />
+                  <ThemedText style={s.hint} themeColor="textSecondary">
+                    Loading categories…
+                  </ThemedText>
+                </View>
+              )}
+            </View>
+          )}
         </View>
       </FormSection>
 
@@ -420,27 +562,36 @@ export function EventForm({ state, onChange }: Props) {
         title="Audience & format"
         subtitle="Choose who can join and how you will meet."
       >
-        <View style={s.field}>
-          <ThemedText style={s.label}>Who can see this event?</ThemedText>
-          <View style={s.chipRow}>
-            <FormChip
-              icon="people-outline"
-              label="My community"
-              active={state.visibilityScope === "COMMUNITY"}
-              onPress={() => onChange({ visibilityScope: "COMMUNITY" })}
-            />
-            <FormChip
-              icon="earth-outline"
-              label="Whole country"
-              active={state.visibilityScope === "COUNTRY"}
-              onPress={() => onChange({ visibilityScope: "COUNTRY" })}
-            />
+        {organisingCommunity ? (
+          <View style={s.field}>
+            <ThemedText style={s.label}>Organising community</ThemedText>
+            <CommunityListItem community={organisingCommunity} selected />
+            <ThemedText style={s.hint} themeColor="textSecondary">
+              The community where this event is organised — it can{`'`}t be
+              changed after creation.
+            </ThemedText>
           </View>
-          <ThemedText style={s.hint} themeColor="textSecondary">
-            Country-wide events stay connected to your community and are visible
-            to members in the event{`'`}s country.
-          </ThemedText>
-        </View>
+        ) : null}
+
+        {!hideVisibilityScope ? (
+          <View style={s.field}>
+            <ThemedText style={s.label}>Who can see this event?</ThemedText>
+            {organisingCommunity ? (
+              <CommunityAudienceSelector
+                value={audienceValue}
+                onChange={onAudienceChange}
+                modes={EVENT_AUDIENCE_MODES}
+                primaryCommunityId={organisingCommunity.id}
+                labels={EVENT_AUDIENCE_LABELS}
+                pickerTitle="Choose communities"
+              />
+            ) : (
+              <View style={s.loadingRow}>
+                <ActivityIndicator size="small" color={theme.primary} />
+              </View>
+            )}
+          </View>
+        ) : null}
 
         <View style={[s.divider, { backgroundColor: theme.border }]} />
 
@@ -553,18 +704,17 @@ export function EventForm({ state, onChange }: Props) {
           />
         )}
 
-        <Field label="Timezone (IANA)">
-          <Input
-            value={state.timezone}
-            onChangeText={(v) => onChange({ timezone: v })}
-            placeholder="Europe/Berlin"
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          <ThemedText style={s.hint} themeColor="textSecondary">
-            Dates and times are interpreted in this timezone.
-          </ThemedText>
-        </Field>
+        <SelectField
+          label="Timezone"
+          value={state.timezone}
+          options={zoneOptions}
+          onChange={(timezone) => onChange({ timezone })}
+          placeholder="Choose a time zone"
+          modalTitle="Timezone"
+          searchPlaceholder="Search city, region or GMT offset"
+          leadingIcon="globe-outline"
+          hint="Dates and times are interpreted in this timezone."
+        />
       </FormSection>
 
       <FormSection
@@ -813,8 +963,8 @@ const s = StyleSheet.create({
   },
   pressed: { opacity: 0.72 },
   section: {
-    borderWidth: 1,
-    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: BorderRadius.lg,
     padding: Spacing.three,
     gap: Spacing.three,
   },

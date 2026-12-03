@@ -4,12 +4,28 @@
  * added typing/presence event types.
  */
 
+export type PublicProfileType = 'USER' | 'BUSINESS_LISTING' | 'SHOP'
+  | 'SERVICE_PROVIDER' | 'ACCOUNT';
+
+/**
+ * One conversation side as the viewer should render it. For a business side
+ * `userId` is the canonical representative (never a staff member),
+ * `displayName`/`avatarUrl`/`verified` resolve to the public business
+ * surface (listing, shop, provider or the account itself) and
+ * `publicProfileType`/`publicProfileId` point at the navigable surface.
+ */
 export interface ParticipantView {
   side: 'A' | 'B';
   userId: string;
   businessAccountId: string | null;
   displayName: string;
   business: boolean;
+  avatarMediaId: string | null;
+  /** Presigned public avatar/cover URL — may be null when media is disabled. */
+  avatarUrl: string | null;
+  verified: boolean;
+  publicProfileType: PublicProfileType | null;
+  publicProfileId: string | null;
 }
 
 export type ConversationStatus = 'REQUESTED' | 'ACCEPTED' | 'DECLINED' | 'CLOSED';
@@ -18,6 +34,24 @@ export type ConversationContextType =
   | 'GENERAL' | 'PROPERTY_LISTING' | 'VEHICLE_LISTING' | 'BUSINESS_PROFILE'
   | 'EVENT' | 'JOB_LISTING' | 'SPARE_BAG_CONTACT' | 'SERVICE_REQUEST'
   | 'COMMUNITY_HELP_POST' | 'SHOP' | 'SHOP_PRODUCT' | 'SHOP_ORDER';
+
+/**
+ * Derived inbox bucket — every conversation belongs to exactly one.
+ * DATING covers matchmaking-linked threads (GENERAL context + match id);
+ * DIRECT is GENERAL without a match link; the rest map to context types.
+ * Used by the mailbox/excludeMailbox inbox filters.
+ */
+export type ConversationMailbox =
+  | 'DIRECT' | 'DATING' | 'SHOP' | 'PROPERTY' | 'VEHICLE' | 'JOB'
+  | 'SERVICE' | 'EVENT' | 'BUSINESS' | 'COMMUNITY' | 'SPARE_BAG';
+
+/** Inbox filter passed to conversations / message-requests / unread-count. */
+export interface MailboxFilter {
+  /** Only these mailboxes; omitted = all. */
+  mailbox?: ConversationMailbox[];
+  /** These mailboxes are removed from the result. */
+  excludeMailbox?: ConversationMailbox[];
+}
 
 export interface ConversationView {
   id: string;
@@ -56,8 +90,26 @@ export interface MessageView {
   id: string;
   conversationId: string;
   sequenceNo: number;
+  /**
+   * Canonical identity the message was sent under — the acting user for
+   * personal sends, the business side's representative for business sends
+   * (so it never reveals which staff member wrote it).
+   */
   senderId: string;
   senderBusinessAccountId: string | null;
+  /** Public sender name — business display name or personal name. */
+  senderDisplayName: string | null;
+  /**
+   * Actual staff actor — only present when the viewer may see it (a
+   * messaging member of the sending business). Null for counterparties.
+   */
+  actorUserId: string | null;
+  /**
+   * Staff attribution label, present when the viewer is a member of the
+   * sending business OR that business enabled customer-facing attribution.
+   */
+  actorDisplayName: string | null;
+  actorRole: string | null;
   body: string | null;
   messageType: 'TEXT' | 'SYSTEM' | 'MEDIA';
   replyToMessageId: string | null;
@@ -65,6 +117,17 @@ export interface MessageView {
   editedAt: string | null;
   /** M4: non-empty when messageType === 'MEDIA'. */
   attachments: AttachmentView[];
+}
+
+/** Compact card describing the resource a contextual conversation is about. */
+export interface ConversationContextView {
+  title: string | null;
+  subtitle: string | null;
+  imageMediaId: string | null;
+  imageUrl: string | null;
+  status: string | null;
+  /** false when the referenced resource was deleted/inaccessible. */
+  available: boolean;
 }
 
 export interface MessagePage {
@@ -92,6 +155,7 @@ export interface MessageRequestView {
 export interface ConversationDetail {
   conversation: ConversationView;
   participants: ParticipantView[];
+  context?: ConversationContextView;
 }
 
 export interface CreateConversationRequest {
@@ -137,7 +201,25 @@ export type MessagingEventType =
 export interface TypingEvent {
   type: 'TYPING_STARTED' | 'TYPING_STOPPED';
   conversationId: string;
+  /** Side's canonical user id (business rep for business sides). */
   userId: string;
+  businessAccountId?: string;
+}
+
+/** Realtime payload for MESSAGE_CREATED — public sender identity only. */
+export interface MessageCreatedEvent {
+  type: 'MESSAGE_CREATED';
+  messageId: string;
+  conversationId: string;
+  sequenceNo: number;
+  senderId: string;
+  senderBusinessAccountId?: string;
+  senderDisplayName?: string;
+  /** Present only when the business enabled customer staff attribution. */
+  actorUserId?: string;
+  actorDisplayName?: string;
+  actorRole?: string;
+  createdAt: string;
 }
 
 export interface PresenceEvent {

@@ -2,7 +2,7 @@
  * Seller reviews — every product/shop review left on this shop, with an inline
  * public response editor for reviews the seller hasn't answered yet.
  */
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Pressable, TextInput, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -19,6 +19,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { ShopEmpty, StatusPill } from "../components/shop-ui";
+import { ReviewPhotos } from "../components/review-list";
 import type { Review } from "../types/shop-types";
 
 export default function SellerReviewsScreen() {
@@ -29,19 +30,37 @@ export default function SellerReviewsScreen() {
   const { apiClient } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
   const [reviews, setReviews] = useState<Review[] | null>(null);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busy = useRef(false);
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [reply, setReply] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!shopId) return;
+  const load = useCallback(async (nextCursor?: string) => {
+    if (!shopId || busy.current) return;
+    busy.current = true;
+    if (nextCursor) setLoadingMore(true);
     try {
-      setReviews(await api.sellerShopReviews(shopId));
+      const page = await api.sellerShopReviews(shopId, nextCursor);
+      setReviews((current) => {
+        if (!nextCursor || !current) return page.items;
+        const ids = new Set(current.map((r) => r.id));
+        return [...current, ...page.items.filter((r) => !ids.has(r.id))];
+      });
+      setCursor(page.nextCursor);
       setError(null);
     } catch (cause) {
-      setError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load reviews.");
-      setReviews([]);
+      const message = ApiError.isApiError(cause) ? cause.userMessage : "Could not load reviews.";
+      if (nextCursor) Alert.alert("Reviews", message);
+      else {
+        setError(message);
+        setReviews([]);
+      }
+    } finally {
+      busy.current = false;
+      setLoadingMore(false);
     }
   }, [api, shopId]);
 
@@ -51,10 +70,12 @@ export default function SellerReviewsScreen() {
     if (!reply.trim()) return;
     setSaving(true);
     try {
-      await api.respondToReview(shopId!, reviewId, reply.trim());
+      const response = reply.trim();
+      await api.respondToReview(shopId!, reviewId, response);
+      setReviews((current) => current?.map((r) => (r.id === reviewId
+        ? { ...r, sellerResponse: response, respondedAt: new Date().toISOString() } : r)) ?? current);
       setReplyTo(null);
       setReply("");
-      await load();
     } catch (cause) {
       Alert.alert("Could not respond", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
     } finally {
@@ -71,7 +92,7 @@ export default function SellerReviewsScreen() {
           </Pressable>
           <ThemedText style={{ color: theme.text, fontSize: 20, fontWeight: "700" }}>Reviews</ThemedText>
         </View>
-        {error ? <ErrorState message={error} onRetry={() => void load()} /> : reviews === null ? (
+        {error ? <ErrorState message={error} onRetry={() => { setReviews(null); setError(null); void load(); }} /> : reviews === null ? (
           <LoadingScreen />
         ) : (
           <KeyboardAwareScrollView contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: insets.bottom + 24 }}>
@@ -96,6 +117,7 @@ export default function SellerReviewsScreen() {
                 {r.text ? (
                   <ThemedText style={{ color: theme.text }}>{r.text}</ThemedText>
                 ) : null}
+                <ReviewPhotos media={r.media} />
                 <ThemedText type="small" style={{ color: theme.textMuted }}>
                   {r.createdAt.slice(0, 10)}
                 </ThemedText>
@@ -134,6 +156,10 @@ export default function SellerReviewsScreen() {
                 )}
               </View>
             ))}
+            {cursor ? (
+              <PrimaryButton label="Load more reviews" variant="ghost" loading={loadingMore}
+                onPress={() => void load(cursor)} />
+            ) : null}
           </KeyboardAwareScrollView>
         )}
       </SafeAreaView>

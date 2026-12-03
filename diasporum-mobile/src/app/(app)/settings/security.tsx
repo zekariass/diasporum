@@ -7,7 +7,9 @@ import { Alert, FlatList, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
+import { NavLeading } from "@/core/navigation/nav-drawer-button";
 import { ThemedView } from '@/components/themed-view';
+import { AdPreferencesSection } from '@/features/ads/components/ad-preferences-section';
 import { FormInput } from '@/shared/components/form-input';
 import { PrimaryButton } from '@/shared/components/primary-button';
 import { useAuth } from '@/core/auth/auth-provider';
@@ -149,7 +151,9 @@ export default function SecurityScreen() {
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.safeArea}>
         <ScrollView contentContainerStyle={styles.scroll}>
-          <ThemedText type="title">Account &amp; Security</ThemedText>
+          <NavLeading back>
+            <ThemedText type="title">Account &amp; Security</ThemedText>
+          </NavLeading>
           {notice ? <ThemedText style={[styles.notice, { color: BrandColors.primary }]}>{notice}</ThemedText> : null}
           {error ? <ThemedText style={styles.error}>{error}</ThemedText> : null}
 
@@ -198,6 +202,8 @@ export default function SecurityScreen() {
               <ThemedText style={{ color: theme.textSecondary }}>No active sessions.</ThemedText>
             }
           />
+
+          <AdPreferencesSection />
 
           <ThemedText type="subtitle">Sign out</ThemedText>
           <PrimaryButton label="Sign out" variant="danger" onPress={signOut}

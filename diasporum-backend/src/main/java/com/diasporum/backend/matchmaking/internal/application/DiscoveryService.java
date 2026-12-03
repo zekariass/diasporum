@@ -36,7 +36,9 @@ public class DiscoveryService {
         access.requireEligible(actor);
         var context = community.requireActiveModule(actor, "MATCHMAKING");
         int limit = MatchmakingSupport.limit(size);
-        List<PublicProfileRow> rows = repository.discover(actor, context.communityId(),
+        var scope = access.discoveryCommunities(actor);
+        List<PublicProfileRow> rows = repository.discover(actor,
+                scope.isEmpty() ? List.of(context.communityId()) : scope,
                 MatchmakingSupport.uuidCursor(cursor), limit + 1);
         return profilePage(actor, rows, limit);
     }
@@ -66,8 +68,9 @@ public class DiscoveryService {
         }
         access.requireUnblocked(actor, target);
         if (!repository.activeMatchForPair(actor, target)) {
-            var context = community.requireActiveModule(actor, "MATCHMAKING");
-            if (!community.isActiveMember(target, context.communityId())) {
+            community.requireActiveModule(actor, "MATCHMAKING");
+            if (repository.sharedPoolCommunity(actor, target,
+                    access.discoveryCommunities(actor)).isEmpty()) {
                 throw MatchmakingSupport.notFound("MATCHMAKING_PROFILE_NOT_FOUND");
             }
             access.requireDiscoverableTarget(actor, target);

@@ -14,7 +14,6 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
 import { safeBack } from "@/core/navigation/safe-back";
 
 import { ThemedText } from "@/components/themed-text";
@@ -27,6 +26,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import type { EventItem } from "../types/event-types";
 import { EventCard } from "../components/event-card";
+import { EventsHeader } from "../components/events-header";
 import { EventsBottomNav } from "../components/events-bottom-nav";
 import { EventsEmpty, EventsSkeleton } from "../components/event-states";
 
@@ -129,23 +129,14 @@ export default function SavedEventsScreen() {
   );
 
   return (
-    <ThemedView style={s.root}>
+    <ThemedView style={[s.root, { backgroundColor: theme.backgroundElement }]}>
       <StatusBar style="auto" />
       <SafeAreaView style={s.safeArea} edges={["top", "left", "right"]}>
-        <View style={[s.header, { borderBottomColor: theme.border }]}>
-          <Pressable
-            onPress={safeBack}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-          >
-            <Ionicons name="chevron-back" size={24} color={theme.text} />
-          </Pressable>
-          <ThemedText type="title" style={s.headerTitle}>
-            Saved events
-          </ThemedText>
-          <View style={s.headerSpacer} />
-        </View>
+        <EventsHeader
+          title="Saved"
+          subtitle="Events you've saved for later"
+          onBack={safeBack}
+        />
 
         <FlatList
           data={items}
@@ -208,7 +199,7 @@ export default function SavedEventsScreen() {
           }
           showsVerticalScrollIndicator={false}
           contentContainerStyle={
-            items.length === 0 ? { flexGrow: 1 } : undefined
+            items.length === 0 ? { flexGrow: 1 } : { paddingBottom: Spacing.three }
           }
         />
       </SafeAreaView>
@@ -220,16 +211,6 @@ export default function SavedEventsScreen() {
 const s = StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerTitle: { fontSize: 18 },
-  headerSpacer: { width: 24 },
   errorRow: {
     alignItems: "center",
     gap: Spacing.two,

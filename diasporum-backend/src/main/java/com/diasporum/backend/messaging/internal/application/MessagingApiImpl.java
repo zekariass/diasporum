@@ -45,4 +45,10 @@ public class MessagingApiImpl implements MessagingApi {
     public boolean canAccess(UUID viewerUserId, UUID conversationId) {
         return service.canAccess(viewerUserId, conversationId);
     }
+
+    @Override
+    public long countContextConversations(String contextType, UUID contextId,
+            java.time.Instant since) {
+        return service.countContextConversations(contextType, contextId, since);
+    }
 }

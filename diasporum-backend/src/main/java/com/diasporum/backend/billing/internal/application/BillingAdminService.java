@@ -46,7 +46,7 @@ public class BillingAdminService {
         requireGlobalAdmin(actor);
         UUID planId = plan(planKey);
         return jdbc.query("SELECT f.feature_key,f.display_name,f.quota_scope,f.is_active,"
-                        + "COALESCE(e.enabled,false),e.quantity_limit,e.reset_period "
+                        + "COALESCE(e.enabled,false) AS enabled,e.quantity_limit,e.reset_period "
                         + "FROM billing_features f LEFT JOIN billing_plan_entitlements e "
                         + "ON e.feature_id=f.id AND e.plan_id=? "
                         + "WHERE f.feature_key IN (?,?,?,?) ORDER BY f.feature_key",

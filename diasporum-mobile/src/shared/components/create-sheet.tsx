@@ -14,13 +14,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useSession } from "@/core/session/session-provider";
-import {
-  FEATURE_MODULE_KEYS,
-  isCommunityModuleEnabled,
-} from "@/core/session/community-capabilities";
+import { isCommunityModuleEnabled } from "@/core/session/community-capabilities";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -30,82 +26,8 @@ interface CreateOption {
   description: string;
   icon: IconName;
   color: string;
-  route?: string;
+  route: string;
 }
-
-const OPTIONS: CreateOption[] = [
-  {
-    key: "post",
-    title: "Post",
-    description: "Share an update with your community",
-    icon: "create-outline",
-    color: BrandColors.primary,
-    route: "/(app)/posts/create",
-  },
-  {
-    key: "reel",
-    title: "Reel",
-    description: "Create a short, engaging video",
-    icon: "play-outline",
-    color: "#DB2777",
-    route: "/(app)/reels/create",
-  },
-  {
-    key: "property",
-    title: "Property",
-    description: "List a home, apartment, or rental",
-    icon: "business-outline",
-    color: "#2563EB",
-    route: "/(app)/properties/create",
-  },
-  {
-    key: "vehicle",
-    title: "Vehicle",
-    description: "Offer a car or other vehicle",
-    icon: "car-outline",
-    color: "#0891B2",
-    route: "/(app)/vehicles/create",
-  },
-  {
-    key: "spare-bag",
-    title: "Spare Bag",
-    description: "Offer luggage space or request transport",
-    icon: "bag-outline",
-    color: "#7C3AED",
-  },
-  {
-    key: "service-request",
-    title: "Service Request",
-    description: "Find someone for a service you need",
-    icon: "construct-outline",
-    color: "#EA580C",
-    route: "/(app)/services/requests/create",
-  },
-  {
-    key: "event",
-    title: "Event",
-    description: "Bring your community together",
-    icon: "calendar-outline",
-    color: "#D97706",
-    route: "/(app)/events/create",
-  },
-  {
-    key: "job",
-    title: "Job",
-    description: "Share a new work opportunity",
-    icon: "briefcase-outline",
-    color: "#16A34A",
-    route: "/(app)/jobs/create",
-  },
-  {
-    key: "community-help",
-    title: "Community Help & Offers",
-    description: "Request help or offer support",
-    icon: "heart-outline",
-    color: "#0F766E",
-    route: "/(app)/posts/create?mode=help",
-  },
-];
 
 interface Props {
   visible: boolean;
@@ -117,27 +39,49 @@ export function CreateSheet({ visible, onClose }: Props) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { session } = useSession();
-  const optionFeatures: Record<string, string> = {
-    post: "feed",
-    reel: "reels",
-    property: "property",
-    vehicle: "vehicle",
-    "spare-bag": "spare-bag",
-    "service-request": "services",
-    event: "event",
-    job: "jobs",
-    "community-help": "help",
-  };
-  const options = OPTIONS.filter((option) => {
-    const moduleKey = FEATURE_MODULE_KEYS[optionFeatures[option.key]];
-    return (
-      moduleKey == null || isCommunityModuleEnabled(session?.access, moduleKey)
-    );
+
+  // One card per thing the user can create — post categories themselves are
+  // picked inside the post composer, not here.
+  const options: CreateOption[] = [];
+  if (isCommunityModuleEnabled(session?.access, "FEED")) {
+    options.push({
+      key: "post",
+      title: "Post",
+      description: "Share an update, question or offer with your community",
+      icon: "newspaper-outline",
+      color: "#2563EB",
+      route: "/(app)/posts/create",
+    });
+  }
+  if (isCommunityModuleEnabled(session?.access, "EVENTS")) {
+    options.push({
+      key: "event",
+      title: "Event",
+      description: "Organize a gathering and sell tickets or collect RSVPs",
+      icon: "calendar-outline",
+      color: "#0F766E",
+      route: "/(app)/events/create",
+    });
+  }
+  if (isCommunityModuleEnabled(session?.access, "BUSINESS_DIRECTORY")) {
+    options.push({
+      key: "business",
+      title: "Business profile",
+      description: "List a business in the community directory",
+      icon: "storefront-outline",
+      color: "#4F46E5",
+      route: "/(app)/businesses/create",
+    });
+  }
+  options.push({
+    key: "ad",
+    title: "Ad",
+    description: "Promote your business or event with a sponsored campaign",
+    icon: "megaphone-outline",
+    color: "#D97706",
+    route: "/(app)/ads/campaigns/new",
   });
-  const businessEnabled = isCommunityModuleEnabled(
-    session?.access,
-    "BUSINESS_DIRECTORY",
-  );
+
   const [translateY] = useState(
     () => new Animated.Value(Dimensions.get("window").height),
   );
@@ -184,7 +128,6 @@ export function CreateSheet({ visible, onClose }: Props) {
   }
 
   function select(option: CreateOption) {
-    if (!option.route) return;
     close(() => router.push(option.route as never));
   }
 
@@ -236,114 +179,49 @@ export function CreateSheet({ visible, onClose }: Props) {
             </Pressable>
           </View>
 
-          {businessEnabled ? (
-            <Pressable
-              onPress={() =>
-                close(() => router.push("/(app)/business" as never))
-              }
-              accessibilityRole="button"
-              accessibilityLabel="Go to Business Workspace"
-              style={({ pressed }) => [
-                styles.workspaceLink,
-                {
-                  backgroundColor: theme.primarySurface,
-                  borderColor: theme.border,
-                },
-                pressed && styles.optionPressed,
-              ]}
-            >
-              <View
-                style={[
-                  styles.workspaceIcon,
-                  { backgroundColor: `${theme.primary}18` },
-                ]}
-              >
-                <Ionicons
-                  name="briefcase-outline"
-                  size={17}
-                  color={theme.primary}
-                />
-              </View>
-              <ThemedText style={styles.workspaceLinkText}>
-                Business Workspace
-              </ThemedText>
-              <Ionicons
-                name="chevron-forward"
-                size={16}
-                color={theme.primary}
-              />
-            </Pressable>
-          ) : null}
-
           <ScrollView
             bounces={false}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.grid}
           >
-            {options.map((option) => {
-              const available = Boolean(option.route);
-              return (
-                <Pressable
-                  key={option.key}
-                  disabled={!available}
-                  onPress={() => select(option)}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    available
-                      ? `Create ${option.title.toLowerCase()}`
-                      : `${option.title}, coming soon`
-                  }
-                  accessibilityState={{ disabled: !available }}
-                  style={({ pressed }) => [
-                    styles.option,
-                    {
-                      backgroundColor: theme.backgroundElement,
-                      borderColor:
-                        available && pressed ? option.color : theme.border,
-                    },
-                    pressed && styles.optionPressed,
-                    !available && styles.optionDisabled,
+            {options.map((option) => (
+              <Pressable
+                key={option.key}
+                onPress={() => select(option)}
+                accessibilityRole="button"
+                accessibilityLabel={`Create ${option.title.toLowerCase()}`}
+                style={({ pressed }) => [
+                  styles.option,
+                  {
+                    backgroundColor: theme.backgroundElement,
+                    borderColor: pressed ? option.color : theme.border,
+                  },
+                  pressed && styles.optionPressed,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.iconWrap,
+                    { backgroundColor: `${option.color}18` },
                   ]}
                 >
-                  <View
-                    style={[
-                      styles.iconWrap,
-                      { backgroundColor: `${option.color}18` },
-                    ]}
-                  >
-                    <Ionicons
-                      name={option.icon}
-                      size={25}
-                      color={option.color}
-                    />
-                  </View>
-                  {!available && (
-                    <View
-                      style={[
-                        styles.soonBadge,
-                        { backgroundColor: theme.backgroundSelected },
-                      ]}
-                    >
-                      <ThemedText
-                        style={styles.soonText}
-                        themeColor="textSecondary"
-                      >
-                        Soon
-                      </ThemedText>
-                    </View>
-                  )}
-                  <ThemedText style={styles.optionTitle}>
-                    {option.title}
-                  </ThemedText>
-                  <ThemedText
-                    style={styles.optionDescription}
-                    themeColor="textSecondary"
-                  >
-                    {option.description}
-                  </ThemedText>
-                </Pressable>
-              );
-            })}
+                  <Ionicons
+                    name={option.icon}
+                    size={25}
+                    color={option.color}
+                  />
+                </View>
+                <ThemedText style={styles.optionTitle}>
+                  {option.title}
+                </ThemedText>
+                <ThemedText
+                  style={styles.optionDescription}
+                  themeColor="textSecondary"
+                >
+                  {option.description}
+                </ThemedText>
+              </Pressable>
+            ))}
           </ScrollView>
         </Animated.View>
       </View>
@@ -366,7 +244,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: Spacing.four,
+    paddingHorizontal: Spacing.four / 2,
     paddingTop: 10,
     shadowColor: "#000",
     shadowOpacity: 0.18,
@@ -403,29 +281,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginLeft: Spacing.three,
   },
-  workspaceLink: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 16,
-    paddingVertical: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    marginBottom: Spacing.three,
-  },
-  workspaceIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    marginRight: Spacing.two + Spacing.half,
-  },
-  workspaceLinkText: {
-    flex: 1,
-    fontSize: 14,
-    lineHeight: 18,
-    fontWeight: "700",
-  },
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -441,7 +296,6 @@ const styles = StyleSheet.create({
     padding: Spacing.three,
   },
   optionPressed: { opacity: 0.82, transform: [{ scale: 0.98 }] },
-  optionDisabled: { opacity: 0.58 },
   iconWrap: {
     width: 44,
     height: 44,
@@ -449,20 +303,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     marginBottom: Spacing.three,
-  },
-  soonBadge: {
-    position: "absolute",
-    top: 12,
-    right: 12,
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-  },
-  soonText: {
-    fontSize: 9,
-    lineHeight: 12,
-    fontWeight: "700",
-    textTransform: "uppercase",
   },
   optionTitle: { fontSize: 16, lineHeight: 20, fontWeight: "700" },
   optionDescription: { fontSize: 12, lineHeight: 17, marginTop: 4 },

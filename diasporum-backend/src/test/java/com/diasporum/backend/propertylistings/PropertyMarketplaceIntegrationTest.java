@@ -182,7 +182,9 @@ class PropertyMarketplaceIntegrationTest {
                 String.class);
         assertTrue(statusConstraint.contains("CLOSED"));
         for (String index : new String[]{"ix_property_owner_user_management",
-                "ix_property_owner_business_management", "ix_property_discovery_cursor",
+                "ix_property_owner_business_management", "ix_property_browse_newest",
+                "ix_property_browse_price", "ix_property_listing_saves_cursor",
+                "ix_property_listing_communities_lookup",
                 "ix_property_bedrooms_price", "ux_reports_open_reporter_target"}) {
             assertTrue(database.queryForObject("SELECT EXISTS(SELECT 1 FROM pg_indexes"
                     + " WHERE indexname=?)", Boolean.class, index));
@@ -666,6 +668,51 @@ class PropertyMarketplaceIntegrationTest {
         }
         directory.unpublish(owner, business.id());
         assertNull(query.detail(member, id).listedBy());
+    }
+
+    // ---------------- V45: query support and integrity hardening ----------------
+
+    @Test
+    void newestDiscoveryFollowsPublicationTimeWhichIsRequiredWhilePublished() {
+        UUID earlier = lifecycle.create(owner, command(owner, null, "Created first",
+                new BigDecimal("900"), 1, null, null)).item().property().id();
+        lifecycle.attachMedia(owner, earlier, media(owner, "created-first"));
+        PropertyDetail later = published(owner, null, "Created second",
+                new BigDecimal("950"), 1, null, null);
+        lifecycle.publish(owner, earlier); // published last despite being created first
+
+        var page = discovery.discover(member, null, null, 1);
+        assertEquals(earlier, page.items().get(0).property().id());
+        var next = discovery.discover(member, null, page.nextCursor(), 1);
+        assertEquals(later.item().property().id(), next.items().get(0).property().id());
+
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(
+                "UPDATE property_listings SET published_at=NULL WHERE id=?", earlier));
+        // updated_at is maintained by the database, not only by service code.
+        jdbc.update("UPDATE property_listings SET updated_at='2000-01-01T00:00:00Z' WHERE id=?",
+                earlier);
+        assertTrue(jdbc.queryForObject("SELECT updated_at>now()-interval '1 minute'"
+                + " FROM property_listings WHERE id=?", Boolean.class, earlier));
+    }
+
+    @Test
+    void editingAListingDoesNotOrphanItsPrivateAddress() {
+        UUID id = lifecycle.create(owner, command(owner, null, "Address edits",
+                new BigDecimal("1000"), 2, 52.520008, 13.404954)).item().property().id();
+        UUID original = jdbc.queryForObject("SELECT address_id FROM property_listings WHERE id=?",
+                UUID.class, id);
+
+        lifecycle.update(owner, id, command(owner, null, "Address edits",
+                new BigDecimal("1000"), 2, 52.530000, 13.410000));
+
+        UUID replacement = jdbc.queryForObject("SELECT address_id FROM property_listings"
+                + " WHERE id=?", UUID.class, id);
+        assertNotNull(replacement);
+        assertFalse(original.equals(replacement));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM addresses WHERE id=?",
+                Integer.class, original));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM addresses"
+                + " WHERE owner_user_id=?", Integer.class, owner));
     }
 
     private void assertPublicAccessDenied(UUID viewer, UUID id) throws Exception {

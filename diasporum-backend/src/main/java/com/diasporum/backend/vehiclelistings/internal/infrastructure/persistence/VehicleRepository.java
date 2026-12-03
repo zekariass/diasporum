@@ -319,11 +319,16 @@ public class VehicleRepository {
     public record SavedSearchRow(UUID id, String name, String filters, Instant createdAt) {
     }
 
-    public UUID insertSavedSearch(UUID userId, String name, String filters) {
-        UUID id = UUID.randomUUID();
-        jdbc.update("INSERT INTO vehicle_saved_searches(id,user_id,name,filters) "
-                + "VALUES(?,?,?,?::jsonb)", id, userId, name, filters);
-        return id;
+    /**
+     * Inserts unless the user already saved identical filters (V46 unique index);
+     * empty when a concurrent or earlier request won.
+     */
+    public Optional<UUID> insertSavedSearch(UUID userId, String name, String filters) {
+        return jdbc.query("INSERT INTO vehicle_saved_searches(id,user_id,name,filters) "
+                        + "VALUES(?,?,?,?::jsonb) "
+                        + "ON CONFLICT (user_id,md5(filters::text)) DO NOTHING RETURNING id",
+                (rs, i) -> rs.getObject("id", UUID.class),
+                UUID.randomUUID(), userId, name, filters).stream().findFirst();
     }
 
     public List<SavedSearchRow> savedSearches(UUID userId) {

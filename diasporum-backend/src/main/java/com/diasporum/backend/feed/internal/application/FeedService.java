@@ -2,6 +2,7 @@ package com.diasporum.backend.feed.internal.application;
 
 import com.diasporum.backend.billing.BillingApi;
 import com.diasporum.backend.community.CommunityApi;
+import com.diasporum.backend.events.EventsApi;
 import com.diasporum.backend.feed.internal.api.rest.PollResponses.PollOptionResponse;
 import com.diasporum.backend.feed.internal.api.rest.PollResponses.PollResponse;
 import com.diasporum.backend.feed.internal.api.rest.PollResponses.ResultsVisibility;
@@ -9,6 +10,7 @@ import com.diasporum.backend.feed.internal.domain.PollRules;
 import com.diasporum.backend.identity.IdentityApi;
 import com.diasporum.backend.media.MediaApi;
 import com.diasporum.backend.moderation.ModerationApi;
+import com.diasporum.backend.notifications.NotificationsApi;
 import com.diasporum.backend.social.SocialApi;
 import com.diasporum.backend.taxonomy.TaxonomyApi;
 import java.time.Instant;
@@ -64,6 +66,8 @@ public class FeedService {
     private final TaxonomyApi taxonomy;
     private final ModerationApi moderation;
     private final BillingApi billing;
+    private final NotificationsApi notifications;
+    private final EventsApi eventsApi;
     private static final java.util.regex.Pattern HASHTAG =
             java.util.regex.Pattern.compile("#([\\p{L}\\p{N}_]{2,50})");
     private static final java.util.regex.Pattern TAG_KEY_OK =
@@ -79,6 +83,7 @@ public class FeedService {
     public FeedService(JdbcTemplate jdbc, IdentityApi identity,
             CommunityApi community, SocialApi social, MediaApi media,
             TaxonomyApi taxonomy, ModerationApi moderation, BillingApi billing,
+            NotificationsApi notifications, EventsApi eventsApi,
             @Value("${diasporum.feed.polls.create-per-hour:10}") int pollCreatePerHour,
             @Value("${diasporum.feed.polls.vote-per-minute:120}") int pollVotePerMinute,
             @Value("${diasporum.feed.tags.max-per-post:10}") int tagMaxPerPost,
@@ -93,6 +98,8 @@ public class FeedService {
         this.taxonomy = taxonomy;
         this.moderation = moderation;
         this.billing = billing;
+        this.notifications = notifications;
+        this.eventsApi = eventsApi;
         this.pollCreatePerHour = Math.max(1, pollCreatePerHour);
         this.pollVotePerMinute = Math.max(1, pollVotePerMinute);
         this.tagMaxPerPost = Math.max(1, tagMaxPerPost);
@@ -110,7 +117,7 @@ public class FeedService {
             int commentCount, int reactionCount, int shareCount,
             Instant publishedAt, Instant createdAt, String targetMode,
             UUID authorOriginCountryId, UUID authorCurrentCountryId,
-            String ctaLabel, String ctaUrl) {
+            String ctaLabel, String ctaUrl, boolean sponsored) {
     }
 
     public record CommentRow(UUID id, UUID postId, UUID authorId,
@@ -134,7 +141,8 @@ public class FeedService {
                 rs.getString("target_mode"),
                 rs.getObject("author_origin_country_id", UUID.class),
                 rs.getObject("author_current_country_id", UUID.class),
-                rs.getString("cta_label"), rs.getString("cta_url"));
+                rs.getString("cta_label"), rs.getString("cta_url"),
+                rs.getBoolean("is_sponsored"));
     }
 
     private static Instant ts(java.sql.ResultSet rs, String col)
@@ -143,10 +151,17 @@ public class FeedService {
         return t == null ? null : t.toInstant();
     }
 
+    /** Purposes attachable to ordinary posts. */
+    private static final Set<String> FEED_PURPOSES = Set.of(
+            "FEED_IMAGE", "FEED_VIDEO", "FEED_AUDIO", "DOCUMENT");
+    /** Sponsored backing posts additionally accept AD_CREATIVE uploads. */
+    private static final Set<String> AD_PURPOSES = Set.of(
+            "FEED_IMAGE", "FEED_VIDEO", "FEED_AUDIO", "DOCUMENT", "AD_CREATIVE");
+
     private static final String POST_COLS = "id,author_id,community_id,country_id,"
             + "post_type,status::text,visibility_scope::text,title,body,link_url,"
             + "category_id,comments_enabled,comment_count,reaction_count,share_count,published_at,created_at,"
-            + "target_mode,author_origin_country_id,author_current_country_id,cta_label,cta_url";
+            + "target_mode,author_origin_country_id,author_current_country_id,cta_label,cta_url,is_sponsored";
 
     private PostRow requirePost(UUID id) {
         return jdbc.query("SELECT " + POST_COLS + " FROM feed_posts WHERE id=?",
@@ -253,6 +268,7 @@ public class FeedService {
         String module = "COMMUNITY_HELP".equals(type) ? "COMMUNITY_HELP"
                 : "REEL".equals(type) ? "REELS" : "FEED";
         community.requireModule(authorId, communityId, module);
+        requireNotPostingRestricted(authorId, communityId);
         var c = taxonomy.findCommunityById(communityId).orElseThrow(
                 () -> bad("COMMUNITY_NOT_FOUND"));
         if (categoryId != null && !taxonomy.isCategoryActiveInCountry(categoryId,
@@ -300,6 +316,105 @@ public class FeedService {
                     "EXTENDED_FEED_POST_PUBLISH", "extended-feed-publish:" + id);
         }
         return requirePost(id);
+    }
+
+    // =================== sponsored (ad) backing posts ===================
+
+    /**
+     * Hidden backing post for a dedicated ad creative. The row is shaped like a
+     * normal post but flagged {@code is_sponsored=true}, so every organic listing
+     * excludes it while {@link #requireViewable} (COUNTRY scope) still lets any
+     * non-blocking viewer see and engage with it — that is how an ad gets like,
+     * reply, share and save for free. The ads module owns the lifecycle; module
+     * gates, posting restrictions and publication billing deliberately do not
+     * apply here (the campaign is already paid and review-gated).
+     *
+     * @return the new post id — stored on {@code ad_creatives.feed_post_id}
+     */
+    @Transactional
+    public UUID createSponsoredPost(UUID authorId, String title, String body,
+            String linkUrl, List<UUID> mediaIds) {
+        // The post's home community is the author's own — the viewers'
+        // communities never matter because engagement bypasses listing
+        // visibility (requireViewable). Prefer the stable default community;
+        // fall back through the active selection and memberships so an
+        // advertiser with no persisted selection still gets a post.
+        UUID communityId = identity.defaultCommunityId(authorId)
+                .or(() -> community.activeCommunityId(authorId))
+                .or(() -> community.membershipsOf(authorId).stream()
+                        .filter(m -> "ACTIVE".equals(m.status()))
+                        .filter(m -> "PRIMARY".equals(m.membershipType()))
+                        .map(CommunityApi.MembershipView::communityId)
+                        .findFirst())
+                .or(() -> community.membershipsOf(authorId).stream()
+                        .filter(m -> "ACTIVE".equals(m.status()))
+                        .map(CommunityApi.MembershipView::communityId)
+                        .findFirst())
+                .orElseThrow(() -> bad("COMMUNITY_NOT_FOUND"));
+        var c = taxonomy.findCommunityById(communityId)
+                .orElseThrow(() -> bad("COMMUNITY_NOT_FOUND"));
+        var authorProfile = identity.profileSummary(authorId)
+                .orElseThrow(() -> bad("AUTHOR_PROFILE_NOT_FOUND"));
+        String postBody = body == null ? "" : body;
+        if (postBody.trim().isEmpty() || postBody.length() > 20000) {
+            throw bad("AD_POST_BODY_INVALID");
+        }
+        String postTitle = title == null || title.isBlank() ? null : title.trim();
+        if (postTitle != null && postTitle.length() > 200) {
+            postTitle = postTitle.substring(0, 200);
+        }
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO feed_posts(id,country_id,community_id,"
+                        + "visibility_scope,author_id,category_id,post_type,title,"
+                        + "body,link_url,status,published_at,is_sponsored,target_mode,"
+                        + "author_origin_country_id,author_current_country_id)"
+                        + " VALUES(?,?,?,'COUNTRY',?,NULL,'GENERAL',?,?,?,'PUBLISHED',?,true,"
+                        + "'SINGLE_COMMUNITY',?,?)",
+                id, c.destinationCountryId(), communityId, authorId, postTitle, postBody,
+                linkUrl, java.sql.Timestamp.from(Instant.now()),
+                authorProfile.originCountryId(), authorProfile.currentCountryId());
+        attachMedia(id, authorId, "GENERAL", mediaIds, AD_PURPOSES);
+        return id;
+    }
+
+    /** Syncs a backing post after its creative was edited (text, link, media). */
+    @Transactional
+    public void updateSponsoredPost(UUID postId, String title, String body,
+            String linkUrl, List<UUID> mediaIds) {
+        var p = jdbc.query("SELECT author_id FROM feed_posts WHERE id=? AND is_sponsored",
+                (rs, i) -> rs.getObject(1, UUID.class), postId).stream().findFirst()
+                .orElseThrow(() -> notFound("POST_NOT_FOUND"));
+        String postBody = body == null ? "" : body;
+        if (postBody.trim().isEmpty() || postBody.length() > 20000) {
+            throw bad("AD_POST_BODY_INVALID");
+        }
+        String postTitle = title == null || title.isBlank() ? null : title.trim();
+        if (postTitle != null && postTitle.length() > 200) {
+            postTitle = postTitle.substring(0, 200);
+        }
+        jdbc.update("UPDATE feed_posts SET title=?,body=?,link_url=?,updated_at=now() WHERE id=?",
+                postTitle, postBody, linkUrl, postId);
+        jdbc.update("DELETE FROM feed_post_media WHERE post_id=?", postId);
+        attachMedia(postId, p, "GENERAL", mediaIds, AD_PURPOSES);
+    }
+
+    /** Soft-deletes a backing post when its creative is archived or removed. */
+    @Transactional
+    public void deleteSponsoredPost(UUID postId) {
+        jdbc.update("UPDATE feed_posts SET status='DELETED',deleted_at=now(),updated_at=now()"
+                + " WHERE id=? AND is_sponsored AND deleted_at IS NULL", postId);
+    }
+
+    private static ResponseStatusException notFound(String code) {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, code);
+    }
+
+    /** Moderator POSTING/ALL mutes and bans apply to posts, polls, help requests,
+     * reels and comments alike (messaging enforces DIRECT_MESSAGES the same way). */
+    private void requireNotPostingRestricted(UUID userId, UUID communityId) {
+        if (moderation.isRestricted(userId, "POSTING", communityId)) {
+            throw forbidden("POSTING_RESTRICTED");
+        }
     }
 
     private static void validateCta(String label, String url) {
@@ -367,6 +482,11 @@ public class FeedService {
 
     private void attachMedia(UUID postId, UUID ownerId, String postType,
             List<UUID> mediaIds) {
+        attachMedia(postId, ownerId, postType, mediaIds, FEED_PURPOSES);
+    }
+
+    private void attachMedia(UUID postId, UUID ownerId, String postType,
+            List<UUID> mediaIds, Set<String> purposes) {
         if (mediaIds == null || mediaIds.isEmpty()) {
             return;
         }
@@ -386,10 +506,7 @@ public class FeedService {
             }
             boolean ok = "REEL".equals(postType)
                     ? "FEED_VIDEO".equals(asset.purpose())
-                    : ("FEED_IMAGE".equals(asset.purpose())
-                            || "FEED_VIDEO".equals(asset.purpose())
-                            || "FEED_AUDIO".equals(asset.purpose())
-                            || "DOCUMENT".equals(asset.purpose()));
+                    : purposes.contains(asset.purpose());
             if (!ok) {
                 throw bad("MEDIA_WRONG_PURPOSE");
             }
@@ -638,18 +755,17 @@ public class FeedService {
     // =================== eligibility + feeds ===================
 
     /**
-     * Eligible = published + viewer not blocked with author + audience match.
-     * When {@code viewedCommunityId} is non-null (called from communityFeed),
-     * the SQL that selected {@code posts} has already proven audience
-     * membership for that specific community — this only re-confirms
-     * status/scope, not a second duplicate check. When null (followingFeed/
-     * myPosts, which have no single community context), the mode-specific
-     * checks below are the SOLE gate.
+     * Eligible = published + audience match through a community the viewer may
+     * read (membership, module rollout and the Extended view entitlement).
+     * When {@code viewedCommunityId} is non-null (communityFeed) the SQL already
+     * proved the post targets that community, and the community itself was
+     * authorized for FEED; only the post's own module (REELS/COMMUNITY_HELP) is
+     * re-checked there. Without a single community context (followingFeed/
+     * myPosts) the shared {@link #inAudience} rule is the sole gate, so lists
+     * never show a post whose detail/interactions would then be denied.
      */
-    private boolean eligible(UUID viewer, PostRow p, UUID viewedCommunityId,
-            UUID viewerOriginCountryId, UUID viewerCurrentCountryId,
-            Map<UUID, Boolean> membershipCache,
-            Map<UUID, Boolean> selectedCommunityCache) {
+    private boolean eligible(ReadGate gate, PostRow p, UUID viewedCommunityId,
+            java.util.Collection<UUID> targets) {
         if (!"PUBLISHED".equals(p.status())) {
             return false;
         }
@@ -657,23 +773,9 @@ public class FeedService {
             return true;
         }
         if (viewedCommunityId != null) {
-            return true;   // audience already proven by communityFeed's SQL
+            return gate.readable(viewedCommunityId, moduleFor(p)).isPresent();
         }
-        return switch (p.targetMode()) {
-            case "SELECTED_COMMUNITIES" ->
-                    selectedCommunityCache.getOrDefault(p.id(), false);
-            case "ALL_SAME_ORIGIN" -> java.util.Objects.equals(
-                    viewerOriginCountryId, p.authorOriginCountryId());
-            // Viewer-vs-author current-country match is a deliberate, safe-
-            // direction approximation here (no single community context to
-            // check real membership against): it can only ever ADD visibility
-            // a fully correct check would also grant, never leak to someone
-            // who wouldn't otherwise qualify.
-            case "ALL_SAME_CURRENT_COUNTRY" -> java.util.Objects.equals(
-                    viewerCurrentCountryId, p.authorCurrentCountryId());
-            default -> membershipCache.computeIfAbsent(p.communityId(),
-                    c -> community.isActiveMember(viewer, c));
-        };
+        return inAudience(gate, p, targets);
     }
 
     public record MediaAttachment(UUID id, String purpose, String mimeType,
@@ -781,32 +883,11 @@ public class FeedService {
                             (UUID) r.get("p"), k -> new ArrayList<>())
                             .add((UUID) r.get("c")));
         }
-        UUID viewerOriginCountryId = null;
-        UUID viewerCurrentCountryId = null;
-        var selectedCommunityCache = new java.util.HashMap<UUID, Boolean>();
-        if (viewedCommunityId == null) {
-            var viewerProfile = identity.profileSummary(viewer).orElse(null);
-            if (viewerProfile != null) {
-                viewerOriginCountryId = viewerProfile.originCountryId();
-                viewerCurrentCountryId = viewerProfile.currentCountryId();
-            }
-            if (!selectedModePosts.isEmpty()) {
-                var memberCommunityIds = community.membershipsOf(viewer).stream()
-                        .map(CommunityApi.MembershipView::communityId)
-                        .collect(java.util.stream.Collectors.toSet());
-                for (UUID postId : selectedModePosts) {
-                    var targets = targetCommunitiesByPost.getOrDefault(postId, List.of());
-                    selectedCommunityCache.put(postId,
-                            targets.stream().anyMatch(memberCommunityIds::contains));
-                }
-            }
-        }
-        var cache = new java.util.HashMap<UUID, Boolean>();
+        var gate = new ReadGate(viewer);
         var out = new ArrayList<FeedItem>();
         for (var p : posts) {
-            if (hidden.contains(p.authorId()) || !eligible(viewer, p,
-                    viewedCommunityId, viewerOriginCountryId,
-                    viewerCurrentCountryId, cache, selectedCommunityCache)) {
+            if (hidden.contains(p.authorId()) || !eligible(gate, p, viewedCommunityId,
+                    targetCommunitiesByPost.getOrDefault(p.id(), List.of()))) {
                 continue;
             }
             var reaction = reactions.stream()
@@ -858,6 +939,27 @@ public class FeedService {
     }
 
     /**
+     * Lightweight bootstrap payload — community name and destination country
+     * id. Returned in a single call so the client can start the category fetch
+     * in parallel with the first feed page instead of chaining them serially.
+     */
+    public record CommunityContext(UUID communityId, String name,
+            UUID destinationCountryId) {
+    }
+
+    /**
+     * Returns the feed-bootstrap context for the given community. Verifies
+     * that the viewer can read the community's FEED module so the endpoint
+     * cannot be used to enumerate communities the viewer has no access to.
+     */
+    public CommunityContext communityContext(UUID viewer, UUID communityId) {
+        community.requireReadableModule(viewer, communityId, "FEED");
+        var c = taxonomy.findCommunityById(communityId)
+                .orElseThrow(() -> bad("COMMUNITY_NOT_FOUND"));
+        return new CommunityContext(communityId, c.name(), c.destinationCountryId());
+    }
+
+    /**
      * Community feed. mode=FOR_YOU: eligible unseen first, newest first,
      * then seen newest first (view-aware ordering). mode=LATEST: strict
      * reverse-chronological, never reordered by view status. Optional
@@ -871,9 +973,41 @@ public class FeedService {
 
     public FeedPage communityFeed(UUID viewer, UUID communityId, String mode,
             UUID categoryId, String tag, String cursor, int size) {
-        if (!community.isActiveMember(viewer, communityId)) {
-            throw forbidden("NOT_A_MEMBER");
+        return communityFeed(viewer, communityId, mode, categoryId, tag, null,
+                "FEED", cursor, size);
+    }
+
+    /**
+     * Community feed narrowed to one content experience — the Help and Polls
+     * tabs. Only POLL and COMMUNITY_HELP are filterable here (REEL has its own
+     * reels feed); help posts are gated by the COMMUNITY_HELP module rollout.
+     */
+    public FeedPage communityFeed(UUID viewer, UUID communityId, String mode,
+            UUID categoryId, String tag, String postType, String cursor,
+            int size) {
+        if (postType == null || postType.isBlank()) {
+            return communityFeed(viewer, communityId, mode, categoryId, tag,
+                    cursor, size);
         }
+        String type = postType.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!FILTERABLE_POST_TYPES.contains(type)) {
+            throw bad("INVALID_POST_TYPE");
+        }
+        return communityFeed(viewer, communityId, mode, categoryId, tag, type,
+                "COMMUNITY_HELP".equals(type) ? "COMMUNITY_HELP" : "FEED",
+                cursor, size);
+    }
+
+    private static final Set<String> FILTERABLE_POST_TYPES =
+            Set.of("POLL", "COMMUNITY_HELP");
+
+    private FeedPage communityFeed(UUID viewer, UUID communityId, String mode,
+            UUID categoryId, String tag, String postType, String module,
+            String cursor, int size) {
+        // Same read gate as post detail: membership, module rollout and — for
+        // an Extended (SECONDARY) community — the view entitlement, which an
+        // explicit communityId must not bypass.
+        community.requireReadableModule(viewer, communityId, module);
         var viewedCommunity = taxonomy.findCommunityById(communityId)
                 .orElseThrow(() -> bad("COMMUNITY_NOT_FOUND"));
         boolean latest = "LATEST".equalsIgnoreCase(mode);
@@ -890,6 +1024,14 @@ public class FeedService {
         String flag = latest ? "CAST(0 AS int)"
                 : "CASE WHEN ucv.user_id IS NULL THEN 0 ELSE 1 END";
         String extra = "";
+        if (postType != null) {
+            extra += " AND fp.post_type=?";
+            args.add(postType);
+        } else if ("FEED".equals(module)) {
+            // Reels have their own endpoint; exclude them from the standard
+            // community feed so the client never receives items it discards.
+            extra += " AND fp.post_type <> 'REEL'";
+        }
         if (categoryId != null) {
             extra += " AND fp.category_id=?";
             args.add(categoryId);
@@ -900,26 +1042,27 @@ public class FeedService {
                     + " WHERE fpt.post_id=fp.id AND ft.tag_key=?)";
             args.add(tag.toLowerCase(java.util.Locale.ROOT));
         }
-        if (cursor != null) {
-            var c = decode(cursor);                         // (flag, tsMs, id)
+        CursorParts cur = cursor != null ? decode(cursor) : null;
+        if (cur != null) {
             // Keyset: flag ASC, then published_at DESC, then id DESC.
             extra += " AND (" + flag + " > ?"
                     + " OR (" + flag + " = ? AND fp.published_at < ?)"
                     + " OR (" + flag + " = ? AND fp.published_at = ?"
                     + "      AND fp.id < ?))";
-            args.add(c.flag());
-            args.add(c.flag());
-            args.add(java.sql.Timestamp.from(c.ts()));
-            args.add(c.flag());
-            args.add(java.sql.Timestamp.from(c.ts()));
-            args.add(c.id());
+            args.add(cur.flag());
+            args.add(cur.flag());
+            args.add(java.sql.Timestamp.from(cur.ts()));
+            args.add(cur.flag());
+            args.add(java.sql.Timestamp.from(cur.ts()));
+            args.add(cur.id());
         }
         args.add(limit + 1);
         var rows = jdbc.query("SELECT " + prefix(POST_COLS) + ", " + flag + " AS flag"
                         + " FROM feed_posts fp"
                         + " LEFT JOIN user_content_views ucv ON ucv.user_id=?"
                         + " AND ucv.content_type='FEED_POST' AND ucv.content_id=fp.id"
-                        + " WHERE fp.status='PUBLISHED' AND fp.deleted_at IS NULL AND ("
+                        + " WHERE fp.status='PUBLISHED' AND fp.deleted_at IS NULL"
+                        + " AND NOT fp.is_sponsored AND ("
                         + "   (fp.target_mode='SINGLE_COMMUNITY' AND fp.community_id=?)"
                         + "   OR (fp.target_mode='SELECTED_COMMUNITIES' AND EXISTS ("
                         + "       SELECT 1 FROM feed_post_communities fpc"
@@ -933,25 +1076,181 @@ public class FeedService {
                         + " fp.id DESC LIMIT ?",
                 (rs, i) -> new Ranked(post(rs, i), rs.getInt("flag")),
                 args.toArray());
-        List<PostRow> posts = new ArrayList<>(rows.size());
+
+        // Merge event references into the stream. Events stay outside the
+        // category/tag/post-type facets, so any active facet filter drops
+        // them from the page. The eligible event set is small and bounded
+        // (upcoming/recent events per community), so the merge happens in
+        // memory: posts arrive keyset-filtered from SQL, events are filtered
+        // against the same cursor key here, and both streams — sharing the
+        // (flag ASC, ts DESC, id DESC) ordering — merge into one sequence.
+        boolean includeEvents = categoryId == null && tag == null
+                && postType == null;
+        var merged = new ArrayList<MergeEntry>(rows.size());
         for (var r : rows) {
-            posts.add(r.post());
+            merged.add(new MergeEntry(r.flag(), r.post().publishedAt(),
+                    r.post().id(), r.post(), null));
         }
+        var viewedEvents = new java.util.HashSet<UUID>();
+        if (includeEvents) {
+            var eventRefs = eventsApi.communityFeedEvents(viewer, communityId,
+                    EVENT_FEED_SCAN_LIMIT);
+            if (!eventRefs.isEmpty()) {
+                var eventIds = eventRefs.stream()
+                        .map(EventsApi.EventFeedRef::eventId).toList();
+                var evPh = String.join(",", java.util.Collections.nCopies(
+                        eventIds.size(), "?::uuid"));
+                viewedEvents.addAll(jdbc.queryForList(
+                        "SELECT content_id FROM user_content_views"
+                                + " WHERE user_id=? AND content_type='EVENT'"
+                                + " AND content_id IN (" + evPh + ")",
+                        UUID.class, concat(viewer, eventIds)));
+                for (var ref : eventRefs) {
+                    int eflag = latest ? 0
+                            : (viewedEvents.contains(ref.eventId()) ? 1 : 0);
+                    if (cur != null && !afterCursor(eflag, ref.sortTimestamp(),
+                            ref.eventId(), cur)) {
+                        continue;
+                    }
+                    merged.add(new MergeEntry(eflag, ref.sortTimestamp(),
+                            ref.eventId(), null, ref.eventId()));
+                }
+            }
+        }
+        merged.sort(MergeEntry.ORDER);
+
         String next = null;
-        if (posts.size() > limit) {
-            posts = posts.subList(0, limit);
-            // Cursor from the LAST DISPLAYED row — not the +1 lookahead row.
-            var tail = rows.get(posts.size() - 1);
-            next = encode(tail.flag(), tail.post().publishedAt(),
-                    tail.post().id());
+        List<MergeEntry> page = merged;
+        if (merged.size() > limit) {
+            page = new ArrayList<>(merged.subList(0, limit));
+            // Cursor from the LAST DISPLAYED entry — regardless of whether
+            // it is a post or an event; both share the same key shape.
+            var tail = page.get(page.size() - 1);
+            next = encode(tail.flag(), tail.ts(), tail.id());
         }
-        var items = toItems(viewer, posts, communityId);
+
+        var pagePosts = page.stream().filter(e -> e.post() != null)
+                .map(MergeEntry::post).toList();
+        var postItems = new java.util.HashMap<UUID, FeedItem>();
+        toItems(viewer, pagePosts, communityId)
+                .forEach(it -> postItems.put(it.sourceId(), it));
+        var pageEvents = page.stream().filter(e -> e.eventId() != null)
+                .toList();
+        var eventItems = toEventItems(viewer, pageEvents, communityId,
+                viewedEvents);
+
+        var items = new ArrayList<FeedItem>(page.size());
+        for (var e : page) {
+            FeedItem item = e.post() != null ? postItems.get(e.id())
+                    : eventItems.get(e.id());
+            if (item != null) {
+                items.add(item);
+            }
+        }
         recordImpressions(communityId, items.stream()
+                .filter(it -> "feed".equals(it.sourceModule()))
                 .map(FeedItem::sourceId).toList());
         return new FeedPage(items, next);
     }
 
-    /** Batched impressions upsert — one statement per page, not per post. */
+    /** Keyset test mirroring the SQL cursor predicate: ordering is flag ASC,
+     *  ts DESC, id DESC — an entry sits after the cursor when it sorts later
+     *  under that ordering. */
+    private static boolean afterCursor(int flag, Instant ts, UUID id,
+            CursorParts c) {
+        if (flag != c.flag()) {
+            return flag > c.flag();
+        }
+        int tsCmp = ts.compareTo(c.ts());
+        if (tsCmp != 0) {
+            return tsCmp < 0;
+        }
+        return compareUuidPg(id, c.id()) < 0;
+    }
+
+    /** UUID ordering identical to Postgres (unsigned byte-wise memcmp), so
+     *  in-memory ordering/filtering matches the SQL keyset exactly. Java's
+     *  UUID.compareTo uses signed longs and would disagree. */
+    private static int compareUuidPg(UUID a, UUID b) {
+        int c = Long.compareUnsigned(a.getMostSignificantBits(),
+                b.getMostSignificantBits());
+        return c != 0 ? c : Long.compareUnsigned(a.getLeastSignificantBits(),
+                b.getLeastSignificantBits());
+    }
+
+    /** Upper bound on the eligible events scanned for one feed page merge. */
+    /** Upper bound on events scanned per feed page. 50 covers any realistic
+     *  community calendar while keeping the cross-module call cheap. */
+    private static final int EVENT_FEED_SCAN_LIMIT = 50;
+
+    /** One position in the merged post/event stream — exactly one of
+     *  {@code post}/{@code eventId} is set. */
+    private record MergeEntry(int flag, Instant ts, UUID id, PostRow post,
+            UUID eventId) {
+        static final java.util.Comparator<MergeEntry> ORDER =
+                java.util.Comparator.comparingInt(MergeEntry::flag)
+                        .thenComparing(MergeEntry::ts,
+                                java.util.Comparator.reverseOrder())
+                        .thenComparing((a, b) -> compareUuidPg(b.id(), a.id()));
+    }
+
+    /** Feed-item assembly for event references — batch-hydrated through the
+     *  events module API, covers resolved like post media. The author field
+     *  carries a small organizer map rather than a full profile summary. */
+    private Map<UUID, FeedItem> toEventItems(UUID viewer,
+            List<MergeEntry> pageEvents, UUID viewedCommunityId,
+            Set<UUID> viewedEvents) {
+        if (pageEvents.isEmpty()) {
+            return Map.of();
+        }
+        var summaries = eventsApi.eventSummaries(pageEvents.stream()
+                .map(MergeEntry::eventId).toList());
+        var coverIds = summaries.stream()
+                .map(EventsApi.EventSummary::coverMediaId)
+                .filter(java.util.Objects::nonNull).toList();
+        var assetById = new java.util.HashMap<UUID, MediaApi.AssetView>();
+        if (!coverIds.isEmpty()) {
+            media.assets(coverIds).forEach(a -> assetById.put(a.id(), a));
+        }
+        var tsByEvent = new java.util.HashMap<UUID, Instant>();
+        pageEvents.forEach(e -> tsByEvent.put(e.eventId(), e.ts()));
+        var out = new java.util.HashMap<UUID, FeedItem>();
+        for (var s : summaries) {
+            var payload = new java.util.HashMap<String, Object>();
+            payload.put("event", s);
+            var ids = s.coverMediaId() == null ? List.<UUID>of()
+                    : List.of(s.coverMediaId());
+            var attachments = ids.stream().map(assetById::get)
+                    .filter(java.util.Objects::nonNull)
+                    .map(a -> new MediaAttachment(a.id(), a.purpose(),
+                            a.mimeType(), a.durationMs(), a.sizeBytes()))
+                    .toList();
+            var organizer = new java.util.HashMap<String, Object>();
+            if (s.organizerDisplayName() != null) {
+                organizer.put("displayName", s.organizerDisplayName());
+            }
+            if (s.organizerAvatarMediaId() != null) {
+                organizer.put("avatarMediaId",
+                        s.organizerAvatarMediaId().toString());
+            }
+            out.put(s.eventId(), new FeedItem("EVENT_REFERENCE:" + s.eventId(),
+                    "EVENT_REFERENCE", "events", s.eventId(), organizer,
+                    s.communityId() != null ? s.communityId()
+                            : viewedCommunityId,
+                    tsByEvent.getOrDefault(s.eventId(), s.startsAt()),
+                    s.title(), s.description(), ids, attachments,
+                    List.of(), 0, 0, 0, null,
+                    viewedEvents.contains(s.eventId()), false, payload,
+                    null, List.of(), null, null));
+        }
+        return out;
+    }
+
+    /**
+     * Batched impressions upsert — fired asynchronously on a virtual thread so
+     * it never adds latency to the feed response. Analytics loss on JVM restart
+     * is acceptable; impression counts are not business-critical counters.
+     */
     private void recordImpressions(UUID communityId, List<UUID> postIds) {
         if (postIds.isEmpty()) {
             return;
@@ -959,22 +1258,32 @@ public class FeedService {
         var batch = postIds.stream()
                 .map(id -> new Object[]{id, communityId})
                 .toList();
-        jdbc.batchUpdate("INSERT INTO feed_post_community_stats"
-                + "(post_id,community_id,metric_date,impressions_count)"
-                + " VALUES(?,?,CURRENT_DATE,1)"
-                + " ON CONFLICT (post_id,community_id,metric_date) DO UPDATE"
-                + " SET impressions_count=feed_post_community_stats.impressions_count+1,"
-                + " updated_at=now()", batch);
+        Thread.ofVirtual().name("feed-impressions").start(() -> {
+            try {
+                jdbc.batchUpdate("INSERT INTO feed_post_community_stats"
+                        + "(post_id,community_id,metric_date,impressions_count)"
+                        + " VALUES(?,?,CURRENT_DATE,1)"
+                        + " ON CONFLICT (post_id,community_id,metric_date) DO UPDATE"
+                        + " SET impressions_count=feed_post_community_stats.impressions_count+1,"
+                        + " updated_at=now()", batch);
+            } catch (Exception ignored) {
+                // Impression loss is acceptable; never let analytics fail reads.
+            }
+        });
     }
 
     private record Ranked(PostRow post, int flag) {
     }
 
     public FeedPage followingFeed(UUID viewer, String cursor, int size) {
-        var following = social.followingIds(viewer);
-        if (following.isEmpty()) {
+        var followingAll = social.followingIds(viewer);
+        if (followingAll.isEmpty()) {
             return new FeedPage(List.of(), null);
         }
+        // Cap the IN-clause at 500 — beyond this Postgres tends to abandon
+        // index scans on ix_feed_posts_author_published in favour of seqscans.
+        var following = followingAll.size() > 500
+                ? followingAll.subList(0, 500) : followingAll;
         int limit = clamp(size);
         var params = new ArrayList<Object>();
         params.addAll(following);
@@ -990,6 +1299,38 @@ public class FeedService {
         var rows = jdbc.query("SELECT " + POST_COLS + " FROM feed_posts fp"
                         + " WHERE fp.author_id IN (" + ph + ")"
                         + " AND fp.status='PUBLISHED' AND fp.deleted_at IS NULL"
+                        + " AND NOT fp.is_sponsored"
+                        + extra
+                        + " ORDER BY fp.published_at DESC, fp.id DESC LIMIT ?",
+                FeedService::post, append(params, limit + 1));
+        return page(viewer, rows, limit, 0);
+    }
+
+    /**
+     * One author's published timeline as the viewer may see it — powers other
+     * members' profile screens. Newest-first keyset on (published_at, id) over
+     * the author timeline index; each row passes the same audience gate as the
+     * following feed, and a blocked pair (either direction) yields nothing.
+     */
+    public FeedPage authorFeed(UUID viewer, UUID authorId, String cursor, int size) {
+        if (!viewer.equals(authorId) && !social.canInteract(viewer, authorId)) {
+            return new FeedPage(List.of(), null);
+        }
+        int limit = clamp(size);
+        var params = new ArrayList<Object>();
+        params.add(authorId);
+        String extra = "";
+        if (cursor != null) {
+            var c = decode(cursor);
+            extra = " AND (fp.published_at, fp.id) < (?, ?)";
+            params.add(java.sql.Timestamp.from(c.ts()));
+            params.add(c.id());
+        }
+        var rows = jdbc.query("SELECT " + POST_COLS + " FROM feed_posts fp"
+                        + " WHERE fp.author_id=?"
+                        + " AND fp.status='PUBLISHED' AND fp.deleted_at IS NULL"
+                        + " AND NOT fp.is_sponsored"
+                        + " AND fp.post_type<>'REEL'"
                         + extra
                         + " ORDER BY fp.published_at DESC, fp.id DESC LIMIT ?",
                 FeedService::post, append(params, limit + 1));
@@ -1019,11 +1360,16 @@ public class FeedService {
             filters += " AND EXISTS (SELECT 1 FROM feed_post_media fpm"
                     + " WHERE fpm.post_id=fp.id)";
         }
-        long total = Optional.ofNullable(jdbc.queryForObject(
-                "SELECT count(*) FROM feed_posts fp WHERE fp.author_id=?"
-                        + " AND fp.status='PUBLISHED' AND fp.deleted_at IS NULL"
-                        + filters, Long.class, filterParams.toArray()))
-                .orElse(0L);
+        // COUNT is only needed on the first page — the client caches it after
+        // that. Subsequent pages pass a cursor so we skip the scan entirely.
+        long total = cursor == null
+                ? Optional.ofNullable(jdbc.queryForObject(
+                        "SELECT count(*) FROM feed_posts fp WHERE fp.author_id=?"
+                                + " AND fp.status='PUBLISHED' AND fp.deleted_at IS NULL"
+                                + " AND NOT fp.is_sponsored"
+                                + filters, Long.class, filterParams.toArray()))
+                        .orElse(0L)
+                : -1L; // -1 signals "not recomputed — use the value from the first page"
         var params = new ArrayList<>(filterParams);
         String page = filters;
         if (cursor != null) {
@@ -1034,7 +1380,7 @@ public class FeedService {
         }
         var rows = jdbc.query("SELECT " + POST_COLS + " FROM feed_posts fp"
                         + " WHERE fp.author_id=? AND fp.status='PUBLISHED'"
-                        + " AND fp.deleted_at IS NULL" + page
+                        + " AND fp.deleted_at IS NULL AND NOT fp.is_sponsored" + page
                         + " ORDER BY fp.published_at DESC, fp.id DESC LIMIT ?",
                 FeedService::post, append(params, limit + 1));
         String next = null;
@@ -1049,10 +1395,10 @@ public class FeedService {
     /** Reels — same feed modes, post_type filter. Nearby deferred (no geo col). */
     public FeedPage reelsFeed(UUID viewer, UUID communityId, String mode,
             String cursor, int size) {
-        var page = communityFeed(viewer, communityId, "FOR_YOU", null, cursor, size);
-        return new FeedPage(page.items().stream()
-                .filter(i -> "REEL".equals(i.contentType())).toList(),
-                page.nextCursor());
+        // Filter in SQL (ix_feed_posts_reel_community_published) — filtering a
+        // mixed page afterwards returned short/empty pages with a live cursor.
+        return communityFeed(viewer, communityId, "FOR_YOU", null, null, "REEL",
+                "REELS", cursor, size);
     }
 
     private static Object[] append(List<Object> params, int limit) {
@@ -1131,10 +1477,40 @@ public class FeedService {
             throw bad("INVALID_REACTION");
         }
         requireViewable(userId, p);
-        jdbc.update("INSERT INTO feed_post_reactions(post_id,user_id,reaction_key)"
+        // xmax=0 only on a fresh insert: switching reactions never re-notifies.
+        Boolean inserted = jdbc.queryForObject(
+                "INSERT INTO feed_post_reactions(post_id,user_id,reaction_key)"
                         + " VALUES(?,?,?) ON CONFLICT (post_id,user_id) DO UPDATE"
-                        + " SET reaction_key=EXCLUDED.reaction_key",
-                postId, userId, reaction);
+                        + " SET reaction_key=EXCLUDED.reaction_key RETURNING (xmax=0)",
+                Boolean.class, postId, userId, reaction);
+        if (Boolean.TRUE.equals(inserted)) {
+            notifyReaction(userId, p, reaction);
+        }
+    }
+
+    /**
+     * REACTION to the post author, deduplicated per (post, actor) so an
+     * unreact/react cycle cannot spam them. Never self, never across a block.
+     */
+    private void notifyReaction(UUID actor, PostRow post, String reaction) {
+        if (post.authorId().equals(actor) || !social.canInteract(actor, post.authorId())) {
+            return;
+        }
+        String name = identity.profileSummary(actor)
+                .map(a -> a.displayName() != null ? a.displayName() : a.username())
+                .filter(n -> n != null && !n.isBlank())
+                .map(n -> n.length() > 100 ? n.substring(0, 100) : n)
+                .orElse("Someone");
+        String verb = switch (reaction) {
+            case "LIKE" -> " liked your post";
+            case "LOVE" -> " loved your post";
+            default -> " reacted to your post";
+        };
+        String text = post.title() != null && !post.title().isBlank() ? post.title() : post.body();
+        String preview = text == null ? null
+                : text.length() > 140 ? text.substring(0, 140) + "…" : text;
+        notifications.notifyFrom(actor, post.authorId(), "REACTION", name + verb, preview,
+                "FEED_POST", post.id(), "feed-reaction:" + post.id() + ":" + actor);
     }
 
     @Transactional
@@ -1188,10 +1564,99 @@ public class FeedService {
             throw forbidden("BLOCKED");
         }
         if (!"COUNTRY".equals(p.scope())) {
-            String module = "COMMUNITY_HELP".equals(p.postType()) ? "COMMUNITY_HELP"
-                    : "REEL".equals(p.postType()) ? "REELS" : "FEED";
-            community.requireModule(viewer, p.communityId(), module);
+            try {
+                community.requireReadableModule(viewer, p.communityId(), moduleFor(p));
+            } catch (ResponseStatusException denied) {
+                // Not readable via the home community: a targeted post is still
+                // visible through any community in its audience — exactly the
+                // audience communityFeed lists it in.
+                if (!inAudience(new ReadGate(viewer), p, null)) {
+                    throw denied;
+                }
+            }
         }
+    }
+
+    private static String moduleFor(PostRow p) {
+        return "COMMUNITY_HELP".equals(p.postType()) ? "COMMUNITY_HELP"
+                : "REEL".equals(p.postType()) ? "REELS" : "FEED";
+    }
+
+    /**
+     * Per-request memo of the viewer's community read decisions
+     * ({@link CommunityApi#requireReadableModule}: membership, module rollout
+     * and the Extended-community view entitlement).
+     */
+    private final class ReadGate {
+        private final UUID viewer;
+        private final Map<String, Optional<CommunityApi.CommunityContext>> decisions =
+                new java.util.HashMap<>();
+        private List<UUID> memberships;
+
+        ReadGate(UUID viewer) {
+            this.viewer = viewer;
+        }
+
+        Optional<CommunityApi.CommunityContext> readable(UUID communityId, String module) {
+            return decisions.computeIfAbsent(communityId + "|" + module, k -> {
+                try {
+                    return Optional.of(community.requireReadableModule(viewer,
+                            communityId, module));
+                } catch (ResponseStatusException e) {
+                    return Optional.empty();
+                }
+            });
+        }
+
+        List<UUID> memberships() {
+            if (memberships == null) {
+                memberships = community.membershipsOf(viewer).stream()
+                        .map(CommunityApi.MembershipView::communityId).toList();
+            }
+            return memberships;
+        }
+    }
+
+    /**
+     * Single audience rule shared by detail/interaction checks and the
+     * cross-community lists (following feed, my posts): the post is visible if
+     * the viewer can read some community in its audience — the home community,
+     * or, per target mode, a selected target / any same-origin community / any
+     * community in the author's current country. Mirrors communityFeed's SQL.
+     *
+     * @param targets SELECTED_COMMUNITIES targets if already loaded, else null
+     */
+    private boolean inAudience(ReadGate gate, PostRow p, java.util.Collection<UUID> targets) {
+        String module = moduleFor(p);
+        if (gate.readable(p.communityId(), module).isPresent()) {
+            return true;
+        }
+        String mode = p.targetMode();
+        if ("SINGLE_COMMUNITY".equals(mode)) {
+            return false;
+        }
+        java.util.Collection<UUID> selected = !"SELECTED_COMMUNITIES".equals(mode) ? null
+                : targets != null ? targets
+                : jdbc.queryForList("SELECT community_id FROM feed_post_communities"
+                        + " WHERE post_id=?", UUID.class, p.id());
+        for (UUID candidate : gate.memberships()) {
+            if (candidate.equals(p.communityId())
+                    || (selected != null && !selected.contains(candidate))) {
+                continue;
+            }
+            var context = gate.readable(candidate, module);
+            if (context.isEmpty()) {
+                continue;
+            }
+            if (selected != null
+                    || ("ALL_SAME_ORIGIN".equals(mode) && java.util.Objects.equals(
+                            context.get().originCountryId(), p.authorOriginCountryId()))
+                    || ("ALL_SAME_CURRENT_COUNTRY".equals(mode) && java.util.Objects.equals(
+                            context.get().destinationCountryId(), p.authorCurrentCountryId()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // =================== comments ===================
@@ -1204,6 +1669,7 @@ public class FeedService {
             throw bad("COMMENTS_DISABLED");
         }
         requireViewable(author, p);
+        requireNotPostingRestricted(author, p.communityId());
         if (body == null || body.isBlank() || body.length() > 5000) {
             throw bad("INVALID_COMMENT");
         }
@@ -1211,28 +1677,79 @@ public class FeedService {
         jdbc.update("INSERT INTO feed_post_comments(id,post_id,author_id,"
                         + "parent_comment_id,body) VALUES(?,?,?,?,?)",
                 id, postId, author, parentId, body.trim());
+        notifyComment(author, p, id, parentId, body.trim());
         return new CommentRow(id, postId, author, parentId, body.trim(),
                 Instant.now());
+    }
+
+    /**
+     * COMMENT to the post author and REPLY to the parent comment's author, via
+     * the shared NotificationsApi (deduplicated per comment). Never notifies the
+     * actor themself or a user blocked with the actor.
+     */
+    private void notifyComment(UUID actor, PostRow post, UUID commentId, UUID parentId,
+            String body) {
+        String preview = body.length() > 140 ? body.substring(0, 140) + "…" : body;
+        String name = identity.profileSummary(actor)
+                .map(a -> a.displayName() != null ? a.displayName() : a.username())
+                .filter(n -> n != null && !n.isBlank())
+                .map(n -> n.length() > 100 ? n.substring(0, 100) : n)   // title <= 180
+                .orElse("Someone");
+        UUID replyTo = parentId == null ? null : jdbc.query(
+                "SELECT author_id FROM feed_post_comments WHERE id=? AND deleted_at IS NULL",
+                (rs, i) -> rs.getObject(1, UUID.class), parentId).stream()
+                .findFirst().orElse(null);
+        if (replyTo != null && !replyTo.equals(actor) && social.canInteract(actor, replyTo)) {
+            notifications.notifyFrom(actor, replyTo, "REPLY", name + " replied to your comment",
+                    preview, "FEED_POST", post.id(), "feed-reply:" + commentId);
+        }
+        if (!post.authorId().equals(actor) && !post.authorId().equals(replyTo)) {
+            notifications.notifyFrom(actor, post.authorId(), "COMMENT", name + " commented on your post",
+                    preview, "FEED_POST", post.id(), "feed-comment:" + commentId);
+        }
     }
 
     public record CommentPage(List<CommentRow> items, String nextCursor) {
     }
 
-    public CommentPage comments(UUID viewer, UUID postId, int page, int size) {
+    /**
+     * Comment page — keyset pagination on (created_at ASC, id ASC) using the
+     * existing ix_feed_comments_post_created index. Replaces the old OFFSET
+     * approach which scanned and discarded rows on every subsequent page.
+     */
+    public CommentPage comments(UUID viewer, UUID postId, String cursor, int size) {
         var p = requirePost(postId);
         requireViewable(viewer, p);
         int limit = clamp(size);
+        var params = new ArrayList<Object>();
+        params.add(postId);
+        String extra = "";
+        if (cursor != null) {
+            var c = decode(cursor);
+            extra = " AND (fc.created_at > ? OR (fc.created_at = ? AND fc.id > ?))";
+            params.add(java.sql.Timestamp.from(c.ts()));
+            params.add(java.sql.Timestamp.from(c.ts()));
+            params.add(c.id());
+        }
+        params.add(limit + 1);
         var rows = jdbc.query("SELECT id,post_id,author_id,parent_comment_id,body,"
-                        + "created_at FROM feed_post_comments WHERE post_id=?"
-                        + " AND deleted_at IS NULL AND status='PUBLISHED'"
-                        + " ORDER BY created_at,id LIMIT ? OFFSET ?",
+                        + "created_at FROM feed_post_comments fc WHERE fc.post_id=?"
+                        + " AND fc.deleted_at IS NULL AND fc.status='PUBLISHED'"
+                        + extra
+                        + " ORDER BY fc.created_at ASC,fc.id ASC LIMIT ?",
                 (rs, i) -> new CommentRow(rs.getObject("id", UUID.class),
                         rs.getObject("post_id", UUID.class),
                         rs.getObject("author_id", UUID.class),
                         rs.getObject("parent_comment_id", UUID.class),
                         rs.getString("body"), ts(rs, "created_at")),
-                postId, limit, page * limit);
-        return new CommentPage(rows, null);
+                params.toArray());
+        String next = null;
+        if (rows.size() > limit) {
+            rows = rows.subList(0, limit);
+            var last = rows.get(rows.size() - 1);
+            next = encode(0, last.createdAt(), last.id());
+        }
+        return new CommentPage(rows, next);
     }
 
     @Transactional
@@ -1685,9 +2202,6 @@ public class FeedService {
             if (!myVotes.contains(optionId)) {
                 return poll(postId, voter);
             }
-            if (!current.allowVoteWithdraw()) {
-                throw conflict("WITHDRAW_NOT_ALLOWED");
-            }
             jdbc.update("DELETE FROM feed_poll_votes WHERE option_id=? AND user_id=?",
                     optionId, voter);
             return poll(postId, voter);
@@ -1697,9 +2211,6 @@ public class FeedService {
         }
         try {
             if (!current.allowMultiple() && !myVotes.isEmpty()) {
-                if (!current.allowVoteChange()) {
-                    throw conflict("ALREADY_VOTED");
-                }
                 jdbc.update("UPDATE feed_poll_votes SET option_id=?"
                         + " WHERE option_id=? AND user_id=?", optionId,
                         myVotes.get(0), voter);
@@ -1826,7 +2337,7 @@ public class FeedService {
                 FeedService::post, ids.toArray()).stream()
                 .map(p -> new com.diasporum.backend.feed.FeedApi.PostView(p.id(),
                         p.authorId(), p.communityId(), p.countryId(),
-                        p.postType(), p.status(), p.scope(), p.title(),
+                        p.postType(), p.status(), p.scope(), p.title(), p.body(),
                         p.publishedAt()))
                 .toList();
     }
@@ -1837,7 +2348,7 @@ public class FeedService {
                 .filter(p -> !"DELETED".equals(p.status()))
                 .map(p -> new com.diasporum.backend.feed.FeedApi.PostView(p.id(),
                         p.authorId(), p.communityId(), p.countryId(),
-                        p.postType(), p.status(), p.scope(), p.title(),
+                        p.postType(), p.status(), p.scope(), p.title(), p.body(),
                         p.publishedAt()));
     }
 }

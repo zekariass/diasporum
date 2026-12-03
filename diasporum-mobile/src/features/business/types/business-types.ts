@@ -22,10 +22,17 @@ export interface BusinessCapabilities {
   manageTeam: boolean;
   manageBilling: boolean;
   manageSettings: boolean;
+  /** Whether the role may read/reply in the business's message inbox. */
+  messaging: boolean;
 }
 
 export interface BusinessWorkspace extends BusinessAccount {
   capabilities: BusinessCapabilities;
+  /**
+   * When true, customers may see which staff member replied (name + role).
+   * The business remains the primary conversation identity either way.
+   */
+  showStaffIdentity: boolean;
 }
 
 export type MembershipStatus = "ACTIVE" | "PENDING";
@@ -93,27 +100,6 @@ export interface BusinessBilling {
   seats: BusinessSeats;
   entitlements: BusinessEntitlement[];
   orders: BusinessOrder[];
-}
-
-export interface BusinessListingItem {
-  id: string;
-  title: string;
-  status: string;
-  createdAt: string;
-}
-
-export interface BusinessListingSection {
-  total: number;
-  items: BusinessListingItem[];
-}
-
-export interface BusinessListings {
-  profiles: BusinessListingSection;
-  events: BusinessListingSection;
-  jobs: BusinessListingSection;
-  properties: BusinessListingSection;
-  vehicles: BusinessListingSection;
-  providers: BusinessListingSection;
 }
 
 /** Workspace dashboard metrics for a reporting window. */

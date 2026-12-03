@@ -1,114 +1,120 @@
-import React, { useCallback, useRef, useState } from "react";
+/**
+ * BusinessDetailScreen — five-tab business profile per the detail design:
+ * edge-to-edge cover gallery with floating controls, overlapping identity
+ * panel (logo, sponsored badge, name + verification, Follow = save), quick
+ * action tiles, then Overview / Branches / Reviews / Photos / About.
+ *
+ * Missing model capabilities used by the design: a real business "follow"
+ * relationship (the Follow button drives the existing save/bookmark model),
+ * category "services" pills (no field exists), a booking flow (the Book
+ * tile is hidden), and per-branch distances (listing-level aggregate only).
+ */
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   Linking,
   Pressable,
+  RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { Ionicons } from "@expo/vector-icons";
+import { createURL } from "expo-linking";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { ApiError } from "@/core/api/api-error";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { LoadingScreen } from "@/shared/components/loading-screen";
-import { PrimaryButton } from "@/shared/components/primary-button";
-import { BrandColors } from "@/shared/theme/colors";
+import { ActionSheet } from "@/shared/components/social/action-sheet";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { BusinessBranchCard } from "../components/business-branch-card";
+import { BusinessDetailCover } from "../components/business-detail-cover";
+import { BusinessPhotoGrid } from "../components/business-photo-grid";
 import { BusinessImage } from "../components/business-image";
+import { HoursRow, OpenStatusLine, WeeklyHours } from "../components/business-hours";
+import { BusinessRatingSummary } from "../components/business-rating-summary";
 import { BusinessReviews } from "../components/business-reviews";
 import {
+  ActionRow,
   DirectoryHeader,
-  DirectoryMessage,
+  EmptyState,
+  ErrorView,
+  Notice,
+  SectionTitle,
+  SkeletonCards,
+  cardShadow,
+  type Feedback,
 } from "../components/directory-ui";
-import { ReportForm } from "../components/report-form";
+import { ReportSheet } from "../components/report-form";
 import { createDirectoryApi } from "../services/directory-api";
-import { createPropertyApi } from "@/features/property/services/property-api";
-import { createVehicleApi } from "@/features/vehicles/services/vehicle-api";
-import type { PropertyItem } from "@/features/property/types/property-types";
-import type { VehicleView } from "@/features/vehicles/types/vehicle-types";
-import type {
-  BusinessDetail,
-  OpeningHour,
-} from "../types/directory-types";
+import type { BusinessBranch, BusinessDetail } from "../types/directory-types";
+import { directoryErrorMessage } from "../utils/directory-errors";
+import {
+  formatAddress,
+  formatDistance,
+  mapsUrl,
+  plural,
+} from "../utils/directory-format";
 
-const WEEKDAYS = [
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-  "Sunday",
-];
+type Tab = "overview" | "branches" | "reviews" | "photos" | "about";
+type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
-export function formatHour(hour: OpeningHour): string {
-  if (hour.closed) return "Closed";
-  return `${hour.openTime?.slice(0, 5) ?? ""}–${hour.closeTime?.slice(0, 5) ?? ""}`;
-}
+const GUTTER = Spacing.two;
 
 export default function BusinessDetailScreen() {
   const router = useRouter();
   const theme = useTheme();
   const { businessId } = useLocalSearchParams<{ businessId: string }>();
   const { apiClient } = useSession();
-  const api = React.useMemo(() => createDirectoryApi(apiClient), [apiClient]);
-  const propertyApi = React.useMemo(
-    () => createPropertyApi(apiClient),
-    [apiClient],
-  );
-  const vehicleApi = React.useMemo(
-    () => createVehicleApi(apiClient),
-    [apiClient],
-  );
+  const api = useMemo(() => createDirectoryApi(apiClient), [apiClient]);
   const [detail, setDetail] = useState<BusinessDetail | null>(null);
-  const [profileProperties, setProfileProperties] = useState<PropertyItem[]>([]);
-  const [profileVehicles, setProfileVehicles] = useState<VehicleView[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [reporting, setReporting] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [tab, setTab] = useState<Tab>("overview");
+  const [statusExpanded, setStatusExpanded] = useState(false);
+  const [hoursExpanded, setHoursExpanded] = useState(false);
+  const [aboutExpanded, setAboutExpanded] = useState(false);
+  const [composerSignal, setComposerSignal] = useState(0);
+  const [reviewsKey, setReviewsKey] = useState(0);
+  const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
   const busyRef = useRef(false);
+  const sequenceRef = useRef(0);
+  const hasDetailRef = useRef(false);
 
-  const load = useCallback(async () => {
-    if (!businessId) return;
-    try {
-      const result = await api.detail(businessId);
-      setDetail(result);
-      setError(null);
-      if (result.business.status === "PUBLISHED" && result.business.listingCount > 0) {
-        Promise.all([
-          propertyApi
-            .discover({ businessListingId: businessId }, undefined, 6)
-            .catch(() => ({ items: [], nextCursor: null })),
-          vehicleApi
-            .discover({ businessListingId: businessId }, undefined, 6)
-            .catch(() => ({ items: [], nextCursor: null })),
-        ]).then(([propertyPage, vehiclePage]) => {
-          setProfileProperties(propertyPage.items);
-          setProfileVehicles(vehiclePage.items);
-        });
-      } else {
-        setProfileProperties([]);
-        setProfileVehicles([]);
+  const load = useCallback(
+    async (mode: "initial" | "refresh" = "initial") => {
+      if (!businessId) return;
+      const sequence = ++sequenceRef.current;
+      if (mode === "refresh") setRefreshing(true);
+      try {
+        const result = await api.detail(businessId);
+        if (sequence !== sequenceRef.current) return;
+        setDetail(result);
+        hasDetailRef.current = true;
+        setLoadError(null);
+      } catch (cause) {
+        if (sequence !== sequenceRef.current) return;
+        const message = directoryErrorMessage(cause, "This business couldn't be loaded.");
+        if (hasDetailRef.current) setFeedback({ tone: "error", message });
+        else setLoadError(message);
+      } finally {
+        if (sequence === sequenceRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
-    } catch (cause) {
-      setDetail(null);
-      setError(
-        ApiError.isApiError(cause)
-          ? cause.userMessage
-          : "This business is unavailable or not visible to you.",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [api, businessId, propertyApi, vehicleApi]);
+    },
+    [api, businessId],
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -116,434 +122,776 @@ export default function BusinessDetailScreen() {
     }, [load]),
   );
 
+  /** One action at a time; failures become friendly feedback. */
   const run = async (key: string, operation: () => Promise<void>) => {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(key);
-    setError(null);
-    setNotice(null);
+    setFeedback(null);
     try {
       await operation();
     } catch (cause) {
-      setError(
-        ApiError.isApiError(cause)
-          ? cause.userMessage
-          : "The operation could not be completed.",
-      );
-      throw cause;
+      setFeedback({ tone: "error", message: directoryErrorMessage(cause, "That didn't work. Please try again.") });
     } finally {
       busyRef.current = false;
       setBusy(null);
     }
   };
 
-  if (loading) return <LoadingScreen />;
+  const open = (url: string, what: string) => {
+    Linking.openURL(url).catch(() =>
+      setFeedback({ tone: "error", message: `Couldn't open ${what} on this device.` }),
+    );
+  };
 
-  if (!detail) {
+  if (loading && !detail) {
     return (
       <ThemedView style={styles.root}>
-        <SafeAreaView style={styles.safeArea} edges={["top"]}>
+        <SafeAreaView style={styles.root} edges={["top"]}>
           <DirectoryHeader title="Business" />
-          <View style={styles.unavailable}>
-            <Ionicons name="storefront-outline" size={44} color={theme.textSecondary} />
-            <ThemedText style={styles.unavailableTitle}>Business unavailable</ThemedText>
-            <DirectoryMessage error>
-              {error ?? "This profile could not be found."}
-            </DirectoryMessage>
-            <PrimaryButton label="Try again" onPress={() => void load()} />
+          <View style={styles.padded}>
+            <SkeletonCards count={3} label="Loading business" />
           </View>
         </SafeAreaView>
       </ThemedView>
     );
   }
 
-  const { business, locations, media } = detail;
-  const gallery = media.filter((item) => item.role === "GALLERY");
+  if (!detail) {
+    return (
+      <ThemedView style={styles.root}>
+        <SafeAreaView style={styles.root} edges={["top"]}>
+          <DirectoryHeader title="Business" />
+          <ErrorView
+            icon="storefront-outline"
+            title="Business unavailable"
+            message={loadError ?? "This profile could not be found. It may have been unpublished."}
+            onRetry={() => {
+              setLoading(true);
+              void load();
+            }}
+          />
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
+
+  const { business, media } = detail;
+  const locations = [...detail.locations]
+    .filter((branch) => branch.active || business.canManage)
+    .sort((a, b) => Number(b.primary) - Number(a.primary));
+  const branch: BusinessBranch | null =
+    locations.find((item) => item.id === selectedBranchId) ?? locations[0] ?? null;
+  const published = business.status === "PUBLISHED";
+  const verified = business.verificationStatus === "VERIFIED";
+  const distance = formatDistance(business.distanceMeters);
+  const branchPhone = branch?.phone ?? business.phone;
+  const branchMaps = branch ? mapsUrl(branch.address) : null;
+  const branchAddress = branch ? formatAddress(branch.address) : null;
+  const website = business.websiteUrl && /^https?:\/\//i.test(business.websiteUrl)
+    ? business.websiteUrl
+    : null;
+  const websiteLabel = website
+    ? website.replace(/^https?:\/\//i, "").replace(/\/$/, "")
+    : null;
+  const reviewCount = business.reviewCount;
+  const hasReviews = reviewCount > 0;
+
+  const toggleSave = () =>
+    void run("save", async () => {
+      const next = !business.saved;
+      if (next) await api.save(businessId);
+      else await api.unsave(businessId);
+      setDetail((previous) =>
+        previous ? { ...previous, business: { ...previous.business, saved: next } } : previous,
+      );
+      setFeedback({
+        tone: "success",
+        message: next ? "Saved. Find it any time under Saved businesses." : "Removed from your saved businesses.",
+      });
+    });
+
+  const shareBusiness = () => {
+    Share.share({
+      message: `${business.name}\n${createURL(`/businesses/${businessId}`)}`,
+    }).catch(() => setFeedback({ tone: "error", message: "Couldn't share this business." }));
+  };
+
+  const contact = () =>
+    void run("contact", async () => {
+      const result = await api.contact(businessId);
+      router.push(`/(app)/messages/${result.conversationId}` as never);
+    });
+
+  const directions = () => {
+    if (branchMaps) open(branchMaps, "maps");
+    else if (branchAddress) setFeedback({ tone: "info", message: "This branch has no map location yet." });
+    else setFeedback({ tone: "info", message: "This business hasn't added an address yet." });
+  };
+
+  const writeReview = () => {
+    setTab("reviews");
+    setComposerSignal((value) => value + 1);
+  };
+
+  const afterReviewChange = () => {
+    setReviewsKey((value) => value + 1);
+    void load("refresh");
+  };
+
+  const TABS: { key: Tab; label: string }[] = [
+    { key: "overview", label: "Overview" },
+    { key: "branches", label: "Branches" },
+    { key: "reviews", label: hasReviews ? `Reviews (${reviewCount})` : "Reviews" },
+    { key: "photos", label: "Photos" },
+    { key: "about", label: "About" },
+  ];
 
   return (
     <ThemedView style={styles.root}>
-      <StatusBar style="auto" />
-      <SafeAreaView style={styles.safeArea} edges={["top"]}>
-        <DirectoryHeader
-          title="Business"
-          action={
-            business.canManage ? (
-              <Pressable
-                onPress={() =>
-                  router.push(`/(app)/businesses/${businessId}/manage` as never)
-                }
-                accessibilityLabel="Manage this business"
-              >
-                <Ionicons name="settings-outline" size={23} color={theme.text} />
-              </Pressable>
-            ) : undefined
-          }
-        />
-        <ScrollView contentContainerStyle={styles.content}>
-          <View style={styles.cover}>
-            <BusinessImage
-              businessId={businessId}
-              mediaId={business.coverMediaId}
-              label={`${business.name} cover`}
+      <StatusBar style="light" />
+      <SafeAreaView style={styles.root} edges={["bottom"]}>
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          stickyHeaderIndices={[3]}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void load("refresh")}
+              tintColor={theme.primary}
+              colors={[theme.primary]}
             />
-            <View style={[styles.logo, { borderColor: theme.background }]}>
-              <BusinessImage
-                businessId={businessId}
-                mediaId={business.logoMediaId}
-                label={`${business.name} logo`}
-              />
-            </View>
-          </View>
+          }
+        >
+          <BusinessDetailCover
+            businessId={businessId}
+            name={business.name}
+            coverMediaId={business.coverMediaId}
+            media={media}
+            saved={business.saved}
+            saveBusy={busy === "save"}
+            onToggleSave={toggleSave}
+            onShare={shareBusiness}
+            onMore={() => setMenuOpen(true)}
+          />
 
-          <View style={styles.identity}>
-            <View style={styles.nameRow}>
-              <ThemedText style={styles.name}>{business.name}</ThemedText>
-              {business.verificationStatus === "VERIFIED" ? (
-                <Ionicons
-                  name="checkmark-circle"
-                  size={23}
-                  color={BrandColors.primary}
-                  accessibilityLabel="Verified business"
-                />
-              ) : null}
-            </View>
-            <ThemedText style={styles.category} themeColor="textSecondary">
-              {business.category?.name ?? "Business"}
-              {business.businessAccountName ? ` · ${business.businessAccountName}` : ""}
-            </ThemedText>
-            <View style={styles.ratingRow}>
-              <Ionicons name="star" size={17} color={BrandColors.warning} />
-              <ThemedText style={styles.ratingText}>
-                {business.reviewCount > 0
-                  ? `${Number(business.averageRating ?? 0).toFixed(1)} · ${business.reviewCount} reviews`
-                  : "No reviews yet"}
-              </ThemedText>
-            </View>
-            {business.status === "DRAFT" ? (
-              <ThemedText style={styles.draft}>DRAFT · Managers only</ThemedText>
-            ) : null}
-          </View>
-
-          {error ? <DirectoryMessage error>{error}</DirectoryMessage> : null}
-          {notice ? <DirectoryMessage>{notice}</DirectoryMessage> : null}
-
-          {business.status === "PUBLISHED" ? (
-            <View style={styles.primaryActions}>
-              <View style={styles.actionButton}>
-                <PrimaryButton
-                  label={business.saved ? "Unsave business" : "Save business"}
-                  variant="secondary"
-                  loading={busy === "save"}
-                  onPress={() =>
-                    void run("save", async () => {
-                      if (business.saved) await api.unsave(businessId);
-                      else await api.save(businessId);
-                      setDetail((previous) =>
-                        previous
-                          ? {
-                              ...previous,
-                              business: {
-                                ...previous.business,
-                                saved: !business.saved,
-                              },
-                            }
-                          : previous,
-                      );
-                    }).catch(() => undefined)
-                  }
+          {/* White panel overlapping the cover bottom. */}
+          <View style={[styles.panel, { backgroundColor: theme.background }]}>
+            <View style={styles.identity}>
+              <View
+                style={[
+                  styles.logo,
+                  { borderColor: theme.border, backgroundColor: theme.backgroundElement },
+                  cardShadow,
+                ]}
+              >
+                <BusinessImage
+                  businessId={businessId}
+                  mediaId={business.logoMediaId}
+                  label={`${business.name} logo`}
+                  iconSize={26}
+                  style={styles.logoImage}
                 />
               </View>
-              {!business.canManage ? (
-                <View style={styles.actionButton}>
-                  <PrimaryButton
-                    label="Contact business"
-                    loading={busy === "contact"}
-                    onPress={() =>
-                      void run("contact", async () => {
-                        const result = await api.contact(businessId);
-                        router.push(`/(app)/messages/${result.conversationId}` as never);
-                      }).catch(() => undefined)
-                    }
-                  />
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-
-          <Section title="About">
-            <ThemedText style={styles.body}>{business.description}</ThemedText>
-          </Section>
-
-          {business.status === "PUBLISHED" && business.listingCount > 0 ? (
-            <Section title={`Listings (${business.listingCount})`}>
-              {!profileProperties.length && !profileVehicles.length ? (
-                <ThemedText style={styles.meta} themeColor="textSecondary">
-                  Loading listings…
-                </ThemedText>
-              ) : null}
-              {profileProperties.map((item) => (
-                <PublicListingRow
-                  key={item.property.id}
-                  title={item.property.title}
-                  meta={`${item.property.currencyCode} ${item.property.priceAmount.toLocaleString()} · ${item.property.listingPurpose === "RENT" ? "For rent" : "For sale"}`}
-                  icon="home-outline"
-                  onPress={() =>
-                    router.push(
-                      `/(app)/properties/${item.property.id}` as never,
-                    )
-                  }
-                />
-              ))}
-              {profileVehicles.map((item) => (
-                <PublicListingRow
-                  key={item.listing.id}
-                  title={item.listing.title}
-                  meta={`${item.listing.currencyCode ?? ""} ${(item.listing.priceAmount ?? 0).toLocaleString()} · Vehicle`}
-                  icon="car-outline"
-                  onPress={() =>
-                    router.push(`/(app)/vehicles/${item.listing.id}` as never)
-                  }
-                />
-              ))}
-            </Section>
-          ) : null}
-
-          {business.phone || business.email || business.websiteUrl ? (
-            <Section title="Contact details">
-              {business.phone ? (
-                <ContactRow
-                  icon="call-outline"
-                  value={business.phone}
-                  onPress={() => void Linking.openURL(`tel:${business.phone}`)}
-                />
-              ) : null}
-              {business.email ? (
-                <ContactRow
-                  icon="mail-outline"
-                  value={business.email}
-                  onPress={() => void Linking.openURL(`mailto:${business.email}`)}
-                />
-              ) : null}
-              {business.websiteUrl ? (
-                <ContactRow
-                  icon="globe-outline"
-                  value={business.websiteUrl}
-                  onPress={() => void Linking.openURL(business.websiteUrl as string)}
-                />
-              ) : null}
-            </Section>
-          ) : null}
-
-          <Section title={`Branches and opening hours (${locations.length})`}>
-            {locations.length === 0 ? (
-              <DirectoryMessage>No public branch information is available.</DirectoryMessage>
-            ) : null}
-            {locations.map((branch) => (
-              <View key={branch.id} style={styles.branch}>
-                <View style={styles.branchTitleRow}>
-                  <ThemedText style={styles.branchName}>
-                    {branch.locationName || "Branch"}
+              <View style={styles.identityCopy}>
+                {business.sponsored ? (
+                  <View style={[styles.sponsored, { backgroundColor: theme.warningSurface }]}>
+                    <Ionicons name="ribbon" size={11} color={theme.warning} />
+                    <ThemedText style={[styles.sponsoredText, { color: theme.warning }]}>
+                      Sponsored
+                    </ThemedText>
+                  </View>
+                ) : null}
+                <View style={styles.nameRow}>
+                  <ThemedText style={styles.name} accessibilityRole="header">
+                    {business.name}
                   </ThemedText>
-                  {branch.primary ? (
-                    <ThemedText style={styles.primaryBadge}>Primary</ThemedText>
+                  {verified ? (
+                    <Ionicons
+                      name="checkmark-circle"
+                      size={18}
+                      color={theme.info}
+                      accessibilityLabel="Verified business"
+                    />
                   ) : null}
                 </View>
-                <ThemedText style={styles.body}>
-                  {branch.address.formattedAddress ||
-                    [
-                      branch.address.addressLine1,
-                      branch.address.addressLine2,
-                      branch.address.city,
-                      branch.address.region,
-                      branch.address.postalCode,
-                    ]
-                      .filter(Boolean)
-                      .join(", ") ||
-                    "Address not provided"}
-                </ThemedText>
-                {branch.phone ? (
-                  <ThemedText style={styles.meta} themeColor="textSecondary">
-                    {branch.phone}
-                  </ThemedText>
-                ) : null}
-                <ThemedText style={styles.meta} themeColor="textSecondary">
-                  Hours in {branch.timezone}
-                </ThemedText>
-                {branch.hours.map((hour) => (
-                  <View key={hour.dayOfWeek} style={styles.hourRow}>
-                    <ThemedText style={styles.hourDay}>
-                      {WEEKDAYS[hour.dayOfWeek - 1]}
-                    </ThemedText>
-                    <ThemedText style={styles.hourValue}>{formatHour(hour)}</ThemedText>
-                  </View>
-                ))}
               </View>
-            ))}
-          </Section>
-
-          {gallery.length > 0 ? (
-            <Section title="Gallery">
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View style={styles.gallery}>
-                  {gallery.map((item) => (
-                    <View key={item.mediaId} style={styles.galleryImage}>
-                      <BusinessImage
-                        businessId={businessId}
-                        mediaId={item.mediaId}
-                        label={`${business.name} gallery image`}
-                      />
-                    </View>
-                  ))}
-                </View>
-              </ScrollView>
-            </Section>
-          ) : null}
-
-          {business.status === "PUBLISHED" ? (
-            <BusinessReviews
-              businessId={businessId}
-              canManage={business.canManage}
-              onChanged={() => void load()}
-            />
-          ) : null}
-
-          {!business.canManage && business.status === "PUBLISHED" ? (
-            <View style={styles.reportSection}>
-              <PrimaryButton
-                label={reporting ? "Close report form" : "Report business"}
-                variant="ghost"
-                onPress={() => setReporting((value) => !value)}
-              />
-              {reporting ? (
-                <ReportForm
-                  busy={busy === "report"}
-                  onCancel={() => setReporting(false)}
-                  onSubmit={async (reason, details) => {
-                    await run("report", async () => {
-                      await api.reportBusiness(businessId, reason, details);
-                      setReporting(false);
-                      setNotice("Business reported to platform moderators.");
-                    });
-                  }}
+              {/* Follow maps to the save/bookmark relationship — no follow model exists. */}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={business.saved ? `Following ${business.name}` : `Follow ${business.name}`}
+                accessibilityState={{ selected: business.saved }}
+                disabled={busy === "save"}
+                onPress={toggleSave}
+                style={({ pressed }) => [
+                  styles.follow,
+                  { borderColor: theme.primary },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons
+                  name={business.saved ? "person-remove-outline" : "person-add-outline"}
+                  size={15}
+                  color={theme.primary}
                 />
-              ) : null}
+                <ThemedText style={[styles.followText, { color: theme.primary }]}>
+                  {business.saved ? "Following" : "Follow"}
+                </ThemedText>
+              </Pressable>
             </View>
-          ) : null}
+
+            <ThemedText style={styles.categories} themeColor="textSecondary">
+              {business.category?.name ?? "Uncategorised"}
+              {business.businessAccountName ? ` · ${business.businessAccountName}` : ""}
+            </ThemedText>
+
+            {hasReviews || distance ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="See ratings and reviews"
+                onPress={() => setTab("reviews")}
+                style={({ pressed }) => [styles.metaRow, pressed && styles.pressed]}
+              >
+                {hasReviews ? (
+                  <>
+                    <Ionicons name="star" size={14} color={theme.warning} />
+                    <ThemedText style={styles.metaText}>
+                      {Number(business.averageRating ?? 0).toFixed(1)} ({plural(reviewCount, "review")})
+                    </ThemedText>
+                  </>
+                ) : null}
+                {hasReviews && distance ? (
+                  <ThemedText style={styles.metaSep} themeColor="textMuted">·</ThemedText>
+                ) : null}
+                {distance ? (
+                  <>
+                    <Ionicons name="location-outline" size={14} color={theme.textSecondary} />
+                    <ThemedText style={styles.metaText} themeColor="textSecondary">
+                      {distance}
+                    </ThemedText>
+                  </>
+                ) : null}
+              </Pressable>
+            ) : null}
+
+            {branch ? (
+              <>
+                <OpenStatusLine
+                  branch={branch}
+                  expanded={statusExpanded}
+                  onToggle={() => setStatusExpanded((value) => !value)}
+                />
+                {statusExpanded ? <WeeklyHours branch={branch} /> : null}
+              </>
+            ) : null}
+          </View>
+
+          <View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.actionsRow}
+            >
+              {branchPhone ? (
+                <ActionTile icon="call-outline" label="Call" onPress={() => open(`tel:${branchPhone}`, "the phone app")} />
+              ) : null}
+              <ActionTile icon="chatbubble-ellipses-outline" label="Message" busy={busy === "contact"} onPress={contact} />
+              {branch ? (
+                <ActionTile icon="navigate-outline" label="Directions" onPress={directions} />
+              ) : null}
+              {website ? (
+                <ActionTile icon="globe-outline" label="Website" onPress={() => open(website, "the website")} />
+              ) : null}
+              {/* Book hidden: the directory model has no booking destination. */}
+              <ActionTile icon="share-social-outline" label="Share" onPress={shareBusiness} />
+            </ScrollView>
+          </View>
+
+          {/* Sticky tab bar. */}
+          <View style={[styles.tabBar, { backgroundColor: theme.background, borderBottomColor: theme.border }]}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View style={styles.tabRow}>
+                {TABS.map((item) => {
+                  const active = tab === item.key;
+                  return (
+                    <Pressable
+                      key={item.key}
+                      accessibilityRole="tab"
+                      accessibilityLabel={`${item.label} tab`}
+                      accessibilityState={{ selected: active }}
+                      onPress={() => setTab(item.key)}
+                      style={styles.tab}
+                    >
+                      <ThemedText
+                        style={[
+                          styles.tabLabel,
+                          { color: active ? theme.primary : theme.text },
+                          active && styles.tabLabelActive,
+                        ]}
+                      >
+                        {item.label}
+                      </ThemedText>
+                      <View
+                        style={[
+                          styles.tabUnderline,
+                          { backgroundColor: active ? theme.primary : "transparent" },
+                        ]}
+                      />
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </ScrollView>
+          </View>
+
+          <View style={styles.tabContent}>
+            {feedback ? (
+              <Notice tone={feedback.tone} body={feedback.message} onDismiss={() => setFeedback(null)} />
+            ) : null}
+            {!published && business.canManage ? (
+              <Notice
+                tone="warning"
+                title="Only managers can see this draft"
+                body="Publish the profile to show it in the directory."
+                actionLabel="Go to management"
+                onAction={() => router.push(`/(app)/businesses/${businessId}/manage` as never)}
+              />
+            ) : null}
+
+            {tab === "overview" ? (
+              <View style={styles.tabBody}>
+                <View>
+                  <ThemedText style={styles.heading} accessibilityRole="header">About</ThemedText>
+                  {business.description ? (
+                    <>
+                      <ThemedText style={styles.body} numberOfLines={aboutExpanded ? undefined : 3}>
+                        {business.description}
+                      </ThemedText>
+                      {business.description.length > 160 ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={aboutExpanded ? "Show less description" : "Read full description"}
+                          onPress={() => setAboutExpanded((value) => !value)}
+                          hitSlop={6}
+                          style={({ pressed }) => pressed && styles.pressed}
+                        >
+                          <ThemedText style={[styles.readMore, { color: theme.primary }]}>
+                            {aboutExpanded ? "Show less" : "Read more"}
+                          </ThemedText>
+                        </Pressable>
+                      ) : null}
+                    </>
+                  ) : (
+                    <ThemedText type="small" themeColor="textSecondary">
+                      No description yet.
+                    </ThemedText>
+                  )}
+                </View>
+
+                {branch && branchAddress ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${branchAddress}. Get directions`}
+                    onPress={directions}
+                    style={({ pressed }) => [styles.infoRow, pressed && { backgroundColor: theme.backgroundElement }]}
+                  >
+                    <Ionicons name="location-outline" size={20} color={theme.primary} style={styles.infoLeading} />
+                    <View style={styles.infoCopy}>
+                      <ThemedText style={styles.infoLabel} numberOfLines={2}>{branchAddress}</ThemedText>
+                      {distance ? (
+                        <ThemedText type="small" themeColor="textSecondary">{`${distance} from you`}</ThemedText>
+                      ) : null}
+                    </View>
+                    <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
+                  </Pressable>
+                ) : null}
+
+                {branch ? (
+                  <HoursRow
+                    branch={branch}
+                    expanded={hoursExpanded}
+                    onToggle={() => setHoursExpanded((value) => !value)}
+                  />
+                ) : null}
+
+                {branchPhone ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Call ${branchPhone}`}
+                    onPress={() => open(`tel:${branchPhone}`, "the phone app")}
+                    style={({ pressed }) => [styles.infoRow, pressed && { backgroundColor: theme.backgroundElement }]}
+                  >
+                    <Ionicons name="call-outline" size={20} color={theme.primary} style={styles.infoLeading} />
+                    <ThemedText style={styles.infoLabel}>{branchPhone}</ThemedText>
+                    <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
+                  </Pressable>
+                ) : null}
+
+                {website ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${websiteLabel}`}
+                    onPress={() => open(website, "the website")}
+                    style={({ pressed }) => [styles.infoRow, pressed && { backgroundColor: theme.backgroundElement }]}
+                  >
+                    <Ionicons name="globe-outline" size={20} color={theme.primary} style={styles.infoLeading} />
+                    <ThemedText style={[styles.infoLabel, { color: theme.primary }]} numberOfLines={1}>
+                      {websiteLabel}
+                    </ThemedText>
+                    <Ionicons name="open-outline" size={16} color={theme.primary} />
+                  </Pressable>
+                ) : null}
+
+                <View>
+                  <SectionTitle
+                    title="Ratings & Reviews"
+                    actionLabel={hasReviews ? `See all (${reviewCount})` : undefined}
+                    onAction={() => setTab("reviews")}
+                  />
+                  <BusinessRatingSummary businessId={businessId} refreshKey={reviewsKey} />
+                </View>
+                {published && !business.canManage ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Write a review"
+                    onPress={writeReview}
+                    style={({ pressed }) => [
+                      styles.reviewButton,
+                      { backgroundColor: theme.primary },
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Ionicons name="create-outline" size={17} color="#FFFFFF" />
+                    <ThemedText style={styles.reviewButtonText}>Write a Review</ThemedText>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+
+            {tab === "branches" ? (
+              <View style={styles.tabBody}>
+                {locations.length === 0 ? (
+                  <EmptyState
+                    compact
+                    icon="location-outline"
+                    title="No branches yet"
+                    hint="This business hasn't added a public address."
+                  />
+                ) : (
+                  locations.map((item) => (
+                    <BusinessBranchCard
+                      key={item.id}
+                      branch={item}
+                      selected={branch?.id === item.id}
+                      onSelect={() => setSelectedBranchId(item.id)}
+                      onDirections={() => {
+                        const url = mapsUrl(item.address);
+                        if (url) open(url, "maps");
+                      }}
+                      onCall={(phone) => open(`tel:${phone}`, "the phone app")}
+                    />
+                  ))
+                )}
+              </View>
+            ) : null}
+
+            {tab === "reviews" ? (
+              <View style={styles.tabBody}>
+                <BusinessRatingSummary businessId={businessId} refreshKey={reviewsKey} />
+                <BusinessReviews
+                  businessId={businessId}
+                  canManage={business.canManage}
+                  averageRating={business.averageRating}
+                  reviewCount={business.reviewCount}
+                  showHeader={false}
+                  composerSignal={composerSignal}
+                  onComposerConsumed={() => setComposerSignal(0)}
+                  onChanged={afterReviewChange}
+                />
+              </View>
+            ) : null}
+
+            {tab === "photos" ? (
+              <View style={styles.tabBody}>
+                {media.filter((item) => item.role !== "LOGO").length === 0 ? (
+                  <EmptyState
+                    compact
+                    icon="images-outline"
+                    title="No photos yet"
+                    hint="Business photos will appear here."
+                  />
+                ) : (
+                  <BusinessPhotoGrid
+                    businessId={businessId}
+                    name={business.name}
+                    coverMediaId={business.coverMediaId}
+                    media={media}
+                  />
+                )}
+              </View>
+            ) : null}
+
+            {tab === "about" ? (
+              <View style={styles.tabBody}>
+                {business.description ? (
+                  <ThemedText style={styles.body}>{business.description}</ThemedText>
+                ) : null}
+
+                <View>
+                  <ThemedText style={styles.heading} accessibilityRole="header">Business information</ThemedText>
+                  <InfoLine label="Name" value={business.name} />
+                  <InfoLine label="Category" value={business.category?.name ?? "Uncategorised"} />
+                  <InfoLine
+                    label="Verification"
+                    value={
+                      verified
+                        ? "Verified business"
+                        : business.verificationStatus === "PENDING"
+                          ? "Verification pending"
+                          : "Not verified"
+                    }
+                  />
+                  {business.businessAccountName ? (
+                    <InfoLine label="Account" value={business.businessAccountName} />
+                  ) : null}
+                </View>
+
+                {branchPhone || business.email || website ? (
+                  <View>
+                    <ThemedText style={styles.heading} accessibilityRole="header">Contact</ThemedText>
+                    {branchPhone ? (
+                      <ActionRow icon="call-outline" label={branchPhone} onPress={() => open(`tel:${branchPhone}`, "the phone app")} />
+                    ) : null}
+                    {business.email ? (
+                      <ActionRow icon="mail-outline" label={business.email} onPress={() => open(`mailto:${business.email}`, "your email app")} />
+                    ) : null}
+                    {website ? (
+                      <ActionRow icon="globe-outline" label={websiteLabel ?? website} trailingIcon="open-outline" onPress={() => open(website, "the website")} />
+                    ) : null}
+                  </View>
+                ) : null}
+
+                {branch ? (
+                  <View>
+                    <ThemedText style={styles.heading} accessibilityRole="header">Opening hours</ThemedText>
+                    <WeeklyHours branch={branch} />
+                  </View>
+                ) : null}
+
+                {branch && branchAddress ? (
+                  <View>
+                    <ThemedText style={styles.heading} accessibilityRole="header">Location</ThemedText>
+                    <ActionRow
+                      icon="location-outline"
+                      label={branchAddress}
+                      detail={distance ? `${distance} from you` : undefined}
+                      onPress={directions}
+                    />
+                  </View>
+                ) : null}
+
+              </View>
+            ) : null}
+          </View>
         </ScrollView>
       </SafeAreaView>
+
+      <ActionSheet
+        visible={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        title={business.name}
+        groups={[
+          [
+            {
+              key: "share",
+              label: "Share business",
+              icon: "share-social-outline",
+              onPress: shareBusiness,
+            },
+            ...(published && !business.canManage
+              ? [{
+                  key: "report",
+                  label: "Report business",
+                  icon: "flag-outline" as IconName,
+                  destructive: true,
+                  onPress: () => setReporting(true),
+                }]
+              : []),
+            ...(business.canManage
+              ? [{
+                  key: "manage",
+                  label: "Manage business",
+                  icon: "settings-outline" as IconName,
+                  onPress: () => router.push(`/(app)/businesses/${businessId}/manage` as never),
+                }]
+              : []),
+          ],
+        ]}
+      />
+
+      <ReportSheet
+        visible={reporting}
+        title="Report business"
+        subject="this business"
+        busy={busy === "report"}
+        onClose={() => setReporting(false)}
+        onSubmit={async (reason, details) => {
+          if (busyRef.current) return;
+          busyRef.current = true;
+          setBusy("report");
+          try {
+            await api.reportBusiness(businessId, reason, details);
+            setReporting(false);
+            setFeedback({ tone: "success", message: "Thanks. Our moderators will review this business." });
+          } finally {
+            busyRef.current = false;
+            setBusy(null);
+          }
+        }}
+      />
     </ThemedView>
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <View style={styles.section}>
-      <ThemedText style={styles.sectionTitle}>{title}</ThemedText>
-      {children}
-    </View>
-  );
-}
-
-function PublicListingRow({
-  title,
-  meta,
+function ActionTile({
   icon,
+  label,
   onPress,
+  busy = false,
 }: {
-  title: string;
-  meta: string;
-  icon: keyof typeof Ionicons.glyphMap;
+  icon: IconName;
+  label: string;
   onPress: () => void;
+  busy?: boolean;
 }) {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={title}
-      style={[styles.listingRow, { borderColor: theme.border }]}
+      accessibilityLabel={label}
+      accessibilityState={{ busy }}
+      disabled={busy}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.actionTile,
+        { backgroundColor: theme.elevated, borderColor: theme.border },
+        cardShadow,
+        pressed && styles.pressed,
+      ]}
     >
-      <Ionicons name={icon} size={20} color={BrandColors.primary} />
-      <View style={styles.listingCopy}>
-        <ThemedText style={styles.listingTitle} numberOfLines={1}>
-          {title}
-        </ThemedText>
-        <ThemedText style={styles.meta} themeColor="textSecondary">
-          {meta}
-        </ThemedText>
-      </View>
-      <Ionicons name="chevron-forward" size={18} color={theme.textSecondary} />
+      <Ionicons name={icon} size={21} color={theme.primary} />
+      <ThemedText style={styles.actionLabel}>{label}</ThemedText>
     </Pressable>
   );
 }
 
-function ContactRow({
-  icon,
-  value,
-  onPress,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  value: string;
-  onPress: () => void;
-}) {
+function InfoLine({ label, value }: { label: string; value: string }) {
   return (
-    <Pressable onPress={onPress} style={styles.contactRow} accessibilityLabel={value}>
-      <Ionicons name={icon} size={19} color={BrandColors.primary} />
-      <ThemedText style={styles.contactText}>{value}</ThemedText>
-    </Pressable>
+    <View style={styles.infoLine}>
+      <ThemedText type="small" themeColor="textSecondary" style={styles.infoLineLabel}>
+        {label}
+      </ThemedText>
+      <ThemedText style={styles.infoLineValue}>{value}</ThemedText>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  safeArea: { flex: 1 },
-  content: { paddingBottom: Spacing.six, gap: Spacing.four },
-  unavailable: { alignItems: "center", padding: Spacing.five, gap: Spacing.three },
-  unavailableTitle: { fontSize: 20, fontWeight: "800" },
-  cover: { height: 230, marginBottom: 34 },
-  logo: {
-    position: "absolute",
-    width: 82,
-    height: 82,
-    borderRadius: 20,
-    borderWidth: 3,
-    overflow: "hidden",
-    left: Spacing.four,
-    bottom: -30,
+  padded: { padding: Spacing.three },
+  panel: {
+    marginTop: -26,
+    borderTopLeftRadius: BorderRadius.xl,
+    borderTopRightRadius: BorderRadius.xl,
+    paddingHorizontal: GUTTER + Spacing.three,
+    paddingTop: Spacing.three,
+    paddingBottom: Spacing.two,
+    gap: 6,
   },
-  identity: { paddingHorizontal: Spacing.four, gap: 5 },
-  nameRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  name: { flexShrink: 1, fontSize: 27, lineHeight: 34, fontWeight: "800" },
-  category: { fontSize: 13, lineHeight: 19 },
-  ratingRow: { flexDirection: "row", alignItems: "center", gap: 5 },
-  ratingText: { fontSize: 13, fontWeight: "700" },
-  draft: { color: BrandColors.warning, fontSize: 12, fontWeight: "800" },
-  primaryActions: { paddingHorizontal: Spacing.four, flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
-  actionButton: { flexGrow: 1 },
-  section: { paddingHorizontal: Spacing.four, gap: Spacing.three },
-  sectionTitle: { fontSize: 20, lineHeight: 27, fontWeight: "800" },
-  body: { fontSize: 14, lineHeight: 21 },
-  meta: { fontSize: 12, lineHeight: 18 },
-  contactRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  contactText: { flex: 1, color: BrandColors.primary, fontSize: 14 },
-  branch: { gap: 6, paddingBottom: Spacing.three },
-  branchTitleRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  branchName: { fontSize: 16, fontWeight: "800" },
-  primaryBadge: { color: BrandColors.primary, fontSize: 11, fontWeight: "800" },
-  hourRow: { flexDirection: "row", justifyContent: "space-between", gap: Spacing.three },
-  hourDay: { fontSize: 13 },
-  hourValue: { fontSize: 13, fontWeight: "600" },
-  listingRow: {
+  identity: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.three },
+  logo: {
+    width: 72,
+    height: 84,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    overflow: "hidden",
+  },
+  logoImage: { width: "100%", height: "100%" },
+  identityCopy: { flex: 1, gap: 2 },
+  sponsored: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.three,
-    borderWidth: 1,
-    borderRadius: BorderRadius.lg,
-    padding: Spacing.three,
+    gap: 4,
+    alignSelf: "flex-start",
+    borderRadius: BorderRadius.sm,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
   },
-  listingCopy: { flex: 1 },
-  listingTitle: { fontSize: 14, fontWeight: "700" },
-  gallery: { flexDirection: "row", gap: Spacing.three },
-  galleryImage: { width: 250, height: 170, borderRadius: BorderRadius.lg, overflow: "hidden" },
-  reportSection: { paddingHorizontal: Spacing.four, gap: Spacing.three },
+  sponsoredText: { fontSize: 10, lineHeight: 14, fontWeight: "800" },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
+  name: { fontSize: 20, lineHeight: 26, fontWeight: "800", flexShrink: 1 },
+  follow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderWidth: 1.5,
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  followText: { fontSize: 13, lineHeight: 17, fontWeight: "800" },
+  categories: { fontSize: 13, lineHeight: 18 },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start" },
+  metaText: { fontSize: 13, lineHeight: 18, fontWeight: "600" },
+  metaSep: { fontSize: 13, lineHeight: 18 },
+  pressed: { opacity: 0.7 },
+  actionsRow: {
+    flexDirection: "row",
+    gap: Spacing.two,
+    paddingHorizontal: GUTTER + Spacing.three,
+    paddingVertical: Spacing.two + 2,
+  },
+  actionTile: {
+    width: 72,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
+    paddingVertical: 12,
+  },
+  actionLabel: { fontSize: 11, lineHeight: 14, fontWeight: "600" },
+  tabBar: { borderBottomWidth: StyleSheet.hairlineWidth },
+  tabRow: { flexDirection: "row", paddingHorizontal: GUTTER + Spacing.three, gap: Spacing.four },
+  tab: { alignItems: "center", paddingTop: Spacing.two },
+  tabLabel: { fontSize: 14, lineHeight: 20, fontWeight: "600" },
+  tabLabelActive: { fontWeight: "800" },
+  tabUnderline: { height: 3, borderRadius: 2, marginTop: 5, alignSelf: "stretch" },
+  tabContent: { paddingHorizontal: GUTTER + Spacing.three, paddingTop: Spacing.three, paddingBottom: Spacing.six, gap: Spacing.three },
+  tabBody: { gap: Spacing.four },
+  heading: { fontSize: 17, lineHeight: 23, fontWeight: "800", marginBottom: Spacing.two },
+  body: { fontSize: 14, lineHeight: 21 },
+  readMore: { fontSize: 13, lineHeight: 18, fontWeight: "700", marginTop: 3 },
+  infoRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 48,
+    borderRadius: BorderRadius.md,
+  },
+  infoLeading: { marginRight: Spacing.three },
+  infoCopy: { flex: 1, gap: 1 },
+  infoLabel: { flex: 1, fontSize: 14, lineHeight: 19, fontWeight: "600" },
+  reviewButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderRadius: BorderRadius.md,
+    paddingVertical: 14,
+  },
+  reviewButtonText: { color: "#FFFFFF", fontSize: 15, fontWeight: "800" },
+  infoLine: { flexDirection: "row", gap: Spacing.three, paddingVertical: 3 },
+  infoLineLabel: { width: 92 },
+  infoLineValue: { flex: 1, fontSize: 13, lineHeight: 19, fontWeight: "600" },
+  listings: { gap: 2 },
 });

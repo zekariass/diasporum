@@ -100,6 +100,38 @@ public final class ServiceMarketplaceModels {
         }
     }
 
+    /**
+     * Server-computed purchase terms for one provider and one request, shown
+     * before the provider confirms. {@code reason} is OK when
+     * {@code canPurchase}; otherwise the machine code the purchase would fail
+     * with (ALREADY_PURCHASED when an active grant exists — upgrades are free).
+     * Credit figures come from billing: {@code availableCredits} is the
+     * prepaid lead-credit balance (null when unlimited or not credit-based),
+     * {@code remainingIncludedLeads} the plan allowance left this period.
+     */
+    public record LeadQuote(UUID serviceRequestId, UUID serviceProviderId,
+            BigDecimal price, String currency, boolean free, boolean purchased,
+            UUID leadAccessId, boolean chatEnabled, boolean contactDetailsUnlocked,
+            boolean canPurchase, String reason, String creditSource,
+            Long availableCredits, Long remainingIncludedLeads,
+            boolean billedToBusiness) {
+    }
+
+    /** A provider's purchased lead with the request summary it unlocked. */
+    public record PurchasedLead(UUID id, UUID serviceRequestId,
+            UUID serviceProviderId, String providerDisplayName,
+            String requestTitle, String categoryDisplayName, String requestStatus,
+            UUID customerUserId, String customerDisplayName, boolean chatEnabled,
+            boolean contactDetailsUnlocked, String status, BigDecimal leadPrice,
+            String leadCurrency, Instant accessedAt) {
+        public PurchasedLead withCustomerName(String name) {
+            return new PurchasedLead(id, serviceRequestId, serviceProviderId,
+                    providerDisplayName, requestTitle, categoryDisplayName,
+                    requestStatus, customerUserId, name, chatEnabled,
+                    contactDetailsUnlocked, status, leadPrice, leadCurrency, accessedAt);
+        }
+    }
+
     public record QuoteItemInput(String description, BigDecimal quantity,
             String unitLabel, BigDecimal unitAmount) {
     }

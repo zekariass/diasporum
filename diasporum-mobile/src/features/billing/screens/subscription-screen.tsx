@@ -52,7 +52,11 @@ export default function SubscriptionScreen() {
     } as never);
 
   return (
-    <BillingShell title="Subscription" backFallback="/(app)/(tabs)/profile">
+    <BillingShell
+      title="Subscription"
+      backFallback="/(app)/(tabs)/profile"
+      hideDrawer
+    >
       {loading ? (
         <ActivityIndicator accessibilityLabel="Loading subscription" />
       ) : error ? (

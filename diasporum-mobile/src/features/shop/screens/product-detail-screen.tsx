@@ -9,11 +9,17 @@ import { ThemedText } from "@/components/themed-text";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { conditionLabel, formatMoney, RatingStars, SectionTitle, SellerTypeBadge } from "../components/shop-ui";
+import { ReviewList } from "../components/review-list";
+import { ReportSheet } from "../components/report-sheet";
 import type { ProductDetail } from "../types/shop-types";
 
 export default function ProductDetailScreen() {
@@ -30,6 +36,9 @@ export default function ProductDetailScreen() {
   const [selectedVariant, setSelectedVariant] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [favourited, setFavourited] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const loadReviews = useCallback(
+    (cursor?: string) => api.productReviews(id!, cursor), [api, id]);
 
   const load = useCallback(async () => {
     if (!id || !market) return;
@@ -65,7 +74,7 @@ export default function ProductDetailScreen() {
     } finally {
       setAdding(false);
     }
-  }, [api, variant, router]);
+  }, [api, variant, router, market]);
 
   const toggleFavourite = useCallback(async () => {
     if (!product) return;
@@ -113,11 +122,17 @@ export default function ProductDetailScreen() {
                 style={{ backgroundColor: theme.background, borderRadius: 18, padding: 8 }}>
                 <Ionicons name="arrow-back" size={20} color={theme.text} />
               </Pressable>
-              <Pressable onPress={() => void toggleFavourite()} accessibilityLabel="Favourite"
-                style={{ backgroundColor: theme.background, borderRadius: 18, padding: 8 }}>
-                <Ionicons name={favourited ? "heart" : "heart-outline"} size={20}
-                  color={favourited ? theme.error : theme.text} />
-              </Pressable>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Pressable onPress={() => setReporting(true)} accessibilityLabel="Report item"
+                  style={{ backgroundColor: theme.background, borderRadius: 18, padding: 8 }}>
+                  <Ionicons name="flag-outline" size={20} color={theme.text} />
+                </Pressable>
+                <Pressable onPress={() => void toggleFavourite()} accessibilityLabel="Favourite"
+                  style={{ backgroundColor: theme.background, borderRadius: 18, padding: 8 }}>
+                  <Ionicons name={favourited ? "heart" : "heart-outline"} size={20}
+                    color={favourited ? theme.error : theme.text} />
+                </Pressable>
+              </View>
             </View>
           </View>
 
@@ -138,21 +153,36 @@ export default function ProductDetailScreen() {
             {product.variants.length > 1 ? (
               <View style={{ gap: 8 }}>
                 <SectionTitle title="Options" />
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                  {product.variants.map((v) => (
-                    <Pressable key={v.id} onPress={() => setSelectedVariant(v.id)}
-                      style={{
-                        borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 12, paddingVertical: 8,
-                        borderColor: v.id === variant?.id ? theme.primary : theme.border,
-                        backgroundColor: v.id === variant?.id ? theme.primarySurface : "transparent",
-                        opacity: v.available ? 1 : 0.4,
-                      }}>
-                      <ThemedText type="small" style={{ color: theme.text }}>
-                        {v.label}{v.available ? "" : " (sold out)"}
-                      </ThemedText>
-                    </Pressable>
-                  ))}
-                </View>
+                {needsOptionSheet(product.variants.length) ? (
+                  <OptionSheetField
+                    title="Options"
+                    options={product.variants.map((v) => ({
+                      id: v.id,
+                      label: `${v.label}${v.available ? "" : " (sold out)"}`,
+                    }))}
+                    value={variant?.id ?? null}
+                    onChange={(id) => {
+                      if (id != null) setSelectedVariant(id);
+                    }}
+                    clearable={false}
+                  />
+                ) : (
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                    {product.variants.map((v) => (
+                      <Pressable key={v.id} onPress={() => setSelectedVariant(v.id)}
+                        style={{
+                          borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 12, paddingVertical: 8,
+                          borderColor: v.id === variant?.id ? theme.primary : theme.border,
+                          backgroundColor: v.id === variant?.id ? theme.primarySurface : "transparent",
+                          opacity: v.available ? 1 : 0.4,
+                        }}>
+                        <ThemedText type="small" style={{ color: theme.text }}>
+                          {v.label}{v.available ? "" : " (sold out)"}
+                        </ThemedText>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
               </View>
             ) : null}
 
@@ -192,8 +222,15 @@ export default function ProductDetailScreen() {
               <Ionicons name="chatbubble-ellipses-outline" size={16} color={theme.primary} />
               <ThemedText style={{ color: theme.primary }}>Message seller</ThemedText>
             </Pressable>
+
+            <View style={{ gap: 4 }}>
+              <RatingStars rating={product.ratingAverage} count={product.ratingCount} />
+            </View>
+            <ReviewList loadPage={loadReviews} />
           </View>
         </ScrollView>
+        <ReportSheet visible={reporting} title="Report this item" onClose={() => setReporting(false)}
+          onSubmit={(input) => api.reportProduct(product.id, input)} />
 
         <View style={{ position: "absolute", bottom: 0, left: 0, right: 0,
           padding: 16, paddingBottom: 28, backgroundColor: theme.background,

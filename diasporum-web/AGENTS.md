@@ -1,32 +1,68 @@
 # Diasporum Web
 
 Next.js 16 / React 19 / Tailwind CSS 4 / TypeScript 5 — web frontend for the
-Diasporum platform. **Early stage** — only an events discovery page exists,
-currently backed by mock data (`lib/events/mock-events.ts`).
+Diasporum platform: public landing page, events discovery (mock data), and a
+hidden platform-admin console wired to the backend.
 
 ## Current state
 
-- `app/` — Next.js App Router pages: `/` redirects to `/events`, `/events` is the discovery page, `/events/[id]` is the detail page
-- `components/events/` — event-specific UI components (cards, filters, header, footer)
-- `lib/events/` — mock data, types, formatting utilities
-- No API integration yet — all data is local mock data
+- `/` — static marketing/info landing page (`components/landing/`)
+- `/events`, `/events/[id]` — events discovery, still on mock data (`lib/events/mock-events.ts`)
+- Admin console — mounted at `/{ADMIN_CONSOLE_SLUG}/...` (see below); ad review and billing (read-only) are wired end to end
+- `robots.ts` / `sitemap.ts` list public pages only
 - No tests configured
 
 ## Structure
 
 ```
-app/                    ← pages and layouts (App Router)
-components/             ← reusable UI components
-lib/                    ← data, types, utilities
-  events/               ← event discovery domain
+proxy.ts                ← admin-console gate + single-flight token refresh
+app/
+  page.tsx              ← landing page
+  events/               ← events discovery
+  admin-console/        ← console routes (internal path; never served directly)
+    login/              ← console sign-in
+    (dashboard)/        ← shell layout + one folder per admin section
+components/
+  site/                 ← shared header, footer, logo (used by landing + events)
+  landing/              ← landing sections
+  events/               ← event UI (EventsHeader wraps site/SiteHeader)
+  console/              ← console UI primitives, sidebar, review panel
+lib/
+  api/                  ← server API client (apiFetch), ApiError envelope
+  auth/                 ← session cookies, refresh, auth DTOs
+  console/              ← slug config, access probe, section registry (nav.ts)
+  ads/ billing/ taxonomy/ events/  ← per-domain types.ts + api.ts
 ```
+
+## Auth & API
+
+- First-party auth against the backend (`POST /auth/login`, RS256 JWTs). Access + refresh
+  tokens live only in httpOnly cookies (`lib/auth/cookies.ts`), set by Server Actions.
+- `lib/api/server.ts` `apiFetch` is server-only: resolves `API_BASE_URL`, attaches the bearer,
+  maps the `{status, code, message}` envelope to `ApiError`.
+- Refresh tokens rotate with replay detection on the backend, so **only `proxy.ts` refreshes**,
+  once per burst (`lib/auth/refresh.ts`). Never call `/auth/refresh` from pages or actions.
+
+## Admin console
+
+- `proxy.ts` rewrites `/{ADMIN_CONSOLE_SLUG}/…` → `/admin-console/…` and 404s direct
+  `/admin-console/…` requests. Unset/short slug = console disabled. The slug is a UX
+  shield; the backend's PLATFORM_ADMIN check on `/api/v1/admin/**` is the authority.
+- Every console page gates with `<AdminOnly>` inside `<Suspense>` (probe: `GET /admin/access`,
+  cached per request), and loads data with `adminLoad()` so 401 → login, 403 → no-access.
+- Links inside the console use `consolePath()` (server) or the `base` prop (client); never
+  hard-code the slug or `/admin-console`.
+- **Adding a section:** add an entry in `lib/console/nav.ts` (`ready: true`), create
+  `app/admin-console/(dashboard)/{segment}/page.tsx`, and put its calls in `lib/{domain}/api.ts`.
 
 ## Conventions
 
 - Server Components by default; `'use client'` only where interactivity requires it
-- Tailwind CSS 4 for styling
+- Tailwind CSS 4 for styling; brand tokens (`brand-*`, `ink`, `muted`, `line`) in `app/globals.css`
 - Types in `lib/{domain}/types.ts`
-- Match backend API types when integrating (UUIDs as strings, ISO-8601 timestamps, `{status, code, message}` error shape)
+- Match backend API types (UUIDs as strings, ISO-8601 timestamps, `{status, code, message}` error shape;
+  ads money is integer minor units — `formatMinor`)
+- Lint with `npx eslint .` (`next lint` was removed in Next 16), then `npx tsc --noEmit` and `npx next build`
 
 <!-- BEGIN:nextjs-agent-rules -->
 

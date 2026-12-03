@@ -13,38 +13,48 @@ class BusinessAccountAuthorizationTest {
 
     @Test
     void ownerHasEveryWorkspaceCapability() {
-        assertEquals(new Capabilities(true, true, true, true, true),
+        assertEquals(new Capabilities(true, true, true, true, true, true),
                 BusinessAccountAuthorization.capabilitiesFor("OWNER"));
     }
 
     @Test
     void administratorCannotManageBilling() {
-        assertEquals(new Capabilities(true, true, true, false, true),
+        assertEquals(new Capabilities(true, true, true, false, true, true),
                 BusinessAccountAuthorization.capabilitiesFor("ADMINISTRATOR"));
     }
 
     @Test
     void editorOnlyManagesProfiles() {
-        assertEquals(new Capabilities(true, false, false, false, false),
+        assertEquals(new Capabilities(true, false, false, false, false, true),
                 BusinessAccountAuthorization.capabilitiesFor("EDITOR"));
     }
 
     @Test
     void listingManagerOnlyManagesListings() {
-        assertEquals(new Capabilities(false, true, false, false, false),
+        assertEquals(new Capabilities(false, true, false, false, false, true),
                 BusinessAccountAuthorization.capabilitiesFor("LISTING_MANAGER"));
     }
 
     @Test
     void billingManagerOnlyManagesBilling() {
-        assertEquals(new Capabilities(false, false, false, true, false),
+        assertEquals(new Capabilities(false, false, false, true, false, false),
                 BusinessAccountAuthorization.capabilitiesFor("BILLING_MANAGER"));
     }
 
     @Test
     void unknownRoleHasNoCapabilities() {
-        assertEquals(new Capabilities(false, false, false, false, false),
+        assertEquals(new Capabilities(false, false, false, false, false, false),
                 BusinessAccountAuthorization.capabilitiesFor("UNKNOWN"));
+    }
+
+    @Test
+    void financeOnlyRolesCannotMessage() {
+        assertTrue(BusinessAccountAuthorization.messagingCapable("OWNER"));
+        assertTrue(BusinessAccountAuthorization.messagingCapable("ADMINISTRATOR"));
+        assertTrue(BusinessAccountAuthorization.messagingCapable("EDITOR"));
+        assertTrue(BusinessAccountAuthorization.messagingCapable("LISTING_MANAGER"));
+        assertFalse(BusinessAccountAuthorization.messagingCapable("BILLING_MANAGER"));
+        assertFalse(BusinessAccountAuthorization.messagingCapable("UNKNOWN"));
     }
 
     @Test

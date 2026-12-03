@@ -1,0 +1,22 @@
+-- =============================================================================
+-- V57: Event audience targeting — add the ORIGIN visibility scope.
+--
+-- Event distribution semantics after this change:
+--   COMMUNITY              — active members of the organising community only
+--   COUNTRY                — every viewer whose current country matches
+--                            events.country_id (derived from the organising
+--                            community's destination country at creation)
+--   ORIGIN                 — every viewer whose profile origin country matches
+--                            events.origin_country_id (derived from the
+--                            organising community's origin country)
+--   SELECTED_COMMUNITIES   — active members of any community listed in
+--                            event_listing_communities (host always included)
+--
+-- The visibility_scope enum already carried SELECTED_COMMUNITIES (created for
+-- matchmaking and the reusable *_listing_communities mappings in V1); ORIGIN is
+-- new. Per migration README rule 2 a fresh enum value cannot be referenced by
+-- constraints or DML inside the same migration transaction — the constraint and
+-- column changes land in V58.
+-- =============================================================================
+
+ALTER TYPE visibility_scope ADD VALUE IF NOT EXISTS 'ORIGIN';

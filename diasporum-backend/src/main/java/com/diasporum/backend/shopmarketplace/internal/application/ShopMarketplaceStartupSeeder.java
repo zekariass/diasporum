@@ -32,11 +32,13 @@ import org.springframework.stereotype.Component;
  * dev demo fixture.
  *
  * <p>Reference seed (idempotent): product categories + English translations,
- * marketplace country settings for launch markets, a TEST {@code NO_COLLECTION} tax
- * configuration so checkout works without real provider credentials, and a global
- * commission rule. Runs when the {@code local} profile is explicitly active, or when
+ * marketplace country settings for launch markets, and a global commission rule. Runs when
+ * the {@code local} profile is explicitly active, or when
  * {@code diasporum.shop.seed-reference-enabled=true} is set (e.g. a first production
- * deploy). Tests never see these rows.
+ * deploy). Tests never see these rows. Only under {@code local} are the markets seeded
+ * ACTIVE and a TEST {@code NO_COLLECTION} tax configuration added so dev checkout works
+ * without provider credentials; with the ops flag the markets are created DISABLED and an
+ * admin enables each one explicitly.
  *
  * <p>Demo seed ({@code diasporum.shop.demo-seed-enabled=true} + active {@code local}
  * profile — never in tests): one demo
@@ -136,20 +138,32 @@ public class ShopMarketplaceStartupSeeder implements ApplicationRunner {
         return inserted;
     }
 
+    /**
+     * Market rows for the launch countries. Under the {@code local} profile they are ACTIVE so dev
+     * checkout works end to end. Anywhere else (the ops opt-in flag) they are created DISABLED with
+     * every capability off, so no country becomes buyable or sellable without an admin explicitly
+     * enabling it through {@code PUT /api/v1/admin/shop/markets/{countryId}}. Existing rows are
+     * never touched.
+     */
     private int seedMarkets() {
+        boolean activate = localProfileActive();
         int inserted = 0;
         for (String[] m : MARKETS) {
             inserted += jdbc.update("INSERT INTO marketplace_country_settings(country_id,market_status,"
                     + "buyer_checkout_enabled,seller_onboarding_enabled,shipping_enabled,tax_enabled,"
                     + "default_currency,supported_currencies,enabled_at) "
-                    + "SELECT c.id,'ACTIVE',true,true,true,true,?,ARRAY[?],now() FROM countries c "
-                    + "WHERE c.iso2=? ON CONFLICT (country_id) DO NOTHING", m[1], m[1], m[0]);
+                    + "SELECT c.id,?,?,?,?,?,?,ARRAY[?],CASE WHEN ? THEN now() END FROM countries c "
+                    + "WHERE c.iso2=? ON CONFLICT (country_id) DO NOTHING", activate ? "ACTIVE" : "DISABLED",
+                    activate, activate, activate, activate, m[1], m[1], activate, m[0]);
         }
         return inserted;
     }
 
-    /** A TEST no-collection configuration keeps local checkout fail-open for dev only. */
+    /** A TEST no-collection configuration keeps local checkout fail-open — local profile only. */
     private void seedTaxConfiguration() {
+        if (!localProfileActive()) {
+            return;
+        }
         jdbc.update("INSERT INTO tax_provider_configurations(provider_key,country_id,environment,"
                 + "is_enabled,non_secret_configuration) VALUES('NO_COLLECTION',NULL,'TEST',true,"
                 + "'{\"approvalReference\":\"dev-seed-no-collection\"}'::jsonb) ON CONFLICT DO NOTHING");

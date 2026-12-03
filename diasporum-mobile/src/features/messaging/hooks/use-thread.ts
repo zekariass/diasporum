@@ -4,11 +4,15 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Crypto from 'expo-crypto';
-import { ApiError } from '@/core/api/api-error';
+import { isPermanentSendError, messagingErrorMessage } from '../utils/messaging-errors';
 import { useSession } from '@/core/session/session-provider';
 import { createMessagingApi } from '../services/messaging-api';
 import { useMessagingRealtime } from './use-realtime';
-import type { ConversationView, MessageView } from '../types/messaging-types';
+import type {
+  ConversationContextView,
+  ConversationView,
+  MessageView,
+} from '../types/messaging-types';
 
 export interface PendingMessage {
   localId: string;
@@ -25,6 +29,8 @@ export type ThreadItem =
 
 interface ThreadState {
   conversation: ConversationView | null;
+  /** Contextual card for the resource this thread is about, if any. */
+  context: ConversationContextView | null;
   items: MessageView[];
   pending: PendingMessage[];
   nextBeforeSeq: number | null;
@@ -41,16 +47,14 @@ interface ThreadState {
 }
 
 const initial: ThreadState = {
-  conversation: null, items: [], pending: [], nextBeforeSeq: null,
+  conversation: null, context: null, items: [], pending: [], nextBeforeSeq: null,
   loading: false, loadingOlder: false, sending: false, error: null,
   partnerReadSeqs: {}, typingUsers: {}, presence: {},
 };
 
 const TYPING_EXPIRY_MS = 8000;
 
-function errMsg(err: unknown, fallback: string): string {
-  return ApiError.isApiError(err) ? err.userMessage : fallback;
-}
+const errMsg = messagingErrorMessage;
 
 export function useThread(conversationId: string, viewerUserId: string) {
   const { apiClient } = useSession();
@@ -83,6 +87,7 @@ export function useThread(conversationId: string, viewerUserId: string) {
       if (!mountedRef.current) return;
       setState(s => ({
         ...s, conversation: detail.conversation,
+        context: detail.context ?? null,
         items: page.items,
         nextBeforeSeq: page.nextCursor ? Number(page.nextCursor) : null,
         loading: false, presence,
@@ -150,13 +155,19 @@ export function useThread(conversationId: string, viewerUserId: string) {
       markRead();
     } catch (err) {
       if (!mountedRef.current) return;
+      // Blocked / restricted / closed: retrying can never succeed, so drop the
+      // bubble and surface why; transient failures stay as "tap to retry".
+      const permanent = isPermanentSendError(err);
       setState(s => ({
         ...s, sending: false,
-        pending: s.pending.map(p => p.localId === local.localId ? { ...p, status: 'failed' as const } : p),
+        pending: permanent
+          ? s.pending.filter(p => p.localId !== local.localId)
+          : s.pending.map(p => p.localId === local.localId ? { ...p, status: 'failed' as const } : p),
         error: errMsg(err, 'Message could not be sent.'),
       }));
+      if (permanent) void refreshDetail();
     }
-  }, [api, conversationId, markRead]);
+  }, [api, conversationId, markRead, refreshDetail]);
 
   /** Send text, optional attachments, or both. Stops typing on send. */
   const send = useCallback(async (body: string, attachmentIds: string[] = []) => {
@@ -173,7 +184,7 @@ export function useThread(conversationId: string, viewerUserId: string) {
       createdAt: new Date().toISOString(),
       status: 'sending',
     };
-    setState(s => ({ ...s, sending: true, pending: [...s.pending, local] }));
+    setState(s => ({ ...s, sending: true, error: null, pending: [...s.pending, local] }));
     await postMessage(local);
   }, [postMessage, state.sending, viewerUserId, api, conversationId]);
 
@@ -240,9 +251,9 @@ export function useThread(conversationId: string, viewerUserId: string) {
         if (connected && recovered) void load();
       }),
     ];
+    const timers = typingTimers.current;
     return () => {
       offs.forEach(off => off());
-      const timers = typingTimers.current;
       Object.values(timers).forEach(clearTimeout);
     };
   }, [realtime, conversationId, viewerUserId, mergeLatest, refreshDetail, load]);
@@ -251,8 +262,15 @@ export function useThread(conversationId: string, viewerUserId: string) {
 
   const anyoneTyping = Object.entries(state.typingUsers)
     .some(([uid, v]) => uid !== viewerUserId && v);
+  // Business sides are "online" when any staff member is: the REST presence
+  // map keys sides by their canonical user id, while realtime presence events
+  // carry individual member ids — so for a business counterparty any online
+  // non-self participant counts.
   const partnerOnline = state.conversation
-    ? (state.presence[state.conversation.other.userId] ?? false)
+    ? state.conversation.other.business
+      ? Object.entries(state.presence)
+          .some(([uid, online]) => uid !== viewerUserId && online)
+      : (state.presence[state.conversation.other.userId] ?? false)
     : false;
 
   const items: ThreadItem[] = useMemo(() => [
@@ -260,8 +278,12 @@ export function useThread(conversationId: string, viewerUserId: string) {
     ...state.items.map(m => ({ kind: 'server' as const, message: m })),
   ], [state.items, state.pending]);
 
+  const dismissError = useCallback(() => setState(s => ({ ...s, error: null })), []);
+
   return {
     conversation: state.conversation,
+    context: state.context,
+    dismissError,
     items,
     loading: state.loading,
     loadingOlder: state.loadingOlder,

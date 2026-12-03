@@ -4,24 +4,28 @@
  */
 
 import React, { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Link } from 'expo-router';
+import { StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
 
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { FormInput } from '@/shared/components/form-input';
 import { PrimaryButton } from '@/shared/components/primary-button';
+import { AuthField } from '@/features/authentication/components/auth-field';
+import {
+  AuthFooterLink,
+  AuthHeading,
+  AuthScreen,
+  authStyles,
+  ErrorBanner,
+} from '@/features/authentication/components/auth-screen';
+import { StatusIllustration } from '@/features/authentication/components/status-illustration';
 import { createAuthApi } from '@/features/authentication/services/auth-api';
+import { isValidEmail } from '@/features/authentication/utils/password-rules';
 import { createApiClient } from '@/core/api/api-client';
 import { useAuth } from '@/core/auth/auth-provider';
 import { ApiError } from '@/core/api/api-error';
-import { BrandColors } from '@/shared/theme/colors';
-import { Spacing } from '@/shared/theme/spacing';
-import { useTheme } from '@/hooks/use-theme';
+import { safeBack } from '@/core/navigation/safe-back';
 
 export default function ForgotPasswordScreen() {
-  const theme = useTheme();
+  const router = useRouter();
   const auth = useAuth();
   const api = React.useMemo(() => createAuthApi(createApiClient({ authContext: auth })), [auth]);
   const [email, setEmail] = useState('');
@@ -30,6 +34,7 @@ export default function ForgotPasswordScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const submit = async () => {
+    if (!isValidEmail(email) || loading) return;
     setLoading(true);
     setError(null);
     try {
@@ -42,50 +47,54 @@ export default function ForgotPasswordScreen() {
     }
   };
 
+  const backToLogin = () => router.replace('/(auth)/login' as never);
+
   return (
-    <ThemedView style={styles.root}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}>
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}>
-          <SafeAreaView style={styles.safeArea}>
-          <ThemedText type="title">Reset your password</ThemedText>
-          {sent ? (
-            <View style={styles.body}>
-              <ThemedText style={[styles.center, { color: theme.textSecondary }]}>
-                If an account exists for {email}, a reset link is on its way.
-                Open it on this device.
-              </ThemedText>
-            </View>
-          ) : (
-            <View style={styles.form}>
-              {error ? <ThemedText style={styles.errorText}>{error}</ThemedText> : null}
-              <FormInput label="Email" required value={email} onChangeText={setEmail}
-                autoCapitalize="none" keyboardType="email-address" autoComplete="email" />
-              <PrimaryButton label="Send reset link" onPress={() => void submit()}
-                loading={loading} disabled={!/\S+@\S+\.\S+/.test(email) || loading} />
-            </View>
-          )}
-          <Link href="/(auth)/login" style={styles.link}>Back to sign in</Link>
-          </SafeAreaView>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </ThemedView>
+    <AuthScreen onBack={() => (router.canGoBack() ? safeBack() : backToLogin())}>
+      {sent ? (
+        <View style={styles.sent}>
+          <StatusIllustration icon="mail-unread-outline" />
+          <AuthHeading
+            title="Check your inbox"
+            subtitle={`If an account exists for ${email.trim()}, a reset link is on its way. Open it on this device.`}
+          />
+          <PrimaryButton label="Back to log in" onPress={backToLogin} style={authStyles.cta} />
+        </View>
+      ) : (
+        <>
+          <AuthHeading
+            title="Forgot your password?"
+            subtitle="Enter the email you signed up with and we'll send you a link to reset it."
+          />
+          {error ? <ErrorBanner message={error} onDismiss={() => setError(null)} /> : null}
+          <View style={authStyles.form}>
+            <AuthField
+              label="Email address"
+              icon="mail-outline"
+              value={email}
+              onChangeText={setEmail}
+              autoCapitalize="none"
+              keyboardType="email-address"
+              autoComplete="email"
+              textContentType="emailAddress"
+              returnKeyType="send"
+              onSubmitEditing={() => void submit()}
+            />
+            <PrimaryButton
+              label="Send reset link"
+              onPress={() => void submit()}
+              loading={loading}
+              disabled={!isValidEmail(email) || loading}
+              style={authStyles.cta}
+            />
+          </View>
+          <AuthFooterLink prompt="Remembered it?" action="Log in" onPress={backToLogin} />
+        </>
+      )}
+    </AuthScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  flex: { flex: 1 },
-  scroll: { flexGrow: 1 },
-  safeArea: { flex: 1, paddingHorizontal: Spacing.four, justifyContent: 'center', gap: Spacing.five },
-  form: { gap: Spacing.three, alignSelf: 'center', maxWidth: 380, width: '100%' },
-  body: { gap: Spacing.three, alignSelf: 'center', maxWidth: 380 },
-  center: { textAlign: 'center', lineHeight: 22 },
-  errorText: { color: '#DC2626', textAlign: 'center' },
-  link: { color: BrandColors.primary, fontWeight: '600', textAlign: 'center' },
+  sent: { gap: 24 },
 });

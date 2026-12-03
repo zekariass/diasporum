@@ -59,17 +59,21 @@ public final class MatchmakingModels {
     public record ProfilePhotoListView(List<ProfilePhotoView> photos, int maxPhotos) {
     }
 
-    /** Gender is implicit (automatic opposite-gender discovery). */
+    /** Gender is implicit (automatic opposite-gender discovery).
+     * {@code communityIds} are the same-origin communities the member dates in
+     * (pool = members ∪ selectors); empty keeps the active-community default. */
     public record PreferenceCommand(Integer minAge, Integer maxAge,
             Integer maxDistanceKm, Boolean showVerifiedOnly,
             String hasChildrenPreference, String wantsChildrenPreference,
-            List<UUID> religionIds, List<UUID> languageIds) {
+            List<UUID> religionIds, List<UUID> languageIds,
+            List<UUID> communityIds) {
     }
 
     public record PreferenceView(UUID userId, int minAge, int maxAge,
             Integer maxDistanceKm, boolean showVerifiedOnly,
             String hasChildrenPreference, String wantsChildrenPreference,
-            List<UUID> religionIds, List<UUID> languageIds) {
+            List<UUID> religionIds, List<UUID> languageIds,
+            List<UUID> communityIds) {
     }
 
     /**

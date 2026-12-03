@@ -5,6 +5,11 @@ import static com.diasporum.backend.shopmarketplace.internal.application.ShopSup
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.notFound;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.trim;
 
+import com.diasporum.backend.payments.PaymentsApi;
+import com.diasporum.backend.payments.PaymentsApi.CollectionContext;
+import com.diasporum.backend.payments.PaymentsApi.CollectionEligibility;
+import com.diasporum.backend.payments.PaymentsApi.CollectionOption;
+import com.diasporum.backend.payments.PaymentsApi.PayeeRef;
 import com.diasporum.backend.shopmarketplace.internal.application.CartService.Line;
 import com.diasporum.backend.shopmarketplace.internal.application.PaymentProvider.CheckoutLine;
 import com.diasporum.backend.shopmarketplace.internal.application.PaymentProvider.HostedCheckout;
@@ -21,17 +26,21 @@ import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Checkout
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.CheckoutTotals;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Market;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Money;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PaymentMethodOption;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PlacedOrder;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.QuoteRequest;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingOption;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,12 +64,13 @@ public class CheckoutService {
     private final TaxService tax;
     private final CommissionService commission;
     private final ShopProperties properties;
-    private final PaymentProvider paymentProvider;
+    private final List<PaymentProvider> paymentProviders;
     private final OrderLifecycleService lifecycle;
+    private final PaymentsApi payments;
 
     public CheckoutService(ShopSupport support, MarketService markets, CartService carts, DiscountService discounts,
             ShippingQuoteService shipping, TaxService tax, CommissionService commission, ShopProperties properties,
-            List<PaymentProvider> paymentProviders, OrderLifecycleService lifecycle) {
+            List<PaymentProvider> paymentProviders, OrderLifecycleService lifecycle, PaymentsApi payments) {
         this.jdbc = support.jdbc();
         this.support = support;
         this.markets = markets;
@@ -70,9 +80,33 @@ public class CheckoutService {
         this.tax = tax;
         this.commission = commission;
         this.properties = properties;
-        this.paymentProvider = paymentProviders.stream().filter(PaymentProvider::available).findFirst()
-                .orElse(paymentProviders.isEmpty() ? null : paymentProviders.getFirst());
+        this.paymentProviders = List.copyOf(paymentProviders);
         this.lifecycle = lifecycle;
+        this.payments = payments;
+    }
+
+    /** Provider keys this module can execute right now (adapter present and configured). */
+    private Set<String> executableProviders() {
+        return paymentProviders.stream().filter(PaymentProvider::available).map(PaymentProvider::key)
+                .collect(Collectors.toSet());
+    }
+
+    private PaymentProvider adapter(String providerKey) {
+        return paymentProviders.stream().filter(p -> p.key().equals(providerKey) && p.available()).findFirst()
+                .orElseThrow(() -> conflict("PAYMENT_PROVIDER_UNAVAILABLE"));
+    }
+
+    /**
+     * Payment methods eligible for this checkout: market + buyer country + currency + amount, and
+     * the complete funds flow to every seller (payout route, settlement funding, corridor).
+     */
+    private CollectionEligibility eligibility(UUID marketCountryId, UUID buyerCountryId, String currency, long total,
+            Collection<UUID> sellerIds) {
+        List<PayeeRef> payees = sellerIds.stream().distinct().map(sellerId -> new PayeeRef(
+                PaymentsApi.PAYEE_MARKETPLACE_SELLER, sellerId, jdbc.queryForObject(
+                        "SELECT legal_country_id FROM marketplace_sellers WHERE id=?", UUID.class, sellerId))).toList();
+        return payments.collectionOptions(new CollectionContext(marketCountryId, buyerCountryId, currency, total, payees),
+                executableProviders());
     }
 
     // ------------------------------------------------------------------ quote
@@ -127,9 +161,11 @@ public class CheckoutService {
                 if (trim(raw) == null) {
                     continue;
                 }
+                // Codes are unique per shop only: resolve against the shops actually in this cart.
                 UUID codeShop = jdbc.query("SELECT shop_id FROM discount_codes WHERE code=? AND status='ACTIVE' "
-                        + "AND starts_at<=now() AND ends_at>now()", rs -> rs.next() ? rs.getObject(1, UUID.class) : null,
-                        raw.trim().toUpperCase());
+                        + "AND starts_at<=now() AND ends_at>now() AND shop_id::text = ANY(string_to_array(?, ',')) LIMIT 1",
+                        rs -> rs.next() ? rs.getObject(1, UUID.class) : null, raw.trim().toUpperCase(),
+                        byShop.keySet().stream().map(UUID::toString).collect(Collectors.joining(",")));
                 if (codeShop == null || !byShop.containsKey(codeShop)) {
                     throw badRequest("DISCOUNT_CODE_INVALID");
                 }
@@ -275,6 +311,17 @@ public class CheckoutService {
             }
         }
 
+        List<PaymentMethodOption> methods = List.of();
+        if (blocking.isEmpty() && !groups.isEmpty()) {
+            CollectionEligibility eligibility = eligibility(market.countryId(), address.countryId(), currency,
+                    totalSubtotal + totalShipping - totalDiscount + totalTax,
+                    lines.stream().map(Line::sellerId).toList());
+            methods = eligibility.options().stream().map(o -> new PaymentMethodOption(o.optionKey(), o.paymentMethod(),
+                    o.providerKey())).toList();
+            if (methods.isEmpty()) {
+                eligibility.blockingReasons().forEach(r -> blocking.add("PAYMENT_UNAVAILABLE:" + r));
+            }
+        }
         boolean canPlace = blocking.isEmpty() && !groups.isEmpty();
         jdbc.update("UPDATE checkout_sessions SET status=?,quoted_at=now(),subtotal_amount_minor=?,"
                 + "shipping_amount_minor=?,discount_amount_minor=?,tax_amount_minor=?,total_amount_minor=? WHERE id=?",
@@ -314,7 +361,7 @@ public class CheckoutService {
                 withImages(groups), new CheckoutTotals(Money.of(totalSubtotal, currency), Money.of(totalDiscount, currency),
                         Money.of(totalShipping, currency), Money.of(totalTax, currency),
                         Money.of(totalSubtotal + totalShipping - totalDiscount + totalTax, currency)),
-                taxStatus, taxProvider, blocking, canPlace, expiresAt, address);
+                taxStatus, taxProvider, blocking, canPlace, expiresAt, address, canPlace ? methods : List.of());
     }
 
     private record ShopCalc(long subtotal, long itemDiscount, boolean freeShip, String code,
@@ -393,6 +440,16 @@ public class CheckoutService {
 
     @Transactional
     public PlacedOrder place(UUID actor, UUID sessionId) {
+        return place(actor, sessionId, null);
+    }
+
+    /**
+     * @param paymentOptionKey one of the quote's {@code paymentMethods[].optionKey}; may be null only
+     *     when exactly one method is eligible. Eligibility is re-resolved here — a route suspended
+     *     between quote and place is never used.
+     */
+    @Transactional
+    public PlacedOrder place(UUID actor, UUID sessionId, String paymentOptionKey) {
         support.requireActive(actor);
         Object[] session = jdbc.query("SELECT user_id,status,cart_id,market_country_id,currency_code::text,expires_at,"
                 + "subtotal_amount_minor,shipping_amount_minor,discount_amount_minor,tax_amount_minor,total_amount_minor "
@@ -415,8 +472,12 @@ public class CheckoutService {
             jdbc.update("UPDATE checkout_sessions SET status='EXPIRED',updated_at=now() WHERE id=?", sessionId);
             throw conflict("CHECKOUT_EXPIRED");
         }
-        if (paymentProvider == null || !paymentProvider.available()) {
+        if (executableProviders().isEmpty()) {
             throw conflict("PAYMENT_PROVIDER_UNAVAILABLE");
+        }
+        if (properties.paymentReturnUrlFor(sessionId) == null || properties.paymentCancelUrlFor(sessionId) == null) {
+            // Without them the buyer is stranded on the provider page after paying.
+            throw conflict("PAYMENT_RETURN_URL_NOT_CONFIGURED");
         }
         UUID marketCountryId = (UUID) session[3];
         String currency = (String) session[4];
@@ -432,10 +493,30 @@ public class CheckoutService {
             throw conflict("CHECKOUT_EMPTY");
         }
         revalidate(items, sessionId, marketCountryId, currency);
+        UUID buyerCountryId = jdbc.query("SELECT a.country_id FROM addresses a WHERE a.id=?::uuid",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null,
+                String.valueOf(((Map<?, ?>) items.getFirst().snapshot().get("addr")).get("id")));
+        CollectionEligibility eligibility = eligibility(marketCountryId, buyerCountryId, currency, (Long) session[10],
+                items.stream().map(ItemSnapshot::sellerId).toList());
+        CollectionOption option = selectOption(eligibility, paymentOptionKey);
         reserve(items, sessionId);
-        UUID orderId = createOrder(actor, sessionId, session, items, marketCountryId, currency);
+        UUID orderId = createOrder(actor, sessionId, session, items, marketCountryId, currency, option);
         jdbc.update("UPDATE checkout_sessions SET status='PAYMENT_PENDING',updated_at=now() WHERE id=?", sessionId);
         return placedView(orderId);
+    }
+
+    private static CollectionOption selectOption(CollectionEligibility eligibility, String key) {
+        if (eligibility.options().isEmpty()) {
+            throw conflict("PAYMENT_UNAVAILABLE:" + String.join(",", eligibility.blockingReasons()));
+        }
+        if (key == null || key.isBlank()) {
+            if (eligibility.options().size() == 1) {
+                return eligibility.options().getFirst();
+            }
+            throw badRequest("PAYMENT_METHOD_REQUIRED");
+        }
+        return eligibility.options().stream().filter(o -> o.optionKey().equals(key)).findFirst()
+                .orElseThrow(() -> conflict("PAYMENT_METHOD_UNAVAILABLE"));
     }
 
     private record ItemSnapshot(UUID checkoutItemId, UUID sellerId, UUID shopId, UUID productId, UUID variantId,
@@ -462,11 +543,11 @@ public class CheckoutService {
                 throw conflict("CHECKOUT_STALE_REQUOTE");
             }
         }
+        // Seller payability (verified payout account on an eligible, funded route) is part of the
+        // payment eligibility check; here only the shop and seller must still be trading.
         for (UUID shopId : items.stream().map(ItemSnapshot::shopId).distinct().toList()) {
             Boolean ready = jdbc.queryForObject("SELECT ms.status='ACTIVE' AND s.status='ACTIVE' "
-                    + "AND COALESCE(pa.charges_enabled,false) FROM shops s JOIN marketplace_sellers ms ON ms.id=s.seller_id "
-                    + "LEFT JOIN seller_payment_accounts pa ON pa.seller_id=ms.id AND pa.provider_key='STRIPE' WHERE s.id=?",
-                    Boolean.class, shopId);
+                    + "FROM shops s JOIN marketplace_sellers ms ON ms.id=s.seller_id WHERE s.id=?", Boolean.class, shopId);
             if (!Boolean.TRUE.equals(ready)) {
                 throw conflict("SELLER_CANNOT_RECEIVE_PAYMENT");
             }
@@ -504,7 +585,8 @@ public class CheckoutService {
     }
 
     private UUID createOrder(UUID actor, UUID sessionId, Object[] session, List<ItemSnapshot> items, UUID marketCountryId,
-            String currency) {
+            String currency, CollectionOption option) {
+        PaymentProvider paymentProvider = adapter(option.providerKey());
         UUID orderId = UUID.randomUUID();
         String orderNumber = orderNumber();
         jdbc.update("INSERT INTO orders(id,order_number,checkout_session_id,customer_user_id,market_country_id,currency_code,"
@@ -536,7 +618,11 @@ public class CheckoutService {
             long shipTax = longOf(groupCtx.get("shipTax"));
             long taxAmount = itemTax + shipTax;
             long gross = subtotal - discount + shippingAmount + taxAmount;
-            long commissionAmount = commission.commission(shopId, subtotal - discount + shippingAmount, currency);
+            List<CommissionService.Line> commissionLines = e.getValue().stream().map(i -> new CommissionService.Line(
+                    i.productId() == null ? null : jdbc.query("SELECT category_id FROM products WHERE id=?",
+                            rs -> rs.next() ? rs.getObject(1, UUID.class) : null, i.productId()),
+                    i.unitPrice() * i.quantity() - i.discount())).toList();
+            long commissionAmount = commission.commission(shopId, commissionLines, shippingAmount, currency);
             UUID sellerOrderId = UUID.randomUUID();
             String policies = jdbc.queryForObject("SELECT COALESCE(jsonb_object_agg(policy_type,policy_text),'{}'::jsonb) FROM "
                     + "(SELECT DISTINCT ON (policy_type) policy_type,policy_text FROM shop_policies WHERE shop_id=? "
@@ -574,15 +660,19 @@ public class CheckoutService {
             lines.add(new CheckoutLine("Diasporum order from " + shopName, total, 1));
         }
         HostedCheckout hosted = paymentProvider.createHostedCheckout(new HostedCheckoutRequest("checkout-" + orderId,
-                currency, lines, "order-" + orderId, properties.paymentReturnUrl(), properties.paymentCancelUrl(),
+                currency, lines, "order-" + orderId, properties.paymentReturnUrlFor(orderId),
+                properties.paymentCancelUrlFor(orderId),
                 Instant.now().plus(properties.reservationTtl()), Map.of("orderId", orderId.toString(),
                         "orderNumber", orderNumber)));
-        jdbc.update("INSERT INTO marketplace_payments(id,order_id,provider_key,provider_payment_intent_id,currency_code,"
-                + "amount_minor,status) VALUES(?,?,'STRIPE',?,?,?,'CREATED')", paymentId, orderId,
-                hosted.providerCheckoutId(), currency, session[10]);
+        jdbc.update("INSERT INTO marketplace_payments(id,order_id,provider_key,provider_payment_intent_id,"
+                + "provider_checkout_id,currency_code,amount_minor,status,collection_route_id,provider_account_id,"
+                + "payment_method) VALUES(?,?,?,?,?,?,?,'CREATED',?,?,?)", paymentId, orderId, paymentProvider.key(),
+                hosted.providerCheckoutId(), hosted.providerCheckoutId(), currency, session[10],
+                option.collectionRouteId(), option.providerAccountId(), option.paymentMethod());
         jdbc.update("INSERT INTO marketplace_payment_transactions(payment_id,transaction_type,provider_key,"
                 + "provider_transaction_id,amount_minor,currency_code,status,metadata) "
-                + "VALUES(?,'AUTHORIZATION','STRIPE',?,?,?,'PENDING',?::jsonb)", paymentId, hosted.providerCheckoutId(),
+                + "VALUES(?,'AUTHORIZATION',?,?,?,?,'PENDING',?::jsonb)", paymentId, paymentProvider.key(),
+                hosted.providerCheckoutId(),
                 session[10], currency, ShopSupport.json(Map.of("hostedUrl", hosted.url())));
         lifecycle.linkTax(orderId, sessionId);
         return orderId;

@@ -5,15 +5,18 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
+  Linking,
+  Alert,
   FlatList,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   RefreshControl,
   Share,
   StyleSheet,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -24,8 +27,7 @@ import { safeBack } from "@/core/navigation/safe-back";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { LoadingScreen } from "@/shared/components/loading-screen";
-import { ErrorState } from "@/shared/components/error-state";
+import { RowSkeleton, StateView } from "@/shared/components/screen-states";
 import { useSession } from "@/core/session/session-provider";
 import { createFeedApi } from "../services/feed-api";
 import type {
@@ -45,10 +47,13 @@ import { PollCard } from "../components/poll-card";
 import { PostMedia } from "../components/post-item";
 import { HashtagText } from "../components/hashtag-text";
 import { Avatar } from "../components/avatar";
+import { LanguagePickerSheet } from "../components/language-picker-sheet";
+import { AppAlert } from "@/shared/components/app-alert";
+import { usePostTranslation } from "../hooks/use-post-translation";
 import { consumePostDetailSeed } from "../utils/post-detail-seed";
 import { publishFeedUpdate } from "../utils/feed-updates";
 
-const LIKE_COLOR = "#FF3040";
+const LIKE_COLOR = BrandColors.reaction;
 
 export default function PostDetailScreen({
   postId,
@@ -76,7 +81,7 @@ export default function PostDetailScreen({
   const [media, setMedia] = useState<MediaAttachment[]>(seed?.media ?? []);
   const [poll, setPoll] = useState<Poll | null>(seed?.poll ?? null);
   const [comments, setComments] = useState<CommentRow[]>([]);
-  const [page, setPage] = useState(0);
+  const commentCursor = useRef<string | undefined>(undefined);
   const [hasMore, setHasMore] = useState(false);
   // Full-screen loader only when nothing was seeded (deep link / direct nav);
   // comments get their own localized spinner so the post paints instantly.
@@ -84,6 +89,7 @@ export default function PostDetailScreen({
   const [commentsLoading, setCommentsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [body, setBody] = useState("");
   const [replyTo, setReplyTo] = useState<CommentRow | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -105,6 +111,16 @@ export default function PostDetailScreen({
   const [saved, setSaved] = useState(seed?.saved ?? false);
   const [shareCount, setShareCount] = useState(seed?.post.shareCount ?? 0);
 
+  // Translation — same per-post state as the feed card so the language
+  // pill, caption and picker behave identically here.
+  const tx = usePostTranslation(id ?? "", post?.body ?? null);
+
+  // Post options (···) dropdown — anchored to the nav button like the card's.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState({ top: 0, left: 0 });
+  const moreRef = useRef<React.ComponentRef<typeof Pressable>>(null);
+  const { width: winW, height: winH } = useWindowDimensions();
+
   const [authorMap, setAuthorMap] = useState<Map<string, ProfileSummary>>(
     () => new Map(seed?.author ? [[seed.author.id, seed.author]] : []),
   );
@@ -123,7 +139,7 @@ export default function PostDetailScreen({
     try {
       const [p, c] = await Promise.all([
         feedApi.getPost(id),
-        feedApi.comments(id, 0),
+        feedApi.comments(id),
       ]);
       const loadedPoll =
         p.post.postType === "POLL" ? await feedApi.getPoll(id) : null;
@@ -132,13 +148,14 @@ export default function PostDetailScreen({
       setMedia(p.media);
       setPoll(loadedPoll);
       setComments(c.items);
-      setPage(0);
-      setHasMore(c.items.length === 20);
+      commentCursor.current = c.nextCursor ?? undefined;
+      setHasMore(c.nextCursor != null);
       setViewerReaction(p.viewerReaction);
       setReactionCount(p.post.reactionCount);
       setSaved(p.saved);
       setShareCount(p.post.shareCount);
       setError(null);
+      setUnavailable(false);
       // Batch-resolve authors in the background — post author may already be
       // seeded; merge rather than replace so seeded data never pops out.
       const allIds = [
@@ -166,6 +183,10 @@ export default function PostDetailScreen({
         err.httpStatus === 403 ||
         err.httpStatus === 404;
       if (blocking) {
+        setUnavailable(
+          ApiError.isApiError(err) &&
+            (err.httpStatus === 403 || err.httpStatus === 404),
+        );
         setError(
           ApiError.isApiError(err) ? err.userMessage : "Failed to load post.",
         );
@@ -187,14 +208,13 @@ export default function PostDetailScreen({
     loadingMore.current = true;
     setPageError(null);
     try {
-      const next = page + 1;
-      const c = await feedApi.comments(id, next);
+      const c = await feedApi.comments(id, commentCursor.current);
       setComments((prev) => [
         ...prev,
         ...c.items.filter((i) => !prev.some((e) => e.id === i.id)),
       ]);
-      setPage(next);
-      setHasMore(c.items.length === 20);
+      commentCursor.current = c.nextCursor ?? undefined;
+      setHasMore(c.nextCursor != null);
       const summaries = await feedApi.authorSummaries([
         ...new Set(c.items.map((i) => i.authorId)),
       ]);
@@ -207,7 +227,7 @@ export default function PostDetailScreen({
     } finally {
       loadingMore.current = false;
     }
-  }, [hasMore, page, feedApi, id]);
+  }, [hasMore, feedApi, id]);
 
   useEffect(() => {
     if (post) {
@@ -290,6 +310,39 @@ export default function PostDetailScreen({
     });
   };
 
+  const closeMenu = () => setMenuOpen(false);
+  const openMenu = () => {
+    // Same anchoring recipe as the feed card's ⋯ dropdown.
+    setMenuPos({ top: Math.max(8, winH * 0.3), left: Math.max(8, winW - 208) });
+    setMenuOpen(true);
+    moreRef.current?.measureInWindow?.(
+      (x: number, y: number, w: number, h: number) => {
+        const MENU_W = 200;
+        const MENU_H = 80;
+        const left = Math.min(Math.max(8, x + w - MENU_W), winW - MENU_W - 8);
+        const below = y + h + 4;
+        const top = below + MENU_H > winH ? Math.max(8, y - MENU_H - 4) : below;
+        setMenuPos({ top, left });
+      },
+    );
+  };
+
+  const openProfile = (userId: string) => {
+    if (userId === session?.me.id) return;
+    onClose?.();
+    router.push(`/(app)/people/${userId}` as never);
+  };
+
+  const confirmDeleteComment = (c: CommentRow) =>
+    Alert.alert("Delete comment?", "This can't be undone.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: () => void deleteComment(c),
+      },
+    ]);
+
   const deleteComment = async (c: CommentRow) => {
     if (deleting.current.has(c.id)) return;
     deleting.current.add(c.id);
@@ -305,9 +358,82 @@ export default function PostDetailScreen({
     }
   };
 
-  if (loading) return <LoadingScreen />;
-  if (error || !post)
-    return <ErrorState message={error ?? "Post not found."} onRetry={load} />;
+  const navBar = (
+    <View style={[styles.navBar, { borderBottomColor: theme.border }]}>
+      <Pressable
+        onPress={() => (onClose ? onClose() : safeBack())}
+        hitSlop={8}
+        accessibilityLabel={commentsOnly ? "Close comments" : "Back"}
+        accessibilityRole="button"
+        style={[styles.backCircle, { backgroundColor: theme.backgroundElement }]}
+      >
+        <Ionicons
+          name={commentsOnly ? "close" : "chevron-back"}
+          size={20}
+          color={theme.text}
+        />
+      </Pressable>
+      <ThemedText style={styles.navTitle}>
+        {commentsOnly ? "Comments" : "Post"}
+      </ThemedText>
+      {commentsOnly || !post ? (
+        <View style={styles.navSpacer} />
+      ) : (
+        <Pressable
+          ref={moreRef}
+          onPress={() => (menuOpen ? closeMenu() : openMenu())}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Post options"
+          style={styles.moreBtn}
+        >
+          <Ionicons
+            name="ellipsis-horizontal"
+            size={20}
+            color={theme.text}
+          />
+        </Pressable>
+      )}
+    </View>
+  );
+
+  if (loading || error || !post) {
+    return (
+      <ThemedView style={styles.root}>
+        {!commentsOnly && <StatusBar style="auto" />}
+        <SafeAreaView
+          style={styles.safeArea}
+          edges={commentsOnly ? ["bottom"] : ["top", "bottom"]}
+        >
+          {navBar}
+          {loading ? (
+            <RowSkeleton rows={4} avatarSize={commentsOnly ? 34 : 42} label="Loading post" />
+          ) : unavailable ? (
+            <StateView
+              icon="eye-off-outline"
+              title="This post isn't available"
+              body="It may have been deleted, or you no longer have access to it."
+              secondaryLabel={commentsOnly ? undefined : "Go back"}
+              onSecondary={commentsOnly ? undefined : () => safeBack()}
+            />
+          ) : (
+            <StateView
+              icon="cloud-offline-outline"
+              tone="error"
+              title="Couldn't load this post"
+              body={error ?? "Please try again."}
+              actionLabel="Try again"
+              actionIcon="refresh"
+              onAction={() => {
+                setLoading(true);
+                void load();
+              }}
+            />
+          )}
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
 
   const author = authorOf(post.authorId);
   const authorName =
@@ -333,24 +459,7 @@ export default function PostDetailScreen({
         style={styles.safeArea}
         edges={commentsOnly ? ["bottom"] : ["top", "bottom"]}
       >
-        <View style={[styles.navBar, { borderBottomColor: theme.border }]}>
-          <Pressable
-            onPress={() => (onClose ? onClose() : safeBack())}
-            hitSlop={8}
-            accessibilityLabel={commentsOnly ? "Close comments" : "Back"}
-            accessibilityRole="button"
-            style={[
-              styles.backCircle,
-              { backgroundColor: theme.backgroundElement },
-            ]}
-          >
-            <Ionicons name="chevron-back" size={20} color={theme.text} />
-          </Pressable>
-          <ThemedText style={styles.navTitle}>
-            {commentsOnly ? "Comments" : "Post"}
-          </ThemedText>
-          <View style={styles.navSpacer} />
-        </View>
+        {navBar}
 
         <KeyboardAvoidingView
           style={styles.flex}
@@ -396,12 +505,18 @@ export default function PostDetailScreen({
                     { borderBottomColor: theme.border },
                   ]}
                 >
-                  <View style={styles.postHeader}>
+                  <Pressable
+                    style={styles.postHeader}
+                    onPress={() => openProfile(post.authorId)}
+                    disabled={post.authorId === session?.me.id}
+                    accessibilityRole="link"
+                    accessibilityLabel={`View ${authorName}'s profile`}
+                  >
                     <Avatar
                       name={authorName}
                       mediaId={author?.avatarMediaId}
                       userId={post.authorId}
-                      size={42}
+                      size={52}
                     />
                     <View style={styles.authorCopy}>
                       <ThemedText style={styles.postAuthor} numberOfLines={1}>
@@ -414,15 +529,52 @@ export default function PostDetailScreen({
                         {author?.username ? `@${author.username} · ` : ""}
                         {timeAgo(post.publishedAt)}
                       </ThemedText>
+                      {post.sponsored ? (
+                        <ThemedText
+                          style={styles.sponsoredMeta}
+                          themeColor="textSecondary"
+                        >
+                          Sponsored
+                        </ThemedText>
+                      ) : null}
                     </View>
-                  </View>
+                  </Pressable>
                   {post.title ? (
                     <ThemedText style={styles.postTitle}>
                       {post.title}
                     </ThemedText>
                   ) : null}
-                  {post.body && !poll ? (
-                    <HashtagText body={post.body} style={styles.postBody} />
+                  {tx.shownBody && !poll ? (
+                    <HashtagText body={tx.shownBody} style={styles.postBody} />
+                  ) : null}
+                  {tx.translation ? (
+                    <Pressable
+                      onPress={tx.toggleOriginal}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        tx.showOriginal
+                          ? `Show ${tx.languageName} translation`
+                          : "Show original post"
+                      }
+                      style={styles.txCaption}
+                    >
+                      <Ionicons
+                        name="language"
+                        size={13}
+                        color={theme.textSecondary}
+                      />
+                      <ThemedText
+                        style={[
+                          styles.txCaptionText,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        {tx.showOriginal
+                          ? `Show ${tx.languageName} translation`
+                          : `Translated to ${tx.languageName} · Show original`}
+                      </ThemedText>
+                    </Pressable>
                   ) : null}
                   {poll ? (
                     <PollCard
@@ -451,6 +603,28 @@ export default function PostDetailScreen({
                       ))}
                     </View>
                   )}
+
+                  {post.ctaUrl && post.ctaLabel ? (
+                    <Pressable
+                      onPress={() =>
+                        Linking.openURL(post.ctaUrl!).catch(() => {})
+                      }
+                      accessibilityRole="button"
+                      accessibilityLabel={post.ctaLabel}
+                      style={[styles.ctaButton, { borderColor: theme.primary }]}
+                    >
+                      <ThemedText
+                        style={[styles.ctaButtonText, { color: theme.primary }]}
+                      >
+                        {post.ctaLabel}
+                      </ThemedText>
+                      <Ionicons
+                        name="open-outline"
+                        size={14}
+                        color={theme.primary}
+                      />
+                    </Pressable>
+                  ) : null}
 
                   {/* Action row — like · reply · share · save */}
                   <View
@@ -481,6 +655,7 @@ export default function PostDetailScreen({
                         </ThemedText>
                       ) : null}
                     </Pressable>
+                    <View style={styles.actionSpacer} />
                     <Pressable
                       onPress={() => inputRef.current?.focus()}
                       style={styles.action}
@@ -499,6 +674,7 @@ export default function PostDetailScreen({
                         </ThemedText>
                       ) : null}
                     </Pressable>
+                    <View style={styles.actionSpacer} />
                     <Pressable
                       onPress={() => void share()}
                       style={styles.action}
@@ -520,7 +696,10 @@ export default function PostDetailScreen({
                     <View style={styles.actionSpacer} />
                     <Pressable
                       onPress={() => void toggleSave()}
-                      style={styles.action}
+                      style={({ pressed }) => [
+                        styles.action,
+                        pressed && styles.actionPressed,
+                      ]}
                       hitSlop={8}
                       accessibilityRole="button"
                       accessibilityLabel={saved ? "Unsave post" : "Save post"}
@@ -533,10 +712,41 @@ export default function PostDetailScreen({
                         }
                       />
                     </Pressable>
+                    {post.body ? (
+                      // Ghost icon, same as the feed card.
+                      <>
+                        <View style={styles.actionSpacer} />
+                        <Pressable
+                          onPress={tx.openSheet}
+                          disabled={tx.busy}
+                          style={({ pressed }) => [
+                            styles.action,
+                            (pressed || tx.busy) && styles.actionPressed,
+                          ]}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Translate post"
+                        testID="translate-button"
+                      >
+                        <Ionicons
+                          name="language"
+                          size={21}
+                          color={
+                            tx.translation && !tx.showOriginal
+                              ? theme.primary
+                              : theme.textSecondary
+                          }
+                        />
+                      </Pressable>
+                      </>
+                    ) : null}
                   </View>
 
                   {comments.length > 0 && (
-                    <ThemedText style={styles.commentsHeader}>
+                    <ThemedText
+                      style={styles.commentsHeader}
+                      themeColor="textSecondary"
+                    >
                       Replies
                     </ThemedText>
                   )}
@@ -555,15 +765,14 @@ export default function PostDetailScreen({
                   setReplyTo(c);
                   inputRef.current?.focus();
                 }}
-                onDelete={() => void deleteComment(c)}
+                onDelete={() => confirmDeleteComment(c)}
+                onOpenAuthor={() => openProfile(c.authorId)}
                 theme={theme}
               />
             )}
             ListEmptyComponent={
               commentsLoading ? (
-                <View style={styles.noCommentsWrap}>
-                  <ActivityIndicator size="small" color={BrandColors.primary} />
-                </View>
+                <RowSkeleton rows={3} avatarSize={34} label="Loading comments" />
               ) : (
                 <View style={styles.noCommentsWrap}>
                   <Ionicons
@@ -668,14 +877,76 @@ export default function PostDetailScreen({
                   <Ionicons
                     name="ellipsis-horizontal"
                     size={18}
-                    color="#FFFFFF"
+                    color={BrandColors.white}
                   />
                 ) : (
-                  <Ionicons name="arrow-up" size={19} color="#FFFFFF" />
+                  <Ionicons name="arrow-up" size={19} color={BrandColors.white} />
                 )}
               </Pressable>
             </View>
           </View>
+
+          {/* Post options (···) — anchored dropdown like the feed card's.
+              Save lives here only, not in the action row. */}
+          <Modal
+            visible={menuOpen}
+            transparent
+            animationType="fade"
+            statusBarTranslucent
+            onRequestClose={closeMenu}
+          >
+            <Pressable
+              style={styles.menuBackdrop}
+              onPress={closeMenu}
+              accessibilityLabel="Close menu"
+            />
+            <View
+              style={[
+                styles.menu,
+                {
+                  backgroundColor: theme.backgroundElement,
+                  borderColor: theme.border,
+                  top: menuPos.top,
+                  left: menuPos.left,
+                },
+              ]}
+            >
+              <Pressable
+                onPress={() => {
+                  closeMenu();
+                  void toggleSave();
+                }}
+                style={styles.menuItem}
+                accessibilityLabel={saved ? "Unsave post" : "Save post"}
+              >
+                <Ionicons
+                  name={saved ? "bookmark" : "bookmark-outline"}
+                  size={18}
+                  color={saved ? BrandColors.primary : theme.text}
+                />
+                <ThemedText
+                  style={[
+                    styles.menuText,
+                    saved ? { color: BrandColors.primary } : undefined,
+                  ]}
+                >
+                  {saved ? "Unsave" : "Save"}
+                </ThemedText>
+              </Pressable>
+            </View>
+          </Modal>
+
+          <LanguagePickerSheet
+            visible={tx.sheetOpen}
+            languages={tx.languages ?? []}
+            selectedCode={tx.selected}
+            onSelect={tx.select}
+            onClose={tx.closeSheet}
+            loading={tx.listLoading}
+            error={tx.listError}
+            onRetry={tx.loadLanguages}
+          />
+          <AppAlert {...tx.alertProps} />
         </KeyboardAvoidingView>
       </SafeAreaView>
     </ThemedView>
@@ -691,6 +962,7 @@ function CommentItem({
   isOwn,
   onReply,
   onDelete,
+  onOpenAuthor,
   theme,
 }: {
   comment: CommentRow;
@@ -701,6 +973,7 @@ function CommentItem({
   isOwn: boolean;
   onReply: () => void;
   onDelete: () => void;
+  onOpenAuthor: () => void;
   theme: ReturnType<typeof useTheme>;
 }) {
   return (
@@ -717,19 +990,25 @@ function CommentItem({
           style={[styles.replyLine, { backgroundColor: theme.border }]}
         />
       ) : null}
-      <View style={styles.commentAvatarCol}>
+      <Pressable
+        style={styles.commentAvatarCol}
+        onPress={onOpenAuthor}
+        disabled={isOwn}
+        accessibilityRole="link"
+        accessibilityLabel={`View ${authorName}'s profile`}
+      >
         <Avatar
           name={authorName}
           mediaId={author?.avatarMediaId}
           userId={comment.authorId}
-          size={34}
+          size={40}
         />
         {!isReply && hasReplies ? (
           <View
             style={[styles.threadLine, { backgroundColor: theme.border }]}
           />
         ) : null}
-      </View>
+      </Pressable>
       <View style={styles.commentBody}>
         <View style={styles.commentMetaRow}>
           <ThemedText style={styles.commentAuthor} numberOfLines={1}>
@@ -810,6 +1089,20 @@ const styles = StyleSheet.create({
   authorCopy: { flex: 1, minWidth: 0, gap: 1 },
   postAuthor: { fontSize: 15, fontWeight: "700" },
   postMeta: { fontSize: 13 },
+  sponsoredMeta: { fontSize: 12, fontWeight: "600", marginTop: 1 },
+  ctaButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "flex-start",
+    gap: 6,
+    marginTop: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 14,
+    borderWidth: 1.5,
+    borderRadius: BorderRadius.full,
+  },
+  ctaButtonText: { fontSize: 13, fontWeight: "600" },
   postTitle: { fontSize: 16, fontWeight: "700", marginBottom: 4, marginTop: 4 },
   postBody: { fontSize: 15, lineHeight: 22 },
   tagRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
@@ -817,13 +1110,40 @@ const styles = StyleSheet.create({
   actions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 30,
     marginTop: Spacing.three,
     paddingTop: Spacing.two,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  action: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 28 },
-  actionSpacer: { flex: 1 },
+  // Same adaptive-gap pattern as the feed card: spacers shrink before the
+  // actions do as counts widen.
+  actionSpacer: { width: 16, flexShrink: 1 },
+  action: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 28, flexShrink: 0 },
+  actionPressed: { opacity: 0.55 },
+  txCaption: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    alignSelf: "flex-start",
+    marginTop: Spacing.two,
+  },
+  txCaptionText: { fontSize: 12, lineHeight: 17, fontWeight: "600" },
+  moreBtn: { padding: 4 },
+  menuBackdrop: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
+  menu: {
+    position: "absolute",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: BorderRadius.md,
+    paddingVertical: 4,
+    minWidth: 190,
+  },
+  menuItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  menuText: { fontSize: 15, fontWeight: "500" },
   count: { fontSize: 14, fontWeight: "500" },
   commentsHeader: {
     fontSize: 12,
@@ -831,7 +1151,6 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
     letterSpacing: 0.5,
     marginTop: Spacing.three,
-    color: "#8E8E93",
   },
   comment: {
     flexDirection: "row",
@@ -840,12 +1159,12 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two + 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  replyIndent: { paddingLeft: Spacing.four + 44 },
-  commentAvatarCol: { width: 34, alignItems: "center", alignSelf: "stretch" },
+  replyIndent: { paddingLeft: Spacing.four + 50 },
+  commentAvatarCol: { width: 40, alignItems: "center", alignSelf: "stretch" },
   threadLine: { width: 2, flexGrow: 1, marginTop: 4, borderRadius: 1 },
   replyLine: {
     position: "absolute",
-    left: Spacing.four + 16,
+    left: Spacing.four + 19,
     top: 0,
     bottom: 0,
     width: 2,

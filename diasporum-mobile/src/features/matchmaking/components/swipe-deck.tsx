@@ -1,18 +1,17 @@
 /**
- * SwipeDeck — an immersive card deck with the active profile's details beneath it.
- * Horizontal drags own the card; vertical drags remain with the surrounding ScrollView.
+ * SwipeDeck — one immersive portrait profile card at a time. Horizontal drags
+ * own the card (left = pass, right = like); tapping cycles through the
+ * member's authorised photos; the info control opens the full profile —
+ * including safety options — on its own route.
  */
 
 import React, { useMemo } from "react";
 import {
   ActivityIndicator,
   Animated,
-  Easing,
   PanResponder,
   Pressable,
-  ScrollView,
   StyleSheet,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { Image } from "expo-image";
@@ -22,102 +21,36 @@ import { router } from "expo-router";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
-import {
-  ACTIVITY_LEVELS,
-  EDUCATION,
-  INTENTIONS,
-  optionLabel,
-} from "../types/matchmaking-options";
+import { EDUCATION, optionLabel } from "../types/matchmaking-options";
 import type {
   PublicMatchmakingProfile,
   SwipeAction,
 } from "../types/matchmaking-types";
-import { ProfileDetails } from "./candidate-profile";
-import { SafetySheet } from "./matchmaking-ui";
-import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
+import { PresenceBadge } from "./presence-badge";
 
 const SWIPE_FRACTION = 0.28;
 const VELOCITY_FLING = 0.7;
-
-/** Pulsing caret that hints the active card's details continue below. */
-function ScrollHintChevron() {
-  const theme = useTheme();
-  const [drift] = React.useState(() => new Animated.Value(0));
-  React.useEffect(() => {
-    const pulse = Animated.loop(
-      Animated.sequence([
-        Animated.timing(drift, {
-          toValue: 1,
-          duration: 650,
-          easing: Easing.inOut(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.timing(drift, {
-          toValue: 0,
-          duration: 650,
-          easing: Easing.inOut(Easing.quad),
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    pulse.start();
-    return () => pulse.stop();
-  }, [drift]);
-  return (
-    <Animated.View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={{
-        opacity: drift.interpolate({
-          inputRange: [0, 1],
-          outputRange: [0.45, 1],
-        }),
-        transform: [
-          {
-            translateY: drift.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, 7],
-            }),
-          },
-        ],
-      }}
-    >
-      <Ionicons name="chevron-down" size={24} color={theme.textSecondary} />
-    </Animated.View>
-  );
-}
 
 function DeckCardContent({
   profile,
   photoIndex,
 }: {
   profile: PublicMatchmakingProfile;
-  /** Set on the interactive top card — enables indicator dots. */
+  /** Set on the interactive top card — enables the photo counter. */
   photoIndex?: number;
 }) {
   const theme = useTheme();
   const [failedPhoto, setFailedPhoto] = React.useState<string | null>(null);
   const photos = (profile.photos ?? []).filter((p) => p.url);
   const activeUrl = photos[photoIndex ?? 0]?.url ?? profile.photoUrl;
-  const showDots = photoIndex != null && photos.length > 1;
-  const intention = optionLabel(profile.relationshipIntention, INTENTIONS, "");
-  const chips = [
-    ...new Set([
-      intention,
-      profile.occupation,
-      ...(profile.interests ?? []).slice(0, 2),
-      optionLabel(profile.educationLevel, EDUCATION, ""),
-      optionLabel(profile.activityLevel, ACTIVITY_LEVELS, ""),
-      profile.heightCm ? `${profile.heightCm} cm` : null,
-    ]),
-  ]
-    .filter(
-      (chip): chip is string =>
-        Boolean(chip) &&
-        chip !== "Prefer not to say" &&
-        chip !== "Not specified",
-    )
-    .slice(0, 3);
+  const photoCount = photos.length || (profile.photoUrl ? 1 : 0);
+  const showCounter = photoIndex != null && photoCount > 1;
+  const education = optionLabel(profile.educationLevel, EDUCATION, "");
+  const facts: { icon: keyof typeof Ionicons.glyphMap; value: string }[] = [];
+  if (profile.occupation)
+    facts.push({ icon: "briefcase-outline", value: profile.occupation });
+  if (education && education !== "Prefer not to say")
+    facts.push({ icon: "school-outline", value: education });
 
   return (
     <View
@@ -160,21 +93,21 @@ function DeckCardContent({
           <ThemedText themeColor="textSecondary">Photo kept private</ThemedText>
         </View>
       )}
-      {showDots ? (
+      <View style={styles.presenceSlot} pointerEvents="none">
+        <PresenceBadge
+          online={profile.online}
+          lastActiveAt={profile.lastActiveAt}
+        />
+      </View>
+      {showCounter ? (
         <View
-          style={styles.dots}
+          style={styles.photoCounter}
           pointerEvents="none"
           accessibilityLabel={`Photo ${(photoIndex ?? 0) + 1} of ${photos.length}`}
         >
-          {photos.map((_, index) => (
-            <View
-              key={index}
-              style={[
-                styles.dot,
-                index === (photoIndex ?? 0) && styles.dotActive,
-              ]}
-            />
-          ))}
+          <ThemedText style={styles.photoCounterText}>
+            {(photoIndex ?? 0) + 1}/{photos.length}
+          </ThemedText>
         </View>
       ) : null}
       <LinearGradient
@@ -210,12 +143,21 @@ function DeckCardContent({
             </ThemedText>
           </View>
         ) : null}
-        {chips.length ? (
-          <View style={styles.chipRow}>
-            {chips.map((chip) => (
-              <View key={chip} style={styles.chip}>
-                <ThemedText style={styles.chipText} numberOfLines={1}>
-                  {chip}
+        {facts.length ? (
+          <View style={styles.factRow}>
+            {facts.map((fact) => (
+              <View key={fact.icon} style={styles.factItem}>
+                <Ionicons
+                  name={fact.icon}
+                  size={15}
+                  color="rgba(255,255,255,0.88)"
+                />
+                <ThemedText
+                  style={styles.factText}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
+                  {fact.value}
                 </ThemedText>
               </View>
             ))}
@@ -241,8 +183,6 @@ export const SwipeDeck = React.forwardRef<
       profile: PublicMatchmakingProfile,
       action: SwipeAction,
     ) => Promise<void> | void;
-    /** Called after a member is blocked so the card leaves the deck. */
-    onBlocked?: (profile: PublicMatchmakingProfile) => void;
     /**
      * Set after a successful rewind — the restored card slides back in from
      * this edge: "left" for a rewound pass, "right" for a rewound like.
@@ -253,23 +193,15 @@ export const SwipeDeck = React.forwardRef<
     empty?: React.ReactNode;
   }
 >(function SwipeDeck(
-  { items, acting, onSwipe, onBlocked, rewindDirection, onRewindConsumed, empty },
+  { items, acting, onSwipe, rewindDirection, onRewindConsumed, empty },
   ref,
 ) {
-  const theme = useTheme();
-  const api = useMatchmakingApi();
-  const [safetyOpen, setSafetyOpen] = React.useState(false);
-  const { width, height } = useWindowDimensions();
-  const threshold = width * SWIPE_FRACTION;
-  const topItem = items[0];
-  const nextItem = items[1];
-  const cardHeight = Math.min(610, Math.max(430, height * 0.64));
-  const scrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
-
   const [position] = React.useState(() => new Animated.ValueXY());
   const flyingRef = React.useRef(false);
   const [flying, setFlying] = React.useState(false);
   const [photoIndex, setPhotoIndex] = React.useState(0);
+  const topItem = items[0];
+  const nextItem = items[1];
   // Reset the gallery position when the top card changes (render-time sync).
   const [photoOwner, setPhotoOwner] = React.useState(topItem?.userId);
   if (topItem?.userId !== photoOwner) {
@@ -290,14 +222,13 @@ export const SwipeDeck = React.forwardRef<
       position.stopAnimation();
     };
   }, [position]);
-  const latest = React.useRef({ topItem, acting, onSwipe, threshold, width });
+  const latest = React.useRef({ topItem, acting, onSwipe });
+  const [width, setWidth] = React.useState(0);
+  const threshold = width * SWIPE_FRACTION;
 
   React.useEffect(() => {
-    latest.current = { topItem, acting, onSwipe, threshold, width };
+    latest.current = { topItem, acting, onSwipe };
   });
-  React.useEffect(() => {
-    scrollRef.current?.scrollTo({ y: 0, animated: false });
-  }, [topItem?.userId]);
 
   const openProfile = React.useCallback(() => {
     const target = latest.current.topItem;
@@ -320,12 +251,12 @@ export const SwipeDeck = React.forwardRef<
         topItem: target,
         acting: busy,
         onSwipe: send,
-        width: w,
       } = latest.current;
       if (!target || busy || flyingRef.current) return;
       pendingRewind.current = null;
       flyingRef.current = true;
       setFlying(true);
+      const w = Math.max(width, 1);
       const finish = () => {
         position.stopAnimation();
         position.setValue({ x: 0, y: 0 });
@@ -353,7 +284,7 @@ export const SwipeDeck = React.forwardRef<
         }
       })();
     },
-    [position],
+    [position, width],
   );
 
   // The decision buttons reuse the same fly-out animation as a drag.
@@ -367,7 +298,7 @@ export const SwipeDeck = React.forwardRef<
   // left through: passes exit left, likes exit right.
   React.useEffect(() => {
     const from = pendingRewind.current;
-    if (!from || !topItem) return;
+    if (!from || !topItem || !width) return;
     pendingRewind.current = null;
     position.setValue({
       x: from === "left" ? -(width + 160) : width + 160,
@@ -382,7 +313,7 @@ export const SwipeDeck = React.forwardRef<
     onRewindConsumed?.();
     // Only top-card identity changes may trigger the return animation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topItem?.userId]);
+  }, [topItem?.userId, width]);
 
   const shouldMove = React.useCallback(
     (_e: unknown, g: { dx: number; dy: number }) =>
@@ -401,7 +332,7 @@ export const SwipeDeck = React.forwardRef<
   );
   const onRelease = React.useCallback(
     (_e: unknown, g: { dx: number; vx: number }) => {
-      const t = latest.current.threshold;
+      const t = threshold;
       if (g.dx > t || (g.dx > 20 && g.vx > VELOCITY_FLING)) {
         fly(1);
       } else if (g.dx < -t || (g.dx < -20 && g.vx < -VELOCITY_FLING)) {
@@ -415,7 +346,7 @@ export const SwipeDeck = React.forwardRef<
         }).start();
       }
     },
-    [fly, position],
+    [fly, position, threshold],
   );
 
   const responder = useMemo(
@@ -434,22 +365,22 @@ export const SwipeDeck = React.forwardRef<
   );
 
   const rotate = position.x.interpolate({
-    inputRange: [-width / 2, 0, width / 2],
+    inputRange: [-width / 2 || -200, 0, width / 2 || 200],
     outputRange: ["-10deg", "0deg", "10deg"],
     extrapolate: "clamp",
   });
   const likeOpacity = position.x.interpolate({
-    inputRange: [0, threshold * 0.35, threshold],
+    inputRange: [0, threshold * 0.35, threshold || 1],
     outputRange: [0, 0.4, 1],
     extrapolate: "clamp",
   });
   const passOpacity = position.x.interpolate({
-    inputRange: [-threshold, -threshold * 0.35, 0],
+    inputRange: [-(threshold || 1), -threshold * 0.35, 0],
     outputRange: [1, 0.4, 0],
     extrapolate: "clamp",
   });
   const deckProgress = position.x.interpolate({
-    inputRange: [-threshold, 0, threshold],
+    inputRange: [-(threshold || 1), 0, threshold || 1],
     outputRange: [1, 0, 1],
     extrapolate: "clamp",
   });
@@ -469,15 +400,11 @@ export const SwipeDeck = React.forwardRef<
   if (!topItem) return <View style={styles.deck}>{empty}</View>;
 
   return (
-    <>
-      <ScrollView
-      ref={scrollRef}
+    <View
       style={styles.deck}
-      contentContainerStyle={styles.scrollContent}
-      showsVerticalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
+      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
     >
-      <View style={[styles.deckArea, { height: cardHeight }]}>
+      <View style={styles.deckArea}>
         {nextItem ? (
           <Animated.View
             style={[
@@ -523,16 +450,17 @@ export const SwipeDeck = React.forwardRef<
             <DeckCardContent profile={topItem} photoIndex={photoIndex} />
           </Pressable>
           <Pressable
-            onPress={() => setSafetyOpen(true)}
+            onPress={openProfile}
+            disabled={acting || flying}
             accessibilityRole="button"
-            accessibilityLabel={`Safety options for ${topItem.displayName}`}
-            hitSlop={8}
+            accessibilityLabel={`View ${topItem.displayName}'s profile`}
+            hitSlop={6}
             style={({ pressed }) => [
-              styles.cardSafetyButton,
+              styles.infoButton,
               pressed && { opacity: 0.65 },
             ]}
           >
-            <Ionicons name="ellipsis-horizontal" size={22} color="#fff" />
+            <Ionicons name="information" size={19} color="#fff" />
           </Pressable>
           <Animated.View
             style={[styles.stamp, styles.stampLike, { opacity: likeOpacity }]}
@@ -558,62 +486,17 @@ export const SwipeDeck = React.forwardRef<
           </View>
         ) : null}
       </View>
-
-      <View style={styles.scrollHint} pointerEvents="none">
-        <ScrollHintChevron />
-      </View>
-      <View style={styles.detailsWrap}>
-        <ProfileDetails profile={topItem} showHero={false} />
-        <Pressable
-          onPress={openProfile}
-          accessibilityRole="button"
-          accessibilityLabel={`Open ${topItem.displayName}'s full profile`}
-          style={({ pressed }) => [
-            styles.fullProfileButton,
-            {
-              borderColor: theme.border,
-              backgroundColor: theme.backgroundElement,
-            },
-            pressed && { opacity: 0.7 },
-          ]}
-        >
-          <ThemedText
-            style={[styles.fullProfileText, { color: theme.primary }]}
-          >
-            View full profile & safety options
-          </ThemedText>
-          <Ionicons name="arrow-forward" size={18} color={theme.primary} />
-        </Pressable>
-      </View>
-      </ScrollView>
-      <SafetySheet
-        visible={safetyOpen}
-        onClose={() => setSafetyOpen(false)}
-        disabled={acting}
-        onReport={(reason, details) =>
-          api.reportProfile(topItem.userId, reason, details)
-        }
-        onBlock={async () => {
-          await api.block(topItem.userId);
-          setSafetyOpen(false);
-          onBlocked?.(topItem);
-        }}
-      />
-    </>
+    </View>
   );
 });
 
 const styles = StyleSheet.create({
   deck: { flex: 1 },
-  scrollContent: {
-    paddingHorizontal: Spacing.three * 0.3,
-    paddingBottom: Spacing.six,
-  },
   deckArea: {
+    flex: 1,
     width: "100%",
     maxWidth: 520,
     alignSelf: "center",
-    marginTop: Spacing.one,
   },
   cardSlot: {
     position: "absolute",
@@ -623,19 +506,6 @@ const styles = StyleSheet.create({
     bottom: 0,
   },
   cardPressable: { flex: 1 },
-  cardSafetyButton: {
-    position: "absolute",
-    top: 14,
-    right: 14,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.48)",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,255,255,0.24)",
-  },
   cardInner: {
     flex: 1,
     borderRadius: 28,
@@ -655,30 +525,29 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  presenceSlot: {
+    position: "absolute",
+    top: 14,
+    left: 14,
+    zIndex: 2,
+  },
+  photoCounter: {
+    position: "absolute",
+    top: 14,
+    right: 14,
+    zIndex: 2,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    backgroundColor: "rgba(0,0,0,0.55)",
+  },
+  photoCounterText: { color: "#fff", fontSize: 11, fontWeight: "700" },
   cardScrim: {
     position: "absolute",
     left: 0,
     right: 0,
     bottom: 0,
-    height: 260,
-  },
-  dots: {
-    position: "absolute",
-    top: 14,
-    left: 14,
-    zIndex: 2,
-    flexDirection: "row",
-    gap: 6,
-  },
-  dot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: "rgba(255,255,255,0.5)",
-  },
-  dotActive: {
-    width: 18,
-    backgroundColor: "#fff",
+    height: 240,
   },
   cardInfo: {
     position: "absolute",
@@ -686,6 +555,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     padding: Spacing.four,
+    paddingRight: Spacing.four + 44,
     gap: Spacing.two,
   },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 7 },
@@ -698,17 +568,37 @@ const styles = StyleSheet.create({
   },
   locationRow: { flexDirection: "row", alignItems: "center", gap: 4 },
   cardSub: { color: "rgba(255,255,255,0.9)", fontSize: 14, fontWeight: "500" },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 7, marginTop: 3 },
-  chip: {
-    backgroundColor: "rgba(255,255,255,0.17)",
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    maxWidth: "82%",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,255,255,0.2)",
+  factRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.three,
+    marginTop: 2,
   },
-  chipText: { color: "#fff", fontSize: 12, fontWeight: "600" },
+  factItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    flexShrink: 1,
+  },
+  factText: {
+    color: "rgba(255,255,255,0.92)",
+    fontSize: 13,
+    fontWeight: "600",
+    flexShrink: 1,
+  },
+  infoButton: {
+    position: "absolute",
+    right: 16,
+    bottom: 18,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.22)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255,255,255,0.45)",
+  },
   stamp: {
     position: "absolute",
     top: 38,
@@ -742,27 +632,4 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(0,0,0,0.65)",
   },
   pendingText: { color: "#fff", fontSize: 12 },
-  scrollHint: {
-    alignItems: "center",
-    justifyContent: "center",
-    paddingTop: Spacing.one,
-    paddingBottom: Spacing.two,
-  },
-  detailsWrap: {
-    width: "100%",
-    maxWidth: 560,
-    alignSelf: "center",
-    gap: Spacing.three,
-  },
-  fullProfileButton: {
-    minHeight: 52,
-    borderRadius: BorderRadius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-  },
-  fullProfileText: { fontSize: 14, fontWeight: "700" },
 });

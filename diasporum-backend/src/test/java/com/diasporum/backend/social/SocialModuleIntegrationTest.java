@@ -48,6 +48,7 @@ class SocialModuleIntegrationTest {
                     .asCompatibleSubstituteFor("postgres"));
 
     @Autowired SocialApi api;
+    @Autowired com.diasporum.backend.notifications.NotificationsApi notifications;
     @Autowired SocialService social;
     @Autowired ApplicationContext ctx;
     @Autowired JdbcTemplate jdbc;
@@ -61,7 +62,8 @@ class SocialModuleIntegrationTest {
 
     @BeforeEach
     void clean() {
-        for (String t : new String[]{"friendships", "user_follows", "user_blocks",
+        for (String t : new String[]{"notifications", "outbox_events", "friendships",
+                "user_follows", "user_blocks",
                 "user_mutes", "user_privacy_settings",
                 "external_identities", "profiles"}) {
             jdbc.update("DELETE FROM " + t);
@@ -114,7 +116,7 @@ class SocialModuleIntegrationTest {
 
     @Test
     void friendshipDirectAndMatchmaking() {
-        social.addFriend(u1, u2);
+        social.follow(u1, u2);
         social.follow(u2, u1);
         assertFalse(api.isFriend(u1, u2));         // reciprocal follows stay separate
         api.establishMatchmakingFriendship(u1, u3);
@@ -190,7 +192,7 @@ class SocialModuleIntegrationTest {
         social.follow(u3, u2);
         assertEquals(2, api.followerCount(u2));
         assertEquals(1, api.followingCount(u1));
-        social.addFriend(u1, u3);
+        social.follow(u1, u3);
         social.follow(u3, u1);                     // reciprocal → mutual connection only
         assertEquals(0, api.friendCount(u1));
         api.establishMatchmakingFriendship(u1, u3);
@@ -224,5 +226,137 @@ class SocialModuleIntegrationTest {
                 Integer.class, u1, u2, u1, u2);
         assertEquals(1, n);                       // race-safe: exactly one connection
         assertTrue(api.isFriend(u1, u2));
+    }
+
+    @Test
+    void newFollowNotifiesTargetOnceThroughNotificationsApi() {
+        social.follow(u1, u2);
+        social.follow(u1, u2);                    // duplicate: no second notification
+        social.unfollow(u1, u2);
+        social.follow(u1, u2);                    // refollow: deduped per pair
+        assertEquals(java.util.List.of("FOLLOW"), jdbc.queryForList("SELECT type::text"
+                + " FROM notifications WHERE recipient_user_id=?", String.class, u2));
+        assertEquals(u1, jdbc.queryForObject("SELECT target_id FROM notifications"
+                + " WHERE recipient_user_id=?", UUID.class, u2));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM notifications"
+                + " WHERE recipient_user_id=?", Integer.class, u1));
+    }
+
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor as(UUID u) {
+        return authentication(new UsernamePasswordAuthenticationToken(new DiasporumUserPrincipal(
+                u, UUID.randomUUID(), u + "@test.com", List.of()), null, List.of()));
+    }
+
+    @Test
+    void batchedRelationshipsMatchSingleLookupsAndDropViewer() throws Exception {
+        social.follow(u1, u2);
+        social.follow(u2, u1);
+        social.follow(u3, u1);
+        social.block(u1, u3);                     // severs u3 -> u1
+        var map = api.relationships(u1, List.of(u2, u3, u1, u2));
+        assertEquals(2, map.size());              // viewer and duplicate dropped
+        assertEquals(api.relationship(u1, u2), map.get(u2));
+        assertTrue(map.get(u2).mutual());
+        assertTrue(map.get(u3).blockedByMe());
+        assertFalse(map.get(u3).followedBy());
+        // Blocked-BY is never disclosed: u3 sees plain no-edges for u1.
+        assertEquals(new SocialApi.RelationshipView(false, false, false, false, false),
+                api.relationships(u3, List.of(u1)).get(u1));
+        mvc.perform(get("/api/v1/social/relationships").param("ids", u2 + "," + u3).with(as(u1)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items['" + u2 + "'].mutual").value(true))
+                .andExpect(jsonPath("$.items['" + u3 + "'].blockedByMe").value(true));
+        var tooMany = String.join(",", java.util.stream.Stream.generate(UUID::randomUUID)
+                .limit(101).map(UUID::toString).toList());
+        mvc.perform(get("/api/v1/social/relationships").param("ids", tooMany).with(as(u1)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("TOO_MANY_IDS"));
+    }
+
+    @Test
+    void profileViewHidesTargetsThatBlockedTheViewer() throws Exception {
+        social.follow(u2, u1);
+        mvc.perform(get("/api/v1/social/profiles/" + u1).with(as(u2)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.profile.id").value(u1.toString()))
+                .andExpect(jsonPath("$.followerCount").value(1))
+                .andExpect(jsonPath("$.relationship.following").value(true));
+        social.block(u1, u2);
+        mvc.perform(get("/api/v1/social/profiles/" + u1).with(as(u2)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("USER_NOT_FOUND"));
+        // The blocker still sees the card so they can unblock.
+        mvc.perform(get("/api/v1/social/profiles/" + u2).with(as(u1)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.relationship.blockedByMe").value(true));
+        mvc.perform(get("/api/v1/social/profiles/" + UUID.randomUUID()).with(as(u1)))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void suggestionsRankFollowersThenFriendsOfFollowsAndSkipBlocks() throws Exception {
+        UUID u4 = user("s4");
+        UUID u5 = user("s5");
+        social.follow(u1, u2);                    // u1 follows u2
+        social.follow(u2, u3);                    // u2 follows u3 -> suggest u3 (1 mutual)
+        social.follow(u4, u1);                    // u4 follows u1, not followed back
+        social.follow(u2, u5);
+        social.block(u5, u1);                     // blocked by u5: never suggested
+        var items = social.suggestions(u1, 10);
+        assertEquals(List.of(u4, u3), items.stream().map(i -> i.profile().id()).toList());
+        assertTrue(items.get(0).followsYou());
+        assertEquals(1, items.get(1).mutualCount());
+        mvc.perform(get("/api/v1/social/suggestions").with(as(u1)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].profile.id").value(u4.toString()))
+                .andExpect(jsonPath("$.items[0].followsYou").value(true));
+    }
+
+    @Test
+    void notificationInboxListsReadsAndHidesBlockedActors() throws Exception {
+        social.follow(u1, u2);
+        social.follow(u3, u2);
+        mvc.perform(get("/api/v1/notifications/unread-count").with(as(u2)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unread").value(2));
+        // Realtime badge ping enqueued for the recipient only.
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE"
+                + " event_type='NOTIFICATION_CREATED' AND aggregate_id=?", Integer.class, u2));
+        var first = mvc.perform(get("/api/v1/notifications").param("size", "1").with(as(u2)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].type").value("FOLLOW"))
+                .andExpect(jsonPath("$.items[0].read").value(false))
+                .andExpect(jsonPath("$.nextCursor").isNotEmpty())
+                .andReturn().getResponse().getContentAsString();
+        String cursor = first.replaceAll(".*\"nextCursor\":\"([^\"]+)\".*", "$1");
+        String id = first.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+        mvc.perform(get("/api/v1/notifications").param("cursor", cursor).with(as(u2)))
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist());
+        mvc.perform(post("/api/v1/notifications/" + id + "/read").with(as(u1)))
+                .andExpect(status().isNotFound());   // not the recipient
+        mvc.perform(post("/api/v1/notifications/" + id + "/read").with(as(u2)))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/v1/notifications/unread-count").with(as(u2)))
+                .andExpect(jsonPath("$.unread").value(1));
+        social.block(u2, u1);                     // hides u1's (still unread) follow
+        mvc.perform(get("/api/v1/notifications").with(as(u2)))
+                .andExpect(jsonPath("$.items.length()").value(1));
+        mvc.perform(get("/api/v1/notifications/unread-count").with(as(u2)))
+                .andExpect(jsonPath("$.unread").value(0));
+        social.unblock(u2, u1);
+        mvc.perform(post("/api/v1/notifications/read-all").with(as(u2)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.updated").value(1));
+        mvc.perform(get("/api/v1/notifications").param("cursor", "garbage").with(as(u2)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_CURSOR"));
+        // A blocked pair never produces a new notification at all.
+        social.block(u1, u3);
+        notifications.notifyFrom(u3, u1, "FOLLOW", "t", "b", "USER", u3, "blocked-pair");
+        notifications.notifyFrom(u1, u1, "FOLLOW", "t", "b", "USER", u1, "self");
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM notifications"
+                + " WHERE recipient_user_id=?", Integer.class, u1));
     }
 }

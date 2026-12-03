@@ -7,6 +7,7 @@ import {
   countsSummary,
   eventDayBadge,
   formatEventDate,
+  formatEventTime,
   isValidDate,
   isValidTime,
   isValidTimezone,
@@ -69,6 +70,21 @@ describe("formatEventDate", () => {
 
   it("returns an empty string for invalid instants", () => {
     expect(formatEventDate("not-an-instant", "UTC")).toBe("");
+  });
+});
+
+describe("formatEventTime", () => {
+  it("formats weekday + time in the event's timezone", () => {
+    expect(formatEventTime("2026-11-20T17:30:00Z", "Europe/Berlin")).toBe(
+      "Fri · 18:30",
+    );
+    expect(formatEventTime("2026-11-20T17:30:00Z", "America/New_York")).toBe(
+      "Fri · 12:30",
+    );
+  });
+
+  it("returns an empty string for invalid instants", () => {
+    expect(formatEventTime("nope", "UTC")).toBe("");
   });
 });
 

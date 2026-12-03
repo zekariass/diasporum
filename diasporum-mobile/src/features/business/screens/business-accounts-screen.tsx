@@ -14,9 +14,9 @@ import * as SecureStore from "expo-secure-store";
 import { useFocusEffect, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
+import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
 import { ThemedView } from "@/components/themed-view";
 import { ApiError } from "@/core/api/api-error";
-import { safeBack } from "@/core/navigation/safe-back";
 import { useSession } from "@/core/session/session-provider";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { PrimaryButton } from "@/shared/components/primary-button";
@@ -130,11 +130,8 @@ export default function BusinessAccountsScreen() {
       <StatusBar style="auto" />
       <SafeAreaView style={styles.safeArea} edges={["top"]}>
         <View style={[styles.nav, { borderBottomColor: theme.border }]}>
-          <Pressable onPress={safeBack} hitSlop={8} accessibilityLabel="Back">
-            <Ionicons name="arrow-back" size={24} color={theme.text} />
-          </Pressable>
+          <NavBackCluster />
           <ThemedText style={styles.navTitle}>Business Workspace</ThemedText>
-          <View style={styles.navSpacer} />
         </View>
 
         <ScrollView
@@ -357,11 +354,11 @@ const styles = StyleSheet.create({
     minHeight: 56,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    gap: Spacing.two,
     borderBottomWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: Spacing.four,
   },
-  navTitle: { fontSize: 16, fontWeight: "700" },
+  navTitle: { flex: 1, fontSize: 16, fontWeight: "700" },
   navSpacer: { width: 24 },
   content: { flexGrow: 1, padding: Spacing.four, paddingBottom: Spacing.six },
   heading: { marginBottom: Spacing.four },

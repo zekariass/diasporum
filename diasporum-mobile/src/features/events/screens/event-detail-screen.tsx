@@ -1,11 +1,15 @@
 /**
  * EventDetailScreen — full event view with RSVP controls, save/unsave,
  * participant preview, organizer info and manager lifecycle actions.
+ * Ticketed events (non-empty GET /ticket-types) also get a Tickets section,
+ * a real price chip and a sticky "Get tickets" bar that opens the picker and
+ * continues to checkout after the reservation.
  * Route: /(app)/events/[id]
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Linking,
   Platform,
@@ -25,6 +29,7 @@ import { safeBack } from "@/core/navigation/safe-back";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
+import { AppAlert, useAppAlert } from "@/shared/components/app-alert";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
@@ -35,8 +40,20 @@ import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import type { EventDetail, RsvpStatus } from "../types/event-types";
 import { eventDayBadge, formatEventDate } from "../utils/event-time";
-import { addEventToCalendar } from "../utils/event-calendar";
+import {
+  addEventToCalendar,
+  hasCalendarEntry,
+} from "../utils/event-calendar";
 import { EventCover } from "../components/event-cover";
+import { TicketPickerSheet } from "../components/ticket-picker-sheet";
+import { useTicketApi } from "../hooks/use-ticket-api";
+import type { Reservation, TicketType } from "../types/ticket-types";
+import {
+  allUnavailable,
+  availability,
+  formatPrice,
+  priceSummary,
+} from "../utils/ticket-order-state";
 
 // Must stay within the moderation module's accepted reason set
 // (ModerationService.REASONS) or the backend rejects with INVALID_REPORT_REASON.
@@ -55,16 +72,35 @@ export default function EventDetailScreen() {
   const router = useRouter();
   const { apiClient } = useSession();
   const eventApi = React.useMemo(() => createEventApi(apiClient), [apiClient]);
+  const ticketApi = useTicketApi();
+  const { show: showAlert, alertProps } = useAppAlert();
 
   const [detail, setDetail] = useState<EventDetail | null>(null);
+  const [ticketTypes, setTicketTypes] = useState<TicketType[]>([]);
+  const [myTicketCount, setMyTicketCount] = useState(0);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [resumeBusy, setResumeBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rsvpBusy, setRsvpBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [participantNames, setParticipantNames] = useState<string[]>([]);
+  const [calAdded, setCalAdded] = useState(false);
+  const calBusy = useRef(false);
   // Snapshot at mount: "started" only needs an approximate current time.
   const [now] = useState(() => Date.now());
+
+  // Whether this device already added the event to the user's calendar.
+  useEffect(() => {
+    let live = true;
+    void hasCalendarEntry(id).then((v) => {
+      if (live) setCalAdded(v);
+    });
+    return () => {
+      live = false;
+    };
+  }, [id]);
 
   // State updates live in promise continuations so the mount effect never
   // sets state synchronously (react-hooks/set-state-in-effect).
@@ -72,9 +108,18 @@ export default function EventDetailScreen() {
     return Promise.all([
       eventApi.eventDetail(id),
       eventApi.participants(id, undefined, 0, 6).catch(() => null),
+      // Ticketing is optional: an empty list means "not on sale" (RSVP event).
+      ticketApi.ticketTypes(id).catch(() => ({ items: [] as TicketType[] })),
+      ticketApi.myTickets({ eventId: id }).catch(() => null),
     ])
-      .then(([d, participants]) => {
+      .then(([d, participants, types, mine]) => {
         setDetail(d);
+        setTicketTypes(types.items);
+        setMyTicketCount(
+          (mine?.items ?? []).filter(
+            (t) => t.status === "VALID" || t.status === "CHECKED_IN",
+          ).length,
+        );
         setParticipantNames(
           (participants?.items ?? []).map(
             (p) => p.profile.displayName ?? p.profile.username,
@@ -91,11 +136,65 @@ export default function EventDetailScreen() {
         setLoading(false);
         setRefreshing(false);
       });
-  }, [eventApi, id]);
+  }, [eventApi, ticketApi, id]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const refreshTicketTypes = useCallback(() => {
+    void ticketApi
+      .ticketTypes(id)
+      .then((r) => setTicketTypes(r.items))
+      .catch(() => undefined);
+  }, [ticketApi, id]);
+
+  const onReserved = useCallback(
+    (reservation: Reservation, promoCode: string | null) => {
+      setPickerOpen(false);
+      const params = new URLSearchParams({
+        eventId: reservation.eventId,
+        expiresAt: reservation.expiresAt,
+        ticketTypeId: reservation.ticketTypeId,
+        quantity: String(reservation.quantity),
+      });
+      if (promoCode) params.set("promo", promoCode);
+      router.push(
+        `/(app)/events/checkout/${reservation.id}?${params.toString()}` as never,
+      );
+    },
+    [router],
+  );
+
+  // "Get tickets" resumes an in-flight checkout (hold or unpaid order left
+  // from an earlier visit) instead of taking a second hold; only when there
+  // is nothing to resume does the picker open.
+  const openTicketFlow = useCallback(async () => {
+    if (resumeBusy) return;
+    setResumeBusy(true);
+    try {
+      const r = await ticketApi.resumeCheckout(id);
+      if (r.reservation) {
+        const params = new URLSearchParams({
+          eventId: r.reservation.eventId,
+          expiresAt: r.reservation.expiresAt,
+          ticketTypeId: r.reservation.ticketTypeId,
+          quantity: String(r.reservation.quantity),
+        });
+        if (r.orderId) params.set("orderId", r.orderId);
+        router.push(
+          `/(app)/events/checkout/${r.reservation.id}?${params.toString()}` as never,
+        );
+        return;
+      }
+      setPickerOpen(true);
+    } catch {
+      // The resume check must not block buying — fall back to the picker.
+      setPickerOpen(true);
+    } finally {
+      setResumeBusy(false);
+    }
+  }, [ticketApi, id, resumeBusy, router]);
 
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -291,27 +390,72 @@ export default function EventDetailScreen() {
     }
   }, [detail]);
 
-  const addToCalendar = useCallback(async () => {
-    if (!detail) return;
-    const e = detail.event;
-    const result = await addEventToCalendar({
-      title: e.title,
-      startsAt: e.startsAt,
-      endsAt: e.endsAt,
-      timezone: e.timezone,
-      location:
-        e.eventMode === "ONLINE_EXTERNAL" ? null : e.locationName,
-      url: e.eventMode === "ONLINE_EXTERNAL" ? e.externalUrl : null,
-      description: e.description,
-    });
-    if (result === "added") {
-      Alert.alert("Added", "The event was added to your calendar.");
-    } else if (result === "denied") {
-      setActionError("Calendar access was denied.");
-    } else {
-      setActionError("No writable calendar found on this device.");
+  // Plain function (not useCallback) so the "Add anyway" action below can
+  // re-invoke it with force=true without a self-referencing dependency.
+  const addToCalendar = async (force = false) => {
+    if (!detail || calBusy.current) return;
+    calBusy.current = true;
+    try {
+      const e = detail.event;
+      const result = await addEventToCalendar({
+        id: e.id,
+        title: e.title,
+        startsAt: e.startsAt,
+        endsAt: e.endsAt,
+        timezone: e.timezone,
+        location:
+          e.eventMode === "ONLINE_EXTERNAL" ? null : e.locationName,
+        url: e.eventMode === "ONLINE_EXTERNAL" ? e.externalUrl : null,
+        description: e.description,
+        force,
+      });
+      if (result === "added") {
+        setCalAdded(true);
+        showAlert({
+          tone: "success",
+          title: "Added",
+          message: "The event was added to your calendar.",
+        });
+      } else if (result === "duplicate") {
+        setCalAdded(true);
+        // "Add anyway" covers the case where the user deleted the calendar
+        // entry by hand — the stored marker would otherwise block re-adding.
+        showAlert({
+          tone: "info",
+          title: "Already in your calendar",
+          message: "This event was already added to your calendar.",
+          actions: [
+            { label: "Not now", style: "cancel" },
+            {
+              label: "Add anyway",
+              onPress: () => void addToCalendar(true),
+            },
+          ],
+        });
+      } else if (result === "denied") {
+        // iOS only prompts once — a second tap can no longer re-ask, so offer
+        // a deep link into the app's Settings page.
+        showAlert({
+          tone: "warning",
+          title: "Calendar access needed",
+          message:
+            "Allow Diasporum to add events to your calendar in Settings.",
+          actions: [
+            { label: "Not now", style: "cancel" },
+            {
+              label: "Open Settings",
+              style: "primary",
+              onPress: () => void Linking.openSettings(),
+            },
+          ],
+        });
+      } else {
+        setActionError("No writable calendar found on this device.");
+      }
+    } finally {
+      calBusy.current = false;
     }
-  }, [detail]);
+  };
 
   if (loading) return <LoadingScreen />;
   if (error || !detail)
@@ -340,6 +484,10 @@ export default function EventDetailScreen() {
     e.capacity !== null && e.capacity > 0
       ? Math.min(detail.counts.going / e.capacity, 1)
       : 0;
+  const ticketed = ticketTypes.length > 0;
+  const priceText = priceSummary(ticketTypes);
+  const soldOut = ticketed && allUnavailable(ticketTypes);
+  const canBuy = ticketed && !cancelled && !isDraft && !soldOut;
   // Same urgency rule as the list card: nearly full or already waitlisting.
   const fewSpotsLeft =
     !cancelled &&
@@ -361,7 +509,9 @@ export default function EventDetailScreen() {
           />
         }
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: Spacing.five + insets.bottom }}
+        contentContainerStyle={{
+          paddingBottom: Spacing.five + insets.bottom + (ticketed ? 96 : 0),
+        }}
       >
         {/* Full-bleed hero cover; the scrim keeps the status bar and the
             floating nav readable over any image */}
@@ -475,13 +625,13 @@ export default function EventDetailScreen() {
                   </ThemedText>
                 </View>
               )}
-              <View
-                style={[s.chip, { backgroundColor: theme.backgroundElement }]}
-              >
-                <ThemedText style={s.chipText} themeColor="textSecondary">
-                  Free
-                </ThemedText>
-              </View>
+              {priceText && (
+                <View style={[s.chip, { backgroundColor: theme.successSurface }]}>
+                  <ThemedText style={[s.chipText, { color: theme.success }]}>
+                    {priceText}
+                  </ThemedText>
+                </View>
+              )}
               <View
                 style={[s.chip, { backgroundColor: theme.backgroundElement }]}
               >
@@ -535,11 +685,32 @@ export default function EventDetailScreen() {
                 <Pressable
                   onPress={() => void addToCalendar()}
                   accessibilityRole="button"
-                  accessibilityLabel="Add to calendar"
+                  accessibilityLabel={
+                    calAdded ? "Already added to calendar" : "Add to calendar"
+                  }
                   hitSlop={6}
+                  style={({ pressed }) => [
+                    s.calendarPill,
+                    {
+                      backgroundColor: calAdded
+                        ? theme.successSurface
+                        : theme.primarySurface,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
                 >
-                  <ThemedText style={s.inlineLink}>
-                    Add to calendar
+                  <Ionicons
+                    name={calAdded ? "checkmark-circle" : "calendar-outline"}
+                    size={15}
+                    color={calAdded ? theme.success : theme.primary}
+                  />
+                  <ThemedText
+                    style={[
+                      s.calendarPillText,
+                      { color: calAdded ? theme.success : theme.primary },
+                    ]}
+                  >
+                    {calAdded ? "Added to calendar" : "Add to calendar"}
                   </ThemedText>
                 </Pressable>
               )}
@@ -641,6 +812,73 @@ export default function EventDetailScreen() {
             </InfoRow>
           </View>
 
+          {/* Tickets — only when something is on sale for this event */}
+          {myTicketCount > 0 && (
+            <Pressable
+              onPress={() => router.push("/(app)/events/tickets" as never)}
+              accessibilityRole="button"
+              accessibilityLabel="View your tickets"
+              style={[s.banner, { backgroundColor: theme.successSurface }]}
+            >
+              <Ionicons name="ticket" size={18} color={theme.success} />
+              <ThemedText
+                style={[s.bannerTitle, s.flexOne, { color: theme.success }]}
+              >
+                {myTicketCount === 1
+                  ? "You have 1 ticket for this event"
+                  : `You have ${myTicketCount} tickets for this event`}
+              </ThemedText>
+              <Ionicons name="chevron-forward" size={18} color={theme.success} />
+            </Pressable>
+          )}
+          {ticketed && (
+            <View style={s.section}>
+              <ThemedText style={s.sectionTitle}>Tickets</ThemedText>
+              <View
+                style={[
+                  s.ticketList,
+                  { borderColor: theme.border, backgroundColor: theme.backgroundElement },
+                ]}
+              >
+                {ticketTypes.map((t, i) => {
+                  const a = availability(t);
+                  return (
+                    <View
+                      key={t.id}
+                      style={[
+                        s.ticketRow,
+                        i > 0 && {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: theme.border,
+                        },
+                      ]}
+                    >
+                      <View style={s.flexOne}>
+                        <ThemedText style={s.ticketName}>{t.name}</ThemedText>
+                        <ThemedText
+                          style={[
+                            s.ticketAvail,
+                            {
+                              color:
+                                a.kind === "available"
+                                  ? theme.textSecondary
+                                  : theme.error,
+                            },
+                          ]}
+                        >
+                          {a.label}
+                        </ThemedText>
+                      </View>
+                      <ThemedText style={s.ticketPrice}>
+                        {formatPrice(t.priceAmount, t.currencyCode)}
+                      </ThemedText>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+
           {/* About */}
           <View style={s.section}>
             <ThemedText style={s.sectionTitle}>About this event</ThemedText>
@@ -717,6 +955,33 @@ export default function EventDetailScreen() {
                     router.push(`/(app)/events/edit/${e.id}` as never)
                   }
                 />
+                {!cancelled && (
+                  <ManageBtn
+                    label="Tickets"
+                    icon="ticket-outline"
+                    onPress={() =>
+                      router.push(`/(app)/events/ticketing/${e.id}` as never)
+                    }
+                  />
+                )}
+                {!isDraft && !cancelled && (
+                  <ManageBtn
+                    label="Check in"
+                    icon="qr-code-outline"
+                    onPress={() =>
+                      router.push(`/(app)/events/check-in/${e.id}` as never)
+                    }
+                  />
+                )}
+                {!isDraft && (
+                  <ManageBtn
+                    label="Sales"
+                    icon="stats-chart-outline"
+                    onPress={() =>
+                      router.push(`/(app)/events/sales/${e.id}` as never)
+                    }
+                  />
+                )}
                 {isDraft && (
                   <ManageBtn
                     label="Publish"
@@ -780,6 +1045,79 @@ export default function EventDetailScreen() {
         </View>
       </ScrollView>
 
+      {/* Sticky ticket bar */}
+      {ticketed && (
+        <View
+          style={[
+            s.ticketBar,
+            {
+              backgroundColor: theme.background,
+              borderTopColor: theme.border,
+              paddingBottom: Math.max(insets.bottom, Spacing.three),
+            },
+          ]}
+        >
+          <View style={s.flexOne}>
+            <ThemedText style={s.ticketBarPrice} numberOfLines={1}>
+              {priceText}
+            </ThemedText>
+            <ThemedText
+              style={s.ticketBarSub}
+              themeColor="textSecondary"
+              numberOfLines={1}
+            >
+              {cancelled
+                ? "Event cancelled"
+                : isDraft
+                  ? "Publish the event to sell tickets"
+                  : soldOut
+                    ? "Sold out"
+                    : formatEventDate(e.startsAt, e.timezone)}
+            </ThemedText>
+          </View>
+          <Pressable
+            onPress={() => void openTicketFlow()}
+            disabled={!canBuy || resumeBusy}
+            accessibilityRole="button"
+            accessibilityLabel="Get tickets"
+            accessibilityState={{ disabled: !canBuy, busy: resumeBusy }}
+            style={({ pressed }) => [
+              s.ticketBarBtn,
+              {
+                backgroundColor: canBuy ? theme.primary : theme.backgroundSelected,
+                opacity: pressed ? 0.9 : 1,
+              },
+            ]}
+          >
+            {resumeBusy ? (
+              <ActivityIndicator size="small" color={BrandColors.white} />
+            ) : (
+              <ThemedText
+                style={[
+                  s.ticketBarBtnText,
+                  { color: canBuy ? BrandColors.white : theme.textSecondary },
+                ]}
+              >
+                {soldOut ? "Sold out" : "Get tickets"}
+              </ThemedText>
+            )}
+          </Pressable>
+        </View>
+      )}
+      <AppAlert {...alertProps} />
+
+      {pickerOpen && (
+        <TicketPickerSheet
+          visible
+          eventId={e.id}
+          types={ticketTypes}
+          ticketApi={ticketApi}
+          onClose={() => setPickerOpen(false)}
+          onReserved={onReserved}
+          onRefreshTypes={refreshTicketTypes}
+        />
+      )}
+
       {/* Floating nav over the hero */}
       <View
         style={[s.floatingHeader, { top: insets.top + Spacing.two }]}
@@ -820,7 +1158,7 @@ export default function EventDetailScreen() {
             style={s.navBtn}
           >
             <Ionicons
-              name={detail.saved ? "bookmark" : "bookmark-outline"}
+              name={detail.saved ? "heart" : "heart-outline"}
               size={19}
               color={detail.saved ? BrandColors.primary : BrandColors.white}
             />
@@ -951,6 +1289,42 @@ function ManageBtn({
 }
 
 const s = StyleSheet.create({
+  flexOne: { flex: 1 },
+  ticketList: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: BorderRadius.lg,
+    overflow: "hidden",
+  },
+  ticketRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 14,
+  },
+  ticketName: { fontSize: 15, fontWeight: "800", lineHeight: 20 },
+  ticketAvail: { fontSize: 13, fontWeight: "600", lineHeight: 18 },
+  ticketPrice: { fontSize: 16, fontWeight: "800" },
+  ticketBar: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.three,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  ticketBarPrice: { fontSize: 18, fontWeight: "800", lineHeight: 23 },
+  ticketBarSub: { fontSize: 13, lineHeight: 18 },
+  ticketBarBtn: {
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: Spacing.four,
+    paddingVertical: 14,
+  },
+  ticketBarBtnText: { fontSize: 16, fontWeight: "800" },
   root: { flex: 1 },
   scroll: { flex: 1 },
   floatingHeader: {
@@ -1090,11 +1464,20 @@ const s = StyleSheet.create({
   infoBody: { flex: 1 },
   infoValue: { fontSize: 15, lineHeight: 21 },
   infoSub: { fontSize: 13, marginTop: 2 },
-  inlineLink: {
+  calendarPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    alignSelf: "flex-start",
+    marginTop: 8,
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  calendarPillText: {
     fontSize: 13,
-    fontWeight: "600",
-    color: BrandColors.primary,
-    marginTop: 6,
+    fontWeight: "700",
+    letterSpacing: 0.1,
   },
   linkRow: {
     flexDirection: "row",

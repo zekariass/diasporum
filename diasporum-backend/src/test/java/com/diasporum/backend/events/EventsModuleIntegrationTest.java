@@ -128,7 +128,7 @@ class EventsModuleIntegrationTest {
 
     private EventService.EventItem createSimple(UUID actor, String title,
             Instant startsAt, Integer capacity) {
-        return service.create(actor, community, "COMMUNITY", categoryId, null,
+        return service.create(actor, community, "COMMUNITY",null, categoryId, null,
                 title, "Integration test event", "IN_PERSON", startsAt, null,
                 "Europe/Berlin", "Community hall", null, capacity, null, null,
                 false);
@@ -148,7 +148,7 @@ class EventsModuleIntegrationTest {
         assertNotNull(e.event().publishedAt());
 
         // draft lifecycle
-        var draft = service.create(organizer, community, "COMMUNITY", categoryId,
+        var draft = service.create(organizer, community, "COMMUNITY",null, categoryId,
                 null, "Draft event", "Body", "ONLINE_EXTERNAL", inHours(48), null,
                 "UTC", null, "https://example.org/event", null, null, null, true);
         assertEquals("DRAFT", draft.event().status());
@@ -158,33 +158,33 @@ class EventsModuleIntegrationTest {
         // validation failures — ONLINE_VOICE has a dedicated code while the
         // Voice Rooms milestone is pending
         var voice = assertThrows(ResponseStatusException.class,
-                () -> service.create(organizer, community, "COMMUNITY", categoryId,
+                () -> service.create(organizer, community, "COMMUNITY",null, categoryId,
                         null, "Voice", "Body", "ONLINE_VOICE", inHours(24), null,
                         "UTC", null, null, null, null, null, false));
         assertEquals(HttpStatus.BAD_REQUEST, voice.getStatusCode());
         assertEquals("ONLINE_VOICE_NOT_SUPPORTED", voice.getReason());
         assertThrows(ResponseStatusException.class, () -> service.create(organizer,
-                community, "COMMUNITY", categoryId, null, "Bad mode", "Body",
+                community, "COMMUNITY",null, categoryId, null, "Bad mode", "Body",
                 "ONLINE_VOICE", inHours(24), null, "UTC", null, null, null, null,
                 null, false));
         assertThrows(ResponseStatusException.class, () -> service.create(organizer,
-                community, "COMMUNITY", categoryId, null, "Past", "Body",
+                community, "COMMUNITY",null, categoryId, null, "Past", "Body",
                 "IN_PERSON", Instant.now().minusSeconds(60), null, "UTC", "X",
                 null, null, null, null, false));
         assertThrows(ResponseStatusException.class, () -> service.create(organizer,
-                community, "COMMUNITY", categoryId, null, "No location", "Body",
+                community, "COMMUNITY",null, categoryId, null, "No location", "Body",
                 "IN_PERSON", inHours(24), null, "UTC", null, null, null, null,
                 null, false));
         assertThrows(ResponseStatusException.class, () -> service.create(organizer,
-                community, "COMMUNITY", categoryId, null, "Bad url", "Body",
+                community, "COMMUNITY",null, categoryId, null, "Bad url", "Body",
                 "ONLINE_EXTERNAL", inHours(24), null, "UTC", null,
                 "ftp://nope", null, null, null, false));
         assertThrows(ResponseStatusException.class, () -> service.create(organizer,
-                community, "COMMUNITY", categoryId, null, "Bad tz", "Body",
+                community, "COMMUNITY",null, categoryId, null, "Bad tz", "Body",
                 "IN_PERSON", inHours(24), null, "Not/Zone", "X", null, null,
                 null, null, false));
         assertThrows(ResponseStatusException.class, () -> service.create(organizer,
-                community, "COMMUNITY", UUID.randomUUID(), null, "Bad cat",
+                community, "COMMUNITY",null, UUID.randomUUID(), null, "Bad cat",
                 "Body", "IN_PERSON", inHours(24), null, "UTC", "X", null, null,
                 null, null, false));
     }
@@ -197,7 +197,7 @@ class EventsModuleIntegrationTest {
                 + "'READY')",
                 asset, organizer, "test-bucket", organizer + "/event/" + asset,
                 "EVENT", "image/jpeg");
-        var e = service.create(organizer, community, "COMMUNITY", categoryId, null,
+        var e = service.create(organizer, community, "COMMUNITY",null, categoryId, null,
                 "With cover", "Body", "IN_PERSON", inHours(24), null, "UTC",
                 "Hall", null, null, asset, null, false);
         Integer covers = jdbc.queryForObject(
@@ -213,7 +213,7 @@ class EventsModuleIntegrationTest {
                 foreign, member, "test-bucket", member + "/event/" + foreign,
                 "EVENT", "image/jpeg");
         assertThrows(ResponseStatusException.class, () -> service.create(organizer,
-                community, "COMMUNITY", categoryId, null, "Bad cover", "Body",
+                community, "COMMUNITY",null, categoryId, null, "Bad cover", "Body",
                 "IN_PERSON", inHours(24), null, "UTC", "Hall", null, null,
                 foreign, null, false));
     }
@@ -239,7 +239,7 @@ class EventsModuleIntegrationTest {
 
     @Test
     void countryScopeVisibleToMatchingCurrentCountry() {
-        var e = service.create(organizer, community, "COUNTRY", categoryId, null,
+        var e = service.create(organizer, community, "COUNTRY",null, categoryId, null,
                 "Country-wide", "Body", "IN_PERSON", inHours(24), null, "UTC",
                 "Berlin hall", null, null, null, null, false);
         assertEquals("COUNTRY", e.event().visibilityScope());
@@ -255,7 +255,7 @@ class EventsModuleIntegrationTest {
     void onlyManagerEditsCancelsDeletes() {
         var e = createSimple(organizer, "Owned", inHours(24), null);
         var denied = assertThrows(ResponseStatusException.class,
-                () -> service.update(member, e.event().id(), null, "Hacked", null,
+                () -> service.update(member,e.event().id(),null,null, "Hacked", null,
                         null, null, null, false, null, null, null, null,
                         null, null, false, null, false));
         assertEquals(HttpStatus.FORBIDDEN, denied.getStatusCode());
@@ -264,7 +264,7 @@ class EventsModuleIntegrationTest {
         assertThrows(ResponseStatusException.class,
                 () -> service.delete(member, e.event().id()));
 
-        var updated = service.update(organizer, e.event().id(), null, "Renamed",
+        var updated = service.update(organizer,e.event().id(),null,null, "Renamed",
                 null, null, null, null, false, null, null, null, null, null,
                 null, false, null, false);
         assertEquals("Renamed", updated.event().title());
@@ -278,19 +278,19 @@ class EventsModuleIntegrationTest {
         assertEquals("COMMUNITY", e.event().visibilityScope());
         // non-manager cannot change visibility
         var denied = assertThrows(ResponseStatusException.class,
-                () -> service.update(member, e.event().id(), "COUNTRY", null,
+                () -> service.update(member,e.event().id(),"COUNTRY",null, null,
                         null, null, null, null, false, null, null, null,
                         null, null, null, false, null, false));
         assertEquals(HttpStatus.FORBIDDEN, denied.getStatusCode());
         // invalid target scope
         var invalid = assertThrows(ResponseStatusException.class,
-                () -> service.update(organizer, e.event().id(), "EVERYONE", null,
+                () -> service.update(organizer,e.event().id(),"EVERYONE",null, null,
                         null, null, null, null, false, null, null, null,
                         null, null, null, false, null, false));
         assertEquals(HttpStatus.BAD_REQUEST, invalid.getStatusCode());
 
         // organizer widens to COUNTRY — same-country non-member gains access
-        var widened = service.update(organizer, e.event().id(), "COUNTRY", null,
+        var widened = service.update(organizer,e.event().id(),"COUNTRY",null, null,
                 null, null, null, null, false, null, null, null, null,
                 null, null, false, null, false);
         assertEquals("COUNTRY", widened.event().visibilityScope());
@@ -304,14 +304,14 @@ class EventsModuleIntegrationTest {
         jdbc.update("DELETE FROM community_memberships WHERE user_id=?"
                 + " AND community_id=?", organizer, community);
         var exMember = assertThrows(ResponseStatusException.class,
-                () -> service.update(organizer, e.event().id(), "COMMUNITY", null,
+                () -> service.update(organizer,e.event().id(),"COMMUNITY",null, null,
                         null, null, null, null, false, null, null, null,
                         null, null, null, false, null, false));
         assertEquals(HttpStatus.FORBIDDEN, exMember.getStatusCode());
         communities.join(organizer, community);
 
         // narrowing back to COMMUNITY removes the outsider's access
-        service.update(organizer, e.event().id(), "COMMUNITY", null, null, null,
+        service.update(organizer,e.event().id(),"COMMUNITY",null, null, null, null,
                 null, null, false, null, null, null, null, null, null,
                 false, null, false);
         assertThrows(ResponseStatusException.class,
@@ -324,7 +324,7 @@ class EventsModuleIntegrationTest {
         jdbc.update("UPDATE events SET starts_at=now()-interval '1 hour'"
                 + " WHERE id=?", started.event().id());
         var tooLate = assertThrows(ResponseStatusException.class,
-                () -> service.update(organizer, started.event().id(), "COUNTRY",
+                () -> service.update(organizer,started.event().id(),"COUNTRY",null,
                         null, null, null, null, null, false, null, null,
                         null, null, null, null, false, null, false));
         assertEquals(HttpStatus.CONFLICT, tooLate.getStatusCode());
@@ -371,7 +371,7 @@ class EventsModuleIntegrationTest {
     @Test
     void discoveryRespectsVisibilityForOutsiders() {
         createSimple(organizer, "Community event", inHours(24), null);
-        service.create(organizer, community, "COUNTRY", categoryId, null,
+        service.create(organizer, community, "COUNTRY",null, categoryId, null,
                 "Country event", "Body", "IN_PERSON", inHours(25), null, "UTC",
                 "Hall", null, null, null, null, false);
         // member sees both
@@ -436,7 +436,7 @@ class EventsModuleIntegrationTest {
                 "GOING").status());
         // capacity cannot be reduced below current GOING count
         var ex = assertThrows(ResponseStatusException.class,
-                () -> service.update(organizer, e.event().id(), null, null, null,
+                () -> service.update(organizer,e.event().id(),null,null, null, null,
                         null, null, null, false, null, null, null, 1, null,
                         null, false, null, false));
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
@@ -452,7 +452,7 @@ class EventsModuleIntegrationTest {
         assertEquals(2, service.counts(e.event().id()).waitlisted());
 
         // one extra seat → only the earliest waitlisted participant promotes
-        service.update(organizer, e.event().id(), null, null, null, null, null,
+        service.update(organizer,e.event().id(),null,null, null, null, null, null,
                 null, false, null, null, null, 2, null, null, false, null,
                 false);
         var counts = service.counts(e.event().id());
@@ -462,7 +462,7 @@ class EventsModuleIntegrationTest {
         assertEquals("WAITLISTED", rsvpStatusOf(e.event().id(), member2));
 
         // enough seats for everyone → the rest of the waitlist drains
-        service.update(organizer, e.event().id(), null, null, null, null, null,
+        service.update(organizer,e.event().id(),null,null, null, null, null, null,
                 null, false, null, null, null, 5, null, null, false, null,
                 false);
         assertEquals(3, service.counts(e.event().id()).going());
@@ -475,13 +475,13 @@ class EventsModuleIntegrationTest {
         service.setRsvp(member, late.event().id(), "GOING");  // waitlisted
         jdbc.update("UPDATE events SET starts_at=now()-interval '1 hour'"
                 + " WHERE id=?", late.event().id());
-        service.update(organizer, late.event().id(), null, null, null, null,
+        service.update(organizer,late.event().id(),null,null, null, null, null,
                 null, null, false, null, null, null, 2, null, null, false,
                 null, false);
         assertEquals("GOING", rsvpStatusOf(late.event().id(), member));
         // lowering capacity after start remains blocked
         var tooLate = assertThrows(ResponseStatusException.class,
-                () -> service.update(organizer, late.event().id(), null, null,
+                () -> service.update(organizer,late.event().id(),null,null, null,
                         null, null, null, null, false, null, null, null, 1,
                         null, null, false, null, false));
         assertEquals(HttpStatus.CONFLICT, tooLate.getStatusCode());
@@ -503,7 +503,7 @@ class EventsModuleIntegrationTest {
         ExecutorService pool = Executors.newFixedThreadPool(5);
         try {
             Future<?> raise = pool.submit(() -> service.update(organizer,
-                    e.event().id(), null, null, null, null, null, null, false,
+                    e.event().id(), null,null, null, null, null, null, null, false,
                     null, null, null, 5, null, null, false, null, false));
             Future<String> r1 = pool.submit(() -> service.setRsvp(extra1,
                     e.event().id(), "GOING").status());
@@ -625,7 +625,7 @@ class EventsModuleIntegrationTest {
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
         // editing a cancelled event → 409
         assertThrows(ResponseStatusException.class, () -> service.update(organizer,
-                e.event().id(), null, "Too late", null, null, null, null, false,
+                e.event().id(), null,null, "Too late", null, null, null, null, false,
                 null, null, null, null, null, null, false, null, false));
         // has GOING participants → delete forbidden
         assertThrows(ResponseStatusException.class,
@@ -655,7 +655,7 @@ class EventsModuleIntegrationTest {
         assertTrue(businessApi.membership(editor, account.id()).isPresent());
 
         // EDITOR may create on behalf of the account
-        var e = service.create(editor, community, "COMMUNITY", categoryId, null,
+        var e = service.create(editor, community, "COMMUNITY",null, categoryId, null,
                 "Business event", "Body", "IN_PERSON", inHours(24), null, "UTC",
                 "Hall", null, null, null, account.id(), false);
         assertEquals(account.id(), e.event().businessAccountId());
@@ -666,7 +666,7 @@ class EventsModuleIntegrationTest {
                 e.event().id()).event()));
         // LISTING_MANAGER may not create or manage events
         assertThrows(ResponseStatusException.class, () -> service.create(
-                listingManager, community, "COMMUNITY", categoryId, null,
+                listingManager, community, "COMMUNITY",null, categoryId, null,
                 "No role", "Body", "IN_PERSON", inHours(24), null, "UTC", "Hall",
                 null, null, null, account.id(), false));
         assertFalse(service.canManage(listingManager, e.event()));
@@ -706,7 +706,7 @@ class EventsModuleIntegrationTest {
 
     @Test
     void rsvpRejectedForDraftsAndDeleteBlockedAfterStart() {
-        var draft = service.create(organizer, community, "COMMUNITY", categoryId,
+        var draft = service.create(organizer, community, "COMMUNITY",null, categoryId,
                 null, "Draft", "Body", "IN_PERSON", inHours(24), null, "UTC",
                 "Hall", null, null, null, null, true);
         // members can't see drafts at all; the organizer sees it but
@@ -747,7 +747,7 @@ class EventsModuleIntegrationTest {
                 () -> service.detail(member, e.event().id()));
 
         // country-scope: a member who moves away loses saved visibility too
-        var country = service.create(organizer, community, "COUNTRY", categoryId,
+        var country = service.create(organizer, community, "COUNTRY",null, categoryId,
                 null, "Country save", "Body", "IN_PERSON", inHours(25), null,
                 "UTC", "Hall", null, null, null, null, false);
         service.save(outsider, country.event().id());
@@ -764,7 +764,7 @@ class EventsModuleIntegrationTest {
     @Test
     void searchMatchesTitleAndDescription() {
         createSimple(organizer, "Amharic cooking class", inHours(24), null);
-        service.create(organizer, community, "COMMUNITY", categoryId, null,
+        service.create(organizer, community, "COMMUNITY",null, categoryId, null,
                 "Weekend meetup", "Learn traditional injera baking", "IN_PERSON",
                 inHours(25), null, "UTC", "Hall", null, null, null, null,
                 false);
@@ -781,12 +781,12 @@ class EventsModuleIntegrationTest {
     @Test
     void clearEndsAtAndTopicOnUpdate() {
         var e = createSimple(organizer, "With end", inHours(24), null);
-        service.update(organizer, e.event().id(), null, null, null, null, null,
+        service.update(organizer,e.event().id(),null,null, null, null, null, null,
                 inHours(26), false, null, null, null, null, null, null, false,
                 null, false);
         assertNotNull(service.detail(organizer, e.event().id()).event()
                 .endsAt());
-        var cleared = service.update(organizer, e.event().id(), null, null,
+        var cleared = service.update(organizer,e.event().id(),null,null, null,
                 null, null, null, null, true, null, null, null, null, null,
                 null, false, null, false);
         assertEquals(null, cleared.event().endsAt());

@@ -4,6 +4,7 @@ import com.diasporum.backend.businessaccounts.BusinessAccountsApi;
 import com.diasporum.backend.businessaccounts.BusinessAccountsApi.AccountMembershipView;
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.BusinessView;
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.CategoryView;
+import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.DiscoverPage;
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.MediaView;
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.Page;
 import com.diasporum.backend.community.CommunityApi;
@@ -18,7 +19,12 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -62,7 +68,30 @@ public class BusinessDirectoryService extends DirectorySupport {
             + " +(SELECT count(*) FROM vehicle_listings v"
             + " WHERE v.business_listing_id=b.id AND v.status<>'REMOVED')) AS listing_count,"
             + "(SELECT count(*) FROM business_locations bl"
-            + " WHERE bl.business_id=b.id AND bl.is_active) AS location_count";
+            + " WHERE bl.business_id=b.id AND bl.is_active) AS location_count,"
+            // City of the public storefront shown on cards; primary branch first.
+            + "(SELECT a.city FROM business_locations bl JOIN addresses a ON a.id=bl.address_id"
+            + " WHERE bl.business_id=b.id AND bl.is_active AND a.city IS NOT NULL"
+            + " ORDER BY bl.is_primary DESC,bl.created_at,bl.id LIMIT 1) AS primary_city";
+    /**
+     * "Open right now" for any active branch, evaluated in that branch's own
+     * timezone (values are validated IANA ids, default UTC). Overnight
+     * intervals (open &gt; close) count both on their start day after opening
+     * and, via the previous day's row, in the early hours of the next day.
+     */
+    private static final String OPEN_NOW_EXISTS =
+            "EXISTS (SELECT 1 FROM business_locations bl"
+            + " JOIN business_hours h ON h.business_location_id=bl.id"
+            + " WHERE bl.business_id=b.id AND bl.is_active AND NOT h.is_closed AND ("
+            + "(h.day_of_week=EXTRACT(ISODOW FROM now() AT TIME ZONE bl.timezone)::int"
+            + " AND ((h.open_time<h.close_time"
+            + " AND (now() AT TIME ZONE bl.timezone)::time>=h.open_time"
+            + " AND (now() AT TIME ZONE bl.timezone)::time<h.close_time)"
+            + " OR (h.open_time>=h.close_time"
+            + " AND (now() AT TIME ZONE bl.timezone)::time>=h.open_time)))"
+            + " OR (h.day_of_week=EXTRACT(ISODOW FROM (now() AT TIME ZONE bl.timezone)"
+            + " - interval '1 day')::int AND h.open_time>=h.close_time"
+            + " AND (now() AT TIME ZONE bl.timezone)::time<h.close_time)))";
 
     private final BusinessAccountsApi businessAccounts;
     private final CommunityApi community;
@@ -97,7 +126,8 @@ public class BusinessDirectoryService extends DirectorySupport {
     }
 
     public record SearchCommand(UUID countryId, UUID communityId, UUID categoryId,
-            String city, String search, Boolean verifiedOnly, Double latitude,
+            String city, String search, Boolean verifiedOnly, Boolean sponsoredOnly,
+            Double minRating, Boolean openNow, Double latitude,
             Double longitude, Integer radiusMeters, String sort, String cursor,
             int size) {
     }
@@ -113,7 +143,7 @@ public class BusinessDirectoryService extends DirectorySupport {
 
     private record Listed(ListingRow listing, CategoryView category, boolean saved,
             UUID logoMediaId, UUID coverMediaId, Double distanceMeters,
-            long listingCount, long locationCount) {
+            long listingCount, long locationCount, String primaryCity) {
     }
 
     private record SavedListed(Listed item, Instant savedAt) {
@@ -148,10 +178,16 @@ public class BusinessDirectoryService extends DirectorySupport {
                 rs.getObject("logo_media_id", UUID.class),
                 rs.getObject("cover_media_id", UUID.class),
                 rs.getObject("distance_m", Double.class),
-                rs.getLong("listing_count"), rs.getLong("location_count"));
+                rs.getLong("listing_count"), rs.getLong("location_count"),
+                rs.getString("primary_city"));
     }
 
     private BusinessView view(Listed item, boolean canManage, String accountName) {
+        return view(item, canManage, accountName, null, null);
+    }
+
+    private BusinessView view(Listed item, boolean canManage, String accountName,
+            OpenStatus status, List<UUID> selectedCommunityIds) {
         var b = item.listing();
         return new BusinessView(b.id(), b.countryId(), item.category(), b.name(),
                 b.slug(), b.description(), b.phone(), b.email(), b.websiteUrl(),
@@ -160,7 +196,12 @@ public class BusinessDirectoryService extends DirectorySupport {
                 b.updatedAt(), item.saved(), canManage, b.businessAccountId(),
                 accountName, item.logoMediaId(),
                 item.coverMediaId(), item.distanceMeters(), item.listingCount(),
-                item.locationCount());
+                item.locationCount(), item.primaryCity(),
+                status == null ? null : status.open(),
+                status == null ? null : status.time(),
+                status == null ? null : status.day(),
+                status == null ? null : status.weekday(),
+                selectedCommunityIds);
     }
 
     // =================== categories ===================
@@ -497,7 +538,13 @@ public class BusinessDirectoryService extends DirectorySupport {
                 : businessAccounts.accountSummary(b.businessAccountId())
                         .map(BusinessAccountsApi.BusinessAccountSummary::accountName)
                         .orElse(null);
-        return view(item, canManage(viewer, b), accountName);
+        boolean manager = canManage(viewer, b);
+        // The edit form needs the current audience; only managers ever see it.
+        List<UUID> selected = manager && "SELECTED_COMMUNITIES".equals(b.visibilityScope())
+                ? jdbc.queryForList("SELECT community_id FROM business_listing_communities"
+                        + " WHERE business_listing_id=? ORDER BY community_id", UUID.class, id)
+                : null;
+        return view(item, manager, accountName, null, selected);
     }
 
     public Page<BusinessView> managed(UUID actor, UUID businessAccountId,
@@ -534,14 +581,15 @@ public class BusinessDirectoryService extends DirectorySupport {
                         + " LEFT JOIN business_saves s ON s.business_id=b.id AND s.user_id=?"
                         + where + " ORDER BY b.created_at DESC,b.id DESC LIMIT ?",
                 BusinessDirectoryService::listed, args.toArray());
-        return businessPage(rows, actor, accounts, limit, false);
+        return businessPage(rows, actor, accounts, limit, "newest", true);
     }
 
     // =================== discovery ===================
 
-    public Page<BusinessView> discover(UUID viewer, SearchCommand command) {
+    public DiscoverPage<BusinessView> discover(UUID viewer, SearchCommand command) {
         int limit = clamp(command.size());
         boolean distance = "distance".equalsIgnoreCase(command.sort());
+        boolean relevant = "relevant".equalsIgnoreCase(command.sort());
         boolean hasLatitude = command.latitude() != null;
         boolean hasLongitude = command.longitude() != null;
         if (hasLatitude != hasLongitude || (distance && !hasLatitude)
@@ -556,22 +604,29 @@ public class BusinessDirectoryService extends DirectorySupport {
                 || command.radiusMeters() > 100000)) {
             throw bad("INVALID_RADIUS");
         }
-        if (command.sort() != null && !distance && !"newest".equalsIgnoreCase(command.sort())) {
+        if (command.sort() != null && !distance && !relevant
+                && !"newest".equalsIgnoreCase(command.sort())) {
             throw bad("INVALID_SORT");
+        }
+        if (command.minRating() != null
+                && (command.minRating() < 1 || command.minRating() > 5)) {
+            throw bad("INVALID_MIN_RATING");
         }
         Set<UUID> manageable = manageableAccounts(viewer);
         var memberships = community.membershipsOf(viewer);
-        var args = new ArrayList<Object>();
-        args.add(viewer);
+        // Filter predicates and their arguments are collected separately so the
+        // total count can run the identical WHERE without the cursor clause.
+        var whereArgs = new ArrayList<Object>();
         String lateral;
+        var lateralArgs = new ArrayList<Object>();
         if (hasLatitude) {
             lateral = " LEFT JOIN LATERAL (SELECT MIN(ST_Distance(a.discovery_location,"
                     + "ST_SetSRID(ST_MakePoint(?,?),4326)::geography)) AS distance_m"
                     + " FROM business_locations bl JOIN addresses a ON a.id=bl.address_id"
                     + " WHERE bl.business_id=b.id AND bl.is_active"
                     + " AND a.discovery_location IS NOT NULL) d ON TRUE";
-            args.add(command.longitude());
-            args.add(command.latitude());
+            lateralArgs.add(command.longitude());
+            lateralArgs.add(command.latitude());
         } else {
             lateral = " CROSS JOIN (SELECT NULL::double precision AS distance_m) d";
         }
@@ -584,15 +639,15 @@ public class BusinessDirectoryService extends DirectorySupport {
                     + " OR (b.visibility_scope='SELECTED_COMMUNITIES' AND EXISTS"
                     + " (SELECT 1 FROM business_listing_communities bc"
                     + " WHERE bc.business_listing_id=b.id AND bc.community_id=?)))";
-            args.add(command.communityId());
-            args.add(command.communityId());
+            whereArgs.add(command.communityId());
+            whereArgs.add(command.communityId());
         } else {
             var profileCountry = identity.profileSummary(viewer)
                     .map(ProfileSummary::currentCountryId).orElse(null);
             String countryVisibility = profileCountry == null ? "FALSE"
                     : "(b.visibility_scope='COUNTRY' AND b.country_id=?)";
             if (profileCountry != null) {
-                args.add(profileCountry);
+                whereArgs.add(profileCountry);
             }
             String communityVisibility = "FALSE";
             if (!memberships.isEmpty()) {
@@ -602,34 +657,52 @@ public class BusinessDirectoryService extends DirectorySupport {
                         + ph + ")) OR (b.visibility_scope='SELECTED_COMMUNITIES' AND EXISTS"
                         + " (SELECT 1 FROM business_listing_communities bc"
                         + " WHERE bc.business_listing_id=b.id AND bc.community_id IN (" + ph + "))))";
-                memberships.forEach(m -> args.add(m.communityId()));
-                memberships.forEach(m -> args.add(m.communityId()));
+                memberships.forEach(m -> whereArgs.add(m.communityId()));
+                memberships.forEach(m -> whereArgs.add(m.communityId()));
             }
             where += " AND (" + countryVisibility + " OR " + communityVisibility + ")";
         }
         if (command.countryId() != null) {
             where += " AND b.country_id=?";
-            args.add(command.countryId());
+            whereArgs.add(command.countryId());
         }
         if (command.categoryId() != null) {
             where += " AND b.category_id=?";
-            args.add(command.categoryId());
+            whereArgs.add(command.categoryId());
         }
         if (command.city() != null && !command.city().isBlank()) {
             where += " AND EXISTS (SELECT 1 FROM business_locations bl"
                     + " JOIN addresses a ON a.id=bl.address_id WHERE bl.business_id=b.id"
                     + " AND bl.is_active AND lower(a.city)=lower(?))";
-            args.add(command.city().trim());
+            whereArgs.add(command.city().trim());
         }
         if (Boolean.TRUE.equals(command.verifiedOnly())) {
             where += " AND b.verification_status='VERIFIED'";
         }
+        if (Boolean.TRUE.equals(command.sponsoredOnly())) {
+            where += " AND b.is_sponsored";
+        }
+        if (command.minRating() != null) {
+            where += " AND b.average_rating IS NOT NULL AND b.average_rating>=?";
+            whereArgs.add(command.minRating());
+        }
+        if (Boolean.TRUE.equals(command.openNow())) {
+            where += " AND " + OPEN_NOW_EXISTS;
+        } else if (Boolean.FALSE.equals(command.openNow())) {
+            // "Closed now" = publishes hours and is not currently open.
+            where += " AND EXISTS (SELECT 1 FROM business_locations bl"
+                    + " JOIN business_hours h ON h.business_location_id=bl.id"
+                    + " WHERE bl.business_id=b.id AND bl.is_active)"
+                    + " AND NOT " + OPEN_NOW_EXISTS;
+        }
         if (command.search() != null && !command.search().isBlank()) {
             String q = command.search().trim();
             where += " AND (to_tsvector('english',b.name||' '||b.description)"
-                    + " @@ websearch_to_tsquery('english',?) OR b.name ILIKE ?)";
-            args.add(q);
-            args.add("%" + q + "%");
+                    + " @@ websearch_to_tsquery('english',?) OR b.name ILIKE ? ESCAPE '\\')";
+            whereArgs.add(q);
+            // Treat % and _ typed by users literally rather than as wildcards.
+            whereArgs.add("%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                    + "%");
         }
         if (command.radiusMeters() != null) {
             where += " AND EXISTS (SELECT 1 FROM business_locations bl"
@@ -637,53 +710,241 @@ public class BusinessDirectoryService extends DirectorySupport {
                     + " AND bl.is_active AND a.discovery_location IS NOT NULL"
                     + " AND ST_DWithin(a.discovery_location,ST_SetSRID(ST_MakePoint(?,?),"
                     + "4326)::geography,?))";
-            args.add(command.longitude());
-            args.add(command.latitude());
-            args.add(command.radiusMeters());
+            whereArgs.add(command.longitude());
+            whereArgs.add(command.latitude());
+            whereArgs.add(command.radiusMeters());
         }
+        // Cursor predicates live outside `where` so the total count can reuse
+        // the identical filter WHERE without any pagination clause.
+        String order;
+        String cursorWhere = "";
+        var cursorArgs = new ArrayList<Object>();
         if (distance) {
+            order = "d.distance_m,b.id";
             where += " AND d.distance_m IS NOT NULL";
             if (command.cursor() != null) {
                 var c = decodeDistanceCursor(command.cursor());
-                where += " AND (d.distance_m,b.id) > (?,?)";
-                args.add(c.distance());
-                args.add(c.id());
+                cursorWhere = " AND (d.distance_m,b.id) > (?,?)";
+                cursorArgs.add(c.distance());
+                cursorArgs.add(c.id());
             }
-        } else if (command.cursor() != null) {
-            var c = decodeTimeCursor(command.cursor());
-            where += " AND (b.created_at,b.id) < (?,?)";
-            args.add(Timestamp.from(c.createdAt()));
-            args.add(c.id());
+        } else if (relevant) {
+            order = "COALESCE(b.average_rating,-1) DESC,b.review_count DESC,"
+                    + "b.created_at DESC,b.id DESC";
+            if (command.cursor() != null) {
+                var c = decodeRelevanceCursor(command.cursor());
+                cursorWhere = " AND (COALESCE(b.average_rating,-1),b.review_count,"
+                        + "b.created_at,b.id) < (?,?,?,?)";
+                cursorArgs.add(c.rating());
+                cursorArgs.add(c.reviewCount());
+                cursorArgs.add(Timestamp.from(c.createdAt()));
+                cursorArgs.add(c.id());
+            }
+        } else {
+            order = "b.created_at DESC,b.id DESC";
+            if (command.cursor() != null) {
+                var c = decodeTimeCursor(command.cursor());
+                cursorWhere = " AND (b.created_at,b.id) < (?,?)";
+                cursorArgs.add(Timestamp.from(c.createdAt()));
+                cursorArgs.add(c.id());
+            }
         }
+        var args = new ArrayList<Object>();
+        args.add(viewer);
+        args.addAll(lateralArgs);
+        args.addAll(whereArgs);
+        args.addAll(cursorArgs);
         args.add(limit + 1);
-        String order = distance ? "d.distance_m,b.id" : "b.created_at DESC,b.id DESC";
         var rows = jdbc.query("SELECT " + ENRICHED + ",(s.user_id IS NOT NULL) AS saved,"
                         + "d.distance_m FROM business_listings b"
                         + " LEFT JOIN business_categories c ON c.id=b.category_id"
                         + " LEFT JOIN business_saves s ON s.business_id=b.id AND s.user_id=?"
-                        + lateral + where + " ORDER BY " + order + " LIMIT ?",
+                        + lateral + where + cursorWhere + " ORDER BY " + order + " LIMIT ?",
                 BusinessDirectoryService::listed, args.toArray());
-        return businessPage(rows, viewer, manageable, limit, distance);
+        var countArgs = new ArrayList<Object>();
+        if (distance) {
+            countArgs.addAll(lateralArgs);
+        }
+        countArgs.addAll(whereArgs);
+        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM business_listings b"
+                        + " LEFT JOIN business_categories c ON c.id=b.category_id"
+                        + (distance ? lateral : "") + where,
+                Long.class, countArgs.toArray());
+        var page = businessPage(rows, viewer, manageable, limit,
+                distance ? "distance" : relevant ? "relevant" : "newest", false,
+                openStatuses(rows));
+        return new DiscoverPage<>(page.items(), page.nextCursor(),
+                total == null ? 0 : total);
     }
 
     private Page<BusinessView> businessPage(List<Listed> source, UUID viewer,
-            Set<UUID> manageable, int limit, boolean distance) {
+            Set<UUID> manageable, int limit, String sortMode, boolean accountNames) {
+        return businessPage(source, viewer, manageable, limit, sortMode,
+                accountNames, Map.of());
+    }
+
+    private Page<BusinessView> businessPage(List<Listed> source, UUID viewer,
+            Set<UUID> manageable, int limit, String sortMode, boolean accountNames,
+            Map<UUID, OpenStatus> statuses) {
         var rows = new ArrayList<>(source);
         String next = null;
         if (rows.size() > limit) {
             rows = new ArrayList<>(rows.subList(0, limit));
             var last = rows.get(rows.size() - 1);
-            next = distance ? encodeDistanceCursor(last.distanceMeters(), last.listing().id())
-                    : encodeTimeCursor(last.listing().createdAt(), last.listing().id());
+            if ("distance".equals(sortMode)) {
+                next = encodeDistanceCursor(last.distanceMeters(), last.listing().id());
+            } else if ("relevant".equals(sortMode)) {
+                var b = last.listing();
+                next = encodeRelevanceCursor(
+                        b.averageRating() == null ? -1 : b.averageRating().doubleValue(),
+                        b.reviewCount(), b.createdAt(), b.id());
+            } else {
+                next = encodeTimeCursor(last.listing().createdAt(), last.listing().id());
+            }
         }
+        // Managers see which Business Account owns each profile; resolved once per account.
+        Map<UUID, String> names = new java.util.HashMap<>();
         var items = rows.stream().map(item -> {
             var b = item.listing();
             boolean canManage = viewer.equals(b.ownerUserId())
                     || b.businessAccountId() != null
                     && manageable.contains(b.businessAccountId());
-            return view(item, canManage, null);
+            String accountName = accountNames && b.businessAccountId() != null
+                    ? names.computeIfAbsent(b.businessAccountId(), id -> businessAccounts
+                            .accountSummary(id)
+                            .map(BusinessAccountsApi.BusinessAccountSummary::accountName)
+                            .orElse(""))
+                    : null;
+            return view(item, canManage,
+                    accountName == null || accountName.isEmpty() ? null : accountName,
+                    statuses.get(b.id()), null);
         }).toList();
         return new Page<>(items, next);
+    }
+
+    /**
+     * Opening status per listed business, computed from the first active
+     * branch that publishes hours (primary branch preferred — same ordering
+     * as primary_city). One batched query per page; businesses without hours
+     * get no status so cards hide the line instead of guessing.
+     */
+    private Map<UUID, OpenStatus> openStatuses(List<Listed> rows) {
+        if (rows.isEmpty()) {
+            return Map.of();
+        }
+        var ids = rows.stream().map(item -> item.listing().id()).distinct().toList();
+        String placeholders = String.join(",", java.util.Collections.nCopies(
+                ids.size(), "?"));
+        var hours = jdbc.query("SELECT bl.business_id,bl.id AS location_id,bl.timezone,"
+                        + "h.day_of_week,h.open_time,h.close_time,h.is_closed"
+                        + " FROM business_locations bl"
+                        + " JOIN business_hours h ON h.business_location_id=bl.id"
+                        + " WHERE bl.business_id IN (" + placeholders + ")"
+                        + " AND bl.is_active"
+                        + " ORDER BY bl.business_id,bl.is_primary DESC,bl.created_at,"
+                        + "bl.id,h.day_of_week",
+                (rs, i) -> new BranchHour(rs.getObject("business_id", UUID.class),
+                        rs.getObject("location_id", UUID.class), rs.getString("timezone"),
+                        rs.getInt("day_of_week"), time(rs, "open_time"),
+                        time(rs, "close_time"), rs.getBoolean("is_closed")),
+                ids.toArray());
+        // First branch (in ORDER BY sequence) per business wins its hours.
+        Map<UUID, UUID> branchOf = new HashMap<>();
+        Map<UUID, List<BranchHour>> byBusiness = new HashMap<>();
+        for (var hour : hours) {
+            branchOf.putIfAbsent(hour.businessId(), hour.locationId());
+            byBusiness.computeIfAbsent(hour.businessId(), k -> new ArrayList<>())
+                    .add(hour);
+        }
+        Map<UUID, OpenStatus> statuses = new HashMap<>();
+        byBusiness.forEach((businessId, branchHours) -> {
+            UUID branch = branchOf.get(businessId);
+            var first = branchHours.stream()
+                    .filter(hour -> hour.locationId().equals(branch)).toList();
+            if (first.isEmpty()) {
+                return;
+            }
+            statuses.put(businessId, evaluate(first.get(0).timezone(), first));
+        });
+        return statuses;
+    }
+
+    /**
+     * Resolve "open now / closes at / next opens at" for one branch in its
+     * timezone. day_of_week uses ISO 1–7 (Mon–Sun), matching business_hours.
+     * Overnight intervals (open &gt; close) stay open past midnight.
+     */
+    static OpenStatus evaluate(String timezone, List<BranchHour> hours) {
+        ZonedDateTime now;
+        try {
+            now = ZonedDateTime.now(ZoneId.of(timezone == null || timezone.isBlank()
+                    ? "UTC" : timezone.trim()));
+        } catch (RuntimeException e) {
+            return null;
+        }
+        Map<Integer, BranchHour> byDay = new HashMap<>();
+        for (var hour : hours) {
+            byDay.put(hour.dayOfWeek(), hour);
+        }
+        int dow = now.getDayOfWeek().getValue();
+        LocalTime t = now.toLocalTime();
+        var today = byDay.get(dow);
+        if (today != null && !today.closed()) {
+            if (today.open().isBefore(today.close())) {
+                if (!t.isBefore(today.open()) && t.isBefore(today.close())) {
+                    return new OpenStatus(true, fmt(today.close()), 0,
+                            weekday(dow));
+                }
+            } else if (!t.isBefore(today.open())) {
+                // Overnight interval: opened today, closes tomorrow.
+                return new OpenStatus(true, fmt(today.close()), 1,
+                        weekday(dow == 7 ? 1 : dow + 1));
+            }
+        }
+        // Continuation of yesterday's overnight interval.
+        var yesterday = byDay.get(dow == 1 ? 7 : dow - 1);
+        if (yesterday != null && !yesterday.closed()
+                && !yesterday.open().isBefore(yesterday.close())
+                && t.isBefore(yesterday.close())) {
+            return new OpenStatus(true, fmt(yesterday.close()), 0, weekday(dow));
+        }
+        for (int offset = 0; offset <= 7; offset++) {
+            int boundaryDay = ((dow - 1 + offset) % 7) + 1;
+            var row = byDay.get(boundaryDay);
+            if (row == null || row.closed()) {
+                continue;
+            }
+            if (offset == 0 && !t.isBefore(row.open())) {
+                continue;
+            }
+            return new OpenStatus(false, fmt(row.open()), offset,
+                    weekday(boundaryDay));
+        }
+        // Hours exist but every day is marked closed — "Closed now" with no
+        // upcoming opening time.
+        return new OpenStatus(false, null, 0, null);
+    }
+
+    private static String weekday(int isoDayOfWeek) {
+        return java.time.DayOfWeek.of(isoDayOfWeek).name().charAt(0)
+                + java.time.DayOfWeek.of(isoDayOfWeek).name()
+                        .substring(1).toLowerCase(Locale.ROOT);
+    }
+
+    private static String fmt(LocalTime time) {
+        return time.format(DateTimeFormatter.ofPattern("HH:mm"));
+    }
+
+    private static LocalTime time(ResultSet rs, String column) throws SQLException {
+        var value = rs.getTime(column);
+        return value == null ? null : value.toLocalTime();
+    }
+
+    record BranchHour(UUID businessId, UUID locationId, String timezone,
+            int dayOfWeek, LocalTime open, LocalTime close, boolean closed) {
+    }
+
+    record OpenStatus(boolean open, String time, int day, String weekday) {
     }
 
     /** Saved listings with the same current public visibility policy as discovery. */
@@ -764,6 +1025,11 @@ public class BusinessDirectoryService extends DirectorySupport {
         String role = requestedRole == null ? "GALLERY" : requestedRole;
         validateRole(role);
         validateBusinessMedia(actor, mediaId);
+        lockMedia(businessId);
+        int order = sortOrderTaken(businessId, mediaId, sortOrder)
+                ? jdbc.queryForObject("SELECT COALESCE(MAX(sort_order),-1)+1 FROM business_media"
+                        + " WHERE business_id=? AND media_id<>?", Integer.class, businessId, mediaId)
+                : sortOrder;
         if (!"GALLERY".equals(role)) {
             jdbc.update("UPDATE business_media SET is_cover=false,is_logo=false"
                             + " WHERE business_id=? AND media_id<>? AND "
@@ -774,15 +1040,16 @@ public class BusinessDirectoryService extends DirectorySupport {
                         + "is_logo) VALUES(?,?,?,?,?) ON CONFLICT(business_id,media_id)"
                         + " DO UPDATE SET sort_order=EXCLUDED.sort_order,"
                         + "is_cover=EXCLUDED.is_cover,is_logo=EXCLUDED.is_logo",
-                businessId, mediaId, sortOrder, "COVER".equals(role), "LOGO".equals(role));
+                businessId, mediaId, order, "COVER".equals(role), "LOGO".equals(role));
         audit(actor, "BUSINESS_MEDIA_ATTACHED", "BUSINESS", businessId);
-        return new MediaView(mediaId, sortOrder, role);
+        return new MediaView(mediaId, order, role);
     }
 
     @Transactional
     public MediaView updateMedia(UUID actor, UUID businessId, UUID mediaId,
             Integer sortOrder, String requestedRole) {
         requireManaged(actor, businessId);
+        lockMedia(businessId);
         var current = media(actor, businessId).stream()
                 .filter(m -> m.mediaId().equals(mediaId)).findFirst()
                 .orElseThrow(() -> notFound("BUSINESS_MEDIA_NOT_FOUND"));
@@ -792,6 +1059,13 @@ public class BusinessDirectoryService extends DirectorySupport {
             throw bad("INVALID_SORT_ORDER");
         }
         validateRole(role);
+        if (order != current.sortOrder() && sortOrderTaken(businessId, mediaId, order)) {
+            // Swap with the occupant; -1 parks this row so UNIQUE(business_id,sort_order) holds.
+            jdbc.update("UPDATE business_media SET sort_order=-1 WHERE business_id=? AND media_id=?",
+                    businessId, mediaId);
+            jdbc.update("UPDATE business_media SET sort_order=? WHERE business_id=? AND sort_order=?",
+                    current.sortOrder(), businessId, order);
+        }
         if (!"GALLERY".equals(role)) {
             jdbc.update("UPDATE business_media SET is_cover=false,is_logo=false"
                             + " WHERE business_id=? AND media_id<>? AND "
@@ -827,6 +1101,19 @@ public class BusinessDirectoryService extends DirectorySupport {
             throw notFound("BUSINESS_MEDIA_NOT_FOUND");
         }
         return media.authorizedDownloadUrl(mediaId);
+    }
+
+    /** Serializes media writes per business so sort-order checks and swaps don't race. */
+    private void lockMedia(UUID businessId) {
+        jdbc.query("SELECT id FROM business_listings WHERE id=? FOR UPDATE",
+                (rs, i) -> rs.getObject(1, UUID.class), businessId);
+    }
+
+    private boolean sortOrderTaken(UUID businessId, UUID mediaId, int sortOrder) {
+        Integer count = jdbc.queryForObject("SELECT count(*) FROM business_media"
+                + " WHERE business_id=? AND sort_order=? AND media_id<>?", Integer.class,
+                businessId, sortOrder, mediaId);
+        return count != null && count > 0;
     }
 
     private void validateBusinessMedia(UUID actor, UUID mediaId) {

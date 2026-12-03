@@ -1,0 +1,233 @@
+package com.diasporum.backend.shopmarketplace.internal.application;
+
+import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.badRequest;
+import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.forbidden;
+import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.notFound;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Platform-admin money operations for the marketplace: fund-release policy per market, failure
+ * inspection, transfer re-queue, early release, audited manual adjustments and internal
+ * ledger-vs-records reconciliation. Restricted to GLOBAL PLATFORM_ADMIN (moderators cannot move
+ * money). Every action writes audit_logs; ledger adjustments additionally carry actor + reason.
+ */
+@Service
+public class MarketplaceFinanceAdminService {
+    private final JdbcTemplate jdbc;
+    private final OrderLifecycleService lifecycle;
+    private final LedgerService ledger;
+
+    public MarketplaceFinanceAdminService(ShopSupport support, OrderLifecycleService lifecycle, LedgerService ledger) {
+        this.jdbc = support.jdbc();
+        this.lifecycle = lifecycle;
+        this.ledger = ledger;
+    }
+
+    private void requireAdmin(UUID actor) {
+        Boolean ok = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM global_user_roles WHERE user_id=? "
+                + "AND role_key='PLATFORM_ADMIN' AND scope_type='GLOBAL' AND revoked_at IS NULL)", Boolean.class, actor);
+        if (!Boolean.TRUE.equals(ok)) {
+            throw forbidden("PLATFORM_ADMIN_REQUIRED");
+        }
+    }
+
+    private void audit(UUID actor, String action, String targetType, UUID targetId, String metadataJson) {
+        jdbc.update("INSERT INTO audit_logs(actor_user_id,actor_type,action_key,target_type,target_id,metadata) "
+                + "VALUES(?,'ADMIN',?,?,?,?::jsonb)", actor, action, targetType, targetId, metadataJson);
+    }
+
+    // ------------------------------------------------------------------ policy
+
+    public record PayoutPolicy(Integer payoutHoldDays, Integer autoConfirmDeliveryDays, Long minPayoutAmountMinor) {
+    }
+
+    @Transactional
+    public Map<String, Object> updatePayoutPolicy(UUID actor, UUID countryId, PayoutPolicy in) {
+        requireAdmin(actor);
+        int n = jdbc.update("UPDATE marketplace_country_settings SET payout_hold_days=COALESCE(?,payout_hold_days),"
+                + "auto_confirm_delivery_days=COALESCE(?,auto_confirm_delivery_days),"
+                + "min_payout_amount_minor=COALESCE(?,min_payout_amount_minor),updated_at=now() WHERE country_id=?",
+                in.payoutHoldDays(), in.autoConfirmDeliveryDays(), in.minPayoutAmountMinor(), countryId);
+        if (n == 0) {
+            throw notFound("MARKET_NOT_FOUND");
+        }
+        audit(actor, "SHOP_PAYOUT_POLICY_UPDATED", "SHOP_MARKET", countryId, ShopSupport.json(Map.of(
+                "payoutHoldDays", String.valueOf(in.payoutHoldDays()),
+                "autoConfirmDeliveryDays", String.valueOf(in.autoConfirmDeliveryDays()),
+                "minPayoutAmountMinor", String.valueOf(in.minPayoutAmountMinor()))));
+        return jdbc.queryForMap("SELECT country_id,payout_hold_days,auto_confirm_delivery_days,min_payout_amount_minor "
+                + "FROM marketplace_country_settings WHERE country_id=?", countryId);
+    }
+
+    // ------------------------------------------------------------------ failures
+
+    /** Everything that needs a human: failed transfers, blocked payouts, failed refunds/reversals, receivables. */
+    public Map<String, Object> failures(UUID actor) {
+        requireAdmin(actor);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("failedTransfers", jdbc.queryForList("SELECT st.id,st.seller_order_id,st.currency_code::text AS currency,"
+                + "st.transfer_amount_minor,st.failure_code,st.attempt_count,st.updated_at FROM seller_transfers st "
+                + "WHERE st.status='FAILED' ORDER BY st.updated_at DESC LIMIT 200"));
+        out.put("blockedPayouts", jdbc.queryForList("SELECT id,marketplace_seller_id,currency_code::text AS currency,"
+                + "amount_minor,blocked_reason,updated_at FROM marketplace_payouts WHERE status='BLOCKED' "
+                + "ORDER BY updated_at DESC LIMIT 200"));
+        out.put("failedRefunds", jdbc.queryForList("SELECT id,payment_id,seller_order_id,currency_code::text AS currency,"
+                + "amount_minor,failure_code,updated_at FROM marketplace_refunds WHERE status='FAILED' "
+                + "OR transfer_reversal_status='FAILED' ORDER BY updated_at DESC LIMIT 200"));
+        out.put("sellerReceivables", jdbc.queryForList("SELECT e.seller_id,e.currency_code::text AS currency,"
+                + "sum(CASE e.entry_side WHEN 'CREDIT' THEN e.amount_minor ELSE -e.amount_minor END) AS available_minor "
+                + "FROM marketplace_ledger_entries e WHERE e.ledger_account_code='SELLER.PAYABLE' "
+                + "GROUP BY e.seller_id,e.currency_code HAVING sum(CASE e.entry_side WHEN 'CREDIT' THEN e.amount_minor "
+                + "ELSE -e.amount_minor END) < 0"));
+        out.put("openDisputes", jdbc.queryForList("SELECT id,payment_id,provider_dispute_id,amount_minor,"
+                + "currency_code::text AS currency,status,evidence_due_at FROM marketplace_disputes "
+                + "WHERE status IN ('OPEN','NEEDS_RESPONSE','UNDER_REVIEW') ORDER BY created_at DESC LIMIT 200"));
+        return out;
+    }
+
+    @Transactional
+    public void requeueTransfer(UUID actor, UUID transferId) {
+        requireAdmin(actor);
+        lifecycle.requeueFailedTransfer(transferId);
+        audit(actor, "SHOP_TRANSFER_REQUEUED", "SELLER_TRANSFER", transferId, "{}");
+    }
+
+    @Transactional
+    public void releaseEarly(UUID actor, UUID sellerOrderId, String reason) {
+        requireAdmin(actor);
+        if (reason == null || reason.trim().length() < 10) {
+            throw badRequest("REASON_REQUIRED");
+        }
+        lifecycle.releaseSellerOrder(sellerOrderId);
+        audit(actor, "SHOP_EARNINGS_RELEASED_EARLY", "SELLER_ORDER", sellerOrderId,
+                ShopSupport.json(Map.of("reason", reason.trim())));
+    }
+
+    public record AdjustmentInput(String currencyCode, Long amountMinor, String direction, String reason,
+            String idempotencyKey) {
+    }
+
+    /** Audited correction of a seller's available balance (credit or debit). */
+    @Transactional
+    public Map<String, Object> adjust(UUID actor, UUID sellerId, AdjustmentInput in) {
+        requireAdmin(actor);
+        if (in.amountMinor() == null || in.amountMinor() <= 0 || in.currencyCode() == null || in.idempotencyKey() == null
+                || !List.of("CREDIT", "DEBIT").contains(in.direction())) {
+            throw badRequest("ADJUSTMENT_INVALID");
+        }
+        if (in.reason() == null || in.reason().trim().length() < 10) {
+            throw badRequest("REASON_REQUIRED");
+        }
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM marketplace_sellers WHERE id=?)",
+                Boolean.class, sellerId))) {
+            throw notFound("SELLER_NOT_FOUND");
+        }
+        UUID replay = jdbc.query("SELECT id FROM marketplace_ledger_transactions WHERE idempotency_key=?",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, "manual-" + in.idempotencyKey());
+        if (replay != null) {
+            return Map.of("ledgerTransactionId", replay); // idempotent replay: no second posting, no second audit
+        }
+        UUID txId = ledger.postManualAdjustment(actor, in.reason().trim(), sellerId,
+                in.currencyCode().trim().toUpperCase(), in.amountMinor(), "CREDIT".equals(in.direction()),
+                "manual-" + in.idempotencyKey());
+        audit(actor, "SHOP_LEDGER_ADJUSTMENT", "MARKETPLACE_SELLER", sellerId, ShopSupport.json(Map.of(
+                "ledgerTransactionId", String.valueOf(txId), "amountMinor", String.valueOf(in.amountMinor()),
+                "currency", in.currencyCode(), "direction", in.direction(), "reason", in.reason().trim())));
+        return Map.of("ledgerTransactionId", txId);
+    }
+
+    // ------------------------------------------------------------------ reconciliation
+
+    /**
+     * Internal reconciliation: every settled payment, refund and transfer in the window must have
+     * its ledger posting for the same amount. Provider-statement reconciliation (balance
+     * transactions / settlement reports) needs per-provider report adapters and is not implemented.
+     */
+    @Transactional
+    public Map<String, Object> reconcile(UUID actor, Instant from, Instant to) {
+        requireAdmin(actor);
+        if (from == null || to == null || !to.isAfter(from)) {
+            throw badRequest("RECONCILIATION_WINDOW_INVALID");
+        }
+        UUID runId = jdbc.queryForObject("INSERT INTO payment_reconciliation_runs(scope,period_start,period_end,"
+                + "started_by_user_id) VALUES('INTERNAL_LEDGER',?,?,?) RETURNING id", UUID.class, Timestamp.from(from),
+                Timestamp.from(to), actor);
+        String status = "CASE WHEN l.amount IS NULL THEN 'MISSING_IN_LEDGER' WHEN l.amount<>x.expected "
+                + "THEN 'AMOUNT_MISMATCH' ELSE 'MATCHED' END";
+        int payments = jdbc.update("INSERT INTO payment_reconciliation_items(run_id,item_type,reference_id,"
+                + "provider_reference,currency_code,expected_amount_minor,actual_amount_minor,status) "
+                + "SELECT ?,'PAYMENT',x.id,x.ref,x.cur,x.expected,l.amount," + status + " FROM (SELECT mp.id,"
+                + "COALESCE(mp.provider_charge_id,mp.provider_payment_intent_id) AS ref,mp.currency_code AS cur,"
+                + "mp.amount_minor AS expected,mp.order_id FROM marketplace_payments mp WHERE mp.paid_at>=? AND mp.paid_at<? "
+                + "AND mp.status IN ('SUCCEEDED','PARTIALLY_REFUNDED','REFUNDED')) x LEFT JOIN LATERAL ("
+                + "SELECT sum(e.amount_minor) AS amount FROM marketplace_ledger_transactions t JOIN marketplace_ledger_entries e "
+                + "ON e.ledger_transaction_id=t.id WHERE t.idempotency_key='order-payment-'||x.order_id "
+                + "AND e.ledger_account_code='PLATFORM.CASH' AND e.entry_side='DEBIT') l ON true",
+                runId, Timestamp.from(from), Timestamp.from(to));
+        int refunds = jdbc.update("INSERT INTO payment_reconciliation_items(run_id,item_type,reference_id,"
+                + "provider_reference,currency_code,expected_amount_minor,actual_amount_minor,status) "
+                + "SELECT ?,'REFUND',x.id,x.ref,x.cur,x.expected,l.amount," + status + " FROM (SELECT r.id,"
+                + "r.provider_refund_id AS ref,r.currency_code AS cur,r.amount_minor AS expected FROM marketplace_refunds r "
+                + "WHERE r.created_at>=? AND r.created_at<? AND r.status IN ('PENDING','SUCCEEDED')) x LEFT JOIN LATERAL ("
+                + "SELECT sum(e.amount_minor) AS amount FROM marketplace_ledger_transactions t JOIN marketplace_ledger_entries e "
+                + "ON e.ledger_transaction_id=t.id WHERE t.idempotency_key='refund-'||x.id "
+                + "AND e.ledger_account_code='PLATFORM.CASH' AND e.entry_side='CREDIT') l ON true",
+                runId, Timestamp.from(from), Timestamp.from(to));
+        int transfers = jdbc.update("INSERT INTO payment_reconciliation_items(run_id,item_type,reference_id,"
+                + "provider_reference,currency_code,expected_amount_minor,actual_amount_minor,status) "
+                + "SELECT ?,'TRANSFER',x.id,x.ref,x.cur,x.expected,l.amount," + status + " FROM (SELECT st.id,"
+                + "st.provider_transfer_id AS ref,st.currency_code AS cur,st.transfer_amount_minor AS expected "
+                + "FROM seller_transfers st WHERE st.transferred_at>=? AND st.transferred_at<? AND st.provider_transfer_id "
+                + "IS NOT NULL) x LEFT JOIN LATERAL (SELECT sum(e.amount_minor) AS amount FROM marketplace_ledger_transactions t "
+                + "JOIN marketplace_ledger_entries e ON e.ledger_transaction_id=t.id WHERE t.idempotency_key='transfer-'||x.id "
+                + "AND e.ledger_account_code='PLATFORM.CASH' AND e.entry_side='CREDIT') l ON true",
+                runId, Timestamp.from(from), Timestamp.from(to));
+        Map<String, Object> summary = jdbc.queryForMap("SELECT count(*) AS items,"
+                + "count(*) FILTER (WHERE status='MATCHED') AS matched,count(*) FILTER (WHERE status<>'MATCHED') AS exceptions "
+                + "FROM payment_reconciliation_items WHERE run_id=?", runId);
+        jdbc.update("UPDATE payment_reconciliation_runs SET status='COMPLETED',finished_at=now(),summary=?::jsonb WHERE id=?",
+                ShopSupport.json(Map.of("payments", payments, "refunds", refunds, "transfers", transfers,
+                        "matched", summary.get("matched"), "exceptions", summary.get("exceptions"))), runId);
+        audit(actor, "PAYMENTS_RECONCILIATION_RUN", "RECONCILIATION_RUN", runId, "{}");
+        Map<String, Object> out = new LinkedHashMap<>(summary);
+        out.put("runId", runId);
+        return out;
+    }
+
+    public List<Map<String, Object>> reconciliationRuns(UUID actor) {
+        requireAdmin(actor);
+        return jdbc.queryForList("SELECT id,scope,provider_key,period_start,period_end,status,started_at,finished_at,"
+                + "summary::text AS summary FROM payment_reconciliation_runs ORDER BY started_at DESC LIMIT 100");
+    }
+
+    public List<Map<String, Object>> reconciliationItems(UUID actor, UUID runId, boolean exceptionsOnly) {
+        requireAdmin(actor);
+        return jdbc.queryForList("SELECT id,item_type,reference_id,provider_reference,currency_code::text AS currency,"
+                + "expected_amount_minor,actual_amount_minor,status,resolved_at,resolution_note "
+                + "FROM payment_reconciliation_items WHERE run_id=? AND (? = false OR status<>'MATCHED') ORDER BY item_type,"
+                + "created_at", runId, exceptionsOnly);
+    }
+
+    @Transactional
+    public void resolveReconciliationItem(UUID actor, UUID itemId, String note) {
+        requireAdmin(actor);
+        if (note == null || note.trim().length() < 10) {
+            throw badRequest("RESOLUTION_NOTE_REQUIRED");
+        }
+        if (jdbc.update("UPDATE payment_reconciliation_items SET resolved_at=now(),resolved_by_user_id=?,resolution_note=? "
+                + "WHERE id=? AND resolved_at IS NULL", actor, note.trim(), itemId) == 0) {
+            throw notFound("RECONCILIATION_ITEM_NOT_FOUND");
+        }
+        audit(actor, "PAYMENTS_RECONCILIATION_RESOLVED", "RECONCILIATION_ITEM", itemId,
+                ShopSupport.json(Map.of("note", note.trim())));
+    }
+}

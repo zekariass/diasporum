@@ -42,7 +42,24 @@ public final class DirectoryTypes {
             boolean saved, boolean canManage, UUID businessAccountId,
             String businessAccountName,
             UUID logoMediaId, UUID coverMediaId, Double distanceMeters,
-            long listingCount, long locationCount) {
+            long listingCount, long locationCount, String primaryCity,
+            /**
+             * Opening status resolved from active branches' hours in the
+             * branch timezone; null when the business publishes no hours.
+             * openStatusTime is the next boundary ("HH:mm"): close time when
+             * openNow, otherwise the next opening time. openStatusDay is how
+             * many days ahead that boundary falls (0 = today);
+             * openStatusWeekday names it ("Monday") for closed-tomorrow+
+             * cases.
+             */
+            Boolean openNow, String openStatusTime, Integer openStatusDay,
+            String openStatusWeekday,
+            /** Managers only, on single-profile reads; null otherwise. */
+            List<UUID> selectedCommunityIds) {
+    }
+
+    /** Discovery page with the total matching count for "N businesses" labels. */
+    public record DiscoverPage<T>(List<T> items, String nextCursor, long totalCount) {
     }
 
     public record ReviewView(UUID id, UUID businessId, int rating, String body,

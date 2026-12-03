@@ -22,8 +22,6 @@ function makePoll(overrides: Partial<Poll> = {}): Poll {
     closesAt: null,
     closedAt: null,
     allowMultiple: false,
-    allowVoteChange: false,
-    allowVoteWithdraw: false,
     anonymousVoting: false,
     maxOptions: 10,
     resultsVisibility: "IMMEDIATE",
@@ -81,7 +79,7 @@ describe("PollCard single-choice voting", () => {
       <PollCard poll={makePoll()} onVote={onVote} onChange={onChange} />,
     );
 
-    expect(screen.getByLabelText("Submit vote")).not.toBeEnabled();
+    expect(screen.getByLabelText("Submit vote")).toBeEnabled();
     await fireEvent.press(screen.getByLabelText("Park"));
     await fireEvent.press(screen.getByLabelText("Submit vote"));
 
@@ -108,13 +106,12 @@ describe("PollCard single-choice voting", () => {
   });
 
   it("changes a single-choice vote atomically without requiring withdrawal", async () => {
-    const poll = makePoll({ myVotes: ["option-1"], allowVoteChange: true });
+    const poll = makePoll({ myVotes: ["option-1"] });
     const onVote = jest
       .fn()
       .mockResolvedValue(makePoll({ myVotes: ["option-2"] }));
     await render(<PollCard poll={poll} onVote={onVote} />);
 
-    expect(screen.getByLabelText("Hall")).not.toBeEnabled();
     await fireEvent.press(screen.getByLabelText("Park"));
     await fireEvent.press(screen.getByLabelText("Update vote"));
 
@@ -122,23 +119,29 @@ describe("PollCard single-choice voting", () => {
     expect(onVote).toHaveBeenCalledTimes(1);
   });
 
-  it("blocks changing an existing vote when vote changes are disabled", async () => {
-    const onVote = jest.fn();
+  it("lets voters change an existing vote on an open poll", async () => {
+    const onVote = jest
+      .fn()
+      .mockResolvedValue(makePoll({ myVotes: ["option-2"] }));
     await render(
       <PollCard poll={makePoll({ myVotes: ["option-1"] })} onVote={onVote} />,
     );
 
-    expect(screen.getByLabelText("Hall")).not.toBeEnabled();
-    expect(screen.getByLabelText("Park")).not.toBeEnabled();
-    expect(screen.getByLabelText("Update vote")).not.toBeEnabled();
-    expect(onVote).not.toHaveBeenCalled();
+    // An open poll is always updatable — options and the button stay enabled.
+    expect(screen.getByLabelText("Hall")).toBeEnabled();
+    expect(screen.getByLabelText("Park")).toBeEnabled();
+    expect(screen.getByLabelText("Update vote")).toBeEnabled();
+
+    await fireEvent.press(screen.getByLabelText("Park"));
+    await fireEvent.press(screen.getByLabelText("Update vote"));
+    await waitFor(() => expect(onVote).toHaveBeenCalledWith("option-2", false));
   });
 
   it("withdraws only the current single-choice selection", async () => {
     const onVote = jest.fn().mockResolvedValue(makePoll({ myVotes: [] }));
     await render(
       <PollCard
-        poll={makePoll({ myVotes: ["option-1"], allowVoteWithdraw: true })}
+        poll={makePoll({ myVotes: ["option-1"] })}
         onVote={onVote}
       />,
     );
@@ -154,20 +157,17 @@ describe("PollCard multiple-choice voting", () => {
   it("applies removals before additions in sequence", async () => {
     const poll = makePoll({
       allowMultiple: true,
-      allowVoteWithdraw: true,
       myVotes: ["option-1"],
       totalVotes: 1,
     });
     const responses = [
-      makePoll({ allowMultiple: true, allowVoteWithdraw: true, myVotes: [] }),
+      makePoll({ allowMultiple: true, myVotes: [] }),
       makePoll({
         allowMultiple: true,
-        allowVoteWithdraw: true,
         myVotes: ["option-2"],
       }),
       makePoll({
         allowMultiple: true,
-        allowVoteWithdraw: true,
         myVotes: ["option-2", "option-3"],
       }),
     ];
@@ -244,7 +244,11 @@ describe("PollCard results and lifecycle", () => {
     );
     expect(screen.getByText("2 voters · 4 votes")).toBeTruthy();
     expect(screen.getAllByText("1 · 50.0%")).toHaveLength(2);
-    expect(screen.getAllByLabelText("50.0 percent")).toHaveLength(2);
+    expect(
+      screen
+        .getAllByLabelText(/Hall|Park|Library/)
+        .filter((el) => el.props.accessibilityValue?.text === "50.0 percent"),
+    ).toHaveLength(2);
   });
 
   it("hides aggregates but retains the viewer's own selections", async () => {

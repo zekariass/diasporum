@@ -261,6 +261,19 @@ public class TicketOrderService {
         return view(order, null, true);
     }
 
+    /**
+     * Buyer re-opens an unfinished checkout (e.g. after leaving the screen):
+     * RESERVED orders get their intent attached here, PAYMENT_PENDING orders
+     * a fresh client secret; terminal orders come back as they are.
+     */
+    public OrderView resume(UUID buyer, UUID orderId) {
+        OrderRow order = store.requireOrder(orderId);
+        if (!buyer.equals(order.buyerUserId())) {
+            throw notFound("ORDER_NOT_FOUND");
+        }
+        return resumePayment(order);
+    }
+
     // =================== cancel ===================
 
     /** Buyer abandons an unpaid order: the intent is cancelled first so it can no longer be paid. */

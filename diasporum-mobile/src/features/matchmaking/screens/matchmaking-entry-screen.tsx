@@ -32,7 +32,7 @@ export default function MatchmakingEntryScreen() {
     return (
       <ThemedView style={styles.root}>
         <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
-          <ScreenHeader title="Dating" />
+          <ScreenHeader title="Dating" navMenu />
           <ErrorState message={error ?? 'Dating status could not be loaded.'}
             onRetry={() => void refresh()} />
         </SafeAreaView>

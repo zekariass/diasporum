@@ -14,7 +14,8 @@ Monorepo with three applications and shared infrastructure:
 | `diasporum-backend/` | REST API | Spring Boot 4.1, Java 21, Maven, PostgreSQL 17 + PostGIS |
 | `diasporum-mobile/` | Mobile app (iOS/Android) | Expo ~58, React Native 0.88, Expo Router |
 | `diasporum-web/` | Web frontend | Next.js 16, React 19, Tailwind CSS 4 |
-| `Diasporum_v10.14/` | Schema SQL + design docs | PostgreSQL DDL, design update docs |
+| `Diasporum_v10.16/` | Generated fresh-install + full-schema SQL | pg_dump of Flyway V1–latest (see Database) |
+| `Diasporum_v10.14/` | Historical schema SQL + design docs | Superseded DDL (pre-V29), design update docs |
 | `keycloak/` | Realm config (deprecated) | Keycloak removed per v10.12 — first-party auth |
 | `compose.yaml` | Local dev infrastructure | PostGIS only (no other services) |
 | `seed_*.sql` | Reference data seeds | communities, service marketplace categories |
@@ -49,12 +50,14 @@ com.diasporum.backend.{module}/
 ## Database
 
 - PostgreSQL 17 + PostGIS via `compose.yaml` (`docker compose --env-file diasporum-backend/.env up -d`)
-- Flyway owns the schema — migrations in `diasporum-backend/src/main/resources/db/migration/` (V1–V39)
+- Flyway owns the schema — migrations in `diasporum-backend/src/main/resources/db/migration/` (V1–V48)
 - `ddl-auto: validate` — JPA is on the classpath but **no `@Entity` classes exist**; all persistence is `JdbcTemplate`
 - Never create JPA entities or `JpaRepository` interfaces — use `@Repository` + `JdbcTemplate` + row mappers
 - Domain models are Java records in `internal.domain.*Models.java` or inner records on services
 - `db/migration/README.md` documents migration rules — never modify applied migrations, never enable `spring.flyway.group` (enum splits V31/V33 depend on per-migration transactions)
-- Canonical schema baseline: `Diasporum_v10.14/Diasporum_v10_14_strict_clean_install.sql` (v10.14 delta is separate)
+- Canonical fresh install: `Diasporum_v10.16/Diasporum_v10_16_strict_clean_install.sql` (DDL only: `Diasporum_v10_16_full_schema.sql`). Both are **generated** from the Flyway migrations and verified by `FreshInstallSchemaEquivalenceTest` (part of `./mvnw test`) — after adding a migration, regenerate with `./mvnw test -Dtest=FreshInstallSchemaEquivalenceTest -Ddiasporum.schema.export=true`. Never hand-edit them; the v10.13/v10.14 files are historical.
+- Payments: buyer collection and seller payout are separate, database-configured capabilities (`payments` module, V41–V43). Never hard-code provider/country availability — see `diasporum-backend/docs/shop-payments/`.
+- Ads: `ads` module (V48). Other modules embed sponsored slots only via `AdsApi`; ad targeting is evaluated against the viewer's browsing community (never the advertiser's profile) by SQL functions shared by serving and counting — see `diasporum-backend/docs/ads/system-design.md`.
 
 ## Authentication
 
@@ -112,7 +115,7 @@ providers only, not session authorities.
 - Backend: Testcontainers PostgreSQL for integration tests, ArchUnit for module boundaries
 - Mobile: Jest + jest-expo (`jest-expo` preset, tests in `src/__tests__/`)
 - Web: no tests configured yet
-- Run before declaring done: `./mvnw verify` (backend), `npx expo lint && npx tsc --noEmit` (mobile), `npx next lint` (web)
+- Run before declaring done: `./mvnw verify` (backend), `npx expo lint && npx tsc --noEmit` (mobile), `npx eslint . && npx tsc --noEmit` (web — `next lint` was removed in Next 16)
 
 ## Do NOT
 

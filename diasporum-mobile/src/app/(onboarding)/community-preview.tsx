@@ -1,234 +1,268 @@
 /**
- * Step 3 of 5 — Community preview (the key onboarding screen).
- * Explains which community the user will automatically join, derived from
- * origin + current country. Informational only — membership is created on
- * the completion screen via POST /me/onboarding/complete.
- * Routes to 'profile' next (or 'complete' when the profile is already done).
+ * Onboarding step 5 of 5 — "Your community is waiting".
+ * Shows the default community derived from origin + current country
+ * (GET /me/onboarding/community-preview). "Join community" continues to the
+ * completion screen, which creates the membership via
+ * POST /me/onboarding/complete.
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
+import { Image } from 'expo-image';
+import { Ionicons } from '@expo/vector-icons';
 
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { PrimaryButton } from '@/shared/components/primary-button';
-import { OnboardingHeader } from '@/shared/components/onboarding-header';
-import { ErrorState } from '@/shared/components/error-state';
-import { LoadingScreen } from '@/shared/components/loading-screen';
-import { BrandColors } from '@/shared/theme/colors';
-import { BorderRadius, Spacing } from '@/shared/theme/spacing';
-import { useOnboarding } from '@/features/onboarding/hooks/use-onboarding';
-import { createCommunityApi } from '@/features/communities/services/community-api';
-import { useSession } from '@/core/session/session-provider';
-import type { CommunityPreviewResponse } from '@/features/communities/types/community-types';
-import { ApiError } from '@/core/api/api-error';
 import { useTheme } from '@/hooks/use-theme';
+import { PrimaryButton } from '@/shared/components/primary-button';
+import { WaveEdge } from '@/shared/components/wave-edge';
+import { authStyles } from '@/features/authentication/components/auth-screen';
+import { StatusIllustration } from '@/features/authentication/components/status-illustration';
+import { OnboardingTopBar } from '@/features/onboarding/components/onboarding-top-bar';
+import { FlagBadge } from '@/features/onboarding/components/country-select-field';
+import { OtherCommunitiesSheet } from '@/features/onboarding/components/other-communities-sheet';
+import { OnboardingBackdrop } from '@/features/onboarding/components/onboarding-ui';
+import { communityArtwork } from '@/features/onboarding/utils/community-artwork';
+import { createCommunityApi } from '@/features/communities/services/community-api';
+import type { CommunityPreviewResponse, CountryView } from '@/features/communities/types/community-types';
+import { useSession } from '@/core/session/session-provider';
+import { ApiError } from '@/core/api/api-error';
+import { BorderRadius, Spacing } from '@/shared/theme/spacing';
+
+function CountryPill({ country }: { country: CountryView | null | undefined }) {
+  const theme = useTheme();
+  if (!country) return null;
+  return (
+    <View style={[styles.pill, { backgroundColor: theme.backgroundElement }]}>
+      <FlagBadge emoji={country.flagEmoji} size={20} />
+      <ThemedText style={styles.pillText} numberOfLines={1}>{country.name}</ThemedText>
+    </View>
+  );
+}
 
 export default function CommunityPreviewScreen() {
   const router = useRouter();
-  const { apiClient } = useSession();
-  const { session } = useOnboarding();
   const theme = useTheme();
+  const { apiClient } = useSession();
 
   const [preview, setPreview] = useState<CommunityPreviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  const isProfileDone = session?.profile?.profileCompleted === true;
+  const [othersOpen, setOthersOpen] = useState(false);
 
   const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
-      const api = createCommunityApi(apiClient);
-      const res = await api.communityPreview();
-      setPreview(res);
-      setError(null);
+      setPreview(await createCommunityApi(apiClient).communityPreview());
     } catch (err) {
       if (ApiError.isApiError(err) && err.httpStatus === 404) {
-        setError('No community found for your country combination.');
+        setError("We don't have a community for this pair of countries yet. Try changing your details.");
       } else if (ApiError.isApiError(err) && err.httpStatus === 422) {
-        setError('Your countries are not set yet. Please go back and select them.');
+        setError('Your countries are not set yet. Go back and choose them.');
       } else {
-        setError(ApiError.isApiError(err) ? err.userMessage : 'Failed to load community preview.');
+        setError(ApiError.isApiError(err) ? err.userMessage : 'Failed to load your community.');
       }
     } finally {
       setLoading(false);
     }
   }, [apiClient]);
 
-  const retry = () => { setLoading(true); setError(null); void load(); };
-
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
 
-  function handleContinue() {
-    router.push((isProfileDone ? '/(onboarding)/complete' : '/(onboarding)/profile') as never);
-  }
+  const goBack = () =>
+    router.canGoBack() ? router.back() : router.replace('/(onboarding)/details' as never);
 
+  let body: React.ReactNode;
   if (loading) {
-    return (
-      <ThemedView style={styles.root}>
-        <LoadingScreen message="Finding your community…" />
-      </ThemedView>
+    body = (
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color={theme.primary} />
+        <ThemedText themeColor="textSecondary">Finding your community…</ThemedText>
+      </View>
     );
-  }
-
-  if (error) {
-    return (
-      <ThemedView style={styles.root}>
-        <SafeAreaView style={styles.safeArea}>
-          <OnboardingHeader
-            currentStep="community-preview"
-            showBack
-            onBack={() => router.replace('/(onboarding)/country-current')}
-          />
-          <View style={styles.centered}>
-            <ErrorState message={error} onRetry={retry} />
-          </View>
-        </SafeAreaView>
-      </ThemedView>
+  } else if (error || !preview) {
+    body = (
+      <View style={styles.center}>
+        <StatusIllustration icon="compass-outline" tone="error" />
+        <ThemedText style={styles.errorText} themeColor="textSecondary">
+          {error ?? 'Failed to load your community.'}
+        </ThemedText>
+        <PrimaryButton label="Try again" onPress={() => void load()} style={authStyles.cta} />
+        <PrimaryButton label="Edit my details" variant="ghost" onPress={goBack} style={authStyles.cta} />
+      </View>
     );
-  }
-
-  const { community, originCountry, destinationCountry } = preview!;
-  const originFlag = originCountry?.flagEmoji ?? '🌍';
-  const destFlag = destinationCountry?.flagEmoji ?? '🌍';
-  const demonym = originCountry?.demonym ?? 'diaspora';
-
-  return (
-    <ThemedView style={styles.root}>
-      <StatusBar style="auto" />
-      <SafeAreaView style={styles.safeArea}>
-        <OnboardingHeader
-          currentStep="community-preview"
-          showBack
-          onBack={() => router.replace('/(onboarding)/country-current')}
-        />
-
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          showsVerticalScrollIndicator={false}>
-
-          {/* Hero */}
-          <View style={styles.hero}>
-            <ThemedText style={styles.title}>Your Diasporum community</ThemedText>
+  } else {
+    const { community, originCountry, destinationCountry } = preview;
+    body = (
+      <>
+        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+          <View style={styles.heading}>
+            <ThemedText style={styles.title} accessibilityRole="header">
+              Your community is waiting
+            </ThemedText>
             <ThemedText style={styles.subtitle} themeColor="textSecondary">
-              Based on your country of origin and where you currently live,
-              you&apos;ll automatically join:
+              Based on your details, we found a place to start.
             </ThemedText>
           </View>
 
-          {/* Community card */}
           <View
-            style={[
-              styles.communityCard,
-              { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-            ]}>
-            {/* Origin → destination */}
-            <View style={styles.flagsRow}>
-              <ThemedText style={styles.flagEmoji}>{originFlag}</ThemedText>
-              <ThemedText style={[styles.flagArrow, { color: BrandColors.primary }]}>→</ThemedText>
-              <ThemedText style={styles.flagEmoji}>{destFlag}</ThemedText>
+            style={[styles.card, { backgroundColor: theme.background, borderColor: theme.border }]}
+            accessible
+            accessibilityLabel={`${community.name}. Your default community.`}>
+            <View style={styles.cardImage}>
+              <Image
+                source={communityArtwork(destinationCountry?.iso2)}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                contentPosition={{ top: '62%', left: '50%' }}
+              />
+              <WaveEdge color={theme.background} height={26} />
+              <View style={[styles.badge, { backgroundColor: theme.background }]}>
+                <Ionicons name="home" size={12} color={theme.primary} />
+                <ThemedText style={[styles.badgeText, { color: theme.primary }]}>
+                  Your home community
+                </ThemedText>
+              </View>
             </View>
-            <ThemedText style={styles.countryLine} themeColor="textSecondary">
-              {originCountry?.name} → {destinationCountry?.name}
-            </ThemedText>
-
-            <ThemedText style={styles.communityName}>{community.name}</ThemedText>
-
-            {/* Default community badge */}
-            <View style={[styles.badge, { backgroundColor: BrandColors.primarySurface }]}>
-              <ThemedText style={[styles.badgeText, { color: BrandColors.primaryDark }]}>
-                👑 Your default community
+            <View style={styles.cardBody}>
+              <ThemedText style={styles.communityName}>{community.name}</ThemedText>
+              <ThemedText style={styles.communityDesc} themeColor="textSecondary">
+                {community.description?.trim() || 'People, conversations and opportunities close to home.'}
               </ThemedText>
-            </View>
-          </View>
-
-          {/* Explanation */}
-          <View style={styles.explanation}>
-            <View style={styles.explainRow}>
-              <ThemedText style={[styles.checkmark, { color: BrandColors.primary }]}>✓</ThemedText>
-              <ThemedText style={styles.explainText} themeColor="textSecondary">
-                This will be your main community when you start using Diasporum.
-              </ThemedText>
-            </View>
-            <View style={styles.explainRow}>
-              <ThemedText style={[styles.checkmark, { color: BrandColors.primary }]}>✓</ThemedText>
-              <ThemedText style={styles.explainText} themeColor="textSecondary">
-                You can join other {demonym} communities in different countries
-                and switch between them anytime from the Communities section.
-              </ThemedText>
+              <View style={styles.pills}>
+                <CountryPill country={originCountry} />
+                <CountryPill country={destinationCountry} />
+              </View>
             </View>
           </View>
         </ScrollView>
 
-        {/* Footer */}
-        <View style={[styles.footer, { borderTopColor: theme.border }]}>
-          <PrimaryButton label="Continue" onPress={handleContinue} />
+        <View style={styles.footer}>
+          <PrimaryButton
+            label="Join community"
+            onPress={() =>
+              router.push({
+                pathname: '/(onboarding)/complete',
+                params: destinationCountry?.iso2 ? { dest: destinationCountry.iso2 } : {},
+              } as never)}
+            style={authStyles.cta}
+          />
+          <Pressable
+            onPress={() => setOthersOpen(true)}
+            accessibilityRole="button"
+            hitSlop={8}
+            style={styles.explore}>
+            <ThemedText style={[styles.exploreText, { color: theme.primary }]}>
+              Explore other communities
+            </ThemedText>
+          </Pressable>
+          <View style={styles.noteRow}>
+            <Ionicons name="lock-closed-outline" size={13} color={theme.textSecondary} />
+            <ThemedText style={styles.note} themeColor="textSecondary">
+              You can switch communities anytime.
+            </ThemedText>
+          </View>
         </View>
+
+        <OtherCommunitiesSheet
+          visible={othersOpen}
+          onClose={() => setOthersOpen(false)}
+          homeCommunityId={community.id}
+        />
+      </>
+    );
+  }
+
+  return (
+    <View style={[styles.root, { backgroundColor: theme.background }]}>
+      <StatusBar style="auto" />
+      <OnboardingBackdrop />
+      <SafeAreaView style={styles.flex}>
+        <OnboardingTopBar step={4} onBack={goBack} />
+        {body}
       </SafeAreaView>
-    </ThemedView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  safeArea: { flex: 1 },
-  centered: {
+  flex: { flex: 1 },
+  center: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: Spacing.three,
     paddingHorizontal: Spacing.four,
   },
+  errorText: { fontSize: 15, lineHeight: 22, textAlign: 'center' },
   scroll: {
     flexGrow: 1,
     paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
+    paddingTop: Spacing.four,
     paddingBottom: Spacing.three,
+    gap: Spacing.four - 4,
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
   },
-  hero: { gap: Spacing.one },
-  title: { fontSize: 26, fontWeight: '700', lineHeight: 32, letterSpacing: -0.3 },
+  heading: { gap: Spacing.two },
+  title: { fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6 },
   subtitle: { fontSize: 15, lineHeight: 22 },
-  // Community card
-  communityCard: {
-    borderWidth: 1.5,
-    borderRadius: BorderRadius.xl,
-    padding: Spacing.four,
-    alignItems: 'center',
-    gap: Spacing.two,
+  card: {
+    borderWidth: 1,
+    borderRadius: BorderRadius.lg,
+    overflow: 'hidden',
+    shadowColor: '#1E1446',
+    shadowOpacity: 0.08,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 3,
   },
-  flagsRow: {
+  cardImage: { height: 170, overflow: 'hidden' },
+  badge: {
+    position: 'absolute',
+    top: Spacing.three - 4,
+    left: Spacing.three - 4,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.three,
-  },
-  flagEmoji: { fontSize: 44 },
-  flagArrow: { fontSize: 26, fontWeight: '700' },
-  countryLine: { fontSize: 13, fontWeight: '500' },
-  communityName: {
-    fontSize: 22,
-    fontWeight: '700',
-    lineHeight: 28,
-    textAlign: 'center',
-    marginTop: Spacing.one,
-  },
-  badge: {
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 6,
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: BorderRadius.full,
-    marginTop: Spacing.one,
   },
-  badgeText: { fontSize: 13, fontWeight: '700' },
-  explanation: { gap: Spacing.two, paddingHorizontal: Spacing.one },
-  explainRow: { flexDirection: 'row', gap: Spacing.two, alignItems: 'flex-start' },
-  checkmark: { fontSize: 16, fontWeight: '700', lineHeight: 22 },
-  explainText: { flex: 1, fontSize: 14, lineHeight: 22 },
+  badgeText: { fontSize: 12, fontWeight: '700' },
+  cardBody: { padding: Spacing.three, paddingTop: Spacing.one, gap: Spacing.two },
+  communityName: { fontSize: 21, lineHeight: 26, fontWeight: '800', letterSpacing: -0.3 },
+  communityDesc: { fontSize: 14, lineHeight: 20 },
+  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two, marginTop: Spacing.one },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingLeft: 4,
+    paddingRight: 12,
+    paddingVertical: 4,
+    borderRadius: BorderRadius.full,
+    maxWidth: '100%',
+  },
+  pillText: { fontSize: 13, fontWeight: '600', flexShrink: 1 },
   footer: {
     paddingHorizontal: Spacing.four,
-    paddingBottom: Spacing.four,
-    paddingTop: Spacing.three,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.three,
+    gap: Spacing.two,
+    alignItems: 'center',
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
   },
+  explore: { paddingVertical: Spacing.two },
+  exploreText: { fontSize: 15, fontWeight: '700' },
+  noteRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  note: { fontSize: 12, lineHeight: 16 },
 });

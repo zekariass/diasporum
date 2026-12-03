@@ -4,6 +4,7 @@ import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketpla
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.Cursor;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.LeadAccess;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.ProviderResponse;
+import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.PurchasedLead;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.Report;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.ReportInput;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.ResponseInput;
@@ -135,6 +136,41 @@ public class ServiceEngagementRepository {
                 + "chat_enabled,contact_details_unlocked) VALUES(?,?,?,?,?,?,?,?,?)",
                 id, requestId, providerId, grantedBy, usageRecordId, price, currency, chat, contact);
         return findLead(id).orElseThrow();
+    }
+
+    /** Newest-first purchased leads of the given providers, with request summaries. */
+    public List<PurchasedLead> purchasedLeads(List<UUID> providerIds, Cursor cursor, int limit) {
+        if (providerIds.isEmpty()) {
+            return List.of();
+        }
+        StringBuilder sql = new StringBuilder("SELECT l.id,l.service_request_id,l.service_provider_id,"
+                + "p.display_name AS provider_display_name,sr.title,"
+                + "COALESCE(ct.display_name,c.category_key) AS category_display_name,"
+                + "sr.status AS request_status,sr.customer_user_id,l.chat_enabled,"
+                + "l.contact_details_unlocked,l.status,l.lead_price,l.lead_currency,l.accessed_at "
+                + "FROM service_lead_access l "
+                + "JOIN service_providers p ON p.id=l.service_provider_id "
+                + "JOIN service_requests sr ON sr.id=l.service_request_id "
+                + "JOIN service_categories c ON c.id=sr.service_category_id "
+                + "LEFT JOIN service_category_translations ct ON ct.service_category_id=c.id "
+                + "AND ct.language_id=(SELECT id FROM languages WHERE language_code='en') "
+                + "WHERE l.service_provider_id IN (" + placeholders(providerIds.size()) + ")");
+        List<Object> args = new ArrayList<>(providerIds);
+        if (cursor != null) {
+            sql.append(" AND (l.accessed_at,l.id)<(?,?)");
+            args.add(Timestamp.from(Instant.parse(cursor.primary())));
+            args.add(cursor.id());
+        }
+        sql.append(" ORDER BY l.accessed_at DESC,l.id DESC LIMIT ?");
+        args.add(limit + 1);
+        return jdbc.query(sql.toString(), (rs, i) -> new PurchasedLead(rs.getObject("id", UUID.class),
+                rs.getObject("service_request_id", UUID.class),
+                rs.getObject("service_provider_id", UUID.class), rs.getString("provider_display_name"),
+                rs.getString("title"), rs.getString("category_display_name"),
+                rs.getString("request_status"), rs.getObject("customer_user_id", UUID.class), null,
+                rs.getBoolean("chat_enabled"), rs.getBoolean("contact_details_unlocked"),
+                rs.getString("status"), rs.getBigDecimal("lead_price"), rs.getString("lead_currency"),
+                instant(rs, "accessed_at")), args.toArray());
     }
 
     public boolean hasProviderEngagement(UUID requestId, UUID providerId) {

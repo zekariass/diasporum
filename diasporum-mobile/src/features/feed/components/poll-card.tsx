@@ -6,7 +6,8 @@ import { ThemedText } from "@/components/themed-text";
 import { ApiError } from "@/core/api/api-error";
 import { useTheme } from "@/hooks/use-theme";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import { BrandColors } from "@/shared/theme/colors";
+import { TextStyles } from "@/shared/theme/text-styles";
+import { fullTimestamp, userTextStyle } from "@/shared/utils/intl";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { Poll } from "../types/feed-types";
 
@@ -14,9 +15,12 @@ interface PollCardProps {
   poll: Poll;
   onVote?: (optionId: string, withdraw: boolean) => Promise<Poll>;
   onChange?: (poll: Poll) => void;
+  /** Drop the card chrome — the parent row already renders it (feed polls
+   * sit inside the same lifted card as Community Pulse). */
+  flat?: boolean;
 }
 
-export function PollCard({ poll, onVote, onChange }: PollCardProps) {
+export function PollCard({ poll, onVote, onChange, flat }: PollCardProps) {
   const theme = useTheme();
   const [selected, setSelected] = useState<string[]>(poll.myVotes);
   const [submitting, setSubmitting] = useState(false);
@@ -33,24 +37,15 @@ export function PollCard({ poll, onVote, onChange }: PollCardProps) {
   const removals = poll.myVotes.filter((id) => !selected.includes(id));
   const hasChanges = additions.length > 0 || removals.length > 0;
 
-  function optionDisabled(optionId: string, checked: boolean): boolean {
-    if (!interactive || submitting) return true;
-    const voted = poll.myVotes.includes(optionId);
-    if (voted && checked && !poll.allowVoteWithdraw) return true;
-    if (
-      !poll.allowMultiple &&
-      poll.myVotes.length > 0 &&
-      !voted &&
-      !poll.allowVoteChange
-    ) {
-      return true;
-    }
-    return false;
+  // An open poll is always updatable — the only locks are a closed poll or a
+  // submission already in flight.
+  function optionDisabled(): boolean {
+    return !interactive || submitting;
   }
 
   function toggleOption(optionId: string) {
     const checked = selected.includes(optionId);
-    if (optionDisabled(optionId, checked)) return;
+    if (optionDisabled()) return;
     setError(null);
     if (!poll.allowMultiple) {
       setSelected(checked ? [] : [optionId]);
@@ -104,6 +99,11 @@ export function PollCard({ poll, onVote, onChange }: PollCardProps) {
     }
   }
 
+  // Leading option — the one with the highest vote count when results are shown.
+  const maxVotes = poll.resultsVisible
+    ? Math.max(0, ...poll.options.map((o) => o.voteCount ?? 0))
+    : 0;
+
   const hiddenExplanation =
     poll.resultsVisibility === "AFTER_VOTING"
       ? "Results are visible after you vote."
@@ -111,150 +111,180 @@ export function PollCard({ poll, onVote, onChange }: PollCardProps) {
         ? "Results are visible after the poll closes."
         : "Results are hidden.";
 
+  // Social design system (SOCIAL_COMPONENT_GUIDELINES §7): a poll is an
+  // attachment inside a normal post row — neutral option rows, result bars
+  // fill behind the text, metadata collapses into one caption footer.
+  const footer = [
+    poll.resultsVisible
+      ? `${poll.totalVoters ?? 0} voters · ${poll.totalVotes ?? 0} votes`
+      : null,
+    poll.anonymousVoting ? "Anonymous" : null,
+    poll.closesAt
+      ? `${active ? "Closes" : "Closed"} ${fullTimestamp(poll.closesAt)}`
+      : poll.closedAt
+        ? `Closed ${fullTimestamp(poll.closedAt)}`
+        : null,
+  ].filter(Boolean);
+
   return (
-    <View style={styles.container} testID="poll-card">
-      <View style={styles.heading}>
-        <ThemedText style={styles.question}>{poll.question}</ThemedText>
-        <View style={styles.metaRow}>
-          <ThemedText
-            style={[
-              styles.status,
-              { color: active ? BrandColors.primary : theme.textSecondary },
-            ]}
-          >
-            {poll.status.toLowerCase()}
-          </ThemedText>
-          {poll.anonymousVoting ? (
-            <ThemedText style={styles.meta} themeColor="textSecondary">
-              Anonymous voting
-            </ThemedText>
-          ) : null}
-        </View>
-        {poll.closesAt ? (
-          <ThemedText style={styles.meta} themeColor="textSecondary">
-            {active ? "Closes" : "Closed"}{" "}
-            {new Date(poll.closesAt).toLocaleString()}
-          </ThemedText>
-        ) : null}
-        {poll.closedAt && !poll.closesAt ? (
-          <ThemedText style={styles.meta} themeColor="textSecondary">
-            Closed {new Date(poll.closedAt).toLocaleString()}
-          </ThemedText>
-        ) : null}
-        <ThemedText style={styles.meta} themeColor="textSecondary">
-          {poll.allowMultiple
-            ? "Select one or more options"
-            : "Select one option"}
-        </ThemedText>
-      </View>
+    // In the feed the poll is flat content on the row's Pulse-style card;
+    // standalone (post detail) it keeps its own lifted surface and shadow.
+    <View
+      style={[
+        styles.container,
+        flat
+          ? styles.containerFlat
+          : {
+              backgroundColor: theme.elevated,
+              borderColor: theme.border,
+              shadowColor: theme.text,
+            },
+      ]}
+      testID="poll-card"
+    >
+      <ThemedText style={[TextStyles.postBody, userTextStyle(poll.question, 22)]}>
+        {poll.question}
+      </ThemedText>
+      <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+        {poll.allowMultiple ? "Select one or more options" : "Select one option"}
+      </ThemedText>
 
       <View style={styles.options}>
         {poll.options.map((option) => {
           const checked = selected.includes(option.id);
-          const disabled = optionDisabled(option.id, checked);
-          const percentage = option.percentage ?? 0;
+          const disabled = optionDisabled();
+          const percentage = Math.max(0, Math.min(100, option.percentage ?? 0));
+          const mine = poll.myVotes.includes(option.id);
+          const isLeading =
+            poll.resultsVisible &&
+            (option.voteCount ?? 0) > 0 &&
+            option.voteCount === maxVotes;
           return (
-            <View key={option.id} style={styles.optionContainer}>
-              <Pressable
-                onPress={() => toggleOption(option.id)}
-                disabled={disabled}
-                accessibilityRole={poll.allowMultiple ? "checkbox" : "radio"}
-                accessibilityLabel={option.text}
-                accessibilityState={{ checked, disabled }}
+            <Pressable
+              key={option.id}
+              onPress={() => toggleOption(option.id)}
+              disabled={disabled}
+              accessibilityRole={poll.allowMultiple ? "checkbox" : "radio"}
+              accessibilityLabel={option.text}
+              accessibilityState={{ checked, disabled }}
+              accessibilityValue={
+                poll.resultsVisible
+                  ? { text: `${Math.round(percentage)} percent` }
+                  : undefined
+              }
+              style={({ pressed }) => [
+                styles.option,
+                {
+                  borderColor:
+                    checked || isLeading ? theme.primary : theme.border,
+                  borderWidth:
+                    checked || isLeading ? 1.5 : StyleSheet.hairlineWidth,
+                  backgroundColor:
+                    !poll.resultsVisible && checked
+                      ? theme.primarySurface
+                      : theme.backgroundElement,
+                },
+                pressed && !disabled && styles.optionPressed,
+              ]}
+            >
+              {/* Result fill — absolute layer behind all content */}
+              {poll.resultsVisible && percentage > 0 ? (
+                <View
+                  style={[
+                    styles.resultFill,
+                    {
+                      width: `${percentage}%`,
+                      backgroundColor: mine
+                        ? theme.primarySurface
+                        : theme.backgroundSelected,
+                      borderTopRightRadius: percentage < 97 ? 10 : 0,
+                      borderBottomRightRadius: percentage < 97 ? 10 : 0,
+                    },
+                  ]}
+                />
+              ) : null}
+
+              {/* Checkbox / radio indicator */}
+              <View
                 style={[
-                  styles.option,
+                  styles.indicator,
+                  !poll.allowMultiple && styles.radioIndicator,
                   {
                     borderColor: checked ? theme.primary : theme.border,
-                    backgroundColor: checked
-                      ? theme.primarySurface
-                      : theme.background,
+                    backgroundColor: checked ? theme.primary : "transparent",
                   },
-                  disabled && styles.optionDisabled,
                 ]}
               >
-                <View style={styles.optionTextRow}>
-                  <View
-                    style={[
-                      styles.selectionIndicator,
-                      !poll.allowMultiple && styles.radioIndicator,
-                      {
-                        borderColor: checked ? theme.primary : theme.textMuted,
-                        backgroundColor: checked
-                          ? theme.primary
-                          : "transparent",
-                      },
-                    ]}
-                  >
-                    {checked ? (
-                      <Ionicons
-                        name="checkmark"
-                        size={13}
-                        color={BrandColors.white}
-                      />
-                    ) : null}
-                  </View>
-                  <ThemedText style={styles.optionText}>
-                    {option.text}
-                  </ThemedText>
-                  {poll.resultsVisible ? (
-                    <ThemedText
-                      style={[styles.resultText, { color: theme.primary }]}
-                    >
-                      {option.voteCount ?? 0} · {percentage.toFixed(1)}%
-                    </ThemedText>
-                  ) : null}
-                </View>
-                {poll.resultsVisible ? (
-                  <View
-                    style={[
-                      styles.progressTrack,
-                      { backgroundColor: theme.backgroundSelected },
-                    ]}
-                    accessibilityLabel={`${percentage.toFixed(1)} percent`}
-                  >
-                    <View
-                      style={[
-                        styles.progressFill,
-                        {
-                          width: `${Math.max(0, Math.min(100, percentage))}%`,
-                          backgroundColor: theme.primary,
-                        },
-                      ]}
-                    />
-                  </View>
+                {checked ? (
+                  <Ionicons
+                    name="checkmark"
+                    size={13}
+                    color={theme.onPrimary}
+                  />
                 ) : null}
-              </Pressable>
-            </View>
+              </View>
+
+              {/* Option label — bold for the leading answer */}
+              <ThemedText
+                style={[
+                  TextStyles.body,
+                  styles.optionText,
+                  userTextStyle(option.text, 21),
+                  isLeading && styles.optionTextLeading,
+                ]}
+                numberOfLines={3}
+              >
+                {option.text}
+              </ThemedText>
+
+              {/* Percentage — colored primary for my vote or the leader */}
+              {poll.resultsVisible ? (
+                <ThemedText
+                  style={[
+                    styles.resultPct,
+                    {
+                      color:
+                        mine || isLeading
+                          ? theme.primary
+                          : theme.textSecondary,
+                    },
+                  ]}
+                >
+                  {`${Math.round(percentage)}%`}
+                </ThemedText>
+              ) : null}
+            </Pressable>
           );
         })}
       </View>
 
-      {poll.resultsVisible ? (
-        <View style={styles.totals}>
-          <ThemedText style={styles.meta} themeColor="textSecondary">
-            {poll.totalVoters ?? 0} voters · {poll.totalVotes ?? 0} votes
-          </ThemedText>
-          {poll.totalVoters === 0 ? (
-            <ThemedText style={styles.meta} themeColor="textSecondary">
-              No votes yet.
-            </ThemedText>
-          ) : null}
-        </View>
-      ) : (
-        <ThemedText style={styles.meta} themeColor="textSecondary">
+      {footer.length > 0 ? (
+        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+          {footer.join(" · ")}
+        </ThemedText>
+      ) : null}
+      {poll.resultsVisible && poll.totalVoters === 0 ? (
+        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+          No votes yet.
+        </ThemedText>
+      ) : null}
+      {!poll.resultsVisible ? (
+        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
           {hiddenExplanation}
         </ThemedText>
-      )}
-
+      ) : null}
       {!active ? (
-        <ThemedText style={styles.meta} themeColor="textSecondary">
+        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
           {poll.status === "EXPIRED"
             ? "This poll has expired. Voting is closed."
             : "This poll is closed. Voting is closed."}
         </ThemedText>
       ) : null}
       {error ? (
-        <ThemedText style={styles.error} accessibilityRole="alert">
+        <ThemedText
+          style={[TextStyles.caption, { color: theme.error }]}
+          accessibilityRole="alert"
+        >
           {error}
         </ThemedText>
       ) : null}
@@ -263,7 +293,7 @@ export function PollCard({ poll, onVote, onChange }: PollCardProps) {
           label={poll.myVotes.length > 0 ? "Update vote" : "Submit vote"}
           onPress={() => void submitVotes()}
           loading={submitting}
-          disabled={!hasChanges || submitting}
+          disabled={submitting}
           style={styles.submit}
         />
       ) : null}
@@ -273,53 +303,62 @@ export function PollCard({ poll, onVote, onChange }: PollCardProps) {
 
 const styles = StyleSheet.create({
   container: {
-    gap: Spacing.three,
-    paddingTop: Spacing.two,
-    paddingBottom: Spacing.one,
-  },
-  heading: { gap: 4 },
-  question: { fontSize: 18, fontWeight: "700", lineHeight: 26 },
-  metaRow: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
-  status: { fontSize: 12, fontWeight: "700", textTransform: "uppercase" },
-  meta: { fontSize: 12, lineHeight: 17 },
-  options: { gap: Spacing.two },
-  optionContainer: { minWidth: 0 },
-  option: {
-    borderWidth: 1,
-    borderRadius: BorderRadius.lg,
+    gap: Spacing.two,
+    marginTop: Spacing.one,
     paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.three - 2,
-    gap: Spacing.two + 2,
-    overflow: "hidden",
+    paddingVertical: Spacing.three,
+    borderRadius: BorderRadius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
   },
-  optionDisabled: { opacity: 0.88 },
-  optionTextRow: {
+  containerFlat: {
+    marginTop: Spacing.two,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    borderWidth: 0,
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  options: { gap: Spacing.two, marginTop: Spacing.one },
+  option: {
+    minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: Spacing.two,
+    gap: 10,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    overflow: "hidden",
   },
-  selectionIndicator: {
+  optionPressed: { opacity: 0.72 },
+  resultFill: { position: "absolute", left: 0, top: 0, bottom: 0 },
+  indicator: {
     width: 20,
     height: 20,
     borderWidth: 1.5,
-    borderRadius: BorderRadius.sm,
+    borderRadius: 6,
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
   },
-  radioIndicator: { borderRadius: BorderRadius.full },
-  optionText: { flex: 1, fontSize: 14, fontWeight: "500", lineHeight: 20 },
-  resultText: { fontSize: 12, fontWeight: "700" },
-  progressTrack: { height: 5, borderRadius: 3, overflow: "hidden" },
-  progressFill: { height: 5, borderRadius: 3 },
-  totals: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
-  error: { color: BrandColors.error, fontSize: 13 },
+  radioIndicator: { borderRadius: 10 },
+  optionText: { flex: 1 },
+  optionTextLeading: { fontWeight: "700" },
+  resultPct: {
+    fontSize: 14,
+    fontWeight: "700",
+    lineHeight: 18,
+    flexShrink: 0,
+    fontVariant: ["tabular-nums"],
+  },
   submit: {
     alignSelf: "stretch",
-    minHeight: 44,
-    marginTop: Spacing.half,
+    minHeight: 40,
+    marginTop: 2,
     paddingVertical: Spacing.two,
-    borderRadius: BorderRadius.full,
+    borderRadius: 9999,
   },
 });

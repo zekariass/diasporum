@@ -18,7 +18,6 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { createBusinessApi } from "../services/business-api";
 import type {
-  BusinessListings,
   BusinessOverview,
   BusinessWorkspace,
 } from "../types/business-types";
@@ -44,7 +43,6 @@ export default function BusinessWorkspaceScreen() {
   );
   const [workspace, setWorkspace] = useState<BusinessWorkspace | null>(null);
   const [overview, setOverview] = useState<BusinessOverview | null>(null);
-  const [listings, setListings] = useState<BusinessListings | null>(null);
   const [memberCount, setMemberCount] = useState<number | null>(null);
   const [billingStatus, setBillingStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -56,7 +54,6 @@ export default function BusinessWorkspaceScreen() {
     // Account switch safety: every slice is reset before loading so no
     // records from the previously selected account can remain visible.
     setOverview(null);
-    setListings(null);
     setMemberCount(null);
     setBillingStatus(null);
     try {
@@ -66,10 +63,6 @@ export default function BusinessWorkspaceScreen() {
         .overview(accountId, 30)
         .then(setOverview)
         .catch(() => setOverview(null));
-      businessApi
-        .listings(accountId)
-        .then(setListings)
-        .catch(() => setListings(null));
       businessApi
         .members(accountId)
         .then((result) =>
@@ -201,7 +194,7 @@ export default function BusinessWorkspaceScreen() {
                 style={styles.screenSubtitle}
                 themeColor="textSecondary"
               >
-                Manage your business, profiles, listings and team.
+                Manage your business, profiles and team.
               </ThemedText>
             </View>
 
@@ -300,16 +293,6 @@ export default function BusinessWorkspaceScreen() {
                 ]}
               >
                 <QuickAction
-                  icon="add"
-                  label="Create Listing"
-                  featured
-                  onPress={() =>
-                    router.push(
-                      `/(app)/business/workspace/${accountId}/new-listing` as never,
-                    )
-                  }
-                />
-                <QuickAction
                   icon="calendar-outline"
                   label="Create Event"
                   onPress={() =>
@@ -398,6 +381,17 @@ export default function BusinessWorkspaceScreen() {
 
             <View style={styles.managementList}>
               <ManagementCard
+                visible={workspace.capabilities.messaging}
+                icon="chatbubbles-outline"
+                title="Inbox"
+                detail="Customer conversations for this business"
+                onPress={() =>
+                  router.push(
+                    `/(app)/business/workspace/${accountId}/inbox` as never,
+                  )
+                }
+              />
+              <ManagementCard
                 visible={workspace.capabilities.manageProfiles}
                 icon="storefront-outline"
                 title="Business Profiles"
@@ -406,28 +400,6 @@ export default function BusinessWorkspaceScreen() {
                 onPress={() =>
                   router.push(
                     `/(app)/businesses/manage?accountId=${accountId}` as never,
-                  )
-                }
-              />
-              <ManagementCard
-                visible={workspace.capabilities.manageListings}
-                icon="albums-outline"
-                title="Listings"
-                detail="Jobs, events, property, vehicles, and business-owned content"
-                trailing={
-                  listings?.properties
-                    ? String(
-                        (listings.properties?.total ?? 0) +
-                          (listings.vehicles?.total ?? 0) +
-                          (listings.jobs?.total ?? 0) +
-                          (listings.events?.total ?? 0) +
-                          (listings.providers?.total ?? 0),
-                      )
-                    : undefined
-                }
-                onPress={() =>
-                  router.push(
-                    `/(app)/business/workspace/${accountId}/listings` as never,
                   )
                 }
               />

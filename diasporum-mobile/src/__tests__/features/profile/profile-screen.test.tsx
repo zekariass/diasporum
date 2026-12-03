@@ -1,4 +1,5 @@
 import React from "react";
+import { Alert } from "react-native";
 import {
   fireEvent,
   render,
@@ -8,11 +9,6 @@ import {
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import ProfileScreen from "@/features/profile/screens/profile-screen";
 import type { FeedItem } from "@/features/feed/types/feed-types";
-import type {
-  JobCategory,
-  JobItem,
-  JobRow,
-} from "@/features/jobs/types/job-types";
 
 const mockRouter = {
   push: jest.fn(),
@@ -33,6 +29,11 @@ jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
   router: mockRouter,
+  // The tab is always focused in these tests: run the callback on mount.
+  useFocusEffect: (cb: () => void) => {
+    const { useEffect } = jest.requireActual("react");
+    useEffect(() => cb(), [cb]);
+  },
 }));
 jest.mock("@/core/session/session-provider", () => ({
   useSession: () => ({
@@ -106,67 +107,6 @@ const POST: FeedItem = {
   ctaUrl: null,
 };
 
-const CATEGORY: JobCategory = {
-  id: "category-1",
-  countryId: null,
-  parentId: null,
-  categoryKey: "technology",
-  categoryType: "JOB",
-  displayName: "Technology",
-  description: null,
-  sortOrder: 1,
-};
-
-function makeJob(overrides: Partial<JobRow> = {}): JobRow {
-  return {
-    id: "job-1",
-    countryId: "country-1",
-    communityId: "community-1",
-    visibilityScope: "COMMUNITY",
-    employerUserId: "user-1",
-    postedByUserId: "user-1",
-    businessAccountId: null,
-    businessId: null,
-    sourceType: "EMPLOYER_DIRECT",
-    sourceName: null,
-    sourceUrl: null,
-    employerName: "Diasporum",
-    title: "Backend engineer",
-    description: "Build community services",
-    employmentType: "PERMANENT",
-    workHoursType: "FULL_TIME",
-    workSchedule: "DAY",
-    workplaceType: "HYBRID",
-    workplaceAddressId: null,
-    salaryMin: "3000",
-    salaryMax: "4500",
-    salaryCurrency: "EUR",
-    applicationMethod: "INTERNAL",
-    applicationUrl: null,
-    applicationsEnabled: true,
-    contactEnabled: true,
-    closesAt: "2027-12-31T23:59:59Z",
-    status: "PUBLISHED",
-    verifiedEmployer: false,
-    createdAt: "2026-10-01T00:00:00Z",
-    updatedAt: "2026-10-01T00:00:00Z",
-    publishedAt: "2026-10-01T00:00:00Z",
-    deletedAt: null,
-    ...overrides,
-  };
-}
-
-const JOB: JobItem = {
-  job: makeJob(),
-  categories: [CATEGORY],
-  location: { city: "Frankfurt", region: "Hesse", formattedAddress: null },
-  mediaIds: [],
-  saved: false,
-  canManage: true,
-  myApplicationId: null,
-  myApplicationStatus: null,
-};
-
 async function renderScreen() {
   return await render(
     <SafeAreaProvider
@@ -180,8 +120,7 @@ async function renderScreen() {
   );
 }
 
-beforeEach(() => {
-  jest.clearAllMocks();
+function mockDefaultResponses() {
   mockClient.get.mockImplementation((url: string) => {
     if (url.startsWith("/api/v1/feed/mine")) {
       return Promise.resolve({ items: [POST], nextCursor: null, total: 4 });
@@ -192,9 +131,6 @@ beforeEach(() => {
     if (url.startsWith("/api/v1/social/following")) {
       return Promise.resolve({ items: [], total: 3, page: 0, size: 1 });
     }
-    if (url.startsWith("/api/v1/me/jobs")) {
-      return Promise.resolve({ items: [JOB], nextCursor: null });
-    }
     if (url.startsWith("/api/v1/me/events")) {
       return Promise.resolve({ items: [], page: 0, size: 20 });
     }
@@ -204,7 +140,24 @@ beforeEach(() => {
   mockClient.put.mockResolvedValue({});
   mockClient.patch.mockResolvedValue({});
   mockClient.delete.mockResolvedValue({});
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockDefaultResponses();
 });
+
+// The screen's first render pays a one-time module-load cost (feed, events,
+// jobs, vehicles, … cards) that can exceed Jest's 5 s default on a cold or
+// busy run. Pay it once up front and give each test headroom.
+jest.setTimeout(15_000);
+
+beforeAll(async () => {
+  mockDefaultResponses();
+  const view = await renderScreen();
+  await screen.findByText("Hello Diaspora", {}, { timeout: 60_000 });
+  await view.unmount();
+}, 120_000);
 
 describe("ProfileScreen", () => {
   it("renders identity, stats and the default Posts tab", async () => {
@@ -256,35 +209,11 @@ describe("ProfileScreen", () => {
     expect(mockRouter.push).toHaveBeenCalledWith("/(app)/business");
   });
 
-  it("lazy-loads the Jobs tab and renders the job listing", async () => {
-    await renderScreen();
-    await screen.findByText("Hello Diaspora", {}, { timeout: 4000 });
-
-    expect(mockClient.get).not.toHaveBeenCalledWith(
-      expect.stringContaining("/api/v1/me/jobs"),
-      expect.anything(),
-    );
-
-    await fireEvent.press(screen.getByLabelText("Jobs tab"));
-
-    await waitFor(
-      () =>
-        expect(mockClient.get).toHaveBeenCalledWith("/api/v1/me/jobs?size=20", {
-          authenticated: true,
-        }),
-      { timeout: 4000 },
-    );
-    expect(
-      await screen.findByText("Backend engineer", {}, { timeout: 4000 }),
-    ).toBeTruthy();
-    expect(screen.getByText("My Jobs")).toBeTruthy();
-  });
-
   it("requests media-filtered posts for the Media tab", async () => {
     await renderScreen();
     await screen.findByText("Hello Diaspora", {}, { timeout: 4000 });
 
-    await fireEvent.press(screen.getByLabelText("Media tab"));
+    await fireEvent.press(screen.getByRole("tab", { name: "Media" }));
 
     await waitFor(
       () =>
@@ -300,7 +229,7 @@ describe("ProfileScreen", () => {
     await renderScreen();
     await screen.findByText("Hello Diaspora", {}, { timeout: 4000 });
 
-    await fireEvent.press(screen.getByLabelText("Events tab"));
+    await fireEvent.press(screen.getByRole("tab", { name: "Events" }));
 
     await waitFor(
       () =>
@@ -313,5 +242,87 @@ describe("ProfileScreen", () => {
     expect(
       await screen.findByText("No events yet", {}, { timeout: 4000 }),
     ).toBeTruthy();
+    // Empty state offers the existing creation flow.
+    await fireEvent.press(screen.getByText("Create an event"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/events/create");
+  });
+
+  it("opens People from the follower and following counts", async () => {
+    await renderScreen();
+    await screen.findByText("7", {}, { timeout: 4000 });
+
+    await fireEvent.press(screen.getByLabelText("7 followers"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/people");
+
+    mockRouter.push.mockClear();
+    await fireEvent.press(screen.getByLabelText("3 following"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/people");
+  });
+
+  it("shows a retryable error when a tab's first load fails", async () => {
+    let failFeed = true;
+    const base = mockClient.get.getMockImplementation()!;
+    mockClient.get.mockImplementation((url: string, opts: unknown) =>
+      failFeed && url.startsWith("/api/v1/feed/mine")
+        ? Promise.reject(new Error("offline"))
+        : base(url, opts),
+    );
+
+    await renderScreen();
+    expect(
+      await screen.findByText("Couldn't load my posts", {}, { timeout: 4000 }),
+    ).toBeTruthy();
+
+    failFeed = false;
+    await fireEvent.press(screen.getByText("Try again"));
+    expect(
+      await screen.findByText("Hello Diaspora", {}, { timeout: 4000 }),
+    ).toBeTruthy();
+  });
+
+  it("restores a post and alerts when deleting it fails", async () => {
+    const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    mockClient.delete.mockRejectedValueOnce(new Error("offline"));
+
+    await renderScreen();
+    await screen.findByText("Hello Diaspora", {}, { timeout: 4000 });
+
+    await fireEvent.press(screen.getByLabelText("Post options"));
+    await fireEvent.press(screen.getByLabelText("Delete post"));
+    await fireEvent.press(screen.getByLabelText("Confirm delete"));
+
+    await waitFor(() =>
+      expect(alert).toHaveBeenCalledWith(
+        "Couldn't delete post",
+        "It has been restored. Please try again.",
+      ),
+    );
+    expect(mockClient.delete).toHaveBeenCalledWith(
+      "/api/v1/feed/posts/post-1",
+      { authenticated: true },
+    );
+    expect(screen.getByText("Hello Diaspora")).toBeTruthy();
+    // Count rolled back too (stats row + section header).
+    expect(screen.getAllByText("4").length).toBeGreaterThanOrEqual(2);
+    alert.mockRestore();
+  });
+
+  it("removes a deleted post and decrements the post count", async () => {
+    await renderScreen();
+    await screen.findByText("Hello Diaspora", {}, { timeout: 4000 });
+    expect(screen.getAllByText("4").length).toBeGreaterThanOrEqual(2);
+
+    await fireEvent.press(screen.getByLabelText("Post options"));
+    await fireEvent.press(screen.getByLabelText("Delete post"));
+    await fireEvent.press(screen.getByLabelText("Confirm delete"));
+
+    await waitFor(() =>
+      expect(screen.queryByText("Hello Diaspora")).toBeNull(),
+    );
+    expect(screen.queryAllByText("4")).toHaveLength(0);
+    expect(mockClient.delete).toHaveBeenCalledWith(
+      "/api/v1/feed/posts/post-1",
+      { authenticated: true },
+    );
   });
 });

@@ -546,6 +546,65 @@ class VehicleListingsModuleIntegrationTest {
     }
 
     @Test
+    void v46DatabaseEnforcesListingInvariantsAndDiscoveryIndexes() {
+        UUID id = published().listing().id();
+        // SOLD/RENTED must match the listing purpose.
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.update(
+                "UPDATE vehicle_listings SET status='RENTED' WHERE id=?", id));
+        // A SALE listing cannot carry rental-only terms.
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.update(
+                "UPDATE vehicle_listings SET rental_deposit=100 WHERE id=?", id));
+        // A PUBLISHED listing always has its discovery sort key.
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.update(
+                "UPDATE vehicle_listings SET published_at=NULL WHERE id=?", id));
+
+        // The variant must belong to the listing's model.
+        UUID otherModel = UUID.randomUUID();
+        UUID otherVariant = UUID.randomUUID();
+        jdbc.update("INSERT INTO vehicle_models(id,make_id,model_key,display_name) VALUES(?,?,?,?)",
+                otherModel, make, "OTHER_MODEL", "Other Model");
+        jdbc.update("INSERT INTO vehicle_variants(id,model_id,variant_key,display_name) VALUES(?,?,?,?)",
+                otherVariant, otherModel, "SPORT", "Sport");
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.update(
+                "UPDATE vehicle_listings SET variant_id=? WHERE id=?", otherVariant, id));
+        // Deleting the listing's variant clears only variant_id; model_id is kept.
+        jdbc.update("DELETE FROM vehicle_variants WHERE id=?", variant);
+        assertEquals(model, jdbc.queryForObject("SELECT model_id FROM vehicle_listings WHERE id=?",
+                UUID.class, id));
+        assertEquals(null, jdbc.queryForObject("SELECT variant_id FROM vehicle_listings WHERE id=?",
+                UUID.class, id));
+
+        for (String index : List.of("ix_vehicle_browse_newest", "ix_vehicle_browse_price",
+                "ix_vehicle_browse_make_model", "ix_vehicle_listing_media_media",
+                "ux_vehicle_saved_searches_user_filters")) {
+            assertTrue(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE indexname=?)",
+                    Boolean.class, index), index);
+        }
+        assertFalse(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM pg_indexes "
+                + "WHERE indexname='ix_vehicle_search')", Boolean.class));
+    }
+
+    @Test
+    void savedSearchesAreUniquePerUserAndFilters() {
+        jdbc.update("DELETE FROM vehicle_saved_searches WHERE user_id=?", buyer);
+        VehicleSearch filters = new VehicleSearch(null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, Map.of(), "NEWEST", "FWD", null, null, null,
+                null, null);
+        var first = vehicles.saveSearch(buyer, "Front-wheel drive", filters);
+        var again = vehicles.saveSearch(buyer, "Renamed", filters);
+        assertEquals(first.id(), again.id());
+        // The unique index also stops a request that skipped the pre-check (the race).
+        var repository = ctx.getBean(com.diasporum.backend.vehiclelistings.internal
+                .infrastructure.persistence.VehicleRepository.class);
+        String json = jdbc.queryForObject("SELECT filters::text FROM vehicle_saved_searches WHERE id=?",
+                String.class, first.id());
+        assertTrue(repository.insertSavedSearch(buyer, "Racing duplicate", json).isEmpty());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM vehicle_saved_searches WHERE user_id=?",
+                Integer.class, buyer));
+    }
+
+    @Test
     void httpRoutesRequireAuthenticationAndPreserveVehicleErrorCodes() throws Exception {
         mvc.perform(get("/api/v1/vehicles")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/vehicles/categories").with(asUser(buyer)))

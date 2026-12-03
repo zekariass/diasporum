@@ -1,10 +1,14 @@
 package com.diasporum.backend.shopmarketplace.internal.application;
 
 import com.diasporum.backend.shopmarketplace.internal.application.ShippingProvider.TrackingUpdate;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -15,12 +19,16 @@ import org.springframework.stereotype.Component;
  *   <li>expired checkout sessions release their inventory reservations;</li>
  *   <li>payments left pending (webhook missed) are reconciled against the provider;</li>
  *   <li>open shipments poll the carrier for tracking updates (webhook fallback);</li>
- *   <li>pending seller transfers are retried.</li>
+ *   <li>dispatched seller orders past the market's window are auto-confirmed as delivered;</li>
+ *   <li>held earnings are released, blocked payouts re-resolved, pending transfers sent.</li>
  * </ul>
- * All operations are idempotent: rows are claimed via status UPDATEs, so overlapping runs
- * are safe.
+ * Each job holds a PostgreSQL session advisory lock while it runs, so with several instances
+ * only one runs a given job at a time. Items are processed in their own transactions and
+ * claimed with row locks, so a failing item never blocks the rest. Disable every job with
+ * {@code diasporum.shop.jobs.enabled=false}.
  */
 @Component
+@ConditionalOnProperty(prefix = "diasporum.shop.jobs", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class MarketplaceJobs {
     private static final Logger log = LoggerFactory.getLogger(MarketplaceJobs.class);
 
@@ -29,32 +37,84 @@ public class MarketplaceJobs {
     private final PaymentService payments;
     private final SellerOrderService sellerOrders;
     private final List<ShippingProvider> providers;
+    private final TaxService taxes;
 
     public MarketplaceJobs(ShopSupport support, OrderLifecycleService lifecycle, PaymentService payments,
-            SellerOrderService sellerOrders, List<ShippingProvider> providers) {
+            SellerOrderService sellerOrders, List<ShippingProvider> providers, TaxService taxes) {
         this.jdbc = support.jdbc();
         this.lifecycle = lifecycle;
         this.payments = payments;
         this.sellerOrders = sellerOrders;
         this.providers = providers;
+        this.taxes = taxes;
     }
 
     private ShippingProvider provider(String key) {
         return providers.stream().filter(p -> p.key().equals(key)).findFirst().orElse(null);
     }
 
+    /**
+     * Runs {@code work} only if this instance wins the job's session advisory lock. The lock is
+     * held on one dedicated connection for the duration and is released on that same connection
+     * (or automatically if the instance dies). The work itself uses other pool connections.
+     */
+    private void exclusive(String job, Runnable work) {
+        String key = "diasporum.shop.job:" + job;
+        jdbc.execute((ConnectionCallback<Void>) con -> {
+            boolean locked;
+            try (PreparedStatement ps = con.prepareStatement("SELECT pg_try_advisory_lock(hashtext(?))")) {
+                ps.setString(1, key);
+                try (ResultSet rs = ps.executeQuery()) {
+                    locked = rs.next() && rs.getBoolean(1);
+                }
+            }
+            if (!locked) {
+                log.debug("Marketplace job {} is running on another instance; skipping", job);
+                return null;
+            }
+            try {
+                work.run();
+            } finally {
+                try (PreparedStatement ps = con.prepareStatement("SELECT pg_advisory_unlock(hashtext(?))")) {
+                    ps.setString(1, key);
+                    ps.execute();
+                }
+            }
+            return null;
+        });
+    }
+
     @Scheduled(fixedDelayString = "${diasporum.shop.jobs.expiry-interval:PT1M}")
     public void expireSessions() {
-        int expired = lifecycle.expireStaleSessions();
-        if (expired > 0) {
-            log.info("Expired {} checkout sessions", expired);
-        }
+        exclusive("expire-sessions", () -> {
+            int expired = lifecycle.expireStaleSessions();
+            if (expired > 0) {
+                log.info("Expired {} checkout reservations", expired);
+            }
+        });
     }
 
     @Scheduled(fixedDelayString = "${diasporum.shop.jobs.payment-reconcile-interval:PT2M}")
     public void reconcilePayments() {
+        exclusive("reconcile-payments", this::reconcilePendingPayments);
+    }
+
+    /** Dispatched seller orders past {@code auto_confirm_delivery_days} become DELIVERED. */
+    @Scheduled(fixedDelayString = "${diasporum.shop.jobs.auto-confirm-interval:PT1H}")
+    public void autoConfirmDeliveries() {
+        exclusive("auto-confirm-deliveries", () -> {
+            int confirmed = lifecycle.autoConfirmDeliveries();
+            if (confirmed > 0) {
+                log.info("Auto-confirmed delivery of {} seller orders", confirmed);
+            }
+        });
+    }
+
+    private void reconcilePendingPayments() {
+        // Payments are created as CREATED; 'PENDING' is not a marketplace_payments status.
         List<UUID> pending = jdbc.queryForList("SELECT order_id FROM marketplace_payments WHERE status IN "
-                + "('PENDING','PROCESSING') AND created_at < now() - interval '5 minutes' LIMIT 50", UUID.class);
+                + "('CREATED','REQUIRES_ACTION','PROCESSING') AND created_at < now() - interval '5 minutes' "
+                + "ORDER BY created_at LIMIT 50", UUID.class);
         for (UUID orderId : pending) {
             try {
                 payments.reconcilePayment(orderId);
@@ -66,11 +126,47 @@ public class MarketplaceJobs {
 
     @Scheduled(fixedDelayString = "${diasporum.shop.jobs.transfer-interval:PT5M}")
     public void transfers() {
-        lifecycle.processPendingTransfers();
+        exclusive("transfers", lifecycle::processPendingTransfers);
+    }
+
+    /** Held earnings → available after delivery + hold, then payout resolution. */
+    @Scheduled(fixedDelayString = "${diasporum.shop.jobs.release-interval:PT15M}")
+    public void releaseEarnings() {
+        exclusive("release-earnings", () -> {
+            int released = lifecycle.releaseDueEarnings();
+            if (released > 0) {
+                log.info("Released earnings for {} seller orders", released);
+            }
+        });
+    }
+
+    /** Payouts blocked on configuration (no route, unverified account) are re-resolved. */
+    @Scheduled(fixedDelayString = "${diasporum.shop.jobs.blocked-payout-interval:PT1H}")
+    public void retryBlockedPayouts() {
+        exclusive("retry-blocked-payouts", lifecycle::retryBlockedPayouts);
+    }
+
+    /**
+     * Paid orders' committed tax calculations are filed with the tax provider (Stripe Tax), then
+     * succeeded refunds are filed as reversals of those transactions.
+     */
+    @Scheduled(fixedDelayString = "${diasporum.shop.jobs.tax-transaction-interval:PT10M}")
+    public void recordTaxTransactions() {
+        exclusive("tax-transactions", () -> {
+            int recorded = taxes.recordPaidTransactions();
+            int reversed = taxes.recordRefundReversals();
+            if (recorded > 0 || reversed > 0) {
+                log.info("Recorded {} provider tax transactions and {} refund reversals", recorded, reversed);
+            }
+        });
     }
 
     @Scheduled(fixedDelayString = "${diasporum.shop.jobs.tracking-interval:PT15M}")
     public void trackingSync() {
+        exclusive("tracking-sync", this::syncTracking);
+    }
+
+    private void syncTracking() {
         ShippingProvider shippo = provider("SHIPPO");
         if (shippo == null || !shippo.available()) {
             return;

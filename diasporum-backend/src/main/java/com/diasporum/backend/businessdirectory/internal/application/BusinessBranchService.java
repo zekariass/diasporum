@@ -46,8 +46,14 @@ public class BusinessBranchService extends DirectorySupport {
             Double longitude, boolean clearCoordinates) {
     }
 
+    /** {@code hours} null leaves opening hours untouched; a list replaces all seven days. */
     public record BranchCommand(String locationName, String phone, Boolean primary,
-            Boolean active, String timezone, AddressCommand address) {
+            Boolean active, String timezone, AddressCommand address,
+            List<HourCommand> hours) {
+        public BranchCommand(String locationName, String phone, Boolean primary,
+                Boolean active, String timezone, AddressCommand address) {
+            this(locationName, phone, primary, active, timezone, address, null);
+        }
     }
 
     public record HourCommand(int dayOfWeek, LocalTime openTime, LocalTime closeTime,
@@ -117,18 +123,25 @@ public class BusinessBranchService extends DirectorySupport {
         UUID id = UUID.randomUUID();
         UUID addressId = UUID.randomUUID();
         insertAddress(actor, business.countryId(), addressId, command.address());
-        boolean primary = Boolean.TRUE.equals(command.primary())
+        boolean active = command.active() == null || command.active();
+        // Only an active branch can be the primary storefront; the first active branch
+        // becomes primary automatically (inactive history does not count).
+        boolean primary = active && (Boolean.TRUE.equals(command.primary())
                 || jdbc.queryForObject("SELECT count(*) FROM business_locations"
-                        + " WHERE business_id=?", Integer.class, businessId) == 0;
+                        + " WHERE business_id=? AND is_active AND is_primary",
+                        Integer.class, businessId) == 0);
         if (primary) {
             jdbc.update("UPDATE business_locations SET is_primary=false,updated_at=now()"
                     + " WHERE business_id=?", businessId);
         }
-        boolean active = command.active() == null || command.active();
         jdbc.update("INSERT INTO business_locations(id,business_id,address_id,location_name,"
                         + "phone,is_primary,is_active,timezone) VALUES(?,?,?,?,?,?,?,?)",
                 id, businessId, addressId, BusinessDirectoryService.clean(command.locationName()),
                 BusinessDirectoryService.clean(command.phone()), primary, active, timezone);
+        if (command.hours() != null) {
+            // Same transaction: invalid hours roll the new branch back, so no half-saves.
+            replaceHours(actor, businessId, id, command.hours());
+        }
         audit(actor, "BUSINESS_BRANCH_CREATED", "BUSINESS_LOCATION", id);
         return list(actor, businessId).stream().filter(b -> b.id().equals(id)).findFirst()
                 .orElseThrow();
@@ -160,6 +173,10 @@ public class BusinessBranchService extends DirectorySupport {
         if (command.address() != null) {
             updateAddress(current.addressId(), current.address(), command.address());
         }
+        ensurePrimary(businessId);
+        if (command.hours() != null) {
+            replaceHours(actor, businessId, locationId, command.hours());
+        }
         audit(actor, "BUSINESS_BRANCH_UPDATED", "BUSINESS_LOCATION", locationId);
         return list(actor, businessId).stream().filter(b -> b.id().equals(locationId))
                 .findFirst().orElseThrow();
@@ -167,14 +184,10 @@ public class BusinessBranchService extends DirectorySupport {
 
     @Transactional
     public void deactivate(UUID actor, UUID businessId, UUID locationId) {
-        var current = requireManagedBranch(actor, businessId, locationId);
+        requireManagedBranch(actor, businessId, locationId);
         jdbc.update("UPDATE business_locations SET is_active=false,is_primary=false,"
                 + "updated_at=now() WHERE id=?", locationId);
-        if (current.primary()) {
-            jdbc.update("UPDATE business_locations SET is_primary=true,updated_at=now()"
-                    + " WHERE id=(SELECT id FROM business_locations WHERE business_id=?"
-                    + " AND is_active ORDER BY created_at,id LIMIT 1)", businessId);
-        }
+        ensurePrimary(businessId);
         audit(actor, "BUSINESS_BRANCH_DEACTIVATED", "BUSINESS_LOCATION", locationId);
     }
 
@@ -211,6 +224,21 @@ public class BusinessBranchService extends DirectorySupport {
                         rs.getTime("close_time") == null ? null
                                 : rs.getTime("close_time").toLocalTime(),
                         rs.getBoolean("is_closed")), locationId);
+    }
+
+    /**
+     * Keeps exactly one primary while any branch is active: when the primary was
+     * deactivated or un-flagged (by DELETE or PATCH), the oldest active branch takes over.
+     */
+    private void ensurePrimary(UUID businessId) {
+        // The one-primary unique index spans inactive rows too, so clear stale flags first.
+        jdbc.update("UPDATE business_locations SET is_primary=false,updated_at=now()"
+                + " WHERE business_id=? AND NOT is_active AND is_primary", businessId);
+        jdbc.update("UPDATE business_locations SET is_primary=true,updated_at=now()"
+                + " WHERE id=(SELECT id FROM business_locations WHERE business_id=?"
+                + " AND is_active ORDER BY created_at,id LIMIT 1)"
+                + " AND NOT EXISTS (SELECT 1 FROM business_locations WHERE business_id=?"
+                + " AND is_active AND is_primary)", businessId, businessId);
     }
 
     private BranchView requireManagedBranch(UUID actor, UUID businessId, UUID locationId) {

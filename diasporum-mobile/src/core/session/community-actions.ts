@@ -22,8 +22,10 @@ export function communityActionEligibilityMessage(
   if (eligibility.allowed) return "This action is available.";
   switch (eligibility.reason) {
     case "ENTITLEMENT_QUOTA_EXCEEDED":
+    case "FEATURE_QUOTA_EXCEEDED":
       return "Your credits or allowance for this community are exhausted. You can still browse and use free actions.";
     case "ENTITLEMENT_NOT_CONFIGURED":
+    case "FEATURE_NOT_ENTITLED":
       return "This action is not configured for your current plan.";
     case "COMMUNITY_MODULE_NOT_AVAILABLE":
       return "This action is not available in your active community.";
@@ -63,9 +65,9 @@ export async function confirmCommunityAction(
   } catch (error) {
     Alert.alert(
       "Could not verify allowance",
-      ApiError.isApiError(error)
+      ApiError.isApiError(error) && !error.isForbidden
         ? error.userMessage
-        : "Check your connection and try again. Nothing has been published or charged.",
+        : "This action is not available for your account right now. Nothing was performed.",
     );
     return false;
   }

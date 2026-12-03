@@ -1,14 +1,18 @@
 package com.diasporum.backend.messaging.internal.application;
 
 import com.diasporum.backend.messaging.internal.realtime.AblyGateway;
+import com.diasporum.backend.social.SocialApi;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * M4 — Online/offline presence. Clients send periodic POST heartbeats;
@@ -30,13 +34,22 @@ public class PresenceService {
     private final AblyGateway ably;
     private final MessagingService messaging;
     private final MessagingProperties props;
+    private final SocialApi social;
+    private final com.diasporum.backend.businessaccounts.BusinessAccountsApi businesses;
+    private final JdbcTemplate jdbc;
 
     public PresenceService(PresenceTracker tracker, AblyGateway ably,
-            MessagingService messaging, MessagingProperties props) {
+            MessagingService messaging, MessagingProperties props,
+            SocialApi social,
+            com.diasporum.backend.businessaccounts.BusinessAccountsApi businesses,
+            JdbcTemplate jdbc) {
+        this.social = social;
         this.tracker = tracker;
         this.ably = ably;
         this.messaging = messaging;
         this.props = props;
+        this.businesses = businesses;
+        this.jdbc = jdbc;
     }
 
     /**
@@ -68,6 +81,56 @@ public class PresenceService {
      */
     public boolean isOnline(UUID userId) {
         return tracker.isTracked(userId);
+    }
+
+    /**
+     * Online state keyed by each side's canonical identity — the participant
+     * user for personal sides, the business representative for business
+     * sides (a business is "online" when any messaging-capable member is).
+     * Keying by the canonical identity keeps staff member ids out of the
+     * response entirely. A participant blocked with the actor (either
+     * direction) is always reported offline so presence cannot leak across
+     * a block.
+     */
+    public Map<String, Boolean> conversationPresence(UUID actor, UUID conversationId) {
+        Set<UUID> participants = messaging.conversationParticipantUserIds(conversationId);
+        if (!participants.contains(actor)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "NOT_CONVERSATION_PARTICIPANT");
+        }
+        var side = jdbc.query("SELECT participant_a_id,"
+                        + "participant_a_business_account_id,participant_b_id,"
+                        + "participant_b_business_account_id"
+                        + " FROM direct_conversations WHERE id=?",
+                (rs, i) -> new UUID[]{rs.getObject(1, UUID.class),
+                        rs.getObject(2, UUID.class),
+                        rs.getObject(3, UUID.class),
+                        rs.getObject(4, UUID.class)},
+                conversationId).stream().findFirst()
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "CONVERSATION_NOT_FOUND"));
+        Set<UUID> canonical = new java.util.HashSet<>(
+                java.util.List.of(side[0], side[2]));
+        canonical.removeIf(java.util.Objects::isNull);
+        Set<UUID> blocked = social.blockedWith(actor, canonical);
+        Map<String, Boolean> out = new java.util.LinkedHashMap<>();
+        for (int k = 0; k < 2; k++) {
+            UUID user = side[k * 2];
+            UUID biz = side[k * 2 + 1];
+            if (user == null) {
+                continue;
+            }
+            if (biz == null) {
+                out.put(user.toString(),
+                        !blocked.contains(user) && tracker.isTracked(user));
+            } else {
+                boolean online = !blocked.contains(user)
+                        && businesses.messagingMemberIds(biz).stream()
+                                .anyMatch(tracker::isTracked);
+                out.put(user.toString(), online);
+            }
+        }
+        return out;
     }
 
     /** Scheduled expiry: evict stale users and publish PRESENCE_OFFLINE. */

@@ -51,13 +51,6 @@ public class FeedController {
         this.publications = publications;
     }
 
-    private UUID me(DiasporumUserPrincipal principal) {
-        return identity.findByExternalId("https://accounts.google.com", principal.userId().toString())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                        "PROFILE_NOT_PROVISIONED"))
-                .profileId();
-    }
-
     private static List<UUID> uuids(Map<String, Object> body, String key) {
         var raw = body.get(key);
         return raw instanceof List<?> l
@@ -128,16 +121,29 @@ public class FeedController {
 
     // ---- feeds ----
 
+    /**
+     * Lightweight bootstrap — returns community name and destinationCountryId
+     * in one call so the mobile client can start the category fetch in parallel
+     * with the first feed page instead of chaining two sequential requests.
+     */
+    @GetMapping("/community-context")
+    public FeedService.CommunityContext communityContext(
+            @AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestParam UUID communityId) {
+        return service.communityContext(principal.userId(), communityId);
+    }
+
     @GetMapping("/community")
     public FeedPage community(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @RequestParam UUID communityId,
             @RequestParam(defaultValue = "FOR_YOU") String mode,
             @RequestParam(required = false) UUID categoryId,
             @RequestParam(required = false) String tag,
+            @RequestParam(required = false) String postType,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int size) {
         return service.communityFeed(principal.userId(), communityId, mode,
-                categoryId, tag, cursor, size);
+                categoryId, tag, postType, cursor, size);
     }
 
     // ---- hashtags ----
@@ -252,9 +258,9 @@ public class FeedController {
     @GetMapping("/posts/{postId}/comments")
     public CommentPage comments(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID postId,
-            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int size) {
-        return service.comments(principal.userId(), postId, page, size);
+        return service.comments(principal.userId(), postId, cursor, size);
     }
 
     @PatchMapping("/comments/{commentId}")
@@ -299,6 +305,15 @@ public class FeedController {
             @RequestParam List<UUID> ids) {
         principal.userId(); // authenticated check — profileSummaries is already public-safe
         return identity.profileSummaries(ids);
+    }
+
+    /** Another member's published posts (profile screen), audience-gated per post. */
+    @GetMapping("/authors/{authorId}/posts")
+    public FeedPage authorPosts(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID authorId,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int size) {
+        return service.authorFeed(principal.userId(), authorId, cursor, size);
     }
 
     // ---- polls ----

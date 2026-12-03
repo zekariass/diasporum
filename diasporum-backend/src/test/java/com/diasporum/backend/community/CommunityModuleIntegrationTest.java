@@ -20,7 +20,9 @@ import com.diasporum.backend.billing.BillingApi;
 import com.diasporum.backend.identity.IdentityApi;
 import com.diasporum.backend.identity.IdentityTestSupport;
 import com.diasporum.backend.community.internal.application.CommunityCountryChangeListener;
+import com.diasporum.backend.community.internal.application.CommunityPulseService;
 import com.diasporum.backend.community.internal.application.CommunityService;
+import com.diasporum.backend.feed.internal.application.FeedService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,6 +54,8 @@ class CommunityModuleIntegrationTest {
 
     @Autowired CommunityApi api;
     @Autowired CommunityService service;
+    @Autowired CommunityPulseService pulseService;
+    @Autowired FeedService feedService;
     @Autowired CommunityCountryChangeListener countryChanges;
     @Autowired BillingApi billing;
     @Autowired IdentityApi identity;
@@ -71,7 +75,8 @@ class CommunityModuleIntegrationTest {
         jdbc.update("UPDATE user_settings SET active_community_id=NULL,"
                 + " default_community_id=NULL");
         for (String t : new String[]{"idempotency_keys", "feed_posts",
-                "billing_usage_records", "community_memberships",
+                "events", "billing_usage_records",
+                "community_memberships", "user_follows", "user_blocks",
                 "external_identities", "profiles", "communities", "airports", "countries"}) {
             jdbc.update("DELETE FROM " + t);
         }
@@ -153,6 +158,103 @@ class CommunityModuleIntegrationTest {
         UUID outsider = user("c4");
         assertThrows(ResponseStatusException.class,
                 () -> service.members(outsider, community, 0, 20));
+    }
+
+    @Test
+    void communityPulseAggregatesMembersEventsAndOpenHelp() {
+        service.join(u1, community);
+        service.join(u2, community);
+        var u3 = user("c3");
+        jdbc.update("UPDATE profiles SET origin_country_id=?,"
+                + " current_country_id=? WHERE id=?", origin, dest, u3);
+        service.join(u3, community);
+        // u2's account predates the "new to the platform" window; u3 stays fresh.
+        jdbc.update("UPDATE users SET created_at = now() - interval '60 days'"
+                + " WHERE id=?", u2);
+
+        jdbc.update("INSERT INTO country_categories(id,country_id,name,slug)"
+                + " VALUES(gen_random_uuid(),?,'General','general')", dest);
+        var category = jdbc.queryForObject("SELECT id FROM country_categories",
+                UUID.class);
+        jdbc.update("INSERT INTO country_category_modules(category_id,module_key)"
+                + " VALUES(?,'COMMUNITY_HELP'),(?,'EVENT')", category, category);
+        feedService.createHelpPost(u1, community, category, "REQUEST",
+                "Need a lift", "to the airport Saturday", null);
+        feedService.createHelpPost(u1, community, category, "OFFER",
+                "Offering rides", "anywhere in the city", null);   // offers don't count
+
+        var eventCategory = jdbc.queryForObject(
+                "SELECT id FROM event_categories WHERE category_key='SOCIAL_GATHERING'",
+                UUID.class);
+        jdbc.update("INSERT INTO events(country_id,community_id,organizer_id,"
+                        + "event_category_id,title,description,event_mode,starts_at,"
+                        + "timezone,location_name,status,owner_user_id,published_at)"
+                        + " VALUES(?,?,?,?,'Coffee meetup','Weekly coffee','IN_PERSON',"
+                        + " now() + interval '5 days','Europe/Berlin','Brixton',"
+                        + "'PUBLISHED',?,now())", dest, community, u1, eventCategory, u1);
+        jdbc.update("INSERT INTO events(country_id,community_id,organizer_id,"
+                        + "event_category_id,title,description,event_mode,starts_at,"
+                        + "timezone,location_name,status,owner_user_id,published_at)"
+                        + " VALUES(?,?,?,?,'Past event','Long ago','IN_PERSON',"
+                        + " now() - interval '5 days','Europe/Berlin','Brixton',"
+                        + "'PUBLISHED',?,now())", dest, community, u1, eventCategory, u1);
+
+        var pulse = pulseService.pulse(u1, community);
+        assertEquals(3, pulse.memberCount());
+        assertEquals(1, pulse.newMemberCount());              // u3 — u2 aged out, u1 is viewer
+        assertEquals(u3, pulse.newMembers().get(0).userId());
+        assertEquals("Coffee meetup", pulse.nextEvent().title());
+        assertEquals("Brixton", pulse.nextEvent().locationName());
+        assertEquals(1, pulse.openHelpRequestCount());
+
+        UUID outsider = user("c5");
+        assertThrows(ResponseStatusException.class,
+                () -> pulseService.pulse(outsider, community));
+    }
+
+    @Test
+    void communityPulseSuggestsRandomFollowableMembers() {
+        service.join(u1, community);                            // viewer
+        var suggestable = user("s1");
+        var alreadyFollowed = user("s2");
+        var followsViewer = user("s3");
+        var blockedMember = user("s4");
+        var nonMember = user("s5");                             // never joins
+        for (UUID id : new UUID[]{suggestable, alreadyFollowed,
+                followsViewer, blockedMember}) {
+            jdbc.update("UPDATE profiles SET origin_country_id=?,"
+                    + " current_country_id=?, profile_completed_at=now() WHERE id=?",
+                    origin, dest, id);
+            service.join(id, community);
+        }
+        // Viewer already follows one member (friends included — mutual edges
+        // are a strict subset of "already following").
+        jdbc.update("INSERT INTO user_follows(follower_user_id,followed_user_id)"
+                + " VALUES(?,?)", u1, alreadyFollowed);
+        // One member follows the viewer — stays suggestable as "Follow back".
+        jdbc.update("INSERT INTO user_follows(follower_user_id,followed_user_id)"
+                + " VALUES(?,?)", followsViewer, u1);
+        jdbc.update("INSERT INTO user_blocks(blocker_user_id,blocked_user_id)"
+                + " VALUES(?,?)", u1, blockedMember);
+
+        var pulse = pulseService.pulse(u1, community);
+        var suggested = pulse.suggestedMembers();
+        var ids = suggested.stream().map(s -> s.profile().id()).toList();
+
+        assertTrue(suggested.size() <= 3);
+        assertTrue(ids.containsAll(List.of(suggestable, followsViewer)));
+        assertFalse(ids.contains(alreadyFollowed));
+        assertFalse(ids.contains(blockedMember));
+        assertFalse(ids.contains(nonMember));
+        assertFalse(ids.contains(u1));
+        var followBack = suggested.stream()
+                .filter(s -> s.profile().id().equals(followsViewer))
+                .findFirst().orElseThrow();
+        assertTrue(followBack.followsYou());
+        var fresh = suggested.stream()
+                .filter(s -> s.profile().id().equals(suggestable))
+                .findFirst().orElseThrow();
+        assertFalse(fresh.followsYou());
     }
 
     @Test

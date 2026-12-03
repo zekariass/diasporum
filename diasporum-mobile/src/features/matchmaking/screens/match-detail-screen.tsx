@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet } from "react-native";
+import { ActivityIndicator, StyleSheet } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
 import { ErrorState } from "@/shared/components/error-state";
+import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { MatchedBadge } from "@/shared/components/matched-badge";
 import { useTheme } from "@/hooks/use-theme";
@@ -88,7 +89,7 @@ export default function MatchDetailScreen() {
         ) : error && !match ? (
           <ErrorState message={error} onRetry={() => void load()} />
         ) : match ? (
-          <ScrollView contentContainerStyle={styles.content}>
+          <KeyboardAwareScrollView contentContainerStyle={styles.content}>
             {!blocked && match.status === "MATCHED" ? <MatchedBadge /> : null}
             <ThemedText themeColor="textSecondary">
               {match.status === "MATCHED"
@@ -168,7 +169,7 @@ export default function MatchDetailScreen() {
                 {error}
               </ThemedText>
             ) : null}
-          </ScrollView>
+          </KeyboardAwareScrollView>
         ) : null}
       </SafeAreaView>
     </ThemedView>

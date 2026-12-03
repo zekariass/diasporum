@@ -11,6 +11,7 @@ import type {
   MediaAttachment,
   Poll,
   PostRow,
+  PostType,
   ProfileSummary,
   ReactionKey,
 } from "../types/feed-types";
@@ -37,7 +38,7 @@ function toPostRow(item: FeedItem): PostRow {
     authorId: item.author?.id ?? "",
     communityId: item.communityId,
     countryId: "",
-    postType: item.contentType,
+    postType: item.contentType as PostType,
     status: "PUBLISHED",
     scope: "",
     title: item.title,
@@ -53,6 +54,8 @@ function toPostRow(item: FeedItem): PostRow {
     targetMode: item.targetMode,
     ctaLabel: item.ctaLabel,
     ctaUrl: item.ctaUrl,
+    // Listing SQL excludes sponsored backing posts, so a seeded item is never one.
+    sponsored: false,
   };
 }
 

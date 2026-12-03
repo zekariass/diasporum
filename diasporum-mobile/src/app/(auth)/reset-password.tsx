@@ -3,23 +3,27 @@
  * Consumes the single-use token against the backend; never logs it.
  */
 
-import React, { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Link, router, useLocalSearchParams } from 'expo-router';
+import React, { useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { FormInput } from '@/shared/components/form-input';
 import { PrimaryButton } from '@/shared/components/primary-button';
+import { AuthField, type AuthFieldHandle } from '@/features/authentication/components/auth-field';
+import {
+  AuthFooterLink,
+  AuthHeading,
+  AuthScreen,
+  authStyles,
+  ErrorBanner,
+} from '@/features/authentication/components/auth-screen';
+import { PasswordChecklist } from '@/features/authentication/components/password-checklist';
+import { StatusIllustration } from '@/features/authentication/components/status-illustration';
 import { createAuthApi } from '@/features/authentication/services/auth-api';
+import { isPasswordAcceptable } from '@/features/authentication/utils/password-rules';
 import { createApiClient } from '@/core/api/api-client';
 import { useAuth } from '@/core/auth/auth-provider';
 import { ApiError } from '@/core/api/api-error';
-import { BrandColors } from '@/shared/theme/colors';
-import { Spacing } from '@/shared/theme/spacing';
-
-const MIN_PASSWORD = 8;
 
 export default function ResetPasswordScreen() {
   const auth = useAuth();
@@ -30,20 +34,20 @@ export default function ResetPasswordScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
+  const confirmRef = useRef<AuthFieldHandle>(null);
 
-  const pwError =
-    password.length < MIN_PASSWORD ? `At least ${MIN_PASSWORD} characters.` :
-    password.length > 128 ? 'At most 128 characters.' : null;
-  const valid = !!token && !pwError && confirm === password;
+  const mismatch = confirm !== password;
+  const valid = !!token && isPasswordAcceptable(password) && !mismatch;
+  const toLogin = () => router.replace('/(auth)/login' as never);
 
   const submit = async () => {
     setTouched(true);
-    if (!valid || !token) return;
+    if (!valid || !token || loading) return;
     setLoading(true);
     setError(null);
     try {
       await api.resetPassword(token, password);
-      router.replace('/(auth)/login');
+      toLogin();
     } catch (e) {
       setError(
         ApiError.isApiError(e) && e.httpStatus === 400
@@ -54,55 +58,73 @@ export default function ResetPasswordScreen() {
     }
   };
 
+  if (!token) {
+    return (
+      <AuthScreen onBack={toLogin}>
+        <StatusIllustration icon="link-outline" tone="error" />
+        <AuthHeading
+          title="This link is incomplete"
+          subtitle="It's missing its reset token. Open the link from your email on this device, or request a new one."
+        />
+        <PrimaryButton
+          label="Request a new link"
+          onPress={() => router.replace('/(auth)/forgot-password' as never)}
+          style={authStyles.cta}
+        />
+        <AuthFooterLink prompt="Remembered it?" action="Log in" onPress={toLogin} />
+      </AuthScreen>
+    );
+  }
+
   return (
-    <ThemedView style={styles.root}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}>
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}>
-          <SafeAreaView style={styles.safeArea}>
-          <ThemedText type="title">Choose a new password</ThemedText>
-          {!token ? (
-            <ThemedText style={styles.errorText}>
-              This link is missing its reset token. Open the link from your
-              email on this device.
-            </ThemedText>
-          ) : (
-            <View style={styles.form}>
-              {error ? <ThemedText style={styles.errorText}>{error}</ThemedText> : null}
-              <FormInput label="New password" required value={password} onChangeText={setPassword}
-                secureTextEntry autoComplete="new-password"
-                hint={`At least ${MIN_PASSWORD} characters.`}
-                error={touched ? pwError : null} />
-              <FormInput label="Confirm password" required value={confirm} onChangeText={setConfirm}
-                secureTextEntry
-                error={touched && confirm !== password ? 'Passwords do not match.' : null} />
-              <PrimaryButton label="Reset password" onPress={() => void submit()}
-                loading={loading} disabled={!valid || loading} />
-              <ThemedText style={styles.note}>
-                Resetting signs out all other sessions — sign back in afterwards.
-              </ThemedText>
-            </View>
-          )}
-          <Link href="/(auth)/login" style={styles.link}>Back to sign in</Link>
-          </SafeAreaView>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </ThemedView>
+    <AuthScreen onBack={toLogin}>
+      <AuthHeading
+        title="Choose a new password"
+        subtitle="Make it something you haven't used here before."
+      />
+      {error ? <ErrorBanner message={error} onDismiss={() => setError(null)} /> : null}
+      <View style={authStyles.form}>
+        <AuthField
+          label="New password"
+          icon="lock-closed-outline"
+          password
+          value={password}
+          onChangeText={setPassword}
+          autoComplete="new-password"
+          textContentType="newPassword"
+          maxLength={128}
+          returnKeyType="next"
+          onSubmitEditing={() => confirmRef.current?.focus()}
+          hint={<PasswordChecklist password={password} showUnmet={touched} />}
+        />
+        <AuthField
+          ref={confirmRef}
+          label="Confirm new password"
+          icon="lock-closed-outline"
+          password
+          value={confirm}
+          onChangeText={setConfirm}
+          maxLength={128}
+          returnKeyType="go"
+          onSubmitEditing={() => void submit()}
+          error={touched && mismatch ? 'Passwords do not match.' : null}
+        />
+        <PrimaryButton
+          label="Reset password"
+          onPress={() => void submit()}
+          loading={loading}
+          disabled={loading}
+          style={authStyles.cta}
+        />
+        <ThemedText style={styles.note} themeColor="textSecondary">
+          Resetting signs you out on all other devices.
+        </ThemedText>
+      </View>
+      <AuthFooterLink prompt="Remembered it?" action="Log in" onPress={toLogin} />
+    </AuthScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  flex: { flex: 1 },
-  scroll: { flexGrow: 1 },
-  safeArea: { flex: 1, paddingHorizontal: Spacing.four, justifyContent: 'center', gap: Spacing.five },
-  form: { gap: Spacing.three, alignSelf: 'center', maxWidth: 380, width: '100%' },
-  errorText: { color: '#DC2626', textAlign: 'center' },
-  note: { fontSize: 12, color: '#8E8E93', textAlign: 'center' },
-  link: { color: BrandColors.primary, fontWeight: '600', textAlign: 'center' },
+  note: { fontSize: 12, lineHeight: 16, textAlign: 'center' },
 });

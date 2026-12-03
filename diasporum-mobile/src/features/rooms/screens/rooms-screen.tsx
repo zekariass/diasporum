@@ -6,6 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import type { ComponentProps } from "react";
 
 import { ThemedText } from "@/components/themed-text";
+import { NavLeading } from "@/core/navigation/nav-drawer-button";
 import { ThemedView } from "@/components/themed-view";
 import { useTheme } from "@/hooks/use-theme";
 import { BrandColors } from "@/shared/theme/colors";
@@ -47,7 +48,9 @@ export default function RoomsScreen() {
       <SafeAreaView style={styles.safeArea} edges={["top"]}>
         <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.header}>
-            <ThemedText style={styles.title}>Rooms</ThemedText>
+            <NavLeading>
+              <ThemedText style={styles.title}>Rooms</ThemedText>
+            </NavLeading>
             <ThemedText style={styles.subtitle} themeColor="textSecondary">
               Text and voice spaces for your community
             </ThemedText>

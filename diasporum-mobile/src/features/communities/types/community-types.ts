@@ -97,6 +97,46 @@ export interface MyCommunityAccess {
   readonly communities: CommunityAccessContext[];
 }
 
+/** GET /api/v1/communities/{id}/pulse — the feed "pulse" card's data. */
+export interface PulseMember {
+  readonly userId: string;
+  readonly username: string | null;
+  readonly displayName: string | null;
+  readonly avatarMediaId: string | null;
+}
+
+export interface PulseEvent {
+  readonly id: string;
+  readonly title: string;
+  readonly startsAt: string;
+  readonly locationName: string | null;
+  readonly eventMode: string;
+}
+
+/** A random community member offered for discovery — profile is the full
+ *  IdentityApi.ProfileSummary payload; followsYou drives the "Follow back" label. */
+export interface PulseSuggestedMember {
+  readonly profile: {
+    readonly id: string;
+    readonly username: string | null;
+    readonly displayName: string | null;
+    readonly avatarMediaId: string | null;
+    readonly bio?: string | null;
+    readonly originCountryId?: string | null;
+    readonly currentCountryId?: string | null;
+  };
+  readonly followsYou: boolean;
+}
+
+export interface CommunityPulse {
+  readonly memberCount: number;
+  readonly newMemberCount: number;
+  readonly newMembers: PulseMember[];
+  readonly nextEvent: PulseEvent | null;
+  readonly openHelpRequestCount: number;
+  readonly suggestedMembers: PulseSuggestedMember[];
+}
+
 export type CommunityActionKey =
   | "EXTENDED_FEED_POST_PUBLISH"
   | "EXTENDED_REEL_PUBLISH"

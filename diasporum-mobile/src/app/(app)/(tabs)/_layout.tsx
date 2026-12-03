@@ -1,8 +1,8 @@
 /**
  * Bottom tab navigator — labeled line icons, filled when
  * active, with a central rounded-square Create action.
- * Home, Rooms, +Create, Messages, Profile.
- * Explore and Communities remain routable but are not tab items.
+ * Home, Market, +Create, Messages, Profile.
+ * Explore, Communities and Rooms remain routable but are not tab items.
  */
 
 import { useState, type ComponentProps } from "react";
@@ -21,13 +21,18 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "@/hooks/use-theme";
 import { CreateSheet } from "@/shared/components/create-sheet";
 import { useSession } from "@/core/session/session-provider";
-import { isCommunityModuleEnabled } from "@/core/session/community-capabilities";
+import {
+  isCommunityModuleEnabled,
+  MARKET_MODULES,
+} from "@/core/session/community-capabilities";
+import { useActivity } from "@/features/notifications/hooks/use-activity";
+import { BrandColors } from "@/shared/theme/colors";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
 const TAB_ICONS: Record<string, { active: IconName; inactive: IconName }> = {
   index: { active: "home", inactive: "home-outline" },
-  rooms: { active: "chatbubbles", inactive: "chatbubbles-outline" },
+  market: { active: "basket", inactive: "basket-outline" },
   messages: {
     active: "chatbubble-ellipses",
     inactive: "chatbubble-ellipses-outline",
@@ -59,7 +64,12 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const { session } = useSession();
   const [createOpen, setCreateOpen] = useState(false);
-  const roomsEnabled = isCommunityModuleEnabled(session?.access, "VOICE_ROOMS");
+  // The Market hub tab only makes sense when at least one marketplace
+  // module is enabled for the browsing community.
+  const marketEnabled = MARKET_MODULES.some((module) =>
+    isCommunityModuleEnabled(session?.access, module),
+  );
+  const { messagesUnread } = useActivity();
 
   return (
     <>
@@ -90,11 +100,11 @@ export default function TabsLayout() {
           options={{ title: "Home", tabBarIcon: tabIcon("index") }}
         />
         <Tabs.Screen
-          name="rooms"
+          name="market"
           options={{
-            title: "Rooms",
-            tabBarIcon: tabIcon("rooms"),
-            href: roomsEnabled ? undefined : null,
+            title: "Market",
+            tabBarIcon: tabIcon("market"),
+            href: marketEnabled ? undefined : null,
           }}
         />
         <Tabs.Screen
@@ -125,7 +135,17 @@ export default function TabsLayout() {
         />
         <Tabs.Screen
           name="messages"
-          options={{ title: "Messages", tabBarIcon: tabIcon("messages") }}
+          options={{
+            title: "Messages",
+            tabBarIcon: tabIcon("messages"),
+            tabBarBadge:
+              messagesUnread > 0
+                ? messagesUnread > 99
+                  ? "99+"
+                  : messagesUnread
+                : undefined,
+            tabBarBadgeStyle: styles.badge,
+          }}
         />
         <Tabs.Screen
           name="profile"
@@ -134,6 +154,7 @@ export default function TabsLayout() {
         {/* Kept routable, hidden from the tab bar. Reels moved to /(app)/reels. */}
         <Tabs.Screen name="explore" options={{ href: null }} />
         <Tabs.Screen name="communities" options={{ href: null }} />
+        <Tabs.Screen name="rooms" options={{ href: null }} />
       </Tabs>
       <CreateSheet visible={createOpen} onClose={() => setCreateOpen(false)} />
     </>
@@ -142,6 +163,12 @@ export default function TabsLayout() {
 
 const styles = StyleSheet.create({
   tabItem: { paddingVertical: 0 },
+  badge: {
+    backgroundColor: BrandColors.primary,
+    color: BrandColors.white,
+    fontSize: 10,
+    fontWeight: "800",
+  },
   tabLabel: { fontSize: 10, lineHeight: 13, fontWeight: "600", marginTop: 2 },
   createWrap: { flex: 1, alignItems: "center", justifyContent: "center" },
   createBtn: {

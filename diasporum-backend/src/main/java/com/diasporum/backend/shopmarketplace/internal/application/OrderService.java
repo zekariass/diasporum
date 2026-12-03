@@ -111,7 +111,12 @@ public class OrderService {
     }
 
     public OrderDetail detail(UUID actor, UUID orderId) {
-        payments.reconcilePayment(orderId); // pull a late-paid or expired hosted checkout state
+        UUID owner = jdbc.query("SELECT customer_user_id FROM orders WHERE id=?",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, orderId);
+        if (owner == null || !owner.equals(actor)) {
+            throw notFound("ORDER_NOT_FOUND");
+        }
+        payments.reconcilePayment(orderId); // pull a late-paid or expired hosted checkout state (owner only)
         Object[] o = jdbc.query("SELECT customer_user_id,order_number,status,currency_code::text,subtotal_amount_minor,"
                 + "shipping_amount_minor,discount_amount_minor,tax_amount_minor,total_amount_minor,placed_at,created_at "
                 + "FROM orders WHERE id=?", rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2),
@@ -150,13 +155,18 @@ public class OrderService {
         List<Object[]> rows = jdbc.query("SELECT so.id,so.seller_order_number,so.shop_id,s.name,so.seller_id,so.status,"
                 + "so.subtotal_amount_minor,so.shipping_amount_minor,so.discount_amount_minor,so.tax_amount_minor,"
                 + "so.seller_net_amount_minor,so.commission_amount_minor,so.created_at,ms.owner_user_id,"
-                + "ms.business_account_id,(SELECT media_id FROM shop_media WHERE shop_id=s.id AND media_role='LOGO') AS logo "
+                + "ms.business_account_id,(SELECT media_id FROM shop_media WHERE shop_id=s.id AND media_role='LOGO') AS logo,"
+                + "so.funds_released_at IS NULL AND so.refund_status<>'REFUNDED' AND so.refunded_amount_minor<"
+                + "so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor+so.tax_amount_minor AS case_window,"
+                + "(SELECT d.id FROM marketplace_disputes d WHERE d.seller_order_id=so.id AND d.dispute_type='BUYER_SELLER_CASE' "
+                + "AND d.status IN " + BuyerCaseService.OPEN + ") AS open_case "
                 + "FROM seller_orders so JOIN shops s ON s.id=so.shop_id JOIN marketplace_sellers ms ON ms.id=so.seller_id "
                 + "WHERE so.order_id=? ORDER BY so.created_at", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
                         rs.getString(2), rs.getObject(3, UUID.class), rs.getString(4), rs.getObject(5, UUID.class),
                         rs.getString(6), rs.getLong(7), rs.getLong(8), rs.getLong(9), rs.getLong(10), rs.getLong(11),
                         rs.getLong(12), instant(rs, "created_at"), rs.getObject(14, UUID.class),
-                        rs.getObject(15, UUID.class), rs.getObject(16, UUID.class)}, orderId);
+                        rs.getObject(15, UUID.class), rs.getObject(16, UUID.class), rs.getBoolean(17),
+                        rs.getObject(18, UUID.class)}, orderId);
         if (rows.isEmpty()) {
             return List.of();
         }
@@ -184,7 +194,11 @@ public class OrderService {
                     Money.of((Long) r[8], currency), Money.of((Long) r[7], currency), Money.of((Long) r[9], currency),
                     Money.of((Long) r[6] - (Long) r[8] + (Long) r[7] + (Long) r[9], currency), shipNames.get(soId),
                     shipments.getOrDefault(soId, List.of()), soReturns, refunds.getOrDefault(soId, List.of()), canReturn,
-                    delivered && !reviewed, reviewed, sellerUser, sellerBusiness, (java.time.Instant) r[12]));
+                    delivered && !reviewed, reviewed, sellerUser, sellerBusiness, (java.time.Instant) r[12],
+                    !sellerSlice && OrderLifecycleService.DELIVERY_CONFIRMABLE.equals(r[5]),
+                    !sellerSlice && r[17] == null && (Boolean) r[16]
+                            && !Set.of("PAYMENT_PENDING", "CANCELLED", "REFUNDED").contains((String) r[5]),
+                    (UUID) r[17]));
         }
         return views;
     }
@@ -280,7 +294,7 @@ public class OrderService {
                 + "l.status,l.carrier_name,l.service_name,l.provider_transaction_id FROM shipment_packages p "
                 + "LEFT JOIN shipping_labels l ON l.shipment_package_id=p.id WHERE p.shipment_id IN ("
                 + placeholders(shipmentIds.size()) + ") ORDER BY p.package_number", rs -> {
-                    boolean labelAvailable = rs.getString(12) != null && "PURCHASED".equals(rs.getString(8));
+                    boolean labelAvailable = rs.getString(11) != null && "PURCHASED".equals(rs.getString(8));
                     result.computeIfAbsent(rs.getObject(2, UUID.class), k -> new ArrayList<>())
                             .add(new PackageView(rs.getObject(1, UUID.class), rs.getInt(3), rs.getInt(4), rs.getInt(5),
                                     rs.getInt(6), rs.getInt(7), rs.getString(8), rs.getString(9), rs.getString(10),
@@ -324,12 +338,13 @@ public class OrderService {
         }
         List<Object[]> rows = jdbc.query("SELECT rr.id,rr.seller_order_id,so.seller_order_number,so.shop_id,s.name,"
                 + "rr.reason_code,rr.description,rr.status,rr.decision_reason,rr.requested_at,rr.decided_at,"
-                + "rr.customer_user_id FROM return_requests rr JOIN seller_orders so ON so.id=rr.seller_order_id "
+                + "rr.customer_user_id,so.order_id FROM return_requests rr JOIN seller_orders so ON so.id=rr.seller_order_id "
                 + "JOIN shops s ON s.id=so.shop_id WHERE rr.seller_order_id IN (" + placeholders(soIds.size())
                 + ") ORDER BY rr.requested_at DESC", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
                         rs.getObject(2, UUID.class), rs.getString(3), rs.getObject(4, UUID.class), rs.getString(5),
                         rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9), instant(rs, "requested_at"),
-                        instant(rs, "decided_at"), rs.getObject(12, UUID.class)}, soIds.toArray());
+                        instant(rs, "decided_at"), rs.getObject(12, UUID.class), rs.getObject(13, UUID.class)},
+                soIds.toArray());
         List<UUID> ids = rows.stream().map(r -> (UUID) r[0]).toList();
         Map<UUID, List<ReturnItemView>> items = returnItems(ids);
         Map<UUID, List<UUID>> media = returnMedia(ids);
@@ -349,7 +364,7 @@ public class OrderService {
                     (String) r[2], (UUID) r[3], (String) r[4], (String) r[5], (String) r[6], (String) r[7], (String) r[8],
                     (java.time.Instant) r[9], (java.time.Instant) r[10], items.getOrDefault(id, List.of()),
                     media.getOrDefault(id, List.of()), refunds.getOrDefault(r[1], List.of()),
-                    names.getOrDefault((UUID) r[11], "Customer")));
+                    names.getOrDefault((UUID) r[11], "Customer"), (UUID) r[12]));
         }
         return result;
     }
@@ -414,8 +429,8 @@ public class OrderService {
         UUID paymentId = jdbc.query("SELECT id FROM marketplace_payments WHERE order_id=? ORDER BY created_at DESC "
                 + "LIMIT 1", rs -> rs.next() ? rs.getObject(1, UUID.class) : null, orderId);
         if (paymentId != null) {
-            String providerId = jdbc.queryForObject("SELECT provider_payment_intent_id FROM marketplace_payments "
-                    + "WHERE id=?", String.class, paymentId);
+            String providerId = jdbc.queryForObject("SELECT COALESCE(provider_checkout_id,provider_payment_intent_id) "
+                    + "FROM marketplace_payments WHERE id=?", String.class, paymentId);
             if (payments.provider() != null && providerId != null) {
                 payments.provider().expireHostedCheckout(providerId);
             }
@@ -497,6 +512,56 @@ public class OrderService {
                 .filter(r -> r.id().equals(returnId)).findFirst().orElseThrow();
     }
 
+    /** The buyer's return requests across all orders, newest first (cursor-paginated). */
+    public Page<ReturnRequestView> myReturns(UUID actor, String cursor, Integer size) {
+        int limit = ShopSupport.pageSize(size);
+        String[] c = ShopSupport.decodeCursor(cursor, "REQUESTED");
+        List<Object[]> rows = jdbc.query("SELECT id,seller_order_id,requested_at FROM return_requests "
+                + "WHERE customer_user_id=? " + (c == null ? "" : "AND (requested_at,id)<(?::timestamptz,?) ")
+                + "ORDER BY requested_at DESC,id DESC LIMIT ?", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
+                        rs.getObject(2, UUID.class), instant(rs, "requested_at")},
+                c == null ? new Object[] {actor, limit + 1} : new Object[] {actor, c[1], UUID.fromString(c[2]), limit + 1});
+        String next = null;
+        if (rows.size() > limit) {
+            rows = rows.subList(0, limit);
+            Object[] last = rows.getLast();
+            next = ShopSupport.cursor("REQUESTED", last[2].toString(), (UUID) last[0]);
+        }
+        Map<UUID, ReturnRequestView> byId = new HashMap<>();
+        returns(rows.stream().map(r -> (UUID) r[1]).distinct().toList()).values()
+                .forEach(list -> list.forEach(v -> byId.put(v.id(), v)));
+        return new Page<>(rows.stream().map(r -> byId.get((UUID) r[0])).filter(java.util.Objects::nonNull).toList(),
+                next);
+    }
+
+    /**
+     * The buyer confirms receipt of a fully dispatched seller order. This settles it as DELIVERED
+     * (the funds hold then counts from now) and unlocks reviews and returns.
+     */
+    @Transactional
+    public OrderDetail confirmDelivery(UUID actor, UUID sellerOrderId) {
+        Object[] so = jdbc.query("SELECT so.order_id,o.customer_user_id FROM seller_orders so JOIN orders o "
+                + "ON o.id=so.order_id WHERE so.id=?", rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class),
+                        rs.getObject(2, UUID.class)} : null, sellerOrderId);
+        if (so == null || !actor.equals(so[1])) {
+            throw notFound("SELLER_ORDER_NOT_FOUND");
+        }
+        if (!lifecycle.markDelivered(sellerOrderId, actor, "BUYER")) {
+            throw conflict("DELIVERY_NOT_CONFIRMABLE");
+        }
+        return detail(actor, (UUID) so[0]);
+    }
+
+    /** Tells the seller's recipients that a review is public (auto-publish; admin approval notifies separately). */
+    private void notifySellerOfReview(UUID shopId, UUID reviewId) {
+        UUID sellerId = jdbc.queryForObject("SELECT seller_id FROM shops WHERE id=?", UUID.class, shopId);
+        for (UUID recipient : policy.sellerRecipients(sellerId)) {
+            support.notify(recipient, "MARKETPLACE_ORDER_UPDATE", "New review",
+                    "A customer left a review. You can respond from your seller reviews.", "SHOP", shopId,
+                    "review-published:" + reviewId + ":" + recipient);
+        }
+    }
+
     // ------------------------------------------------------------------ reviews
 
     @Transactional
@@ -526,9 +591,13 @@ public class OrderService {
             support.requireMedia(mediaId, actor, "PRODUCT");
             jdbc.update("INSERT INTO product_review_media(review_id,media_id) VALUES(?,?)", id, mediaId);
         }
+        if (properties.reviewsAutoPublish()) {
+            notifySellerOfReview(jdbc.queryForObject("SELECT shop_id FROM products WHERE id=?", UUID.class, item[0]), id);
+        }
+        List<UUID> attached = mediaIds == null ? List.of() : mediaIds;
         return new Review(id, (UUID) item[0], actor, null, rating, trim(text),
                 properties.reviewsAutoPublish() ? "PUBLISHED" : "PENDING_REVIEW", null, null, java.time.Instant.now(),
-                null);
+                null, CatalogQueryService.reviewMediaItems(attached, support.urls(attached)));
     }
 
     @Transactional
@@ -553,8 +622,11 @@ public class OrderService {
         } catch (org.springframework.dao.DuplicateKeyException e) {
             throw conflict("REVIEW_ALREADY_SUBMITTED");
         }
+        if (properties.reviewsAutoPublish()) {
+            notifySellerOfReview((UUID) so[0], id);
+        }
         return new Review(id, (UUID) so[0], actor, null, rating, trim(text),
                 properties.reviewsAutoPublish() ? "PUBLISHED" : "PENDING_REVIEW", null, null,
-                java.time.Instant.now(), null);
+                java.time.Instant.now(), null, List.of());
     }
 }

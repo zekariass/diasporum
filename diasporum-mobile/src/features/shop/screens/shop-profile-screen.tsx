@@ -88,6 +88,8 @@ export default function ShopProfileScreen() {
   const shopping: MenuItem[] = [
     { icon: "heart-outline", label: "Favourites", route: "/(app)/shop/wishlist" },
     { icon: "cube-outline", label: "Orders", route: "/(app)/shop/orders" },
+    { icon: "return-down-back-outline", label: "My returns", route: "/(app)/shop/returns" },
+    { icon: "shield-checkmark-outline", label: "My cases", route: "/(app)/shop/cases" },
     { icon: "cart-outline", label: "Cart", route: "/(app)/shop/cart", badge: cartCount },
     { icon: "location-outline", label: "Saved addresses", route: "/(app)/shop/addresses" },
   ];
@@ -103,7 +105,7 @@ export default function ShopProfileScreen() {
       <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
         <ScrollView contentContainerStyle={styles.content}>
           <Pressable
-            onPress={() => router.push("/(app)/(tabs)/profile" as never)}
+            onPress={() => router.navigate("/(app)/(tabs)/profile" as never)}
             accessibilityRole="button"
             style={({ pressed }) => [styles.identity, pressed && { opacity: 0.8 }]}
           >

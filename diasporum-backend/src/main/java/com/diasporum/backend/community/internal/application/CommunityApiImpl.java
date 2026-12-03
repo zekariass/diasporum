@@ -95,6 +95,12 @@ public class CommunityApiImpl implements CommunityApi {
     }
 
     @Override
+    public CommunityContext requireReadableModule(UUID userId, UUID communityId,
+            String moduleKey) {
+        return accessPolicy.requireReadableModule(userId, communityId, moduleKey);
+    }
+
+    @Override
     public ActionEligibility actionEligibility(UUID userId, String actionKey) {
         return accessPolicy.actionEligibility(userId, actionKey);
     }

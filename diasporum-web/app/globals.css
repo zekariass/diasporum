@@ -12,8 +12,42 @@
   --font-mono: var(--font-geist-mono);
 }
 
+/*
+ * Diasporum brand — matches the mobile design system
+ * (diasporum-mobile/src/shared/theme/colors.ts: primary #7C3AED / Violet 600).
+ */
+@theme {
+  --color-brand-50: #f5f3ff;
+  --color-brand-100: #ede9fe;
+  --color-brand-200: #ddd6fe;
+  --color-brand-300: #c4b5fd;
+  --color-brand-400: #a78bfa;
+  --color-brand-500: #8b5cf6;
+  --color-brand-600: #7c3aed;
+  --color-brand-700: #6d28d9;
+  --color-brand-800: #5b21b6;
+  --color-brand-900: #4c1d95;
+  --color-brand-950: #2e1065;
+
+  /* Deep navy-purple used for headings and body text across the designs. */
+  --color-ink: #1e0a3c;
+  --color-ink-soft: #39364f;
+  --color-muted: #6f7287;
+  --color-line: #e7e5ee;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
 }

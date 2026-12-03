@@ -3,6 +3,7 @@ import type {
   CommunityModuleKey,
   MyCommunityAccess,
 } from "@/features/communities/types/community-types";
+import { FEATURE_FLAGS } from "@/core/config/feature-flags";
 
 export const FEATURE_MODULE_KEYS: Readonly<Record<string, CommunityModuleKey>> =
   {
@@ -10,16 +11,18 @@ export const FEATURE_MODULE_KEYS: Readonly<Record<string, CommunityModuleKey>> =
     reels: "REELS",
     people: "PEOPLE",
     dating: "MATCHMAKING",
-    property: "PROPERTY",
-    vehicle: "VEHICLE",
     event: "EVENTS",
-    "spare-bag": "SPARE_BAG",
     business: "BUSINESS_DIRECTORY",
-    jobs: "JOBS",
     poll: "FEED",
     help: "COMMUNITY_HELP",
-    services: "SERVICE_MARKETPLACE",
   };
+
+/** Community modules grouped under the Market hub tab. */
+export const MARKET_MODULES: readonly CommunityModuleKey[] = [
+  "SHOP_MARKETPLACE",
+  "EVENTS",
+  "BUSINESS_DIRECTORY",
+];
 
 const MODULE_LABELS: Readonly<Partial<Record<CommunityModuleKey, string>>> = {
   FEED: "Feed",
@@ -58,6 +61,7 @@ export function isCommunityModuleEnabled(
   access: MyCommunityAccess | null | undefined,
   moduleKey: CommunityModuleKey,
 ): boolean {
+  if (moduleKey === "REELS" && !FEATURE_FLAGS.clips) return false;
   if (access == null) return true;
   return activeCommunityContext(access)?.modules[moduleKey] === true;
 }
@@ -71,7 +75,11 @@ export function isExtendedCommunity(
 export function enabledModuleSummary(context: CommunityAccessContext): string {
   if (context.accessType === "DEFAULT") return "Full community access";
   const labels = Object.entries(MODULE_LABELS)
-    .filter(([key]) => context.modules[key as CommunityModuleKey] === true)
+    .filter(
+      ([key]) =>
+        (key !== "REELS" || FEATURE_FLAGS.clips) &&
+        context.modules[key as CommunityModuleKey] === true,
+    )
     .map(([, label]) => label);
   return labels.length > 0
     ? labels.join(" · ")
@@ -91,12 +99,7 @@ export function communityModuleForPath(
   if (hasSegment("reels")) return "REELS";
   if (hasSegment("matchmaking")) return "MATCHMAKING";
   if (hasSegment("people")) return "PEOPLE";
-  if (hasSegment("properties")) return "PROPERTY";
-  if (hasSegment("vehicles")) return "VEHICLE";
   if (hasSegment("events")) return "EVENTS";
-  if (hasSegment("jobs")) return "JOBS";
-  if (hasSegment("spare-bag")) return "SPARE_BAG";
-  if (hasSegment("services")) return "SERVICE_MARKETPLACE";
   if (hasSegment("business") || hasSegment("businesses"))
     return "BUSINESS_DIRECTORY";
   if (hasSegment("shops")) return "SHOP_MARKETPLACE";

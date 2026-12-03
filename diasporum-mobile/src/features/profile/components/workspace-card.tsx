@@ -51,7 +51,7 @@ const styles = StyleSheet.create({
   iconTile: {
     width: 44,
     height: 44,
-    borderRadius: 14,
+    borderRadius: BorderRadius.md,
     alignItems: "center",
     justifyContent: "center",
   },

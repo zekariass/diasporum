@@ -41,7 +41,11 @@ import { timeAgo } from "../utils/time-ago";
 import { AudioAttachment } from "./audio-attachment";
 import { Avatar } from "./avatar";
 import { HashtagText } from "./hashtag-text";
+import { LanguagePickerSheet } from "./language-picker-sheet";
+import { usePostTranslation } from "../hooks/use-post-translation";
+
 import { MediaImage } from "./media-image";
+import { AppAlert } from "@/shared/components/app-alert";
 import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
 import { PollCard } from "./poll-card";
 
@@ -64,7 +68,7 @@ const TARGET_MODE_BADGE: Partial<Record<string, string>> = {
   ALL_SAME_CURRENT_COUNTRY: "Posted to all communities here",
 };
 
-const LIKE_COLOR = "#FF3040";
+const LIKE_COLOR = BrandColors.reaction;
 const MEDIA_RADIUS = 12;
 const MEDIA_MAX_HEIGHT = 320;
 const MIN_RATIO = 0.56; // 9:16 portrait
@@ -91,6 +95,8 @@ function clampRatio(w: number, h: number) {
 interface Props {
   item: FeedItem;
   isOwner?: boolean;
+  /** Whether the row is currently viewable — gates video autoplay. */
+  isViewable?: boolean;
   canManage?: boolean;
   onPress?: () => void;
   onComment?: () => void;
@@ -119,12 +125,38 @@ function fmtSize(bytes?: number | null): string {
     : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** Video attachment — feed-authorized source, native controls. */
-function VideoAttachment({ mediaId }: { mediaId: string }) {
+function fmtDuration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/**
+ * Video attachment — Threads/X-style feed video. Autoplays muted while the
+ * card is in view, pauses when scrolled away; the frame sizes to the clip's
+ * real aspect and anchors left instead of letterboxing inside a fixed-height
+ * box. No native control overlay — a mute chip and duration badge keep the
+ * frame clean; tapping the video opens the post.
+ */
+function VideoAttachment({
+  mediaId,
+  durationMs,
+  active = true,
+  onPress,
+}: {
+  mediaId: string;
+  durationMs?: number | null;
+  /** Autoplay gate — feed rows pass their viewability. */
+  active?: boolean;
+  onPress?: () => void;
+}) {
   const { apiClient } = useSession();
   const [uri, setUri] = useState<string | null>(() =>
     peekFeedMediaUrl(mediaId),
   );
+  const [muted, setMuted] = useState(true);
+  const [containerW, setContainerW] = useState(0);
+  const [ratio, setRatio] = useState(() => mediaRatios.get(mediaId) ?? 16 / 9);
+
   useEffect(() => {
     let cancelled = false;
     getFeedMediaUrl(apiClient, mediaId)
@@ -134,15 +166,93 @@ function VideoAttachment({ mediaId }: { mediaId: string }) {
       cancelled = true;
     };
   }, [apiClient, mediaId]);
-  const player = useVideoPlayer(uri);
+
+  const player = useVideoPlayer(uri, (p) => {
+    p.loop = true;
+    p.muted = true;
+  });
+
+  // Read the real frame size once the track resolves so the box sizes to the
+  // video instead of pillar-boxing it. Cached ratios keep revisits stable.
+  useEffect(() => {
+    const applySize = (size?: { width: number; height: number } | null) => {
+      if (size?.width && size.height) {
+        const r = clampRatio(size.width, size.height);
+        cacheSet(mediaRatios, mediaId, r);
+        setRatio(r);
+      }
+    };
+    applySize(player.videoTrack?.size);
+    const sub = player.addListener("videoTrackChange", ({ videoTrack }) =>
+      applySize(videoTrack?.size),
+    );
+    return () => sub.remove();
+  }, [player, mediaId]);
+
+  // Autoplay on focus; release playback when the card leaves the viewport.
+  useEffect(() => {
+    if (active && uri) {
+      player.play();
+    } else {
+      player.pause();
+    }
+  }, [active, uri, player]);
+
+  useEffect(() => {
+    // expo-video exposes mutable native player properties.
+    // eslint-disable-next-line react-hooks/immutability
+    player.muted = muted;
+  }, [muted, player]);
+
+  // Landscape clips fill the column; portrait clips keep their natural width
+  // and stay anchored left — no centered block with black side bars.
+  const height = Math.min(
+    MEDIA_MAX_HEIGHT,
+    containerW > 0 ? containerW / ratio : MEDIA_MAX_HEIGHT,
+  );
+
   return (
-    <VideoView
-      player={player}
-      style={styles.video}
-      contentFit="contain"
-      nativeControls
-      accessibilityLabel="Post video"
-    />
+    <View
+      style={styles.videoWrap}
+      onLayout={(e) => setContainerW(e.nativeEvent.layout.width)}
+    >
+      <View style={[styles.video, { height, width: height * ratio }]}>
+        <VideoView
+          player={player}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          nativeControls={false}
+          accessibilityLabel="Post video"
+        />
+        {onPress ? (
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={onPress}
+            accessibilityLabel="Open post"
+          />
+        ) : null}
+        {durationMs ? (
+          <View style={styles.videoBadge}>
+            <ThemedText style={styles.videoBadgeText}>
+              {fmtDuration(durationMs)}
+            </ThemedText>
+          </View>
+        ) : null}
+        <Pressable
+          style={styles.videoMute}
+          onPress={() => setMuted((m) => !m)}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={muted ? "Unmute video" : "Mute video"}
+        >
+          <Ionicons
+            name={muted ? "volume-mute" : "volume-high"}
+            size={15}
+            color="#fff"
+          />
+        </Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -166,17 +276,35 @@ function DocumentChip({ attachment }: { attachment: MediaAttachment }) {
 }
 
 /** Kind-aware media: image gallery, video player, audio player, document chip. */
+/** Visual kind of an attachment. MIME type wins because sponsored backing
+ * posts attach AD_CREATIVE media — one purpose for images and videos alike —
+ * while purpose-only classification would render every ad visual as a
+ * document chip. */
+function mediaKind(m: MediaAttachment): "image" | "video" | "audio" | "document" {
+  const mime = m.mimeType ?? "";
+  if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("video/")) return "video";
+  if (mime.startsWith("audio/")) return "audio";
+  if (m.purpose === "FEED_IMAGE") return "image";
+  if (m.purpose === "FEED_VIDEO") return "video";
+  if (m.purpose === "FEED_AUDIO") return "audio";
+  return "document";
+}
+
 export function PostMedia({
   media,
   onImagePress,
+  videoActive = true,
 }: {
   media: MediaAttachment[];
   /** When set, image taps call this instead of opening the photo viewer. */
   onImagePress?: (index: number) => void;
+  /** Autoplay gate for embedded videos — feed rows pass their viewability. */
+  videoActive?: boolean;
 }) {
   const { apiClient } = useSession();
-  const images = media.filter((m) => m.purpose === "FEED_IMAGE");
-  const others = media.filter((m) => m.purpose !== "FEED_IMAGE");
+  const images = media.filter((m) => mediaKind(m) === "image");
+  const others = media.filter((m) => mediaKind(m) !== "image");
   const firstImageId = images.length === 1 ? images[0].id : null;
   // aspectRatio keeps the frame at the photo's real shape from the first
   // layout — no measure pass, no post-load resize. Cached ratios (persisted
@@ -260,14 +388,20 @@ export function PostMedia({
         onClose={() => setViewerIndex(null)}
       />
       {others.map((m) =>
-        m.purpose === "FEED_AUDIO" ? (
+        mediaKind(m) === "audio" ? (
           <AudioAttachment
             key={m.id}
             mediaId={m.id}
             durationMs={m.durationMs}
           />
-        ) : m.purpose === "FEED_VIDEO" ? (
-          <VideoAttachment key={m.id} mediaId={m.id} />
+        ) : mediaKind(m) === "video" ? (
+          <VideoAttachment
+            key={m.id}
+            mediaId={m.id}
+            durationMs={m.durationMs}
+            active={videoActive}
+            onPress={onImagePress ? () => onImagePress(0) : undefined}
+          />
         ) : (
           <DocumentChip key={m.id} attachment={m} />
         ),
@@ -279,6 +413,7 @@ export function PostMedia({
 export const PostItem = React.memo(function PostItem({
   item,
   isOwner = false,
+  isViewable = true,
   canManage = isOwner,
   onPress,
   onComment,
@@ -301,6 +436,7 @@ export const PostItem = React.memo(function PostItem({
   const { apiClient, session } = useSession();
   const socialApi = React.useMemo(() => createSocialApi(apiClient), [apiClient]);
   const feedApi = React.useMemo(() => createFeedApi(apiClient), [apiClient]);
+  const tx = usePostTranslation(item.sourceId, item.body);
   const typeLabel = TYPE_LABEL[item.contentType];
   const helpKind = item.payload?.helpKind as string | undefined;
   const helpStatus = item.payload?.helpStatus as string | undefined;
@@ -318,6 +454,7 @@ export const PostItem = React.memo(function PostItem({
   const reacted = !!item.viewerReaction;
   const authorId = item.author?.id ?? null;
   const isOwn = isOwner || (authorId != null && authorId === session?.me.id);
+  const authorCity = item.author?.city?.trim() || null;
   const [following, setFollowing] = useState<boolean | null>(() =>
     authorId ? (followStates.get(authorId) ?? null) : null,
   );
@@ -351,6 +488,14 @@ export const PostItem = React.memo(function PostItem({
       })
       .finally(() => setFollowBusy(false));
   }, [socialApi, authorId, following, followBusy]);
+
+  // Source language display name — resolved from the loaded languages list once
+  // the user has translated the post. Falls back to the raw code (e.g. "AM").
+  const sourceLanguageName = tx.translation?.sourceLanguageCode
+    ? (tx.languages?.find(
+        (l) => l.languageCode === tx.translation!.sourceLanguageCode,
+      )?.displayName ?? tx.translation.sourceLanguageCode.toUpperCase())
+    : null;
 
   const share = () => {
     // Track the share so the count updates in place via feed-updates; the
@@ -389,28 +534,33 @@ export const PostItem = React.memo(function PostItem({
       style={({ pressed }) => [
         styles.row,
         {
-          backgroundColor: isPoll ? theme.primarySurface : theme.background,
-          borderBottomColor: isPoll ? theme.primaryLight : theme.border,
+          backgroundColor: theme.background,
+          borderBottomColor: theme.divider,
         },
         pressed && styles.rowPressed,
       ]}
       testID={isPoll ? "poll-post-card" : "post-card"}
       accessibilityRole={isPoll ? undefined : "button"}
     >
-      {/* Avatar column — the connector line under the avatar is the
-          Threads-style thread cue; it appears when the post has replies. */}
+      {/* Avatar column */}
       <View style={styles.avatarCol}>
-        <Avatar
-          name={item.author?.displayName}
-          mediaId={item.author?.avatarMediaId}
-          userId={item.author?.id}
-          size={42}
-        />
-        {item.commentCount > 0 ? (
-          <View
-            style={[styles.threadLine, { backgroundColor: theme.border }]}
+        <Pressable
+          onPress={
+            authorId && !isOwn
+              ? () => router.push(`/(app)/people/${authorId}` as never)
+              : undefined
+          }
+          disabled={!authorId || isOwn}
+          accessibilityRole={authorId && !isOwn ? "link" : undefined}
+          accessibilityLabel={authorId && !isOwn ? `Open ${handle}'s profile` : undefined}
+        >
+          <Avatar
+            name={item.author?.displayName}
+            mediaId={item.author?.avatarMediaId}
+            userId={item.author?.id}
+            size={46}
           />
-        ) : null}
+        </Pressable>
       </View>
 
       {/* Content column */}
@@ -450,6 +600,15 @@ export const PostItem = React.memo(function PostItem({
               numberOfLines={1}
             >
               · {categoryName}
+            </ThemedText>
+          ) : null}
+          {authorCity ? (
+            <ThemedText
+              style={styles.city}
+              themeColor="textSecondary"
+              numberOfLines={1}
+            >
+              · {authorCity}
             </ThemedText>
           ) : null}
           <Pressable
@@ -529,16 +688,69 @@ export const PostItem = React.memo(function PostItem({
             {item.title}
           </ThemedText>
         ) : null}
-        {item.body && !poll ? (
-          <HashtagText body={item.body} style={styles.text} />
+        {tx.shownBody && !poll ? (
+          <HashtagText body={tx.shownBody} style={styles.text} />
+        ) : null}
+        {tx.translation ? (
+          // Language badge — prominent pill that shows what language the post
+          // was originally written in and lets the user toggle back.
+          <Pressable
+            onPress={tx.toggleOriginal}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={
+              tx.showOriginal
+                ? `Show ${tx.languageName} translation`
+                : "Show original post"
+            }
+            style={[
+              styles.langBadge,
+              {
+                backgroundColor: tx.showOriginal
+                  ? theme.backgroundElement
+                  : theme.primarySurface,
+              },
+            ]}
+          >
+            <Ionicons
+              name="language"
+              size={13}
+              color={tx.showOriginal ? theme.textSecondary : theme.primary}
+            />
+            <ThemedText
+              style={[
+                styles.langBadgeText,
+                {
+                  color: tx.showOriginal
+                    ? theme.textSecondary
+                    : theme.primary,
+                },
+              ]}
+            >
+              {tx.showOriginal
+                ? `Show ${tx.languageName} translation`
+                : sourceLanguageName
+                  ? `Posted in ${sourceLanguageName} · Original`
+                  : `Translated · Show original`}
+            </ThemedText>
+          </Pressable>
         ) : null}
         {poll ? (
-          <PollCard poll={poll} onVote={onPollVote} onChange={onPollChange} />
+          <PollCard
+            poll={poll}
+            onVote={onPollVote}
+            onChange={onPollChange}
+            flat
+          />
         ) : null}
 
         {/* Media — kind-aware: images, video, audio, documents */}
         {item.media.length > 0 ? (
-          <PostMedia media={item.media} onImagePress={onPress} />
+          <PostMedia
+            media={item.media}
+            onImagePress={onPress}
+            videoActive={isViewable}
+          />
         ) : item.mediaIds.length > 0 ? (
           <PostMedia
             media={item.mediaIds.map((id) => ({
@@ -549,6 +761,7 @@ export const PostItem = React.memo(function PostItem({
               sizeBytes: null,
             }))}
             onImagePress={onPress}
+            videoActive={isViewable}
           />
         ) : null}
 
@@ -650,23 +863,6 @@ export const PostItem = React.memo(function PostItem({
               </>
             ) : (
               <>
-                <Pressable
-                  onPress={() => {
-                    closeMenu();
-                    onSave?.();
-                  }}
-                  style={styles.menuItem}
-                  accessibilityLabel="Save post"
-                >
-                  <Ionicons
-                    name={item.saved ? "bookmark" : "bookmark-outline"}
-                    size={18}
-                    color={theme.text}
-                  />
-                  <ThemedText style={styles.menuText}>
-                    {item.saved ? "Unsave" : "Save"}
-                  </ThemedText>
-                </Pressable>
                 {canManage && onEdit ? (
                   <Pressable
                     onPress={() => {
@@ -723,7 +919,7 @@ export const PostItem = React.memo(function PostItem({
                       onReport();
                     }}
                     style={styles.menuItem}
-                    accessibilityLabel="Report post"
+                    accessibilityLabel={isPoll ? "Report poll" : "Report post"}
                   >
                     <Ionicons
                       name="flag-outline"
@@ -758,7 +954,7 @@ export const PostItem = React.memo(function PostItem({
               >
                 <Ionicons
                   name={reacted ? "heart" : "heart-outline"}
-                  size={22}
+                  size={20}
                   color={reacted ? LIKE_COLOR : theme.textSecondary}
                 />
                 <ThemedText
@@ -770,6 +966,7 @@ export const PostItem = React.memo(function PostItem({
                   {compact(item.reactionCount)}
                 </ThemedText>
               </Pressable>
+              <View style={styles.actionSpacer} />
 
               <Pressable
                 onPress={onComment}
@@ -783,7 +980,7 @@ export const PostItem = React.memo(function PostItem({
               >
                 <Ionicons
                   name="chatbubble-outline"
-                  size={21}
+                  size={19}
                   color={theme.textSecondary}
                 />
                 <ThemedText
@@ -792,6 +989,7 @@ export const PostItem = React.memo(function PostItem({
                   {compact(item.commentCount)}
                 </ThemedText>
               </Pressable>
+              <View style={styles.actionSpacer} />
             </>
           ) : null}
 
@@ -808,7 +1006,7 @@ export const PostItem = React.memo(function PostItem({
           >
             <Ionicons
               name="paper-plane-outline"
-              size={20}
+              size={18}
               color={theme.textSecondary}
             />
             <ThemedText
@@ -817,13 +1015,13 @@ export const PostItem = React.memo(function PostItem({
               {isPoll ? "Share" : compact(item.shareCount)}
             </ThemedText>
           </Pressable>
+          <View style={styles.actionSpacer} />
 
+          {/* Save/Bookmark — inline next to share. */}
           <Pressable
             onPress={onSave}
             style={({ pressed }) => [
               styles.action,
-              styles.saveAction,
-              isPoll && styles.pollAction,
               pressed && styles.actionPressed,
             ]}
             hitSlop={8}
@@ -832,21 +1030,53 @@ export const PostItem = React.memo(function PostItem({
           >
             <Ionicons
               name={item.saved ? "bookmark" : "bookmark-outline"}
-              size={20}
+              size={19}
               color={item.saved ? theme.primary : theme.textSecondary}
             />
-            {isPoll ? (
-              <ThemedText
-                style={[
-                  styles.count,
-                  { color: item.saved ? theme.primary : theme.textSecondary },
-                ]}
-              >
-                {item.saved ? "Saved" : "Save"}
-              </ThemedText>
-            ) : null}
           </Pressable>
+
+          {item.body ? (
+            // Ghost icon inline with the other actions — highlighted in
+            // brand colour while a translation is shown.
+            <>
+              <View style={styles.actionSpacer} />
+              <Pressable
+                onPress={tx.openSheet}
+                disabled={tx.busy}
+                style={({ pressed }) => [
+                  styles.action,
+                  (pressed || tx.busy) && styles.actionPressed,
+                ]}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Translate post"
+                testID="translate-button"
+              >
+                <Ionicons
+                  name="language"
+                  size={19}
+                  color={
+                    tx.translation && !tx.showOriginal
+                      ? theme.primary
+                      : theme.textSecondary
+                  }
+                />
+              </Pressable>
+            </>
+          ) : null}
         </View>
+
+        <LanguagePickerSheet
+          visible={tx.sheetOpen}
+          languages={tx.languages ?? []}
+          selectedCode={tx.selected}
+          onSelect={tx.select}
+          onClose={tx.closeSheet}
+          loading={tx.listLoading}
+          error={tx.listError}
+          onRetry={tx.loadLanguages}
+        />
+        <AppAlert {...tx.alertProps} />
       </View>
     </Pressable>
   );
@@ -855,23 +1085,16 @@ export const PostItem = React.memo(function PostItem({
 const styles = StyleSheet.create({
   row: {
     flexDirection: "row",
-    gap: 12,
+    gap: 9,
     width: "100%",
     maxWidth: 720,
     alignSelf: "center",
-    paddingHorizontal: Spacing.three,
+    paddingHorizontal: Spacing.two,
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   rowPressed: { opacity: 0.7 },
-  avatarCol: { width: 42, flexShrink: 0, paddingTop: 1, alignItems: "center" },
-  threadLine: {
-    width: 2,
-    flexGrow: 1,
-    marginTop: 6,
-    marginBottom: -12,
-    borderRadius: 1,
-  },
+  avatarCol: { width: 46, flexShrink: 0, paddingTop: 1, alignItems: "center" },
   body: { flex: 1, minWidth: 0, gap: 4 },
   header: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: 24 },
   name: { fontSize: 15, fontWeight: "700", lineHeight: 21, flexShrink: 1 },
@@ -906,22 +1129,57 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    alignSelf: "stretch",
+    alignSelf: "flex-start",
     gap: 6,
     marginTop: 8,
-    paddingVertical: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 14,
     borderWidth: 1.5,
     borderRadius: BorderRadius.full,
   },
   ctaButtonText: { fontSize: 14, fontWeight: "700" },
   text: { fontSize: 15, fontWeight: "400", lineHeight: 23 },
+  // Language badge — replaces the old plain txCaption
+  langBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: 6,
+    alignSelf: "flex-start",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: BorderRadius.full,
+  },
+  langBadgeText: { fontSize: 12, fontWeight: "600", lineHeight: 16 },
+  city: { fontSize: 12, fontWeight: "400", lineHeight: 20, flexShrink: 1 },
+  // Bookmark pushed to the far right of the action bar
   mediaWrap: { marginTop: 10, width: "100%" },
+  videoWrap: { marginTop: 10, width: "100%", alignItems: "flex-start" },
   video: {
-    marginTop: 10,
-    width: "100%",
-    height: MEDIA_MAX_HEIGHT,
     borderRadius: MEDIA_RADIUS,
     backgroundColor: "#000",
+    overflow: "hidden",
+  },
+  videoBadge: {
+    position: "absolute",
+    left: 8,
+    bottom: 8,
+    backgroundColor: "rgba(0,0,0,0.6)",
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  videoBadgeText: { color: "#fff", fontSize: 11, fontWeight: "600" },
+  videoMute: {
+    position: "absolute",
+    right: 8,
+    bottom: 8,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "rgba(0,0,0,0.6)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   docChip: {
     flexDirection: "row",
@@ -947,24 +1205,26 @@ const styles = StyleSheet.create({
   actions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 20,
     marginTop: 8,
     marginLeft: -4,
     paddingTop: 4,
   },
-  pollActions: { gap: 8, marginLeft: 0 },
+  pollActions: { marginLeft: 0 },
+  // Separators shrink before the actions themselves do, so the gaps narrow
+  // as like/comment/share counts widen instead of pushing actions off screen.
+  actionSpacer: { width: 14, flexShrink: 1 },
   action: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 4,
     minHeight: 36,
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
     borderRadius: BorderRadius.full,
+    flexShrink: 0,
   },
-  pollAction: { paddingHorizontal: 10 },
-  saveAction: { marginLeft: "auto" },
+  pollAction: { paddingHorizontal: 8 },
   actionPressed: { opacity: 0.55 },
-  count: { fontSize: 13, fontWeight: "600", lineHeight: 18 },
+  count: { fontSize: 12, fontWeight: "600", lineHeight: 16 },
   menuBackdrop: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   menu: {
     position: "absolute",
@@ -1004,5 +1264,5 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.sm,
   },
   deleteBtn: { backgroundColor: BrandColors.error },
-  deleteBtnText: { color: "#FFFFFF", fontWeight: "600" },
+  deleteBtnText: { color: BrandColors.white, fontWeight: "600" },
 });

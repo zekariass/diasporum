@@ -10,6 +10,7 @@ import com.diasporum.backend.events.internal.application.ticketing.TicketRefundS
 import com.diasporum.backend.events.internal.application.ticketing.TicketRefundService.RefundView;
 import com.diasporum.backend.events.internal.application.ticketing.TicketReservationService;
 import com.diasporum.backend.events.internal.application.ticketing.TicketReservationService.ReservationView;
+import com.diasporum.backend.events.internal.application.ticketing.TicketReservationService.ResumeView;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -72,6 +73,12 @@ public class TicketBuyerController {
                 eventId, body.ticketTypeId(), body.quantity()));
     }
 
+    @GetMapping("/events/{eventId}/tickets/resume")
+    public ResumeView resumeState(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID eventId) {
+        return reservations.resumeState(p.userId(), eventId);
+    }
+
     @DeleteMapping("/ticket-reservations/{reservationId}")
     public ResponseEntity<Void> release(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID reservationId) {
@@ -90,6 +97,12 @@ public class TicketBuyerController {
     public OrderView order(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID orderId) {
         return orders.order(p.userId(), orderId);
+    }
+
+    @PostMapping("/ticket-orders/{orderId}/resume")
+    public OrderView resume(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID orderId) {
+        return orders.resume(p.userId(), orderId);
     }
 
     @PostMapping("/ticket-orders/{orderId}/cancel")

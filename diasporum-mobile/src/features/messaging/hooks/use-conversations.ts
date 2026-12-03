@@ -9,7 +9,12 @@ import { ApiError } from '@/core/api/api-error';
 import { useSession } from '@/core/session/session-provider';
 import { createMessagingApi } from '../services/messaging-api';
 import { useMessagingRealtime } from './use-realtime';
-import type { ConversationView, MessageRequestView } from '../types/messaging-types';
+import type {
+  ConversationMailbox,
+  ConversationView,
+  MailboxFilter,
+  MessageRequestView,
+} from '../types/messaging-types';
 
 interface ConversationsState {
   items: ConversationView[];
@@ -34,19 +39,44 @@ function message(err: unknown, fallback: string): string {
   return ApiError.isApiError(err) ? err.userMessage : fallback;
 }
 
-export function useConversations() {
+/**
+ * Conversation inbox. `businessAccountId` scopes the list to one business's
+ * workspace inbox — server-side enforces messaging-capable membership.
+ * `filter` selects derived mailboxes server-side (e.g. DATING for the
+ * dating section, excludeMailbox:['DATING'] for the main inbox).
+ */
+export function useConversations(businessAccountId?: string,
+    filter?: MailboxFilter) {
   const { apiClient } = useSession();
   const realtime = useMessagingRealtime();
   const api = useMemo(() => createMessagingApi(apiClient), [apiClient]);
   const [state, setState] = useState<ConversationsState>(initial);
   const requestRef = useRef(false);
+  // A first-page reload requested while a page is in flight (realtime burst,
+  // reconnect) runs right after it instead of being silently dropped.
+  const reloadQueued = useRef(false);
+
+  // Array props arrive unstable every render — key the filter on its CSV so
+  // fetchPage/fetchRequests stay referentially stable between renders.
+  const mailboxCsv = filter?.mailbox?.join(',');
+  const excludeCsv = filter?.excludeMailbox?.join(',');
+  const stableFilter = useMemo<MailboxFilter | undefined>(() => (
+    mailboxCsv || excludeCsv ? {
+      mailbox: mailboxCsv?.split(',') as ConversationMailbox[],
+      excludeMailbox: excludeCsv?.split(',') as ConversationMailbox[],
+    } : undefined
+  ), [mailboxCsv, excludeCsv]);
 
   const fetchPage = useCallback(async (cursor: string | null, append: boolean) => {
-    if (requestRef.current) return;
+    if (requestRef.current) {
+      if (!append) reloadQueued.current = true;
+      return;
+    }
     requestRef.current = true;
     setState(s => ({ ...s, loading: !append, loadingMore: append, error: null }));
     try {
-      const page = await api.conversations(cursor ?? undefined);
+      const page = await api.conversations(cursor ?? undefined, 20, false,
+        businessAccountId, stableFilter);
       setState(s => ({
         ...s,
         items: append
@@ -61,18 +91,23 @@ export function useConversations() {
         refreshing: false, error: message(err, 'Failed to load conversations.') }));
     } finally {
       requestRef.current = false;
+      if (reloadQueued.current) {
+        reloadQueued.current = false;
+        void fetchPage(null, false);
+      }
     }
-  }, [api]);
+  }, [api, businessAccountId, stableFilter]);
 
   const fetchRequests = useCallback(async () => {
     setState(s => ({ ...s, requestsLoading: true }));
     try {
-      const requests = await api.incomingRequests();
+      const requests = await api.incomingRequests(businessAccountId,
+        stableFilter);
       setState(s => ({ ...s, requests, requestsLoading: false }));
     } catch {
       setState(s => ({ ...s, requestsLoading: false }));
     }
-  }, [api]);
+  }, [api, businessAccountId, stableFilter]);
 
   const refresh = useCallback(() => {
     setState(s => ({ ...s, refreshing: true, cursor: null, hasMore: true }));

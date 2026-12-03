@@ -3,6 +3,7 @@ package com.diasporum.backend.shopmarketplace.internal.api.rest;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import com.diasporum.backend.shopmarketplace.internal.application.CatalogQueryService;
 import com.diasporum.backend.shopmarketplace.internal.application.MarketService;
+import com.diasporum.backend.shopmarketplace.internal.application.ShopReportService;
 import com.diasporum.backend.shopmarketplace.internal.application.ShopSupport;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.AttributeDefinition;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Category;
@@ -18,11 +19,18 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Public marketplace browsing — no secrets, no provider internals, catalogue only. */
@@ -31,10 +39,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class ShopPublicController {
     private final MarketService markets;
     private final CatalogQueryService catalog;
+    private final ShopReportService reports;
 
-    public ShopPublicController(MarketService markets, CatalogQueryService catalog) {
+    public ShopPublicController(MarketService markets, CatalogQueryService catalog, ShopReportService reports) {
         this.markets = markets;
         this.catalog = catalog;
+        this.reports = reports;
     }
 
     private static UUID actor(DiasporumUserPrincipal principal) {
@@ -77,11 +87,12 @@ public class ShopPublicController {
             @RequestParam(required = false) List<String> attribute,
             @RequestParam(required = false, defaultValue = "false") boolean inStockOnly,
             @RequestParam(required = false) String sort,
+            @RequestParam(required = false) UUID communityId,
             @RequestParam(required = false) String cursor,
             @RequestParam(required = false) Integer size) {
         return catalog.search(actor(principal), new SearchFilters(marketCountryId, currencyCode, q,
                 categoryId, shopId, conditions, brand, minPriceMinor, maxPriceMinor,
-                attributes(attribute), inStockOnly, sort), cursor, size);
+                attributes(attribute), inStockOnly, sort, communityId), cursor, size);
     }
 
     /** Repeated {@code attribute=<key>=<optionKey>} params → attribute key → option keys. */
@@ -129,6 +140,23 @@ public class ShopPublicController {
         return catalog.shopReviews(shopId, false, cursor, size);
     }
 
+    public record ReportBody(@NotBlank @Size(max = 40) String reason, @Size(max = 4000) String details) {
+    }
+
+    @PostMapping("/products/{productId}/report")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, UUID> reportProduct(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID productId, @Valid @RequestBody ReportBody body) {
+        return Map.of("reportId", reports.reportProduct(principal.userId(), productId, body.reason(), body.details()));
+    }
+
+    @PostMapping("/shops/{shopId}/report")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, UUID> reportShop(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID shopId, @Valid @RequestBody ReportBody body) {
+        return Map.of("reportId", reports.reportShop(principal.userId(), shopId, body.reason(), body.details()));
+    }
+
     @GetMapping("/shops/{shopId}/products")
     public Page<ProductCard> shopProducts(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID shopId,
@@ -140,6 +168,6 @@ public class ShopPublicController {
             @RequestParam(required = false) String cursor,
             @RequestParam(required = false) Integer size) {
         return catalog.search(actor(principal), new SearchFilters(marketCountryId, currencyCode, q,
-                categoryId, shopId, List.of(), null, null, null, Map.of(), false, sort), cursor, size);
+                categoryId, shopId, List.of(), null, null, null, Map.of(), false, sort, null), cursor, size);
     }
 }

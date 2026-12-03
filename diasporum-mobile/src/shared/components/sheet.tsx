@@ -22,6 +22,8 @@ export function Sheet({
   children,
   footer,
   scrollRef,
+  closeSide = "right",
+  trailing,
 }: {
   visible: boolean;
   title: string;
@@ -29,6 +31,10 @@ export function Sheet({
   children: React.ReactNode;
   footer?: React.ReactNode;
   scrollRef?: React.RefObject<React.ComponentRef<typeof ScrollView> | null>;
+  /** "left" places the close control before the title (filter-sheet style). */
+  closeSide?: "left" | "right";
+  /** Optional action on the opposite side from the close control (e.g. Reset). */
+  trailing?: React.ReactNode;
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -60,16 +66,45 @@ export function Sheet({
           ]}
         >
           <View style={[styles.handle, { backgroundColor: theme.border }]} />
-          <View style={styles.sheetHeader}>
-            <ThemedText style={styles.sheetTitle}>{title}</ThemedText>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Close ${title}`}
-              onPress={onClose}
-              style={styles.close}
+          <View
+            style={[
+              styles.sheetHeader,
+              closeSide === "left" && styles.sheetHeaderCentered,
+            ]}
+          >
+            {closeSide === "left" ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Close ${title}`}
+                onPress={onClose}
+                style={styles.close}
+              >
+                <Ionicons name="close" size={22} color={theme.text} />
+              </Pressable>
+            ) : null}
+            <ThemedText
+              style={[
+                styles.sheetTitle,
+                closeSide === "left" && styles.sheetTitleCentered,
+              ]}
             >
-              <Ionicons name="close" size={22} color={theme.text} />
-            </Pressable>
+              {title}
+            </ThemedText>
+            {closeSide === "left" ? (
+              (trailing ?? <View style={styles.close} />)
+            ) : (
+              <>
+                {trailing}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Close ${title}`}
+                  onPress={onClose}
+                  style={styles.close}
+                >
+                  <Ionicons name="close" size={22} color={theme.text} />
+                </Pressable>
+              </>
+            )}
           </View>
           <ScrollView
             ref={scrollRef}
@@ -108,6 +143,8 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.two,
   },
   sheetTitle: { fontSize: 19, lineHeight: 25, fontWeight: "800" },
+  sheetHeaderCentered: { gap: Spacing.two },
+  sheetTitleCentered: { flex: 1, textAlign: "center" },
   handle: {
     width: 36,
     height: 4,

@@ -37,6 +37,14 @@ public interface SocialApi {
      * direction is deliberately not exposed to the viewer. */
     RelationshipView relationship(UUID viewer, UUID target);
 
+    /**
+     * Batched {@link #relationship} for list rendering — one fixed set of
+     * queries regardless of how many targets. The viewer and duplicates are
+     * dropped; the same blocked-BY non-disclosure applies.
+     */
+    java.util.Map<UUID, RelationshipView> relationships(UUID viewer,
+            java.util.Collection<UUID> targets);
+
     List<UUID> friendIds(UUID userId);
 
     int followerCount(UUID userId);

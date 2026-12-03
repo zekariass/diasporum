@@ -31,6 +31,13 @@ public class TicketReservationService {
             + " RETURNING id";
     private static final String LIVE_ORDER = "SELECT count(*) FROM ticket_orders WHERE"
             + " reservation_id=? AND status IN ('RESERVED','PAYMENT_PENDING')";
+    private static final String ACTIVE_FOR_EVENT = "SELECT r.id,r.ticket_type_id,r.buyer_user_id,"
+            + "r.quantity,r.status,r.expires_at,r.confirmed_order_id FROM ticket_reservations r"
+            + " JOIN event_ticket_types tt ON tt.id=r.ticket_type_id WHERE r.buyer_user_id=?"
+            + " AND tt.event_id=? AND r.status='ACTIVE' AND r.expires_at>now()"
+            + " ORDER BY r.created_at DESC";
+    private static final String LIVE_ORDER_ID = "SELECT id FROM ticket_orders WHERE reservation_id=?"
+            + " AND status IN ('RESERVED','PAYMENT_PENDING') LIMIT 1";
 
     private final JdbcTemplate jdbc;
     private final TicketingAccess access;
@@ -49,6 +56,10 @@ public class TicketReservationService {
 
     public record ReservationView(UUID id, UUID eventId, UUID ticketTypeId, int quantity,
             String status, Instant expiresAt) {
+    }
+
+    /** The buyer's in-flight checkout for an event; both null when there is none. */
+    public record ResumeView(ReservationView reservation, UUID orderId) {
     }
 
     @Transactional
@@ -85,7 +96,32 @@ public class TicketReservationService {
         }
         UUID id = jdbc.queryForObject(INSERT, UUID.class, ticketTypeId, buyer, quantity,
                 properties.reservationTtl().toSeconds());
-        ReservationRow r = store.reservation(id);
+        return view(store.reservation(id), eventId);
+    }
+
+    /**
+     * What the buyer can still check out on this event: their latest live
+     * hold — preferring one already turned into an order — so the client can
+     * reopen checkout instead of taking a second hold. A hold whose order is
+     * live counts too (it stays ACTIVE for the order's lifetime).
+     */
+    @Transactional(readOnly = true)
+    public ResumeView resumeState(UUID buyer, UUID eventId) {
+        events.requireViewer(buyer, eventId);
+        List<ReservationRow> rows = jdbc.query(ACTIVE_FOR_EVENT,
+                (rs, i) -> TicketOrderStore.mapReservation(rs), buyer, eventId);
+        for (ReservationRow r : rows) {
+            UUID orderId = jdbc.query(LIVE_ORDER_ID,
+                    rs -> rs.next() ? rs.getObject(1, UUID.class) : null, r.id());
+            if (orderId != null) {
+                return new ResumeView(view(r, eventId), orderId);
+            }
+        }
+        ReservationRow first = rows.isEmpty() ? null : rows.get(0);
+        return new ResumeView(first == null ? null : view(first, eventId), null);
+    }
+
+    private static ReservationView view(ReservationRow r, UUID eventId) {
         return new ReservationView(r.id(), eventId, r.ticketTypeId(), r.quantity(), r.status(),
                 r.expiresAt());
     }

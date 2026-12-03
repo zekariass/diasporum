@@ -3,8 +3,9 @@
  * Guards: must be authenticated AND fully onboarded.
  * Unauthenticated → login. Onboarding incomplete → onboarding flow.
  *
- * Hosts the two app-wide drawers (left = feature navigation,
- * right = community switching) and the screen-edge gestures that open them.
+ * Hosts the app drawers (left = global feature navigation, right = the
+ * current feature's registered drawer, community = community switching) and
+ * the screen-edge gestures (left → navigation, right → feature drawer).
  */
 
 import {
@@ -22,28 +23,12 @@ import {
   communityModuleForPath,
   isCommunityModuleEnabled,
 } from "@/core/session/community-capabilities";
-import {
-  NavigationDrawerProvider,
-  useNavigationDrawers,
-} from "@/core/navigation/drawer-context";
+import { NavigationDrawerProvider } from "@/core/navigation/drawer-context";
 import { DrawerEdgeGestures } from "@/core/navigation/drawer-edge-gestures";
-import { FeatureDrawer } from "@/core/navigation/feature-drawer";
-import { CommunityDrawer } from "@/features/feed/components/community-drawer";
-
-/** Mounts both drawers once; single openDrawer state keeps them exclusive. */
-function AppDrawers() {
-  const { openDrawer, openRight, close } = useNavigationDrawers();
-  return (
-    <>
-      <FeatureDrawer
-        visible={openDrawer === "left"}
-        onClose={close}
-        onSwitchCommunity={openRight}
-      />
-      <CommunityDrawer visible={openDrawer === "right"} onClose={close} />
-    </>
-  );
-}
+import { AppDrawers } from "@/core/navigation/app-drawers";
+import { ActivityProvider } from "@/features/notifications/hooks/use-activity";
+import { ToastProvider } from "@/shared/components/social/toast";
+import { FEATURE_FLAGS } from "@/core/config/feature-flags";
 
 export default function AppLayout() {
   const { authState } = useAuth();
@@ -52,6 +37,7 @@ export default function AppLayout() {
   const params = useLocalSearchParams<{ mode?: string | string[] }>();
   const mode = Array.isArray(params.mode) ? params.mode[0] : params.mode;
   const requiredModule = communityModuleForPath(pathname, mode);
+  const clipsPath = /(?:^|\/)reels(?:\/|$)/.test(pathname.split("?")[0]);
 
   if (authState.status === "loading" || isLoading) {
     return <LoadingScreen />;
@@ -69,6 +55,10 @@ export default function AppLayout() {
     return <Redirect href={`/(onboarding)/${onboardingStep}` as never} />;
   }
 
+  if (!FEATURE_FLAGS.clips && clipsPath) {
+    return <Redirect href="/(app)/(tabs)" />;
+  }
+
   if (
     requiredModule &&
     !isCommunityModuleEnabled(session?.access, requiredModule)
@@ -82,11 +72,15 @@ export default function AppLayout() {
   }
 
   return (
-    <NavigationDrawerProvider>
-      <DrawerEdgeGestures>
-        <Stack screenOptions={{ headerShown: false }} />
-      </DrawerEdgeGestures>
-      <AppDrawers />
-    </NavigationDrawerProvider>
+    <ActivityProvider>
+      <ToastProvider>
+        <NavigationDrawerProvider>
+          <DrawerEdgeGestures>
+            <Stack screenOptions={{ headerShown: false }} />
+          </DrawerEdgeGestures>
+          <AppDrawers />
+        </NavigationDrawerProvider>
+      </ToastProvider>
+    </ActivityProvider>
   );
 }

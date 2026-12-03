@@ -15,18 +15,14 @@ import type {
 
 /** Ordered onboarding steps. 'main-app' means onboarding is complete. */
 export type OnboardingStep =
-  | "country-origin"
-  | "country-current"
+  | "details"
   | "community-preview"
-  | "profile"
   | "complete"
   | "main-app";
 
 export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
-  "country-origin",
-  "country-current",
+  "details",
   "community-preview",
-  "profile",
   "complete",
   "main-app",
 ];
@@ -51,24 +47,23 @@ export interface SessionState {
  * This is the single authoritative routing decision — never duplicate this
  * logic inside individual screens.
  *
- * Flow mirrors the approved design: origin → current country → community
- * preview → complete profile → completion ("You're in") → main app.
- * The community preview is informational; membership is only created on the
- * completion screen via POST /me/onboarding/complete.
+ * Flow mirrors the approved design: details (display name, username, origin
+ * and current country, saved together) → community preview, where the user
+ * joins → completion ("You're in the right place") → main app.
+ * The completion screen creates the membership via POST /me/onboarding/complete;
+ * the resolver never returns "complete" — it is reached only by navigation.
  */
 export function resolveOnboardingStep(state: SessionState): OnboardingStep {
-  if (!state.profile || !state.profile.originCountryId) return "country-origin";
-  if (!state.profile.currentCountryId) return "country-current";
-  const profileDone =
-    state.profile.displayName != null &&
-    state.profile.username != null &&
-    state.profile.profileCompleted;
-  if (!profileDone) {
-    // Informational preview → routes forward to the profile step.
-    return "community-preview";
-  }
+  const p = state.profile;
+  const detailsDone =
+    p != null &&
+    p.originCountryId != null &&
+    p.currentCountryId != null &&
+    p.displayName != null &&
+    p.username != null &&
+    p.profileCompleted;
+  if (!detailsDone) return "details";
   const hasCommunity =
     state.memberships.length > 0 && state.activeCommunityId != null;
-  // Completion screen creates the membership via POST /me/onboarding/complete.
-  return hasCommunity ? "main-app" : "complete";
+  return hasCommunity ? "main-app" : "community-preview";
 }

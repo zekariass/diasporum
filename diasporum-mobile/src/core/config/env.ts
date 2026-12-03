@@ -21,6 +21,10 @@ export interface AppConfig {
   readonly appleClientId: string;
   /** URL scheme prefix for auth deep links (verify-email, reset-password). */
   readonly authRedirectUri: string;
+  /** Stripe publishable key (pk_test_/pk_live_) for the ticket PaymentSheet.
+   * Client-safe. Empty = paid ticket checkout is unavailable (free tickets
+   * still work). */
+  readonly stripePublishableKey: string;
 }
 
 class ConfigValidationError extends Error {
@@ -81,6 +85,7 @@ function buildConfig(): AppConfig {
     appleClientId: optionalEnv(process.env.EXPO_PUBLIC_APPLE_CLIENT_ID),
     authRedirectUri: optionalEnv(process.env.EXPO_PUBLIC_AUTH_REDIRECT_URI)
       || 'diasporummobile://',
+    stripePublishableKey: optionalEnv(process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY),
   };
 }
 

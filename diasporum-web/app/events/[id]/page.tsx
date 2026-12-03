@@ -1,9 +1,10 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { EVENTS, getEvent } from "@/lib/events/mock-events";
 import { attendeesLabel, dateTimeRange, followersLabel, headerDate, priceLabel } from "@/lib/events/format";
-import { SiteHeader } from "@/components/events/site-header";
-import { SiteFooter } from "@/components/events/site-footer";
+import { EventsHeader } from "@/components/events/events-header";
+import { SiteFooter } from "@/components/site/site-footer";
 import { EventCard } from "@/components/events/event-card";
 import { EventArt } from "@/components/events/event-art";
 import { SaveButton } from "@/components/events/save-button";
@@ -22,6 +23,12 @@ export function generateStaticParams() {
   return EVENTS.map((e) => ({ id: e.event.id }));
 }
 
+export async function generateMetadata({ params }: PageProps<"/events/[id]">): Promise<Metadata> {
+  const { id } = await params;
+  const item = getEvent(id);
+  return item ? { title: item.event.title } : {};
+}
+
 export default async function EventDetailPage({ params }: PageProps<"/events/[id]">) {
   const { id } = await params;
   const item = getEvent(id);
@@ -36,7 +43,7 @@ export default async function EventDetailPage({ params }: PageProps<"/events/[id
 
   return (
     <div className="bg-[#f8f7fa]">
-      <SiteHeader />
+      <EventsHeader />
 
       {/* Blurred hero backdrop + clean image card (Eventbrite style) */}
       <div className="relative">

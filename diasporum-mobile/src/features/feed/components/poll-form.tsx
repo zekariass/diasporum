@@ -36,8 +36,7 @@ export interface PollFormValue {
   maxOptions: number;
   closesAt: string | null;
   allowMultiple: boolean;
-  allowVoteChange: boolean;
-  allowVoteWithdraw: boolean;
+
   anonymousVoting: boolean;
   resultsVisibility: PollResultsVisibility;
 }
@@ -96,8 +95,6 @@ export function emptyPollFormValue(): PollFormValue {
     maxOptions: POLL_DEFAULT_MAX_OPTIONS,
     closesAt: null,
     allowMultiple: false,
-    allowVoteChange: false,
-    allowVoteWithdraw: false,
     anonymousVoting: false,
     resultsVisibility: "AFTER_VOTING",
   };
@@ -111,8 +108,6 @@ export function pollFormValueFromPoll(poll: Poll): PollFormValue {
     maxOptions: poll.maxOptions,
     closesAt: poll.closesAt,
     allowMultiple: poll.allowMultiple,
-    allowVoteChange: poll.allowVoteChange,
-    allowVoteWithdraw: poll.allowVoteWithdraw,
     anonymousVoting: poll.anonymousVoting,
     resultsVisibility: poll.resultsVisibility,
   };
@@ -174,8 +169,6 @@ export function createPollRequest(
     maxOptions: value.maxOptions,
     closesAt: value.closesAt ?? undefined,
     allowMultiple: value.allowMultiple,
-    allowVoteChange: value.allowVoteChange,
-    allowVoteWithdraw: value.allowVoteWithdraw,
     anonymousVoting: value.anonymousVoting,
     resultsVisibility: value.resultsVisibility,
   };
@@ -193,8 +186,6 @@ export function updatePollRequest(
           options: value.options.map((option) => option.trim()),
           maxOptions: value.maxOptions,
           allowMultiple: value.allowMultiple,
-          allowVoteChange: value.allowVoteChange,
-          allowVoteWithdraw: value.allowVoteWithdraw,
           anonymousVoting: value.anonymousVoting,
           resultsVisibility: value.resultsVisibility,
         }
@@ -282,8 +273,6 @@ export function PollForm({
     closesAt: value.closesAt,
     closedAt: null,
     allowMultiple: value.allowMultiple,
-    allowVoteChange: value.allowVoteChange,
-    allowVoteWithdraw: value.allowVoteWithdraw,
     anonymousVoting: value.anonymousVoting,
     maxOptions: value.maxOptions,
     resultsVisibility: value.resultsVisibility,
@@ -626,26 +615,6 @@ export function PollForm({
                 value={value.allowMultiple}
                 disabled={configurationDisabled}
                 onValueChange={(allowMultiple) => update({ allowMultiple })}
-              />
-              <PolicyToggle
-                icon="swap-horizontal-outline"
-                label="Vote changes"
-                hint="Voters can switch their answer while the poll is open."
-                value={value.allowVoteChange}
-                disabled={configurationDisabled}
-                onValueChange={(allowVoteChange) =>
-                  update({ allowVoteChange })
-                }
-              />
-              <PolicyToggle
-                icon="arrow-undo-outline"
-                label="Vote withdrawal"
-                hint="Voters can remove their vote entirely."
-                value={value.allowVoteWithdraw}
-                disabled={configurationDisabled}
-                onValueChange={(allowVoteWithdraw) =>
-                  update({ allowVoteWithdraw })
-                }
               />
               <PolicyToggle
                 icon="eye-off-outline"

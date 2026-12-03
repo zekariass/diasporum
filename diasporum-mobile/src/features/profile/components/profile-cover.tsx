@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
+import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
 import { useTheme } from "@/hooks/use-theme";
 import { BrandColors } from "@/shared/theme/colors";
 import { Spacing } from "@/shared/theme/spacing";
@@ -72,7 +73,10 @@ export function ProfileCover({
           { backgroundColor: theme.primarySurface, paddingTop: insets.top },
         ]}
       >
-        {/* Brand mark — same badge + wordmark convention as the feed header */}
+        {/* Global navigation + brand mark (feed-header convention) */}
+        <View style={[styles.coverLead, { top: insets.top }]}>
+          <NavDrawerButton background={theme.background} />
+        </View>
         <View
           style={styles.brand}
           accessibilityElementsHidden
@@ -130,7 +134,7 @@ export function ProfileCover({
               pressed && styles.pressed,
             ]}
           >
-            <Ionicons name="camera" size={14} color="#FFFFFF" />
+            <Ionicons name="camera" size={14} color={BrandColors.white} />
           </Pressable>
         </View>
       </View>
@@ -145,6 +149,12 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
+  coverLead: {
+    position: "absolute",
+    left: Spacing.three,
+    marginTop: Spacing.two,
+    zIndex: 2,
+  },
   brand: {
     flexDirection: "row",
     alignItems: "center",
@@ -158,7 +168,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  logoLetter: { fontSize: 17, fontWeight: "800", color: "#FFFFFF", lineHeight: 20 },
+  logoLetter: {
+    fontSize: 17,
+    fontWeight: "800",
+    color: BrandColors.white,
+    lineHeight: 20,
+  },
   wordmark: {
     fontSize: 30,
     fontWeight: "800",
@@ -176,9 +191,9 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.two,
   },
   action: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
   },

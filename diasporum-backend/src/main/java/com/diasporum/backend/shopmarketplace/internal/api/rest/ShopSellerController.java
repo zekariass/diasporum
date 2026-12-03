@@ -17,6 +17,10 @@ import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Inventor
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.InventoryRow;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.OnboardingLink;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Page;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.BuyerCaseView;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShopCommunityView;
+import com.diasporum.backend.shopmarketplace.internal.application.BuyerCaseService;
+import com.diasporum.backend.shopmarketplace.internal.application.ShopCommunityService;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PaymentAccount;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ProductInput;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.RateView;
@@ -75,9 +79,18 @@ public class ShopSellerController {
     private final SellerOrderService orders;
     private final EarningsService earnings;
 
+    private final com.diasporum.backend.shopmarketplace.internal.application.SellerPayoutService payouts;
+    private final BuyerCaseService cases;
+    private final ShopCommunityService communities;
+
     public ShopSellerController(SellerService sellers, ProductService products,
             InventoryService inventory, ShippingConfigService shipping, DiscountService discounts,
-            SellerOrderService orders, EarningsService earnings) {
+            SellerOrderService orders, EarningsService earnings,
+            com.diasporum.backend.shopmarketplace.internal.application.SellerPayoutService payouts,
+            BuyerCaseService cases, ShopCommunityService communities) {
+        this.payouts = payouts;
+        this.cases = cases;
+        this.communities = communities;
         this.sellers = sellers;
         this.products = products;
         this.inventory = inventory;
@@ -493,12 +506,53 @@ public class ShopSellerController {
     }
 
     @GetMapping("/shops/{shopId}/reviews")
-    public List<Review> shopReviews(@AuthenticationPrincipal DiasporumUserPrincipal p,
-            @PathVariable UUID shopId) {
-        return orders.shopReviews(p.userId(), shopId);
+    public Page<Review> shopReviews(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) Integer size) {
+        return orders.shopReviews(p.userId(), shopId, cursor, size);
     }
 
     public record ReviewResponseBody(@NotBlank @Size(max = 2000) String response) {
+    }
+
+    // ------------------------------------------------------------------ buyer cases
+
+    @GetMapping("/shops/{shopId}/cases")
+    public Page<BuyerCaseView> shopCases(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) Integer size) {
+        return cases.shopCases(p.userId(), shopId, cursor, size);
+    }
+
+    public record CaseResponseBody(@NotBlank @Size(max = 5000) String response) {
+    }
+
+    /** The seller's single answer to a buyer case; it then goes to marketplace review. */
+    @PostMapping("/shops/{shopId}/cases/{caseId}/response")
+    public BuyerCaseView respondToCase(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId, @PathVariable UUID caseId,
+            @Valid @RequestBody CaseResponseBody body) {
+        return cases.respond(p.userId(), shopId, caseId, body.response());
+    }
+
+    // ------------------------------------------------------------------ community targeting
+
+    @GetMapping("/shops/{shopId}/communities")
+    public List<ShopCommunityView> shopCommunities(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId) {
+        return communities.forSeller(p.userId(), shopId);
+    }
+
+    public record ShopCommunitiesBody(@Size(max = 10) List<UUID> communityIds, UUID homeCommunityId) {
+    }
+
+    /** Replaces the communities the shop markets to (discovery filter only). */
+    @PutMapping("/shops/{shopId}/communities")
+    public List<ShopCommunityView> replaceShopCommunities(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId, @Valid @RequestBody ShopCommunitiesBody body) {
+        return communities.replace(p.userId(), shopId, body.communityIds(), body.homeCommunityId());
     }
 
     @PostMapping("/shops/{shopId}/reviews/{reviewId}/response")
@@ -515,5 +569,32 @@ public class ShopSellerController {
     public Earnings earnings(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID shopId) {
         return earnings.earnings(p.userId(), shopId);
+    }
+
+    // ------------------------------------------------------------------ payout settings
+
+    @GetMapping("/shops/{shopId}/payout-settings")
+    public com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PayoutSettings payoutSettings(
+            @AuthenticationPrincipal DiasporumUserPrincipal p, @PathVariable UUID shopId) {
+        return payouts.settings(p.userId(), shopId);
+    }
+
+    @PostMapping("/shops/{shopId}/payout-accounts")
+    public com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PayoutSettings registerPayoutAccount(
+            @AuthenticationPrincipal DiasporumUserPrincipal p, @PathVariable UUID shopId,
+            @RequestBody com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.RegisterPayoutAccountRequest body) {
+        return payouts.register(p.userId(), shopId, body.destinationType(), body.providerKey(), body.currencyCode());
+    }
+
+    @PostMapping("/shops/{shopId}/payout-accounts/{accountId}/default")
+    public com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PayoutSettings defaultPayoutAccount(
+            @AuthenticationPrincipal DiasporumUserPrincipal p, @PathVariable UUID shopId, @PathVariable UUID accountId) {
+        return payouts.setDefault(p.userId(), shopId, accountId);
+    }
+
+    @DeleteMapping("/shops/{shopId}/payout-accounts/{accountId}")
+    public com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PayoutSettings removePayoutAccount(
+            @AuthenticationPrincipal DiasporumUserPrincipal p, @PathVariable UUID shopId, @PathVariable UUID accountId) {
+        return payouts.remove(p.userId(), shopId, accountId);
     }
 }

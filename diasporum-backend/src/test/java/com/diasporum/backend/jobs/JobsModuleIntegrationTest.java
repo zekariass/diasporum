@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -407,6 +408,117 @@ class JobsModuleIntegrationTest {
                 () -> applications.apply(member, external.job().id(), null, null));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM job_applications WHERE job_id=?",
                 Integer.class, external.job().id()));
+    }
+
+    private UpdateJobCommand deadlineUpdate(Instant closesAt) {
+        return new UpdateJobCommand(null, null, null, null, null, null, null, null, false,
+                null, null, null, null, false, null, null, null, false, null, null,
+                closesAt, false, null, null, null, null);
+    }
+
+    private int jobNotifications(UUID recipient) {
+        return jdbc.queryForObject("SELECT count(*) FROM notifications WHERE recipient_user_id=?"
+                + " AND type='JOB_UPDATE' AND target_type='JOB_APPLICATION'", Integer.class,
+                recipient);
+    }
+
+    @Test
+    void employersPauseResumeRepublishExpiredJobsAndSeeApplicantCounts() throws Exception {
+        var job = create("Pausable engineer");
+        UUID id = job.job().id();
+        assertEquals(0, job.applicationCount());
+
+        assertEquals("PAUSED", jobs.pause(owner, id).job().status());
+        assertEquals("PAUSED", jobs.pause(owner, id).job().status());
+        assertThrows(ResponseStatusException.class, () -> jobs.detail(member, id));
+        assertThrows(ResponseStatusException.class, () -> applications.apply(member, id, null, null));
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> jobs.pause(member, id)).getStatusCode());
+        assertEquals("PUBLISHED", jobs.publish(owner, id).job().status());
+
+        var application = applications.apply(member, id, "Interested", null);
+        var mine = jobs.myJobs(owner, null, 20).items().get(0);
+        assertEquals(1, mine.applicationCount());
+        assertEquals(1, mine.newApplicationCount());
+        var seekerView = jobs.detail(member, id);
+        assertNull(seekerView.applicationCount());
+        assertNull(seekerView.newApplicationCount());
+        applications.updateStatus(owner, application.application().id(), "VIEWED");
+        assertEquals(0, jobs.detail(owner, id).newApplicationCount());
+        assertEquals(1, jobs.detail(owner, id).applicationCount());
+
+        // Lists report EXPIRED as soon as the deadline passes, before any detail read.
+        jdbc.update("UPDATE job_listings SET closes_at=now()-interval '1 hour' WHERE id=?", id);
+        assertEquals("PUBLISHED", jdbc.queryForObject("SELECT status::text FROM job_listings"
+                + " WHERE id=?", String.class, id));
+        assertEquals("EXPIRED", jobs.myJobs(owner, null, 20).items().get(0).job().status());
+        assertEquals("EXPIRED", applications.myApplications(member, null, 20).items().get(0)
+                .job().status());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> jobs.publish(owner, id)).getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> jobs.pause(owner, id)).getStatusCode());
+
+        // The employer moves the deadline and republishes the expired job.
+        var extended = jobs.update(owner, id, deadlineUpdate(Instant.now().plus(10, ChronoUnit.DAYS)));
+        assertEquals("EXPIRED", extended.job().status());
+        assertEquals("PUBLISHED", jobs.publish(owner, id).job().status());
+        assertEquals("PUBLISHED", jobs.detail(member, id).job().status());
+
+        // CLOSED is final.
+        assertEquals("CLOSED", jobs.close(owner, id).job().status());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> jobs.update(owner, id, titleUpdate("Reopen me"))).getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> jobs.publish(owner, id)).getStatusCode());
+
+        var other = create("HTTP pause");
+        mvc.perform(post("/api/v1/jobs/" + other.job().id() + "/pause").with(asUser(member)))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/jobs/" + other.job().id() + "/pause").with(asUser(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.job.status").value("PAUSED"))
+                .andExpect(jsonPath("$.applicationCount").value(0));
+    }
+
+    @Test
+    void withdrawnApplicantsCanApplyAgainAndBothSidesAreNotified() {
+        jdbc.update("DELETE FROM notifications WHERE type='JOB_UPDATE'");
+        var job = create("Notify engineer");
+        UUID id = job.job().id();
+
+        var first = applications.apply(member, id, "First letter", null);
+        assertEquals(1, jobNotifications(owner));
+        applications.withdraw(member, first.application().id());
+        assertEquals(2, jobNotifications(owner));
+
+        var again = applications.apply(member, id, "Second letter", null);
+        assertEquals(first.application().id(), again.application().id());
+        assertEquals("SUBMITTED", again.application().status());
+        assertEquals("Second letter", again.application().coverLetter());
+        assertEquals("Berlin", again.location().city());
+        assertEquals("Berlin", applications.myApplications(member, null, 20).items().get(0)
+                .location().city());
+        assertTrue(again.canWithdraw());
+        assertEquals(3, jobNotifications(owner));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> applications.apply(member, id, null, null)).getStatusCode());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM job_applications WHERE job_id=?",
+                Integer.class, id));
+        assertEquals(1, jobs.detail(owner, id).newApplicationCount());
+
+        applications.updateStatus(owner, again.application().id(), "VIEWED");
+        assertEquals(0, jobNotifications(member));
+        applications.updateStatus(owner, again.application().id(), "SHORTLISTED");
+        assertEquals(1, jobNotifications(member));
+        applications.updateStatus(owner, again.application().id(), "REJECTED");
+        assertEquals(2, jobNotifications(member));
+        assertEquals(again.application().id(), jdbc.queryForObject("SELECT target_id FROM"
+                + " notifications WHERE recipient_user_id=? AND type='JOB_UPDATE'"
+                + " ORDER BY created_at DESC LIMIT 1", UUID.class, member));
+        // A decided (non-withdrawn) application cannot be reopened by applying again.
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> applications.apply(member, id, null, null)).getStatusCode());
     }
 
     @Test

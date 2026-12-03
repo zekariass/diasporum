@@ -4,7 +4,6 @@ import type {
   BusinessAuditEvent,
   BusinessBilling,
   BusinessInvitation,
-  BusinessListings,
   BusinessMember,
   BusinessOverview,
   BusinessRole,
@@ -35,6 +34,17 @@ export function createBusinessApi(client: ApiClient) {
       client.patch<BusinessWorkspace>(
         `${base}/${accountId}`,
         { accountName },
+        { authenticated: true },
+      ),
+
+    /**
+     * Messaging preferences — `showStaffIdentity` controls whether customers
+     * may see which member replied. Requires manageSettings capability.
+     */
+    updateMessagingSettings: (accountId: string, showStaffIdentity: boolean) =>
+      client.patch<BusinessWorkspace>(
+        `${base}/${accountId}/messaging-settings`,
+        { showStaffIdentity },
         { authenticated: true },
       ),
 
@@ -96,11 +106,6 @@ export function createBusinessApi(client: ApiClient) {
 
     billing: (accountId: string) =>
       client.get<BusinessBilling>(`${base}/${accountId}/billing`, {
-        authenticated: true,
-      }),
-
-    listings: (accountId: string) =>
-      client.get<BusinessListings>(`${base}/${accountId}/listings`, {
         authenticated: true,
       }),
 

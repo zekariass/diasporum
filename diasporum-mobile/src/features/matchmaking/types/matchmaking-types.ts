@@ -86,7 +86,10 @@ export interface SharedProfileDraft {
   languageIds: string[];
 }
 
-/** Gender is derived server-side (automatic opposite-gender discovery). */
+/** Gender is derived server-side (automatic opposite-gender discovery).
+ *  `communityIds` are the same-origin communities the member dates in —
+ *  the selection controls both whose profiles appear and where the member's
+ *  own profile is visible; empty keeps the current-community default. */
 export interface MatchmakingPreferences {
   userId: string;
   minAge: number;
@@ -97,6 +100,7 @@ export interface MatchmakingPreferences {
   wantsChildrenPreference: "ANY" | "YES" | "NO" | "UNSURE";
   religionIds: string[];
   languageIds: string[];
+  communityIds: string[];
 }
 
 export type MatchmakingPreferencesRequest = Omit<
@@ -145,6 +149,14 @@ export interface PublicMatchmakingProfile {
   religionImportance: string | null;
   willingToRelocate: boolean | null;
   verificationStatus: string;
+  /**
+   * Presence — optional. `online` is only populated when the backend confirms
+   * realtime presence for this viewer; `lastActiveAt` is the server-reported
+   * last-active timestamp when supported. Clients must never infer online
+   * state from `lastActiveAt` — the two fields answer different questions.
+   */
+  online?: boolean;
+  lastActiveAt?: string | null;
 }
 
 export interface MatchView {

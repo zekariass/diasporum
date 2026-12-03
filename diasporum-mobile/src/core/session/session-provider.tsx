@@ -200,7 +200,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const onboardingStep = session
     ? resolveOnboardingStep(session)
-    : "country-origin";
+    : "details";
 
   const value: SessionContextValue = {
     session,

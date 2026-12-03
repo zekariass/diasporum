@@ -11,6 +11,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import { EventsHeader } from "../components/events-header";
 import { safeBack } from "@/core/navigation/safe-back";
 
 import { ThemedText } from "@/components/themed-text";
@@ -19,6 +20,12 @@ import { LoadingScreen } from "@/shared/components/loading-screen";
 import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
 import { createEventApi } from "../services/event-api";
+import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
+import {
+  communityRefFromAccessContext,
+  communityRefFromView,
+} from "@/features/communities/utils/community-targeting.utils";
+import type { CommunityRef } from "@/features/communities/types/community-targeting.types";
 import { BrandColors } from "@/shared/theme/colors";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
@@ -37,10 +44,11 @@ export default function EditEventScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const theme = useTheme();
   const router = useRouter();
-  const { apiClient } = useSession();
+  const { apiClient, session } = useSession();
   const eventApi = React.useMemo(() => createEventApi(apiClient), [apiClient]);
 
   const [detail, setDetail] = useState<EventDetail | null>(null);
+  const [community, setCommunity] = useState<CommunityRef | null>(null);
   const [form, setForm] = useState<EventFormState | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -53,9 +61,24 @@ export default function EditEventScreen() {
     eventApi
       .eventDetail(id)
       .then((d) => {
-        if (!cancelled) {
-          setDetail(d);
-          setForm(formStateFromEvent(d));
+        if (cancelled) return;
+        setDetail(d);
+        setForm(formStateFromEvent(d));
+        // Restore the organising community: prefer the session access contexts
+        // (free), fall back to the taxonomy lookup for communities the user
+        // no longer belongs to.
+        const context = session?.access?.communities?.find(
+          (c) => c.communityId === d.event.communityId,
+        );
+        if (context) {
+          setCommunity(communityRefFromAccessContext(context));
+        } else {
+          createTaxonomyApi(apiClient)
+            .community(d.event.communityId)
+            .then((v) => {
+              if (!cancelled) setCommunity(communityRefFromView(v));
+            })
+            .catch(() => {});
         }
       })
       .catch((e) => {
@@ -70,6 +93,7 @@ export default function EditEventScreen() {
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- event + community resolve once per id
   }, [eventApi, id]);
 
   const onChange = useCallback((patch: Partial<EventFormState>) => {
@@ -115,6 +139,21 @@ export default function EditEventScreen() {
       if (form.eventMode !== e.eventMode) patch.eventMode = form.eventMode;
       if (form.visibilityScope !== e.visibilityScope)
         patch.visibilityScope = form.visibilityScope;
+      // Explicit audience replaces the stored listing rows — send it when the
+      // set changed or the scope just switched in. The host stays included
+      // server-side even if the user unchecks it.
+      if (form.visibilityScope === "SELECTED_COMMUNITIES") {
+        const prevIds = (detail.targetCommunities ?? [])
+          .map((t) => t.id)
+          .sort();
+        const nextIds = [...form.communityIds].sort();
+        if (
+          e.visibilityScope !== "SELECTED_COMMUNITIES" ||
+          JSON.stringify(prevIds) !== JSON.stringify(nextIds)
+        ) {
+          patch.communityIds = form.communityIds;
+        }
+      }
       if (startsAt.toISOString() !== e.startsAt)
         patch.startsAt = startsAt.toISOString();
       const endIso = form.hasEnd && endsAt ? endsAt.toISOString() : null;
@@ -193,20 +232,7 @@ export default function EditEventScreen() {
     <ThemedView style={s.root}>
       <StatusBar style="auto" />
       <SafeAreaView style={s.safeArea} edges={["top", "left", "right"]}>
-        <View style={[s.header, { borderBottomColor: theme.border }]}>
-          <Pressable
-            onPress={safeBack}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-          >
-            <Ionicons name="chevron-back" size={24} color={theme.text} />
-          </Pressable>
-          <ThemedText type="title" style={s.headerTitle}>
-            Edit event
-          </ThemedText>
-          <View style={s.headerSpacer} />
-        </View>
+        <EventsHeader title="Edit event" subtitle={e.title} onBack={safeBack} />
 
         {cancelled && (
           <View
@@ -247,7 +273,11 @@ export default function EditEventScreen() {
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
         <View style={s.formWrap}>
-          <EventForm state={form} onChange={onChange} />
+          <EventForm
+            state={form}
+            onChange={onChange}
+            organisingCommunity={community}
+          />
         </View>
 
         {error && (
@@ -289,16 +319,6 @@ const s = StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   flex: { flex: 1 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerTitle: { fontSize: 18 },
-  headerSpacer: { width: 24 },
   banner: {
     flexDirection: "row",
     alignItems: "center",

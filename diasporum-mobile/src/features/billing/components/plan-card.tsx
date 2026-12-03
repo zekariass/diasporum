@@ -4,6 +4,10 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { BillingOption } from "../types/billing-types";
 import { arrangementLabel, optionPriceLabel } from "../utils/billing-format";
@@ -34,7 +38,23 @@ export function PlanCard({
   return (
     <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
       <ThemedText style={styles.name}>{planName}</ThemedText>
-      {options.map((o) => {
+      {needsOptionSheet(options.length) ? (
+        <OptionSheetField
+          title={planName}
+          options={options.map((o) => ({
+            id: optionKey(o),
+            label: optionPriceLabel(o),
+            sublabel: `${arrangementLabel(o.billingArrangement)} · ${o.providerDisplayName}`,
+          }))}
+          value={selectedKey}
+          onChange={(key) => {
+            const option = options.find((o) => optionKey(o) === key);
+            if (option) onSelect(option);
+          }}
+          clearable={false}
+        />
+      ) : (
+        options.map((o) => {
         const isSel = optionKey(o) === selectedKey;
         return (
           <Pressable
@@ -56,7 +76,8 @@ export function PlanCard({
             </ThemedText>
           </Pressable>
         );
-      })}
+      })
+      )}
       <PrimaryButton
         label="Continue"
         disabled={!selected}

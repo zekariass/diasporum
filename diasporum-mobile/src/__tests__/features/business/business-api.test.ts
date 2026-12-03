@@ -170,15 +170,6 @@ describe("businessApi", () => {
     );
   });
 
-  it("loads the aggregated listings", async () => {
-    await api.listings("account-123");
-
-    expect(client.get).toHaveBeenCalledWith(
-      `${base}/account-123/listings`,
-      auth,
-    );
-  });
-
   it("loads the personal invitation inbox", async () => {
     await api.invitations();
 

@@ -51,7 +51,7 @@ export default function DatingIntroScreen() {
   return (
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
-        <ScreenHeader title="Dating" />
+        <ScreenHeader title="Dating" navMenu />
         <ScrollView contentContainerStyle={styles.content}>
           {/* Layered brand visual — no bitmap asset required */}
           <View

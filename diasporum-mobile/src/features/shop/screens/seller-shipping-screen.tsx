@@ -4,7 +4,7 @@
  * days), at least one active shipping zone with a method, and a published
  * returns policy. Zones carry per-method pricing rules; SHIPPO_CALCULATED
  * methods quote live carrier rates server-side and are only offered when the
- * backend provider is configured (providerCalculatedAvailable).
+ * backend provider is configured (shippoAvailable).
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Pressable, StyleSheet, View } from "react-native";
@@ -24,6 +24,10 @@ import { ApiError } from "@/core/api/api-error";
 import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
 import type { CountryView } from "@/features/communities/types/community-types";
 import { createShopApi } from "../services/shop-api";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { Chip, formatMoney } from "../components/shop-ui";
 import {
   AddressFields,
@@ -87,7 +91,8 @@ export default function SellerShippingScreen() {
 
   const [config, setConfig] = useState<ShippingConfig | null>(null);
   const [countries, setCountries] = useState<CountryView[]>([]);
-  const [currency, setCurrency] = useState("USD");
+  // Set from the shop's market (server data); never assume a currency.
+  const [currency, setCurrency] = useState("");
   const [returnsText, setReturnsText] = useState("");
   const [policyExists, setPolicyExists] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -258,6 +263,7 @@ export default function SellerShippingScreen() {
     const ok = await run(async () => {
       if (!methodName.trim() || !methodZoneId) throw new Error("Name the shipping method.");
       const priced = methodType !== "FREE" && methodType !== "SHIPPO_CALCULATED";
+      if (priced && !currency) throw new Error("Your shop's market currency hasn't loaded yet. Try again.");
       const base = minorOf(baseRate);
       if (priced && base == null) throw new Error(`Set a base price in ${currency}.`);
       if (methodType === "WEIGHT_BASED" && minorOf(perKg) == null) {
@@ -330,14 +336,33 @@ export default function SellerShippingScreen() {
     <View style={[hairline, { padding: 14, gap: 10 }]}>
       <FormInput label="Name" value={methodName} onChangeText={setMethodName}
         placeholder="Standard, Express…" />
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {METHOD_TYPES
-          .filter((t) => t.key !== "SHIPPO_CALCULATED" || config.providerCalculatedAvailable)
-          .map((t) => (
-            <Chip key={t.key} label={t.label} selected={methodType === t.key}
-              onPress={() => setMethodType(t.key)} />
-          ))}
-      </View>
+      {needsOptionSheet(
+        METHOD_TYPES.filter(
+          (t) => t.key !== "SHIPPO_CALCULATED" || config.shippoAvailable,
+        ).length,
+      ) ? (
+        <OptionSheetField
+          title="Shipping method"
+          options={METHOD_TYPES.filter(
+            (t) => t.key !== "SHIPPO_CALCULATED" || config.shippoAvailable,
+          ).map((t) => ({ id: t.key, label: t.label }))}
+          value={methodType}
+          onChange={(key) => {
+            if (key != null) setMethodType(key);
+          }}
+          clearable={false}
+          inputStyle={{ backgroundColor: theme.background }}
+        />
+      ) : (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          {METHOD_TYPES
+            .filter((t) => t.key !== "SHIPPO_CALCULATED" || config.shippoAvailable)
+            .map((t) => (
+              <Chip key={t.key} label={t.label} selected={methodType === t.key}
+                onPress={() => setMethodType(t.key)} />
+            ))}
+        </View>
+      )}
       {methodType === "SHIPPO_CALCULATED" ? (
         <ThemedText type="small" style={{ color: theme.textSecondary }}>
           Buyers get real carrier quotes at checkout — no price needed here.

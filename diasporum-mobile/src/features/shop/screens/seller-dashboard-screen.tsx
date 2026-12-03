@@ -14,11 +14,11 @@ import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { SellerTypeBadge, StatusPill } from "../components/shop-ui";
-import type { Dashboard, PaymentAccount, SellerShopDetail } from "../types/shop-types";
+import type { Dashboard, PaymentAccount, SellerShop, SellerShopDetail } from "../types/shop-types";
 
 /** Seller workspace hub — readiness checks, stats, navigation to all seller tools. */
 export default function SellerDashboardScreen() {
-  const { shopId } = useLocalSearchParams<{ shopId: string }>();
+  const { shopId: shopIdParam } = useLocalSearchParams<{ shopId?: string }>();
   const router = useRouter();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -30,9 +30,36 @@ export default function SellerDashboardScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
+  // Opened without a shopId (e.g. from the shop drawer): resolve one from the seller's shops.
+  const [pickedShopId, setPickedShopId] = useState<string | null>(null);
+  const [shopChoices, setShopChoices] = useState<SellerShop[] | null>(null);
+  const shopId = shopIdParam || pickedShopId;
+
+  const resolveShop = useCallback(async () => {
+    try {
+      const shops = await api.sellerShops();
+      if (shops.length === 0) {
+        router.replace("/(app)/shop/sell" as never);
+        return;
+      }
+      if (shops.length === 1) {
+        setPickedShopId(shops[0].id);
+        return;
+      }
+      setShopChoices(shops);
+      setError(null);
+      setLoading(false);
+    } catch (cause) {
+      setError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load your shops.");
+      setLoading(false);
+    }
+  }, [api, router]);
 
   const load = useCallback(async () => {
-    if (!shopId) return;
+    if (!shopId) {
+      await resolveShop();
+      return;
+    }
     try {
       const [d, dash, acct] = await Promise.all([
         api.shopDetail(shopId),
@@ -48,17 +75,50 @@ export default function SellerDashboardScreen() {
     } finally {
       setLoading(false);
     }
-  }, [api, shopId]);
+  }, [api, shopId, resolveShop]);
 
   // Re-load on focus so readiness/payout state is fresh after setup screens.
   useFocusEffect(useCallback(() => { void load(); }, [load]));
 
   if (loading) return <LoadingScreen />;
+  if (!shopId && shopChoices && !error) {
+    return (
+      <ThemedView style={{ flex: 1 }}>
+        <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
+          <View style={{ flexDirection: "row", alignItems: "center", padding: 16, gap: 12 }}>
+            <Pressable onPress={() => router.back()} accessibilityLabel="Back">
+              <Ionicons name="arrow-back" size={22} color={theme.text} />
+            </Pressable>
+            <ThemedText style={{ color: theme.text, fontSize: 20, fontWeight: "700" }}>Choose a shop</ThemedText>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: insets.bottom + 24 }}>
+            {shopChoices.map((choice) => (
+              <Pressable key={choice.id} accessibilityRole="button"
+                onPress={() => { setLoading(true); setPickedShopId(choice.id); }}
+                style={({ pressed }) => ({
+                  flexDirection: "row", alignItems: "center", gap: 12, padding: 14, borderRadius: 14,
+                  backgroundColor: theme.backgroundElement, opacity: pressed ? 0.8 : 1,
+                })}>
+                <Ionicons name={choice.sellerType === "BUSINESS" ? "briefcase" : "storefront"}
+                  size={26} color={theme.primary} />
+                <View style={{ flex: 1, gap: 4 }}>
+                  <ThemedText type="smallBold" style={{ color: theme.text }}>{choice.name}</ThemedText>
+                  <StatusPill status={choice.status} />
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+              </Pressable>
+            ))}
+          </ScrollView>
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
   if (error || !detail) {
     return (
       <ThemedView style={{ flex: 1 }}>
         <SafeAreaView style={{ flex: 1 }}>
-          <ErrorState message={error ?? "Shop not found"} onRetry={() => void load()} />
+          <ErrorState message={error ?? "Shop not found"}
+            onRetry={() => { setLoading(true); setError(null); void load(); }} />
         </SafeAreaView>
       </ThemedView>
     );
@@ -97,6 +157,7 @@ export default function SellerDashboardScreen() {
   const menu: { icon: keyof typeof Ionicons.glyphMap; label: string; route: string }[] = [
     { icon: "pricetags-outline", label: "Products", route: `${base}/products?shopId=${shop.id}` },
     { icon: "cube-outline", label: "Orders", route: `${base}/orders?shopId=${shop.id}` },
+    { icon: "shield-checkmark-outline", label: "Buyer cases", route: `${base}/cases?shopId=${shop.id}` },
     { icon: "layers-outline", label: "Inventory & shipping", route: `${base}/manage?shopId=${shopId}&tab=inventory` },
     { icon: "cash-outline", label: "Earnings & payouts", route: `${base}/manage?shopId=${shopId}&tab=earnings` },
     { icon: "boat-outline", label: "Shipping & returns", route: `${base}/shipping?shopId=${shop.id}` },
@@ -176,6 +237,21 @@ export default function SellerDashboardScreen() {
               <PrimaryButton label="Finish payout setup" variant="secondary"
                 onPress={() => router.push(`${base}/manage?shopId=${shop.id}&tab=earnings` as never)} />
             </View>
+          ) : null}
+
+          {dashboard && dashboard.openReturns > 0 ? (
+            <Pressable accessibilityRole="button"
+              onPress={() => router.push(`${base}/orders?shopId=${shop.id}&filter=RETURN_REQUESTED` as never)}
+              style={({ pressed }) => ({
+                flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 14, padding: 14,
+                backgroundColor: theme.warningSurface, opacity: pressed ? 0.8 : 1,
+              })}>
+              <Ionicons name="return-down-back-outline" size={18} color={theme.warning} />
+              <ThemedText type="smallBold" style={{ color: theme.warning, flex: 1 }}>
+                {dashboard.openReturns} open return{dashboard.openReturns === 1 ? "" : "s"} to handle
+              </ThemedText>
+              <Ionicons name="chevron-forward" size={16} color={theme.warning} />
+            </Pressable>
           ) : null}
 
           <View style={{ flexDirection: "row", gap: 10 }}>

@@ -100,6 +100,54 @@ public class StripeTaxProvider implements TaxProvider {
         return new TaxResult(id, lines, shipping, total == null ? 0 : total, "PROVIDER", "Stripe Tax calculation " + id);
     }
 
+    @Override
+    public boolean recordsTransactions() {
+        return true;
+    }
+
+    /** Stripe Tax: POST /v1/tax/transactions/create_from_calculation (reference = order number). */
+    @Override
+    public String recordTransaction(String providerCalculationId, String reference, String idempotencyKey) {
+        if (!available()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "TAX_PROVIDER_UNAVAILABLE");
+        }
+        List<String[]> form = ProviderHttp.pairs();
+        form.add(new String[] {"calculation", providerCalculationId});
+        form.add(new String[] {"reference", reference});
+        Map<String, String> headers = Map.of("Authorization", "Bearer " + config.secretKey(),
+                "Idempotency-Key", idempotencyKey);
+        Map<String, Object> transaction = ProviderHttp.send("POST", config.base()
+                + "/v1/tax/transactions/create_from_calculation", headers, "application/x-www-form-urlencoded",
+                ProviderHttp.form(form));
+        return str(transaction.get("id"));
+    }
+
+    /**
+     * {@code POST /v1/tax/transactions/create_reversal} in partial mode with a {@code flat_amount}:
+     * "the total amount to refund from the transaction, including taxes", sent negative in minor units.
+     */
+    @Override
+    public String reverseTransaction(String providerTransactionId, String reference, long refundedAmountMinor,
+            String idempotencyKey) {
+        if (!available()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "TAX_PROVIDER_UNAVAILABLE");
+        }
+        if (refundedAmountMinor <= 0) {
+            throw new IllegalArgumentException("refundedAmountMinor must be positive");
+        }
+        List<String[]> form = ProviderHttp.pairs();
+        form.add(new String[] {"mode", "partial"});
+        form.add(new String[] {"original_transaction", providerTransactionId});
+        form.add(new String[] {"reference", reference});
+        form.add(new String[] {"flat_amount", Long.toString(-refundedAmountMinor)});
+        Map<String, String> headers = Map.of("Authorization", "Bearer " + config.secretKey(),
+                "Idempotency-Key", idempotencyKey);
+        Map<String, Object> reversal = ProviderHttp.send("POST", config.base()
+                + "/v1/tax/transactions/create_reversal", headers, "application/x-www-form-urlencoded",
+                ProviderHttp.form(form));
+        return str(reversal.get("id"));
+    }
+
     private static void put(List<String[]> form, String key, String value) {
         if (value != null && !value.isBlank()) {
             form.add(new String[] {key, value});

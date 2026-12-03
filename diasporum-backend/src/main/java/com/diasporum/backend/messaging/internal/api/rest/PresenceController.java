@@ -1,12 +1,9 @@
 package com.diasporum.backend.messaging.internal.api.rest;
 
-import com.diasporum.backend.messaging.internal.application.MessagingService;
 import com.diasporum.backend.messaging.internal.application.PresenceService;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,11 +23,9 @@ import org.springframework.web.bind.annotation.RestController;
 public class PresenceController {
 
     private final PresenceService presence;
-    private final MessagingService messaging;
 
-    public PresenceController(PresenceService presence, MessagingService messaging) {
+    public PresenceController(PresenceService presence) {
         this.presence = presence;
-        this.messaging = messaging;
     }
 
     /** Heartbeat — updates last-seen timestamp; publishes PRESENCE_ONLINE on first call. */
@@ -55,13 +50,6 @@ public class PresenceController {
     public Map<String, Boolean> conversationPresence(
             @AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID conversationId) {
-        Set<UUID> participants = messaging.conversationParticipantUserIds(conversationId);
-        if (!participants.contains(principal.userId())) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    HttpStatus.FORBIDDEN, "NOT_CONVERSATION_PARTICIPANT");
-        }
-        return participants.stream().collect(Collectors.toMap(
-                UUID::toString,
-                presence::isOnline));
+        return presence.conversationPresence(principal.userId(), conversationId);
     }
 }

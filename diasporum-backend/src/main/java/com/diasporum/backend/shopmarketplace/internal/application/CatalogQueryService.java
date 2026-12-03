@@ -63,8 +63,11 @@ public class CatalogQueryService {
     private final ShopSupport support;
     private final MarketService markets;
     private final SellerAccessPolicy policy;
+    private final ShopCommunityService shopCommunities;
 
-    public CatalogQueryService(ShopSupport support, MarketService markets, SellerAccessPolicy policy) {
+    public CatalogQueryService(ShopSupport support, MarketService markets, SellerAccessPolicy policy,
+            ShopCommunityService shopCommunities) {
+        this.shopCommunities = shopCommunities;
         this.jdbc = support.jdbc();
         this.support = support;
         this.markets = markets;
@@ -194,6 +197,11 @@ public class CatalogQueryService {
         if (f.shopId() != null) {
             sql.append(" AND p.shop_id=?");
             args.add(f.shopId());
+        }
+        if (f.communityId() != null) {
+            // Discovery filter only: shops that market to the community. Buying is never restricted by it.
+            sql.append(" AND EXISTS(SELECT 1 FROM shop_communities sc WHERE sc.shop_id=p.shop_id AND sc.community_id=?)");
+            args.add(f.communityId());
         }
         if (f.conditions() != null && !f.conditions().isEmpty()) {
             List<String> conds = f.conditions().stream().map(String::toUpperCase).filter(CONDITIONS::contains).toList();
@@ -477,7 +485,7 @@ public class CatalogQueryService {
         });
         return new ShopDetail(badge, (String) row[0], (UUID) row[2], urls.get((UUID) row[2]),
                 gallery.stream().map(g -> new MediaItem(g.mediaId(), urls.get(g.mediaId()), g.role(), g.displayOrder(), null)).toList(),
-                policies(shopId), (Long) row[3], (Instant) row[1]);
+                policies(shopId), (Long) row[3], (Instant) row[1], shopCommunities.communities(shopId));
     }
 
     public Page<Review> productReviews(UUID productId, String cursor, Integer size) {
@@ -508,7 +516,8 @@ public class CatalogQueryService {
         List<Review> rows = jdbc.query(sql, (rs, i) -> new Review(rs.getObject("id", UUID.class),
                 rs.getObject("target", UUID.class), rs.getObject("reviewer_user_id", UUID.class), null,
                 rs.getInt("rating"), rs.getString("review_text"), rs.getString("status"), rs.getString("seller_response"),
-                instant(rs, "responded_at"), instant(rs, "created_at"), rs.getString("product_name")), args.toArray());
+                instant(rs, "responded_at"), instant(rs, "created_at"), rs.getString("product_name"), List.of()),
+                args.toArray());
         String next = null;
         if (rows.size() > limit) {
             rows = new ArrayList<>(rows.subList(0, limit));
@@ -516,8 +525,40 @@ public class CatalogQueryService {
             next = ShopSupport.cursor("REVIEWS", last.createdAt().toString(), last.id());
         }
         Map<UUID, String> names = support.displayNames(rows.stream().map(Review::reviewerUserId).toList());
+        Map<UUID, List<UUID>> mediaIds = reviewMedia(rows.stream().map(Review::id).toList());
+        Map<UUID, String> urls = support.urls(mediaIds.values().stream().flatMap(List::stream).toList());
         return new Page<>(rows.stream().map(r -> new Review(r.id(), r.targetId(), r.reviewerUserId(),
                 names.getOrDefault(r.reviewerUserId(), "Member"), r.rating(), r.text(), r.status(), r.sellerResponse(),
-                r.respondedAt(), r.createdAt(), r.productName())).toList(), next);
+                r.respondedAt(), r.createdAt(), r.productName(), reviewMediaItems(mediaIds.get(r.id()), urls)))
+                .toList(), next);
+    }
+
+    /** Photos attached to product reviews ({@code product_review_media}); shop reviews have none. */
+    private Map<UUID, List<UUID>> reviewMedia(List<UUID> reviewIds) {
+        Map<UUID, List<UUID>> media = new java.util.HashMap<>();
+        if (reviewIds.isEmpty()) {
+            return media;
+        }
+        jdbc.query("SELECT rm.review_id,rm.media_id FROM product_review_media rm WHERE rm.review_id IN ("
+                + placeholders(reviewIds.size()) + ") ORDER BY rm.media_id", rs -> {
+                    media.computeIfAbsent(rs.getObject(1, UUID.class), k -> new ArrayList<>())
+                            .add(rs.getObject(2, UUID.class));
+                }, reviewIds.toArray());
+        return media;
+    }
+
+    /** Media items with a resolvable URL, in the given order. */
+    static List<MediaItem> reviewMediaItems(List<UUID> ids, Map<UUID, String> urls) {
+        if (ids == null) {
+            return List.of();
+        }
+        List<MediaItem> items = new ArrayList<>();
+        for (UUID id : ids) {
+            String url = urls.get(id);
+            if (url != null) {
+                items.add(new MediaItem(id, url, "IMAGE", items.size(), null));
+            }
+        }
+        return items;
     }
 }

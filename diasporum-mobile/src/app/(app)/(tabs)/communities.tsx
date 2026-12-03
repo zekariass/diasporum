@@ -9,6 +9,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 
 import { ThemedText } from "@/components/themed-text";
+import { NavLeading } from "@/core/navigation/nav-drawer-button";
 import { ThemedView } from "@/components/themed-view";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { ErrorState } from "@/shared/components/error-state";
@@ -99,7 +100,9 @@ export default function CommunitiesTabScreen() {
       <StatusBar style="auto" />
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.header}>
-          <ThemedText type="title">Communities</ThemedText>
+          <NavLeading>
+            <ThemedText type="title">Communities</ThemedText>
+          </NavLeading>
         </View>
         <ScrollView contentContainerStyle={styles.scroll}>
           {/* Joined communities */}

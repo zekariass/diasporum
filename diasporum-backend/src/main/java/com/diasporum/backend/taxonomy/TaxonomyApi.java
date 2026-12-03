@@ -41,13 +41,25 @@ public interface TaxonomyApi {
     /** Country content category (feed posts require one), if it exists. */
     Optional<CategoryView> findCategory(UUID categoryId);
 
+    /** Canonical category for a contribution-purpose code (e.g. 'GENERAL',
+     * 'JOB') within a country — active rows only. */
+    Optional<CategoryView> findCategoryByCode(UUID countryId, String categoryCode);
+
     /** True if the category exists, is active, belongs to {@code countryId},
      * and is enabled for {@code module} ('FEED','EVENT','COMMUNITY_HELP'). */
     boolean isCategoryActiveInCountry(UUID categoryId, UUID countryId,
             String module);
 
+    /**
+     * Country content category. {@code categoryCode} is the stable canonical
+     * code introduced in V62 ('GENERAL','QUESTIONS','HELP','JOB','PROPERTY',
+     * 'VEHICLE','SPARE_BAG','SERVICE','POLL') — null for legacy subject-based
+     * rows. {@code colorToken} / {@code iconKey} / {@code sortOrder} carry the
+     * per-country presentation configuration.
+     */
     record CategoryView(UUID id, UUID countryId, String name, String slug,
-            boolean active) {
+            String description, String colorToken, String iconKey,
+            int sortOrder, boolean active, String categoryCode) {
     }
 
     Optional<InterestView> findInterestByKey(String key);

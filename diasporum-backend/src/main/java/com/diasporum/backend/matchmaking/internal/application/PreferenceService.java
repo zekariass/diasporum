@@ -1,8 +1,11 @@
 package com.diasporum.backend.matchmaking.internal.application;
 
+import com.diasporum.backend.identity.IdentityApi;
+import com.diasporum.backend.identity.IdentityApi.ProfileSummary;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.PreferenceCommand;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.PreferenceView;
 import com.diasporum.backend.matchmaking.internal.infrastructure.persistence.MatchmakingRepository;
+import com.diasporum.backend.taxonomy.TaxonomyApi;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -20,9 +23,16 @@ public class PreferenceService {
 
     private final MatchmakingAccess access;
 
-    public PreferenceService(MatchmakingRepository repository, MatchmakingAccess access) {
+    private final IdentityApi identity;
+
+    private final TaxonomyApi taxonomy;
+
+    public PreferenceService(MatchmakingRepository repository, MatchmakingAccess access,
+            IdentityApi identity, TaxonomyApi taxonomy) {
         this.repository = repository;
         this.access = access;
+        this.identity = identity;
+        this.taxonomy = taxonomy;
     }
 
     @Transactional(readOnly = true)
@@ -41,6 +51,7 @@ public class PreferenceService {
             throw MatchmakingSupport.conflict("MATCHMAKING_PROFILE_NOT_EDITABLE");
         }
         validate(command);
+        validateCommunities(actor, command.communityIds());
         if (command.maxDistanceKm() != null && !repository.hasDiscoveryLocation(actor)) {
             throw MatchmakingSupport.bad("MATCHMAKING_DISCOVERY_LOCATION_REQUIRED");
         }
@@ -48,15 +59,40 @@ public class PreferenceService {
                 command.maxDistanceKm(), command.showVerifiedOnly(),
                 command.hasChildrenPreference(), command.wantsChildrenPreference(),
                 command.religionIds().stream().distinct().toList(),
-                command.languageIds().stream().distinct().toList());
+                command.languageIds().stream().distinct().toList(),
+                command.communityIds().stream().distinct().toList());
         repository.replacePreferences(actor, normalized);
         return preferences(actor);
+    }
+
+    /**
+     * Selected dating communities must be active and share the member's origin
+     * country — the same rule community joins enforce. Membership is not
+     * required: selecting a community is how the member dates in it.
+     */
+    private void validateCommunities(UUID actor, List<UUID> communityIds) {
+        if (communityIds.isEmpty()) {
+            return;
+        }
+        var origin = identity.profileSummary(actor)
+                .map(ProfileSummary::originCountryId).orElse(null);
+        for (UUID communityId : communityIds) {
+            var community = taxonomy.findCommunityById(communityId).orElseThrow(
+                    () -> MatchmakingSupport.bad("INVALID_MATCHMAKING_REFERENCE"));
+            if (!community.active()) {
+                throw MatchmakingSupport.bad("INVALID_MATCHMAKING_REFERENCE");
+            }
+            if (origin == null || !origin.equals(community.originCountryId())) {
+                throw MatchmakingSupport.forbidden("COMMUNITY_ORIGIN_MISMATCH");
+            }
+        }
     }
 
     private void validate(PreferenceCommand c) {
         if (c == null || c.minAge() == null || c.maxAge() == null
                 || c.showVerifiedOnly() == null
                 || c.religionIds() == null || c.languageIds() == null
+                || c.communityIds() == null
                 || c.minAge() < 18 || c.maxAge() > 110 || c.maxAge() < c.minAge()
                 || c.maxDistanceKm() != null
                     && (c.maxDistanceKm() < 1 || c.maxDistanceKm() > 20_000)

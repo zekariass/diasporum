@@ -127,6 +127,56 @@ public class BusinessAccountsApiImpl implements BusinessAccountsApi {
                 UUID.class, businessAccountId);
     }
 
+    // =================== messaging capability ===================
+
+    /** Member rows (user + role) of an ACTIVE account used by all
+     * messaging-capability queries — the capability decision itself stays in
+     * {@link BusinessAccountAuthorization}, never duplicated into SQL. */
+    private List<Object[]> memberRows(UUID accountId) {
+        return jdbc.query("SELECT m.user_id,m.role_key"
+                        + " FROM business_account_members m"
+                        + " JOIN business_accounts a"
+                        + " ON a.id=m.business_account_id AND a.status='ACTIVE'"
+                        + " WHERE m.business_account_id=?"
+                        + " AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL",
+                (rs, i) -> new Object[]{rs.getObject(1, UUID.class),
+                        rs.getString(2)}, accountId);
+    }
+
+    @Override
+    public boolean canMessageAs(UUID userId, UUID businessAccountId) {
+        return memberRows(businessAccountId).stream()
+                .filter(r -> userId.equals(r[0]))
+                .map(r -> (String) r[1])
+                .anyMatch(BusinessAccountAuthorization::messagingCapable);
+    }
+
+    @Override
+    public List<UUID> messagingAccountIdsOf(UUID userId) {
+        return jdbc.query("SELECT m.business_account_id,m.role_key" + ACTIVE_MEMBER,
+                        (rs, i) -> new Object[]{rs.getObject(1, UUID.class),
+                                rs.getString(2)}, userId).stream()
+                .filter(r -> BusinessAccountAuthorization.messagingCapable(
+                        (String) r[1]))
+                .map(r -> (UUID) r[0]).toList();
+    }
+
+    @Override
+    public List<UUID> messagingMemberIds(UUID businessAccountId) {
+        return memberRows(businessAccountId).stream()
+                .filter(r -> BusinessAccountAuthorization.messagingCapable(
+                        (String) r[1]))
+                .map(r -> (UUID) r[0]).toList();
+    }
+
+    @Override
+    public Optional<AccountMembershipView> messagingMembership(UUID userId,
+            UUID accountId) {
+        return membership(userId, accountId)
+                .filter(m -> "ACTIVE".equals(m.status()))
+                .filter(m -> BusinessAccountAuthorization.messagingCapable(m.role()));
+    }
+
     private static AccountMembershipView membershipRow(java.sql.ResultSet rs,
             int i) throws java.sql.SQLException {
         return new AccountMembershipView(rs.getObject("id", UUID.class),

@@ -66,11 +66,23 @@ public class TypingService {
             return; // Realtime disabled — silently skip (REST still works).
         }
 
+        // The payload user is the side's canonical identity - the business
+        // representative for business actors - so a staff member's personal
+        // user id is never broadcast as the "typing" party.
+        UUID[] identity = messaging.participantIdentityOf(actor, conversationId);
+        if (identity == null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "NOT_CONVERSATION_PARTICIPANT");
+        }
         String eventName = typing ? "TYPING_STARTED" : "TYPING_STOPPED";
-        Map<String, Object> payload = Map.of(
-                "type", eventName,
-                "conversationId", conversationId.toString(),
-                "userId", actor.toString());
+        Map<String, Object> payload = identity[1] == null
+                ? Map.of("type", eventName,
+                        "conversationId", conversationId.toString(),
+                        "userId", identity[0].toString())
+                : Map.of("type", eventName,
+                        "conversationId", conversationId.toString(),
+                        "userId", identity[0].toString(),
+                        "businessAccountId", identity[1].toString());
 
         // Publish to every OTHER participant's personal channel.
         for (UUID recipientId : allParticipants) {

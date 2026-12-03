@@ -18,7 +18,6 @@ import BusinessWorkspaceScreen from "@/features/business/screens/business-worksp
 import BusinessTeamScreen from "@/features/business/screens/business-team-screen";
 import BusinessSettingsScreen from "@/features/business/screens/business-settings-screen";
 import BusinessBillingScreen from "@/features/business/screens/business-billing-screen";
-import BusinessListingsScreen from "@/features/business/screens/business-listings-screen";
 import CreateBusinessScreen from "@/features/business/screens/create-business-screen";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() };
@@ -337,10 +336,6 @@ describe("Business Workspace mobile UI", () => {
       "/(app)/business/workspace/account-1/billing",
     );
 
-    await fireEvent.press(screen.getByLabelText("Listings"));
-    expect(mockRouter.push).toHaveBeenCalledWith(
-      "/(app)/business/workspace/account-1/listings",
-    );
   });
 
   it("does not retain workspace data when access revalidation fails", async () => {
@@ -428,45 +423,6 @@ describe("Business Workspace mobile UI", () => {
     expect(screen.getByText("Up to 25")).toBeTruthy();
     expect(mockClient.get).toHaveBeenCalledWith(
       "/api/v1/business-accounts/account-1/billing",
-      { authenticated: true },
-    );
-  });
-
-  it("shows aggregated workspace listings", async () => {
-    mockClient.get.mockResolvedValue({
-      profiles: {
-        total: 1,
-        items: [
-          {
-            id: "p1",
-            title: "Main Office",
-            status: "PUBLISHED",
-            createdAt: "2026-01-01T00:00:00Z",
-          },
-        ],
-      },
-      events: { total: 0, items: [] },
-      jobs: {
-        total: 1,
-        items: [
-          {
-            id: "j1",
-            title: "Driver needed",
-            status: "OPEN",
-            createdAt: "2026-01-02T00:00:00Z",
-          },
-        ],
-      },
-      properties: { total: 0, items: [] },
-      vehicles: { total: 0, items: [] },
-      providers: { total: 0, items: [] },
-    });
-    await renderScreen(<BusinessListingsScreen />);
-
-    expect(await screen.findByText("Main Office")).toBeTruthy();
-    expect(screen.getByText("Driver needed")).toBeTruthy();
-    expect(mockClient.get).toHaveBeenCalledWith(
-      "/api/v1/business-accounts/account-1/listings",
       { authenticated: true },
     );
   });

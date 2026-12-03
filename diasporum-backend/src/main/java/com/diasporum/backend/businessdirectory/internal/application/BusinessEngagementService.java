@@ -5,12 +5,15 @@ import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.Pa
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.ReviewView;
 import com.diasporum.backend.identity.IdentityApi;
 import com.diasporum.backend.identity.IdentityApi.ProfileSummary;
+import com.diasporum.backend.messaging.MessagingApi;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,15 +37,30 @@ public class BusinessEngagementService extends DirectorySupport {
 
     private final BusinessDirectoryService directory;
     private final IdentityApi identity;
+    private final MessagingApi messaging;
 
     public BusinessEngagementService(JdbcTemplate jdbc, BusinessDirectoryService directory,
-            IdentityApi identity) {
+            IdentityApi identity, MessagingApi messaging) {
         super(jdbc);
         this.directory = directory;
         this.identity = identity;
+        this.messaging = messaging;
     }
 
-    public record RatingSummary(BigDecimal averageRating, int reviewCount) {
+    /** Per-star published-review counts keyed "1"–"5" — feeds rating bars. */
+    public record RatingSummary(BigDecimal averageRating, int reviewCount,
+            Map<Integer, Integer> distribution) {
+    }
+
+    /**
+     * Manager-facing performance metrics for a rolling period: inquiries
+     * (BUSINESS_PROFILE conversations started), new published reviews and
+     * new saves, each with the previous equal-length period for trends.
+     * {@code views} stays null — the directory records no view events yet.
+     */
+    public record BusinessMetrics(int days, Long views, long inquiries,
+            long newReviews, long saves, long previousInquiries,
+            long previousNewReviews, long previousSaves) {
     }
 
     private record ReviewRow(UUID id, UUID businessId, UUID reviewerUserId, int rating,
@@ -87,6 +105,16 @@ public class BusinessEngagementService extends DirectorySupport {
                         .map(ReviewRow::reviewerUserId).collect(Collectors.toSet())).stream()
                 .collect(Collectors.toMap(ProfileSummary::id, Function.identity(), (a, b) -> a));
         return new Page<>(rows.stream().map(r -> view(r, viewer, profiles)).toList(), next);
+    }
+
+    /** The viewer's own review (null when none), independent of review paging. */
+    public ReviewView myReview(UUID viewer, UUID businessId) {
+        directory.requirePubliclyViewable(viewer, businessId);
+        UUID id = jdbc.query("SELECT id FROM business_reviews WHERE business_id=?"
+                        + " AND reviewer_user_id=? AND status='PUBLISHED'",
+                (rs, i) -> rs.getObject("id", UUID.class), businessId, viewer)
+                .stream().findFirst().orElse(null);
+        return id == null ? null : ownReview(viewer, businessId, id);
     }
 
     @Transactional
@@ -148,7 +176,43 @@ public class BusinessEngagementService extends DirectorySupport {
 
     public RatingSummary rating(UUID viewer, UUID businessId) {
         var b = directory.requirePubliclyViewable(viewer, businessId);
-        return new RatingSummary(b.averageRating(), b.reviewCount());
+        Map<Integer, Integer> distribution = new HashMap<>();
+        jdbc.query("SELECT rating,count(*) AS n FROM business_reviews"
+                        + " WHERE business_id=? AND status='PUBLISHED' GROUP BY rating",
+                (rs) -> {
+                    distribution.put(rs.getInt("rating"), rs.getInt("n"));
+                },
+                businessId);
+        for (int star = 1; star <= 5; star++) {
+            distribution.putIfAbsent(star, 0);
+        }
+        return new RatingSummary(b.averageRating(), b.reviewCount(), distribution);
+    }
+
+    /** Real manager metrics: only aggregates backed by existing tables. */
+    @Transactional(readOnly = true)
+    public BusinessMetrics metrics(UUID viewer, UUID businessId, int days) {
+        directory.requireManaged(viewer, businessId);
+        int period = days == 7 || days == 90 ? days : 30;
+        var now = Instant.now();
+        var from = Timestamp.from(now.minus(Duration.ofDays(period)));
+        var priorFrom = Timestamp.from(now.minus(Duration.ofDays(2L * period)));
+        long reviews = countSince("business_reviews", businessId, from, now);
+        long priorReviews = countSince("business_reviews", businessId, priorFrom, from.toInstant());
+        long saves = countSince("business_saves", businessId, from, now);
+        long priorSaves = countSince("business_saves", businessId, priorFrom, from.toInstant());
+        long inquiries = messaging.countContextConversations(
+                "BUSINESS_PROFILE", businessId, from.toInstant());
+        long priorInquiries = messaging.countContextConversations(
+                "BUSINESS_PROFILE", businessId, priorFrom.toInstant()) - inquiries;
+        return new BusinessMetrics(period, null, inquiries, reviews, saves,
+                priorInquiries, priorReviews, priorSaves);
+    }
+
+    private long countSince(String table, UUID businessId, Timestamp from, Instant to) {
+        return jdbc.queryForObject("SELECT count(*) FROM " + table
+                        + " WHERE business_id=? AND created_at>=? AND created_at<?",
+                Long.class, businessId, from, Timestamp.from(to));
     }
 
     private ReviewView ownReview(UUID viewer, UUID businessId, UUID reviewId) {

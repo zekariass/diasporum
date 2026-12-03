@@ -42,7 +42,7 @@ public class RecordSwipeService {
             throw MatchmakingSupport.bad("INVALID_MATCHMAKING_SWIPE");
         }
         access.requireEligible(actor);
-        var context = community.requireActiveModule(actor, "MATCHMAKING");
+        community.requireActiveModule(actor, "MATCHMAKING");
         repository.actorLock(actor);
         repository.pairLock(actor, target);
         access.requireDiscoverableTarget(actor, target);
@@ -50,9 +50,12 @@ public class RecordSwipeService {
             throw MatchmakingSupport.conflict("MATCHMAKING_PROFILES_INCOMPATIBLE");
         }
         var existing = repository.swipe(actor, target).orElse(null);
-        if (existing == null && !community.isActiveMember(target, context.communityId())) {
-            throw MatchmakingSupport.notFound("MATCHMAKING_PROFILE_NOT_FOUND");
-        }
+        // The pair must share one of the actor's dating communities — the
+        // target is in its pool via membership or their own selection.
+        var communityId = repository.sharedPoolCommunity(actor, target,
+                access.discoveryCommunities(actor))
+                .orElseThrow(() -> MatchmakingSupport.notFound(
+                        "MATCHMAKING_PROFILE_NOT_FOUND"));
         var match = repository.matchForPair(actor, target).orElse(null);
         if (match != null && !"MATCHED".equals(match.status())) {
             throw MatchmakingSupport.conflict("MATCHMAKING_SWIPE_CONFLICT");
@@ -68,13 +71,21 @@ public class RecordSwipeService {
         if (match != null) throw MatchmakingSupport.conflict("MATCHMAKING_SWIPE_CONFLICT");
 
         UUID historyEventId = repository.insertSwipe(actor, target, action,
-                context.communityId());
-        if (context.isDefault()) {
+                communityId);
+        // Billing follows the actor's relationship to the shared community:
+        // a SECONDARY membership charges the Extended like action (PASSes stay
+        // free there, as before); PRIMARY memberships and selected-not-joined
+        // communities consume the personal interaction quota.
+        var membership = community.membershipOf(actor, communityId)
+                .filter(m -> "ACTIVE".equals(m.status()));
+        boolean secondaryMember = membership.isPresent()
+                && !"PRIMARY".equals(membership.get().membershipType());
+        if (secondaryMember && "LIKE".equals(action)) {
+            community.consumeExtendedAction(actor, communityId,
+                    "EXTENDED_MATCHMAKING_LIKE", historyEventId.toString());
+        } else if (!secondaryMember) {
             billing.consumePersonalFeature(actor, "MATCHMAKING_INTERACT",
                     historyEventId.toString());
-        } else if ("LIKE".equals(action)) {
-            community.consumeExtendedAction(actor, context.communityId(),
-                    "EXTENDED_MATCHMAKING_LIKE", historyEventId.toString());
         }
         if ("LIKE".equals(action)) {
             notifyLike(actor, target);

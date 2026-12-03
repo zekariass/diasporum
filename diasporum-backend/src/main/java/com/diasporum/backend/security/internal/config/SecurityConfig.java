@@ -61,6 +61,8 @@ public class SecurityConfig {
                     "/.well-known/jwks.json").permitAll()
                 // Provider webhooks authenticate via signature verification, not JWT.
                 .requestMatchers(HttpMethod.POST, "/api/v1/shop/webhooks/**").permitAll()
+                // Hosted-checkout landing page: hands the buyer back to the app; reads no data.
+                .requestMatchers(HttpMethod.GET, "/api/v1/shop/checkout/return").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/ticket-payments").permitAll()
                 .anyRequest().authenticated())
             .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)

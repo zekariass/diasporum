@@ -45,6 +45,36 @@ public interface BusinessAccountsApi {
     List<UUID> activeMemberIds(UUID businessAccountId);
 
     /**
+     * Messaging-capable membership: accepted, non-revoked member of an
+     * {@code ACTIVE} account whose role grants the messaging capability
+     * ({@code capabilities().messaging()}). This is the single check for
+     * "may act as the business in direct messaging" — send, reply, inbox
+     * access and conversation read all flow through it.
+     */
+    boolean canMessageAs(UUID userId, UUID businessAccountId);
+
+    /**
+     * Business account ids where {@code userId} holds a messaging-capable
+     * membership — the business-side inbox scope used by list/unread queries.
+     */
+    List<UUID> messagingAccountIdsOf(UUID userId);
+
+    /**
+     * User ids of all messaging-capable members of an {@code ACTIVE} account —
+     * realtime and notification fan-out for a business conversation side only
+     * reaches members whose role permits messaging.
+     */
+    List<UUID> messagingMemberIds(UUID businessAccountId);
+
+    /**
+     * The user's messaging-capable membership in an {@code ACTIVE} account —
+     * exposes {@code role} for staff-attribution labels; empty when the
+     * member's role may not message.
+     */
+    Optional<AccountMembershipView> messagingMembership(UUID userId,
+            UUID businessAccountId);
+
+    /**
      * The user's accepted, non-revoked membership in an ACTIVE or SUSPENDED
      * account — the same revalidation rule as the workspace endpoint.
      */

@@ -3,7 +3,9 @@ package com.diasporum.backend.shopmarketplace.internal.application;
 import static com.diasporum.backend.shopmarketplace.internal.application.SellerAccessPolicy.FINANCE;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.instant;
 
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.BlockedPayoutView;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Earnings;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.LedgerBalance;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.EarningsTotals;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Money;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PaymentAccount;
@@ -93,6 +95,38 @@ public class EarningsService {
                         rs.getDate(5) == null ? null : rs.getDate(5).toLocalDate(), instant(rs, "paid_at"),
                         instant(rs, "failed_at"), rs.getString(8), instant(rs, "created_at")), sellerId);
         PaymentAccount account = sellers.paymentAccount(sellerId);
-        return new Earnings(shopId, sellerId, merged, transfers, payouts, account);
+        return new Earnings(shopId, sellerId, merged, transfers, payouts, account, balances(sellerId),
+                blockedPayouts(sellerId));
+    }
+
+    /**
+     * Ledger buckets per currency (seller-wide: one seller may run several shops). Paid out =
+     * everything that left the platform for this seller (SELLER_TRANSFER / PAYOUT_COMPLETED)
+     * minus what was reversed back.
+     */
+    List<LedgerBalance> balances(UUID sellerId) {
+        return jdbc.query("SELECT e.currency_code::text,"
+                + "COALESCE(sum(CASE WHEN e.ledger_account_code='SELLER.PENDING' THEN "
+                + "CASE e.entry_side WHEN 'CREDIT' THEN e.amount_minor ELSE -e.amount_minor END END),0),"
+                + "COALESCE(sum(CASE WHEN e.ledger_account_code='SELLER.PAYABLE' THEN "
+                + "CASE e.entry_side WHEN 'CREDIT' THEN e.amount_minor ELSE -e.amount_minor END END),0),"
+                + "COALESCE(sum(CASE WHEN e.ledger_account_code='SELLER.RESERVED' THEN "
+                + "CASE e.entry_side WHEN 'CREDIT' THEN e.amount_minor ELSE -e.amount_minor END END),0),"
+                + "COALESCE(sum(CASE WHEN t.event_type IN ('SELLER_TRANSFER','PAYOUT_COMPLETED') AND e.entry_side='DEBIT' "
+                + "THEN e.amount_minor WHEN t.event_type='TRANSFER_REVERSAL' AND e.entry_side='CREDIT' "
+                + "THEN -e.amount_minor END),0) "
+                + "FROM marketplace_ledger_entries e JOIN marketplace_ledger_transactions t ON t.id=e.ledger_transaction_id "
+                + "WHERE e.seller_id=? GROUP BY e.currency_code ORDER BY 1", (rs, i) -> {
+                    String cur = rs.getString(1).trim();
+                    return new LedgerBalance(cur, Money.of(rs.getLong(2), cur), Money.of(rs.getLong(3), cur),
+                            Money.of(rs.getLong(4), cur), Money.of(rs.getLong(5), cur));
+                }, sellerId);
+    }
+
+    List<BlockedPayoutView> blockedPayouts(UUID sellerId) {
+        return jdbc.query("SELECT id,currency_code::text,amount_minor,blocked_reason,created_at FROM marketplace_payouts "
+                + "WHERE marketplace_seller_id=? AND status='BLOCKED' ORDER BY created_at DESC LIMIT 50",
+                (rs, i) -> new BlockedPayoutView(rs.getObject(1, UUID.class), Money.of(rs.getLong(3),
+                        rs.getString(2).trim()), rs.getString(4), instant(rs, "created_at")), sellerId);
     }
 }

@@ -3,6 +3,7 @@ import type {
   AddressInput,
   AddressView,
   AttributeDefinition,
+  BuyerCaseView,
   Cart,
   Category,
   CheckoutQuote,
@@ -15,16 +16,21 @@ import type {
   InventoryRow,
   Market,
   OnboardingLink,
+  OpenCaseInput,
   OrderDetail,
   OrderSummary,
   Page,
   PaymentAccount,
+  PayoutSettings,
   PlacedOrder,
   ProductCard,
   ProductDetail,
   ProductInput,
   QuoteRequest,
   RateView,
+  ReportCreated,
+  ReportInput,
+  ReturnRequestInput,
   ReturnRequestView,
   Review,
   SearchFilters,
@@ -44,6 +50,8 @@ import type {
   ShippingProfile,
   ShippingProfileInput,
   ShippingZoneView,
+  ShopCommunitiesInput,
+  ShopCommunityView,
   ShopDetail,
 } from "../types/shop-types";
 
@@ -88,7 +96,8 @@ export function createShopApi(client: ApiClient) {
         ["q", filters.q], ["categoryId", filters.categoryId], ["shopId", filters.shopId],
         ["brand", filters.brand], ["minPriceMinor", filters.minPriceMinor],
         ["maxPriceMinor", filters.maxPriceMinor], ["inStockOnly", filters.inStockOnly],
-        ["sort", filters.sort], ["cursor", cursor], ["size", size],
+        ["sort", filters.sort], ["communityId", filters.communityId],
+        ["cursor", cursor], ["size", size],
       ])}${filters.conditions?.length
         ? filters.conditions.map((c) => `&conditions=${encodeURIComponent(c)}`).join("") : ""
       }${attributeParams(filters.attributes)}`, auth),
@@ -101,6 +110,12 @@ export function createShopApi(client: ApiClient) {
         ["cursor", cursor],
       ])}`, auth),
     shop: (shopId: string) => client.get<ShopDetail>(`${BASE}/shops/${shopId}`, auth),
+    /** 201 {reportId}; 409 REPORT_DUPLICATE when the user already reported this product. */
+    reportProduct: (productId: string, input: ReportInput) =>
+      client.post<ReportCreated>(`${BASE}/products/${productId}/report`, input, auth),
+    /** 201 {reportId}; 409 REPORT_DUPLICATE when the user already reported this shop. */
+    reportShop: (shopId: string, input: ReportInput) =>
+      client.post<ReportCreated>(`${BASE}/shops/${shopId}/report`, input, auth),
     shopReviews: (shopId: string, cursor?: string) =>
       client.get<Page<Review>>(`${BASE}/shops/${shopId}/reviews${query([["cursor", cursor]])}`, auth),
     shopProducts: (shopId: string, marketCountryId: string, params: {
@@ -138,18 +153,37 @@ export function createShopApi(client: ApiClient) {
 
     // ------------------------------ checkout / orders
     quote: (request: QuoteRequest) => client.post<CheckoutQuote>(`${ME}/checkout/quote`, request, auth),
-    place: (sessionId: string) => client.post<PlacedOrder>(`${ME}/checkout/${sessionId}/place`, {}, auth),
+    /** `paymentOptionKey` comes from `CheckoutQuote.paymentMethods[].optionKey`. */
+    place: (sessionId: string, paymentOptionKey?: string) =>
+      client.post<PlacedOrder>(`${ME}/checkout/${sessionId}/place`,
+        paymentOptionKey ? { paymentOptionKey } : {}, auth),
     orders: (filter?: string, cursor?: string) =>
       client.get<Page<OrderSummary>>(`${ME}/orders${query([
         ["filter", filter], ["cursor", cursor],
       ])}`, auth),
     order: (orderId: string) => client.get<OrderDetail>(`${ME}/orders/${orderId}`, auth),
     cancelOrder: (orderId: string) => client.post(`${ME}/orders/${orderId}/cancel`, {}, auth),
-    requestReturn: (sellerOrderId: string, body: {
-      reasonCode: string; description?: string;
-      items: { orderItemId: string; quantity: number; resolution: string }[];
-      mediaIds?: string[];
-    }) => client.post<ReturnRequestView>(`${ME}/seller-orders/${sellerOrderId}/returns`, body, auth),
+    requestReturn: (sellerOrderId: string, body: ReturnRequestInput) =>
+      client.post<ReturnRequestView>(`${ME}/seller-orders/${sellerOrderId}/returns`, body, auth),
+    myReturns: (cursor?: string, size?: number) =>
+      client.get<Page<ReturnRequestView>>(`${ME}/returns${query([
+        ["cursor", cursor], ["size", size],
+      ])}`, auth),
+    /** Buyer confirms receipt of a dispatched seller order. 409 DELIVERY_NOT_CONFIRMABLE. */
+    confirmDelivery: (sellerOrderId: string) =>
+      client.post<OrderDetail>(`${ME}/seller-orders/${sellerOrderId}/confirm-delivery`, {}, auth),
+    // Buyer cases — escalate a problem with one seller order to the marketplace.
+    /** 201 BuyerCaseView; 409 CASE_ALREADY_OPEN / CASE_WINDOW_CLOSED / CASE_NOT_ALLOWED_FOR_ORDER. */
+    openCase: (sellerOrderId: string, body: OpenCaseInput) =>
+      client.post<BuyerCaseView>(`${ME}/seller-orders/${sellerOrderId}/cases`, body, auth),
+    myCases: (cursor?: string, size?: number) =>
+      client.get<Page<BuyerCaseView>>(`${ME}/cases${query([
+        ["cursor", cursor], ["size", size],
+      ])}`, auth),
+    myCase: (caseId: string) => client.get<BuyerCaseView>(`${ME}/cases/${caseId}`, auth),
+    /** 409 CASE_NOT_OPEN once the case is closed. */
+    withdrawCase: (caseId: string) =>
+      client.post<BuyerCaseView>(`${ME}/cases/${caseId}/withdraw`, {}, auth),
     reviewProduct: (orderItemId: string, rating: number, text: string, mediaIds?: string[]) =>
       client.post<Review>(`${ME}/order-items/${orderItemId}/review`, { rating, text, mediaIds }, auth),
     reviewShop: (sellerOrderId: string, rating: number, text: string) =>
@@ -174,6 +208,13 @@ export function createShopApi(client: ApiClient) {
     updateShopMedia: (shopId: string, body: {
       logoMediaId?: string | null; coverMediaId?: string | null; galleryMediaIds?: string[];
     }) => client.put<SellerShopDetail>(`${SELLER}/shops/${shopId}/media`, body, auth),
+    /** Communities the shop markets to (home first). */
+    sellerShopCommunities: (shopId: string) =>
+      client.get<ShopCommunityView[]>(`${SELLER}/shops/${shopId}/communities`, auth),
+    /** Replaces the shop's communities. 400 TOO_MANY_COMMUNITIES / COMMUNITY_NOT_AVAILABLE,
+     * 403 HOME_COMMUNITY_MEMBERSHIP_REQUIRED. */
+    replaceShopCommunities: (shopId: string, body: ShopCommunitiesInput) =>
+      client.put<ShopCommunityView[]>(`${SELLER}/shops/${shopId}/communities`, body, auth),
     updatePolicy: (shopId: string, policyType: string, text: string) =>
       client.put<SellerShopDetail>(`${SELLER}/shops/${shopId}/policies/${policyType}`, { text }, auth),
     submitShop: (shopId: string) =>
@@ -300,14 +341,34 @@ export function createShopApi(client: ApiClient) {
     receiveReturn: (shopId: string, returnId: string, refundAmountMinor?: number) =>
       client.post<ReturnRequestView>(`${SELLER}/shops/${shopId}/returns/${returnId}/receive`,
         { refundAmountMinor }, auth),
-    sellerShopReviews: (shopId: string) =>
-      client.get<Review[]>(`${SELLER}/shops/${shopId}/reviews`, auth),
+    sellerShopReviews: (shopId: string, cursor?: string, size?: number) =>
+      client.get<Page<Review>>(`${SELLER}/shops/${shopId}/reviews${query([
+        ["cursor", cursor], ["size", size],
+      ])}`, auth),
     respondToReview: (shopId: string, reviewId: string, response: string) =>
       client.post(`${SELLER}/shops/${shopId}/reviews/${reviewId}/response`, { response }, auth),
+    shopCases: (shopId: string, cursor?: string, size?: number) =>
+      client.get<Page<BuyerCaseView>>(`${SELLER}/shops/${shopId}/cases${query([
+        ["cursor", cursor], ["size", size],
+      ])}`, auth),
+    /** The seller's single answer while NEEDS_RESPONSE; 409 CASE_NOT_AWAITING_RESPONSE otherwise. */
+    respondToCase: (shopId: string, caseId: string, response: string) =>
+      client.post<BuyerCaseView>(`${SELLER}/shops/${shopId}/cases/${caseId}/response`,
+        { response }, auth),
 
     // ------------------------------ earnings
     earnings: (shopId: string) =>
       client.get<Earnings>(`${SELLER}/shops/${shopId}/earnings`, auth),
+
+    // Payout settings — methods and eligibility are decided by the backend for the seller's verified country.
+    payoutSettings: (shopId: string) =>
+      client.get<PayoutSettings>(`${SELLER}/shops/${shopId}/payout-settings`, auth),
+    registerPayoutAccount: (shopId: string, body: { destinationType: string; providerKey: string; currencyCode: string }) =>
+      client.post<PayoutSettings>(`${SELLER}/shops/${shopId}/payout-accounts`, body, auth),
+    setDefaultPayoutAccount: (shopId: string, accountId: string) =>
+      client.post<PayoutSettings>(`${SELLER}/shops/${shopId}/payout-accounts/${accountId}/default`, {}, auth),
+    removePayoutAccount: (shopId: string, accountId: string) =>
+      client.delete<PayoutSettings>(`${SELLER}/shops/${shopId}/payout-accounts/${accountId}`, auth),
   };
 }
 

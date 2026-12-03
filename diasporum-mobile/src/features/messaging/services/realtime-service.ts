@@ -18,7 +18,8 @@ export type MessagingEventType =
   | 'PRESENCE_ONLINE'
   | 'PRESENCE_OFFLINE'
   | 'MATCHMAKING_MATCHED'
-  | 'MATCHMAKING_UNMATCHED';
+  | 'MATCHMAKING_UNMATCHED'
+  | 'NOTIFICATION_CREATED';
 
 export interface MessagingEvent {
   type: MessagingEventType;
@@ -35,6 +36,9 @@ export interface MessagingEvent {
   status?: string;
   userId?: string;
   online?: boolean;
+  /** NOTIFICATION_CREATED: the new in-app notification (badge refresh only). */
+  notificationId?: string;
+  notificationType?: string;
 }
 
 type EventHandler = (event: MessagingEvent) => void;

@@ -16,21 +16,53 @@ public record ShopProperties(
         boolean reviewsAutoPublish,
         Duration reservationTtl,
         Duration quoteTtl,
+        /**
+         * Provider-hosted checkout success/cancel URLs (HTTPS; Stripe redirects the buyer here).
+         * {@code {ORDER_ID}} is replaced with the order id. Point both at
+         * {@code GET /api/v1/shop/checkout/return?result=success|cancelled&orderId={ORDER_ID}},
+         * which hands the buyer back to the app via {@link #appOrderUrl}.
+         */
         String paymentReturnUrl,
         String paymentCancelUrl,
         String connectReturnUrl,
         String connectRefreshUrl,
+        /** App deep link for an order ({@code {ORDER_ID}} replaced); default diasporummobile://shop/orders/{ORDER_ID}. */
+        String appOrderUrl,
         String taxEnvironment,
         Stripe stripe,
         Shippo shippo) {
 
+    public static final String ORDER_ID_TOKEN = "{ORDER_ID}";
+
     public ShopProperties {
         moderationMode = moderationMode == null ? "MANUAL" : moderationMode.toUpperCase();
+        appOrderUrl = appOrderUrl == null || appOrderUrl.isBlank() ? "diasporummobile://shop/orders/" + ORDER_ID_TOKEN
+                : appOrderUrl;
         reservationTtl = reservationTtl == null ? Duration.ofMinutes(30) : reservationTtl;
         quoteTtl = quoteTtl == null ? Duration.ofMinutes(30) : quoteTtl;
         taxEnvironment = taxEnvironment == null ? "TEST" : taxEnvironment.toUpperCase();
         stripe = stripe == null ? new Stripe(null, null, null, null) : stripe;
         shippo = shippo == null ? new Shippo(null, null, null) : shippo;
+    }
+
+    /** The configured hosted-checkout success URL for this order, or null when unset. */
+    public String paymentReturnUrlFor(java.util.UUID orderId) {
+        return withOrder(paymentReturnUrl, orderId);
+    }
+
+    /** The configured hosted-checkout cancel URL for this order, or null when unset. */
+    public String paymentCancelUrlFor(java.util.UUID orderId) {
+        return withOrder(paymentCancelUrl, orderId);
+    }
+
+    /** The app deep link for an order, with the payment {@code result} as a query parameter. */
+    public String appOrderUrlFor(java.util.UUID orderId, String result) {
+        String base = withOrder(appOrderUrl, orderId);
+        return base + (base.contains("?") ? "&" : "?") + "payment=" + result;
+    }
+
+    private static String withOrder(String template, java.util.UUID orderId) {
+        return template == null || template.isBlank() ? null : template.replace(ORDER_ID_TOKEN, orderId.toString());
     }
 
     public boolean autoApprove() {

@@ -128,6 +128,7 @@ export function OptionPicker({
                 <Pressable
                   onPress={() => { onSelect(item.id); close(); }}
                   accessibilityRole="radio"
+                  accessibilityLabel={item.label}
                   accessibilityState={{ selected: isSelected }}
                   style={({ pressed }) => [
                     styles.row,

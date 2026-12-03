@@ -8,7 +8,9 @@ import static com.diasporum.backend.shopmarketplace.internal.application.ShopSup
 
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Page;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -17,24 +19,77 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Platform moderation and market governance for the shop marketplace. Every write is
- * recorded in the shared moderation_actions/audit tables and gated on PLATFORM_ADMIN or
- * PLATFORM_MODERATOR (global or country-scoped).
+ * recorded in the shared moderation_actions/audit tables. Content moderation (sellers, shops,
+ * products, reviews) is gated on PLATFORM_ADMIN or PLATFORM_MODERATOR, global or scoped to the
+ * target's country; pending queues list only targets in the moderator's countries. Settings
+ * that move money (market tax/checkout/currency settings, commission rules) require a global
+ * PLATFORM_ADMIN.
  */
 @Service
 public class MarketplaceAdminService {
     private static final Set<String> MARKET_STATUSES = Set.of("DISABLED", "BROWSING_ONLY", "ACTIVE", "SUSPENDED");
     private static final Set<String> SHOP_ACTIONS = Set.of("APPROVE", "REJECT", "SUSPEND", "RESTRICT", "REINSTATE");
     private static final Set<String> SELLER_ACTIONS = Set.of("APPROVE", "REJECT", "SUSPEND", "RESTRICT", "REINSTATE");
+    private static final Set<String> PRODUCT_ACTIONS = Set.of("APPROVE", "REJECT", "REMOVE");
+    private static final Set<String> REVIEW_ACTIONS = Set.of("APPROVE", "REJECT", "HIDE", "REMOVE");
+    private static final String MODERATOR_ROLES = "role_key IN('PLATFORM_ADMIN','PLATFORM_MODERATOR')";
 
     private final JdbcTemplate jdbc;
     private final ShopSupport support;
+    private final InventoryService inventory;
+    private final SellerAccessPolicy policy;
 
-    public MarketplaceAdminService(ShopSupport support) {
+    public MarketplaceAdminService(ShopSupport support, InventoryService inventory, SellerAccessPolicy policy) {
         this.jdbc = support.jdbc();
         this.support = support;
+        this.inventory = inventory;
+        this.policy = policy;
     }
 
-    private void requireModerator(UUID actorUserId, UUID countryId) {
+    /** Global PLATFORM_ADMIN only: money-moving configuration is never delegated to moderators. */
+    private void requireAdmin(UUID actorUserId) {
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM global_user_roles WHERE user_id=? "
+                + "AND role_key='PLATFORM_ADMIN' AND scope_type='GLOBAL' AND revoked_at IS NULL)",
+                Boolean.class, actorUserId))) {
+            throw forbidden("PLATFORM_ADMIN_REQUIRED");
+        }
+    }
+
+    /**
+     * Queue access: {@code true} for a global moderator, {@code false} for a country-scoped one
+     * (queues are then narrowed with {@link #countryScope}); forbidden otherwise.
+     */
+    boolean requireQueueModerator(UUID actorUserId) {
+        Boolean global = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM global_user_roles WHERE user_id=? AND "
+                + MODERATOR_ROLES + " AND scope_type='GLOBAL' AND revoked_at IS NULL)", Boolean.class, actorUserId);
+        if (Boolean.TRUE.equals(global)) {
+            return true;
+        }
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM global_user_roles WHERE user_id=? AND "
+                + MODERATOR_ROLES + " AND scope_type='COUNTRY' AND revoked_at IS NULL)", Boolean.class, actorUserId))) {
+            return false;
+        }
+        throw forbidden("MODERATOR_REQUIRED");
+    }
+
+    /** Predicate taking two parameters (global flag, actor) that limits {@code column} to the actor's countries. */
+    static String countryScope(String column) {
+        return "AND (? OR " + column + " IN (SELECT country_id FROM global_user_roles WHERE user_id=? AND "
+                + MODERATOR_ROLES + " AND scope_type='COUNTRY' AND revoked_at IS NULL)) ";
+    }
+
+    /** Positional arguments for a scoped, cursor-paginated queue query. */
+    static Object[] queueArgs(boolean global, UUID actor, String[] cursor, int limit) {
+        List<Object> args = new ArrayList<>(List.of(global, actor));
+        if (cursor != null) {
+            args.add(cursor[1]);
+            args.add(UUID.fromString(cursor[2]));
+        }
+        args.add(limit + 1);
+        return args.toArray();
+    }
+
+    void requireModerator(UUID actorUserId, UUID countryId) {
         Boolean global = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM global_user_roles WHERE user_id=? "
                 + "AND role_key IN('PLATFORM_ADMIN','PLATFORM_MODERATOR') AND scope_type='GLOBAL' "
                 + "AND revoked_at IS NULL)", Boolean.class, actorUserId);
@@ -74,7 +129,7 @@ public class MarketplaceAdminService {
 
     @Transactional
     public MarketSetting updateMarket(UUID actor, UUID countryId, MarketUpdate in) {
-        requireModerator(actor, countryId);
+        requireAdmin(actor);
         MarketSetting current = jdbc.query("SELECT s.country_id,c.name,c.iso2,s.market_status,s.buyer_checkout_enabled,"
                 + "s.seller_onboarding_enabled,s.shipping_enabled,s.tax_enabled,s.default_currency::text,"
                 + "s.supported_currencies,s.enabled_at,s.disabled_reason FROM marketplace_country_settings s "
@@ -124,19 +179,18 @@ public class MarketplaceAdminService {
     }
 
     public Page<PendingShop> pendingShops(UUID actor, String cursor, Integer size) {
-        requireModerator(actor, null);
+        boolean global = requireQueueModerator(actor);
         int limit = pageSize(size);
         String[] c = ShopSupport.decodeCursor(cursor, "CREATED");
         List<PendingShop> items = new java.util.ArrayList<>(jdbc.query("SELECT s.id,s.name,s.slug,ms.id,"
                 + "ms.display_name,ms.seller_type,s.status,c.name,s.created_at FROM shops s "
                 + "JOIN marketplace_sellers ms ON ms.id=s.seller_id JOIN countries c ON c.id=s.primary_market_country_id "
-                + "WHERE s.status='PENDING_REVIEW' "
+                + "WHERE s.status='PENDING_REVIEW' " + countryScope("s.primary_market_country_id")
                 + (c == null ? "" : "AND (s.created_at,s.id)<(?::timestamptz,?) ")
                 + "ORDER BY s.created_at DESC,s.id DESC LIMIT ?",
                 (rs, i) -> new PendingShop(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                         rs.getObject(4, UUID.class), rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8),
-                        rs.getTimestamp(9).toInstant()),
-                c == null ? new Object[]{limit + 1} : new Object[]{c[1], UUID.fromString(c[2]), limit + 1}));
+                        rs.getTimestamp(9).toInstant()), queueArgs(global, actor, c, limit)));
         String next = null;
         if (items.size() > limit) {
             items = new java.util.ArrayList<>(items.subList(0, limit));
@@ -182,7 +236,8 @@ public class MarketplaceAdminService {
         jdbc.update("INSERT INTO moderation_actions(moderator_id,country_id,target_type,target_id,action_type,reason,"
                 + "metadata) VALUES(?,?,'SHOP',?,?::moderation_action_type,?,?::jsonb)", actor, countryId, shopId,
                 moderationActionType(normalized), reason.trim(), "{}");
-        notifyShopOwner(shopId, "SHOP_" + newStatus, "Shop " + normalized.toLowerCase() + "d");
+        notifyShopOwner(shopId, "Your shop was " + pastTense(normalized), reason.trim(),
+                "shop-mod:" + shopId + ":" + normalized + ":" + Instant.now().toEpochMilli());
         audit(actor, "SHOP_MODERATED", "SHOP", shopId);
     }
 
@@ -191,17 +246,17 @@ public class MarketplaceAdminService {
     }
 
     public Page<PendingSeller> pendingSellers(UUID actor, String cursor, Integer size) {
-        requireModerator(actor, null);
+        boolean global = requireQueueModerator(actor);
         int limit = pageSize(size);
         String[] c = ShopSupport.decodeCursor(cursor, "CREATED");
         List<PendingSeller> items = new java.util.ArrayList<>(jdbc.query("SELECT ms.id,ms.display_name,ms.seller_type,"
                 + "c.name,ms.status,ms.created_at FROM marketplace_sellers ms JOIN countries c ON c.id=ms.legal_country_id "
-                + "WHERE ms.status='PENDING_REVIEW' "
+                + "WHERE ms.status='PENDING_REVIEW' " + countryScope("ms.legal_country_id")
                 + (c == null ? "" : "AND (ms.created_at,ms.id)<(?::timestamptz,?) ")
                 + "ORDER BY ms.created_at DESC,ms.id DESC LIMIT ?",
                 (rs, i) -> new PendingSeller(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                         rs.getString(4), rs.getString(5), rs.getTimestamp(6).toInstant()),
-                c == null ? new Object[]{limit + 1} : new Object[]{c[1], UUID.fromString(c[2]), limit + 1}));
+                queueArgs(global, actor, c, limit)));
         String next = null;
         if (items.size() > limit) {
             items = new java.util.ArrayList<>(items.subList(0, limit));
@@ -246,6 +301,210 @@ public class MarketplaceAdminService {
         audit(actor, "SHOP_SELLER_MODERATED", "SELLER", sellerId);
     }
 
+    // ------------------------------------------------------------------ product moderation
+
+    public record PendingProduct(UUID productId, String name, String brand, String condition, UUID shopId,
+            String shopName, String categoryName, String marketCountry, String status, Instant submittedAt) {
+    }
+
+    /** Products awaiting review under MANUAL moderation, newest submission first. */
+    public Page<PendingProduct> pendingProducts(UUID actor, String cursor, Integer size) {
+        boolean global = requireQueueModerator(actor);
+        int limit = pageSize(size);
+        String[] c = ShopSupport.decodeCursor(cursor, "UPDATED");
+        List<PendingProduct> items = new ArrayList<>(jdbc.query("SELECT p.id,p.name,p.brand,p.condition,s.id,s.name,"
+                + "COALESCE((SELECT t.name FROM product_category_translations t WHERE t.category_id=pc.id "
+                + "AND t.language_code='en'),pc.category_key),c.name,p.status,p.updated_at FROM products p "
+                + "JOIN shops s ON s.id=p.shop_id "
+                + "JOIN product_categories pc ON pc.id=p.category_id JOIN countries c ON c.id=s.primary_market_country_id "
+                + "WHERE p.status='PENDING_REVIEW' AND p.deleted_at IS NULL " + countryScope("s.primary_market_country_id")
+                + (c == null ? "" : "AND (p.updated_at,p.id)<(?::timestamptz,?) ")
+                + "ORDER BY p.updated_at DESC,p.id DESC LIMIT ?",
+                (rs, i) -> new PendingProduct(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                        rs.getString(4), rs.getObject(5, UUID.class), rs.getString(6), rs.getString(7), rs.getString(8),
+                        rs.getString(9), rs.getTimestamp(10).toInstant()), queueArgs(global, actor, c, limit)));
+        String next = null;
+        if (items.size() > limit) {
+            items = new ArrayList<>(items.subList(0, limit));
+            PendingProduct last = items.getLast();
+            next = ShopSupport.cursor("UPDATED", last.submittedAt().toString(), last.productId());
+        }
+        return new Page<>(items, next);
+    }
+
+    /**
+     * APPROVE publishes a PENDING_REVIEW product; REJECT returns it to the seller, who may edit and
+     * resubmit; REMOVE is a takedown from any state except REMOVED/ARCHIVED and cannot be undone
+     * by the seller (publish only accepts DRAFT, REJECTED and PAUSED).
+     */
+    @Transactional
+    public void moderateProduct(UUID actor, UUID productId, String action, String reason) {
+        String normalized = action == null ? "" : action.toUpperCase();
+        if (!PRODUCT_ACTIONS.contains(normalized)) {
+            throw badRequest("INVALID_MODERATION_ACTION");
+        }
+        if (reason == null || reason.isBlank()) {
+            throw badRequest("REASON_REQUIRED");
+        }
+        Object[] product = jdbc.query("SELECT p.status,s.primary_market_country_id,p.shop_id,p.name FROM products p "
+                + "JOIN shops s ON s.id=p.shop_id WHERE p.id=? AND p.deleted_at IS NULL FOR UPDATE OF p",
+                rs -> rs.next() ? new Object[] {rs.getString(1), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
+                        rs.getString(4)} : null, productId);
+        if (product == null) {
+            throw notFound("PRODUCT_NOT_FOUND");
+        }
+        String status = (String) product[0];
+        UUID countryId = (UUID) product[1];
+        UUID shopId = (UUID) product[2];
+        requireModerator(actor, countryId);
+        boolean allowed = switch (normalized) {
+            case "APPROVE", "REJECT" -> "PENDING_REVIEW".equals(status);
+            default -> !Set.of("REMOVED", "ARCHIVED").contains(status);
+        };
+        if (!allowed) {
+            throw ShopSupport.conflict("PRODUCT_NOT_MODERATABLE_FROM_" + status);
+        }
+        String target = switch (normalized) {
+            case "APPROVE" -> "PUBLISHED";
+            case "REJECT" -> "REJECTED";
+            default -> "REMOVED";
+        };
+        jdbc.update("UPDATE products SET status=?,published_at=CASE WHEN ?='PUBLISHED' THEN COALESCE(published_at,now()) "
+                + "ELSE published_at END,updated_at=now() WHERE id=?", target, target, productId);
+        if ("PUBLISHED".equals(target)) {
+            // Settles PUBLISHED vs OUT_OF_STOCK exactly as a seller publish under AUTO_APPROVE does.
+            inventory.refreshProductStock(productId);
+        }
+        jdbc.update("INSERT INTO moderation_actions(moderator_id,country_id,target_type,target_id,action_type,reason,"
+                + "metadata) VALUES(?,?,'PRODUCT',?,?::moderation_action_type,?,?::jsonb)", actor, countryId, productId,
+                contentActionType(normalized), reason.trim(), ShopSupport.json(Map.of("shopId", shopId.toString())));
+        notifyShopOwner(shopId, "Listing " + pastTense(normalized) + ": " + product[3], reason.trim(),
+                "product-mod:" + productId + ":" + normalized + ":" + Instant.now().toEpochMilli());
+        audit(actor, "SHOP_PRODUCT_MODERATED", "PRODUCT", productId);
+    }
+
+    // ------------------------------------------------------------------ review moderation
+
+    public record PendingReview(UUID reviewId, String reviewType, UUID targetId, String targetName, UUID shopId,
+            String shopName, UUID reviewerUserId, int rating, String text, String status, Instant createdAt) {
+    }
+
+    /** Reviews awaiting review; {@code type} is PRODUCT (default) or SHOP. */
+    public Page<PendingReview> pendingReviews(UUID actor, String type, String cursor, Integer size) {
+        boolean global = requireQueueModerator(actor);
+        boolean shopReview = shopReviewType(type);
+        int limit = pageSize(size);
+        String[] c = ShopSupport.decodeCursor(cursor, "CREATED");
+        String select = shopReview
+                ? "SELECT r.id,r.shop_id,s.name,s.id,s.name,r.reviewer_user_id,r.rating,r.review_text,r.status,"
+                        + "r.created_at FROM shop_reviews r JOIN shops s ON s.id=r.shop_id "
+                : "SELECT r.id,r.product_id,p.name,s.id,s.name,r.reviewer_user_id,r.rating,r.review_text,r.status,"
+                        + "r.created_at FROM product_reviews r JOIN products p ON p.id=r.product_id "
+                        + "JOIN shops s ON s.id=p.shop_id ";
+        List<PendingReview> items = new ArrayList<>(jdbc.query(select + "WHERE r.status='PENDING_REVIEW' "
+                + countryScope("s.primary_market_country_id")
+                + (c == null ? "" : "AND (r.created_at,r.id)<(?::timestamptz,?) ")
+                + "ORDER BY r.created_at DESC,r.id DESC LIMIT ?",
+                (rs, i) -> new PendingReview(rs.getObject(1, UUID.class), shopReview ? "SHOP" : "PRODUCT",
+                        rs.getObject(2, UUID.class), rs.getString(3), rs.getObject(4, UUID.class), rs.getString(5),
+                        rs.getObject(6, UUID.class), rs.getInt(7), rs.getString(8), rs.getString(9),
+                        rs.getTimestamp(10).toInstant()), queueArgs(global, actor, c, limit)));
+        String next = null;
+        if (items.size() > limit) {
+            items = new ArrayList<>(items.subList(0, limit));
+            PendingReview last = items.getLast();
+            next = ShopSupport.cursor("CREATED", last.createdAt().toString(), last.reviewId());
+        }
+        return new Page<>(items, next);
+    }
+
+    /**
+     * APPROVE publishes a pending (or previously hidden) review; REJECT declines a pending one;
+     * HIDE takes a published review out of the catalogue; REMOVE is final. The seller is told
+     * when a review first becomes public.
+     */
+    @Transactional
+    public void moderateReview(UUID actor, String type, UUID reviewId, String action, String reason) {
+        boolean shopReview = shopReviewType(type);
+        String normalized = action == null ? "" : action.toUpperCase();
+        if (!REVIEW_ACTIONS.contains(normalized)) {
+            throw badRequest("INVALID_MODERATION_ACTION");
+        }
+        if (reason == null || reason.isBlank()) {
+            throw badRequest("REASON_REQUIRED");
+        }
+        Object[] review = jdbc.query(shopReview
+                ? "SELECT r.status,s.primary_market_country_id,s.id,s.seller_id FROM shop_reviews r "
+                        + "JOIN shops s ON s.id=r.shop_id WHERE r.id=? FOR UPDATE OF r"
+                : "SELECT r.status,s.primary_market_country_id,s.id,s.seller_id FROM product_reviews r "
+                        + "JOIN products p ON p.id=r.product_id JOIN shops s ON s.id=p.shop_id WHERE r.id=? FOR UPDATE OF r",
+                rs -> rs.next() ? new Object[] {rs.getString(1), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
+                        rs.getObject(4, UUID.class)} : null, reviewId);
+        if (review == null) {
+            throw notFound("REVIEW_NOT_FOUND");
+        }
+        String status = (String) review[0];
+        UUID countryId = (UUID) review[1];
+        requireModerator(actor, countryId);
+        String target = switch (normalized) {
+            case "APPROVE" -> Set.of("PENDING_REVIEW", "HIDDEN").contains(status) ? "PUBLISHED" : null;
+            case "REJECT" -> "PENDING_REVIEW".equals(status) ? "REJECTED" : null;
+            case "HIDE" -> "PUBLISHED".equals(status) ? "HIDDEN" : null;
+            default -> "REMOVED".equals(status) ? null : "REMOVED";
+        };
+        if (target == null) {
+            throw ShopSupport.conflict("REVIEW_NOT_MODERATABLE_FROM_" + status);
+        }
+        jdbc.update("UPDATE " + (shopReview ? "shop_reviews" : "product_reviews")
+                + " SET status=?,updated_at=now() WHERE id=?", target, reviewId);
+        jdbc.update("INSERT INTO moderation_actions(moderator_id,country_id,target_type,target_id,action_type,reason,"
+                + "metadata) VALUES(?,?,?::report_target_type,?,?::moderation_action_type,?,?::jsonb)", actor, countryId,
+                shopReview ? "SHOP_REVIEW" : "PRODUCT_REVIEW", reviewId, contentActionType(normalized), reason.trim(),
+                "{}");
+        if ("PUBLISHED".equals(target) && "PENDING_REVIEW".equals(status)) {
+            notifySellerOfReview((UUID) review[3], (UUID) review[2], reviewId);
+        }
+        audit(actor, "SHOP_REVIEW_MODERATED", shopReview ? "SHOP_REVIEW" : "PRODUCT_REVIEW", reviewId);
+    }
+
+    /** Tells the seller's recipients that a review of their shop or one of its products is now public. */
+    void notifySellerOfReview(UUID sellerId, UUID shopId, UUID reviewId) {
+        for (UUID recipient : policy.sellerRecipients(sellerId)) {
+            support.notify(recipient, "MARKETPLACE_ORDER_UPDATE", "New review",
+                    "A customer left a review. You can respond from your seller reviews.", "SHOP", shopId,
+                    "review-published:" + reviewId + ":" + recipient);
+        }
+    }
+
+    private static boolean shopReviewType(String type) {
+        String normalized = type == null ? "PRODUCT" : type.toUpperCase();
+        if (!Set.of("PRODUCT", "SHOP").contains(normalized)) {
+            throw badRequest("INVALID_REVIEW_TYPE");
+        }
+        return "SHOP".equals(normalized);
+    }
+
+    private static String contentActionType(String action) {
+        return switch (action) {
+            case "APPROVE" -> "APPROVE_CONTENT";
+            case "REJECT" -> "REJECT_LISTING";
+            case "HIDE" -> "HIDE_CONTENT";
+            default -> "REMOVE_CONTENT";
+        };
+    }
+
+    private static String pastTense(String action) {
+        return switch (action) {
+            case "APPROVE" -> "approved";
+            case "REJECT" -> "rejected";
+            case "SUSPEND" -> "suspended";
+            case "RESTRICT" -> "restricted";
+            case "REINSTATE" -> "reinstated";
+            case "HIDE" -> "hidden";
+            default -> "removed";
+        };
+    }
+
     public record CommissionRuleView(UUID id, UUID shopId, UUID categoryId, Integer basisPoints, Long fixedFeeMinor,
             String currencyCode, int priority, Instant effectiveFrom, Instant effectiveUntil, String status) {
     }
@@ -269,7 +528,7 @@ public class MarketplaceAdminService {
 
     @Transactional
     public CommissionRuleView createCommissionRule(UUID actor, CommissionRuleInput in) {
-        requireModerator(actor, null);
+        requireAdmin(actor);
         if ((in.basisPoints() == null) == (in.fixedFeeMinor() == null)) {
             throw badRequest("COMMISSION_RATE_REQUIRED");
         }
@@ -300,7 +559,7 @@ public class MarketplaceAdminService {
 
     @Transactional
     public void deactivateCommissionRule(UUID actor, UUID ruleId) {
-        requireModerator(actor, null);
+        requireAdmin(actor);
         if (jdbc.update("UPDATE marketplace_commission_rules SET status='INACTIVE' WHERE id=? AND status='ACTIVE'",
                 ruleId) == 0) {
             throw notFound("COMMISSION_RULE_NOT_FOUND");
@@ -318,18 +577,23 @@ public class MarketplaceAdminService {
         };
     }
 
-    private void notifyShopOwner(UUID shopId, String type, String title) {
-        // Seller notifications route through ShopSupport's notification helper with the
-        // seller-side recipient set already resolved by the shop record.
-        UUID ownerUser = jdbc.query("SELECT COALESCE(ms.owner_user_id,(SELECT min(bam.user_id) FROM "
-                + "business_account_members bam WHERE bam.business_account_id=ms.business_account_id "
-                + "AND bam.accepted_at IS NOT NULL AND bam.revoked_at IS NULL)) "
-                + "FROM shops s JOIN marketplace_sellers ms ON ms.id=s.seller_id WHERE s.id=?",
+    /**
+     * Moderation outcomes use the shared {@code MODERATION} notification type (V1 enum). Sending a
+     * value outside {@code notification_type} fails the cast and aborts the whole PostgreSQL
+     * transaction, so never derive the type from a status.
+     */
+    private void notifyShopOwner(UUID shopId, String title, String body, String dedupeKey) {
+        UUID sellerId = jdbc.query("SELECT seller_id FROM shops WHERE id=?",
                 rs -> rs.next() ? rs.getObject(1, UUID.class) : null, shopId);
-        support.notify(ownerUser, type, title, null, "SHOP", shopId, "shop-mod:" + shopId + ":" + type);
+        if (sellerId == null) {
+            return;
+        }
+        for (UUID recipient : policy.sellerRecipients(sellerId)) {
+            support.notify(recipient, "MODERATION", title, body, "SHOP", shopId, dedupeKey + ":" + recipient);
+        }
     }
 
-    private void audit(UUID actor, String actionKey, String targetType, UUID targetId) {
+    void audit(UUID actor, String actionKey, String targetType, UUID targetId) {
         jdbc.update("INSERT INTO audit_logs(actor_user_id,actor_type,action_key,target_type,target_id) "
                 + "VALUES(?,'ADMIN',?,?,?)", actor, actionKey, targetType, targetId);
     }

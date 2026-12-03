@@ -15,7 +15,20 @@ import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
 import { formatMoney, ShopEmpty } from "../components/shop-ui";
-import type { Cart } from "../types/shop-types";
+import type { Cart, CartItem } from "../types/shop-types";
+
+/** CartService line issue codes → buyer copy. Any issue blocks checkout. */
+function cartIssueMessage(item: CartItem): string | null {
+  switch (item.issue) {
+    case null: return null;
+    case "PRODUCT_UNAVAILABLE": return "No longer available";
+    case "NOT_AVAILABLE_IN_MARKET": return "Not sold in your country";
+    case "PRICE_UNAVAILABLE": return "No price in your currency";
+    case "OUT_OF_STOCK": return "Out of stock";
+    case "INSUFFICIENT_STOCK": return `Only ${item.availableQuantity} left — reduce the quantity`;
+    default: return item.issue.replaceAll("_", " ").toLowerCase();
+  }
+}
 
 export default function CartScreen() {
   const router = useRouter();
@@ -48,7 +61,7 @@ export default function CartScreen() {
     } catch (cause) {
       Alert.alert("Cart error", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
     }
-  }, [api]);
+  }, [api, market]);
 
   if (loading) return <LoadingScreen />;
 
@@ -70,12 +83,32 @@ export default function CartScreen() {
          !cart || cart.groups.length === 0 ? (
           <ShopEmpty icon="cart-outline" title="Your cart is empty"
             message="Browse the marketplace to find items you love."
-            action={<Pressable onPress={() => router.push("/(app)/(tabs)/" as never)}>
+            action={<Pressable onPress={() => router.navigate("/(app)/(tabs)/" as never)}>
               <ThemedText style={{ color: theme.primary }}>Start browsing</ThemedText>
             </Pressable>} />
         ) : (
           <>
-            <ScrollView contentContainerStyle={{ padding: 16, gap: 18, paddingBottom: 120 }}>
+            <ScrollView contentContainerStyle={{ padding: 16, gap: 18, paddingBottom: 150 }}>
+              {cart.hasIssues ? (
+                <View accessibilityRole="alert" style={{ flexDirection: "row", gap: 8, alignItems: "center",
+                  backgroundColor: theme.errorSurface, borderRadius: 12, padding: 12 }}>
+                  <Ionicons name="alert-circle-outline" size={18} color={theme.error} />
+                  <ThemedText type="small" style={{ color: theme.error, flex: 1 }}>
+                    Some items need attention before you can check out. Update or remove them below.
+                  </ThemedText>
+                </View>
+              ) : null}
+              {cart.otherCurrencyCarts.length > 0 ? (
+                <View style={{ flexDirection: "row", gap: 8, alignItems: "center",
+                  backgroundColor: theme.backgroundElement, borderRadius: 12, padding: 12 }}>
+                  <Ionicons name="information-circle-outline" size={18} color={theme.textSecondary} />
+                  <ThemedText type="small" style={{ color: theme.textSecondary, flex: 1 }}>
+                    You also have {cart.otherCurrencyCarts
+                      .map((c) => `${c.itemCount} item${c.itemCount === 1 ? "" : "s"} in ${c.currencyCode}`)
+                      .join(", ")} — those are checked out separately.
+                  </ThemedText>
+                </View>
+              ) : null}
               {cart.groups.map((group) => (
                 <View key={group.shopId} style={{ gap: 10 }}>
                   <Pressable
@@ -103,6 +136,11 @@ export default function CartScreen() {
                         <ThemedText type="small" style={{ color: theme.textSecondary }}>
                           {formatMoney(item.unitPrice)}
                         </ThemedText>
+                        {cartIssueMessage(item) ? (
+                          <ThemedText type="small" style={{ color: theme.error }}>
+                            {cartIssueMessage(item)}
+                          </ThemedText>
+                        ) : null}
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 14, marginTop: 4 }}>
                           <Pressable onPress={() => void updateQuantity(item.id, item.quantity - 1)}
                             accessibilityLabel="Decrease quantity" hitSlop={8}>
@@ -135,7 +173,7 @@ export default function CartScreen() {
                   {formatMoney(cart.subtotal)}
                 </ThemedText>
               </View>
-              <PrimaryButton label="Continue to checkout"
+              <PrimaryButton label="Continue to checkout" disabled={cart.hasIssues}
                 onPress={() => router.push(`/(app)/shop/checkout?market=${market?.countryId}` as never)} />
             </View>
           </>

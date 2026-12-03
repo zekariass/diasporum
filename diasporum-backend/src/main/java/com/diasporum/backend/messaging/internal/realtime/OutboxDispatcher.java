@@ -1,6 +1,7 @@
 package com.diasporum.backend.messaging.internal.realtime;
 
 import com.diasporum.backend.businessaccounts.BusinessAccountsApi;
+import com.diasporum.backend.social.SocialApi;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -42,12 +43,14 @@ public class OutboxDispatcher {
     private final AblyGateway ably;
     private final BusinessAccountsApi businesses;
     private final OutboxProperties props;
+    private final SocialApi social;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public OutboxDispatcher(JdbcTemplate jdbc,
             org.springframework.transaction.PlatformTransactionManager txm,
             AblyGateway ably, BusinessAccountsApi businesses,
-            OutboxProperties props) {
+            OutboxProperties props, SocialApi social) {
+        this.social = social;
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txm);
         this.ably = ably;
@@ -122,6 +125,7 @@ public class OutboxDispatcher {
         Set<UUID> recipients = switch (e.eventType()) {
             case "MATCHMAKING_MATCHED", "MATCHMAKING_UNMATCHED" ->
                     matchmakingRecipient(e, data);
+            case "NOTIFICATION_CREATED" -> notificationRecipient(e, data);
             default -> "USER".equals(e.aggregateType())
                     ? Set.of(e.aggregateId())
                     : recipientsFor(e.aggregateId(), e.eventType(), data);
@@ -138,6 +142,20 @@ public class OutboxDispatcher {
             ably.publish("user:" + userId, e.eventType(), data);
         }
         markPublished(e.id());
+    }
+
+    /**
+     * A notification badge ping goes to its recipient only, and is consumed
+     * silently when its actor and the recipient became a blocked pair before
+     * delivery. The actor id is internal routing data and is never published.
+     */
+    private Set<UUID> notificationRecipient(ClaimedEvent e, Map<String, Object> data) {
+        Object actor = data.remove("actorUserId");
+        if (actor != null && !social.canInteract(UUID.fromString(String.valueOf(actor)),
+                e.aggregateId())) {
+            return Set.of();
+        }
+        return Set.of(e.aggregateId());
     }
 
     /**
@@ -195,7 +213,10 @@ public class OutboxDispatcher {
                         out.add(user);
                     }
                 } else {
-                    out.addAll(businesses.activeMemberIds(biz));
+                    // Only messaging-capable members staff a business side —
+                    // a BILLING_MANAGER neither sees the inbox nor receives
+                    // its realtime events.
+                    out.addAll(businesses.messagingMemberIds(biz));
                 }
             }
         }

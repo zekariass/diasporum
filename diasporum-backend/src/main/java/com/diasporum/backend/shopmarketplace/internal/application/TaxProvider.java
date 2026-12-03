@@ -16,6 +16,31 @@ public interface TaxProvider {
 
     TaxResult calculate(TaxRequest request, Map<String, Object> configuration);
 
+    /** Whether paid orders must be filed with this provider as tax transactions (liability reporting). */
+    default boolean recordsTransactions() {
+        return false;
+    }
+
+    /**
+     * Files a paid order's committed calculation with the provider and returns the provider's
+     * transaction id. Only called when {@link #recordsTransactions()} is true; must be safe to
+     * retry under the same {@code idempotencyKey}.
+     */
+    default String recordTransaction(String providerCalculationId, String reference, String idempotencyKey) {
+        return null;
+    }
+
+    /**
+     * Partially reverses a recorded tax transaction after a refund and returns the provider's
+     * reversal id. {@code refundedAmountMinor} is the positive, tax-inclusive amount refunded.
+     * Only called when {@link #recordsTransactions()} is true; must be safe to retry under the
+     * same {@code idempotencyKey}, and {@code reference} is unique per reversal.
+     */
+    default String reverseTransaction(String providerTransactionId, String reference, long refundedAmountMinor,
+            String idempotencyKey) {
+        return null;
+    }
+
     record TaxAddress(String countryIso2, String postalCode, String city, String region, String line1) {
     }
 

@@ -4,7 +4,7 @@ Versioned Flyway migrations (`V{n}__{description}.sql`). Flyway owns the schema 
 there is no `ddl-auto` entity management and no JPA entities in the codebase.
 
 **Status:** populated and active. V1 is the v10.12 baseline; subsequent versions
-carry incremental feature/schema work (currently through V39).
+carry incremental feature/schema work (currently through V49).
 
 ## Rules
 
@@ -19,7 +19,12 @@ carry incremental feature/schema work (currently through V39).
    merge migrations out of order; never reuse a version number.
 5. Keep statements idempotent where the original schema delta uses them
    (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`), and preserve design comments.
-6. Verify against a disposable `postgis/postgis:17-3.5` container before
+6. `CREATE INDEX CONCURRENTLY` requires `spring.flyway.postgresql.transactional-lock: false`
+   (set in `application.yaml`). With the default transactional lock, Flyway's own lock
+   connection stays idle-in-transaction for the whole run and its snapshot blocks the
+   concurrent index build indefinitely (flyway issue #3497) — migrations hang, they
+   do not fail. Do not flip that setting back.
+7. Verify against a disposable `postgis/postgis:17-3.5` container before
    declaring a migration done — module integration tests replay seeds against
    fully-migrated databases, so rename nothing that seed scripts reference
    by name (e.g. `media_objects_purpose_check`).

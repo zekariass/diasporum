@@ -1,0 +1,74 @@
+/**
+ * Console section registry. Adding an admin surface = one entry here + one page at
+ * `app/admin-console/(dashboard)/{segment}/page.tsx`. Entries with `ready: false` show in
+ * the sidebar as "coming soon" so admins can see what is planned; flip the flag when the
+ * page lands.
+ */
+
+export type ConsoleIcon =
+  | "overview"
+  | "ads"
+  | "billing"
+  | "shop"
+  | "payments"
+  | "spare-bag"
+  | "ticketing"
+  | "community"
+  | "service"
+  | "taxonomy";
+
+export interface ConsoleSection {
+  /** URL segment under the console root; null for the overview. */
+  segment: string | null;
+  label: string;
+  icon: ConsoleIcon;
+  ready: boolean;
+  /** Backend surface it drives, for the overview cards. */
+  api?: string;
+  description?: string;
+}
+
+export const CONSOLE_SECTIONS: ConsoleSection[] = [
+  { segment: null, label: "Overview", icon: "overview", ready: true },
+  {
+    segment: "ads",
+    label: "Ad review",
+    icon: "ads",
+    ready: true,
+    api: "/admin/ads",
+    description: "Review submitted campaigns: creative, targeting and budget. Approve or reject with a reason.",
+  },
+  {
+    segment: "ad-pricing",
+    label: "Ad pricing",
+    icon: "ads",
+    ready: true,
+    api: "/admin/ads/rate-cards",
+    description: "Platform rate cards per country and charge model. Advertisers never set prices — these rates do.",
+  },
+  {
+    segment: "billing",
+    label: "Billing",
+    icon: "billing",
+    ready: true,
+    api: "/admin/billing",
+    description: "Extended-community feature entitlements per plan (read-only).",
+  },
+  { segment: "shop", label: "Shop", icon: "shop", ready: false, api: "/admin/shop" },
+  { segment: "payments", label: "Payments", icon: "payments", ready: false, api: "/admin/payments" },
+  { segment: "spare-bag", label: "Spare bag", icon: "spare-bag", ready: false, api: "/admin/spare-bag" },
+  { segment: "ticketing", label: "Ticketing", icon: "ticketing", ready: false, api: "/admin/ticketing" },
+  {
+    segment: "community-access",
+    label: "Community access",
+    icon: "community",
+    ready: false,
+    api: "/admin/community-access",
+  },
+  { segment: "service", label: "Services", icon: "service", ready: false, api: "/admin/service" },
+  { segment: "taxonomy", label: "Taxonomy", icon: "taxonomy", ready: false, api: "/admin/taxonomy" },
+];
+
+export function sectionHref(base: string, segment: string | null): string {
+  return segment ? `${base}/${segment}` : base;
+}

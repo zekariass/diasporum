@@ -33,8 +33,27 @@ public interface FeedApi {
      */
     Optional<String> helpStatus(UUID postId);
 
+    /**
+     * Hidden backing post for a dedicated ad creative: {@code is_sponsored}
+     * means it never appears in an organic listing, but it is still a real post
+     * that viewers can open and engage with (reactions, comments, shares,
+     * saves). Owned by the ads module — no posting billing, module gates or
+     * moderation restrictions apply (ads is already paid and review-gated).
+     *
+     * @return the new post id — stored on {@code ad_creatives.feed_post_id}
+     */
+    UUID createSponsoredPost(UUID authorId, String title, String body,
+            String linkUrl, List<UUID> mediaIds);
+
+    /** Syncs a backing post after its creative was edited (text, link, media). */
+    void updateSponsoredPost(UUID postId, String title, String body,
+            String linkUrl, List<UUID> mediaIds);
+
+    /** Soft-deletes a backing post when its creative is archived or removed. */
+    void deleteSponsoredPost(UUID postId);
+
     record PostView(UUID id, UUID authorId, UUID communityId, UUID countryId,
             String postType, String status, String visibilityScope,
-            String title, java.time.Instant publishedAt) {
+            String title, String body, java.time.Instant publishedAt) {
     }
 }

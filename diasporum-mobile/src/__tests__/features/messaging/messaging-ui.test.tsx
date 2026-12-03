@@ -71,7 +71,7 @@ describe('MessagesScreen', () => {
       if (path.startsWith('/api/v1/conversations?')) {
         return Promise.resolve({ items: [conversation()], nextCursor: null });
       }
-      if (path === '/api/v1/message-requests') return Promise.resolve([]);
+      if (path.startsWith('/api/v1/message-requests')) return Promise.resolve([]);
       return Promise.reject(new Error('unexpected ' + path));
     });
     await mount(<MessagesScreen />);
@@ -82,7 +82,7 @@ describe('MessagesScreen', () => {
 
   it('renders the derived Matched badge for an active match', async () => {
     mockClient.get.mockImplementation((path: string) =>
-      path === '/api/v1/message-requests'
+      path.startsWith('/api/v1/message-requests')
         ? Promise.resolve([])
         : Promise.resolve({ items: [conversation({ matched: true })], nextCursor: null }));
     await mount(<MessagesScreen />);
@@ -92,7 +92,7 @@ describe('MessagesScreen', () => {
 
   it('renders empty state with no conversations or requests', async () => {
     mockClient.get.mockImplementation((path: string) =>
-      path === '/api/v1/message-requests'
+      path.startsWith('/api/v1/message-requests')
         ? Promise.resolve([])
         : Promise.resolve({ items: [], nextCursor: null }));
     await mount(<MessagesScreen />);
@@ -101,11 +101,11 @@ describe('MessagesScreen', () => {
 
   it('renders error state with retry', async () => {
     mockClient.get.mockImplementation((path: string) =>
-      path === '/api/v1/message-requests'
+      path.startsWith('/api/v1/message-requests')
         ? Promise.resolve([])
         : Promise.reject(new ApiError({ code: 'NETWORK_ERROR', message: 'offline' })));
     await mount(<MessagesScreen />);
-    expect(await screen.findByText('Retry')).toBeTruthy();
+    expect(await screen.findByText('Try again')).toBeTruthy();
   });
 
   it('shows incoming requests and accepts one', async () => {
@@ -117,7 +117,7 @@ describe('MessagesScreen', () => {
       respondedAt: null,
     };
     mockClient.get.mockImplementation((path: string) =>
-      path === '/api/v1/message-requests'
+      path.startsWith('/api/v1/message-requests')
         ? Promise.resolve([request])
         : Promise.resolve({ items: [], nextCursor: null }));
     mockClient.post.mockResolvedValue({});
@@ -131,7 +131,7 @@ describe('MessagesScreen', () => {
 
   it('navigates to the thread on row press', async () => {
     mockClient.get.mockImplementation((path: string) =>
-      path === '/api/v1/message-requests'
+      path.startsWith('/api/v1/message-requests')
         ? Promise.resolve([])
         : Promise.resolve({ items: [conversation()], nextCursor: null }));
     await mount(<MessagesScreen />);
@@ -234,7 +234,8 @@ describe('ConversationScreen', () => {
         });
       }
       if (path.includes('/messages?')) {
-        return Promise.resolve({ items: [message(1)], nextCursor: null });
+        // The requester's opening message is already sent.
+        return Promise.resolve({ items: [message(1, { senderId: 'u1' })], nextCursor: null });
       }
       return Promise.reject(new Error('unexpected ' + path));
     });
@@ -242,5 +243,54 @@ describe('ConversationScreen', () => {
     await mount(<ConversationScreen />);
     expect(await screen.findByText(/Waiting for Ada Lovelace to accept/)).toBeTruthy();
     expect(screen.queryByLabelText('Send message')).toBeNull();
+  });
+
+  it('lets the requester write the single opening message of a new request', async () => {
+    mockClient.get.mockImplementation((path: string) => {
+      if (path === '/api/v1/conversations/conv-1') {
+        return Promise.resolve({
+          conversation: conversation({ status: 'REQUESTED', pendingRequestDirection: 'OUTGOING' }),
+          participants: [],
+        });
+      }
+      if (path.includes('/messages?')) {
+        return Promise.resolve({ items: [], nextCursor: null });
+      }
+      return Promise.reject(new Error('unexpected ' + path));
+    });
+    mockClient.post.mockImplementation((path: string) =>
+      path.endsWith('/messages')
+        ? Promise.resolve(message(1, { senderId: 'u1', body: 'hi there' }))
+        : Promise.resolve({}));
+    await mount(<ConversationScreen />);
+    const input = await screen.findByPlaceholderText('Write your opening message…');
+    await fireEvent.changeText(input, 'hi there');
+    await fireEvent.press(screen.getByLabelText('Send message'));
+    expect(await screen.findByText('hi there')).toBeTruthy();
+    // One opening message only — then the composer gives way to the waiting note.
+    await waitFor(() => expect(screen.queryByLabelText('Send message')).toBeNull());
+  });
+
+  it('drops a blocked send instead of offering an endless retry', async () => {
+    mockClient.get.mockImplementation((path: string) => {
+      if (path === '/api/v1/conversations/conv-1') {
+        return Promise.resolve({ conversation: conversation(), participants: [] });
+      }
+      if (path.includes('/messages?')) {
+        return Promise.resolve({ items: [message(1)], nextCursor: null });
+      }
+      return Promise.reject(new Error('unexpected ' + path));
+    });
+    mockClient.post.mockImplementation((path: string) =>
+      path.endsWith('/messages')
+        ? Promise.reject(new ApiError({ code: 'FORBIDDEN', httpStatus: 403, backendCode: 'BLOCKED' }))
+        : Promise.resolve({}));
+    await mount(<ConversationScreen />);
+    const input = await screen.findByLabelText('Message input');
+    await fireEvent.changeText(input, 'are you there?');
+    await fireEvent.press(screen.getByLabelText('Send message'));
+    expect(await screen.findByText("You can't message this person.")).toBeTruthy();
+    expect(screen.queryByText('Failed — tap to retry')).toBeNull();
+    expect(screen.queryByText('are you there?')).toBeNull();
   });
 });

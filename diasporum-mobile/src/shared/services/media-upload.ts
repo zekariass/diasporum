@@ -1,3 +1,6 @@
+import { File } from "expo-file-system";
+import { fetch as expoFetch } from "expo/fetch";
+
 import type { ApiClient } from "@/core/api/api-client";
 
 export interface MediaUploadSelection {
@@ -14,29 +17,29 @@ export async function uploadMedia(
   selection: MediaUploadSelection,
   purpose: string,
 ): Promise<string> {
-  const fileResponse = await fetch(selection.uri);
-  if (!fileResponse.ok) throw new Error("Could not read the selected file.");
-  const file = await fileResponse.blob();
+  // expo/fetch + File stream the bytes natively — RN fetch's blob() routes
+  // through base64 and fails on multi-MB videos with a network error.
+  const file = new File(selection.uri);
   const init = await client.post<{ assetId: string; uploadUrl: string }>(
     "/api/v1/media/uploads",
     {
       purpose,
       mimeType: selection.mimeType,
-      declaredSizeBytes: file.size,
+      declaredSizeBytes: file.size ?? undefined,
       durationMs: selection.durationMs,
     },
     { authenticated: true },
   );
   try {
-    const upload = await fetch(init.uploadUrl, {
+    const upload = await expoFetch(init.uploadUrl, {
       method: "PUT",
-      body: file,
+      body: file as unknown as BodyInit,
       headers: { "Content-Type": selection.mimeType },
     });
-    if (!upload.ok) throw new Error("File upload failed.");
+    if (!upload.ok) throw new Error(`File upload failed (${upload.status}).`);
     await client.post(
       `/api/v1/media/uploads/${init.assetId}/complete`,
-      { declaredSizeBytes: file.size, durationMs: selection.durationMs },
+      { declaredSizeBytes: file.size ?? undefined, durationMs: selection.durationMs },
       { authenticated: true },
     );
     return init.assetId;

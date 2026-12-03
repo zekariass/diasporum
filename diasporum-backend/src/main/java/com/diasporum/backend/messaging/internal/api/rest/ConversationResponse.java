@@ -26,7 +26,13 @@ public record ConversationResponse(UUID id, String contextType, UUID contextId,
     }
 
     static Map<String, Object> detail(ConversationView value, boolean matched,
-            Object participants) {
-        return Map.of("conversation", from(value, matched), "participants", participants);
+            Object participants, Object context) {
+        var out = new java.util.LinkedHashMap<String, Object>();
+        out.put("conversation", from(value, matched));
+        out.put("participants", participants);
+        if (context != null) {
+            out.put("context", context);
+        }
+        return out;
     }
 }

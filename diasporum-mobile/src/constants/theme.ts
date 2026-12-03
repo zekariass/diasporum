@@ -30,16 +30,30 @@ export const Colors = {
     warningSurface: '#FEF3C7',
     info: '#2563EB',
     infoSurface: '#DBEAFE',
+    /* Social design tokens — docs/design/social/SOCIAL_DESIGN_TOKENS.md §1.2 */
+    elevated: '#FFFFFF',
+    pressed: 'rgba(0,0,0,0.05)',
+    scrim: 'rgba(0,0,0,0.40)',
+    /** Placeholders / disabled labels — 4.83:1 on white (textMuted fails). */
+    textTertiary: '#6B7280',
+    divider: '#E5E7EB',
+    threadLine: '#DADCE0',
+    primaryPressed: '#6D28D9',
+    onPrimary: '#FFFFFF',
+    like: '#FF3040',
+    likeText: '#E11D48',
+    repost: '#15803D',
+    mediaPlaceholder: '#F0F0F3',
   },
   dark: {
     text: '#ffffff',
-    background: '#000000',
+    background: '#101010',
     surface: '#1A1825',
     backgroundElement: '#212225',
     backgroundSelected: '#2E3135',
     textSecondary: '#B0B4BA',
     textMuted: '#6B7280',
-    border: '#374151',
+    border: '#3A3A3C',
     /** Diasporum brand */
     primary: '#A78BFA',
     primaryLight: '#C4B5FD',
@@ -53,36 +67,38 @@ export const Colors = {
     warningSurface: '#78350F',
     info: '#60A5FA',
     infoSurface: '#1E3A8A',
+    /* Social design tokens — docs/design/social/SOCIAL_DESIGN_TOKENS.md §1.2 */
+    elevated: '#181818',
+    pressed: 'rgba(255,255,255,0.08)',
+    scrim: 'rgba(0,0,0,0.60)',
+    textTertiary: '#7A7D83',
+    divider: '#262626',
+    threadLine: '#333333',
+    primaryPressed: '#8B5CF6',
+    /** Dark primary is #A78BFA — text on it must be black (7.72:1). */
+    onPrimary: '#000000',
+    like: '#FF3040',
+    likeText: '#FF3040',
+    repost: '#4ADE80',
+    mediaPlaceholder: '#1A1A1A',
   },
 } as const;
 
 export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
 
-export const Fonts = Platform.select({
-  ios: {
-    /** iOS `UIFontDescriptorSystemDesignDefault` */
-    sans: 'system-ui',
-    /** iOS `UIFontDescriptorSystemDesignSerif` */
-    serif: 'ui-serif',
-    /** iOS `UIFontDescriptorSystemDesignRounded` */
-    rounded: 'ui-rounded',
-    /** iOS `UIFontDescriptorSystemDesignMonospaced` */
-    mono: 'ui-monospace',
-  },
-  default: {
-    sans: 'normal',
-    serif: 'serif',
-    rounded: 'normal',
-    mono: 'monospace',
-  },
-  web: {
-    sans: 'var(--font-display)',
-    serif: 'var(--font-serif)',
-    rounded: 'var(--font-rounded)',
-    mono: 'var(--font-mono)',
-  },
-});
+/** Inter weight faces loaded via @expo-google-fonts/inter. */
+export const Fonts = {
+  regular: 'Inter_400Regular',
+  medium: 'Inter_500Medium',
+  semiBold: 'Inter_600SemiBold',
+  bold: 'Inter_700Bold',
+  mono: Platform.select({ ios: 'ui-monospace', default: 'monospace' }) ?? 'monospace',
+} as const;
 
+/**
+ * @deprecated Use `Spacing` from `@/shared/theme/spacing` — this copy
+ * disagrees on `six` (64 here, 48 there). Kept until callers migrate.
+ */
 export const Spacing = {
   half: 2,
   one: 4,

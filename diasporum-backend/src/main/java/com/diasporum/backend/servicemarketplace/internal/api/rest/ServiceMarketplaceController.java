@@ -12,11 +12,13 @@ import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketpla
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.Engagement;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.LeadAccess;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.LeadInput;
+import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.LeadQuote;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.Page;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.Provider;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.ProviderInput;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.ProviderResponse;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.ProviderSearch;
+import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.PurchasedLead;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.Quote;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.QuoteInput;
 import com.diasporum.backend.servicemarketplace.internal.domain.ServiceMarketplaceModels.QuoteItemInput;
@@ -333,6 +335,13 @@ public class ServiceMarketplaceController {
         return responses.accessLead(principal.userId(), requestId, body);
     }
 
+    /** Server-computed price, ownership and credit eligibility before purchasing. */
+    @GetMapping("/requests/{requestId}/lead-access/quote")
+    public LeadQuote leadQuote(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID requestId, @RequestParam UUID serviceProviderId) {
+        return responses.leadQuote(principal.userId(), requestId, serviceProviderId);
+    }
+
     @GetMapping("/requests/{requestId}/lead-access")
     public LeadAccess requestLead(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID requestId, @RequestParam UUID serviceProviderId) {
@@ -397,6 +406,14 @@ public class ServiceMarketplaceController {
         return responses.declineResponse(principal.userId(), responseId);
     }
 
+    /** Purchased-lead history of one (or every) provider the caller manages, newest first. */
+    @GetMapping("/lead-access/me")
+    public Page<PurchasedLead> purchasedLeads(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestParam(required = false) UUID serviceProviderId,
+            @RequestParam(required = false) String cursor, @RequestParam(required = false) Integer size) {
+        return responses.purchasedLeads(principal.userId(), serviceProviderId, cursor, size);
+    }
+
     @GetMapping("/lead-access/{leadAccessId}")
     public LeadAccess leadAccess(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID leadAccessId) {
@@ -455,13 +472,30 @@ public class ServiceMarketplaceController {
                 p.createdAt(), p.updatedAt());
     }
 
-    private static RequestView requestView(ServiceRequest r) {
+    /**
+     * The customer's exact job location and address are contact details: only
+     * the owner sees them here. Providers get the location rounded to about a
+     * kilometre and the distance rounded up to whole kilometres; the precise
+     * address is released only through a purchased lead with contact details.
+     */
+    static RequestView requestView(ServiceRequest r) {
+        boolean owner = r.canManage();
         return new RequestView(r.id(), r.customerUserId(), r.customerDisplayName(),
                 r.serviceCategoryId(), r.categoryDisplayName(), r.repostedFromRequestId(), r.countryId(),
-                r.canManage() ? r.addressId() : null, r.latitude(), r.longitude(), r.title(),
+                owner ? r.addressId() : null, owner ? r.latitude() : coarse(r.latitude()),
+                owner ? r.longitude() : coarse(r.longitude()), r.title(),
                 r.description(), r.budgetMin(), r.budgetMax(), r.currencyCode(), r.preferredDate(),
-                r.status(), r.expiresAt(), r.publishedAt(), r.mediaIds(), r.distanceMeters(),
-                r.canManage(), r.createdAt(), r.updatedAt());
+                r.status(), r.expiresAt(), r.publishedAt(), r.mediaIds(),
+                owner ? r.distanceMeters() : coarseDistance(r.distanceMeters()),
+                owner, r.createdAt(), r.updatedAt());
+    }
+
+    static Double coarse(Double degrees) {
+        return degrees == null ? null : Math.round(degrees * 100d) / 100d;
+    }
+
+    static Double coarseDistance(Double meters) {
+        return meters == null ? null : Math.max(1, Math.ceil(meters / 1000d)) * 1000d;
     }
 
     public record DownloadUrlView(String downloadUrl) {

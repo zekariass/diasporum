@@ -3,6 +3,7 @@ package com.diasporum.backend.events.internal.application;
 import com.diasporum.backend.businessaccounts.BusinessAccountsApi;
 import com.diasporum.backend.businessaccounts.BusinessAccountsApi.AccountMembershipView;
 import com.diasporum.backend.community.CommunityApi;
+import com.diasporum.backend.community.CommunityApi.MembershipView;
 import com.diasporum.backend.identity.IdentityApi;
 import com.diasporum.backend.identity.IdentityApi.ProfileSummary;
 import com.diasporum.backend.media.MediaApi;
@@ -42,7 +43,8 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class EventService {
 
-    private static final Set<String> VISIBILITIES = Set.of("COMMUNITY", "COUNTRY");
+    private static final Set<String> VISIBILITIES = Set.of("COMMUNITY",
+            "SELECTED_COMMUNITIES", "COUNTRY", "ORIGIN");
     private static final Set<String> MODES = Set.of("IN_PERSON", "ONLINE_EXTERNAL");
     private static final Set<String> RSVP_INPUTS = Set.of("GOING", "INTERESTED",
             "NOT_GOING");
@@ -77,7 +79,8 @@ public class EventService {
     // =================== row types ===================
 
     public record EventRow(UUID id, UUID countryId, UUID communityId,
-            String visibilityScope, UUID organizerId, UUID ownerUserId,
+            String visibilityScope, UUID originCountryId, UUID organizerId,
+            UUID ownerUserId,
             UUID businessAccountId, UUID createdByUserId, UUID categoryId,
             UUID countryTopicCategoryId, String title, String description,
             String eventMode, Instant startsAt, Instant endsAt, String timezone,
@@ -94,10 +97,11 @@ public class EventService {
     public record ParticipantCounts(int going, int interested, int waitlisted) {
     }
 
-    /** List/detail item with viewer-dependent engagement flags. */
+    /** List/detail item with viewer-dependent engagement flags. soldOut is
+     * true for ticketed events with no currently purchasable ticket type. */
     public record EventItem(EventRow event, CategoryRow category,
             ParticipantCounts counts, String myRsvp, boolean saved,
-            boolean canManage) {
+            boolean canManage, boolean soldOut) {
     }
 
     public record EventPage(List<EventItem> items, String nextCursor) {
@@ -115,7 +119,8 @@ public class EventService {
     }
 
     private static final String COLS = "e.id,e.country_id,e.community_id,"
-            + "e.visibility_scope::text,e.organizer_id,e.owner_user_id,"
+            + "e.visibility_scope::text,e.origin_country_id,e.organizer_id,"
+            + "e.owner_user_id,"
             + "e.business_account_id,e.created_by_user_id,e.event_category_id,"
             + "e.country_topic_category_id,e.title,e.description,"
             + "e.event_mode::text,e.starts_at,e.ends_at,e.timezone,"
@@ -125,12 +130,26 @@ public class EventService {
             + " WHERE em.event_id=e.id AND em.is_cover LIMIT 1) AS cover_media_id,"
             + "e.linked_voice_room_id AS voice_room_id";
 
+    /** Sold-out flag for list queries — mirrors the buyer-side availability
+     * rule: ticketed event with at least one active ticket type and none
+     * inside its sales window with stock left. The first EXISTS keeps
+     * ticketed events with zero active types from reading as sold out — the
+     * detail screen treats those as unticketed. */
+    private static final String SOLD_OUT = "(e.is_ticketed"
+            + " AND EXISTS(SELECT 1 FROM event_ticket_types tt"
+            + " WHERE tt.event_id=e.id AND tt.is_active)"
+            + " AND NOT EXISTS(SELECT 1 FROM event_ticket_types tt"
+            + " WHERE tt.event_id=e.id AND tt.is_active"
+            + " AND tt.sales_start_at<=now() AND tt.sales_end_at>now()"
+            + " AND tt.quantity_sold+tt.quantity_reserved<tt.quantity_total))";
+
     private static EventRow event(java.sql.ResultSet rs, int i)
             throws java.sql.SQLException {
         return new EventRow(rs.getObject("id", UUID.class),
                 rs.getObject("country_id", UUID.class),
                 rs.getObject("community_id", UUID.class),
                 rs.getString("visibility_scope"),
+                rs.getObject("origin_country_id", UUID.class),
                 rs.getObject("organizer_id", UUID.class),
                 rs.getObject("owner_user_id", UUID.class),
                 rs.getObject("business_account_id", UUID.class),
@@ -229,9 +248,12 @@ public class EventService {
     }
 
     /** Visibility rule: community-scope events need active membership in the
-     * event's community; country-scope events need a matching current country —
-     * the destination country is the hard boundary and community membership
-     * never broadens it. Managers always see their own events, incl. drafts. */
+     * event's community; country-scope events need a matching current country
+     * and origin-scope events a matching profile origin — the country snapshots
+     * are the hard boundary and community membership never broadens them.
+     * Selected-scope events need active membership in any listed community
+     * (the host is always listed). Managers always see their own events,
+     * incl. drafts. */
     public boolean canView(UUID viewer, EventRow e) {
         if ("DELETED".equals(e.status())) {
             return false;
@@ -250,7 +272,34 @@ public class EventService {
             var p = identity.profileSummary(viewer).orElse(null);
             return p != null && e.countryId().equals(p.currentCountryId());
         }
+        if ("ORIGIN".equals(e.visibilityScope())) {
+            var p = identity.profileSummary(viewer).orElse(null);
+            return p != null && e.originCountryId() != null
+                    && e.originCountryId().equals(p.originCountryId());
+        }
+        if ("SELECTED_COMMUNITIES".equals(e.visibilityScope())) {
+            return targetsMember(viewer, e.id());
+        }
         return false;
+    }
+
+    /** True when the viewer holds an active membership in any community the
+     *  event explicitly targets (event_listing_communities). */
+    private boolean targetsMember(UUID viewer, UUID eventId) {
+        var memberIds = community.membershipsOf(viewer).stream()
+                .map(MembershipView::communityId)
+                .collect(Collectors.toSet());
+        if (memberIds.isEmpty()) {
+            return false;
+        }
+        String ph = String.join(",", java.util.Collections.nCopies(
+                memberIds.size(), "?"));
+        var args = new ArrayList<Object>();
+        args.add(eventId);
+        args.addAll(memberIds);
+        return !jdbc.queryForList("SELECT 1 FROM event_listing_communities"
+                + " WHERE event_id=? AND community_id IN (" + ph + ") LIMIT 1",
+                Integer.class, args.toArray()).isEmpty();
     }
 
     private EventRow requireEvent(UUID id) {
@@ -297,11 +346,11 @@ public class EventService {
 
     @Transactional
     public EventItem create(UUID actor, UUID communityId, String visibilityScope,
-            UUID categoryId, UUID countryTopicCategoryId, String title,
-            String description, String eventMode, Instant startsAt, Instant endsAt,
-            String timezone, String locationName, String externalUrl,
-            Integer capacity, UUID coverMediaId, UUID businessAccountId,
-            boolean draft) {
+            List<UUID> communityIds, UUID categoryId, UUID countryTopicCategoryId,
+            String title, String description, String eventMode, Instant startsAt,
+            Instant endsAt, String timezone, String locationName,
+            String externalUrl, Integer capacity, UUID coverMediaId,
+            UUID businessAccountId, boolean draft) {
         if (!community.isActiveMember(actor, communityId)) {
             throw forbidden("NOT_A_MEMBER");
         }
@@ -316,6 +365,19 @@ public class EventService {
         if (!VISIBILITIES.contains(visibilityScope)) {
             throw bad("INVALID_VISIBILITY");
         }
+        // The explicit audience: the organising community is always listed so a
+        // host can never lock its own members out; extra targets require the
+        // organiser's active membership — same publish rule as the host itself.
+        List<UUID> targets = List.of();
+        if ("SELECTED_COMMUNITIES".equals(visibilityScope)) {
+            targets = validateTargets(actor, communityId, communityIds);
+        } else if (communityIds != null && !communityIds.isEmpty()) {
+            throw bad("COMMUNITIES_REQUIRE_SELECTED_SCOPE");
+        }
+        // ORIGIN snapshots the organising community's origin country — the same
+        // derivation as country_id/destination, evaluated at creation.
+        UUID originId = "ORIGIN".equals(visibilityScope)
+                ? c.originCountryId() : null;
         if (eventMode == null || !MODES.contains(eventMode)) {
             // ONLINE_VOICE references a Diasporum voice room (events.voice_room_id,
             // see V5) and requires the Voice Rooms milestone — still rejected.
@@ -345,25 +407,59 @@ public class EventService {
         UUID id = UUID.randomUUID();
         String status = draft ? "DRAFT" : "PUBLISHED";
         jdbc.update("INSERT INTO events(id,country_id,community_id,"
-                        + "visibility_scope,organizer_id,event_category_id,"
-                        + "country_topic_category_id,title,description,event_mode,"
-                        + "starts_at,ends_at,timezone,location_name,external_url,"
-                        + "capacity,status,published_at,owner_user_id,"
-                        + "business_account_id,created_by_user_id)"
-                        + " VALUES(?,?,?,?::visibility_scope,?,?,?,?,?,?::event_mode,"
-                        + "?,?,?,?,?,?,?::content_status,?,?,?,?)",
-                id, c.destinationCountryId(), communityId, visibilityScope, actor,
-                categoryId, countryTopicCategoryId, title, description, eventMode,
-                Timestamp.from(startsAt), endsAt == null ? null : Timestamp.from(endsAt),
-                timezone, locationName, externalUrl, capacity, status,
+                        + "visibility_scope,origin_country_id,organizer_id,"
+                        + "event_category_id,country_topic_category_id,title,"
+                        + "description,event_mode,starts_at,ends_at,timezone,"
+                        + "location_name,external_url,capacity,status,"
+                        + "published_at,owner_user_id,business_account_id,"
+                        + "created_by_user_id)"
+                        + " VALUES(?,?,?,?::visibility_scope,?,?,?,?,?,?,"
+                        + "?::event_mode,?,?,?,?,?,?,?::content_status,?,?,?,?)",
+                id, c.destinationCountryId(), communityId, visibilityScope,
+                originId, actor, categoryId, countryTopicCategoryId, title,
+                description, eventMode, Timestamp.from(startsAt),
+                endsAt == null ? null : Timestamp.from(endsAt), timezone,
+                locationName, externalUrl, capacity, status,
                 draft ? null : Timestamp.from(Instant.now()),
                 business == null ? actor : null,
                 business == null ? null : business.accountId(), actor);
+        for (UUID target : targets) {
+            jdbc.update("INSERT INTO event_listing_communities(event_id,"
+                    + "community_id) VALUES(?,?)", id, target);
+        }
         if (cover != null) {
             jdbc.update("INSERT INTO event_media(event_id,media_id,sort_order,"
                     + "is_cover) VALUES(?,?,0,true)", id, cover);
         }
         return detail(actor, id);
+    }
+
+    /**
+     * Validates an explicit audience list: non-empty, deduplicated (host
+     * first), every target an active community the actor is an active member
+     * of. Returns the full listing set — host included — in stable order.
+     */
+    private List<UUID> validateTargets(UUID actor, UUID hostCommunityId,
+            List<UUID> communityIds) {
+        if (communityIds == null || communityIds.isEmpty()) {
+            throw bad("COMMUNITIES_REQUIRED");
+        }
+        var targets = new java.util.LinkedHashSet<UUID>();
+        targets.add(hostCommunityId);
+        for (UUID id : communityIds) {
+            if (!targets.add(id)) {
+                continue;
+            }
+            CommunityView t = taxonomy.findCommunityById(id).orElseThrow(
+                    () -> bad("COMMUNITY_NOT_FOUND"));
+            if (!t.active()) {
+                throw bad("COMMUNITY_INACTIVE");
+            }
+            if (!community.isActiveMember(actor, id)) {
+                throw forbidden("NOT_A_MEMBER");
+            }
+        }
+        return List.copyOf(targets);
     }
 
     private void validateContent(String title, String description, String eventMode,
@@ -438,7 +534,8 @@ public class EventService {
      */
     @Transactional
     public EventItem update(UUID actor, UUID eventId, String visibilityScope,
-            String title, String description, String eventMode, Instant startsAt,
+            List<UUID> communityIds, String title, String description,
+            String eventMode, Instant startsAt,
             Instant endsAt, boolean clearEndsAt, String timezone,
             String locationName, String externalUrl, Integer capacity,
             UUID categoryId, UUID countryTopicCategoryId,
@@ -452,6 +549,29 @@ public class EventService {
                     "EVENT_NOT_FOUND");
         }
         validateVisibilityChange(actor, e, visibilityScope);
+        String newScope = visibilityScope == null
+                ? e.visibilityScope() : visibilityScope;
+        if (communityIds != null && !"SELECTED_COMMUNITIES".equals(newScope)) {
+            throw bad("COMMUNITIES_REQUIRE_SELECTED_SCOPE");
+        }
+        // Switching to an explicit audience always requires a fresh target
+        // list; staying on the scope without ids keeps the stored rows.
+        List<UUID> targets = null;
+        if ("SELECTED_COMMUNITIES".equals(newScope)) {
+            if (communityIds != null) {
+                targets = validateTargets(actor, e.communityId(), communityIds);
+            } else if (!"SELECTED_COMMUNITIES".equals(e.visibilityScope())) {
+                throw bad("COMMUNITIES_REQUIRED");
+            }
+        }
+        // ORIGIN needs the snapshot — derive it from the host community when a
+        // pre-existing row is re-scoped.
+        UUID newOriginId = e.originCountryId();
+        if ("ORIGIN".equals(newScope) && newOriginId == null) {
+            newOriginId = taxonomy.findCommunityById(e.communityId())
+                    .orElseThrow(() -> bad("COMMUNITY_NOT_FOUND"))
+                    .originCountryId();
+        }
         Instant now = Instant.now();
         boolean started = e.startsAt() != null && e.startsAt().isBefore(now);
         boolean reschedules = startsAt != null || endsAt != null || clearEndsAt;
@@ -514,13 +634,28 @@ public class EventService {
         jdbc.update("UPDATE events SET title=?,description=?,event_mode=?::event_mode,"
                         + "starts_at=?,ends_at=?,timezone=?,location_name=?,"
                         + "external_url=?,capacity=?,event_category_id=?,"
-                        + "country_topic_category_id=?,"
+                        + "country_topic_category_id=?,origin_country_id=?,"
                         + (visibilityScope == null ? ""
                                 : "visibility_scope=?::visibility_scope,")
                         + "updated_at=now() WHERE id=?",
                 buildUpdateArgs(eventId, newTitle, newDescription, newMode,
                         newStarts, newEnds, newTz, newLocation, newUrl,
-                        newCapacity, newCategory, newTopic, visibilityScope));
+                        newCapacity, newCategory, newTopic, newOriginId,
+                        visibilityScope));
+        // Listing rows mirror the resulting scope exactly: replaced when a
+        // fresh list arrives, dropped when the audience stops being explicit.
+        if (targets != null) {
+            jdbc.update("DELETE FROM event_listing_communities WHERE event_id=?",
+                    eventId);
+            for (UUID target : targets) {
+                jdbc.update("INSERT INTO event_listing_communities(event_id,"
+                        + "community_id) VALUES(?,?)", eventId, target);
+            }
+        } else if (!"SELECTED_COMMUNITIES".equals(newScope)
+                && "SELECTED_COMMUNITIES".equals(e.visibilityScope())) {
+            jdbc.update("DELETE FROM event_listing_communities WHERE event_id=?",
+                    eventId);
+        }
         // Capacity increase frees waitlisted spots — promote in FIFO order
         // while seats remain. The row lock held for this transaction keeps
         // concurrent RSVP writers out until the promotion is done.
@@ -569,7 +704,7 @@ public class EventService {
             String description, String mode, Instant startsAt, Instant endsAt,
             String timezone, String locationName, String externalUrl,
             Integer capacity, UUID categoryId, UUID countryTopicCategoryId,
-            String visibilityScope) {
+            UUID originCountryId, String visibilityScope) {
         List<Object> args = new ArrayList<>();
         args.add(title);
         args.add(description);
@@ -582,6 +717,7 @@ public class EventService {
         args.add(capacity);
         args.add(categoryId);
         args.add(countryTopicCategoryId);
+        args.add(originCountryId);
         if (visibilityScope != null) {
             args.add(visibilityScope);
         }
@@ -591,11 +727,11 @@ public class EventService {
 
     /**
      * Visibility switch rules: organizer/manager only (caller enforced),
-     * before start, and the target scope must be reachable — COMMUNITY scope
-     * requires the actor to remain an active member of the event's community,
-     * COUNTRY scope requires an event country (set from the community's
-     * destination country at creation). Switching COMMUNITY→COUNTRY widens
-     * the audience to the event's country deliberately, at the organizer's
+     * before start, and the target scope must be reachable — member-scoped
+     * modes (COMMUNITY/SELECTED_COMMUNITIES/ORIGIN) require the actor to
+     * remain an active member of the event's organising community, COUNTRY
+     * scope requires an event country (set from the community's destination
+     * country at creation). Widening is deliberate, at the organizer's
      * request — never beyond it, and drafts stay organizer-only.
      */
     private void validateVisibilityChange(UUID actor, EventRow e,
@@ -608,7 +744,7 @@ public class EventService {
             throw bad("INVALID_VISIBILITY");
         }
         if (e.communityId() != null
-                && "COMMUNITY".equals(visibilityScope)
+                && !"COUNTRY".equals(visibilityScope)
                 && !community.isActiveMember(actor, e.communityId())) {
             throw forbidden("NOT_A_MEMBER");
         }
@@ -718,7 +854,14 @@ public class EventService {
         var my = myRsvp(viewer, eventId);
         boolean saved = isSaved(viewer, eventId);
         return new EventItem(e, category, counts, my, saved,
-                canManage(viewer, e));
+                canManage(viewer, e), soldOut(eventId));
+    }
+
+    /** Per-event sold-out evaluation — same rule as the SOLD_OUT list column. */
+    private boolean soldOut(UUID eventId) {
+        var flag = jdbc.queryForObject("SELECT " + SOLD_OUT
+                + " FROM events e WHERE e.id=?", Boolean.class, eventId);
+        return Boolean.TRUE.equals(flag);
     }
 
     public UUID coverMediaId(UUID eventId) {
@@ -737,10 +880,11 @@ public class EventService {
     }
 
     /**
-     * Discovery: upcoming published, non-cancelled events visible to the
-     * viewer — country-scope events in the viewer's current country plus
-     * community events of the viewer's active memberships. Cursor pagination
-     * ordered by starts_at, id.
+     * Discovery: non-expired published, non-cancelled events visible to the
+     * viewer — country-scope events in the viewer's current country,
+     * origin-scope events matching the viewer's profile origin, selected-scope
+     * events listing one of the viewer's active memberships, and community
+     * events of those memberships. Cursor pagination ordered by starts_at, id.
      */
     public EventPage discover(UUID viewer, UUID communityId, String scope,
             UUID categoryId, UUID topicCategoryId, String mode, String location,
@@ -750,40 +894,63 @@ public class EventService {
         args.add(viewer);                              // my.user_id / save join
         args.add(viewer);
         String where = " WHERE e.status='PUBLISHED' AND e.cancelled_at IS NULL";
-        var country = identity.profileSummary(viewer)
-                .map(ProfileSummary::currentCountryId).orElse(null);
+        var profile = identity.profileSummary(viewer).orElse(null);
+        var country = profile == null ? null : profile.currentCountryId();
+        var origin = profile == null ? null : profile.originCountryId();
         if (communityId != null) {
             if (!community.canAccess(viewer, communityId)) {
                 throw forbidden("NOT_A_MEMBER");
             }
             // Community listings still honour the country boundary: members
-            // abroad see the community's COMMUNITY events only.
-            where += " AND e.community_id=? AND (e.visibility_scope='COMMUNITY'";
+            // abroad see the community's COMMUNITY events only. Selected-scope
+            // events surface wherever the community is listed; origin-scope
+            // events reach every community sharing the event's origin.
+            where += " AND ((e.community_id=? AND e.visibility_scope='COMMUNITY')";
             args.add(communityId);
             if (country != null) {
-                where += " OR (e.visibility_scope='COUNTRY' AND e.country_id=?)";
+                where += " OR (e.community_id=? AND e.visibility_scope='COUNTRY'"
+                        + " AND e.country_id=?)";
+                args.add(communityId);
                 args.add(country);
+            }
+            where += " OR (e.visibility_scope='SELECTED_COMMUNITIES' AND EXISTS("
+                    + "SELECT 1 FROM event_listing_communities el"
+                    + " WHERE el.event_id=e.id AND el.community_id=?))";
+            args.add(communityId);
+            var hostOrigin = taxonomy.findCommunityById(communityId)
+                    .map(CommunityView::originCountryId).orElse(null);
+            if (hostOrigin != null) {
+                where += " OR (e.visibility_scope='ORIGIN'"
+                        + " AND e.origin_country_id=?)";
+                args.add(hostOrigin);
             }
             where += ")";
         } else {
             var memberships = community.membershipsOf(viewer);
-            String communityFilter;
-            if (memberships.isEmpty()) {
-                communityFilter = "FALSE";
-            } else {
-                String ph = String.join(",", java.util.Collections.nCopies(
-                        memberships.size(), "?"));
-                communityFilter = "e.visibility_scope='COMMUNITY'"
-                        + " AND e.community_id IN (" + ph + ")";
-            }
-            String countryFilter = country == null
-                    ? "FALSE" : "e.visibility_scope='COUNTRY' AND e.country_id=?";
-            where += " AND (" + countryFilter + " OR " + communityFilter + ")";
-            // Placeholder order mirrors the SQL text: country first, then ids.
+            var parts = new ArrayList<String>();
             if (country != null) {
+                parts.add("e.visibility_scope='COUNTRY' AND e.country_id=?");
                 args.add(country);
             }
-            memberships.forEach(m -> args.add(m.communityId()));
+            if (origin != null) {
+                parts.add("e.visibility_scope='ORIGIN'"
+                        + " AND e.origin_country_id=?");
+                args.add(origin);
+            }
+            if (!memberships.isEmpty()) {
+                String ph = String.join(",", java.util.Collections.nCopies(
+                        memberships.size(), "?"));
+                parts.add("e.visibility_scope='COMMUNITY'"
+                        + " AND e.community_id IN (" + ph + ")");
+                parts.add("e.visibility_scope='SELECTED_COMMUNITIES' AND EXISTS("
+                        + "SELECT 1 FROM event_listing_communities el"
+                        + " WHERE el.event_id=e.id AND el.community_id IN ("
+                        + ph + "))");
+                memberships.forEach(m -> args.add(m.communityId()));
+                memberships.forEach(m -> args.add(m.communityId()));
+            }
+            where += " AND (" + (parts.isEmpty() ? "FALSE"
+                    : String.join(" OR ", parts)) + ")";
         }
         if (scope != null && VISIBILITIES.contains(scope)) {
             where += " AND e.visibility_scope=?";
@@ -806,7 +973,9 @@ public class EventService {
             args.add("%" + location.trim() + "%");
         }
         Instant effectiveFrom = from != null ? from : Instant.now();
-        where += " AND e.starts_at >= ?";
+        // An event stays listed until it is over — ends_at when set,
+        // otherwise its start instant.
+        where += " AND COALESCE(e.ends_at,e.starts_at) >= ?";
         args.add(Timestamp.from(effectiveFrom));
         if (to != null) {
             where += " AND e.starts_at <= ?";
@@ -834,7 +1003,8 @@ public class EventService {
                         + "(SELECT count(*) FROM event_rsvps r WHERE r.event_id=e.id"
                         + " AND r.status='WAITLISTED') AS waitlisted_count,"
                         + "my.status::text AS my_rsvp,"
-                        + "(s.user_id IS NOT NULL) AS saved"
+                        + "(s.user_id IS NOT NULL) AS saved,"
+                        + SOLD_OUT + " AS sold_out"
                         + " FROM events e"
                         + " JOIN event_categories c ON c.id=e.event_category_id"
                         + " LEFT JOIN event_rsvps my ON my.event_id=e.id"
@@ -843,7 +1013,8 @@ public class EventService {
                         + " AND s.user_id=?" + where
                         + " ORDER BY e.starts_at,e.id LIMIT ?",
                 (rs, i) -> new Listed(event(rs, i), cat(rs), counts(rs),
-                        rs.getString("my_rsvp"), rs.getBoolean("saved")),
+                        rs.getString("my_rsvp"), rs.getBoolean("saved"),
+                        rs.getBoolean("sold_out")),
                 args.toArray());
         return page(rows, limit);
     }
@@ -856,8 +1027,23 @@ public class EventService {
                 null, null, cursor, size);
     }
 
+    /** The explicit audience of a SELECTED_COMMUNITIES event — host first.
+     *  Empty for every other scope; names resolve through the taxonomy API so
+     *  this module never touches the communities table. */
+    public List<CommunityView> targetCommunities(UUID eventId) {
+        var ids = jdbc.queryForList("SELECT community_id"
+                        + " FROM event_listing_communities WHERE event_id=?"
+                        + " ORDER BY created_at,community_id",
+                UUID.class, eventId);
+        return ids.stream()
+                .map(id -> taxonomy.findCommunityById(id).orElse(null))
+                .filter(java.util.Objects::nonNull)
+                .toList();
+    }
+
     private record Listed(EventRow event, CategoryRow category,
-            ParticipantCounts counts, String myRsvp, boolean saved) {
+            ParticipantCounts counts, String myRsvp, boolean saved,
+            boolean soldOut) {
     }
 
     private EventPage page(List<Listed> rows, int limit) {
@@ -869,7 +1055,7 @@ public class EventService {
         }
         return new EventPage(rows.stream()
                 .map(r -> new EventItem(r.event(), r.category(), r.counts(),
-                        r.myRsvp(), r.saved(), false))
+                        r.myRsvp(), r.saved(), false, r.soldOut()))
                 .toList(), next);
     }
 
@@ -1174,7 +1360,7 @@ public class EventService {
                         + "(SELECT count(*) FROM event_rsvps r WHERE r.event_id=e.id"
                         + " AND r.status='WAITLISTED') AS waitlisted_count,"
                         + "my.status::text AS my_rsvp,"
-                        + "TRUE AS saved"
+                        + "TRUE AS saved," + SOLD_OUT + " AS sold_out"
                         + " FROM event_saves s"
                         + " JOIN events e ON e.id=s.event_id"
                         + " JOIN event_categories c ON c.id=e.event_category_id"
@@ -1188,14 +1374,16 @@ public class EventService {
                         + " ORDER BY s.created_at DESC,s.event_id DESC"
                         + " LIMIT ? OFFSET ?",
                 (rs, i) -> new Listed(event(rs, i), cat(rs), counts(rs),
-                        rs.getString("my_rsvp"), true),
+                        rs.getString("my_rsvp"), true,
+                        rs.getBoolean("sold_out")),
                 args.toArray());
         return Map.of("items", rows.stream()
                 // The SQL predicate is a superset; canView applies the exact
                 // rule (manager roles, country match, membership state).
                 .filter(r -> canView(viewer, r.event()))
                 .map(r -> new EventItem(r.event(), r.category(), r.counts(),
-                        r.myRsvp(), true, canManage(viewer, r.event())))
+                        r.myRsvp(), true, canManage(viewer, r.event()),
+                        r.soldOut()))
                 .toList(), "page", page, "size", size);
     }
 
@@ -1248,19 +1436,20 @@ public class EventService {
                         + " AND rr.status='WAITLISTED') AS waitlisted_count,"
                         + (participating ? "r.status::text AS my_rsvp"
                                 : "NULL AS my_rsvp")
-                        + ",FALSE AS saved"
+                        + ",FALSE AS saved," + SOLD_OUT + " AS sold_out"
                         + " FROM events e"
                         + " JOIN event_categories c ON c.id=e.event_category_id"
                         + scope
                         + (participating ? " WHERE e.status<>'DELETED'" : "")
                         + " ORDER BY e.starts_at,e.id LIMIT ? OFFSET ?",
                 (rs, i) -> new Listed(event(rs, i), cat(rs), counts(rs),
-                        rs.getString("my_rsvp"), rs.getBoolean("saved")),
+                        rs.getString("my_rsvp"), rs.getBoolean("saved"),
+                        rs.getBoolean("sold_out")),
                 args.toArray());
         return Map.of("items", rows.stream()
                 .map(r -> new EventItem(r.event(), r.category(), r.counts(),
                         r.myRsvp(), isSaved(viewer, r.event().id()),
-                        canManage(viewer, r.event())))
+                        canManage(viewer, r.event()), r.soldOut()))
                 .toList(), "page", page, "size", size);
     }
 

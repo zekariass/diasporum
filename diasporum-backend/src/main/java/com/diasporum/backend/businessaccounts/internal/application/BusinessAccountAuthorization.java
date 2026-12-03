@@ -12,12 +12,12 @@ public final class BusinessAccountAuthorization {
 
     public static Capabilities capabilitiesFor(String role) {
         return switch (role) {
-            case "OWNER" -> new Capabilities(true, true, true, true, true);
-            case "ADMINISTRATOR" -> new Capabilities(true, true, true, false, true);
-            case "EDITOR" -> new Capabilities(true, false, false, false, false);
-            case "LISTING_MANAGER" -> new Capabilities(false, true, false, false, false);
-            case "BILLING_MANAGER" -> new Capabilities(false, false, false, true, false);
-            default -> new Capabilities(false, false, false, false, false);
+            case "OWNER" -> new Capabilities(true, true, true, true, true, true);
+            case "ADMINISTRATOR" -> new Capabilities(true, true, true, false, true, true);
+            case "EDITOR" -> new Capabilities(true, false, false, false, false, true);
+            case "LISTING_MANAGER" -> new Capabilities(false, true, false, false, false, true);
+            case "BILLING_MANAGER" -> new Capabilities(false, false, false, true, false, false);
+            default -> new Capabilities(false, false, false, false, false, false);
         };
     }
 
@@ -38,6 +38,11 @@ public final class BusinessAccountAuthorization {
         };
     }
 
+    /** Whether the role may use direct messaging on behalf of the account. */
+    public static boolean messagingCapable(String role) {
+        return capabilitiesFor(role).messaging();
+    }
+
     /** Roles a pending invitation may carry; OWNER must always be accepted. */
     public static boolean invitable(String role) {
         return switch (role) {
@@ -51,6 +56,13 @@ public final class BusinessAccountAuthorization {
             boolean manageListings,
             boolean manageTeam,
             boolean manageBilling,
-            boolean manageSettings) {
+            boolean manageSettings,
+            /**
+             * Customer-facing messaging: read and reply to the account's
+             * direct-message conversations. Finance-only roles
+             * (BILLING_MANAGER) are excluded; they neither see the business
+             * inbox nor may send as the business.
+             */
+            boolean messaging) {
     }
 }

@@ -79,6 +79,25 @@ abstract class DirectorySupport {
         }
     }
 
+    static String encodeRelevanceCursor(double rating, int reviewCount,
+            Instant createdAt, UUID id) {
+        return encode(rating + "|" + reviewCount + "|" + createdAt + "|" + id);
+    }
+
+    static RelevanceCursor decodeRelevanceCursor(String cursor) {
+        try {
+            String[] parts = decode(cursor).split("\\|", -1);
+            if (parts.length != 4) {
+                throw new IllegalArgumentException();
+            }
+            return new RelevanceCursor(Double.parseDouble(parts[0]),
+                    Integer.parseInt(parts[1]), Instant.parse(parts[2]),
+                    UUID.fromString(parts[3]));
+        } catch (RuntimeException e) {
+            throw bad("INVALID_CURSOR");
+        }
+    }
+
     private static String encode(String value) {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(
                 value.getBytes(StandardCharsets.UTF_8));
@@ -99,5 +118,9 @@ abstract class DirectorySupport {
     }
 
     record DistanceCursor(double distance, UUID id) {
+    }
+
+    record RelevanceCursor(double rating, int reviewCount, Instant createdAt,
+            UUID id) {
     }
 }

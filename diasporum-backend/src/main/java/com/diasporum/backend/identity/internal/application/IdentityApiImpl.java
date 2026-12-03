@@ -44,7 +44,7 @@ public class IdentityApiImpl implements IdentityApi {
                         + " p.origin_country_id, p.current_country_id,"
                         + " (SELECT media_id FROM profile_media WHERE user_id=p.id"
                         + " AND variant='AVATAR') AS avatar_media_id,"
-                        + " p.bio"
+                        + " p.bio, p.city"
                         + " FROM profiles p JOIN users u ON u.id=p.id"
                         + " WHERE p.id IN (" + placeholders + ")",
                 (rs, i) -> new ProfileSummary(rs.getObject("id", UUID.class),
@@ -53,7 +53,7 @@ public class IdentityApiImpl implements IdentityApi {
                         rs.getObject("origin_country_id", UUID.class),
                         rs.getObject("current_country_id", UUID.class),
                         rs.getObject("avatar_media_id", UUID.class),
-                        rs.getString("bio")),
+                        rs.getString("bio"), rs.getString("city")),
                 ids.toArray());
     }
 
@@ -95,7 +95,7 @@ public class IdentityApiImpl implements IdentityApi {
                         + " p.origin_country_id, p.current_country_id,"
                         + " (SELECT media_id FROM profile_media WHERE user_id=p.id"
                         + " AND variant='AVATAR') AS avatar_media_id,"
-                        + " p.bio"
+                        + " p.bio, p.city"
                         + " FROM profiles p JOIN users u ON u.id=p.id"
                         + " WHERE p.username IS NOT NULL AND lower(p.username)=lower(?)",
                 (rs, i) -> new ProfileSummary(rs.getObject("id", UUID.class),
@@ -104,7 +104,7 @@ public class IdentityApiImpl implements IdentityApi {
                         rs.getObject("origin_country_id", UUID.class),
                         rs.getObject("current_country_id", UUID.class),
                         rs.getObject("avatar_media_id", UUID.class),
-                        rs.getString("bio")),
+                        rs.getString("bio"), rs.getString("city")),
                 username.trim())
                 .stream().findFirst();
     }
@@ -116,7 +116,7 @@ public class IdentityApiImpl implements IdentityApi {
             return Optional.of(new ProfileSummary(p.id(), p.username(),
                     p.displayName(), p.accountStatus(), p.profileCompleted(),
                     p.originCountryId(), p.currentCountryId(), p.avatarMediaId(),
-                    p.bio()));
+                    p.bio(), p.city()));
         } catch (org.springframework.web.server.ResponseStatusException e) {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();

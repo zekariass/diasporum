@@ -1,8 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
   View,
@@ -11,6 +9,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { router, usePreventRemove } from "expo-router";
 import { ThemedText } from "@/components/themed-text";
 import { FormInput } from "@/shared/components/form-input";
+import { KeyboardAvoiding } from "@/shared/components/keyboard-aware-scroll-view";
+import { OptionSheetField } from "@/shared/components/option-sheet";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
@@ -24,11 +24,11 @@ import type {
 import { matchmakingError } from "../services/matchmaking-errors";
 import { MatchmakingPhotoManager } from "./photo-manager";
 import { loadWizardDraft, saveWizardDraft } from "../utils/wizard-progress";
-import { SelectField } from "./matchmaking-ui";
 import {
   FieldLabel,
   GridItem,
   OptionCard,
+  OptionCardGroup,
   OptionChips,
   OptionGrid,
   OptionRows,
@@ -106,8 +106,7 @@ const STEPS = [
     key: "origin",
     icon: "earth",
     title: "Where are you from?",
-    description:
-      "Optional — share your nationality and an existing private address reference.",
+    description: "Optional — share your nationality.",
   },
   {
     key: "faith",
@@ -470,25 +469,16 @@ export function SetupWizard({
 
   const content: Record<string, React.ReactNode> = {
     gender: (
-      <OptionGrid>
-        {references.genders.map((gender, index) => (
-          <GridItem
-            key={gender.id}
-            wide={
-              references.genders.length % 2 === 1 &&
-              index === references.genders.length - 1
-            }
-          >
-            <OptionCard
-              icon={GENDER_ICONS[gender.id] ?? "person"}
-              label={gender.label}
-              selected={form.genderKey === gender.id}
-              accessibilityLabel={gender.label}
-              onPress={() => set("genderKey", gender.id)}
-            />
-          </GridItem>
-        ))}
-      </OptionGrid>
+      <OptionCardGroup
+        options={references.genders.map((gender) => ({
+          value: gender.id,
+          label: gender.label,
+          icon: GENDER_ICONS[gender.id] ?? "person",
+        }))}
+        value={form.genderKey}
+        onChange={(genderKey) => set("genderKey", genderKey)}
+        placeholder="Gender"
+      />
     ),
     alias: (
       <>
@@ -507,26 +497,19 @@ export function SetupWizard({
       </>
     ),
     intention: (
-      <OptionGrid>
-        {profileChoices(references, "intentions").map((option) => (
-          <GridItem key={option.value}>
-            <OptionCard
-              icon={INTENTION_ICONS[option.value] ?? "heart"}
-              label={option.label}
-              selected={form.relationshipIntention === option.value}
-              accessibilityLabel={option.label}
-              onPress={() =>
-                set(
-                  "relationshipIntention",
-                  form.relationshipIntention === option.value
-                    ? null
-                    : option.value,
-                )
-              }
-            />
-          </GridItem>
-        ))}
-      </OptionGrid>
+      <OptionCardGroup
+        options={profileChoices(references, "intentions").map((option) => ({
+          value: option.value,
+          label: option.label,
+          icon: INTENTION_ICONS[option.value] ?? "heart",
+        }))}
+        value={form.relationshipIntention}
+        onChange={(relationshipIntention) =>
+          set("relationshipIntention", relationshipIntention)
+        }
+        clearable
+        placeholder="Relationship intention"
+      />
     ),
     marital: (
       <OptionRows
@@ -606,34 +589,25 @@ export function SetupWizard({
       </>
     ),
     origin: (
-      <>
-        <SelectField
-          label="Nationality"
-          options={references.countries}
-          value={form.nationalityCountryId}
-          onChange={single("nationalityCountryId")}
-          searchable
-        />
-        <SelectField
-          label="Private address reference"
-          options={references.addresses}
-          value={form.addressId}
-          onChange={single("addressId")}
-        />
-        <PrivacyNote>
-          Only your saved private addresses are listed. Exact coordinates are
-          never shared.
-        </PrivacyNote>
-      </>
+      <OptionSheetField
+        label="Nationality"
+        title="Nationality"
+        options={references.countries}
+        value={form.nationalityCountryId}
+        onChange={single("nationalityCountryId")}
+        searchable
+        placeholder="Select nationality"
+      />
     ),
     faith: (
       <>
-        <SelectField
+        <OptionSheetField
           label="Religion"
           options={references.religions}
           value={form.religionId}
           onChange={single("religionId")}
           searchable
+          placeholder="Select religion"
         />
         <OptionChips
           label="How important is religion to you?"
@@ -794,10 +768,7 @@ export function SetupWizard({
   const current = STEPS[step];
   const message = error ?? submitError ?? shared.error;
   return (
-    <KeyboardAvoidingView
-      style={styles.root}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-    >
+    <KeyboardAvoiding style={styles.root}>
       <WizardHeader
         step={stageAt(step)}
         total={5}
@@ -851,7 +822,7 @@ export function SetupWizard({
           style={styles.footerContinue}
         />
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardAvoiding>
   );
 }
 

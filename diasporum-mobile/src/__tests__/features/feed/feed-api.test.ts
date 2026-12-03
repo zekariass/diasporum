@@ -160,10 +160,18 @@ describe("feedApi", () => {
     );
   });
 
-  it("comments uses page/size pagination", async () => {
-    await api.comments("p1", 2, 20);
+  it("comments uses cursor pagination", async () => {
+    await api.comments("p1", "dGVzdA", 20);
     expect(client.get).toHaveBeenCalledWith(
-      "/api/v1/feed/posts/p1/comments?page=2&size=20",
+      "/api/v1/feed/posts/p1/comments?size=20&cursor=dGVzdA",
+      expect.anything(),
+    );
+  });
+
+  it("comments omits cursor when not provided", async () => {
+    await api.comments("p1");
+    expect(client.get).toHaveBeenCalledWith(
+      "/api/v1/feed/posts/p1/comments?size=20",
       expect.anything(),
     );
   });
@@ -246,58 +254,6 @@ describe("feedApi", () => {
     expect(listener).not.toHaveBeenCalled();
   });
 
-  it("createHelpPost posts correct payload", async () => {
-    await api.createHelpPost({
-      communityId: "c1",
-      helpKind: "REQUEST",
-      title: "help",
-      body: "need help",
-      expiresAt: "2026-11-10T00:00:00Z",
-      mediaIds: ["m1"],
-      tags: ["Leeds"],
-      idempotencyKey: "help-publication-key",
-    });
-    expect(client.post).toHaveBeenCalledWith(
-      "/api/v1/feed/community-help",
-      {
-        communityId: "c1",
-        helpKind: "REQUEST",
-        title: "help",
-        body: "need help",
-        expiresAt: "2026-11-10T00:00:00Z",
-        mediaIds: ["m1"],
-        tags: ["Leeds"],
-        idempotencyKey: "help-publication-key",
-      },
-      expect.anything(),
-    );
-  });
-
-  it("createHelpPost passes targetMode/targetCommunityIds/cta fields through verbatim", async () => {
-    await api.createHelpPost({
-      communityId: "c1",
-      helpKind: "REQUEST",
-      title: "help",
-      body: "need help",
-      targetMode: "ALL_SAME_ORIGIN",
-      ctaLabel: "Contact us",
-      ctaUrl: "https://example.com/contact",
-    });
-    expect(client.post).toHaveBeenCalledWith(
-      "/api/v1/feed/community-help",
-      {
-        communityId: "c1",
-        helpKind: "REQUEST",
-        title: "help",
-        body: "need help",
-        targetMode: "ALL_SAME_ORIGIN",
-        ctaLabel: "Contact us",
-        ctaUrl: "https://example.com/contact",
-      },
-      expect.anything(),
-    );
-  });
-
   it("createPoll posts the complete typed Poll contract", async () => {
     const request = {
       communityId: "c1",
@@ -306,8 +262,6 @@ describe("feedApi", () => {
       options: ["A", "B"],
       maxOptions: 8,
       allowMultiple: true,
-      allowVoteChange: true,
-      allowVoteWithdraw: true,
       anonymousVoting: true,
       resultsVisibility: "IMMEDIATE" as const,
     };

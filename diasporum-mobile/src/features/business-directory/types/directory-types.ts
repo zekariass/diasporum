@@ -48,6 +48,21 @@ export interface Business {
   distanceMeters: number | null;
   listingCount: number;
   locationCount: number;
+  /** City of the primary active branch (public storefront address), if any. */
+  primaryCity: string | null;
+  /**
+   * Opening status from branch hours in the branch timezone; null when the
+   * business publishes no hours. openStatusTime ("HH:mm") is the next
+   * boundary — close time when openNow, else the next opening time —
+   * openStatusDay days ahead (0 = today).
+   */
+  openNow: boolean | null;
+  openStatusTime: string | null;
+  openStatusDay: number | null;
+  /** Weekday name of the boundary ("Monday") for next-day+ openings. */
+  openStatusWeekday: string | null;
+  /** Managers only, on single-profile reads (detail/create/update); null otherwise. */
+  selectedCommunityIds?: string[] | null;
 }
 
 export interface BusinessAddress {
@@ -121,6 +136,34 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
+/** Rating aggregate + per-star counts ("1"–"5") for the distribution bars. */
+export interface RatingSummary {
+  averageRating: number | null;
+  reviewCount: number;
+  distribution: Record<string, number>;
+}
+
+/**
+ * Manager performance metrics for a rolling period plus the previous
+ * equal-length period (for trend arrows). `views` is null — the directory
+ * records no view events yet; render it as unavailable, never as zero.
+ */
+export interface BusinessMetrics {
+  days: number;
+  views: number | null;
+  inquiries: number;
+  newReviews: number;
+  saves: number;
+  previousInquiries: number;
+  previousNewReviews: number;
+  previousSaves: number;
+}
+
+/** Discovery page — total matching count powers "N businesses" labels. */
+export interface DiscoverPage<T> extends Page<T> {
+  totalCount: number;
+}
+
 export interface DiscoveryFilters {
   countryId?: string;
   communityId?: string;
@@ -128,10 +171,15 @@ export interface DiscoveryFilters {
   city?: string;
   search?: string;
   verifiedOnly?: boolean;
+  /** TRUE = open-now businesses, FALSE = publishes hours and currently closed. */
+  openNow?: boolean;
+  sponsoredOnly?: boolean;
+  /** Minimum average rating 1–5 (e.g. 4.5). */
+  minRating?: number;
   latitude?: number;
   longitude?: number;
   radiusMeters?: number;
-  sort?: "newest" | "distance";
+  sort?: "newest" | "distance" | "relevant";
 }
 
 export interface BusinessRequest {
@@ -167,6 +215,8 @@ export interface BranchRequest {
   active?: boolean;
   timezone?: string;
   address?: AddressRequest;
+  /** Saved in the same transaction as the branch; omit to leave hours unchanged. */
+  hours?: OpeningHour[];
 }
 
 export interface SelectedImage {
