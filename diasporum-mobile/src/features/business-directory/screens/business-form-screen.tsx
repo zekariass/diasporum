@@ -1,46 +1,57 @@
-import React, { useEffect, useRef, useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
+import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { ApiError } from "@/core/api/api-error";
 import { useSession } from "@/core/session/session-provider";
 import { createBusinessApi } from "@/features/business/services/business-api";
+import type { BusinessAccount } from "@/features/business/types/business-types";
 import { createCommunityApi } from "@/features/communities/services/community-api";
 import type { CommunityView } from "@/features/communities/types/community-types";
-import type { BusinessAccount } from "@/features/business/types/business-types";
-import { LoadingScreen } from "@/shared/components/loading-screen";
-import { PrimaryButton } from "@/shared/components/primary-button";
-import { Spacing } from "@/shared/theme/spacing";
+import { useTheme } from "@/hooks/use-theme";
+import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
 import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
+import { SelectField } from "@/shared/components/select-field";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import {
+  BottomActionBar,
+  Card,
+  CardHeader,
+  ChipWrap,
+  DirectoryButton,
   DirectoryChip,
   DirectoryField,
   DirectoryHeader,
-  DirectoryInput,
-  DirectoryMessage,
+  ErrorView,
+  Notice,
+  SkeletonCards,
+  TextField,
+  directoryStyles,
 } from "../components/directory-ui";
 import { createDirectoryApi } from "../services/directory-api";
-import type {
-  BusinessCategory,
-  BusinessRequest,
-  VisibilityScope,
-} from "../types/directory-types";
+import type { BusinessCategory, BusinessRequest, VisibilityScope } from "../types/directory-types";
+import { backendCode, directoryErrorMessage } from "../utils/directory-errors";
+import {
+  BUSINESS_CODE_FIELDS,
+  DESCRIPTION_MAX,
+  EMAIL_MAX,
+  NAME_MAX,
+  businessFieldErrors,
+  type BusinessField,
+  type BusinessFieldErrors,
+  type BusinessFormState,
+} from "../utils/directory-validation";
 
-export interface BusinessFormState {
-  name: string;
-  description: string;
-  categoryId: string | null;
-  phone: string;
-  email: string;
-  websiteUrl: string;
-  visibilityScope: VisibilityScope;
-  communityId: string | null;
-  selectedCommunityIds: string[];
-  businessAccountId: string | null;
-}
+export type { BusinessFormState } from "../utils/directory-validation";
+/** Kept for existing importers. */
+export { validateBusinessForm } from "../utils/directory-validation";
 
 export function emptyBusinessForm(accountId?: string): BusinessFormState {
   return {
@@ -57,83 +68,73 @@ export function emptyBusinessForm(accountId?: string): BusinessFormState {
   };
 }
 
-export function validateBusinessForm(
-  state: BusinessFormState,
-  editing: boolean,
-  selectedCommunitiesChanged: boolean,
-): string | null {
-  if (!state.name.trim()) return "Enter a business name.";
-  if (!state.description.trim()) return "Enter a public description.";
-  if (!state.categoryId) return "Choose a business category.";
-  if (
-    state.phone.trim() &&
-    !/^\+?[0-9][0-9 ()-]{6,24}$/.test(state.phone.trim())
-  ) {
-    return "Enter a valid phone number, including the country code when possible.";
-  }
-  if (
-    state.email.trim() &&
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(state.email.trim())
-  ) {
-    return "Enter a valid email address.";
-  }
-  if (
-    state.websiteUrl.trim() &&
-    !/^https?:\/\/[^\s/]+\.[^\s/]+(?:\/\S*)?$/i.test(state.websiteUrl.trim())
-  ) {
-    return "The website must be a complete http:// or https:// URL.";
-  }
-  if (state.visibilityScope === "COMMUNITY" && !state.communityId) {
-    return "Choose the community that can see this profile.";
-  }
-  if (
-    state.visibilityScope === "SELECTED_COMMUNITIES" &&
-    (!editing || selectedCommunitiesChanged) &&
-    state.selectedCommunityIds.length === 0
-  ) {
-    return "Choose at least one community.";
-  }
-  return null;
-}
+const AUDIENCES: { value: VisibilityScope; title: string; detail: string; icon: React.ComponentProps<typeof Ionicons>["name"] }[] = [
+  { value: "COUNTRY", title: "Everyone in the country", detail: "Anyone browsing businesses in this country.", icon: "earth-outline" },
+  { value: "COMMUNITY", title: "One community", detail: "Only members of a community you belong to.", icon: "people-outline" },
+  {
+    value: "SELECTED_COMMUNITIES",
+    title: "Selected communities",
+    detail: "Members of any of the communities you pick.",
+    icon: "git-network-outline",
+  },
+];
 
 export default function BusinessFormScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{
-    businessId?: string;
-    accountId?: string;
-  }>();
+  const params = useLocalSearchParams<{ businessId?: string; accountId?: string }>();
   const editing = Boolean(params.businessId);
   const { apiClient, session } = useSession();
-  const api = React.useMemo(() => createDirectoryApi(apiClient), [apiClient]);
-  const [state, setState] = useState<BusinessFormState>(() =>
-    emptyBusinessForm(params.accountId),
-  );
+  const api = useMemo(() => createDirectoryApi(apiClient), [apiClient]);
+  const [state, setState] = useState<BusinessFormState>(() => emptyBusinessForm(params.accountId));
   const [categories, setCategories] = useState<BusinessCategory[]>([]);
+  const [categoriesError, setCategoriesError] = useState(false);
+  const [currentCategory, setCurrentCategory] = useState<BusinessCategory | null>(null);
   const [accounts, setAccounts] = useState<BusinessAccount[]>([]);
   const [communities, setCommunities] = useState<CommunityView[]>([]);
-  const [selectedChanged, setSelectedChanged] = useState(false);
+  const [communitiesError, setCommunitiesError] = useState(false);
+  const [businessCountryId, setBusinessCountryId] = useState<string | null>(null);
+  const [communitiesLoaded, setCommunitiesLoaded] = useState(false);
   const [loading, setLoading] = useState(editing);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [touched, setTouched] = useState<Partial<Record<BusinessField, boolean>>>({});
+  const [attempted, setAttempted] = useState(false);
+  const [serverErrors, setServerErrors] = useState<BusinessFieldErrors>({});
   const submittingRef = useRef(false);
   const countryId = session?.profile?.currentCountryId ?? undefined;
-  const memberships = session?.memberships ?? [];
+  const memberships = session?.memberships;
 
-  useEffect(() => {
-    api
-      .categories(countryId)
-      .then((result) => setCategories(result.items))
-      .catch((cause) =>
-        setError(
-          ApiError.isApiError(cause)
-            ? cause.userMessage
-            : "Could not load business categories.",
-        ),
-      );
+  // Loaders only write state once their request settles (retry handlers
+  // reset the error flags themselves).
+  const loadCategories = useCallback(
+    (forCountry: string | undefined) => {
+      api
+        .categories(forCountry)
+        .then((result) => {
+          setCategories(result.items.filter((category) => category.active));
+          setCategoriesError(false);
+        })
+        .catch(() => setCategoriesError(true));
+    },
+    [api],
+  );
+
+  const loadCommunities = useCallback(() => {
     createCommunityApi(apiClient)
       .availableCommunities()
-      .then((result) => setCommunities(result.items))
-      .catch(() => setCommunities([]));
+      .then((result) => {
+        setCommunities(result.items);
+        setCommunitiesError(false);
+        setCommunitiesLoaded(true);
+      })
+      .catch(() => setCommunitiesError(true));
+  }, [apiClient]);
+
+  useEffect(() => {
+    if (!editing) loadCategories(countryId);
+    loadCommunities();
     if (!editing) {
       createBusinessApi(apiClient)
         .accounts()
@@ -141,22 +142,28 @@ export default function BusinessFormScreen() {
           setAccounts(
             result.items.filter(
               (account) =>
-                account.status === "ACTIVE" &&
-                ["OWNER", "ADMINISTRATOR", "EDITOR"].includes(account.role),
+                account.status === "ACTIVE" && ["OWNER", "ADMINISTRATOR", "EDITOR"].includes(account.role),
             ),
           ),
         )
         .catch(() => setAccounts([]));
     }
-  }, [api, apiClient, countryId, editing]);
+  }, [apiClient, countryId, editing, loadCategories, loadCommunities]);
 
-  useEffect(() => {
+  const loadBusiness = useCallback(() => {
     if (!params.businessId) return;
     api
       .detail(params.businessId)
       .then((detail) => {
         const business = detail.business;
-        if (!business.canManage) throw new Error("You cannot edit this profile.");
+        if (!business.canManage) {
+          setForbidden(true);
+          return;
+        }
+        setLoadError(null);
+        setBusinessCountryId(business.countryId);
+        setCurrentCategory(business.category);
+        loadCategories(business.countryId);
         setState({
           name: business.name,
           description: business.description,
@@ -166,45 +173,79 @@ export default function BusinessFormScreen() {
           websiteUrl: business.websiteUrl ?? "",
           visibilityScope: business.visibilityScope,
           communityId: business.communityId,
-          selectedCommunityIds: [],
+          // Managers receive the current selection on single-profile reads.
+          selectedCommunityIds:
+            business.visibilityScope === "SELECTED_COMMUNITIES"
+              ? (business.selectedCommunityIds ?? [])
+              : [],
           businessAccountId: null,
         });
-        setError(null);
       })
-      .catch((cause) =>
-        setError(
-          ApiError.isApiError(cause)
-            ? cause.userMessage
-            : cause instanceof Error
-              ? cause.message
-              : "Could not load this business profile.",
-        ),
-      )
+      .catch((cause) => setLoadError(directoryErrorMessage(cause, "This business profile couldn't be loaded.")))
       .finally(() => setLoading(false));
-  }, [api, params.businessId]);
+  }, [api, loadCategories, params.businessId]);
 
-  const patch = (value: Partial<BusinessFormState>) =>
+  useEffect(() => {
+    loadBusiness();
+  }, [loadBusiness]);
+
+  const patch = (value: Partial<BusinessFormState>) => {
     setState((previous) => ({ ...previous, ...value }));
+    setServerErrors((previous) => {
+      const next = { ...previous };
+      for (const key of Object.keys(value) as BusinessField[]) delete next[key];
+      return next;
+    });
+  };
+  const touch = (field: BusinessField) => setTouched((previous) => ({ ...previous, [field]: true }));
+
+  const clientErrors = businessFieldErrors(state);
+  const errorFor = (field: BusinessField): string | null =>
+    serverErrors[field] ?? (attempted || touched[field] ? (clientErrors[field] ?? null) : null);
+
+  const targetCountry = editing ? businessCountryId : (countryId ?? null);
+  const memberIds = new Set(
+    (memberships ?? []).filter((member) => member.status === "ACTIVE").map((member) => member.communityId),
+  );
+  const selectableCommunities = communities.filter(
+    (community) =>
+      memberIds.has(community.id) &&
+      community.active &&
+      (!targetCountry || !community.destinationCountryId || community.destinationCountryId === targetCountry),
+  );
+
+  // Prefilled selections we can't show as chips (e.g. a membership ended).
+  const hiddenSelected = communitiesLoaded
+    ? state.selectedCommunityIds.filter(
+        (id) => !selectableCommunities.some((community) => community.id === id),
+      )
+    : [];
+
+  const categoryOptions = useMemo(() => {
+    const options = categories.map((category) => ({ id: category.id, label: category.name }));
+    if (currentCategory && !options.some((option) => option.id === currentCategory.id)) {
+      options.unshift({ id: currentCategory.id, label: currentCategory.name });
+    }
+    return options;
+  }, [categories, currentCategory]);
 
   const submit = async () => {
     if (submittingRef.current) return;
-    const validation = validateBusinessForm(state, editing, selectedChanged);
-    if (validation) {
-      setError(validation);
+    setAttempted(true);
+    setSubmitError(null);
+    if (Object.keys(clientErrors).length) {
+      setSubmitError("Check the highlighted fields.");
       return;
     }
     if (!editing && !countryId) {
-      setError("Complete your current-country profile before creating a business.");
+      setSubmitError("Add your current country to your profile before creating a business.");
       return;
     }
     submittingRef.current = true;
     setSubmitting(true);
-    setError(null);
     const request: BusinessRequest = {
       ...(!editing ? { countryId } : {}),
-      ...(!editing && state.businessAccountId
-        ? { businessAccountId: state.businessAccountId }
-        : {}),
+      ...(!editing && state.businessAccountId ? { businessAccountId: state.businessAccountId } : {}),
       categoryId: state.categoryId as string,
       name: state.name.trim(),
       description: state.description.trim(),
@@ -212,11 +253,8 @@ export default function BusinessFormScreen() {
       email: state.email.trim(),
       websiteUrl: state.websiteUrl.trim(),
       visibilityScope: state.visibilityScope,
-      ...(state.visibilityScope === "COMMUNITY" && state.communityId
-        ? { communityId: state.communityId }
-        : {}),
-      ...(state.visibilityScope === "SELECTED_COMMUNITIES" &&
-      (!editing || selectedChanged)
+      ...(state.visibilityScope === "COMMUNITY" && state.communityId ? { communityId: state.communityId } : {}),
+      ...(state.visibilityScope === "SELECTED_COMMUNITIES"
         ? { selectedCommunityIds: state.selectedCommunityIds }
         : {}),
     };
@@ -224,234 +262,405 @@ export default function BusinessFormScreen() {
       const business = editing
         ? await api.update(params.businessId as string, request)
         : await api.create(request);
-      if (editing) {
-        router.back();
-      } else {
-        router.replace(`/(app)/businesses/${business.id}/manage` as never);
-      }
+      if (editing) router.back();
+      else router.replace(`/(app)/businesses/${business.id}/manage` as never);
     } catch (cause) {
-      setError(
-        ApiError.isApiError(cause)
-          ? cause.userMessage
-          : "Could not save this business profile.",
-      );
+      const message = directoryErrorMessage(cause, "This business profile couldn't be saved. Try again.");
+      const field = BUSINESS_CODE_FIELDS[backendCode(cause) ?? ""];
+      if (field) {
+        setServerErrors((previous) => ({ ...previous, [field]: message }));
+        setSubmitError("Check the highlighted fields.");
+      } else {
+        setSubmitError(message);
+      }
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
     }
   };
 
-  if (loading) return <LoadingScreen />;
+  const title = editing ? "Edit business" : "Create business";
 
-  const memberIds = new Set(
-    memberships.filter((member) => member.status === "ACTIVE").map((m) => m.communityId),
-  );
-  const selectableCommunities = communities.filter((community) =>
-    memberIds.has(community.id),
-  );
+  if (loading || forbidden || loadError) {
+    return (
+      <ThemedView style={styles.root}>
+        <SafeAreaView style={styles.root} edges={["top"]}>
+          <DirectoryHeader title={title} />
+          {loading ? (
+            <View style={styles.padded}>
+              <SkeletonCards count={3} label="Loading business profile" />
+            </View>
+          ) : forbidden ? (
+            <ErrorView
+              icon="lock-closed-outline"
+              title="You can't edit this profile"
+              message="Only owners, administrators and editors of this business can change it."
+            />
+          ) : (
+            <ErrorView
+              message={loadError as string}
+              onRetry={() => {
+                setLoading(true);
+                setLoadError(null);
+                loadBusiness();
+              }}
+            />
+          )}
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
 
   return (
     <ThemedView style={styles.root}>
       <StatusBar style="auto" />
-      <SafeAreaView style={styles.safeArea} edges={["top"]}>
-        <DirectoryHeader title={editing ? "Edit business" : "Create business"} />
-        <ScrollView contentContainerStyle={styles.content}>
-          <ThemedText style={styles.intro} themeColor="textSecondary">
-            {editing
-              ? "Update the public directory information. Publication and verification are managed separately."
-              : "Create a draft public profile. It will not appear in discovery until you publish it."}
-          </ThemedText>
-
+      <SafeAreaView style={styles.root} edges={["top"]}>
+        <DirectoryHeader title={title} subtitle={editing ? state.name || undefined : "Starts as a private draft"} />
+        <KeyboardAwareScrollView contentContainerStyle={directoryStyles.content}>
           {!editing ? (
-            <DirectoryField
-              label="Profile owner"
-              hint="A Business Account can manage multiple public profiles. Your personal login remains unchanged."
-            >
-              <View style={styles.chips}>
-                <DirectoryChip
-                  label="Personal profile"
-                  active={state.businessAccountId === null}
-                  onPress={() => patch({ businessAccountId: null })}
-                />
-                {accounts.map((account) => (
-                  <DirectoryChip
-                    key={account.id}
-                    label={account.accountName}
-                    active={state.businessAccountId === account.id}
-                    onPress={() => patch({ businessAccountId: account.id })}
-                  />
-                ))}
-              </View>
-            </DirectoryField>
+            <Notice
+              tone="info"
+              body="Your profile starts as a draft that only you can see. Add a location and photos, then publish it from the management screen."
+            />
           ) : null}
 
-          <DirectoryField label="Business name">
-            <DirectoryInput
+          {!editing && accounts.length > 0 ? (
+            <Card>
+              <CardHeader icon="briefcase-outline" title="Owner" detail="Who manages this profile" />
+              {needsOptionSheet(accounts.length + 1) ? (
+                <OptionSheetField
+                  title="Owner"
+                  options={[
+                    {
+                      id: "__me__",
+                      label: "Just me",
+                      icon: "person-outline",
+                    },
+                    ...accounts.map((account) => ({
+                      id: account.id,
+                      label: account.accountName,
+                      icon: "business-outline" as const,
+                    })),
+                  ]}
+                  value={state.businessAccountId ?? "__me__"}
+                  onChange={(id) =>
+                    patch({
+                      businessAccountId:
+                        id == null || id === "__me__" ? null : id,
+                    })
+                  }
+                  clearable={false}
+                  searchable
+                />
+              ) : (
+                <ChipWrap>
+                  <DirectoryChip
+                    label="Just me"
+                    icon="person-outline"
+                    active={state.businessAccountId === null}
+                    onPress={() => patch({ businessAccountId: null })}
+                  />
+                  {accounts.map((account) => (
+                    <DirectoryChip
+                      key={account.id}
+                      label={account.accountName}
+                      icon="business-outline"
+                      active={state.businessAccountId === account.id}
+                      onPress={() => patch({ businessAccountId: account.id })}
+                    />
+                  ))}
+                </ChipWrap>
+              )}
+              <ThemedText style={styles.hint} themeColor="textSecondary">
+                A Business Account lets your team manage several profiles together.
+              </ThemedText>
+            </Card>
+          ) : null}
+
+          <Card>
+            <CardHeader icon="storefront-outline" title="Basics" />
+            <TextField
               label="Business name"
+              required
               value={state.name}
               onChangeText={(name) => patch({ name })}
-              placeholder="Public business name"
-              maxLength={180}
+              onBlur={() => touch("name")}
+              placeholder="The name customers know you by"
+              autoCapitalize="words"
+              maxLength={NAME_MAX}
+              showCount={state.name.length > NAME_MAX - 30}
+              error={errorFor("name")}
             />
-          </DirectoryField>
-          <DirectoryField label="Description">
-            <DirectoryInput
+            <SelectField
+              label="Category"
+              required
+              value={state.categoryId ?? undefined}
+              options={categoryOptions}
+              onChange={(categoryId) => {
+                patch({ categoryId });
+                touch("categoryId");
+              }}
+              placeholder={categoriesError ? "Categories didn't load" : "Choose a category"}
+              modalTitle="Choose a category"
+              searchPlaceholder="Search categories"
+              hint="Needed to publish. Helps people find you."
+              error={errorFor("categoryId") ?? undefined}
+            />
+            {categoriesError ? (
+              <Notice
+                tone="error"
+                body="Categories didn't load."
+                actionLabel="Try again"
+                onAction={() => loadCategories(editing ? (businessCountryId ?? undefined) : countryId)}
+              />
+            ) : categoryOptions.length === 0 ? (
+              <ThemedText style={styles.hint} themeColor="textSecondary">
+                No categories are available for your country yet.
+              </ThemedText>
+            ) : null}
+            <TextField
               label="Description"
+              required
               value={state.description}
               onChangeText={(description) => patch({ description })}
-              placeholder="What does this business offer?"
+              onBlur={() => touch("description")}
+              placeholder="What do you offer, and what makes you special?"
               multiline
-              maxLength={8000}
+              maxLength={DESCRIPTION_MAX}
+              showCount
+              error={errorFor("description")}
             />
-          </DirectoryField>
-          <DirectoryField label="Category">
-            <View style={styles.chips}>
-              {categories.map((category) => (
-                <DirectoryChip
-                  key={category.id}
-                  label={category.name}
-                  active={state.categoryId === category.id}
-                  onPress={() => patch({ categoryId: category.id })}
-                />
-              ))}
-            </View>
-            {categories.length === 0 ? (
-              <DirectoryMessage>
-                No active categories are available for your country yet.
-              </DirectoryMessage>
-            ) : null}
-          </DirectoryField>
-          <DirectoryField label="Phone (optional)">
-            <DirectoryInput
-              label="Phone (optional)"
+          </Card>
+
+          <Card>
+            <CardHeader icon="call-outline" title="Contact" detail="Optional, shown on your public profile" />
+            <TextField
+              label="Phone"
               value={state.phone}
               onChangeText={(phone) => patch({ phone })}
+              onBlur={() => touch("phone")}
               placeholder="+49 30 1234567"
               keyboardType="phone-pad"
               autoCapitalize="none"
-              maxLength={30}
+              autoComplete="tel"
+              maxLength={26}
+              error={errorFor("phone")}
             />
-          </DirectoryField>
-          <DirectoryField label="Email (optional)">
-            <DirectoryInput
-              label="Email (optional)"
+            <TextField
+              label="Email"
               value={state.email}
               onChangeText={(email) => patch({ email })}
+              onBlur={() => touch("email")}
               placeholder="hello@example.com"
               keyboardType="email-address"
               autoCapitalize="none"
-              maxLength={320}
+              autoComplete="email"
+              maxLength={EMAIL_MAX}
+              error={errorFor("email")}
             />
-          </DirectoryField>
-          <DirectoryField label="Website (optional)">
-            <DirectoryInput
-              label="Website (optional)"
+            <TextField
+              label="Website"
               value={state.websiteUrl}
               onChangeText={(websiteUrl) => patch({ websiteUrl })}
+              onBlur={() => touch("websiteUrl")}
               placeholder="https://example.com"
               keyboardType="url"
               autoCapitalize="none"
+              autoComplete="url"
               maxLength={2000}
+              error={errorFor("websiteUrl")}
             />
-          </DirectoryField>
+          </Card>
 
-          <DirectoryField label="Who can see this profile?">
-            <View style={styles.chips}>
-              <DirectoryChip
-                label="Whole country"
-                active={state.visibilityScope === "COUNTRY"}
-                onPress={() => patch({ visibilityScope: "COUNTRY" })}
-              />
-              <DirectoryChip
-                label="One community"
-                active={state.visibilityScope === "COMMUNITY"}
-                onPress={() => patch({ visibilityScope: "COMMUNITY" })}
-              />
-              <DirectoryChip
-                label="Selected communities"
-                active={state.visibilityScope === "SELECTED_COMMUNITIES"}
-                onPress={() => {
-                  if (state.visibilityScope !== "SELECTED_COMMUNITIES") {
-                    setSelectedChanged(true);
-                  }
-                  patch({ visibilityScope: "SELECTED_COMMUNITIES" });
-                }}
-              />
+          <Card>
+            <CardHeader icon="eye-outline" title="Who can see it" />
+            <View style={styles.audiences}>
+              {AUDIENCES.map((audience) => (
+                <AudienceOption
+                  key={audience.value}
+                  {...audience}
+                  selected={state.visibilityScope === audience.value}
+                  onPress={() => patch({ visibilityScope: audience.value })}
+                />
+              ))}
             </View>
-          </DirectoryField>
 
-          {state.visibilityScope === "COMMUNITY" ? (
-            <DirectoryField label="Community">
-              <View style={styles.chips}>
-                {selectableCommunities.map((community) => (
-                  <DirectoryChip
-                    key={community.id}
-                    label={community.name}
-                    active={state.communityId === community.id}
-                    onPress={() => patch({ communityId: community.id })}
-                  />
-                ))}
-              </View>
-            </DirectoryField>
-          ) : null}
-          {state.visibilityScope === "SELECTED_COMMUNITIES" ? (
-            <DirectoryField
-              label="Communities"
-              hint={
-                editing && !selectedChanged
-                  ? "Your existing community selection is preserved until you change it."
-                  : "Only members of the selected communities can discover this profile."
-              }
-            >
-              <View style={styles.chips}>
-                {selectableCommunities.map((community) => {
-                  const active = state.selectedCommunityIds.includes(community.id);
-                  return (
-                    <DirectoryChip
-                      key={community.id}
-                      label={community.name}
-                      active={active}
-                      onPress={() => {
-                        setSelectedChanged(true);
-                        patch({
-                          selectedCommunityIds: active
-                            ? state.selectedCommunityIds.filter(
-                                (id) => id !== community.id,
-                              )
-                            : [...state.selectedCommunityIds, community.id],
-                        });
+            {state.visibilityScope === "SELECTED_COMMUNITIES" && hiddenSelected.length > 0 ? (
+              <Notice
+                tone="warning"
+                body={`${hiddenSelected.length === 1 ? "1 selected community isn't" : `${hiddenSelected.length} selected communities aren't`} in your active memberships, so saving may be refused.`}
+                actionLabel={hiddenSelected.length === 1 ? "Remove it" : "Remove them"}
+                onAction={() =>
+                  patch({
+                    selectedCommunityIds: state.selectedCommunityIds.filter((id) => !hiddenSelected.includes(id)),
+                  })
+                }
+              />
+            ) : null}
+            {state.visibilityScope !== "COUNTRY" ? (
+              communitiesError ? (
+                <Notice tone="error" body="Your communities didn't load." actionLabel="Try again" onAction={loadCommunities} />
+              ) : selectableCommunities.length === 0 ? (
+                <Notice
+                  tone="warning"
+                  body="You aren't an active member of a community in this country yet. Join one first, or show the profile to everyone in the country."
+                />
+              ) : state.visibilityScope === "COMMUNITY" ? (
+                <DirectoryField label="Community" required error={errorFor("communityId")}>
+                  {needsOptionSheet(selectableCommunities.length) ? (
+                    <OptionSheetField
+                      title="Community"
+                      options={selectableCommunities.map((community) => ({
+                        id: community.id,
+                        label: community.name,
+                      }))}
+                      value={state.communityId}
+                      onChange={(communityId) => {
+                        patch({ communityId });
+                        touch("communityId");
                       }}
+                      clearable={false}
+                      searchable
                     />
-                  );
-                })}
-              </View>
-            </DirectoryField>
-          ) : null}
-          {state.visibilityScope !== "COUNTRY" &&
-          selectableCommunities.length === 0 ? (
-            <DirectoryMessage>
-              No community names could be loaded. You can retry after reconnecting;
-              the backend will still validate every selected membership.
-            </DirectoryMessage>
-          ) : null}
-
-          {error ? <DirectoryMessage error>{error}</DirectoryMessage> : null}
-          <PrimaryButton
-            label={editing ? "Save business profile" : "Create draft profile"}
+                  ) : (
+                    <ChipWrap>
+                      {selectableCommunities.map((community) => (
+                        <DirectoryChip
+                          key={community.id}
+                          label={community.name}
+                          active={state.communityId === community.id}
+                          onPress={() => {
+                            patch({ communityId: community.id });
+                            touch("communityId");
+                          }}
+                        />
+                      ))}
+                    </ChipWrap>
+                  )}
+                </DirectoryField>
+              ) : (
+                <DirectoryField
+                  label="Communities"
+                  required
+                  error={errorFor("selectedCommunityIds")}
+                  hint="Pick one or more."
+                >
+                  {needsOptionSheet(selectableCommunities.length) ? (
+                    <OptionSheetField
+                      title="Communities"
+                      options={selectableCommunities.map((community) => ({
+                        id: community.id,
+                        label: community.name,
+                      }))}
+                      multi
+                      values={state.selectedCommunityIds}
+                      onChange={(selectedCommunityIds) => {
+                        touch("selectedCommunityIds");
+                        patch({ selectedCommunityIds });
+                      }}
+                      searchable
+                    />
+                  ) : (
+                    <ChipWrap>
+                      {selectableCommunities.map((community) => {
+                        const active = state.selectedCommunityIds.includes(community.id);
+                        return (
+                          <DirectoryChip
+                            key={community.id}
+                            label={community.name}
+                            icon={active ? "checkmark" : undefined}
+                            active={active}
+                            onPress={() => {
+                              touch("selectedCommunityIds");
+                              patch({
+                                selectedCommunityIds: active
+                                  ? state.selectedCommunityIds.filter((id) => id !== community.id)
+                                  : [...state.selectedCommunityIds, community.id],
+                              });
+                            }}
+                          />
+                        );
+                      })}
+                    </ChipWrap>
+                  )}
+                </DirectoryField>
+              )
+            ) : null}
+          </Card>
+        </KeyboardAwareScrollView>
+        <BottomActionBar>
+          {submitError ? <Notice tone="error" body={submitError} /> : null}
+          <DirectoryButton
+            label={editing ? "Save changes" : "Create draft profile"}
+            icon={editing ? "checkmark" : "add"}
             onPress={() => void submit()}
             loading={submitting}
-            disabled={submitting}
           />
-        </ScrollView>
+        </BottomActionBar>
       </SafeAreaView>
     </ThemedView>
   );
 }
 
+function AudienceOption({
+  title,
+  detail,
+  icon,
+  selected,
+  onPress,
+}: {
+  title: string;
+  detail: string;
+  icon: React.ComponentProps<typeof Ionicons>["name"];
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityLabel={title}
+      accessibilityHint={detail}
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.audience,
+        {
+          borderColor: selected ? theme.primary : theme.border,
+          backgroundColor: selected ? theme.primarySurface : theme.background,
+        },
+        pressed && styles.pressed,
+      ]}
+    >
+      <Ionicons name={icon} size={20} color={selected ? theme.primary : theme.textSecondary} />
+      <View style={styles.flex}>
+        <ThemedText type="smallBold">{title}</ThemedText>
+        <ThemedText style={styles.hint} themeColor="textSecondary">
+          {detail}
+        </ThemedText>
+      </View>
+      <Ionicons
+        name={selected ? "radio-button-on" : "radio-button-off"}
+        size={20}
+        color={selected ? theme.primary : theme.textMuted}
+      />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  safeArea: { flex: 1 },
-  content: { padding: Spacing.four, paddingBottom: Spacing.six, gap: Spacing.four },
-  intro: { fontSize: 13, lineHeight: 19 },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
+  flex: { flex: 1 },
+  padded: { padding: Spacing.three },
+  hint: { fontSize: 12, lineHeight: 17 },
+  audiences: { gap: Spacing.two },
+  audience: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.two + 4,
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.three,
+  },
+  pressed: { opacity: 0.8 },
 });

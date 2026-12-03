@@ -676,7 +676,8 @@ CREATE TYPE public.spare_bag_price_unit AS ENUM (
 CREATE TYPE public.visibility_scope AS ENUM (
     'COMMUNITY',
     'SELECTED_COMMUNITIES',
-    'COUNTRY'
+    'COUNTRY',
+    'ORIGIN'
 );
 
 
@@ -2688,6 +2689,25 @@ $$;
 
 
 --
+-- Name: validate_ad_rate_card_currency(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.validate_ad_rate_card_currency() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS(SELECT 1 FROM ad_rate_cards r
+              WHERE r.id IS DISTINCT FROM NEW.id
+                AND r.country_id IS NOT DISTINCT FROM NEW.country_id
+                AND r.currency_code <> NEW.currency_code) THEN
+        RAISE EXCEPTION 'AD_RATE_CURRENCY_MISMATCH' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: validate_addon_feature_key(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -3223,17 +3243,16 @@ CREATE FUNCTION public.validate_feed_poll_vote() RETURNS trigger
     AS $$
 DECLARE
     v_post_id uuid; v_old_post_id uuid; v_allow_multiple boolean; v_closes_at timestamptz; v_closed_at timestamptz;
-    v_allow_change boolean; v_allow_withdraw boolean; v_option_count integer; v_old_option_id uuid; v_old_user_id uuid;
+    v_option_count integer; v_old_option_id uuid; v_old_user_id uuid;
 BEGIN
     IF TG_OP='DELETE' THEN
-        -- Cascaded cleanup on poll/option deletion bypasses user-facing withdrawal policy.
+        -- Cascaded cleanup on poll/option deletion bypasses the closed-poll guard.
         IF pg_trigger_depth()>1 THEN RETURN OLD; END IF;
-        SELECT o.post_id,p.allow_vote_withdraw,p.closed_at,p.closes_at
-          INTO v_post_id,v_allow_withdraw,v_closed_at,v_closes_at
+        SELECT o.post_id,p.closed_at,p.closes_at
+          INTO v_post_id,v_closed_at,v_closes_at
           FROM feed_poll_options o JOIN feed_polls p ON p.post_id=o.post_id WHERE o.id=OLD.option_id FOR UPDATE OF p;
         IF v_post_id IS NULL THEN RETURN OLD; END IF;
         IF v_closed_at IS NOT NULL OR (v_closes_at IS NOT NULL AND v_closes_at<=now()) THEN RAISE EXCEPTION 'Poll is closed' USING ERRCODE='23514'; END IF;
-        IF NOT v_allow_withdraw THEN RAISE EXCEPTION 'Vote withdrawal is disabled for this poll' USING ERRCODE='23514'; END IF;
         RETURN OLD;
     END IF;
     IF TG_OP='UPDATE' THEN
@@ -3244,17 +3263,14 @@ BEGIN
         END IF;
         IF NEW.user_id IS DISTINCT FROM OLD.user_id THEN RAISE EXCEPTION 'A vote cannot be reassigned to another user' USING ERRCODE='23514'; END IF;
     END IF;
-    SELECT o.post_id,p.allow_multiple,p.closes_at,p.closed_at,p.allow_vote_change,p.allow_vote_withdraw
-      INTO v_post_id,v_allow_multiple,v_closes_at,v_closed_at,v_allow_change,v_allow_withdraw
+    SELECT o.post_id,p.allow_multiple,p.closes_at,p.closed_at
+      INTO v_post_id,v_allow_multiple,v_closes_at,v_closed_at
       FROM feed_poll_options o JOIN feed_polls p ON p.post_id=o.post_id WHERE o.id=NEW.option_id FOR UPDATE OF p;
     IF v_post_id IS NULL THEN RAISE EXCEPTION 'Poll option does not exist' USING ERRCODE='23503'; END IF;
     IF v_closed_at IS NOT NULL OR (v_closes_at IS NOT NULL AND v_closes_at<=now()) THEN RAISE EXCEPTION 'Poll is closed' USING ERRCODE='23514'; END IF;
     SELECT count(*) INTO v_option_count FROM feed_poll_options WHERE post_id=v_post_id;
     IF v_option_count<2 THEN RAISE EXCEPTION 'A poll must have at least two options before voting' USING ERRCODE='23514'; END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended(v_post_id::text || ':' || NEW.user_id::text,0));
-    IF TG_OP='UPDATE' AND NEW.option_id IS DISTINCT FROM OLD.option_id AND NOT v_allow_change THEN
-        RAISE EXCEPTION 'Vote changes are disabled for this poll' USING ERRCODE='23514';
-    END IF;
     IF NOT v_allow_multiple AND EXISTS (
         SELECT 1 FROM feed_poll_votes v JOIN feed_poll_options o ON o.id=v.option_id
         WHERE o.post_id=v_post_id AND v.user_id=NEW.user_id AND NOT (TG_OP='UPDATE' AND v.option_id=v_old_option_id AND v.user_id=v_old_user_id)
@@ -5246,6 +5262,7 @@ CREATE TABLE public.ad_creatives (
     rejection_reason text,
     reviewed_at timestamp with time zone,
     reviewed_by_user_id uuid,
+    feed_post_id uuid,
     CONSTRAINT ad_creatives_call_to_action_url_check CHECK (((call_to_action_url IS NULL) OR (call_to_action_url ~* '^https?://'::text))),
     CONSTRAINT ad_creatives_creative_type_check CHECK (((creative_type)::text = ANY ((ARRAY['PROMOTED_CONTENT'::character varying, 'DEDICATED'::character varying])::text[]))),
     CONSTRAINT ad_creatives_name_check CHECK (((length(TRIM(BOTH FROM name)) >= 1) AND (length(TRIM(BOTH FROM name)) <= 200))),
@@ -5279,6 +5296,13 @@ COMMENT ON COLUMN public.ad_creatives.attributes IS 'Format-specific payload (e.
 
 
 --
+-- Name: COLUMN ad_creatives.feed_post_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.ad_creatives.feed_post_id IS 'Hidden feed post materialized for DEDICATED creatives to carry engagement; NULL for PROMOTED_CONTENT (the boosted post is the source) and before materialization.';
+
+
+--
 -- Name: ad_placement_types; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5300,6 +5324,38 @@ CREATE TABLE public.ad_placement_types (
     CONSTRAINT ad_placement_types_format_check CHECK (((format)::text = ANY ((ARRAY['NATIVE_CARD'::character varying, 'BANNER'::character varying, 'INTERSTITIAL'::character varying, 'CAROUSEL'::character varying, 'VIDEO'::character varying])::text[]))),
     CONSTRAINT ad_placement_types_surface_check CHECK (((surface)::text = ANY ((ARRAY['FEED'::character varying, 'MARKETPLACE'::character varying, 'EVENTS'::character varying, 'JOBS'::character varying, 'PROPERTY'::character varying, 'VEHICLE'::character varying, 'SPARE_BAG'::character varying, 'SERVICE'::character varying, 'BANNER'::character varying, 'INTERSTITIAL'::character varying])::text[])))
 );
+
+
+--
+-- Name: ad_rate_cards; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ad_rate_cards (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    country_id uuid,
+    charge_model character varying(10) NOT NULL,
+    rate_minor bigint NOT NULL,
+    currency_code character(3) NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ad_rate_cards_charge_model_check CHECK (((charge_model)::text = ANY ((ARRAY['FLAT'::character varying, 'CPM'::character varying, 'CPC'::character varying])::text[]))),
+    CONSTRAINT ad_rate_cards_rate_minor_check CHECK ((rate_minor > 0))
+);
+
+
+--
+-- Name: TABLE ad_rate_cards; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.ad_rate_cards IS 'Platform-owned ad prices per market: FLAT = fixed-fee daily rate, CPM = per 1,000 counted impressions, CPC = per billable click. NULL country_id is the global default. Which charge models a market offers is implicit in which rows are active. Snapshotted onto campaigns at save time; editing a row never affects existing campaigns.';
+
+
+--
+-- Name: COLUMN ad_rate_cards.rate_minor; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.ad_rate_cards.rate_minor IS 'Minor units of currency_code. CPM: per 1,000 counted impressions (fractional per-impression costs accrue exactly through cumulative-unit flooring). CPC: per billable click. FLAT: per billable day, ceil((ends_at-starts_at)/24h), minimum 1.';
 
 
 --
@@ -5982,11 +6038,19 @@ CREATE TABLE public.business_accounts (
     restricted_until timestamp with time zone,
     identity_verified boolean DEFAULT false NOT NULL,
     identity_verification_required boolean DEFAULT false NOT NULL,
+    show_staff_identity boolean DEFAULT false NOT NULL,
     CONSTRAINT business_accounts_account_name_check CHECK (((length(TRIM(BOTH FROM account_name)) >= 1) AND (length(TRIM(BOTH FROM account_name)) <= 180))),
     CONSTRAINT business_accounts_check CHECK (((status = 'CLOSED'::text) = (closed_at IS NOT NULL))),
     CONSTRAINT business_accounts_status_check CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'SUSPENDED'::text, 'CLOSED'::text]))),
     CONSTRAINT business_accounts_violation_count_check CHECK ((violation_count >= 0))
 );
+
+
+--
+-- Name: COLUMN business_accounts.show_staff_identity; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.business_accounts.show_staff_identity IS 'When true, messaging may disclose the acting member (name + role) to the counterparty. The actual actor is always recorded internally regardless.';
 
 
 --
@@ -6446,9 +6510,18 @@ CREATE TABLE public.country_categories (
     created_by uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    category_code text,
+    CONSTRAINT country_categories_category_code_check CHECK (((category_code IS NULL) OR ((category_code = upper(TRIM(BOTH FROM category_code))) AND ((length(category_code) >= 1) AND (length(category_code) <= 60))))),
     CONSTRAINT country_categories_color_token_check CHECK ((color_token = ANY (ARRAY['slate'::text, 'blue'::text, 'green'::text, 'amber'::text, 'rose'::text, 'violet'::text, 'teal'::text, 'orange'::text, 'indigo'::text, 'pink'::text, 'cyan'::text, 'lime'::text, 'red'::text, 'purple'::text]))),
     CONSTRAINT country_categories_name_check CHECK (((length(TRIM(BOTH FROM name)) >= 1) AND (length(TRIM(BOTH FROM name)) <= 100)))
 );
+
+
+--
+-- Name: COLUMN country_categories.category_code; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.country_categories.category_code IS 'Stable canonical code for contribution-purpose categories (GENERAL, QUESTIONS, HELP, JOB, PROPERTY, VEHICLE, SPARE_BAG, SERVICE, POLL). NULL for legacy subject-based rows. Set at creation; never changed.';
 
 
 --
@@ -6676,11 +6749,21 @@ CREATE TABLE public.direct_messages (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     edited_at timestamp with time zone,
     deleted_at timestamp with time zone,
+    sender_business_role_key text,
+    CONSTRAINT ck_direct_messages_role_implies_business CHECK (((sender_business_role_key IS NULL) OR (sender_business_account_id IS NOT NULL))),
     CONSTRAINT direct_messages_body_check CHECK (((body IS NULL) OR (length(body) <= 10000))),
     CONSTRAINT direct_messages_check CHECK (((body IS NOT NULL) OR (message_type = ANY (ARRAY['SYSTEM'::text, 'MEDIA'::text])))),
     CONSTRAINT direct_messages_message_type_check CHECK ((message_type = ANY (ARRAY['TEXT'::text, 'SYSTEM'::text, 'MEDIA'::text]))),
+    CONSTRAINT direct_messages_sender_business_role_key_check CHECK (((sender_business_role_key IS NULL) OR (sender_business_role_key = ANY (ARRAY['OWNER'::text, 'ADMINISTRATOR'::text, 'EDITOR'::text, 'LISTING_MANAGER'::text, 'BILLING_MANAGER'::text])))),
     CONSTRAINT direct_messages_sequence_no_check CHECK ((sequence_no > 0))
 );
+
+
+--
+-- Name: COLUMN direct_messages.sender_business_role_key; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.direct_messages.sender_business_role_key IS 'Role the acting member held at send time; snapshot for audit and optional staff attribution. Never updated.';
 
 
 --
@@ -6993,9 +7076,9 @@ CREATE TABLE public.events (
     refund_cutoff_hours integer,
     cancellation_reason text,
     target_mode text DEFAULT 'SINGLE_COMMUNITY'::text NOT NULL,
+    origin_country_id uuid,
     CONSTRAINT ck_event_owner_context CHECK (((((owner_user_id IS NOT NULL))::integer + ((business_account_id IS NOT NULL))::integer) = 1)),
     CONSTRAINT ck_events_refund_cutoff_required CHECK ((((refund_policy)::text <> 'REFUND_UNTIL_CUTOFF'::text) OR (refund_cutoff_hours IS NOT NULL))),
-    CONSTRAINT ck_events_visibility_v10 CHECK ((((visibility_scope = 'COMMUNITY'::public.visibility_scope) AND (community_id IS NOT NULL)) OR (visibility_scope = ANY (ARRAY['COUNTRY'::public.visibility_scope, 'SELECTED_COMMUNITIES'::public.visibility_scope])))),
     CONSTRAINT events_cancel_reason_check CHECK (((cancel_reason IS NULL) OR (length(TRIM(BOTH FROM cancel_reason)) <= 1000))),
     CONSTRAINT events_capacity_check CHECK (((capacity IS NULL) OR (capacity > 0))),
     CONSTRAINT events_check CHECK (((ends_at IS NULL) OR (ends_at >= starts_at))),
@@ -7008,7 +7091,8 @@ CREATE TABLE public.events (
     CONSTRAINT events_target_mode_check CHECK ((target_mode = ANY (ARRAY['SINGLE_COMMUNITY'::text, 'SELECTED_COMMUNITIES'::text, 'ALL_SAME_ORIGIN'::text, 'ALL_SAME_CURRENT_COUNTRY'::text]))),
     CONSTRAINT events_ticket_currency_code_check CHECK (((ticket_currency_code IS NULL) OR (ticket_currency_code ~ '^[A-Z]{3}$'::text))),
     CONSTRAINT events_ticket_fee_model_check CHECK (((ticket_fee_model IS NULL) OR ((ticket_fee_model)::text = ANY ((ARRAY['BUYER_PAYS'::character varying, 'ORGANISER_ABSORBS'::character varying, 'SPLIT'::character varying])::text[])))),
-    CONSTRAINT events_title_check CHECK (((length(TRIM(BOTH FROM title)) >= 1) AND (length(TRIM(BOTH FROM title)) <= 200)))
+    CONSTRAINT events_title_check CHECK (((length(TRIM(BOTH FROM title)) >= 1) AND (length(TRIM(BOTH FROM title)) <= 200))),
+    CONSTRAINT events_visibility_scope_check CHECK ((((visibility_scope = 'COMMUNITY'::public.visibility_scope) AND (community_id IS NOT NULL)) OR (visibility_scope = 'COUNTRY'::public.visibility_scope) OR ((visibility_scope = 'SELECTED_COMMUNITIES'::public.visibility_scope) AND (community_id IS NOT NULL)) OR ((visibility_scope = 'ORIGIN'::public.visibility_scope) AND (community_id IS NOT NULL) AND (origin_country_id IS NOT NULL))))
 );
 
 
@@ -7391,6 +7475,13 @@ CREATE TABLE public.feed_posts (
 --
 
 COMMENT ON COLUMN public.feed_posts.community_id IS 'The author''s anchor/origin community — always populated even when target_mode distributes the post to multiple communities.';
+
+
+--
+-- Name: COLUMN feed_posts.is_sponsored; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.feed_posts.is_sponsored IS 'Backing post for a dedicated ad creative — excluded from every organic listing but still viewable/interactable through the sponsored slot.';
 
 
 --
@@ -8417,6 +8508,24 @@ CREATE TABLE public.matchmaking_matches (
 --
 
 COMMENT ON COLUMN public.matchmaking_matches.system_close_reason IS 'Set when the system (not a participant) closed the match because a participant became ineligible (ELIGIBILITY) or inactive (ACCOUNT). Such matches are restored to MATCHED when both sides are eligible again. closed_by is NULL for system closures.';
+
+
+--
+-- Name: matchmaking_preference_communities; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.matchmaking_preference_communities (
+    user_id uuid NOT NULL,
+    community_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE matchmaking_preference_communities; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.matchmaking_preference_communities IS 'Dating community selection: communities whose members/profiles the owner wants in their discovery pool and where their own profile is visible. Empty = active community only. Rows are validated application-side (active community sharing the owner''s origin); CASCADEs remove them on community delete or preference erasure.';
 
 
 --
@@ -12788,6 +12897,14 @@ ALTER TABLE ONLY public.ad_placement_types
 
 
 --
+-- Name: ad_rate_cards ad_rate_cards_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_rate_cards
+    ADD CONSTRAINT ad_rate_cards_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: ad_viewer_counters ad_viewer_counters_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -14401,6 +14518,14 @@ ALTER TABLE ONLY public.matchmaking_matches
 
 ALTER TABLE ONLY public.matchmaking_matches
     ADD CONSTRAINT matchmaking_matches_user_a_id_user_b_id_key UNIQUE (user_a_id, user_b_id);
+
+
+--
+-- Name: matchmaking_preference_communities matchmaking_preference_communities_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_preference_communities
+    ADD CONSTRAINT matchmaking_preference_communities_pkey PRIMARY KEY (user_id, community_id);
 
 
 --
@@ -16797,6 +16922,13 @@ CREATE INDEX ix_ad_creatives_reviewed_by ON public.ad_creatives USING btree (rev
 
 
 --
+-- Name: ix_ad_rate_cards_country; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_ad_rate_cards_country ON public.ad_rate_cards USING btree (country_id) WHERE (country_id IS NOT NULL);
+
+
+--
 -- Name: ix_ad_viewer_counters_bucket; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -17266,6 +17398,13 @@ CREATE INDEX ix_country_categories_active ON public.country_categories USING btr
 
 
 --
+-- Name: ix_country_categories_code; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_country_categories_code ON public.country_categories USING btree (country_id, category_code) WHERE (category_code IS NOT NULL);
+
+
+--
 -- Name: ix_country_property_types_enabled; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -17336,6 +17475,13 @@ CREATE INDEX ix_direct_conversations_recent ON public.direct_conversations USING
 
 
 --
+-- Name: ix_direct_messages_business_actor; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_direct_messages_business_actor ON public.direct_messages USING btree (sender_business_account_id, sender_id, created_at DESC) WHERE (sender_business_account_id IS NOT NULL);
+
+
+--
 -- Name: ix_direct_messages_conversation; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -17396,6 +17542,13 @@ CREATE INDEX ix_entitlement_grants_business ON public.billing_entitlement_grants
 --
 
 CREATE INDEX ix_entitlement_grants_user ON public.billing_entitlement_grants USING btree (user_id, feature_id, status, expires_at) WHERE (user_id IS NOT NULL);
+
+
+--
+-- Name: ix_event_listing_communities_community; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_event_listing_communities_community ON public.event_listing_communities USING btree (community_id, event_id);
 
 
 --
@@ -17466,6 +17619,13 @@ CREATE INDEX ix_events_country_topic ON public.events USING btree (country_topic
 --
 
 CREATE INDEX ix_events_discovery ON public.events USING btree (starts_at, id) WHERE ((status = 'PUBLISHED'::public.content_status) AND (cancelled_at IS NULL));
+
+
+--
+-- Name: ix_events_origin_scope; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_events_origin_scope ON public.events USING btree (origin_country_id, status, starts_at) WHERE (visibility_scope = 'ORIGIN'::public.visibility_scope);
 
 
 --
@@ -17599,6 +17759,13 @@ CREATE INDEX ix_feed_posts_category ON public.feed_posts USING btree (category_i
 --
 
 CREATE INDEX ix_feed_posts_community_created ON public.feed_posts USING btree (community_id, status, created_at DESC, id DESC) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: ix_feed_posts_community_published; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_feed_posts_community_published ON public.feed_posts USING btree (community_id, published_at DESC, id DESC) WHERE ((status = 'PUBLISHED'::public.content_status) AND (deleted_at IS NULL) AND (NOT is_sponsored));
 
 
 --
@@ -18243,6 +18410,13 @@ CREATE INDEX ix_matchmaking_matches_user_a ON public.matchmaking_matches USING b
 --
 
 CREATE INDEX ix_matchmaking_matches_user_b ON public.matchmaking_matches USING btree (user_b_id, status, matched_at DESC);
+
+
+--
+-- Name: ix_matchmaking_pref_communities_community; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_matchmaking_pref_communities_community ON public.matchmaking_preference_communities USING btree (community_id, user_id);
 
 
 --
@@ -20129,6 +20303,13 @@ CREATE INDEX ix_user_content_views_user_recent ON public.user_content_views USIN
 
 
 --
+-- Name: ix_user_content_views_user_type_content; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_user_content_views_user_type_content ON public.user_content_views USING btree (user_id, content_type, content_id);
+
+
+--
 -- Name: ix_user_discovery_locations_gist; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -20427,6 +20608,13 @@ CREATE UNIQUE INDEX ux_ad_campaign_targets_rule ON public.ad_campaign_targets US
 --
 
 CREATE UNIQUE INDEX ux_ad_creative_assets_order ON public.ad_creative_assets USING btree (creative_id, display_order);
+
+
+--
+-- Name: ux_ad_rate_cards_country_model; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ux_ad_rate_cards_country_model ON public.ad_rate_cards USING btree (country_id, charge_model) NULLS NOT DISTINCT;
 
 
 --
@@ -21162,6 +21350,20 @@ CREATE TRIGGER trg_ad_creatives_updated_at BEFORE UPDATE ON public.ad_creatives 
 --
 
 CREATE TRIGGER trg_ad_placement_types_updated_at BEFORE UPDATE ON public.ad_placement_types FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: ad_rate_cards trg_ad_rate_cards_currency; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_ad_rate_cards_currency BEFORE INSERT OR UPDATE OF country_id, currency_code ON public.ad_rate_cards FOR EACH ROW EXECUTE FUNCTION public.validate_ad_rate_card_currency();
+
+
+--
+-- Name: ad_rate_cards trg_ad_rate_cards_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_ad_rate_cards_updated_at BEFORE UPDATE ON public.ad_rate_cards FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
@@ -22779,11 +22981,35 @@ ALTER TABLE ONLY public.ad_creatives
 
 
 --
+-- Name: ad_creatives ad_creatives_feed_post_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_creatives
+    ADD CONSTRAINT ad_creatives_feed_post_id_fkey FOREIGN KEY (feed_post_id) REFERENCES public.feed_posts(id) ON DELETE SET NULL;
+
+
+--
 -- Name: ad_creatives ad_creatives_reviewed_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.ad_creatives
     ADD CONSTRAINT ad_creatives_reviewed_by_user_id_fkey FOREIGN KEY (reviewed_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: ad_rate_cards ad_rate_cards_country_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_rate_cards
+    ADD CONSTRAINT ad_rate_cards_country_id_fkey FOREIGN KEY (country_id) REFERENCES public.countries(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ad_rate_cards ad_rate_cards_currency_code_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_rate_cards
+    ADD CONSTRAINT ad_rate_cards_currency_code_fkey FOREIGN KEY (currency_code) REFERENCES public.currencies(currency_code) ON DELETE RESTRICT;
 
 
 --
@@ -24024,6 +24250,14 @@ ALTER TABLE ONLY public.events
 
 ALTER TABLE ONLY public.events
     ADD CONSTRAINT events_organizer_id_fkey FOREIGN KEY (organizer_id) REFERENCES public.users(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: events events_origin_country_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.events
+    ADD CONSTRAINT events_origin_country_id_fkey FOREIGN KEY (origin_country_id) REFERENCES public.countries(id);
 
 
 --
@@ -25272,6 +25506,22 @@ ALTER TABLE ONLY public.matchmaking_matches
 
 ALTER TABLE ONLY public.matchmaking_matches
     ADD CONSTRAINT matchmaking_matches_user_b_id_fkey FOREIGN KEY (user_b_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: matchmaking_preference_communities matchmaking_preference_communities_community_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_preference_communities
+    ADD CONSTRAINT matchmaking_preference_communities_community_id_fkey FOREIGN KEY (community_id) REFERENCES public.communities(id) ON DELETE CASCADE;
+
+
+--
+-- Name: matchmaking_preference_communities matchmaking_preference_communities_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_preference_communities
+    ADD CONSTRAINT matchmaking_preference_communities_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.matchmaking_preferences(user_id) ON DELETE CASCADE;
 
 
 --

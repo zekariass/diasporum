@@ -1,6 +1,14 @@
 import { ApiError } from "@/core/api/api-error";
 import { currencyExponent, formatMinor, fromMinor, toMinor } from "@/features/ads/utils/ad-money";
 import { formatCtr, summarizeMetrics } from "@/features/ads/utils/ad-metrics";
+import {
+  currencySpendBreakdown,
+  dailySeries,
+  formatSingleCurrencySpend,
+  presetDateRange,
+  validDateRange,
+  type CampaignMetricRow,
+} from "@/features/ads/utils/ad-reporting";
 import { ADS_ERROR_CODES, friendlyAdsMessage } from "@/features/ads/utils/ads-errors";
 import {
   campaignActions,
@@ -107,5 +115,42 @@ describe("friendlyAdsMessage", () => {
     expect(friendlyAdsMessage(err("SOMETHING_NEW"), "fallback")).toBe("fallback");
     expect(friendlyAdsMessage(new Error("boom"), "fallback")).toBe("fallback");
     expect(friendlyAdsMessage(err("SOMETHING_NEW", 403), "fallback")).toMatch(/permission/);
+  });
+});
+
+describe("ad reporting", () => {
+  const row = (over: Partial<CampaignMetricRow>): CampaignMetricRow => ({
+    date: "2026-11-17",
+    creativeId: null,
+    placementCode: null,
+    communityId: null,
+    impressions: 0,
+    clicks: 0,
+    invalidClicks: 0,
+    costMinor: 0,
+    campaignId: "c1",
+    currencyCode: "GBP",
+    ...over,
+  });
+
+  it("keeps mixed-currency spend separate instead of inventing one total", () => {
+    const cost = { GBP: 1250, USD: 500 };
+    expect(formatSingleCurrencySpend(cost)).toBeNull();
+    expect(currencySpendBreakdown(cost)).toHaveLength(2);
+    expect(formatSingleCurrencySpend({ GBP: 1250 })).toContain("12.50");
+  });
+
+  it("builds sparse daily series and subtracts invalid clicks", () => {
+    expect(dailySeries([
+      row({ date: "2026-11-17", impressions: 100, clicks: 4, invalidClicks: 1, costMinor: 50 }),
+      row({ date: "2026-11-17", impressions: 50, clicks: 2, invalidClicks: 0, costMinor: 25 }),
+    ])).toEqual([{ date: "2026-11-17", impressions: 150, clicks: 5, costMinor: 75 }]);
+  });
+
+  it("accepts presets and rejects ranges over the backend maximum", () => {
+    const range = presetDateRange("7d", new Date(2026, 10, 17));
+    expect(range).toEqual({ preset: "7d", from: "2026-11-11", to: "2026-11-17" });
+    expect(validDateRange(range)).toBe(true);
+    expect(validDateRange({ preset: "custom", from: "2025-01-01", to: "2026-02-01" })).toBe(false);
   });
 });

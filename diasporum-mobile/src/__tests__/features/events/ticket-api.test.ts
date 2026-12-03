@@ -37,6 +37,11 @@ describe("ticketApi", () => {
     expect(client.delete).toHaveBeenCalledWith("/api/v1/ticket-reservations/res-1", AUTH);
   });
 
+  it("checks for an in-flight checkout to resume", async () => {
+    await api.resumeCheckout("event-1");
+    expect(client.get).toHaveBeenCalledWith("/api/v1/events/event-1/tickets/resume", AUTH);
+  });
+
   it("creates an order passing promoCode and idempotencyKey through verbatim", async () => {
     await api.createOrder({
       reservationId: "res-1",
@@ -50,9 +55,15 @@ describe("ticketApi", () => {
     );
   });
 
-  it("loads and cancels an order", async () => {
+  it("loads, resumes and cancels an order", async () => {
     await api.order("order-1");
     expect(client.get).toHaveBeenCalledWith("/api/v1/ticket-orders/order-1", AUTH);
+    await api.resumeOrder("order-1");
+    expect(client.post).toHaveBeenCalledWith(
+      "/api/v1/ticket-orders/order-1/resume",
+      undefined,
+      AUTH,
+    );
     await api.cancelOrder("order-1");
     expect(client.post).toHaveBeenCalledWith(
       "/api/v1/ticket-orders/order-1/cancel",

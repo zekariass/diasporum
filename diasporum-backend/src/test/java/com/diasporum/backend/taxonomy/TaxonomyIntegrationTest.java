@@ -46,6 +46,7 @@ class TaxonomyIntegrationTest {
 
     @Autowired TaxonomyApi api;
     @Autowired TaxonomyReferenceSeeder seeder;
+    @Autowired com.diasporum.backend.taxonomy.internal.application.TaxonomyAdminService adminService;
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
     @Autowired ApplicationContext ctx;
@@ -54,7 +55,7 @@ class TaxonomyIntegrationTest {
     void clean() {
         for (String t : new String[]{"user_languages", "user_interests",
                 "external_identities", "profiles", "communities", "interests",
-                "languages", "airports", "countries"}) {
+                "languages", "airports", "country_categories", "countries"}) {
             jdbc.update("DELETE FROM " + t);
         }
     }
@@ -149,5 +150,113 @@ class TaxonomyIntegrationTest {
         var p = new com.diasporum.backend.identity.internal.application.ProfileService(
                 jdbc, api, event -> { }).updateProfile(uid, req);
         assertEquals(pt, p.originCountryId());
+    }
+
+    private UUID insertCategory(UUID countryId, String slug, String name,
+            String categoryCode, int sortOrder, boolean active) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO country_categories(id,country_id,name,slug,"
+                        + "description,color_token,icon_key,sort_order,is_active,"
+                        + "category_code) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                id, countryId, name, slug, name + " description", "indigo",
+                "briefcase-outline", sortOrder, active, categoryCode);
+        jdbc.update("INSERT INTO country_category_modules(category_id,module_key)"
+                + " VALUES(?,'FEED')", id);
+        return id;
+    }
+
+    @Test
+    void categoriesEndpointReturnsCanonicalPresentationFields() throws Exception {
+        seedAll();
+        UUID de = api.findCountryByIso2("DE").orElseThrow().id();
+        insertCategory(de, "job", "Jobs", "JOB", 5, true);
+        insertCategory(de, "legacy-housing", "Housing", null, 2, false);
+
+        UUID uid = IdentityTestSupport.provision(ctx, ISSUER, "tax-cats");
+        var auth = authentication(new UsernamePasswordAuthenticationToken(
+                new DiasporumUserPrincipal(uid, UUID.randomUUID(),
+                        "test@test.com", List.of()), null, List.of()));
+
+        // Active canonical row exposes every presentation field over HTTP.
+        mvc.perform(get("/api/v1/taxonomy/categories").with(auth)
+                        .param("countryId", de.toString()).param("module", "FEED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].categoryCode").value("JOB"))
+                .andExpect(jsonPath("$.items[0].iconKey").value("briefcase-outline"))
+                .andExpect(jsonPath("$.items[0].colorToken").value("indigo"))
+                .andExpect(jsonPath("$.items[0].sortOrder").value(5))
+                .andExpect(jsonPath("$.items[0].description")
+                        .value("Jobs description"));
+
+        // findCategoryByCode is case-insensitive, active-only and per-country.
+        var found = api.findCategoryByCode(de, "job");
+        assertTrue(found.isPresent());
+        assertEquals("JOB", found.get().categoryCode());
+        assertTrue(api.findCategoryByCode(de, "NONEXISTENT").isEmpty());
+        assertTrue(api.findCategoryByCode(de, null).isEmpty());
+        // Inactive rows are not resolved by code (legacy-housing has no code,
+        // but inactive rows with a code must not resolve either).
+        jdbc.update("UPDATE country_categories SET category_code='LEGACY',"
+                + " is_active=false WHERE slug='legacy-housing'");
+        assertTrue(api.findCategoryByCode(de, "LEGACY").isEmpty());
+    }
+
+    @Test
+    void countryCategoryConfigurationsAreIndependent() {
+        seedAll();
+        UUID pt = api.findCountryByIso2("PT").orElseThrow().id();
+        UUID de = api.findCountryByIso2("DE").orElseThrow().id();
+        UUID ptJob = insertCategory(pt, "job", "Emprego", "JOB", 3, true);
+        UUID deJob = insertCategory(de, "job", "Jobs", "JOB", 9, false);
+
+        // Same canonical code — different rows, labels, ordering and activation.
+        var ptView = api.findCategoryByCode(pt, "JOB").orElseThrow();
+        assertEquals(ptJob, ptView.id());
+        assertEquals("Emprego", ptView.name());
+        assertEquals(3, ptView.sortOrder());
+        // DE's JOB row is inactive — it must not resolve nor validate.
+        assertTrue(api.findCategoryByCode(de, "JOB").isEmpty());
+        assertFalse(api.isCategoryActiveInCountry(deJob, de, "FEED"));
+        assertTrue(api.isCategoryActiveInCountry(ptJob, pt, "FEED"));
+    }
+
+    @Test
+    void adminCreatePersistsCategoryCodeAndRejectsDuplicates() {
+        seedAll();
+        UUID de = api.findCountryByIso2("DE").orElseThrow().id();
+        UUID admin = IdentityTestSupport.provision(ctx, ISSUER, "tax-admin");
+        jdbc.update("INSERT INTO global_user_roles(user_id,role_key,scope_type)"
+                + " VALUES(?,'PLATFORM_ADMIN','GLOBAL')", admin);
+
+        var created = adminService.create(admin, de, "Jobs", "job",
+                "Employment", "indigo", "briefcase-outline", 5,
+                List.of("FEED"), "job");   // lowercase input is normalised
+        assertEquals("JOB", created.categoryCode());
+        assertEquals("JOB", jdbc.queryForObject(
+                "SELECT category_code FROM country_categories WHERE id=?",
+                String.class, created.id()));
+
+        // Same code in the same country → conflict; same code in another
+        // country is fine.
+        var dup = org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> adminService.create(admin, de, "Jobs 2", "job-2", null,
+                        null, null, null, List.of("FEED"), "JOB"));
+        assertEquals(org.springframework.http.HttpStatus.CONFLICT,
+                dup.getStatusCode());
+        UUID pt = api.findCountryByIso2("PT").orElseThrow().id();
+        var ptCreated = adminService.create(admin, pt, "Emprego", "job", null,
+                null, null, null, List.of("FEED"), "JOB");
+        assertEquals("JOB", ptCreated.categoryCode());
+
+        // category_code is immutable — update() leaves it untouched.
+        var updated = adminService.update(admin, created.id(), "Careers", null,
+                null, null, null, null, null, null);
+        assertEquals("Careers", updated.name());
+        assertEquals("JOB", updated.categoryCode());
+        assertEquals("JOB", jdbc.queryForObject(
+                "SELECT category_code FROM country_categories WHERE id=?",
+                String.class, created.id()));
     }
 }

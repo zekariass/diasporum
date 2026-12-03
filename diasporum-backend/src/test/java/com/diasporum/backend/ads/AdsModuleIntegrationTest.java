@@ -2,6 +2,8 @@ package com.diasporum.backend.ads;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -12,13 +14,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.diasporum.backend.ads.internal.application.AdCampaignService;
 import com.diasporum.backend.ads.internal.application.AdDeliveryService;
+import com.diasporum.backend.ads.internal.application.AdRateCardService;
 import com.diasporum.backend.ads.internal.application.AdReviewService;
 import com.diasporum.backend.ads.internal.application.AdsJobs;
+import com.diasporum.backend.ads.internal.domain.AdModels.AssetInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.CampaignInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.CreativeInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.SourceInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.TargetInput;
 import com.diasporum.backend.community.internal.application.CommunityService;
+import com.diasporum.backend.feed.internal.application.FeedService;
 import com.diasporum.backend.identity.IdentityTestSupport;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import java.time.Instant;
@@ -66,8 +71,10 @@ class AdsModuleIntegrationTest {
     @Autowired AdCampaignService ads;
     @Autowired AdReviewService review;
     @Autowired AdDeliveryService delivery;
+    @Autowired AdRateCardService rateCards;
     @Autowired AdsJobs jobs;
     @Autowired CommunityService communities;
+    @Autowired FeedService feed;
     @Autowired ApplicationContext ctx;
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
@@ -85,10 +92,15 @@ class AdsModuleIntegrationTest {
             for (String table : new String[] {"ad_viewer_counters", "ad_viewer_preferences", "ad_campaign_metrics",
                     "ad_campaign_budget_ledger", "ad_campaign_status_history", "ad_creative_sources",
                     "ad_creative_assets", "ad_creatives", "ad_campaign_targets", "ad_campaign_placements",
-                    "ad_campaigns", "vehicle_listings", "user_blocks", "user_interests", "global_user_roles",
+                    "ad_campaigns", "feed_post_media", "feed_post_comments", "feed_post_reactions",
+                    "feed_post_tags", "feed_post_communities", "feed_post_community_stats",
+                    "post_saves", "post_shares", "feed_posts",
+                    "vehicle_listings", "user_blocks", "user_interests", "global_user_roles",
                     "billing_usage_records", "billing_entitlement_grants", "community_memberships", "communities"}) {
                 jdbc.update("DELETE FROM " + table);
             }
+            // Country-specific rate rows are test fixtures; the seeded global defaults stay.
+            jdbc.update("DELETE FROM ad_rate_cards WHERE country_id IS NOT NULL");
         });
         et = country("Ethiopia", "ET", "ETH");
         er = country("Eritrea", "ER", "ERI");
@@ -140,14 +152,20 @@ class AdsModuleIntegrationTest {
         return new TargetInput(dimension, "EXCLUDE", id);
     }
 
-    private static CampaignInput campaign(String charge, Long bid, long budget, Integer capCount, Integer capHours,
+    /** Pricing inputs are server-resolved from the rate card; the client sends none. */
+    private static CampaignInput campaign(String charge, long budget, Integer capCount, Integer capHours,
             List<TargetInput> targets) {
         boolean flat = "FLAT".equals(charge);
         return new CampaignInput(null, "Campaign " + UUID.randomUUID(), null, null, null,
-                flat ? "FIXED_FEE" : "PREPAID_BUDGET", charge, flat ? null : bid, "GBP", flat ? budget : null,
+                flat ? "FIXED_FEE" : "PREPAID_BUDGET", charge, null, null, null,
                 flat ? null : budget, null, Instant.now().minus(1, ChronoUnit.HOURS),
                 Instant.now().plus(7, ChronoUnit.DAYS), "Europe/London", capCount, capHours,
                 List.of("FEED_NATIVE"), targets);
+    }
+
+    private void rate(UUID country, String chargeModel, long rateMinor, String currency) {
+        jdbc.update("INSERT INTO ad_rate_cards(country_id,charge_model,rate_minor,currency_code) VALUES(?,?,?,?)",
+                country, chargeModel, rateMinor, currency);
     }
 
     private static CreativeInput dedicated(String headline) {
@@ -192,7 +210,7 @@ class AdsModuleIntegrationTest {
     @Test
     void targetingMatchesTheViewersCommunityNotTheAdvertiser() {
         // "Everyone in the UK except the Eritrean community".
-        UUID uk = live(campaign("CPM", 1000L, 100_000, null, null,
+        UUID uk = live(campaign("CPM", 100_000, null, null,
                 List.of(include("DESTINATION_COUNTRY", gb), exclude("COMMUNITY", erGb))), dedicated("UK offer"), 50_000);
         assertEquals("ACTIVE", statusOf(uk));
         assertEquals(1, serve(viewerEtGb, etGb).size());
@@ -200,7 +218,7 @@ class AdsModuleIntegrationTest {
         assertTrue(serve(viewerEtUs, etUs).isEmpty());
 
         // "All Ethiopians, wherever they live": origin rule, independent of the advertiser's own country.
-        UUID diaspora = live(campaign("CPM", 1000L, 100_000, null, null, List.of(include("ORIGIN_COUNTRY", et))),
+        UUID diaspora = live(campaign("CPM", 100_000, null, null, List.of(include("ORIGIN_COUNTRY", et))),
                 dedicated("Diaspora offer"), 50_000);
         assertTrue(serve(viewerEtUs, etUs).stream().anyMatch(s -> s.campaignId().equals(diaspora)));
         assertTrue(serve(viewerErGb, erGb).isEmpty());
@@ -219,22 +237,23 @@ class AdsModuleIntegrationTest {
 
     @Test
     void submitRequiresAudienceCreativeAndEntitlement() {
-        UUID noAudience = ads.create(advertiser, campaign("CPM", 1000L, 10_000, null, null, List.of())).id();
+        UUID noAudience = ads.create(advertiser, campaign("CPM", 10_000, null, null, List.of())).id();
         ads.addCreative(advertiser, noAudience, dedicated("x"));
         assertEquals("AD_TARGETING_REQUIRED", code(() -> ads.submit(advertiser, noAudience)));
 
-        UUID noCreative = ads.create(advertiser, campaign("CPM", 1000L, 10_000, null, null,
+        UUID noCreative = ads.create(advertiser, campaign("CPM", 10_000, null, null,
                 List.of(include("COMMUNITY", etGb)))).id();
         assertEquals("AD_CREATIVE_REQUIRED", code(() -> ads.submit(advertiser, noCreative)));
 
-        assertEquals("AD_BID_REQUIRED", code(() -> ads.create(advertiser,
-                campaign("CPM", null, 10_000, null, null, List.of()))));
-        assertEquals("AD_CURRENCY_INVALID", code(() -> ads.create(advertiser, new CampaignInput(null, "x", null,
-                null, null, "FIXED_FEE", "FLAT", null, "XXX", 100L, null, null, Instant.now(),
+        // Prepaid requires a positive total budget; fixed fee never takes a charge model.
+        assertEquals("AD_BUDGET_REQUIRED", code(() -> ads.create(advertiser,
+                campaign("CPM", 0, null, null, List.of()))));
+        assertEquals("AD_PRICING_INVALID", code(() -> ads.create(advertiser, new CampaignInput(null, "x", null,
+                null, null, "FIXED_FEE", "CPM", null, null, null, null, null, Instant.now(),
                 Instant.now().plus(1, ChronoUnit.DAYS), "UTC", null, null, List.of(), List.of()))));
 
         jdbc.update("DELETE FROM billing_entitlement_grants");
-        UUID unfunded = ads.create(advertiser, campaign("CPM", 1000L, 10_000, null, null,
+        UUID unfunded = ads.create(advertiser, campaign("CPM", 10_000, null, null,
                 List.of(include("COMMUNITY", etGb)))).id();
         ads.addCreative(advertiser, unfunded, dedicated("x"));
         ResponseStatusException denied = assertThrows(ResponseStatusException.class,
@@ -245,7 +264,9 @@ class AdsModuleIntegrationTest {
 
     @Test
     void cpmSpendAccruesExactlyExhaustsBudgetAndPostsToImmutableLedger() {
-        UUID id = ads.create(advertiser, campaign("CPM", 1500L, 10_000, null, null,
+        // £15.00 CPM pinned for the advertiser's market: 1.5 minor units per impression.
+        rate(gb, "CPM", 1500, "GBP");
+        UUID id = ads.create(advertiser, campaign("CPM", 10_000, null, null,
                 List.of(include("COMMUNITY", etGb)))).id();
         ads.addCreative(advertiser, id, dedicated("Budgeted"));
         ads.submit(advertiser, id);
@@ -291,7 +312,9 @@ class AdsModuleIntegrationTest {
 
     @Test
     void cpcBillsOnlyFirstClickAfterAnImpressionAndFrequencyCapStopsServing() {
-        UUID id = live(campaign("CPC", 25L, 10_000, 1, 24, List.of(include("COMMUNITY", etGb))),
+        // £0.25 per billable click pinned for the advertiser's market.
+        rate(gb, "CPC", 25, "GBP");
+        UUID id = live(campaign("CPC", 10_000, 1, 24, List.of(include("COMMUNITY", etGb))),
                 dedicated("Click me"), 1_000);
         AdsApi.DeliveryRef ref = ref(id, etGb);
         // Click with no counted impression: recorded as invalid, not billed.
@@ -321,7 +344,7 @@ class AdsModuleIntegrationTest {
         UUID interest = jdbc.queryForObject("INSERT INTO interests(interest_key,display_name) VALUES(?,'Football')"
                 + " RETURNING id", UUID.class, "football-" + UUID.randomUUID());
         jdbc.update("INSERT INTO user_interests(user_id,interest_id) VALUES(?,?)", viewerEtGb, interest);
-        live(campaign("CPM", 1000L, 10_000, null, null, List.of(include("DESTINATION_COUNTRY", gb),
+        live(campaign("CPM", 10_000, null, null, List.of(include("DESTINATION_COUNTRY", gb),
                 include("INTEREST", interest))), dedicated("Match tickets"), 5_000);
         assertTrue(serve(viewerEtGb, etGb).isEmpty(), "not opted in");
         delivery.setInterestTargetingOptIn(viewerEtGb, true);
@@ -331,8 +354,64 @@ class AdsModuleIntegrationTest {
     }
 
     @Test
+    void dedicatedCreativeMaterializesAnEngagementBackingPost() {
+        UUID photo = UUID.randomUUID();
+        jdbc.update("INSERT INTO media_objects(id,owner_user_id,bucket_name,object_key,purpose,"
+                        + "mime_type,status,size_bytes) VALUES(?,?,'test','ads/hero','AD_CREATIVE',"
+                        + "'image/png','READY',10)", photo, advertiser);
+        UUID id = live(campaign("CPM", 10_000, null, null, List.of(include("COMMUNITY", etGb))),
+                new CreativeInput("Creative", "DEDICATED", "NATIVE_CARD", "Injera promo", "Body copy",
+                        null, "LEARN_MORE", "https://example.test/landing", "en", Map.of(),
+                        List.of(new AssetInput(photo, "PRIMARY_IMAGE")), null), 5_000);
+        UUID creative = ads.get(advertiser, id).creatives().get(0).id();
+        UUID postId = jdbc.queryForObject("SELECT feed_post_id FROM ad_creatives WHERE id=?",
+                UUID.class, creative);
+        assertNotNull(postId, "a dedicated creative gets a hidden backing post");
+
+        var post = jdbc.queryForMap("SELECT status::text s,is_sponsored,title,body,link_url,"
+                + "visibility_scope::text scope FROM feed_posts WHERE id=?", postId);
+        assertEquals("PUBLISHED", post.get("s"));
+        assertEquals(true, post.get("is_sponsored"));
+        assertEquals("Injera promo", post.get("title"));
+        assertEquals("Body copy", post.get("body"));
+        assertEquals("https://example.test/landing", post.get("link_url"));
+        assertEquals(List.of(photo), jdbc.queryForList(
+                "SELECT media_id FROM feed_post_media WHERE post_id=?", UUID.class, postId));
+
+        // The backing post never surfaces in organic listings.
+        assertTrue(feed.communityFeed(viewerEtGb, etGb, "LATEST", null, null, 20).items().stream()
+                .noneMatch(i -> postId.equals(i.sourceId())));
+        assertTrue(feed.authorFeed(viewerEtGb, advertiser, null, 20).items().stream()
+                .noneMatch(i -> postId.equals(i.sourceId())));
+
+        // The served slot carries it and viewers engage through the normal feed APIs.
+        assertEquals(postId, serve(viewerEtGb, etGb).get(0).engagementPostId());
+        feed.react(viewerEtGb, postId, "LIKE");
+        feed.save(viewerEtGb, postId);
+        feed.share(viewerEtGb, postId, "SYSTEM_SHARE");
+        feed.comment(viewerEtGb, postId, null, "Nice offer");
+        var counts = jdbc.queryForMap("SELECT reaction_count,comment_count,share_count"
+                + " FROM feed_posts WHERE id=?", postId);
+        assertEquals(1, ((Number) counts.get("reaction_count")).intValue());
+        assertEquals(1, ((Number) counts.get("comment_count")).intValue());
+        assertEquals(1, ((Number) counts.get("share_count")).intValue());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM post_saves WHERE post_id=?",
+                Integer.class, postId));
+
+        // Edits sync the post; archiving deletes it while the creative keeps the link.
+        assertEquals("PENDING_REVIEW",
+                ads.updateCreative(advertiser, creative, dedicated("Injera promo v2")).status());
+        assertEquals("Injera promo v2", jdbc.queryForObject(
+                "SELECT title FROM feed_posts WHERE id=?", String.class, postId));
+        ads.archiveCreative(advertiser, creative);
+        assertEquals("DELETED", jdbc.queryForObject(
+                "SELECT status::text FROM feed_posts WHERE id=?", String.class, postId));
+        assertTrue(serve(viewerEtGb, etGb).isEmpty());
+    }
+
+    @Test
     void editingAnApprovedCreativeRequiresReReview() {
-        UUID id = live(campaign("CPM", 1000L, 10_000, null, null, List.of(include("COMMUNITY", etGb))),
+        UUID id = live(campaign("CPM", 10_000, null, null, List.of(include("COMMUNITY", etGb))),
                 dedicated("Original"), 5_000);
         UUID creative = ads.get(advertiser, id).creatives().get(0).id();
         assertEquals("PENDING_REVIEW", ads.updateCreative(advertiser, creative, dedicated("Changed")).status());
@@ -346,7 +425,7 @@ class AdsModuleIntegrationTest {
     void promotedListingMustBeOwnedLiveAndVisibleInTheViewersCountry() {
         UUID own = vehicle(advertiser);
         UUID foreign = vehicle(stranger);
-        UUID id = ads.create(advertiser, campaign("CPM", 1000L, 10_000, null, null,
+        UUID id = ads.create(advertiser, campaign("CPM", 10_000, null, null,
                 List.of(include("DESTINATION_COUNTRY", gb)))).id();
         assertEquals("AD_SOURCE_NOT_OWNED", code(() -> ads.addCreative(advertiser, id, promoted(foreign))));
         ads.addCreative(advertiser, id, promoted(own));
@@ -376,7 +455,7 @@ class AdsModuleIntegrationTest {
 
     @Test
     void accessForgeryAndBlocksAreEnforced() {
-        UUID id = live(campaign("CPM", 1000L, 10_000, null, null, List.of(include("DESTINATION_COUNTRY", gb))),
+        UUID id = live(campaign("CPM", 10_000, null, null, List.of(include("DESTINATION_COUNTRY", gb))),
                 dedicated("Guarded"), 5_000);
         assertEquals("AD_CAMPAIGN_NOT_FOUND", code(() -> ads.get(stranger, id)));
         assertEquals("AD_CAMPAIGN_NOT_FOUND", code(() -> ads.pause(stranger, id)));
@@ -391,7 +470,9 @@ class AdsModuleIntegrationTest {
 
     @Test
     void databaseGuardsStatusFlowAndAdjustments() {
-        UUID id = ads.create(advertiser, campaign("CPM", 1000L, 10_000, null, null,
+        // GBP campaign so the ledger currency-mismatch cases isolate the intended constraint.
+        rate(gb, "CPM", 1000, "GBP");
+        UUID id = ads.create(advertiser, campaign("CPM", 10_000, null, null,
                 List.of(include("COMMUNITY", etGb)))).id();
         assertThrows(DataIntegrityViolationException.class,
                 () -> jdbc.update("UPDATE ad_campaigns SET status='ACTIVE' WHERE id=?", id));
@@ -425,5 +506,134 @@ class AdsModuleIntegrationTest {
         mvc.perform(post("/api/v1/ads/campaigns").with(asUser(advertiser))
                         .contentType("application/json").content("{\"name\":\"x\"}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AD_PRICING_INVALID"));
+    }
+
+    // ------------------------------------------------------------------ rate-card pricing
+
+    /** FIXED_FEE input for a custom schedule; everything else mirrors the fixture. */
+    private static CampaignInput fixedCampaign(Instant startsAt, Instant endsAt) {
+        return new CampaignInput(null, "Fixed " + UUID.randomUUID(), null, null, null, "FIXED_FEE", "FLAT",
+                null, null, null, null, null, startsAt, endsAt, "Europe/London", null, null,
+                List.of("FEED_NATIVE"), List.of());
+    }
+
+    @Test
+    void fixedFeeIsTheFlatRateTimesBillableDaysAndSnapshotsAtSave() {
+        rate(gb, "FLAT", 1000, "GBP");
+        Instant start = Instant.now().plus(1, ChronoUnit.HOURS);
+        // Exactly 7×24h → 7 billable days; one extra hour rounds up to 8.
+        UUID seven = ads.create(advertiser, fixedCampaign(start, start.plus(7, ChronoUnit.DAYS))).id();
+        var view = ads.get(advertiser, seven);
+        assertEquals(7000L, view.fixedFeeAmountMinor());
+        assertEquals("GBP", view.currencyCode());
+        assertNull(view.budgetLimitMinor(), "prepaid budget caps are meaningless on FLAT");
+        assertNull(view.bidAmountMinor());
+
+        UUID eight = ads.create(advertiser,
+                fixedCampaign(start, start.plus(7, ChronoUnit.DAYS).plus(1, ChronoUnit.HOURS))).id();
+        assertEquals(8000L, ads.get(advertiser, eight).fixedFeeAmountMinor());
+
+        // A later rate change does not reprice the saved draft — but re-saving re-resolves it.
+        jdbc.update("UPDATE ad_rate_cards SET rate_minor=2000 WHERE country_id=? AND charge_model='FLAT'", gb);
+        assertEquals(7000L, ads.get(advertiser, seven).fixedFeeAmountMinor());
+        var resaved = ads.update(advertiser, seven, fixedCampaign(start, start.plus(7, ChronoUnit.DAYS)));
+        assertEquals(14000L, resaved.fixedFeeAmountMinor());
+    }
+
+    @Test
+    void rateResolutionFallsBackToTheGlobalDefaultAndTheCountryRowWins() {
+        // No GB row: the seeded global default (USD 500 CPM) prices the campaign.
+        UUID fallback = ads.create(advertiser, campaign("CPM", 10_000, null, null,
+                List.of(include("COMMUNITY", etGb)))).id();
+        var fallbackView = ads.get(advertiser, fallback);
+        assertEquals("USD", fallbackView.currencyCode());
+        assertEquals(500L, fallbackView.bidAmountMinor());
+
+        // A country row wins over the default; the existing draft keeps its snapshot.
+        rate(gb, "CPM", 1500, "GBP");
+        UUID local = ads.create(advertiser, campaign("CPM", 10_000, null, null,
+                List.of(include("COMMUNITY", etGb)))).id();
+        var localView = ads.get(advertiser, local);
+        assertEquals("GBP", localView.currencyCode());
+        assertEquals(1500L, localView.bidAmountMinor());
+        assertEquals("USD", ads.get(advertiser, fallback).currencyCode());
+    }
+
+    @Test
+    void unavailableRateAndMissingProfileCountryBlockCreation() {
+        jdbc.update("DELETE FROM ad_rate_cards");
+        try {
+            assertEquals("AD_RATE_UNAVAILABLE", code(() -> ads.create(advertiser,
+                    campaign("CPM", 10_000, null, null, List.of()))));
+
+            rate(gb, "CPM", 1000, "GBP");
+            jdbc.update("UPDATE profiles SET current_country_id=NULL WHERE id=?", advertiser);
+            assertEquals("AD_PRICING_COUNTRY_REQUIRED", code(() -> ads.create(advertiser,
+                    campaign("CPM", 10_000, null, null, List.of()))));
+        } finally {
+            jdbc.update("UPDATE profiles SET current_country_id=? WHERE id=?", gb, advertiser);
+            jdbc.update("INSERT INTO ad_rate_cards(country_id,charge_model,rate_minor,currency_code) VALUES"
+                    + " (NULL,'FLAT',1000,'USD'),(NULL,'CPM',500,'USD'),(NULL,'CPC',50,'USD')"
+                    + " ON CONFLICT DO NOTHING");
+        }
+    }
+
+    @Test
+    void rateCardAdminCrudIsValidatedAndAudited() {
+        var input = new com.diasporum.backend.ads.internal.domain.AdModels.RateCardInput(gb, "CPM", 1500L, "GBP");
+        var created = rateCards.create(admin, input);
+        assertEquals("GBP", created.currencyCode());
+        assertEquals("United Kingdom", created.countryName());
+        // One row per market+model; the market's rows share one currency.
+        assertEquals("AD_RATE_DUPLICATE", code(() -> rateCards.create(admin, input)));
+        assertEquals("AD_RATE_CURRENCY_MISMATCH", code(() -> rateCards.create(admin,
+                new com.diasporum.backend.ads.internal.domain.AdModels.RateCardInput(gb, "CPC", 25L, "USD"))));
+        assertEquals("AD_RATE_MODEL_INVALID", code(() -> rateCards.create(admin,
+                new com.diasporum.backend.ads.internal.domain.AdModels.RateCardInput(gb, "CPA", 25L, "GBP"))));
+        assertEquals("PLATFORM_ADMIN_REQUIRED", code(() -> rateCards.create(advertiser, input)));
+
+        var updated = rateCards.update(admin, created.id(),
+                new com.diasporum.backend.ads.internal.domain.AdModels.RateCardUpdate(1600L, null));
+        assertEquals(1600L, updated.rateMinor());
+        assertTrue(updated.active());
+        var deactivated = rateCards.update(admin, created.id(),
+                new com.diasporum.backend.ads.internal.domain.AdModels.RateCardUpdate(null, false));
+        assertFalse(deactivated.active());
+        // Inactive rows are invisible to resolution: the global default prices new campaigns.
+        UUID id = ads.create(advertiser, campaign("CPM", 10_000, null, null,
+                List.of(include("COMMUNITY", etGb)))).id();
+        assertEquals("USD", ads.get(advertiser, id).currencyCode());
+
+        rateCards.delete(admin, created.id());
+        assertEquals("AD_RATE_CARD_NOT_FOUND", code(() -> rateCards.delete(admin, created.id())));
+        // Scoped to this card — other tests exercise the HTTP route and audit their own rows.
+        assertEquals(4, jdbc.queryForObject(
+                "SELECT count(*) FROM audit_logs WHERE action_key LIKE 'AD_RATE_CARD%' AND target_id=?",
+                Integer.class, created.id()));
+    }
+
+    @Test
+    void pricingOfferAndRateCardHttpRoutes() throws Exception {
+        rate(gb, "CPM", 1500, "GBP");
+        // The advertiser's offer: the GB row wins for CPM; global defaults fill FLAT and CPC.
+        mvc.perform(get("/api/v1/ads/pricing").with(asUser(advertiser))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.countryName").value("United Kingdom"))
+                .andExpect(jsonPath("$.rates.length()").value(3))
+                .andExpect(jsonPath("$.rates[?(@.chargeModel=='CPM')].rateMinor").value(org.hamcrest.Matchers
+                        .contains(1500)))
+                .andExpect(jsonPath("$.rates[?(@.chargeModel=='CPM')].currencyCode").value(org.hamcrest.Matchers
+                        .contains("GBP")))
+                .andExpect(jsonPath("$.rates[?(@.chargeModel=='FLAT')].currencyCode").value(org.hamcrest.Matchers
+                        .contains("USD")));
+
+        mvc.perform(get("/api/v1/admin/ads/rate-cards").with(asUser(admin))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(4));
+        mvc.perform(get("/api/v1/admin/ads/rate-cards").with(asUser(advertiser)))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/admin/ads/rate-cards").with(asUser(admin))
+                        .contentType("application/json")
+                        .content("{\"countryId\":\"" + gb + "\",\"chargeModel\":\"CPC\",\"rateMinor\":25,"
+                                + "\"currencyCode\":\"GBP\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.chargeModel").value("CPC"));
     }
 }

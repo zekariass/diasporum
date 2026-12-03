@@ -68,6 +68,26 @@ describe('messagingApi', () => {
     expect(client.get).toHaveBeenCalledWith('/api/v1/conversations/unread-count', expect.anything());
   });
 
+  it('conversations passes mailbox include/exclude filters', async () => {
+    await api.conversations(undefined, 20, false, undefined,
+      { mailbox: ['DATING'], excludeMailbox: ['SHOP'] });
+    expect(client.get).toHaveBeenCalledWith(
+      expect.stringContaining('&mailbox=DATING&excludeMailbox=SHOP'),
+      expect.anything());
+  });
+
+  it('unreadCount passes mailbox filter as query', async () => {
+    await api.unreadCount({ excludeMailbox: ['DATING'] });
+    expect(client.get).toHaveBeenCalledWith(
+      '/api/v1/conversations/unread-count?excludeMailbox=DATING', expect.anything());
+  });
+
+  it('incomingRequests passes mailbox filter alongside business scope', async () => {
+    await api.incomingRequests('biz-1', { mailbox: ['SHOP'] });
+    expect(client.get).toHaveBeenCalledWith(
+      '/api/v1/message-requests?businessAccountId=biz-1&mailbox=SHOP', expect.anything());
+  });
+
   it('markRead posts empty body when no seq given', async () => {
     await api.markRead('c1');
     expect(client.post).toHaveBeenCalledWith('/api/v1/conversations/c1/read', {}, expect.anything());

@@ -60,6 +60,12 @@ export interface AdSlot {
   sourceId: string | null;
   assets: AdAsset[];
   attributes: Record<string, unknown> | null;
+  /**
+   * Post id the like/comment/share/save row attaches to: the dedicated
+   * creative's hidden backing post, or the boosted feed post. Null when the
+   * creative has no post behind it — render no engagement controls then.
+   */
+  engagementPostId: string | null;
 }
 
 export interface AdServeResponse {

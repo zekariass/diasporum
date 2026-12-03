@@ -9,7 +9,9 @@
  * - "card" (default): a bordered card for marketplace lists.
  * - "post": mirrors the feed's PostItem row (avatar column, header, body,
  *   media, action row) so a feed ad reads like a post — with the advertiser
- *   name and an always-visible "Sponsored" label where the post time sits.
+ *   name, an always-visible "Ad" label, and a "···" menu where a post shows
+ *   its menu. Media and destination render as one rounded link card (image
+ *   on top, host + title strip beneath), like a Threads ad.
  */
 
 import React, { useState } from "react";
@@ -22,6 +24,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { Image } from "expo-image";
+import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
@@ -30,7 +33,10 @@ import { BrandColors } from "@/shared/theme/colors";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { AdSlot } from "../types/ads-types";
 import { adDestination, logoUrl, primaryImageUrl } from "../utils/ad-destination";
+import { AppAlert } from "@/shared/components/app-alert";
 import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
+import { LanguagePickerSheet } from "@/features/feed/components/language-picker-sheet";
+import { usePostTranslation } from "@/features/feed/hooks/use-post-translation";
 import { SponsoredPostActions } from "./sponsored-post-actions";
 
 export type SponsoredCardVariant = "card" | "post";
@@ -74,23 +80,14 @@ function hostOf(url: string | null): string | null {
 /** Feed-post avatar size — matches PostItem's author Avatar. */
 const AVATAR_SIZE = 42;
 
-function AdvertiserLogo({
-  uri,
-  name,
-  avatar = false,
-}: {
-  uri: string | null;
-  name: string | null;
-  /** Render like the feed's circular author Avatar instead of the card tile. */
-  avatar?: boolean;
-}) {
+/** Advertiser identity as a circular avatar, like a post's author photo. */
+function AdvertiserLogo({ uri, name }: { uri: string | null; name: string | null }) {
   const theme = useTheme();
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const shown = uri && uri !== failedUri ? uri : null;
   const letters = initials(name);
 
-  if (avatar) {
-    return shown ? (
+  return shown ? (
       <View
         style={[styles.avatar, { backgroundColor: BrandColors.white, borderColor: theme.border }]}
         testID="sponsored-logo"
@@ -121,41 +118,6 @@ function AdvertiserLogo({
         )}
       </View>
     );
-  }
-
-  if (shown) {
-    return (
-      <View
-        style={[styles.logo, { backgroundColor: BrandColors.white, borderColor: theme.border }]}
-        testID="sponsored-logo"
-      >
-        {/* Logos are uploaded as square crops; contain keeps any off-square
-            or transparent logo whole instead of clipping its edges. */}
-        <Image
-          source={{ uri: shown }}
-          style={styles.logoImage}
-          contentFit="contain"
-          transition={150}
-          recyclingKey={shown}
-          onError={() => setFailedUri(shown)}
-          testID="sponsored-logo-image"
-          accessibilityIgnoresInvertColors
-        />
-      </View>
-    );
-  }
-  return (
-    <View
-      style={[styles.logo, { backgroundColor: theme.primarySurface, borderColor: theme.primarySurface }]}
-      testID="sponsored-logo-fallback"
-    >
-      {letters ? (
-        <ThemedText style={[styles.initials, { color: theme.primaryDark }]}>{letters}</ThemedText>
-      ) : (
-        <Ionicons name="megaphone" size={18} color={theme.primary} />
-      )}
-    </View>
-  );
 }
 
 export function SponsoredCard({ variant = "card", ...props }: Props) {
@@ -166,7 +128,7 @@ type SlotProps = Omit<Props, "variant">;
 
 // ── Post variant ─────────────────────────────────────────────────────────────
 // Layout constants mirror PostItem (features/feed/components/post-item.tsx).
-const MEDIA_RADIUS = 12;
+const MEDIA_RADIUS = 16;
 const MEDIA_MAX_HEIGHT = 320;
 const MIN_RATIO = 0.56; // 9:16 portrait
 const MAX_RATIO = 1.91; // wide landscape
@@ -191,6 +153,7 @@ function SponsoredPostSlot({ slot, onPress, style }: SlotProps) {
   const [failedImage, setFailedImage] = useState<string | null>(null);
   const [measured, setMeasured] = useState<{ url: string; ratio: number } | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const imageUrl = primaryImageUrl(slot);
   const image = imageUrl && imageUrl !== failedImage ? imageUrl : null;
   // Start at the 1.91:1 creative crop until the bitmap reports its real size.
@@ -204,18 +167,37 @@ function SponsoredPostSlot({ slot, onPress, style }: SlotProps) {
   // Only the link (CTA pill / link line) opens the destination and records
   // the ad click — the row itself, the media and the actions never do.
   const open = () => onPress(slot);
-  // A boosted feed post keeps its real engagement row and only shows a CTA
-  // the advertiser explicitly set; dedicated creatives fall back to a default.
-  const boostedPostId = slot.sourceType === "FEED_POST" ? slot.sourceId : null;
+  // Any post-backed ad keeps its real engagement row and only shows a CTA
+  // the advertiser explicitly set; the rest fall back to a default.
+  const engagementPostId = slot.engagementPostId;
+  // The backing post is a real FEED_POST — its body is what gets translated
+  // (the creative editor syncs primary_text into it). Idle when the ad has
+  // no backing post or no text; the button never renders then.
+  const tx = usePostTranslation(engagementPostId ?? "", slot.primaryText);
   const ctaLabel =
     slot.callToActionLabel ??
-    (tappable && !boostedPostId ? DEFAULT_CTA[destination.kind] : null);
+    (tappable && !engagementPostId ? DEFAULT_CTA[destination.kind] : null);
   const advertiser = slot.advertiserName ?? "Sponsored";
   const title = slot.headline ?? slot.description;
   const host = destination.kind === "external" ? hostOf(destination.url) : null;
-  const linkLine = boostedPostId
-    ? ""
-    : [host, slot.description].filter(Boolean).join(" · ");
+  // The link card's title strip — hidden for post-backed ads, which carry
+  // the real post's engagement row instead of a destination card.
+  const linkTitle = engagementPostId ? null : slot.description;
+  const linkFooter =
+    host || linkTitle ? (
+      <>
+        {host ? (
+          <ThemedText style={styles.linkHost} themeColor="textSecondary" numberOfLines={1}>
+            {host}
+          </ThemedText>
+        ) : null}
+        {linkTitle ? (
+          <ThemedText style={styles.linkTitle} numberOfLines={2}>
+            {linkTitle}
+          </ThemedText>
+        ) : null}
+      </>
+    ) : null;
 
   const share = () => {
     const link = destination.kind === "external" ? destination.url : null;
@@ -235,21 +217,33 @@ function SponsoredPostSlot({ slot, onPress, style }: SlotProps) {
       ]}
     >
       <View style={styles.avatarCol}>
-        <AdvertiserLogo uri={logoUrl(slot)} name={slot.advertiserName} avatar />
+        <AdvertiserLogo uri={logoUrl(slot)} name={slot.advertiserName} />
       </View>
 
       <View style={styles.postBody}>
-        {/* Header: advertiser · Sponsored (in the slot PostItem shows the time) */}
+        {/* Header: advertiser ······ [Ad badge] ··· (badge pushed right,
+            menu keeps its spot as the last control) */}
         <View style={styles.postHeader}>
           <ThemedText style={styles.postName} numberOfLines={1}>
             {advertiser}
           </ThemedText>
-          <View style={styles.sponsoredTag}>
-            <Ionicons name="megaphone-outline" size={12} color={theme.textSecondary} />
-            <ThemedText style={styles.postTime} themeColor="textSecondary">
-              Sponsored
+          <View
+            style={[styles.adBadge, { backgroundColor: theme.warningSurface }]}
+          >
+            <ThemedText style={[styles.adBadgeText, { color: theme.warning }]}>
+              Ad
             </ThemedText>
           </View>
+          <Pressable
+            onPress={() => setMenuOpen(true)}
+            hitSlop={8}
+            style={({ pressed }) => [styles.moreBtn, pressed && styles.actionPressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Ad options"
+            testID="sponsored-menu"
+          >
+            <Ionicons name="ellipsis-horizontal" size={18} color={theme.textSecondary} />
+          </Pressable>
         </View>
 
         {slot.headline ? (
@@ -257,40 +251,101 @@ function SponsoredPostSlot({ slot, onPress, style }: SlotProps) {
             {slot.headline}
           </ThemedText>
         ) : null}
-        {slot.primaryText ? (
-          <ThemedText style={styles.postText}>{slot.primaryText}</ThemedText>
+        {tx.shownBody ? (
+          <ThemedText style={styles.postText}>{tx.shownBody}</ThemedText>
+        ) : null}
+        {tx.translation ? (
+          <Pressable
+            onPress={tx.toggleOriginal}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={
+              tx.showOriginal
+                ? `Show ${tx.languageName} translation`
+                : "Show original post"
+            }
+            style={styles.txCaption}
+          >
+            <Ionicons name="language" size={13} color={theme.textSecondary} />
+            <ThemedText
+              style={[styles.txCaptionText, { color: theme.textSecondary }]}
+            >
+              {tx.showOriginal
+                ? `Show ${tx.languageName} translation`
+                : `Translated to ${tx.languageName} · Show original`}
+            </ThemedText>
+          </Pressable>
         ) : null}
 
-        {image ? (
-          <Pressable
-            style={styles.mediaWrap}
-            onPress={() => setViewerOpen(true)}
-            accessibilityRole="imagebutton"
-            accessibilityLabel="View image full screen"
-            testID="sponsored-media"
+        {/* Link card — creative and destination in one rounded card (media
+            on top, host + title strip beneath), like a Threads ad. Only the
+            footer strip records the click; the image opens the viewer. */}
+        {image || linkFooter ? (
+          <View
+            style={[
+              styles.linkCard,
+              { borderColor: theme.divider, backgroundColor: theme.backgroundElement },
+            ]}
           >
-            <Image
-              source={{ uri: image }}
-              style={[
-                styles.postImage,
-                { aspectRatio: ratio, backgroundColor: theme.backgroundElement },
-              ]}
-              contentFit="cover"
-              transition={200}
-              recyclingKey={image}
-              onLoad={(e) => {
-                const { width, height } = e.source;
-                if (width > 0 && height > 0) {
-                  const r = clampRatio(width, height);
-                  cacheRatio(image, r);
-                  setMeasured({ url: image, ratio: r });
-                }
-              }}
-              onError={() => setFailedImage(image)}
-              accessibilityLabel={title ?? "Sponsored image"}
-              testID="sponsored-image"
-            />
-          </Pressable>
+            {image ? (
+              <Pressable
+                onPress={() => setViewerOpen(true)}
+                accessibilityRole="imagebutton"
+                accessibilityLabel="View image full screen"
+                testID="sponsored-media"
+              >
+                <Image
+                  source={{ uri: image }}
+                  style={[
+                    styles.linkCardImage,
+                    { aspectRatio: ratio, backgroundColor: theme.backgroundElement },
+                  ]}
+                  contentFit="cover"
+                  transition={200}
+                  recyclingKey={image}
+                  onLoad={(e) => {
+                    const { width, height } = e.source;
+                    if (width > 0 && height > 0) {
+                      const r = clampRatio(width, height);
+                      cacheRatio(image, r);
+                      setMeasured({ url: image, ratio: r });
+                    }
+                  }}
+                  onError={() => setFailedImage(image)}
+                  accessibilityLabel={title ?? "Sponsored image"}
+                  testID="sponsored-image"
+                />
+              </Pressable>
+            ) : null}
+            {linkFooter ? (
+              tappable ? (
+                <Pressable
+                  onPress={open}
+                  style={({ pressed }) => [
+                    styles.linkCardFooter,
+                    image && styles.linkCardFooterAttached,
+                    image && { borderTopColor: theme.divider },
+                    pressed && { backgroundColor: theme.pressed },
+                  ]}
+                  accessibilityRole="link"
+                  accessibilityLabel={`Open ${host ?? "link"}`}
+                  testID="sponsored-link"
+                >
+                  {linkFooter}
+                </Pressable>
+              ) : (
+                <View
+                  style={[
+                    styles.linkCardFooter,
+                    image && styles.linkCardFooterAttached,
+                    image && { borderTopColor: theme.divider },
+                  ]}
+                >
+                  {linkFooter}
+                </View>
+              )
+            ) : null}
+          </View>
         ) : null}
         {image ? (
           <PhotoViewerModal
@@ -300,55 +355,46 @@ function SponsoredPostSlot({ slot, onPress, style }: SlotProps) {
             onClose={() => setViewerOpen(false)}
           />
         ) : null}
-
-        {tappable && linkLine ? (
-          <Pressable
-            onPress={open}
-            hitSlop={6}
-            accessibilityRole="link"
-            accessibilityLabel={`Open ${host ?? "link"}`}
-            testID="sponsored-link"
-          >
-            <ThemedText style={[styles.linkLine, { color: theme.primary }]} numberOfLines={1}>
-              {linkLine}
-            </ThemedText>
-          </Pressable>
-        ) : linkLine ? (
-          <ThemedText style={styles.linkLine} themeColor="textSecondary" numberOfLines={1}>
-            {linkLine}
-          </ThemedText>
-        ) : null}
         {ctaLabel && tappable ? (
           <Pressable
             onPress={open}
             style={({ pressed }) => [
               styles.ctaButton,
-              { borderColor: theme.primary },
-              pressed && styles.actionPressed,
+              { borderColor: theme.border },
+              pressed && { backgroundColor: theme.pressed },
             ]}
             accessibilityRole="link"
             accessibilityLabel={ctaLabel}
             testID="sponsored-cta"
           >
-            <ThemedText
-              style={[styles.ctaButtonText, { color: theme.primary }]}
-              numberOfLines={1}
-            >
+            <ThemedText style={styles.ctaButtonText} numberOfLines={1}>
               {ctaLabel}
             </ThemedText>
             <Ionicons
               name={destination.kind === "external" ? "open-outline" : "chevron-forward"}
               size={14}
-              color={theme.primary}
+              color={theme.textSecondary}
             />
           </Pressable>
         ) : null}
 
-        {boostedPostId ? (
-          <SponsoredPostActions postId={boostedPostId} variant="post" />
+        {engagementPostId ? (
+          <SponsoredPostActions
+            postId={engagementPostId}
+            variant="post"
+            translate={
+              slot.primaryText
+                ? {
+                    onPress: tx.openSheet,
+                    active: !!tx.translation && !tx.showOriginal,
+                    disabled: tx.busy,
+                  }
+                : undefined
+            }
+          />
         ) : (
-          // A dedicated creative has no post behind it, so there is nothing to
-          // like, reply to or save — sharing is the only real action.
+          // A creative with no backing post has nothing to like, reply to or
+          // save — sharing is the only real action.
           <View style={styles.postActions}>
             <PostAction
               icon="paper-plane-outline"
@@ -359,6 +405,32 @@ function SponsoredPostSlot({ slot, onPress, style }: SlotProps) {
             />
           </View>
         )}
+
+        <LanguagePickerSheet
+          visible={tx.sheetOpen}
+          languages={tx.languages ?? []}
+          selectedCode={tx.selected}
+          onSelect={tx.select}
+          onClose={tx.closeSheet}
+          loading={tx.listLoading}
+          error={tx.listError}
+          onRetry={tx.loadLanguages}
+        />
+        <AppAlert {...tx.alertProps} />
+        <AppAlert
+          visible={menuOpen}
+          title="Sponsored"
+          message={`You're seeing this ad from ${advertiser}.`}
+          icon="megaphone-outline"
+          onDismiss={() => setMenuOpen(false)}
+          actions={[
+            {
+              label: "Ad preferences",
+              onPress: () => router.push("/(app)/settings/security" as never),
+            },
+            { label: "Close", style: "cancel" },
+          ]}
+        />
       </View>
     </View>
   );
@@ -409,9 +481,10 @@ function SponsoredCardSlot({ slot, onPress, style }: SlotProps) {
   const title = slot.headline ?? slot.description;
   const host = destination.kind === "external" ? hostOf(destination.url) : null;
   const showFooter = Boolean(slot.headline || slot.description || (ctaLabel && tappable));
-  // A boosted feed post carries the post's own engagement row; inner buttons
+  // A post-backed ad carries the post's own engagement row; inner buttons
   // handle their own taps, so they never trigger the card's ad-click open.
-  const boostedPostId = slot.sourceType === "FEED_POST" ? slot.sourceId : null;
+  const engagementPostId = slot.engagementPostId;
+  const tx = usePostTranslation(engagementPostId ?? "", slot.primaryText);
 
   return (
     <Pressable
@@ -432,23 +505,47 @@ function SponsoredCardSlot({ slot, onPress, style }: SlotProps) {
           <ThemedText style={styles.advertiser} numberOfLines={1}>
             {advertiser}
           </ThemedText>
-          <View style={styles.sponsoredRow}>
-            <ThemedText style={[styles.label, { color: theme.textSecondary }]}>
-              Sponsored
-            </ThemedText>
-            <Ionicons name="megaphone-outline" size={11} color={theme.textSecondary} />
-          </View>
+          <ThemedText style={styles.label} themeColor="textSecondary">
+            Sponsored
+          </ThemedText>
         </View>
       </View>
 
-      {slot.primaryText ? (
+      {tx.shownBody ? (
         <ThemedText style={styles.body} numberOfLines={4}>
-          {slot.primaryText}
+          {tx.shownBody}
         </ThemedText>
+      ) : null}
+      {tx.translation ? (
+        <Pressable
+          onPress={tx.toggleOriginal}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel={
+            tx.showOriginal
+              ? `Show ${tx.languageName} translation`
+              : "Show original post"
+          }
+          style={[styles.txCaption, styles.txCaptionCard]}
+        >
+          <Ionicons name="language" size={13} color={theme.textSecondary} />
+          <ThemedText
+            style={[styles.txCaptionText, { color: theme.textSecondary }]}
+          >
+            {tx.showOriginal
+              ? `Show ${tx.languageName} translation`
+              : `Translated to ${tx.languageName} · Show original`}
+          </ThemedText>
+        </Pressable>
       ) : null}
 
       {image ? (
-        <View style={[styles.media, { backgroundColor: theme.backgroundElement }]}>
+        <View
+          style={[
+            styles.media,
+            { backgroundColor: theme.backgroundElement, borderTopColor: theme.divider },
+          ]}
+        >
           <Image
             source={{ uri: image }}
             style={StyleSheet.absoluteFill}
@@ -464,20 +561,12 @@ function SponsoredCardSlot({ slot, onPress, style }: SlotProps) {
 
       {showFooter ? (
         <View
-          style={[
-            styles.footer,
-            image
-              ? { backgroundColor: theme.backgroundElement }
-              : [styles.footerNoImage, { backgroundColor: theme.primarySurface }],
-          ]}
+          style={[styles.footer, { borderTopColor: image ? theme.divider : "transparent" }]}
         >
           <View style={styles.footerText}>
             {host ? (
-              <ThemedText
-                style={[styles.host, { color: theme.textSecondary }]}
-                numberOfLines={1}
-              >
-                {host.toUpperCase()}
+              <ThemedText style={styles.host} themeColor="textSecondary" numberOfLines={1}>
+                {host}
               </ThemedText>
             ) : null}
             {slot.headline ? (
@@ -486,30 +575,54 @@ function SponsoredCardSlot({ slot, onPress, style }: SlotProps) {
               </ThemedText>
             ) : null}
             {slot.description ? (
-              <ThemedText
-                style={[styles.description, { color: theme.textSecondary }]}
-                numberOfLines={2}
-              >
+              <ThemedText style={styles.description} themeColor="textSecondary" numberOfLines={2}>
                 {slot.description}
               </ThemedText>
             ) : null}
           </View>
           {ctaLabel && tappable ? (
-            <View style={[styles.cta, { backgroundColor: theme.primary }]}>
-              <ThemedText style={styles.ctaText} numberOfLines={1}>
+            <View style={[styles.cta, { borderColor: theme.border }]}>
+              <ThemedText
+                style={[styles.ctaText, { color: theme.text }]}
+                numberOfLines={1}
+              >
                 {ctaLabel}
               </ThemedText>
               <Ionicons
                 name={destination.kind === "external" ? "open-outline" : "chevron-forward"}
                 size={14}
-                color={BrandColors.white}
+                color={theme.textSecondary}
               />
             </View>
           ) : null}
         </View>
       ) : null}
-      {boostedPostId ? <SponsoredPostActions postId={boostedPostId} /> : null}
-      {!image && !showFooter && !boostedPostId ? <View style={styles.endSpacer} /> : null}
+      {engagementPostId ? (
+        <SponsoredPostActions
+          postId={engagementPostId}
+          translate={
+            slot.primaryText
+              ? {
+                  onPress: tx.openSheet,
+                  active: !!tx.translation && !tx.showOriginal,
+                  disabled: tx.busy,
+                }
+              : undefined
+          }
+        />
+      ) : null}
+      {!image && !showFooter && !engagementPostId ? <View style={styles.endSpacer} /> : null}
+      <LanguagePickerSheet
+        visible={tx.sheetOpen}
+        languages={tx.languages ?? []}
+        selectedCode={tx.selected}
+        onSelect={tx.select}
+        onClose={tx.closeSheet}
+        loading={tx.listLoading}
+        error={tx.listError}
+        onRetry={tx.loadLanguages}
+      />
+      <AppAlert {...tx.alertProps} />
     </Pressable>
   );
 }
@@ -521,78 +634,57 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: BorderRadius.lg,
     overflow: "hidden",
-    paddingTop: Spacing.three,
-    shadowColor: "#1E1446",
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 2,
   },
   pressed: { opacity: 0.88 },
   header: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.two + 2,
-    paddingHorizontal: Spacing.three,
-  },
-  logo: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
-    alignItems: "center",
-    justifyContent: "center",
+    gap: Spacing.two + Spacing.one,
+    paddingHorizontal: Spacing.two + Spacing.one,
+    paddingTop: Spacing.two + Spacing.one,
   },
   logoImage: { width: "100%", height: "100%" },
-  initials: { fontSize: 15, lineHeight: 20, fontWeight: "800" },
-  headerText: { flex: 1, gap: 1 },
-  advertiser: { fontWeight: "700", fontSize: 15, lineHeight: 20 },
-  sponsoredRow: { flexDirection: "row", alignItems: "center", gap: 4 },
-  label: { fontSize: 12, lineHeight: 16, fontWeight: "500" },
+  headerText: { flex: 1 },
+  advertiser: { fontWeight: "600", fontSize: 15, lineHeight: 20 },
+  label: { fontSize: 13, lineHeight: 18 },
   body: {
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.two + 2,
+    paddingHorizontal: Spacing.two + Spacing.one,
+    paddingTop: Spacing.two,
     fontSize: 15,
     lineHeight: 21,
   },
   media: {
     width: "100%",
     aspectRatio: SPONSORED_IMAGE_ASPECT,
-    marginTop: Spacing.three,
+    marginTop: Spacing.two + Spacing.one,
+    borderTopWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
   },
   footer: {
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.three - 2,
-    marginTop: Spacing.three,
-  },
-  footerNoImage: {
-    marginHorizontal: Spacing.three,
-    marginBottom: Spacing.three,
-    borderRadius: BorderRadius.md,
+    paddingHorizontal: Spacing.two + Spacing.one,
+    paddingVertical: Spacing.two + Spacing.one,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   footerText: { flex: 1, gap: 2 },
   endSpacer: { height: Spacing.three },
-  host: { fontSize: 11, lineHeight: 14, fontWeight: "600", letterSpacing: 0.4 },
-  headline: { fontWeight: "700", fontSize: 15, lineHeight: 20 },
+  host: { fontSize: 13, lineHeight: 18 },
+  headline: { fontWeight: "600", fontSize: 15, lineHeight: 20 },
   description: { fontSize: 13, lineHeight: 18 },
   cta: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    paddingLeft: Spacing.three,
-    paddingRight: Spacing.two + 2,
-    paddingVertical: Spacing.two,
+    gap: 5,
+    paddingHorizontal: Spacing.two + Spacing.one,
+    minHeight: 32,
+    borderWidth: 1,
     borderRadius: BorderRadius.full,
     maxWidth: 150,
   },
   ctaText: {
-    color: BrandColors.white,
-    fontWeight: "700",
+    fontWeight: "600",
     fontSize: 13,
     lineHeight: 18,
     flexShrink: 1,
@@ -605,7 +697,7 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 720,
     alignSelf: "center",
-    paddingHorizontal: Spacing.three,
+    paddingHorizontal: Spacing.two,
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
@@ -625,31 +717,56 @@ const styles = StyleSheet.create({
   avatarInitials: { fontSize: AVATAR_SIZE * 0.42, fontWeight: "700" },
   postBody: { flex: 1, minWidth: 0, gap: 4 },
   postHeader: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: 24 },
-  postName: { fontSize: 15, fontWeight: "700", lineHeight: 21, flexShrink: 1 },
-  sponsoredTag: { flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 },
-  postTime: { fontSize: 13, fontWeight: "400", lineHeight: 20 },
-  postTitle: { fontSize: 17, fontWeight: "700", lineHeight: 24, marginTop: 3 },
-  postText: { fontSize: 15, fontWeight: "400", lineHeight: 23 },
-  mediaWrap: { marginTop: 10, width: "100%" },
-  postImage: {
-    width: "100%",
-    maxHeight: MEDIA_MAX_HEIGHT,
-    borderRadius: MEDIA_RADIUS,
+  postName: { fontSize: 15, fontWeight: "600", lineHeight: 20, flexShrink: 1 },
+  adBadge: {
+    marginLeft: "auto",
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: BorderRadius.full,
   },
-  linkLine: { fontSize: 12, fontWeight: "500", lineHeight: 16, marginTop: 8 },
+  adBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+    lineHeight: 14,
+    letterSpacing: 0.4,
+  },
+  moreBtn: { paddingLeft: 8 },
+  postTitle: { fontSize: 15, fontWeight: "600", lineHeight: 20, marginTop: 3 },
+  postText: { fontSize: 15, fontWeight: "400", lineHeight: 22 },
+  // Threads-style link card: media + destination strip in one rounded unit.
+  linkCard: {
+    marginTop: 10,
+    width: "100%",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: MEDIA_RADIUS,
+    overflow: "hidden",
+  },
+  linkCardImage: { width: "100%", maxHeight: MEDIA_MAX_HEIGHT },
+  linkCardFooter: { gap: 3, paddingHorizontal: 14, paddingVertical: 12 },
+  linkCardFooterAttached: { borderTopWidth: StyleSheet.hairlineWidth },
+  linkHost: { fontSize: 13, fontWeight: "400", lineHeight: 18 },
+  linkTitle: { fontSize: 15, fontWeight: "600", lineHeight: 20 },
+  txCaption: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: 4,
+    alignSelf: "flex-start",
+  },
+  txCaptionCard: { paddingHorizontal: Spacing.two + Spacing.one },
+  txCaptionText: { fontSize: 12, fontWeight: "600", lineHeight: 16 },
   ctaButton: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    alignSelf: "stretch",
+    alignSelf: "flex-start",
     gap: 6,
     marginTop: 8,
-    paddingVertical: 10,
+    minHeight: 36,
     paddingHorizontal: Spacing.three,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderRadius: BorderRadius.full,
   },
-  ctaButtonText: { fontSize: 14, fontWeight: "700", flexShrink: 1 },
+  ctaButtonText: { fontSize: 13, fontWeight: "600", flexShrink: 1 },
   postActions: {
     flexDirection: "row",
     alignItems: "center",

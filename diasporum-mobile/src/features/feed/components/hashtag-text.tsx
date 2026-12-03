@@ -8,11 +8,18 @@
  *   # / ## / ### heading   (2+ leading spaces) indented/nested items
  */
 import React, { useMemo } from "react";
-import { Platform, StyleSheet, Text, type TextStyle } from "react-native";
+import {
+  Platform,
+  StyleSheet,
+  Text,
+  type TextLayoutEvent,
+  type StyleProp,
+
+  type TextStyle,
+} from "react-native";
 import { router } from "expo-router";
 import { openBrowserAsync } from "expo-web-browser";
 import { ThemedText } from "@/components/themed-text";
-import { BrandColors } from "@/shared/theme/colors";
 import { useTheme } from "@/hooks/use-theme";
 
 const INLINE = new RegExp(
@@ -48,8 +55,11 @@ interface Part {
 
 interface Props {
   body: string;
-  style?: object;
+  style?: StyleProp<TextStyle>;
   numberOfLines?: number;
+  /** Feed rows: headings render at body size, semibold (no 20 pt+ in a feed). */
+  compact?: boolean;
+  onTextLayout?: (e: TextLayoutEvent) => void;
 }
 
 type InlineFlags = Pick<
@@ -93,7 +103,13 @@ function parseInline(line: string, out: Part[], flags: InlineFlags = {}) {
   }
 }
 
-export function HashtagText({ body, style, numberOfLines }: Props) {
+export function HashtagText({
+  body,
+  style,
+  numberOfLines,
+  compact = false,
+  onTextLayout,
+}: Props) {
   const theme = useTheme();
   const parts = useMemo(() => {
     const out: Part[] = [];
@@ -140,22 +156,27 @@ export function HashtagText({ body, style, numberOfLines }: Props) {
   }, [body]);
 
   return (
-    <ThemedText style={style} numberOfLines={numberOfLines}>
+    <ThemedText
+      style={style}
+      numberOfLines={numberOfLines}
+      onTextLayout={onTextLayout}
+    >
       {parts.map((p) => (
         <Text
           key={p.key}
           style={[
-            p.tag && styles.tag,
-            p.link && !p.tag && styles.link,
+            p.tag && [styles.tag, { color: theme.primary }],
+            p.link && !p.tag && [styles.link, { color: theme.primary }],
             p.bold && styles.bold,
             (p.italic || p.quote) && styles.italic,
             p.strike && styles.strike,
-            p.code && styles.code,
+            p.code && [styles.code, { backgroundColor: theme.backgroundElement }],
             p.quote && { color: theme.textSecondary },
-            p.bullet && styles.bullet,
-            p.heading === 1 && styles.h1,
-            p.heading === 2 && styles.h2,
-            p.heading === 3 && styles.h3,
+            p.bullet && [styles.bullet, { color: theme.textSecondary }],
+            p.heading != null && compact && styles.hCompact,
+            !compact && p.heading === 1 && styles.h1,
+            !compact && p.heading === 2 && styles.h2,
+            !compact && p.heading === 3 && styles.h3,
           ]}
           onPress={
             p.tag
@@ -187,8 +208,9 @@ const MONO: TextStyle["fontFamily"] =
   Platform.OS === "ios" ? "Menlo" : "monospace";
 
 const styles = StyleSheet.create({
-  tag: { color: BrandColors.primary, fontWeight: "600" },
-  link: { color: BrandColors.primary, textDecorationLine: "underline" },
+  tag: { fontWeight: "400" },
+  link: { textDecorationLine: "underline" },
+  hCompact: { fontWeight: "600" },
   h1: { fontSize: 21, fontWeight: "700", lineHeight: 27 },
   h2: { fontSize: 18, fontWeight: "700", lineHeight: 24 },
   h3: { fontSize: 16, fontWeight: "600", lineHeight: 22 },
@@ -198,8 +220,7 @@ const styles = StyleSheet.create({
   code: {
     fontFamily: MONO,
     fontSize: 13,
-    backgroundColor: "#00000010",
-    borderRadius: 3,
+    borderRadius: 6,
   },
-  bullet: { color: BrandColors.primary, fontWeight: "700" },
+  bullet: { fontWeight: "600" },
 });

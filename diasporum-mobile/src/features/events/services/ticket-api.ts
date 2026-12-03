@@ -7,6 +7,7 @@
 
 import type { ApiClient } from "@/core/api/api-client";
 import type {
+  CheckoutResume,
   CreateOrderRequest,
   IssuedTicket,
   IssuedTicketStatus,
@@ -48,12 +49,23 @@ export function createTicketApi(client: ApiClient) {
     releaseReservation: (reservationId: string) =>
       client.delete<void>(`/api/v1/ticket-reservations/${reservationId}`, AUTH),
 
+    /** The buyer's in-flight checkout for the event (hold and/or live order). */
+    resumeCheckout: (eventId: string) =>
+      client.get<CheckoutResume>(`/api/v1/events/${eventId}/tickets/resume`, AUTH),
+
     /** Promo codes apply here (not at reserve). */
     createOrder: (req: CreateOrderRequest) =>
       client.post<TicketOrder>("/api/v1/ticket-orders", req, AUTH),
 
     order: (orderId: string) =>
       client.get<TicketOrder>(`/api/v1/ticket-orders/${orderId}`, AUTH),
+
+    /**
+     * Re-opens an unfinished order — unlike GET /ticket-orders/{id} this
+     * returns a fresh clientSecret so the PaymentSheet can be presented.
+     */
+    resumeOrder: (orderId: string) =>
+      client.post<TicketOrder>(`/api/v1/ticket-orders/${orderId}/resume`, undefined, AUTH),
 
     cancelOrder: (orderId: string) =>
       client.post<TicketOrder>(

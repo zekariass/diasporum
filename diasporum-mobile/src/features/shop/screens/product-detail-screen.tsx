@@ -9,6 +9,10 @@ import { ThemedText } from "@/components/themed-text";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -149,21 +153,36 @@ export default function ProductDetailScreen() {
             {product.variants.length > 1 ? (
               <View style={{ gap: 8 }}>
                 <SectionTitle title="Options" />
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                  {product.variants.map((v) => (
-                    <Pressable key={v.id} onPress={() => setSelectedVariant(v.id)}
-                      style={{
-                        borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 12, paddingVertical: 8,
-                        borderColor: v.id === variant?.id ? theme.primary : theme.border,
-                        backgroundColor: v.id === variant?.id ? theme.primarySurface : "transparent",
-                        opacity: v.available ? 1 : 0.4,
-                      }}>
-                      <ThemedText type="small" style={{ color: theme.text }}>
-                        {v.label}{v.available ? "" : " (sold out)"}
-                      </ThemedText>
-                    </Pressable>
-                  ))}
-                </View>
+                {needsOptionSheet(product.variants.length) ? (
+                  <OptionSheetField
+                    title="Options"
+                    options={product.variants.map((v) => ({
+                      id: v.id,
+                      label: `${v.label}${v.available ? "" : " (sold out)"}`,
+                    }))}
+                    value={variant?.id ?? null}
+                    onChange={(id) => {
+                      if (id != null) setSelectedVariant(id);
+                    }}
+                    clearable={false}
+                  />
+                ) : (
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                    {product.variants.map((v) => (
+                      <Pressable key={v.id} onPress={() => setSelectedVariant(v.id)}
+                        style={{
+                          borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 12, paddingVertical: 8,
+                          borderColor: v.id === variant?.id ? theme.primary : theme.border,
+                          backgroundColor: v.id === variant?.id ? theme.primarySurface : "transparent",
+                          opacity: v.available ? 1 : 0.4,
+                        }}>
+                        <ThemedText type="small" style={{ color: theme.text }}>
+                          {v.label}{v.available ? "" : " (sold out)"}
+                        </ThemedText>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
               </View>
             ) : null}
 

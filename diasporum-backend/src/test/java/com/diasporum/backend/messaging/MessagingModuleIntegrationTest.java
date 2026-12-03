@@ -91,8 +91,12 @@ class MessagingModuleIntegrationTest {
         for (String t : new String[]{"direct_messages", "message_requests",
                 "direct_conversations", "outbox_events", "user_follows",
                 "user_blocks", "user_mutes", "user_privacy_settings",
+                "matchmaking_matches", "matchmaking_swipes",
+                "matchmaking_profile_photos", "matchmaking_preferences",
+                "matchmaking_profiles",
                 "community_help_posts", "feed_posts", "community_memberships",
                 "communities", "country_category_modules", "country_categories",
+                "shops", "marketplace_sellers", "marketplace_country_settings",
                 "external_identities", "profiles"}) {
             jdbc.update("DELETE FROM " + t);
         }
@@ -405,6 +409,118 @@ class MessagingModuleIntegrationTest {
                                 null)));
     }
 
+    // =================== mailbox filter ===================
+
+    /** Reciprocal LIKEs + eligible dating profiles → a MATCHED row whose
+     * insert trigger links a GENERAL conversation to the match. */
+    private UUID matchedPair(UUID a, UUID b, String genderA, String genderB) {
+        for (var e : java.util.Map.of(a, genderA, b, genderB).entrySet()) {
+            jdbc.update("UPDATE profiles SET date_of_birth='1990-01-01',"
+                    + "age_eligibility_confirmed_at=now() WHERE id=?", e.getKey());
+            jdbc.update("UPDATE user_privacy_settings"
+                    + " SET allow_matchmaking_discovery=true WHERE user_id=?",
+                    e.getKey());
+            jdbc.update("INSERT INTO matchmaking_profiles(user_id,gender_key,status)"
+                    + " VALUES(?,?,'DRAFT')", e.getKey(), e.getValue());
+            // Preferences must exist before the profile may go ACTIVE.
+            jdbc.update("INSERT INTO matchmaking_preferences(user_id) VALUES(?)",
+                    e.getKey());
+            // ...and so must a READY primary photo.
+            UUID media = UUID.randomUUID();
+            jdbc.update("INSERT INTO media_objects(id,owner_user_id,bucket_name,"
+                    + "object_key,purpose,mime_type,status,uploaded_at)"
+                    + " VALUES(?,?,'test',?,'MATCHMAKING_PROFILE_PHOTO',"
+                    + "'image/png','READY',now())",
+                    media, e.getKey(), "mm-photo/" + media);
+            jdbc.update("INSERT INTO matchmaking_profile_photos(user_id,media_id,"
+                    + "is_primary) VALUES(?,?,true)", e.getKey(), media);
+            jdbc.update("UPDATE matchmaking_profiles SET status='ACTIVE'"
+                    + " WHERE user_id=?", e.getKey());
+        }
+        jdbc.update("INSERT INTO matchmaking_swipes(swiper_user_id,target_user_id,action)"
+                + " VALUES(?,?,'LIKE'),(?,?,'LIKE')", a, b, b, a);
+        UUID matchId = jdbc.queryForObject(
+                "INSERT INTO matchmaking_matches(user_a_id,user_b_id)"
+                + " VALUES(least(?::uuid,?::uuid),greatest(?::uuid,?::uuid)) RETURNING id",
+                UUID.class, a, b, a, b);
+        // Match-linked conversation — the module API maintains the link (the
+        // schema no longer auto-creates it via trigger).
+        api.ensureAcceptedGeneralConversation(a, b, matchId);
+        return matchId;
+    }
+
+    @Test
+    void mailboxFilterSeparatesDatingAndContextFromDirect() {
+        // DIRECT — ordinary GENERAL thread between u1 and u2
+        service.createConversation(u1, general(u2, "hey"));
+        service.createConversation(u2,
+                general(u1, null));             // reuse → canonical pair
+        // COMMUNITY — help-post context thread between u3 and author u2
+        var h = feedService.createHelpPost(u2, community, category,
+                "REQUEST", "Need boxes", "moving next week", null);
+        var postRow = (FeedService.PostRow) h.get("post");
+        var communityConv = service.createConversation(u3,
+                new CreateConversationCommand("COMMUNITY_HELP_POST",
+                        postRow.id(), null, null, null, "I can help", null));
+        // DATING — the match trigger links the GENERAL thread u1↔u3
+        matchedPair(u1, u3, "FEMALE", "MALE");
+
+        // u1's full inbox: the direct thread + the match thread.
+        assertEquals(2, service.conversations(u1, null, 10, false)
+                .items().size());
+
+        var dating = service.conversations(u1, null, 10, false, null,
+                MessagingService.MailboxFilter.of("DATING", null));
+        assertEquals(1, dating.items().size());
+        assertEquals(u3, dating.items().get(0).other().userId());
+
+        // Main inbox excludes dating — the direct thread remains.
+        var main = service.conversations(u1, null, 10, false, null,
+                MessagingService.MailboxFilter.of(null, "DATING"));
+        assertEquals(1, main.items().size());
+        assertEquals(u2, main.items().get(0).other().userId());
+
+        // u3's context thread is reachable through its own mailbox.
+        var communityOnly = service.conversations(u3, null, 10, false, null,
+                MessagingService.MailboxFilter.of("COMMUNITY", null));
+        assertEquals(1, communityOnly.items().size());
+        assertEquals(communityConv.id(), communityOnly.items().get(0).id());
+
+        // Unread counts scope the same way — both u3 messages land in the
+        // COMMUNITY mailbox and nowhere else.
+        service.sendMessage(u3, communityConv.id(), "still need boxes?",
+                null, null);
+        assertEquals(2, service.unreadCount(u2,
+                MessagingService.MailboxFilter.of("COMMUNITY", null)).messages());
+        assertEquals(0, service.unreadCount(u2,
+                MessagingService.MailboxFilter.of("DATING", null)).messages());
+    }
+
+    @Test
+    void mailboxParamsReachTheServiceAndRejectUnknownNames() throws Exception {
+        service.createConversation(u1, general(u2, "hey"));
+        service.createConversation(u2, general(u1, null));
+        matchedPair(u1, u3, "FEMALE", "MALE");
+        var asU1 = authentication(auth(u1));
+
+        mvc.perform(get("/api/v1/conversations").with(asU1)
+                        .param("mailbox", "dating"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1));
+        mvc.perform(get("/api/v1/conversations").with(asU1)
+                        .param("excludeMailbox", "DATING"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1));
+        mvc.perform(get("/api/v1/conversations").with(asU1)
+                        .param("mailbox", "NOPE"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_MAILBOX"));
+        mvc.perform(get("/api/v1/conversations/unread-count").with(asU1)
+                        .param("excludeMailbox", "DATING"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(0));
+    }
+
     // =================== business participants ===================
 
     private UUID makeBusiness(UUID creator, String name) {
@@ -475,6 +591,153 @@ class MessagingModuleIntegrationTest {
                         null));
         assertFalse(api.canAccess(u1, v.id()));
         assertTrue(api.canAccess(u2, v.id()));
+    }
+
+    @Test
+    void businessReplyShowsBusinessIdentityNotStaff() {
+        // u1 owns the business; u2 is the customer. The reply must appear to
+        // u2 as sent BY the business - never the owner personally.
+        UUID biz = makeBusiness(u1, "Habesha Fashion");
+        var v = service.createConversation(u2,
+                new CreateConversationCommand("GENERAL", null, null, biz,
+                        null, "is size M available?", null));
+        var reply = service.sendMessage(u1, v.id(), "yes it is", null, null);
+        // senderId is the side's canonical representative, not a raw actor;
+        // the send-response itself discloses the actor to the sender.
+        assertEquals(u1, reply.senderId());          // u1 is also the rep
+        assertEquals(u1, reply.actorUserId());
+        assertEquals("Habesha Fashion", reply.senderDisplayName());
+        assertEquals("OWNER", reply.actorRole());
+
+        var page = service.messages(u2, v.id(), null, 10);
+        var m = page.items().get(0);
+        assertEquals("Habesha Fashion", m.senderDisplayName());
+        assertEquals(biz, m.senderBusinessAccountId());
+        assertEquals(u1, m.senderId());              // canonical rep, not staff
+        assertNull(m.actorUserId());                 // hidden from customer
+        assertNull(m.actorDisplayName());
+        assertNull(m.actorRole());
+
+        // The rep-masking matters once a NON-owner member replies.
+        jdbc.update("INSERT INTO business_account_members(business_account_id,"
+                + "user_id,role_key,accepted_at) VALUES(?,?,'EDITOR',now())",
+                biz, u3);
+        var staffReply = service.sendMessage(u3, v.id(), "staff reply",
+                null, null);
+        assertEquals(u1, staffReply.senderId());      // rep stays the owner
+        assertEquals(u3, staffReply.actorUserId());   // sender knows self
+        assertEquals("EDITOR", staffReply.actorRole());
+        var forCustomer = service.messages(u2, v.id(), null, 10)
+                .items().get(0);
+        assertEquals(u1, forCustomer.senderId());     // customer sees rep only
+        assertNull(forCustomer.actorUserId());
+        assertNull(forCustomer.actorDisplayName());
+
+        // A fellow member DOES see which colleague wrote it.
+        var forOwner = service.messages(u1, v.id(), null, 10)
+                .items().get(0);
+        assertEquals(u3, forOwner.actorUserId());
+        assertEquals("EDITOR", forOwner.actorRole());
+        assertNotEquals(null, forOwner.actorDisplayName());
+    }
+
+    @Test
+    void staffAttributionVisibleToCustomerOnlyWhenEnabled() {
+        UUID biz = makeBusiness(u1, "Attributed Biz");
+        var v = service.createConversation(u2,
+                new CreateConversationCommand("GENERAL", null, null, biz,
+                        null, "hello", null));
+        service.sendMessage(u1, v.id(), "reply", null, null);
+        var hidden = service.messages(u2, v.id(), null, 10).items().get(0);
+        assertNull(hidden.actorDisplayName());        // default: disabled
+
+        jdbc.update("UPDATE business_accounts SET show_staff_identity=true"
+                + " WHERE id=?", biz);
+        var shown = service.messages(u2, v.id(), null, 10).items().get(0);
+        assertEquals("OWNER", shown.actorRole());
+        assertNotEquals(null, shown.actorDisplayName());
+        assertNull(shown.actorUserId());              // id stays internal
+        assertEquals("Attributed Biz", shown.senderDisplayName());
+    }
+
+    @Test
+    void businessRoleWithoutMessagingCannotStaffInbox() {
+        // BILLING_MANAGER is a member but has no messaging capability: they
+        // cannot send as the business, see its inbox, or read its threads.
+        UUID biz = makeBusiness(u1, "Billing Corp");
+        jdbc.update("INSERT INTO business_account_members(business_account_id,"
+                + "user_id,role_key,accepted_at)"
+                + " VALUES(?,?,'BILLING_MANAGER',now())", biz, u3);
+        setDmPermission(u2, "EVERYONE", true);
+        var v = service.createConversation(u2,
+                new CreateConversationCommand("GENERAL", null, null, biz,
+                        null, "hi", null));
+
+        assertFalse(businesses.canMessageAs(u3, biz));
+        assertTrue(businesses.canMessageAs(u1, biz));
+        assertThrows(ResponseStatusException.class,
+                () -> service.createConversation(u3,
+                        new CreateConversationCommand("GENERAL", null, u2,
+                                null, biz, null, null)));
+        assertThrows(ResponseStatusException.class,
+                () -> service.sendMessage(u3, v.id(), "books?", null, null));
+        assertThrows(ResponseStatusException.class,
+                () -> service.messages(u3, v.id(), null, 10));
+        assertThrows(ResponseStatusException.class,
+                () -> service.conversations(u3, null, 10, false, biz));
+        assertFalse(api.canAccess(u3, v.id()));
+        assertEquals(0, service.conversations(u3, null, 10, false)
+                .items().size());
+    }
+
+    @Test
+    void businessInboxFilterScopesToOneAccount() {
+        UUID biz = makeBusiness(u1, "Inbox Biz");
+        UUID other = makeBusiness(u1, "Other Biz");
+        service.createConversation(u2,
+                new CreateConversationCommand("GENERAL", null, null, biz,
+                        null, "one", null));
+        service.createConversation(u3,
+                new CreateConversationCommand("GENERAL", null, null, other,
+                        null, "two", null));
+
+        var filtered = service.conversations(u1, null, 10, false, biz);
+        assertEquals(1, filtered.items().size());
+        assertEquals(biz, filtered.items().get(0).self().businessAccountId());
+        assertEquals("Inbox Biz", filtered.items().get(0).self().displayName());
+        // The customer's personal identity is what the business sees.
+        assertEquals(u2, filtered.items().get(0).other().userId());
+        assertFalse(filtered.items().get(0).other().business());
+
+        // Unfiltered inbox shows both business conversations.
+        assertEquals(2, service.conversations(u1, null, 10, false)
+                .items().size());
+    }
+
+    @Test
+    void businessToBusinessShowsBothIdentities() {
+        UUID buyer = makeBusiness(u1, "Buyer Ltd");
+        UUID seller = makeBusiness(u3, "Seller GmbH");
+        var v = service.createConversation(u1,
+                new CreateConversationCommand("GENERAL", null, null, seller,
+                        buyer, "wholesale?", null));
+        assertEquals("Buyer Ltd", v.self().displayName());
+        assertEquals("Seller GmbH", v.other().displayName());
+        var m = service.sendMessage(u1, v.id(), "bulk order?", null, null);
+        assertEquals(buyer, m.senderBusinessAccountId());
+
+        var sellerView = service.conversations(u3, null, 10, false, seller)
+                .items().get(0);
+        assertEquals("Buyer Ltd", sellerView.other().displayName());
+        // u3's messages() view sees u1 as actor (member side) — buyer's side.
+        var msg = service.messages(u3, v.id(), null, 10).items().get(0);
+        assertEquals("Buyer Ltd", msg.senderDisplayName());
+        assertNull(msg.actorUserId());                // buyer's staff hidden
+        assertNull(msg.actorDisplayName());
+        // But the buyer's own staff DO see the actor internally.
+        var own = service.messages(u1, v.id(), null, 10).items().get(0);
+        assertEquals(u1, own.actorUserId());
+        assertEquals("OWNER", own.actorRole());
     }
 
     // =================== archive / mute ===================
@@ -560,5 +823,66 @@ class MessagingModuleIntegrationTest {
         assertEquals("INCOMING", c2.pendingRequestDirection());
         var c1 = service.conversations(u1, null, 10, false).items().get(0);
         assertEquals("OUTGOING", c1.pendingRequestDirection());
+    }
+
+    // ============ shop context: individual seller identity ============
+
+    /**
+     * An INDIVIDUAL marketplace seller's conversation side is a personal
+     * endpoint (owner_user_id, no business account). The public surface must
+     * still be the shop — never the owner's profile name.
+     */
+    @Test
+    void individualSellerShowsAsShopName() {
+        UUID market = jdbc.queryForObject(
+                "SELECT id FROM countries WHERE iso2='DE'", UUID.class);
+        jdbc.update("INSERT INTO marketplace_country_settings(country_id,"
+                + "market_status,buyer_checkout_enabled,"
+                + "seller_onboarding_enabled,shipping_enabled,tax_enabled,"
+                + "default_currency,supported_currencies)"
+                + " VALUES(?,'ACTIVE',true,true,true,true,'USD',ARRAY['USD'])",
+                market);
+        UUID sellerId = UUID.randomUUID();
+        jdbc.update("INSERT INTO marketplace_sellers(id,seller_type,"
+                + "owner_user_id,legal_country_id,legal_name,display_name,"
+                + "status,verification_status) VALUES(?,'INDIVIDUAL',?,?,"
+                + "'Adwa Trading','Adwa Crafts','ACTIVE','VERIFIED')",
+                sellerId, u3, market);
+        UUID shopId = UUID.randomUUID();
+        jdbc.update("INSERT INTO shops(id,seller_id,primary_market_country_id,"
+                + "name,slug,status) VALUES(?,?,?,'Adwa Crafts',?,'ACTIVE')",
+                shopId, sellerId, market,
+                "adwa-" + shopId.toString().substring(0, 8));
+
+        // The buyer sees the shop surface, not the owner's personal name.
+        var conv = service.createConversation(u1,
+                new CreateConversationCommand("SHOP", shopId, null, null, null,
+                        "do you ship?", null));
+        assertEquals("ACCEPTED", conv.status());
+        assertEquals("Adwa Crafts", conv.other().displayName());
+        assertTrue(conv.other().business());
+        assertEquals("SHOP", conv.other().publicProfileType());
+        assertEquals(shopId, conv.other().publicProfileId());
+
+        // The owner's replies are attributed to the shop, not their profile.
+        service.sendMessage(u3, conv.id(), "yes, every friday", null, null);
+        var page = service.messages(u1, conv.id(), null, 10);
+        var ownerMsg = page.items().stream()
+                .filter(m -> "yes, every friday".equals(m.body()))
+                .findFirst().orElseThrow();
+        assertEquals("Adwa Crafts", ownerMsg.senderDisplayName());
+        var buyerMsg = page.items().stream()
+                .filter(m -> "do you ship?".equals(m.body()))
+                .findFirst().orElseThrow();
+        assertNotEquals("Adwa Crafts", buyerMsg.senderDisplayName());
+
+        // On the seller's own view, self renders as the shop while the
+        // customer keeps their personal name.
+        var detail = service.conversationDetail(u3, conv.id());
+        var sellerView = (ConversationView) detail.get("conversation");
+        assertEquals("Adwa Crafts", sellerView.self().displayName());
+        assertTrue(sellerView.self().business());
+        assertNotEquals("Adwa Crafts", sellerView.other().displayName());
+        assertFalse(sellerView.other().business());
     }
 }

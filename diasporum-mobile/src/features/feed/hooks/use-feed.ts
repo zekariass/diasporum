@@ -13,6 +13,7 @@ import type {
   FeedItem,
   FeedMode,
   FeedPostFilter,
+  ReactionKey,
 } from "../types/feed-types";
 import { ApiError } from "@/core/api/api-error";
 import { subscribeFeedUpdates } from "../utils/feed-updates";
@@ -113,12 +114,10 @@ export function useFeed() {
             ? [
                 ...s.items,
                 ...page.items.filter(
-                  (i) =>
-                    i.contentType !== "REEL" &&
-                    !s.items.some((e) => e.sourceId === i.sourceId),
+                  (i) => !s.items.some((e) => e.sourceId === i.sourceId),
                 ),
               ]
-            : page.items.filter((i) => i.contentType !== "REEL"),
+            : page.items,
           cursor: page.nextCursor,
           hasMore: page.nextCursor !== null,
           loading: false,
@@ -215,14 +214,19 @@ export function useFeed() {
   );
 
   // Load FEED categories for the active community's destination country.
-  const [destCountryId, setDestCountryId] = useState<string | null>(null);
+  // communityContext returns name + destinationCountryId in one round-trip so
+  // the categories fetch can start immediately without a React-state chain.
   useEffect(() => {
     if (!communityId) return;
     let cancelled = false;
     void feedApi
-      .communityDetail(communityId)
-      .then((c) => {
-        if (!cancelled) setDestCountryId(c.destinationCountryId);
+      .communityContext(communityId)
+      .then((ctx) => {
+        if (cancelled) return;
+        return feedApi.feedCategories(ctx.destinationCountryId);
+      })
+      .then((res) => {
+        if (!cancelled && res) setState((s) => ({ ...s, categories: res.items }));
       })
       .catch(() => {});
     return () => {
@@ -230,27 +234,12 @@ export function useFeed() {
     };
   }, [communityId, feedApi]);
 
-  useEffect(() => {
-    if (!destCountryId) return;
-    let cancelled = false;
-    void feedApi
-      .feedCategories(destCountryId)
-      .then((res) => {
-        if (!cancelled) setState((s) => ({ ...s, categories: res.items }));
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [destCountryId, feedApi]);
-
   // Reload when community changes
   const prevCommunityId = useRef(communityId);
   useEffect(() => {
     if (communityId !== prevCommunityId.current) {
       prevCommunityId.current = communityId;
       setState({ ...initial });
-      setDestCountryId(null);
       void fetch(
         { mode: "FOR_YOU", categoryId: null, postType: null },
         null,
@@ -280,7 +269,7 @@ export function useFeed() {
   const react = useCallback(
     async (
       postId: string,
-      reaction: "LIKE" | "LOVE" | "HELPFUL" | "INSIGHTFUL" | "THANKS",
+      reaction: ReactionKey,
     ) => {
       const item = state.items.find((i) => i.sourceId === postId);
       const togglingOff =

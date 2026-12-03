@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense, type ComponentType } from "react";
 import { CATEGORIES, EVENTS } from "@/lib/events/mock-events";
@@ -7,8 +8,8 @@ import {
   selectionFromQuery,
   type FilterSelection,
 } from "@/lib/events/discovery";
-import { SiteHeader } from "@/components/events/site-header";
-import { SiteFooter } from "@/components/events/site-footer";
+import { EventsHeader } from "@/components/events/events-header";
+import { SiteFooter } from "@/components/site/site-footer";
 import { EventCard } from "@/components/events/event-card";
 import { FilterDrawer, SortSelect } from "@/components/events/filter-controls";
 import {
@@ -23,6 +24,11 @@ import {
   SportsIcon,
   XIcon,
 } from "@/components/events/icons";
+
+export const metadata: Metadata = {
+  title: "Discover community events",
+  description: "Find diaspora community events near you — festivals, networking, food markets, music and more.",
+};
 
 const CATEGORY_ICONS: Record<string, ComponentType<{ className?: string }>> = {
   music: MusicIcon,
@@ -87,7 +93,7 @@ export default function EventsPage(props: PageProps<"/events">) {
 function BrowseFallback() {
   return (
     <>
-      <SiteHeader />
+      <EventsHeader />
       <main className="mx-auto max-w-[1272px] px-6 pb-16 pt-6">
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {Array.from({ length: 8 }).map((_, i) => (
@@ -153,7 +159,7 @@ async function Browse({ searchParams }: Pick<PageProps<"/events">, "searchParams
 
   return (
     <>
-      <SiteHeader query={query.q ?? ""} location={location} />
+      <EventsHeader query={query.q ?? ""} location={location} />
 
       {/* Category rail */}
       <nav aria-label="Categories" className="mx-auto max-w-[1272px] px-6">

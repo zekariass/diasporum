@@ -91,9 +91,15 @@ describe("lookups", () => {
     expect(client.get).toHaveBeenCalledWith("/api/v1/business-accounts", AUTH);
   });
 
-  it("puts the billing default currency first without duplicates", async () => {
-    client.get.mockResolvedValueOnce({ defaultCurrency: "GBP", supportedCurrencies: ["EUR", "GBP"] });
-    expect(await api.currencies()).toEqual(["GBP", "EUR"]);
+  it("fetches the market pricing offer", async () => {
+    const offer = {
+      countryId: "gb",
+      countryName: "United Kingdom",
+      rates: [{ chargeModel: "CPM", rateMinor: 500, currencyCode: "GBP" }],
+    };
+    client.get.mockResolvedValueOnce(offer);
+    expect(await api.pricing()).toEqual(offer);
+    expect(client.get).toHaveBeenCalledWith("/api/v1/ads/pricing", AUTH);
   });
 
   it("searches active communities server-side", async () => {

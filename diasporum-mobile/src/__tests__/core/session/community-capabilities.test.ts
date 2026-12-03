@@ -50,11 +50,12 @@ describe("community capabilities", () => {
     expect(isExtendedCommunity(snapshot)).toBe(true);
     expect(isCommunityModuleEnabled(snapshot, "FEED")).toBe(true);
     expect(isCommunityModuleEnabled(snapshot, "COMMUNITY_HELP")).toBe(true);
+    expect(isCommunityModuleEnabled(snapshot, "REELS")).toBe(false);
     expect(isCommunityModuleEnabled(snapshot, "PROPERTY")).toBe(false);
     expect(isCommunityModuleEnabled(snapshot, "EVENTS")).toBe(false);
     expect(isCommunityModuleEnabled(snapshot, "VOICE_ROOMS")).toBe(false);
     expect(enabledModuleSummary(context())).toBe(
-      "Feed · Reels · Matchmaking · Community Help & Offers",
+      "Feed · Matchmaking · Community Help & Offers",
     );
   });
 
@@ -66,6 +67,7 @@ describe("community capabilities", () => {
   it("preserves legacy behavior only when no capability snapshot exists", () => {
     expect(isCommunityModuleEnabled(null, "PROPERTY")).toBe(true);
     expect(isCommunityModuleEnabled(undefined, "EVENTS")).toBe(true);
+    expect(isCommunityModuleEnabled(null, "REELS")).toBe(false);
   });
 
   it("summarizes Default access without treating it as Extended", () => {
@@ -87,7 +89,7 @@ describe("community capabilities", () => {
   });
 
   it("maps direct routes and Help mode to backend module keys", () => {
-    expect(communityModuleForPath("/properties/create")).toBe("PROPERTY");
+    expect(communityModuleForPath("/properties/create")).toBeNull();
     expect(communityModuleForPath("/(app)/business/workspace/account-1")).toBe(
       "BUSINESS_DIRECTORY",
     );

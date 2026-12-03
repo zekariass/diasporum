@@ -8,10 +8,7 @@ import React, {
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Switch,
   View,
@@ -21,22 +18,25 @@ import * as Location from "expo-location";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
+import { safeBackOrHome } from "@/core/navigation/safe-back";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { ErrorState } from "@/shared/components/error-state";
+import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
+import {
+  OptionSheetField,
+  type OptionSheetOption,
+} from "@/shared/components/option-sheet";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useSession } from "@/core/session/session-provider";
 import { createProfileApi } from "@/features/profile/services/profile-api";
-import { Section } from "../components/matchmaking-ui";
-import {
-  CompletionHero,
-  StepQuestion,
-  WizardHeader,
-} from "../components/wizard-ui";
+import { createCommunityApi } from "@/features/communities/services/community-api";
+import { Sheet } from "@/shared/components/sheet";
+import { StepQuestion, WizardHeader } from "../components/wizard-ui";
 import { ProfileDetails } from "../components/candidate-profile";
 import { profileRequestFrom } from "../components/profile-form";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
@@ -67,6 +67,7 @@ const DEFAULTS: MatchmakingPreferencesRequest = {
   wantsChildrenPreference: "ANY",
   religionIds: [],
   languageIds: [],
+  communityIds: [],
 };
 
 const MIN_AGE = 18;
@@ -95,6 +96,7 @@ const toRequest = (
   wantsChildrenPreference: preferences.wantsChildrenPreference,
   religionIds: preferences.religionIds,
   languageIds: preferences.languageIds,
+  communityIds: preferences.communityIds,
 });
 
 /** Floating accent label (icon badge + uppercase text) over a rounded card. */
@@ -248,11 +250,18 @@ export default function PreferencesScreen({
   const canvas = scheme === "dark" ? theme.background : theme.backgroundElement;
   const card = scheme === "dark" ? theme.backgroundElement : theme.background;
   const api = useMatchmakingApi();
-  const { apiClient } = useSession();
+  const { apiClient, session } = useSession();
   const profileApi = useMemo(() => createProfileApi(apiClient), [apiClient]);
+  const communityApi = useMemo(
+    () => createCommunityApi(apiClient),
+    [apiClient],
+  );
   const params = useLocalSearchParams<{ activate?: string }>();
   const activating = onboarding || params.activate === "true";
   const [form, setForm] = useState<MatchmakingPreferencesRequest>(DEFAULTS);
+  const [communityOptions, setCommunityOptions] = useState<
+    OptionSheetOption[]
+  >([]);
   const [profile, setProfile] = useState<MatchmakingProfile | null>(null);
   const [hasDiscoveryLocation, setHasDiscoveryLocation] = useState<
     boolean | null
@@ -261,12 +270,79 @@ export default function PreferencesScreen({
     null,
   );
   const [preview, setPreview] = useState<PublicMatchmakingProfile | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [locating, setLocating] = useState(false);
   const [activatingProfile, setActivatingProfile] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const distanceEnabled = form.maxDistanceKm !== null;
+  const languageOptions = useMemo(
+    () =>
+      [...(references?.languages ?? [])].sort((a, b) =>
+        a.label.localeCompare(b.label),
+      ),
+    [references?.languages],
+  );
+
+  /**
+   * Dating-community picker options: the full same-origin catalogue
+   * (`/me/communities/available`) merged with the member's accessible
+   * communities — the catalogue only omits the auto-assigned community the
+   * member already belongs to. Stored picks that resolve nowhere keep a
+   * label so they can still be deselected.
+   */
+  const loadCommunityOptions = useCallback(
+    async (storedIds: string[]): Promise<OptionSheetOption[]> => {
+      const available = await communityApi
+        .availableCommunities()
+        .catch(() => ({ items: [] }));
+      const memberIds = new Set(
+        (session?.memberships ?? [])
+          .filter((membership) => membership.status === "ACTIVE")
+          .map((membership) => membership.communityId),
+      );
+      const options = new Map<string, OptionSheetOption>();
+      const add = (id: string, label: string) =>
+        options.set(id, {
+          id,
+          label,
+          sublabel:
+            id === session?.activeCommunityId
+              ? "Current community"
+              : memberIds.has(id)
+                ? "Member"
+                : undefined,
+        });
+      for (const community of available.items) {
+        add(community.id, community.name);
+      }
+      for (const context of session?.access?.communities ?? []) {
+        if (!options.has(context.communityId)) {
+          add(context.communityId, context.communityName);
+        }
+      }
+      for (const id of storedIds) {
+        if (!options.has(id)) {
+          const community = await communityApi
+            .community(id)
+            .catch(() => null);
+          add(id, community?.name ?? "Community");
+        }
+      }
+      const sorted = [...options.values()].sort((a, b) =>
+        a.label.localeCompare(b.label),
+      );
+      const current = sorted.findIndex(
+        (option) => option.id === session?.activeCommunityId,
+      );
+      if (current > 0) {
+        sorted.unshift(...sorted.splice(current, 1));
+      }
+      return sorted;
+    },
+    [communityApi, session],
+  );
 
   const load = useCallback(async () => {
     setError(null);
@@ -290,6 +366,11 @@ export default function PreferencesScreen({
         preferencesResult ? toRequest(preferencesResult) : { ...DEFAULTS },
       );
       setReferences(referencesResult);
+      setCommunityOptions(
+        await loadCommunityOptions(
+          preferencesResult?.communityIds ?? [],
+        ),
+      );
       // Approximate-location state is best-effort — never blocks the form.
       profileApi
         .compatibility()
@@ -300,7 +381,7 @@ export default function PreferencesScreen({
     } finally {
       setLoading(false);
     }
-  }, [api, profileApi]);
+  }, [api, profileApi, loadCommunityOptions]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -312,21 +393,10 @@ export default function PreferencesScreen({
     value: MatchmakingPreferencesRequest[K],
   ) => setForm((current) => ({ ...current, [key]: value }));
 
-  const toggleMulti = (
-    key: "religionIds" | "languageIds",
-    id: string,
-  ) =>
-    set(
-      key,
-      form[key].includes(id)
-        ? form[key].filter((value) => value !== id)
-        : [...form[key], id],
-    );
-
   const setDistanceEnabled = (enabled: boolean) =>
     set("maxDistanceKm", enabled ? 50 : null);
 
-  const goBack = () => (onBack ? onBack() : router.back());
+  const goBack = () => (onBack ? onBack() : safeBackOrHome());
 
   const validate = (request: MatchmakingPreferencesRequest) => {
     const { minAge, maxAge, maxDistanceKm } = request;
@@ -362,7 +432,7 @@ export default function PreferencesScreen({
       if (activating) {
         setPreview(await api.preview());
       } else {
-        router.back();
+        safeBackOrHome();
       }
     } catch (cause) {
       setError(matchmakingError(cause, "Could not save preferences."));
@@ -498,25 +568,40 @@ export default function PreferencesScreen({
         accent={theme.primary}
         icon="people-outline"
         title="Who you see"
-        hint="Dating shows you members of the opposite gender automatically — everyone shares the same rule."
         card={card}
       >
-        <View style={styles.chipRow}>
-          <ThemedText type="small" themeColor="textSecondary">
-            {profile?.genderKey === "MALE"
-              ? "You discover women, and women discover you."
-              : profile?.genderKey === "FEMALE"
-                ? "You discover men, and men discover you."
-                : "Set your gender on your profile to start discovering."}
-          </ThemedText>
-        </View>
+        <ThemedText type="small" themeColor="textSecondary">
+          {profile?.genderKey === "MALE"
+            ? "You discover women, and women discover you."
+            : profile?.genderKey === "FEMALE"
+              ? "You discover men, and men discover you."
+              : "Set your gender on your profile to start discovering."}
+        </ThemedText>
+      </PrefSection>
+
+      <PrefSection
+        accent={ACCENTS.blue}
+        icon="earth-outline"
+        title="Dating communities"
+        hint="You see their members and they see you — no joining required."
+        card={card}
+      >
+        <OptionSheetField
+          title="Dating communities"
+          options={communityOptions}
+          multi
+          searchable
+          values={form.communityIds}
+          onChange={(ids) => set("communityIds", ids)}
+          placeholder="Current community only"
+          inputStyle={{ backgroundColor: canvas }}
+        />
       </PrefSection>
 
       <PrefSection
         accent={theme.primary}
         icon="calendar-outline"
         title="Age range"
-        hint="Drag either handle — the two bounds can never cross."
         card={card}
       >
         <View style={styles.ageReadout}>
@@ -590,14 +675,13 @@ export default function PreferencesScreen({
         accent={ACCENTS.pink}
         icon="navigate-outline"
         title="Location & distance"
-        hint="Distance matching uses a rounded city-level position — never your live GPS location."
         card={card}
       >
         <SheetToggleRow
           icon="navigate"
           iconBg={ACCENTS.pink}
           label="Limit maximum distance"
-          desc="Turn off to include compatible adults at any distance."
+          desc="Turn off to include members at any distance."
           value={distanceEnabled}
           onChange={setDistanceEnabled}
         />
@@ -776,44 +860,34 @@ export default function PreferencesScreen({
         accent={ACCENTS.violet}
         icon="book-outline"
         title="Religion"
-        hint="Select none to include all religions."
         card={card}
       >
-        <View style={styles.chipRow}>
-          {references.religions.map((option) => (
-            <SheetChip
-              key={option.id}
-              multi
-              accent={ACCENTS.violet}
-              label={option.label}
-              selected={form.religionIds.includes(option.id)}
-              onPress={() => toggleMulti("religionIds", option.id)}
-              accessibilityLabel={`Religions: ${option.label}`}
-            />
-          ))}
-        </View>
+        <OptionSheetField
+          title="Religion"
+          options={references.religions}
+          multi
+          values={form.religionIds}
+          onChange={(ids) => set("religionIds", ids)}
+          placeholder="All religions"
+          inputStyle={{ backgroundColor: canvas }}
+        />
       </PrefSection>
 
       <PrefSection
         accent={ACCENTS.pink}
         icon="language-outline"
         title="Languages"
-        hint="Select none to include all languages."
         card={card}
       >
-        <View style={styles.chipRow}>
-          {references.languages.map((option) => (
-            <SheetChip
-              key={option.id}
-              multi
-              accent={ACCENTS.pink}
-              label={option.label}
-              selected={form.languageIds.includes(option.id)}
-              onPress={() => toggleMulti("languageIds", option.id)}
-              accessibilityLabel={`Languages: ${option.label}`}
-            />
-          ))}
-        </View>
+        <OptionSheetField
+          title="Languages"
+          options={languageOptions}
+          multi
+          values={form.languageIds}
+          onChange={(ids) => set("languageIds", ids)}
+          placeholder="All languages"
+          inputStyle={{ backgroundColor: canvas }}
+        />
       </PrefSection>
     </>
   ) : null;
@@ -822,22 +896,16 @@ export default function PreferencesScreen({
     <ThemedView style={[styles.root, { backgroundColor: canvas }]}>
       <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
         {header}
-        <KeyboardAvoidingView
-          style={styles.root}
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        <KeyboardAwareScrollView
+          style={styles.scroll}
+          contentContainerStyle={
+            activating ? styles.activatingContent : styles.content
+          }
         >
-          <ScrollView
-            style={styles.scroll}
-            contentContainerStyle={
-              activating ? styles.activatingContent : styles.content
-            }
-            keyboardShouldPersistTaps="handled"
-          >
             {activating && !preview ? (
               <StepQuestion
                 icon="options"
                 title="Who would you like to meet?"
-                description="Tune the defaults used to assemble your discovery feed. You can revisit them at any time."
               />
             ) : null}
             {loading ? (
@@ -845,28 +913,39 @@ export default function PreferencesScreen({
             ) : error && !references ? (
               <ErrorState message={error} onRetry={() => void load()} />
             ) : preview ? (
-              <>
-                <CompletionHero />
+              <View style={styles.allSetWrap}>
+                <View
+                  style={[
+                    styles.allSetMark,
+                    { backgroundColor: theme.success },
+                  ]}
+                >
+                  <Ionicons name="checkmark" size={56} color="#FFFFFF" />
+                </View>
                 <View style={styles.previewHeading}>
                   <ThemedText style={styles.previewTitle}>
-                    This is how you will appear
+                    All set up!
                   </ThemedText>
                   <ThemedText type="small" themeColor="textSecondary">
-                    Other members will see your profile like this while they
-                    browse. Activate when you are happy — you can refine or
-                    pause discovery at any time.
+                    Your dating profile is ready to go live.
                   </ThemedText>
                 </View>
-                <ThemedView style={styles.card} type="backgroundElement">
-                  <ProfileDetails profile={preview} references={references} />
-                </ThemedView>
-                <Section title="You're in control">
-                  <ThemedText type="small" themeColor="textSecondary">
-                    Discovery can be paused at any time from your dating status.
-                    Visibility and privacy settings live on your profile.
-                  </ThemedText>
-                </Section>
-              </>
+                <PrimaryButton
+                  label="See how you will appear"
+                  variant="secondary"
+                  onPress={() => setPreviewOpen(true)}
+                />
+                <Sheet
+                  visible={previewOpen}
+                  title="How you will appear"
+                  onClose={() => setPreviewOpen(false)}
+                >
+                  <ProfileDetails
+                    profile={preview}
+                    references={references}
+                  />
+                </Sheet>
+              </View>
             ) : (
               formContent
             )}
@@ -958,8 +1037,7 @@ export default function PreferencesScreen({
                 ) : null}
               </View>
             ) : null}
-          </ScrollView>
-        </KeyboardAvoidingView>
+        </KeyboardAwareScrollView>
       </SafeAreaView>
     </ThemedView>
   );
@@ -970,7 +1048,7 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: Spacing.three,
+    paddingHorizontal: Spacing.two,
     paddingVertical: Spacing.two + 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
@@ -1001,13 +1079,14 @@ const styles = StyleSheet.create({
   savePillLabel: { fontSize: 14, fontWeight: "800" },
   scroll: { flex: 1 },
   content: {
-    padding: Spacing.three,
+    paddingHorizontal: Spacing.two,
     paddingTop: Spacing.four,
     paddingBottom: Spacing.six,
     gap: Spacing.three,
   },
   activatingContent: {
-    padding: Spacing.four,
+    paddingHorizontal: Spacing.three - Spacing.one,
+    paddingTop: Spacing.four,
     paddingBottom: Spacing.seven,
     gap: Spacing.four,
     flexGrow: 1,
@@ -1130,10 +1209,18 @@ const styles = StyleSheet.create({
   locationAction: { fontSize: 14, fontWeight: "700" },
   previewHeading: { gap: Spacing.two, alignItems: "center" },
   previewTitle: { fontSize: 22, fontWeight: "800", textAlign: "center" },
-  card: {
-    borderRadius: BorderRadius.lg,
-    padding: Spacing.four,
+  allSetWrap: {
+    flexGrow: 1,
+    justifyContent: "center",
     gap: Spacing.four,
+  },
+  allSetMark: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    alignSelf: "center",
+    alignItems: "center",
+    justifyContent: "center",
   },
   error: { textAlign: "center" },
   footer: { gap: Spacing.three - 2, paddingTop: Spacing.two },

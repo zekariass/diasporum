@@ -7,6 +7,7 @@ import type {
   CommunityActionEligibility,
   CommunityActionKey,
   CommunityPreviewResponse,
+  CommunityPulse,
   CommunityView,
   MembershipView,
   MyCommunityAccess,
@@ -79,11 +80,25 @@ export function createCommunityApi(client: ApiClient) {
       );
     },
 
+    /** Aggregated "pulse" for the feed card — member stats, next event, open
+     *  help, suggested members. `exclude` asks the server for a different
+     *  suggestion draw than the ids the card is already showing. */
+    pulse(communityId: string, exclude?: string[]) {
+      const q = exclude?.length
+        ? `?exclude=${exclude.map(encodeURIComponent).join(",")}`
+        : "";
+      return client.get<CommunityPulse>(
+        `/api/v1/communities/${communityId}/pulse${q}`,
+        { authenticated: true },
+      );
+    },
+
     /** Community details (taxonomy view — public reference data). */
     community(communityId: string) {
-      return client.get<CommunityView>(`/api/v1/communities/${communityId}`, {
-        authenticated: true,
-      });
+      return client.get<CommunityView>(
+        `/api/v1/taxonomy/communities/${communityId}`,
+        { authenticated: true },
+      );
     },
 
     /** Membership record for a specific community. */

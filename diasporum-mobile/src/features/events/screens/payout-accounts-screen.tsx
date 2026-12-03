@@ -25,6 +25,10 @@ import type { CountryView } from "@/features/communities/types/community-types";
 import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
 import { useTheme } from "@/hooks/use-theme";
 import { ChoiceChip, Field, FormInput } from "@/shared/components/form-controls";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
 import { SelectField } from "@/shared/components/select-field";
@@ -341,16 +345,29 @@ function AddAccountSheet({
       />
       {draft.countryId && requirements ? (
         <Field label="How should we pay you?">
-          <View style={styles.chips}>
-            {methods.map((m) => (
-              <ChoiceChip
-                key={m}
-                label={METHOD_LABELS[m]}
-                selected={draft.method === m}
-                onPress={() => set({ method: m, fields: {} })}
-              />
-            ))}
-          </View>
+          {needsOptionSheet(methods.length) ? (
+            <OptionSheetField
+              title="How should we pay you?"
+              options={methods.map((m) => ({ id: m, label: METHOD_LABELS[m] }))}
+              value={draft.method}
+              onChange={(method) => {
+                if (method != null)
+                  set({ method: method as PayoutMethod, fields: {} });
+              }}
+              clearable={false}
+            />
+          ) : (
+            <View style={styles.chips}>
+              {methods.map((m) => (
+                <ChoiceChip
+                  key={m}
+                  label={METHOD_LABELS[m]}
+                  selected={draft.method === m}
+                  onPress={() => set({ method: m, fields: {} })}
+                />
+              ))}
+            </View>
+          )}
         </Field>
       ) : null}
       <FormInput

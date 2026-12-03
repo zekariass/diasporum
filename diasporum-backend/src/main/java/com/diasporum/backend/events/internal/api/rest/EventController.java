@@ -13,6 +13,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -47,10 +48,12 @@ public class EventController {
 
     // =================== request DTOs ===================
 
-    /** Create-event request. Starts/ends are ISO-8601 instants. */
+    /** Create-event request. Starts/ends are ISO-8601 instants. communityIds
+     * carries the explicit audience for SELECTED_COMMUNITIES scope. */
     public record CreateEventRequest(
             @NotNull UUID communityId,
             String visibilityScope,
+            List<UUID> communityIds,
             @NotNull UUID categoryId,
             UUID countryTopicCategoryId,
             @NotBlank @Size(max = 200) String title,
@@ -68,10 +71,13 @@ public class EventController {
     }
 
     /** Update-event request — null fields keep their current values.
-     * visibilityScope may be switched between COMMUNITY and COUNTRY.
+     * visibilityScope may be switched between COMMUNITY, SELECTED_COMMUNITIES,
+     * COUNTRY and ORIGIN; communityIds replaces the explicit audience when the
+     * resulting scope is SELECTED_COMMUNITIES.
      * clearEndsAt/clearCountryTopic explicitly clear optional fields. */
     public record UpdateEventRequest(
             String visibilityScope,
+            List<UUID> communityIds,
             @Size(max = 200) String title,
             @Size(max = 12000) String description,
             String eventMode,
@@ -119,7 +125,8 @@ public class EventController {
             @AuthenticationPrincipal DiasporumUserPrincipal principal,
             @jakarta.validation.Valid @RequestBody CreateEventRequest req) {
         var item = service.create(principal.userId(), req.communityId(),
-                req.visibilityScope(), req.categoryId(), req.countryTopicCategoryId(),
+                req.visibilityScope(), req.communityIds(), req.categoryId(),
+                req.countryTopicCategoryId(),
                 req.title(), req.description(), req.eventMode(), req.startsAt(),
                 req.endsAt(), req.timezone(), req.locationName(), req.externalUrl(),
                 req.capacity(), req.coverMediaId(), req.businessAccountId(),
@@ -142,8 +149,8 @@ public class EventController {
             @PathVariable UUID eventId,
             @jakarta.validation.Valid @RequestBody UpdateEventRequest req) {
         return toDetail(principal.userId(), service.update(principal.userId(),
-                eventId, req.visibilityScope(), req.title(), req.description(),
-                req.eventMode(), req.startsAt(), req.endsAt(),
+                eventId, req.visibilityScope(), req.communityIds(), req.title(),
+                req.description(), req.eventMode(), req.startsAt(), req.endsAt(),
                 Boolean.TRUE.equals(req.clearEndsAt()), req.timezone(),
                 req.locationName(), req.externalUrl(), req.capacity(),
                 req.categoryId(), req.countryTopicCategoryId(),
@@ -223,7 +230,7 @@ public class EventController {
     private EventItem withManage(UUID viewer, EventItem item) {
         return new EventItem(item.event(), item.category(), item.counts(),
                 item.myRsvp(), item.saved(), service.canManage(viewer,
-                        item.event()));
+                        item.event()), item.soldOut());
     }
 
     // =================== RSVP ===================
@@ -306,25 +313,37 @@ public class EventController {
 
     // =================== detail assembly ===================
 
-    /** Detail DTO — event row, category, counts, viewer flags, organizer. */
+    /** A community the event explicitly targets (SELECTED_COMMUNITIES). */
+    public record TargetCommunity(UUID id, String name) {
+    }
+
+    /** Detail DTO — event row, category, counts, viewer flags, organizer,
+     *  plus the explicit audience for SELECTED_COMMUNITIES events. */
     public record EventDetail(EventService.EventRow event, CategoryRow category,
             ParticipantCounts counts, String myRsvp, boolean saved,
-            boolean canManage, ProfileSummary organizer,
-            String businessAccountName) {
+            boolean canManage, boolean soldOut, ProfileSummary organizer,
+            String businessAccountName,
+            List<TargetCommunity> targetCommunities) {
     }
 
     private EventDetail toDetail(UUID viewer, EventItem item) {
         ProfileSummary organizer = null;
         String businessName = null;
+        List<TargetCommunity> targets = List.of();
         try {
             organizer = service.organizer(item.event().id()).orElse(null);
             businessName = service.businessAccountName(item.event().id())
                     .orElse(null);
+            if ("SELECTED_COMMUNITIES".equals(item.event().visibilityScope())) {
+                targets = service.targetCommunities(item.event().id()).stream()
+                        .map(c -> new TargetCommunity(c.id(), c.name()))
+                        .toList();
+            }
         } catch (ResponseStatusException e) {
             // event row removed mid-request — item fields stay authoritative
         }
         return new EventDetail(item.event(), item.category(), item.counts(),
-                item.myRsvp(), item.saved(), item.canManage(), organizer,
-                businessName);
+                item.myRsvp(), item.saved(), item.canManage(), item.soldOut(),
+                organizer, businessName, targets);
     }
 }

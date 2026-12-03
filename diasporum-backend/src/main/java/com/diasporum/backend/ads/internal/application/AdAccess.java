@@ -59,8 +59,12 @@ public class AdAccess {
     }
 
     public void audit(UUID actor, String action, UUID campaignId, Map<String, Object> metadata) {
+        audit(actor, action, "AD_CAMPAIGN", campaignId, metadata);
+    }
+
+    public void audit(UUID actor, String action, String targetType, UUID targetId, Map<String, Object> metadata) {
         jdbc.update("INSERT INTO audit_logs(actor_user_id,actor_type,action_key,target_type,target_id,metadata)"
-                + " VALUES(?,'ADMIN',?,'AD_CAMPAIGN',?,?::jsonb)", actor, action, campaignId,
+                + " VALUES(?,'ADMIN',?,?,?,?::jsonb)", actor, action, targetType, targetId,
                 json.writeValueAsString(metadata));
     }
 

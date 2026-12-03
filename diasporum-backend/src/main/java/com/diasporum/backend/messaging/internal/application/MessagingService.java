@@ -77,13 +77,15 @@ public class MessagingService {
     private final MessagingProperties props;
     private final ModerationApi moderation;
     private final NotificationsApi notifications;
+    private final ConversationIdentityResolver identityResolver;
 
     public MessagingService(JdbcTemplate jdbc, IdentityApi identity,
             SocialApi social, CommunityApi community,
             BusinessAccountsApi businesses, FeedApi feed, MediaApi media,
             ServiceMarketplaceApi serviceMarketplace, ShopMarketplaceApi shopMarketplace,
             MessagingProperties props, ModerationApi moderation,
-            NotificationsApi notifications) {
+            NotificationsApi notifications,
+            ConversationIdentityResolver identityResolver) {
         this.moderation = moderation;
         this.notifications = notifications;
         this.jdbc = jdbc;
@@ -96,13 +98,14 @@ public class MessagingService {
         this.serviceMarketplace = serviceMarketplace;
         this.shopMarketplace = shopMarketplace;
         this.props = props;
+        this.identityResolver = identityResolver;
     }
 
     // =================== endpoints ===================
 
     /** A conversation endpoint identity: a personal user, or a Business
      * Account whose canonical representative user id is stored alongside. */
-    private record Endpoint(UUID userId, UUID businessAccountId) {
+    record Endpoint(UUID userId, UUID businessAccountId) {
         /** Canonical identity key - mirrors the schema ordering expression. */
         String key() {
             return businessAccountId != null
@@ -230,6 +233,10 @@ public class MessagingService {
         if (!businesses.isActiveMember(actor, actingBusinessAccountId)) {
             throw forbidden("NOT_BUSINESS_MEMBER");
         }
+        if (!businesses.canMessageAs(actor, actingBusinessAccountId)) {
+            // Member, but their role carries no messaging capability.
+            throw forbidden("BUSINESS_ROLE_NO_MESSAGING");
+        }
         UUID rep = businesses.representativeUserId(actingBusinessAccountId)
                 .orElseThrow(() -> bad("BUSINESS_ACCOUNT_NO_REPRESENTATIVE"));
         return new Endpoint(rep, actingBusinessAccountId);
@@ -353,8 +360,24 @@ public class MessagingService {
         return t == null ? null : t.toInstant();
     }
 
+    /**
+     * One conversation side as the viewer should render it. For a business
+     * side {@code userId} is the canonical representative (not a staff
+     * member), {@code displayName}/{@code avatarMediaId}/{@code avatarUrl}
+     * resolve to the public business surface (listing/shop/provider or the
+     * account itself), {@code verified} is the platform verification flag and
+     * {@code publicProfileType}/{@code publicProfileId} point at the
+     * navigable public surface (BUSINESS_LISTING, SHOP, SERVICE_PROVIDER,
+     * ACCOUNT) or USER for personal sides. An INDIVIDUAL marketplace
+     * seller's side is stored as a personal endpoint but still renders as a
+     * business surface — {@code business=true} with
+     * {@code businessAccountId=null}; name/avatar/verified/public profile
+     * resolve to the shop.
+     */
     public record ParticipantView(String side, UUID userId,
-            UUID businessAccountId, String displayName, boolean business) {
+            UUID businessAccountId, String displayName, boolean business,
+            UUID avatarMediaId, String avatarUrl, boolean verified,
+            String publicProfileType, UUID publicProfileId) {
     }
 
     public record ConversationView(UUID id, String contextType, UUID contextId,
@@ -371,10 +394,33 @@ public class MessagingService {
             Long sizeBytes) {
     }
 
+    /**
+     * One message. {@code senderId} is the canonical identity the message was
+     * sent under — the acting user for personal sends, the business side's
+     * representative user for business sends (so it never leaks which staff
+     * member wrote it). {@code senderDisplayName} is the public sender name
+     * (business display name or personal name). The actual staff actor is
+     * disclosed only when authorised: {@code actorUserId} to members of the
+     * sending business; {@code actorDisplayName}/{@code actorRole}
+     * additionally to counterparties when the business enabled staff
+     * attribution. All three stay null otherwise — history remains readable
+     * but the writer stays internal.
+     */
     public record MessageView(UUID id, UUID conversationId, long sequenceNo,
-            UUID senderId, UUID senderBusinessAccountId, String body,
+            UUID senderId, UUID senderBusinessAccountId,
+            String senderDisplayName, UUID actorUserId,
+            String actorDisplayName, String actorRole, String body,
             String messageType, UUID replyToMessageId, Instant createdAt,
             Instant editedAt, List<AttachmentView> attachments) {
+    }
+
+    /**
+     * Compact card describing the resource a contextual conversation is
+     * about. {@code available=false} marks a deleted/inaccessible target —
+     * the thread still opens.
+     */
+    public record ContextView(String title, String subtitle, UUID imageMediaId,
+            String imageUrl, String status, boolean available) {
     }
 
     public record MessageRequestView(UUID id, UUID conversationId,
@@ -393,6 +439,88 @@ public class MessagingService {
             long total) {
     }
 
+    /**
+     * Derived conversation "mailbox" buckets for inbox filtering. Every
+     * conversation maps to exactly one mailbox: matchmaking-linked threads
+     * are DATING (they stay GENERAL context by schema), unlinked GENERAL
+     * threads are DIRECT, and each context type maps to its own mailbox.
+     * Values are WHERE fragments on the direct_conversations alias every
+     * filtered query uses ({@code dc}).
+     */
+    static final Map<String, String> MAILBOX_SQL = Map.ofEntries(
+            Map.entry("DIRECT",
+                    "dc.context_type='GENERAL' AND dc.matchmaking_match_id IS NULL"),
+            Map.entry("DATING", "dc.matchmaking_match_id IS NOT NULL"),
+            Map.entry("SHOP",
+                    "dc.context_type IN ('SHOP','SHOP_PRODUCT','SHOP_ORDER')"),
+            Map.entry("PROPERTY", "dc.context_type='PROPERTY_LISTING'"),
+            Map.entry("VEHICLE", "dc.context_type='VEHICLE_LISTING'"),
+            Map.entry("JOB", "dc.context_type='JOB_LISTING'"),
+            Map.entry("SERVICE", "dc.context_type='SERVICE_REQUEST'"),
+            Map.entry("EVENT", "dc.context_type='EVENT'"),
+            Map.entry("BUSINESS", "dc.context_type='BUSINESS_PROFILE'"),
+            Map.entry("COMMUNITY", "dc.context_type='COMMUNITY_HELP_POST'"),
+            Map.entry("SPARE_BAG",
+                    "dc.context_type IN ('SPARE_BAG_CONTACT','SPARE_BAG_SENDER_REQUEST')"));
+
+    /**
+     * Parsed {@code mailbox}/{@code excludeMailbox} filter — normalized,
+     * deduplicated mailbox names. {@link #NONE} when neither was supplied.
+     * Unknown names are rejected with INVALID_MAILBOX so a client typo can
+     * never silently widen the inbox.
+     */
+    public record MailboxFilter(List<String> mailbox,
+            List<String> excludeMailbox) {
+        public static final MailboxFilter NONE =
+                new MailboxFilter(List.of(), List.of());
+
+        /** Parses the CSV query params into a validated filter. */
+        public static MailboxFilter of(String mailbox, String excludeMailbox) {
+            var include = names(mailbox);
+            var exclude = names(excludeMailbox);
+            return include.isEmpty() && exclude.isEmpty()
+                    ? NONE : new MailboxFilter(include, exclude);
+        }
+
+        private static List<String> names(String csv) {
+            if (csv == null || csv.isBlank()) {
+                return List.of();
+            }
+            var out = new ArrayList<String>();
+            for (String part : csv.split(",")) {
+                var name = part.trim().toUpperCase();
+                if (name.isEmpty()) {
+                    continue;
+                }
+                if (!MAILBOX_SQL.containsKey(name)) {
+                    throw bad("INVALID_MAILBOX");
+                }
+                if (!out.contains(name)) {
+                    out.add(name);
+                }
+            }
+            return out;
+        }
+
+        /** WHERE fragment: union of included mailboxes, minus excluded. */
+        String clause() {
+            var sb = new StringBuilder();
+            if (!mailbox.isEmpty()) {
+                sb.append(" AND (").append(orGroup(mailbox)).append(')');
+            }
+            if (!excludeMailbox.isEmpty()) {
+                sb.append(" AND NOT (").append(orGroup(excludeMailbox)).append(')');
+            }
+            return sb.toString();
+        }
+
+        private static String orGroup(List<String> names) {
+            return names.stream()
+                    .map(n -> "(" + MAILBOX_SQL.get(n) + ")")
+                    .collect(java.util.stream.Collectors.joining(" OR "));
+        }
+    }
+
     // =================== access ===================
 
     /**
@@ -404,16 +532,18 @@ public class MessagingService {
      */
     private Endpoint requireSide(ConversationRow c, UUID actor) {
         Endpoint self = null;
-        // Personal sides: the endpoint user id itself must match.
+        // Personal sides: the endpoint user id itself must match. Business
+        // sides: only a member whose role can message occupies the side —
+        // e.g. a BILLING_MANAGER still can't open the business inbox.
         if (c.participantABizId() == null && actor.equals(c.participantAId())) {
             self = c.endpointA();
         } else if (c.participantBBizId() == null && actor.equals(c.participantBId())) {
             self = c.endpointB();
         } else if (c.participantABizId() != null
-                && businesses.isActiveMember(actor, c.participantABizId())) {
+                && businesses.canMessageAs(actor, c.participantABizId())) {
             self = c.endpointA();
         } else if (c.participantBBizId() != null
-                && businesses.isActiveMember(actor, c.participantBBizId())) {
+                && businesses.canMessageAs(actor, c.participantBBizId())) {
             self = c.endpointB();
         }
         if (self == null || !serviceConversationAccessible(actor, c)
@@ -857,6 +987,20 @@ public class MessagingService {
                 null), true).id();
     }
 
+    /**
+     * Module-API read: how many context conversations were started for a
+     * resource since a timestamp (business inquiry metrics). Aggregate only.
+     */
+    @Transactional(readOnly = true)
+    public long countContextConversations(String contextType, UUID contextId,
+            java.time.Instant since) {
+        return Optional.ofNullable(jdbc.queryForObject(
+                "SELECT count(*) FROM direct_conversations"
+                        + " WHERE context_type=? AND context_id=? AND created_at>=?",
+                Long.class, contextType, contextId,
+                java.sql.Timestamp.from(since))).orElse(0L);
+    }
+
     // =================== listing / detail ===================
 
     /** SQL fragment matching conversations where {@code actor} occupies a
@@ -902,7 +1046,40 @@ public class MessagingService {
 
     public ConversationPage conversations(UUID actor, String cursor,
             int size, boolean includeArchived) {
-        var bizIds = businesses.activeAccountIdsOf(actor);
+        return conversations(actor, cursor, size, includeArchived, null);
+    }
+
+    /**
+     * Conversation list. {@code businessFilter} scopes the list to the
+     * conversations where exactly that Business Account occupies a side —
+     * the business-workspace inbox — and requires live messaging-capable
+     * membership so an ineligible member cannot even probe for existence.
+     * Without it, the list covers the actor's personal conversations plus
+     * every business inbox they can staff.
+     */
+    public ConversationPage conversations(UUID actor, String cursor,
+            int size, boolean includeArchived, UUID businessFilter) {
+        return conversations(actor, cursor, size, includeArchived,
+                businessFilter, MailboxFilter.NONE);
+    }
+
+    /**
+     * Mailbox-filtered variant — {@code filter} narrows the list to the
+     * requested derived mailboxes (e.g. DATING for the dating section,
+     * everything-but-DATING for the main inbox). The keyset cursor is
+     * filter-agnostic: paging continues within the filtered set.
+     */
+    public ConversationPage conversations(UUID actor, String cursor,
+            int size, boolean includeArchived, UUID businessFilter,
+            MailboxFilter filter) {
+        var bizIds = businessFilter == null
+                ? businesses.messagingAccountIdsOf(actor)
+                : scopedBusiness(actor, businessFilter);
+        String sideSql = businessFilter == null
+                ? mySidesSql("dc", actor, bizIds)
+                : "(dc.participant_a_business_account_id='" + businessFilter
+                + "'::uuid OR dc.participant_b_business_account_id='"
+                + businessFilter + "'::uuid)";
         int limit = Math.min(size <= 0 ? DEFAULT_PAGE : size, MAX_PAGE) + 1;
 
         Instant afterAt = null;
@@ -941,7 +1118,8 @@ public class MessagingService {
                 + "  ON p.conversation_id=dc.id AND p.user_id=?"
                 + " WHERE dc.status IN ('REQUESTED','ACCEPTED')"
                 + " AND matchmaking_chat_is_accessible(dc.matchmaking_match_id)"
-                + " AND " + mySidesSql("dc", actor, bizIds);
+                + " AND " + sideSql
+                + filter.clause();
         var args = new ArrayList<Object>();
         args.add(actor);                                   // unread: own sends
         args.add(actor);                                   // p.user_id
@@ -978,6 +1156,8 @@ public class MessagingService {
             next = sort.toEpochMilli() + "_" + last.id();
         }
 
+        var identities = identityResolver.resolveIdentities(page.stream()
+                .map(r -> (ConversationRow) r[0]).toList());
         var items = page.stream()
                 .filter(r -> serviceConversationAccessible(actor, (ConversationRow) r[0])
                         && shopConversationAccessible(actor, (ConversationRow) r[0]))
@@ -985,8 +1165,19 @@ public class MessagingService {
                         actor, null, (Long) r[1], (Instant) r[2], (Instant) r[3],
                         (long) r[4], (UUID) r[5],
                         requestDirection(actor, resolveSide((ConversationRow) r[0],
-                                actor, null), (UUID) r[6], (UUID) r[7]))).toList();
+                                actor, null), (UUID) r[6], (UUID) r[7]),
+                        identities)).toList();
         return new ConversationPage(items, next);
+    }
+
+    /** Validates the business-inbox scope: the actor must hold
+     * messaging-capable membership, else the filter 404s like any other
+     * inaccessible conversation. */
+    private List<UUID> scopedBusiness(UUID actor, UUID businessAccountId) {
+        if (!businesses.canMessageAs(actor, businessAccountId)) {
+            throw notFound("CONVERSATION_NOT_FOUND");
+        }
+        return List.of(businessAccountId);
     }
 
     private static String requestDirection(UUID actor, Endpoint self,
@@ -1014,42 +1205,111 @@ public class MessagingService {
             return b;
         }
         if (a.businessAccountId() != null
-                && businesses.isActiveMember(actor, a.businessAccountId())) {
+                && businesses.canMessageAs(actor, a.businessAccountId())) {
             return a;
         }
         if (b.businessAccountId() != null
-                && businesses.isActiveMember(actor, b.businessAccountId())) {
+                && businesses.canMessageAs(actor, b.businessAccountId())) {
             return b;
         }
         return null;
     }
 
     private ParticipantView participantView(String side, Endpoint e,
+            ConversationRow c,
             Map<UUID, IdentityApi.ProfileSummary> profiles,
-            Map<UUID, String> bizNames) {
-        String name;
+            ConversationIdentityResolver.Identities identities,
+            Map<UUID, String> mediaUrls) {
         if (e.business()) {
-            name = bizNames.getOrDefault(e.businessAccountId(), "Business");
-        } else {
-            var p = profiles.get(e.userId());
-            name = p != null
-                    ? (p.displayName() != null ? p.displayName() : p.username())
-                    : "Diasporum member";
+            var idn = identities.business().get(
+                    new ConversationIdentityResolver.SideKey(
+                            e.businessAccountId(), c.contextType(),
+                            c.contextId()));
+            UUID mediaId = idn == null ? null : idn.avatarMediaId();
+            return new ParticipantView(side, e.userId(), e.businessAccountId(),
+                    idn == null ? "Business" : idn.displayName(), true,
+                    mediaId, mediaId == null ? null : mediaUrls.get(mediaId),
+                    idn != null && idn.verified(),
+                    idn == null ? "ACCOUNT" : idn.publicProfileType(),
+                    idn == null ? e.businessAccountId() : idn.publicProfileId());
         }
-        return new ParticipantView(side, e.userId(), e.businessAccountId(),
-                name, e.business());
+        // INDIVIDUAL marketplace seller: the side is a personal endpoint but
+        // the public surface is the shop - never expose the owner's profile.
+        var surface = identities.personalSellers().get(
+                new ConversationIdentityResolver.PersonalSideKey(
+                        e.userId(), c.contextType(), c.contextId()));
+        if (surface != null) {
+            UUID mediaId = surface.avatarMediaId();
+            return new ParticipantView(side, e.userId(), null,
+                    surface.displayName(), true,
+                    mediaId,
+                    mediaId == null ? null : mediaUrls.get(mediaId),
+                    surface.verified(), "SHOP", surface.publicProfileId());
+        }
+        var p = profiles.get(e.userId());
+        String name = p != null
+                ? (p.displayName() != null ? p.displayName() : p.username())
+                : "Diasporum member";
+        UUID mediaId = p == null ? null : p.avatarMediaId();
+        return new ParticipantView(side, e.userId(), null, name, false,
+                mediaId, mediaId == null ? null : mediaUrls.get(mediaId),
+                false, "USER", e.userId());
     }
 
-    private Map<UUID, String> businessNames(ConversationRow c) {
-        var m = new LinkedHashMap<UUID, String>();
-        for (UUID biz : new UUID[]{c.participantABizId(),
-                c.participantBBizId()}) {
-            if (biz != null) {
-                businesses.accountSummary(biz)
-                        .ifPresent(s -> m.put(biz, s.accountName()));
+    /** Avatar/cover media ids of both conversation sides — batched so the
+     * presign call stays one round trip per page. */
+    private List<UUID> sideMediaIds(ConversationRow c,
+            Map<UUID, IdentityApi.ProfileSummary> profiles,
+            ConversationIdentityResolver.Identities identities) {
+        var ids = new ArrayList<UUID>();
+        for (Endpoint e : new Endpoint[]{c.endpointA(), c.endpointB()}) {
+            if (e.business()) {
+                var idn = identities.business().get(
+                        new ConversationIdentityResolver.SideKey(
+                                e.businessAccountId(), c.contextType(),
+                                c.contextId()));
+                if (idn != null && idn.avatarMediaId() != null) {
+                    ids.add(idn.avatarMediaId());
+                }
+            } else {
+                var surface = identities.personalSellers().get(
+                        new ConversationIdentityResolver.PersonalSideKey(
+                                e.userId(), c.contextType(), c.contextId()));
+                if (surface != null) {
+                    if (surface.avatarMediaId() != null) {
+                        ids.add(surface.avatarMediaId());
+                    }
+                } else {
+                    var p = profiles.get(e.userId());
+                    if (p != null && p.avatarMediaId() != null) {
+                        ids.add(p.avatarMediaId());
+                    }
+                }
             }
         }
-        return m;
+        return ids;
+    }
+
+    /**
+     * Presigned GET urls for participant/context imagery. Presigning is the
+     * same mechanism every public surface already uses (catalog, directory,
+     * avatars) — the assets themselves are the public face of the
+     * participant. Returns an empty map when the media store is disabled or
+     * fails so callers degrade to initials instead of erroring.
+     */
+    private Map<UUID, String> mediaUrls(java.util.Collection<UUID> mediaIds) {
+        var ids = mediaIds.stream().filter(java.util.Objects::nonNull)
+                .distinct().toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            // Copy into a HashMap: immutable maps (Map.of etc.) throw NPE on
+            // get(null), and callers routinely look up absent avatar ids.
+            return new java.util.HashMap<>(media.authorizedDownloadUrls(ids));
+        } catch (RuntimeException e) {
+            return Map.of();
+        }
     }
 
     private Map<UUID, IdentityApi.ProfileSummary> profilesOf(
@@ -1076,7 +1336,7 @@ public class MessagingService {
             if (original != null) {
                 profiles.put(id, new IdentityApi.ProfileSummary(original.id(), null,
                         (String) alias[1], original.accountStatus(), original.profileCompleted(),
-                        original.originCountryId(), original.currentCountryId(), null, null));
+                        original.originCountryId(), original.currentCountryId(), null, null, null));
             }
         }
         return profiles;
@@ -1109,6 +1369,16 @@ public class MessagingService {
             Endpoint known, Long lastReadSeq, Instant archivedAt,
             Instant mutedUntil, long unread, UUID pendingRequestId,
             String direction) {
+        return toView(c, actor, known, lastReadSeq, archivedAt, mutedUntil,
+                unread, pendingRequestId, direction,
+                identityResolver.resolveIdentities(List.of(c)));
+    }
+
+    private ConversationView toView(ConversationRow c, UUID actor,
+            Endpoint known, Long lastReadSeq, Instant archivedAt,
+            Instant mutedUntil, long unread, UUID pendingRequestId,
+            String direction,
+            ConversationIdentityResolver.Identities identities) {
         Endpoint self = known != null ? known : resolveSide(c, actor, null);
         if (self == null) {
             throw notFound("CONVERSATION_NOT_FOUND");
@@ -1116,14 +1386,15 @@ public class MessagingService {
         String mySide = c.sideOf(self);
         Endpoint other = "A".equals(mySide) ? c.endpointB() : c.endpointA();
         var profiles = profilesOf(c);
-        var bizNames = businessNames(c);
+        var urls = mediaUrls(sideMediaIds(c, profiles, identities));
         if (unread < 0) {
             unread = unreadFor(c, actor, self, lastReadSeq);
         }
         return new ConversationView(c.id(), c.contextType(), c.contextId(),
-                c.status(), participantView(mySide, self, profiles, bizNames),
-                participantView("A".equals(mySide) ? "B" : "A", other,
-                        profiles, bizNames),
+                c.status(), participantView(mySide, self, c, profiles,
+                        identities, urls),
+                participantView("A".equals(mySide) ? "B" : "A", other, c,
+                        profiles, identities, urls),
                 c.lastMessageSeq(), c.lastMessageAt(), c.lastMessagePreview(),
                 unread, archivedAt, mutedUntil, pendingRequestId, direction,
                 c.createdAt());
@@ -1145,7 +1416,7 @@ public class MessagingService {
                         + " WHERE conversation_id=? AND deleted_at IS NULL"
                         + " AND sequence_no>?"
                         + unreadSql(null,
-                                businesses.activeAccountIdsOf(actor)),
+                                businesses.messagingAccountIdsOf(actor)),
                 Long.class, c.id(), lastReadSeq, actor)).orElse(0L);
     }
 
@@ -1153,12 +1424,32 @@ public class MessagingService {
         var c = requireConversation(id);
         Endpoint self = requireSide(c, actor);
         var profiles = profilesOf(c);
-        var bizNames = businessNames(c);
+        var identities = identityResolver.resolveIdentities(List.of(c));
+        var ctx = identityResolver.contextSummary(c.contextType(), c.contextId());
+        var mediaIds = new ArrayList<>(
+                sideMediaIds(c, profiles, identities));
+        if (ctx != null && ctx.imageMediaId() != null) {
+            mediaIds.add(ctx.imageMediaId());
+        }
+        var urls = mediaUrls(mediaIds);
         var participants = List.of(
-                participantView("A", c.endpointA(), profiles, bizNames),
-                participantView("B", c.endpointB(), profiles, bizNames));
-        return Map.of("conversation", toView(c, actor, self),
-                "participants", participants);
+                participantView("A", c.endpointA(), c, profiles,
+                        identities, urls),
+                participantView("B", c.endpointB(), c, profiles,
+                        identities, urls));
+        var out = new LinkedHashMap<String, Object>();
+        out.put("conversation",
+                toView(c, actor, self, null, null, null, -1, null, null,
+                        identities));
+        out.put("participants", participants);
+        if (ctx != null) {
+            out.put("context", new ContextView(ctx.title(), ctx.subtitle(),
+                    ctx.imageMediaId(),
+                    ctx.imageMediaId() == null
+                            ? null : urls.get(ctx.imageMediaId()),
+                    ctx.status(), ctx.available()));
+        }
+        return out;
     }
 
     // =================== messages ===================
@@ -1223,29 +1514,55 @@ public class MessagingService {
             }
         }
 
-        // Idempotent replay - client_message_id is unique per sender.
+        // Idempotent replay - client_message_id is unique per sender. The
+        // stored row is re-projected through the standard masking path.
         if (clientMessageId != null && !clientMessageId.isBlank()) {
-            var prior = jdbc.query("SELECT id,sequence_no,created_at,"
-                            + "sender_business_account_id,body,message_type,"
-                            + "reply_to_message_id,edited_at FROM direct_messages"
+            var prior = jdbc.query("SELECT id,sequence_no,sender_id,"
+                            + "sender_business_account_id,"
+                            + "sender_business_role_key,body,message_type,"
+                            + "reply_to_message_id,created_at,edited_at"
+                            + " FROM direct_messages"
                             + " WHERE sender_id=? AND client_message_id=?",
-                    (rs, i) -> {
-                        UUID priorId = rs.getObject(1, UUID.class);
-                        Map<UUID, List<AttachmentView>> atMap =
-                                loadAttachments(List.of(priorId));
-                        return new MessageView(priorId,
-                                c.id(), rs.getLong("sequence_no"), actor,
-                                rs.getObject("sender_business_account_id", UUID.class),
-                                rs.getString("body"),
-                                rs.getString("message_type"),
-                                rs.getObject("reply_to_message_id", UUID.class),
-                                rs.getTimestamp("created_at").toInstant(),
-                                ts(rs, "edited_at"),
-                                atMap.getOrDefault(priorId, List.of()));
-                    },
+                    MessagingService::msgRow,
                     actor, clientMessageId).stream().findFirst();
-            if (prior.isPresent()) { return prior.get(); }
+            if (prior.isPresent()) {
+                MessageRow r = prior.get();
+                return toMessageView(r, c,
+                        identityResolver.resolveIdentities(List.of(c)),
+                        self.businessAccountId() == null ? Set.of()
+                                : Set.of(self.businessAccountId()),
+                        self.businessAccountId() == null ? profilesOf(c)
+                                : identity.profileSummaries(List.of(actor))
+                                        .stream().collect(
+                                                java.util.stream.Collectors
+                                                        .toMap(
+                                                        IdentityApi.ProfileSummary::id,
+                                                        p -> p)),
+                        loadAttachments(List.of(r.id()))
+                                .getOrDefault(r.id(), List.of()));
+            }
         }
+
+        // The send-time role is snapshotted on the row for audit and staff
+        // attribution - membership may later change or end; history must keep
+        // who acted and under which role.
+        String sendRole = self.business()
+                ? businesses.messagingMembership(actor, self.businessAccountId())
+                        .map(BusinessAccountsApi.AccountMembershipView::role)
+                        .orElse(null)
+                : null;
+        var bizIdentities = self.business()
+                ? identityResolver.resolveAll(List.of(c)) : Map
+                        .<ConversationIdentityResolver.SideKey,
+                                ConversationIdentityResolver.PublicIdentity>of();
+        var senderIdentity = self.business()
+                ? bizIdentities.get(new ConversationIdentityResolver.SideKey(
+                        self.businessAccountId(), c.contextType(),
+                        c.contextId()))
+                : null;
+        String senderDisplay = self.business()
+                ? (senderIdentity == null ? "Business" : senderIdentity.displayName())
+                : senderName(actor, self, c);
 
         String msgType = hasAttachments ? "MEDIA" : "TEXT";
         String finalBody = (text == null || text.isEmpty()) ? null : text;
@@ -1253,12 +1570,13 @@ public class MessagingService {
         try {
             var row = jdbc.queryForMap(
                     "INSERT INTO direct_messages(id,conversation_id,sender_id,"
-                            + "sender_business_account_id,message_request_id,"
+                            + "sender_business_account_id,"
+                            + "sender_business_role_key,message_request_id,"
                             + "client_message_id,body,message_type,"
                             + "reply_to_message_id)"
-                            + " VALUES(?,?,?,?,?,?,?,?,?)"
+                            + " VALUES(?,?,?,?,?,?,?,?,?,?)"
                             + " RETURNING id,sequence_no,created_at",
-                    id, c.id(), actor, self.businessAccountId(),
+                    id, c.id(), actor, self.businessAccountId(), sendRole,
                     messageRequestId,
                     clientMessageId == null || clientMessageId.isBlank()
                             ? null : clientMessageId,
@@ -1276,18 +1594,46 @@ public class MessagingService {
                 }
                 savedAtts = loadAttachments(List.of(id)).getOrDefault(id, List.of());
             }
+            // Realtime payload carries the PUBLIC sender identity: the side's
+            // representative user id (never the acting staff id) plus the
+            // business display name. Actor fields ride along only when the
+            // business opted into customer-facing staff attribution — staff
+            // members always fetch full attribution over REST.
+            boolean exposeActor = self.business()
+                    && senderIdentity != null && senderIdentity.showStaffIdentity();
             enqueueOutbox(c, "MESSAGE_CREATED",
                     "{\"messageId\":\"" + id + "\",\"conversationId\":\""
                             + c.id() + "\",\"sequenceNo\":" + seq
-                            + ",\"senderId\":\"" + actor + "\""
+                            + ",\"senderId\":\"" + self.userId() + "\""
                             + (self.businessAccountId() == null ? ""
                             : ",\"senderBusinessAccountId\":\""
                             + self.businessAccountId() + "\"")
+                            + ",\"senderDisplayName\":\""
+                            + senderDisplay.replace("\\", "\\\\")
+                                    .replace("\"", "\\\"") + "\""
+                            + (exposeActor
+                            ? ",\"actorUserId\":\"" + actor + "\""
+                            + ",\"actorDisplayName\":\""
+                            + senderName(actor, new Endpoint(actor, null), c)
+                                    .replace("\\", "\\\\")
+                                    .replace("\"", "\\\"") + "\""
+                            + (sendRole == null ? ""
+                            : ",\"actorRole\":\"" + sendRole + "\"")
+                            : "")
                             + ",\"createdAt\":\"" + createdAt + "\"}",
                     "dm-created:" + id);
             notifyRecipient(c, self, actor, finalBody, messageRequestId);
-            return new MessageView(id, c.id(), seq, actor,
-                    self.businessAccountId(), finalBody, msgType,
+            var myProfile = identity.profileSummary(actor).orElse(null);
+            return new MessageView(id, c.id(), seq,
+                    self.business() ? self.userId() : actor,
+                    self.businessAccountId(), senderDisplay,
+                    self.business() ? actor : null,
+                    self.business()
+                            ? (myProfile != null && myProfile.displayName() != null
+                            ? myProfile.displayName() : myProfile == null
+                            ? null : myProfile.username())
+                            : null,
+                    sendRole, finalBody, msgType,
                     replyToMessageId, createdAt, null, savedAtts);
         } catch (DuplicateKeyException e) {
             // sequence_no or client_message_id race - safe to surface 409.
@@ -1384,6 +1730,20 @@ public class MessagingService {
 
     // =================== M4 typing/presence participant helpers ===================
 
+    /**
+     * The canonical identity {@code actor} occupies in the conversation:
+     * {@code [participantUserId, businessAccountId?]} — the business side's
+     * representative for business actors, so realtime payloads can present
+     * the business instead of the staff member. Null when the actor does not
+     * currently occupy a side.
+     */
+    public UUID[] participantIdentityOf(UUID actor, UUID conversationId) {
+        var c = requireConversation(conversationId);
+        Endpoint self = resolveSide(c, actor, null);
+        return self == null ? null
+                : new UUID[]{self.userId(), self.businessAccountId()};
+    }
+
     /** User IDs of all current participants (personal or business members)
      * in the conversation - used by typing and presence fan-out. */
     public Set<UUID> conversationParticipantUserIds(UUID conversationId) {
@@ -1401,7 +1761,7 @@ public class MessagingService {
             for (int k = 0; k < 2; k++) {
                 UUID user = s[k * 2]; UUID biz = s[k * 2 + 1];
                 if (biz == null) { if (user != null) out.add(user); }
-                else out.addAll(businesses.activeMemberIds(biz));
+                else out.addAll(businesses.messagingMemberIds(biz));
             }
         }
         return out;
@@ -1412,9 +1772,10 @@ public class MessagingService {
      * Matches personal participants AND business-account participants where
      * the user is an active member (not just the acting member). */
     public Set<UUID> acceptedConversationPartnerIds(UUID userId) {
-        // Find business accounts the user is an active member of.
+        // Find business accounts the user may message as - presence typing
+        // fan-out and partner lists must not leak to role-ineligible members.
         Set<UUID> myBizIds = new java.util.HashSet<>(
-                businesses.activeAccountIdsOf(userId));
+                businesses.messagingAccountIdsOf(userId));
         String bizPh = myBizIds.isEmpty()
                 ? "NULL"  // IN (NULL) never matches - no active memberships
                 : String.join(",", java.util.Collections.nCopies(
@@ -1445,10 +1806,10 @@ public class MessagingService {
                     || (aBiz != null && myBizIds.contains(aBiz));
             if (userIsOnASide) {
                 if (bBiz == null) { if (bId != null) partners.add(bId); }
-                else partners.addAll(businesses.activeMemberIds(bBiz));
+                else partners.addAll(businesses.messagingMemberIds(bBiz));
             } else {
                 if (aBiz == null) { if (aId != null) partners.add(aId); }
-                else partners.addAll(businesses.activeMemberIds(aBiz));
+                else partners.addAll(businesses.messagingMemberIds(aBiz));
             }
         }
         partners.remove(userId);  // never include self
@@ -1470,8 +1831,51 @@ public class MessagingService {
             String body, UUID requestId) {
         Endpoint other = self.key().equals(c.endpointA().key())
                 ? c.endpointB() : c.endpointA();
-        if (other.business() || other.userId() == null
-                || other.userId().equals(actor)) {
+        String sender = senderName(actor, self, c);
+        // Notification actor must be the public side identity - the business
+        // representative for business senders - because actor_user_id rides
+        // the NOTIFICATION_CREATED payload and must never expose a staff id.
+        UUID notifActor = self.business() ? self.userId() : actor;
+        // Text-less sends are attachment-only messages, or a bare request.
+        String preview = body == null || body.isBlank()
+                ? (requestId != null ? null : "Sent an attachment")
+                : body.length() > 140 ? body.substring(0, 140) + "…" : body;
+        if (other.business()) {
+            // Fan out to every messaging-capable member - each keeps their
+            // own unread episode; the sender name is the customer's personal
+            // identity (or the other business's public name).
+            String otherSide = c.sideOf(other);
+            for (UUID member : businesses.messagingMemberIds(
+                    other.businessAccountId())) {
+                if (member.equals(actor)) {
+                    continue;
+                }
+                var mstate = jdbc.query("SELECT COALESCE(last_read_seq,0),"
+                                + " COALESCE(muted_until>now(),false)"
+                                + " FROM direct_conversation_participants"
+                                + " WHERE conversation_id=? AND side=?"
+                                + " AND user_id=?",
+                        (rs, i) -> new Object[]{rs.getLong(1),
+                                rs.getBoolean(2)},
+                        c.id(), otherSide, member).stream().findFirst();
+                if (mstate.isPresent() && (Boolean) mstate.get()[1]) {
+                    continue;
+                }
+                long mRead = mstate.map(s -> (Long) s[0]).orElse(0L);
+                if (requestId != null) {
+                    notifications.notifyFrom(notifActor, member, "DM_REQUEST",
+                            sender + " wants to send you a message", preview,
+                            "CONVERSATION", c.id(),
+                            "dm-request:" + requestId + ":" + member);
+                } else {
+                    notifications.notifyFrom(notifActor, member, "DM_MESSAGE",
+                            sender, preview, "CONVERSATION", c.id(),
+                            "dm:" + c.id() + ":" + member + ":" + mRead);
+                }
+            }
+            return;
+        }
+        if (other.userId() == null || other.userId().equals(actor)) {
             return;
         }
         UUID recipient = other.userId();
@@ -1485,26 +1889,42 @@ public class MessagingService {
             return;
         }
         long lastRead = state.map(s -> (Long) s[0]).orElse(0L);
-        String sender = senderName(actor, self);
-        // Text-less sends are attachment-only messages, or a bare request.
-        String preview = body == null || body.isBlank()
-                ? (requestId != null ? null : "Sent an attachment")
-                : body.length() > 140 ? body.substring(0, 140) + "…" : body;
         if (requestId != null) {
-            notifications.notifyFrom(actor, recipient, "DM_REQUEST",
+            notifications.notifyFrom(notifActor, recipient, "DM_REQUEST",
                     sender + " wants to send you a message", preview,
                     "CONVERSATION", c.id(), "dm-request:" + requestId);
         } else {
-            notifications.notifyFrom(actor, recipient, "DM_MESSAGE", sender, preview,
+            notifications.notifyFrom(notifActor, recipient, "DM_MESSAGE", sender, preview,
                     "CONVERSATION", c.id(),
                     "dm:" + c.id() + ":" + recipient + ":" + lastRead);
         }
     }
 
-    private String senderName(UUID actor, Endpoint self) {
+    private String senderName(UUID actor, Endpoint self, ConversationRow c) {
         if (self.business()) {
+            // Public surface name (listing/shop/provider) where resolvable -
+            // notifications must name what the customer knows, not the
+            // internal workspace label.
+            var idn = identityResolver.resolveAll(List.of(c)).get(
+                    new ConversationIdentityResolver.SideKey(
+                            self.businessAccountId(), c.contextType(),
+                            c.contextId()));
+            if (idn != null && idn.displayName() != null) {
+                return idn.displayName();
+            }
             return businesses.accountSummary(self.businessAccountId())
                     .map(s -> s.accountName()).orElse("A business");
+        }
+        if (isShopContext(c.contextType())) {
+            // INDIVIDUAL seller sending as their shop - the customer-facing
+            // name is the shop, not the owner's profile.
+            var surface = identityResolver
+                    .personalSellerIdentities(List.of(c))
+                    .get(new ConversationIdentityResolver.PersonalSideKey(
+                            actor, c.contextType(), c.contextId()));
+            if (surface != null && surface.displayName() != null) {
+                return surface.displayName();
+            }
         }
         String name = identity.profileSummary(actor)
                 .map(p -> p.displayName() != null ? p.displayName() : p.username())
@@ -1566,6 +1986,71 @@ public class MessagingService {
                 replyToMessageId, null, atts);
     }
 
+    /** Raw message row including the send-time role snapshot — internal
+     * only; public projection happens in {@link #toMessageView}. */
+    private record MessageRow(UUID id, long sequenceNo, UUID senderId,
+            UUID senderBizId, String senderRole, String body,
+            String messageType, UUID replyToMessageId, Instant createdAt,
+            Instant editedAt) {
+    }
+
+    private static MessageRow msgRow(java.sql.ResultSet rs, int i)
+            throws java.sql.SQLException {
+        return new MessageRow(rs.getObject("id", UUID.class),
+                rs.getLong("sequence_no"),
+                rs.getObject("sender_id", UUID.class),
+                rs.getObject("sender_business_account_id", UUID.class),
+                rs.getString("sender_business_role_key"),
+                rs.getString("body"), rs.getString("message_type"),
+                rs.getObject("reply_to_message_id", UUID.class),
+                ts(rs, "created_at"), ts(rs, "edited_at"));
+    }
+
+    /**
+     * Projects one message for {@code viewerBizIds}. Business messages are
+     * attributed to the business side's canonical representative — never the
+     * acting staff id — and the actor is disclosed only when the viewer is a
+     * messaging member of that business (staff sees colleagues' names) or
+     * the business enabled customer-facing staff attribution.
+     */
+    private MessageView toMessageView(MessageRow r, ConversationRow c,
+            ConversationIdentityResolver.Identities identities,
+            Set<UUID> viewerBizIds,
+            Map<UUID, IdentityApi.ProfileSummary> profiles,
+            List<AttachmentView> attachments) {
+        if (r.senderBizId() == null) {
+            // INDIVIDUAL seller replying as their shop reads as the shop.
+            var surface = identities.personalSellers().get(
+                    new ConversationIdentityResolver.PersonalSideKey(
+                            r.senderId(), c.contextType(), c.contextId()));
+            var p = profiles.get(r.senderId());
+            String name = surface != null ? surface.displayName()
+                    : p != null
+                    ? (p.displayName() != null ? p.displayName() : p.username())
+                    : "Diasporum member";
+            return new MessageView(r.id(), c.id(), r.sequenceNo(), r.senderId(),
+                    null, name, null, null, null, r.body(), r.messageType(),
+                    r.replyToMessageId(), r.createdAt(), r.editedAt(),
+                    attachments);
+        }
+        var idn = identities.business().get(
+                new ConversationIdentityResolver.SideKey(
+                        r.senderBizId(), c.contextType(), c.contextId()));
+        boolean member = viewerBizIds.contains(r.senderBizId());
+        boolean attributed = member || (idn != null && idn.showStaffIdentity());
+        UUID rep = r.senderBizId().equals(c.participantABizId())
+                ? c.participantAId() : c.participantBId();
+        var p = attributed ? profiles.get(r.senderId()) : null;
+        String actorName = p == null ? null
+                : (p.displayName() != null ? p.displayName() : p.username());
+        return new MessageView(r.id(), c.id(), r.sequenceNo(), rep,
+                r.senderBizId(),
+                idn == null ? "Business" : idn.displayName(),
+                member ? r.senderId() : null, actorName,
+                attributed ? r.senderRole() : null, r.body(), r.messageType(),
+                r.replyToMessageId(), r.createdAt(), r.editedAt(), attachments);
+    }
+
     public MessagePage messages(UUID actor, UUID conversationId,
             Long beforeSeq, int size) {
         var c = requireConversation(conversationId);
@@ -1573,41 +2058,50 @@ public class MessagingService {
         int limit = Math.min(size <= 0 ? DEFAULT_PAGE : size, MAX_PAGE) + 1;
         long before = beforeSeq == null ? Long.MAX_VALUE : beforeSeq;
         var rows = jdbc.query("SELECT id,sequence_no,sender_id,"
-                        + "sender_business_account_id,body,message_type,"
-                        + "reply_to_message_id,created_at,edited_at"
+                        + "sender_business_account_id,sender_business_role_key,"
+                        + "body,message_type,reply_to_message_id,created_at,"
+                        + "edited_at"
                         + " FROM direct_messages WHERE conversation_id=?"
                         + " AND deleted_at IS NULL AND sequence_no<?"
                         + " ORDER BY sequence_no DESC LIMIT ?",
-                (rs, i) -> new MessageView(rs.getObject("id", UUID.class),
-                        conversationId, rs.getLong("sequence_no"),
-                        rs.getObject("sender_id", UUID.class),
-                        rs.getObject("sender_business_account_id", UUID.class),
-                        rs.getString("body"), rs.getString("message_type"),
-                        rs.getObject("reply_to_message_id", UUID.class),
-                        ts(rs, "created_at"), ts(rs, "edited_at"),
-                        List.of()),
-                conversationId, before, limit);
-        String next = null;
-        List<MessageView> page = rows.size() > limit - 1
-                ? new ArrayList<>(rows.subList(0, limit - 1)) : new ArrayList<>(rows);
-        if (rows.size() > limit - 1) {
-            next = String.valueOf(page.get(page.size() - 1).sequenceNo());
+                MessagingService::msgRow, conversationId, before, limit);
+        List<MessageRow> page = rows.size() > limit - 1
+                ? rows.subList(0, limit - 1) : rows;
+        String next = rows.size() > limit - 1
+                ? String.valueOf(page.get(page.size() - 1).sequenceNo()) : null;
+
+        var identities = identityResolver.resolveIdentities(List.of(c));
+        var viewerBizIds = new java.util.HashSet<>(
+                businesses.messagingAccountIdsOf(actor));
+        // Names needed for display: personal senders always; business actors
+        // only when the viewer may see them.
+        var nameIds = new java.util.HashSet<UUID>();
+        for (MessageRow r : page) {
+            if (r.senderBizId() == null) {
+                nameIds.add(r.senderId());
+            } else {
+                var idn = identities.business().get(
+                        new ConversationIdentityResolver.SideKey(
+                                r.senderBizId(), c.contextType(), c.contextId()));
+                if (viewerBizIds.contains(r.senderBizId())
+                        || (idn != null && idn.showStaffIdentity())) {
+                    nameIds.add(r.senderId());
+                }
+            }
         }
+        var profiles = identity.profileSummaries(List.copyOf(nameIds)).stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        IdentityApi.ProfileSummary::id, p -> p));
         // M4: batch-load attachments for MEDIA messages (avoids N+1).
-        List<UUID> mediaMsgIds = page.stream()
+        Map<UUID, List<AttachmentView>> attMap = loadAttachments(page.stream()
                 .filter(m -> "MEDIA".equals(m.messageType()))
-                .map(MessageView::id).toList();
-        if (!mediaMsgIds.isEmpty()) {
-            Map<UUID, List<AttachmentView>> attMap = loadAttachments(mediaMsgIds);
-            page = page.stream().map(m -> {
-                List<AttachmentView> atts = attMap.get(m.id());
-                return atts == null ? m : new MessageView(m.id(), m.conversationId(),
-                        m.sequenceNo(), m.senderId(), m.senderBusinessAccountId(),
-                        m.body(), m.messageType(), m.replyToMessageId(),
-                        m.createdAt(), m.editedAt(), atts);
-            }).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
-        }
-        return new MessagePage(page, next);
+                .map(MessageRow::id).toList());
+        var items = page.stream()
+                .map(r -> toMessageView(r, c, identities, viewerBizIds,
+                        profiles, attMap.getOrDefault(r.id(), List.of())))
+                .collect(java.util.stream.Collectors.toCollection(
+                        ArrayList::new));
+        return new MessagePage(items, next);
     }
 
     @Transactional
@@ -1651,10 +2145,12 @@ public class MessagingService {
             throw bad("READ_CURSOR_REJECTED");
         }
         // Realtime read-receipt fan-out - the counterparty renders "read"
-        // ticks from this; dedupe key makes a repeated mark idempotent.
+        // ticks from this; dedupe key makes a repeated mark idempotent. The
+        // reader identity is the side's canonical user id (the business
+        // representative for business readers) so staff user ids never leak.
         enqueueOutbox(c, "MESSAGE_READ",
                 "{\"conversationId\":\"" + c.id() + "\",\"readerId\":\""
-                        + actor + "\""
+                        + self.userId() + "\""
                         + (self.businessAccountId() == null ? ""
                         : ",\"readerBusinessAccountId\":\""
                         + self.businessAccountId() + "\"")
@@ -1663,9 +2159,7 @@ public class MessagingService {
                         + (self.businessAccountId() == null ? "p"
                         : self.businessAccountId())
                         + ":" + target);
-        if (!self.business()) {
-            notifications.markTargetRead(actor, "CONVERSATION", c.id());
-        }
+        notifications.markTargetRead(actor, "CONVERSATION", c.id());
         return Map.of("conversationId", c.id(), "lastReadSeq", target);
     }
 
@@ -1702,7 +2196,16 @@ public class MessagingService {
     }
 
     public UnreadCountView unreadCount(UUID actor) {
-        var bizIds = businesses.activeAccountIdsOf(actor);
+        return unreadCount(actor, MailboxFilter.NONE);
+    }
+
+    /**
+     * Aggregate unread scoped to the same mailbox filter as the inbox —
+     * per-section badges (dating's unread, shop's unread) read their own
+     * mailbox so a dating message never lights the main Messages badge.
+     */
+    public UnreadCountView unreadCount(UUID actor, MailboxFilter filter) {
+        var bizIds = businesses.messagingAccountIdsOf(actor);
         Long messages = jdbc.queryForObject(
                 "SELECT COALESCE(SUM(cnt.cnt),0) FROM ("
                         + "SELECT (SELECT count(*) FROM direct_messages m"
@@ -1714,14 +2217,17 @@ public class MessagingService {
                         + "  ON p.conversation_id=dc.id AND p.user_id=?"
                         + " WHERE dc.status='ACCEPTED'"
                         + " AND matchmaking_chat_is_accessible(dc.matchmaking_match_id) AND "
-                        + mySidesSql("dc", actor, bizIds) + ") cnt",
+                        + mySidesSql("dc", actor, bizIds)
+                        + filter.clause() + ") cnt",
                 Long.class, actor, actor);
         Long pending = jdbc.queryForObject(
                 "SELECT count(*) FROM message_requests mr"
+                        + " JOIN direct_conversations dc ON dc.id=mr.conversation_id"
                         + " WHERE mr.status='REQUESTED'"
                         + " AND ((mr.recipient_id=? AND"
                         + "  mr.recipient_business_account_id IS NULL) OR "
-                        + bizIn("mr.recipient_business_account_id", bizIds) + ")",
+                        + bizIn("mr.recipient_business_account_id", bizIds) + ")"
+                        + filter.clause(),
                 Long.class, actor);
         long m = messages == null ? 0 : messages;
         long pr = pending == null ? 0 : pending;
@@ -1731,11 +2237,38 @@ public class MessagingService {
     // =================== message requests ===================
 
     public List<MessageRequestView> incomingRequests(UUID actor) {
-        var bizIds = businesses.activeAccountIdsOf(actor);
+        return incomingRequests(actor, null);
+    }
+
+    /**
+     * Pending incoming requests. When {@code businessAccountId} is supplied
+     * the list is scoped to requests addressed to that business only —
+     * personal requests and other accounts are excluded; the same
+     * messaging-capable membership gate as the business inbox applies.
+     */
+    public List<MessageRequestView> incomingRequests(UUID actor,
+            UUID businessAccountId) {
+        return incomingRequests(actor, businessAccountId, MailboxFilter.NONE);
+    }
+
+    /**
+     * Mailbox-filtered variant — joins the parent conversation so the same
+     * mailbox predicates apply (requests only ever live on GENERAL threads,
+     * so DATING mainly covers the request-then-match edge case and excludes
+     * keep them out of the direct inbox).
+     */
+    public List<MessageRequestView> incomingRequests(UUID actor,
+            UUID businessAccountId, MailboxFilter filter) {
+        var bizIds = businessAccountId == null
+                ? businesses.messagingAccountIdsOf(actor)
+                : scopedBusiness(actor, businessAccountId);
         String bizCond = bizIds.isEmpty() ? "FALSE"
                 : "mr.recipient_business_account_id IN (" + bizIds.stream()
                 .map(u -> "'" + u + "'::uuid")
                 .collect(java.util.stream.Collectors.joining(",")) + ")";
+        String recipientCond = businessAccountId == null
+                ? "(mr.recipient_id=? OR " + bizCond + ")"
+                : bizCond;
         return jdbc.query("SELECT mr.id,mr.conversation_id,mr.sender_id,"
                         + "mr.recipient_id,mr.sender_business_account_id,"
                         + "mr.recipient_business_account_id,mr.status::text,"
@@ -1744,8 +2277,10 @@ public class MessagingService {
                         + " WHERE m.message_request_id=mr.id AND m.deleted_at IS NULL"
                         + " LIMIT 1) AS initial_body"
                         + " FROM message_requests mr"
+                        + " JOIN direct_conversations dc ON dc.id=mr.conversation_id"
                         + " WHERE mr.status='REQUESTED'"
-                        + " AND (mr.recipient_id=? OR " + bizCond + ")"
+                        + " AND " + recipientCond
+                        + filter.clause()
                         + " ORDER BY mr.created_at DESC LIMIT 50",
                 (rs, i) -> toRequestView(rs), actor);
     }
@@ -1759,25 +2294,67 @@ public class MessagingService {
         var profiles = identity.profileSummaries(List.of(senderId, recipId))
                 .stream().collect(java.util.stream.Collectors.toMap(
                         IdentityApi.ProfileSummary::id, p -> p));
-        String senderName = senderBiz != null
-                ? businesses.accountSummary(senderBiz)
-                        .map(BusinessAccountsApi.BusinessAccountSummary::accountName)
-                        .orElse("Business")
-                : name(profiles.get(senderId));
-        String recipName = recipBiz != null
-                ? businesses.accountSummary(recipBiz)
-                        .map(BusinessAccountsApi.BusinessAccountSummary::accountName)
-                        .orElse("Business")
-                : name(profiles.get(recipId));
+        // Requests only exist on GENERAL threads - resolve each business
+        // side's public identity the same way conversations do.
+        var sideKeys = new ArrayList<ConversationIdentityResolver.SideKey>();
+        if (senderBiz != null) {
+            sideKeys.add(new ConversationIdentityResolver.SideKey(
+                    senderBiz, "GENERAL", null));
+        }
+        if (recipBiz != null) {
+            sideKeys.add(new ConversationIdentityResolver.SideKey(
+                    recipBiz, "GENERAL", null));
+        }
+        var bizIdentities = identityResolver.resolveSides(sideKeys);
+        var mediaIds = new ArrayList<UUID>();
+        for (var idn : bizIdentities.values()) {
+            if (idn.avatarMediaId() != null) {
+                mediaIds.add(idn.avatarMediaId());
+            }
+        }
+        for (UUID uid : new UUID[]{senderBiz == null ? senderId : null,
+                recipBiz == null ? recipId : null}) {
+            var p = uid == null ? null : profiles.get(uid);
+            if (p != null && p.avatarMediaId() != null) {
+                mediaIds.add(p.avatarMediaId());
+            }
+        }
+        var urls = mediaUrls(mediaIds);
         return new MessageRequestView(rs.getObject("id", UUID.class),
                 rs.getObject("conversation_id", UUID.class),
                 rs.getString("status"),
-                new ParticipantView(null, senderId, senderBiz, senderName,
-                        senderBiz != null),
-                new ParticipantView(null, recipId, recipBiz, recipName,
-                        recipBiz != null),
+                requestParty(senderId, senderBiz, profiles, bizIdentities,
+                        urls),
+                requestParty(recipId, recipBiz, profiles, bizIdentities,
+                        urls),
                 rs.getString("initial_body"), ts(rs, "created_at"),
                 ts(rs, "responded_at"));
+    }
+
+    /** One side of a message request with the same identity rules as a
+     * conversation participant. */
+    private ParticipantView requestParty(UUID userId, UUID bizId,
+            Map<UUID, IdentityApi.ProfileSummary> profiles,
+            Map<ConversationIdentityResolver.SideKey,
+                    ConversationIdentityResolver.PublicIdentity> bizIdentities,
+            Map<UUID, String> urls) {
+        if (bizId != null) {
+            var idn = bizIdentities.get(
+                    new ConversationIdentityResolver.SideKey(
+                            bizId, "GENERAL", null));
+            UUID mediaId = idn == null ? null : idn.avatarMediaId();
+            return new ParticipantView(null, userId, bizId,
+                    idn == null ? "Business" : idn.displayName(), true,
+                    mediaId, mediaId == null ? null : urls.get(mediaId),
+                    idn != null && idn.verified(),
+                    idn == null ? "ACCOUNT" : idn.publicProfileType(),
+                    idn == null ? bizId : idn.publicProfileId());
+        }
+        var p = profiles.get(userId);
+        UUID mediaId = p == null ? null : p.avatarMediaId();
+        return new ParticipantView(null, userId, null, name(p), false,
+                mediaId, mediaId == null ? null : urls.get(mediaId),
+                false, "USER", userId);
     }
 
     private static String name(IdentityApi.ProfileSummary p) {
@@ -1803,7 +2380,7 @@ public class MessagingService {
         UUID recipientBiz = (UUID) row[3];
         boolean mine = recipientBiz == null
                 ? actor.equals(recipientId)
-                : businesses.isActiveMember(actor, recipientBiz);
+                : businesses.canMessageAs(actor, recipientBiz);
         if (!mine) {
             throw forbidden("NOT_REQUEST_RECIPIENT");
         }
@@ -1819,8 +2396,6 @@ public class MessagingService {
         enqueueConversationStatus(convId, accept ? "ACCEPTED" : "DECLINED",
                 "conv-" + (accept ? "accepted" : "declined") + ":" + convId
                         + ":" + requestId);
-        if (recipientBiz == null) {
-            notifications.markTargetRead(actor, "CONVERSATION", convId);
-        }
+        notifications.markTargetRead(actor, "CONVERSATION", convId);
     }
 }

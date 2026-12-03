@@ -42,7 +42,7 @@ public interface AdsApi {
             String format, String advertiserName, String headline, String primaryText,
             String description, String callToActionCode, String callToActionLabel,
             String callToActionUrl, String sourceType, UUID sourceId, List<AdAsset> assets,
-            Map<String, Object> attributes) {
+            Map<String, Object> attributes, UUID engagementPostId) {
     }
 
     record AdAsset(UUID mediaId, String role, int displayOrder, String url) {

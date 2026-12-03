@@ -82,6 +82,12 @@ public class TaxonomyApiImpl implements TaxonomyApi {
     }
 
     @Override
+    public Optional<CategoryView> findCategoryByCode(UUID countryId,
+            String categoryCode) {
+        return service.findCategoryByCode(countryId, categoryCode);
+    }
+
+    @Override
     public boolean isCategoryActiveInCountry(UUID categoryId, UUID countryId,
             String module) {
         return service.isCategoryActiveInCountry(categoryId, countryId, module);

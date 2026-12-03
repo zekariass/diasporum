@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -26,11 +27,21 @@ public class MessageRequestController {
         this.service = service;
     }
 
-    /** Pending incoming requests, newest first. */
+    /**
+     * Pending incoming requests, newest first. {@code businessAccountId}
+     * scopes the list to requests addressed to that business — used by the
+     * business workspace inbox; requires messaging-capable membership.
+     * {@code mailbox}/{@code excludeMailbox} apply the same mailbox filter
+     * as the conversation inbox.
+     */
     @GetMapping
     public List<MessageRequestView> incoming(
-            @AuthenticationPrincipal DiasporumUserPrincipal principal) {
-        return service.incomingRequests(principal.userId());
+            @AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestParam(required = false) UUID businessAccountId,
+            @RequestParam(required = false) String mailbox,
+            @RequestParam(required = false) String excludeMailbox) {
+        return service.incomingRequests(principal.userId(), businessAccountId,
+                MessagingService.MailboxFilter.of(mailbox, excludeMailbox));
     }
 
     /** Accept — the conversation becomes ACCEPTED via the schema trigger. */

@@ -438,7 +438,7 @@ export function CommunityDrawer({ visible, onClose }: Props) {
           <Pressable
             onPress={() => {
               onClose();
-              router.push("/(app)/(tabs)/communities" as never);
+              router.navigate("/(app)/(tabs)/communities" as never);
             }}
             style={[
               styles.manage,

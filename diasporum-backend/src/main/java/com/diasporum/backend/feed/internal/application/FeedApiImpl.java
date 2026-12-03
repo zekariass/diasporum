@@ -50,4 +50,21 @@ public class FeedApiImpl implements FeedApi {
             return java.util.Optional.empty();
         }
     }
+
+    @Override
+    public UUID createSponsoredPost(UUID authorId, String title, String body,
+            String linkUrl, List<UUID> mediaIds) {
+        return service.createSponsoredPost(authorId, title, body, linkUrl, mediaIds);
+    }
+
+    @Override
+    public void updateSponsoredPost(UUID postId, String title, String body,
+            String linkUrl, List<UUID> mediaIds) {
+        service.updateSponsoredPost(postId, title, body, linkUrl, mediaIds);
+    }
+
+    @Override
+    public void deleteSponsoredPost(UUID postId) {
+        service.deleteSponsoredPost(postId);
+    }
 }

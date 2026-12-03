@@ -1,17 +1,24 @@
 package com.diasporum.backend.ads.internal.api.rest;
 
+import com.diasporum.backend.ads.internal.application.AdRateCardService;
 import com.diasporum.backend.ads.internal.application.AdReviewService;
 import com.diasporum.backend.ads.internal.domain.AdModels.CampaignView;
 import com.diasporum.backend.ads.internal.domain.AdModels.LedgerEntryView;
+import com.diasporum.backend.ads.internal.domain.AdModels.RateCardInput;
+import com.diasporum.backend.ads.internal.domain.AdModels.RateCardUpdate;
+import com.diasporum.backend.ads.internal.domain.AdModels.RateCardView;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -21,9 +28,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/admin/ads")
 public class AdsAdminController {
     private final AdReviewService review;
+    private final AdRateCardService rateCards;
 
-    public AdsAdminController(AdReviewService review) {
+    public AdsAdminController(AdReviewService review, AdRateCardService rateCards) {
         this.review = review;
+        this.rateCards = rateCards;
     }
 
     public record ReasonRequest(String reason) {
@@ -85,6 +94,32 @@ public class AdsAdminController {
     public ResponseEntity<Void> rejectCreative(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID id, @RequestBody ReasonRequest body) {
         review.reviewCreative(p.userId(), id, false, body.reason());
+        return ResponseEntity.noContent().build();
+    }
+
+    // ------------------------------------------------------------------ rate cards
+
+    @GetMapping("/rate-cards")
+    public Map<String, List<RateCardView>> rateCards(@AuthenticationPrincipal DiasporumUserPrincipal p) {
+        return Map.of("items", rateCards.list(p.userId()));
+    }
+
+    @PostMapping("/rate-cards")
+    public ResponseEntity<RateCardView> createRateCard(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @RequestBody RateCardInput body) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(rateCards.create(p.userId(), body));
+    }
+
+    @PutMapping("/rate-cards/{id}")
+    public RateCardView updateRateCard(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID id, @RequestBody RateCardUpdate body) {
+        return rateCards.update(p.userId(), id, body);
+    }
+
+    @DeleteMapping("/rate-cards/{id}")
+    public ResponseEntity<Void> deleteRateCard(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID id) {
+        rateCards.delete(p.userId(), id);
         return ResponseEntity.noContent().build();
     }
 }

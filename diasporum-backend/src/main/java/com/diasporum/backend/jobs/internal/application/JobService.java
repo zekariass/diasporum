@@ -97,12 +97,14 @@ public class JobService {
 
     public record JobItem(JobRow job, List<JobCategory> categories,
             JobLocation location, List<UUID> mediaIds, boolean saved,
-            boolean canManage, UUID myApplicationId, String myApplicationStatus) {
+            boolean canManage, UUID myApplicationId, String myApplicationStatus,
+            Integer applicationCount, Integer newApplicationCount) {
     }
 
     public record JobDetail(JobRow job, List<JobCategory> categories,
             JobLocation location, List<UUID> mediaIds, boolean saved,
             boolean canManage, UUID myApplicationId, String myApplicationStatus,
+            Integer applicationCount, Integer newApplicationCount,
             ProfileSummary owner, String businessAccountName) {
     }
 
@@ -179,6 +181,13 @@ public class JobService {
             + "j.updated_at,j.published_at,j.deleted_at";
 
     private static JobRow job(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
+        Instant closesAt = ts(rs, "closes_at");
+        // A published job past its deadline is EXPIRED for every reader (lists included),
+        // even before the lazy write-back in requireJob() has persisted it.
+        String status = rs.getString("status");
+        if ("PUBLISHED".equals(status) && closesAt != null && !closesAt.isAfter(Instant.now())) {
+            status = "EXPIRED";
+        }
         return new JobRow(rs.getObject("id", UUID.class),
                 rs.getObject("country_id", UUID.class),
                 rs.getObject("community_id", UUID.class),
@@ -196,8 +205,8 @@ public class JobService {
                 rs.getBigDecimal("salary_min"), rs.getBigDecimal("salary_max"),
                 rs.getString("salary_currency"), rs.getString("application_method"),
                 rs.getString("application_url"), rs.getBoolean("applications_enabled"),
-                rs.getBoolean("contact_enabled"), ts(rs, "closes_at"),
-                rs.getString("status"), rs.getBoolean("is_verified_employer"),
+                rs.getBoolean("contact_enabled"), closesAt,
+                status, rs.getBoolean("is_verified_employer"),
                 ts(rs, "created_at"), ts(rs, "updated_at"), ts(rs, "published_at"),
                 ts(rs, "deleted_at"));
     }
@@ -421,7 +430,9 @@ public class JobService {
     public JobDetail update(UUID actor, UUID id, UpdateJobCommand cmd) {
         JobRow old = requireManagedLocked(actor, id);
         if (old.deletedAt() != null) throw notFound("JOB_NOT_FOUND");
-        if (!Set.of("DRAFT", "PUBLISHED", "PAUSED").contains(old.status())) {
+        // EXPIRED stays editable so an employer can move the deadline and republish;
+        // CLOSED is the employer's final decision.
+        if (!Set.of("DRAFT", "PUBLISHED", "PAUSED", "EXPIRED").contains(old.status())) {
             throw conflict("JOB_NOT_EDITABLE");
         }
         String scope = cmd.visibilityScope() == null ? old.visibilityScope() : upper(cmd.visibilityScope());
@@ -505,7 +516,9 @@ public class JobService {
     public JobDetail publish(UUID actor, UUID id) {
         var job = requireManaged(actor, id);
         if (job.deletedAt() != null) throw notFound("JOB_NOT_FOUND");
-        if (!Set.of("DRAFT", "PAUSED").contains(job.status())) throw conflict("JOB_NOT_PUBLISHABLE");
+        if (!Set.of("DRAFT", "PAUSED", "EXPIRED").contains(job.status())) {
+            throw conflict("JOB_NOT_PUBLISHABLE");
+        }
         if (expired(job) || job.closesAt() != null && !job.closesAt().isAfter(Instant.now())) {
             throw conflict("APPLICATION_DEADLINE_PAST");
         }
@@ -514,12 +527,25 @@ public class JobService {
         return detail(actor, id);
     }
 
+    /** PUBLISHED → PAUSED: hidden from discovery and closed to new applications. */
+    @Transactional
+    public JobDetail pause(UUID actor, UUID id) {
+        var job = requireManagedLocked(actor, id);
+        if (job.deletedAt() != null) throw notFound("JOB_NOT_FOUND");
+        if ("PAUSED".equals(job.status())) return detail(actor, id);
+        if (!"PUBLISHED".equals(job.status())) throw conflict("JOB_NOT_PAUSABLE");
+        jdbc.update("UPDATE job_listings SET status='PAUSED',updated_at=now() WHERE id=?", id);
+        return detail(actor, id);
+    }
+
     @Transactional
     public JobDetail close(UUID actor, UUID id) {
         var job = requireManaged(actor, id);
         if (job.deletedAt() != null) throw notFound("JOB_NOT_FOUND");
         if ("CLOSED".equals(job.status())) return detail(actor, id);
-        if (!Set.of("PUBLISHED", "PAUSED").contains(job.status())) throw conflict("JOB_NOT_CLOSABLE");
+        if (!Set.of("PUBLISHED", "PAUSED", "EXPIRED").contains(job.status())) {
+            throw conflict("JOB_NOT_CLOSABLE");
+        }
         jdbc.update("UPDATE job_listings SET status='CLOSED',updated_at=now() WHERE id=?", id);
         return detail(actor, id);
     }
@@ -543,7 +569,7 @@ public class JobService {
                         .map(BusinessAccountsApi.BusinessAccountSummary::accountName).orElse(null);
         return new JobDetail(item.job(), item.categories(), item.location(), item.mediaIds(),
                 item.saved(), item.canManage(), item.myApplicationId(), item.myApplicationStatus(),
-                owner, businessName);
+                item.applicationCount(), item.newApplicationCount(), owner, businessName);
     }
 
     public JobPage discover(UUID viewer, JobFilters filters, String cursor, int size) {
@@ -597,7 +623,7 @@ public class JobService {
         }
         if (filters.city() != null && !filters.city().isBlank()) {
             where += " AND EXISTS(SELECT 1 FROM addresses a WHERE a.id=j.workplace_address_id"
-                    + " AND a.city ILIKE ?)";
+                    + " AND lower(a.city)=lower(?))";
             args.add(filters.city().trim());
         }
         if (filters.salaryMin() != null) {
@@ -793,16 +819,35 @@ public class JobService {
         var categories = categoriesForJobs(ids);
         var mediaIds = mediaForJobs(ids);
         var accounts = manageableAccounts(viewer);
+        java.util.function.Predicate<JobRow> manages = job -> job.businessAccountId() == null
+                ? viewer.equals(job.employerUserId()) : accounts.contains(job.businessAccountId());
+        // Applicant counts are hiring-manager data: computed only for rows the viewer manages.
+        var counts = applicationCounts(rows.stream().map(Listed::job).filter(manages)
+                .map(JobRow::id).toList());
         return rows.stream().map(r -> {
             var job = r.job();
-            boolean manage = job.businessAccountId() == null
-                    ? viewer.equals(job.employerUserId()) : accounts.contains(job.businessAccountId());
+            boolean manage = manages.test(job);
+            int[] count = manage ? counts.getOrDefault(job.id(), new int[]{0, 0}) : null;
             return new JobItem(job, categories.getOrDefault(job.id(), List.of()),
                     location(job.workplaceAddressId()).orElse(null),
                     mediaIds.getOrDefault(job.id(), List.of()), r.saved(), manage,
                     r.application() == null ? null : r.application().id(),
-                    r.application() == null ? null : r.application().status());
+                    r.application() == null ? null : r.application().status(),
+                    count == null ? null : count[0], count == null ? null : count[1]);
         }).toList();
+    }
+
+    private Map<UUID, int[]> applicationCounts(List<UUID> jobIds) {
+        if (jobIds.isEmpty()) return Map.of();
+        Map<UUID, int[]> result = new java.util.HashMap<>();
+        jdbc.query("SELECT job_id,count(*) AS total,"
+                        + "count(*) FILTER (WHERE status='SUBMITTED') AS fresh"
+                        + " FROM job_applications WHERE job_id IN (" + placeholders(jobIds.size())
+                        + ") GROUP BY job_id", rs -> {
+                    result.put(rs.getObject("job_id", UUID.class),
+                            new int[]{rs.getInt("total"), rs.getInt("fresh")});
+                }, jobIds.toArray());
+        return result;
     }
 
     private Map<UUID, List<JobCategory>> categoriesForJobs(List<UUID> jobIds) {
@@ -830,7 +875,7 @@ public class JobService {
         return result;
     }
 
-    private Optional<JobLocation> location(UUID addressId) {
+    Optional<JobLocation> location(UUID addressId) {
         if (addressId == null) return Optional.empty();
         return jdbc.query("SELECT city,region,formatted_address FROM addresses WHERE id=?"
                         + " AND visibility='PUBLIC'", (rs, i) -> new JobLocation(rs.getString("city"),

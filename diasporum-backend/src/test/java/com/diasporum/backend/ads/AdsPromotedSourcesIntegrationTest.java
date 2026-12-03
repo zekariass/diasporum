@@ -238,8 +238,10 @@ class AdsPromotedSourcesIntegrationTest {
                 communityPost, photo);
         UUID countryPost = feedPost(advertiser, "COUNTRY", etGb);
 
-        live(promoted("FEED_POST", communityPost));
-        live(promoted("FEED_POST", countryPost));
+        // These campaigns target the whole UK so the Nigerian community is
+        // eligible too — source visibility is what differs.
+        live(gbCampaign(), promoted("FEED_POST", communityPost));
+        live(gbCampaign(), promoted("FEED_POST", countryPost));
         assertEquals(Set.of(communityPost, countryPost), sourceIds(serve(viewerEtGb, etGb)));
         // Same country, different browsing community: the COUNTRY post still
         // serves; the COMMUNITY post only serves inside its own community.
@@ -365,10 +367,19 @@ class AdsPromotedSourcesIntegrationTest {
 
     /** Targets everyone of Ethiopian origin, so country visibility is what decides serving. */
     private CampaignInput campaign() {
+        return campaign(new TargetInput("ORIGIN_COUNTRY", "INCLUDE", et));
+    }
+
+    /** Targets the whole UK — used when the viewer's community must vary. */
+    private CampaignInput gbCampaign() {
+        return campaign(new TargetInput("DESTINATION_COUNTRY", "INCLUDE", gb));
+    }
+
+    private CampaignInput campaign(TargetInput target) {
         return new CampaignInput(null, "Campaign " + UUID.randomUUID(), null, null, null, "PREPAID_BUDGET", "CPM",
                 1000L, "GBP", null, 100_000L, null, Instant.now().minus(1, ChronoUnit.HOURS),
                 Instant.now().plus(7, ChronoUnit.DAYS), "Europe/London", null, null, List.of("FEED_NATIVE"),
-                List.of(new TargetInput("ORIGIN_COUNTRY", "INCLUDE", et)));
+                List.of(target));
     }
 
     private static CreativeInput promoted(String type, UUID sourceId) {
@@ -377,7 +388,11 @@ class AdsPromotedSourcesIntegrationTest {
     }
 
     private UUID live(CreativeInput creative) {
-        UUID id = ads.create(advertiser, campaign()).id();
+        return live(campaign(), creative);
+    }
+
+    private UUID live(CampaignInput input, CreativeInput creative) {
+        UUID id = ads.create(advertiser, input).id();
         ads.addCreative(advertiser, id, creative);
         assertEquals("PENDING_REVIEW", ads.submit(advertiser, id).status());
         review.approve(admin, id);

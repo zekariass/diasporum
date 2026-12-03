@@ -16,10 +16,12 @@ import EventsScreen from "@/features/events/screens/events-screen";
 import { EventsBottomNav } from "@/features/events/components/events-bottom-nav";
 import EventDetailScreen from "@/features/events/screens/event-detail-screen";
 import CreateEventScreen from "@/features/events/screens/create-event-screen";
+import EditEventScreen from "@/features/events/screens/edit-event-screen";
 import EventParticipantsScreen from "@/features/events/screens/event-participants-screen";
 import { deviceTimezone, zonedToUtc } from "@/features/events/utils/event-time";
 import { ApiError } from "@/core/api/api-error";
 import type {
+  CreateEventRequest,
   EventDetail,
   EventItem,
   EventRow,
@@ -80,26 +82,49 @@ jest.mock("expo-router", () => {
   };
 });
 
+function baseSession() {
+  return {
+    activeCommunityId: "community-1" as string | null,
+    access: {
+      defaultCommunityId: "community-1" as string | null,
+      activeCommunityId: "community-1" as string | null,
+      communities: [
+        {
+          communityId: "community-1",
+          communityName: "Ethiopians in Berlin",
+          accessType: "DEFAULT" as "DEFAULT" | "ORIGIN_EXTENDED",
+          originCountryId: "country-et",
+          destinationCountryId: "country-de",
+          modules: {},
+        },
+      ],
+    },
+    memberships: [
+      {
+        communityId: "community-1",
+        userId: "user-1",
+        role: "MEMBER",
+        status: "ACTIVE" as "ACTIVE" | "LEFT" | "SUSPENDED",
+        joinedAt: "2026-10-01T00:00:00Z",
+      },
+    ],
+    profile: {
+      displayName: "Sara T.",
+      username: "sara",
+      profileCompleted: true,
+      originCountryId: "country-et",
+      currentCountryId: "country-de",
+    },
+  };
+}
+
+let mockSession = baseSession();
+
 jest.mock("@/core/session/session-provider", () => ({
   useSession: () => ({
     apiClient: mockClient,
-    session: {
-      activeCommunityId: "community-1",
-      memberships: [
-        {
-          communityId: "community-1",
-          userId: "user-1",
-          role: "MEMBER",
-          status: "ACTIVE",
-          joinedAt: "2026-10-01T00:00:00Z",
-        },
-      ],
-      profile: {
-        displayName: "Sara T.",
-        username: "sara",
-        profileCompleted: true,
-      },
-    },
+    session: mockSession,
+    isLoading: false,
   }),
 }));
 
@@ -122,6 +147,7 @@ function makeItem(
     countryId: null,
     communityId: "community-1",
     visibilityScope: "COMMUNITY",
+    originCountryId: null,
     organizerId: "profile-1",
     ownerUserId: "user-1",
     businessAccountId: null,
@@ -154,6 +180,7 @@ function makeItem(
     myRsvp: null,
     saved: false,
     canManage: false,
+    soldOut: false,
     ...overrides.item,
   };
 }
@@ -192,6 +219,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockParams = {};
   mockPickerDate = null;
+  mockSession = baseSession();
   currentDetail = { ...DETAIL };
   mockClient.get.mockImplementation((url: string) => {
     if (url === "/api/v1/events/categories") {
@@ -266,7 +294,7 @@ describe("Events discovery screen", () => {
   it("opens the event detail when a card is pressed", async () => {
     await renderScreen(<EventsScreen />);
 
-    fireEvent.press(await screen.findByText("Coffee night"));
+    await fireEvent.press(await screen.findByText("Coffee night"));
 
     await waitFor(() => {
       expect(mockRouter.push).toHaveBeenCalledWith("/(app)/events/event-1");
@@ -334,7 +362,7 @@ describe("Event detail screen", () => {
   it("sends the RSVP request when Going is pressed", async () => {
     await renderScreen(<EventDetailScreen />);
 
-    fireEvent.press(await screen.findByLabelText("Going"));
+    await fireEvent.press(await screen.findByLabelText("Going"));
 
     await waitFor(() => {
       expect(mockClient.put).toHaveBeenCalledWith(
@@ -351,7 +379,7 @@ describe("Event detail screen", () => {
   it("saves and unsaves the event through the header toggle", async () => {
     await renderScreen(<EventDetailScreen />);
 
-    fireEvent.press(await screen.findByLabelText("Save event"));
+    await fireEvent.press(await screen.findByLabelText("Save event"));
 
     await waitFor(() => {
       expect(mockClient.put).toHaveBeenCalledWith(
@@ -364,7 +392,7 @@ describe("Event detail screen", () => {
       await screen.findByLabelText("Remove from saved events"),
     ).toBeTruthy();
 
-    fireEvent.press(screen.getByLabelText("Remove from saved events"));
+    await fireEvent.press(screen.getByLabelText("Remove from saved events"));
     await waitFor(() => {
       expect(mockClient.delete).toHaveBeenCalledWith(
         "/api/v1/events/event-1/save",
@@ -493,21 +521,51 @@ describe("Event detail ticketing", () => {
 });
 
 describe("Create event screen", () => {
-  // The wizard: Audience → Details → Review. Community is preselected from
-  // activeCommunityId, so Continue advances straight to the form.
+  // The wizard: Audience → Details → Review. The "Your community" audience
+  // radio is preselected for the active community, so Continue advances
+  // straight to the form.
   async function advanceToDetails() {
     await waitFor(() =>
-      expect(screen.getByLabelText("Ethiopians in Berlin")).toBeTruthy(),
+      expect(screen.getByLabelText("Your community")).toBeTruthy(),
     );
-    fireEvent.press(screen.getByLabelText("Continue"));
+    await fireEvent.press(screen.getByLabelText("Continue"));
     await screen.findByPlaceholderText("Ethiopian coffee night");
+  }
+
+  /** Fills the Details step with a valid in-person event. */
+  async function fillDetails() {
+    await fireEvent.changeText(
+      screen.getByPlaceholderText("Ethiopian coffee night"),
+      "Coffee night",
+    );
+    await fireEvent.changeText(
+      screen.getByPlaceholderText("What is happening, and who is it for?"),
+      "An evening together",
+    );
+    await fireEvent.press(screen.getByLabelText("Social"));
+    mockPickerDate =
+      zonedToUtc("2027-11-20", "18:30", deviceTimezone()) ?? new Date();
+    await fireEvent.press(screen.getByLabelText("Start date"));
+    await fireEvent.press(screen.getByLabelText("Confirm picker"));
+    await fireEvent.press(screen.getByLabelText("Start time"));
+    await fireEvent.press(screen.getByLabelText("Confirm picker"));
+    await fireEvent.press(screen.getByLabelText("Timezone"));
+    await fireEvent.changeText(
+      screen.getByLabelText("Search city, region or GMT offset"),
+      "Berlin",
+    );
+    await fireEvent.press(await screen.findByLabelText("Berlin"));
+    await fireEvent.changeText(
+      screen.getByPlaceholderText("Community hall, Berlin"),
+      "Community hall",
+    );
   }
 
   it("validates the form and blocks submission without a title", async () => {
     await renderScreen(<CreateEventScreen />);
     await advanceToDetails();
 
-    fireEvent.press(screen.getByLabelText("Continue"));
+    await fireEvent.press(screen.getByLabelText("Continue"));
 
     expect(await screen.findByText("Enter a title.")).toBeTruthy();
     expect(mockClient.post).not.toHaveBeenCalled();
@@ -566,10 +624,12 @@ describe("Create event screen", () => {
     await fireEvent.press(screen.getByLabelText("Confirm picker"));
     await fireEvent.press(screen.getByLabelText("Start time"));
     await fireEvent.press(screen.getByLabelText("Confirm picker"));
+    await fireEvent.press(screen.getByLabelText("Timezone"));
     await fireEvent.changeText(
-      screen.getByPlaceholderText("Europe/Berlin"),
-      "Europe/Berlin",
+      screen.getByLabelText("Search city, region or GMT offset"),
+      "Berlin",
     );
+    await fireEvent.press(await screen.findByLabelText("Berlin"));
     await fireEvent.changeText(
       screen.getByPlaceholderText("Community hall, Berlin"),
       "Community hall",
@@ -591,6 +651,254 @@ describe("Create event screen", () => {
     });
     await waitFor(() => {
       expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/events/event-1");
+    });
+  });
+
+  it("requires an organising community before continuing", async () => {
+    mockSession = {
+      ...baseSession(),
+      memberships: [],
+      access: {
+        defaultCommunityId: null,
+        activeCommunityId: null,
+        communities: [],
+      },
+      activeCommunityId: null,
+    };
+
+    await renderScreen(<CreateEventScreen />);
+
+    expect(
+      await screen.findByText("You are not a member of any community."),
+    ).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Continue"));
+    expect(
+      await screen.findByText("Choose where this should be shared."),
+    ).toBeTruthy();
+    expect(screen.queryByPlaceholderText("Ethiopian coffee night")).toBeNull();
+  });
+
+  it("submits the organising community chosen in the picker", async () => {
+    const second = baseSession();
+    second.access.communities.push({
+      communityId: "community-2",
+      communityName: "Nigerians in Berlin",
+      accessType: "ORIGIN_EXTENDED" as const,
+      originCountryId: "country-ng",
+      destinationCountryId: "country-de",
+      modules: {},
+    });
+    second.memberships.push({
+      communityId: "community-2",
+      userId: "user-1",
+      role: "MEMBER",
+      status: "ACTIVE" as const,
+      joinedAt: "2026-10-01T00:00:00Z",
+    });
+    mockSession = second;
+    mockClient.post.mockImplementation((url: string) =>
+      url === "/api/v1/events" ? Promise.resolve(DETAIL) : Promise.resolve({}),
+    );
+
+    await renderScreen(<CreateEventScreen />);
+
+    // The "Select communities" radio opens the picker sheet — the first pick
+    // becomes the organising community.
+    await fireEvent.press(await screen.findByLabelText("Select communities"));
+    await fireEvent.press(await screen.findByLabelText("Nigerians in Berlin"));
+    await fireEvent.press(await screen.findByLabelText("Done"));
+
+    await fireEvent.press(screen.getByLabelText("Continue"));
+    await screen.findByPlaceholderText("Ethiopian coffee night");
+    await fillDetails();
+    await fireEvent.press(screen.getByLabelText("Continue"));
+    await fireEvent.press(await screen.findByLabelText("Create event"));
+
+    await waitFor(() => {
+      const call = mockClient.post.mock.calls.find(
+        (c) => c[0] === "/api/v1/events",
+      );
+      expect(call?.[1]).toEqual(
+        expect.objectContaining({ communityId: "community-2" }),
+      );
+    });
+  });
+
+  it("maps the country audience choice to the COUNTRY scope", async () => {
+    mockClient.post.mockImplementation((url: string) =>
+      url === "/api/v1/events" ? Promise.resolve(DETAIL) : Promise.resolve({}),
+    );
+
+    await renderScreen(<CreateEventScreen />);
+    await waitFor(() =>
+      expect(screen.getByLabelText("Your community")).toBeTruthy(),
+    );
+    await fireEvent.press(
+      screen.getByLabelText("All communities in the same current country"),
+    );
+    await fireEvent.press(screen.getByLabelText("Continue"));
+    await screen.findByPlaceholderText("Ethiopian coffee night");
+    await fillDetails();
+    await fireEvent.press(screen.getByLabelText("Continue"));
+    await fireEvent.press(await screen.findByLabelText("Create event"));
+
+    await waitFor(() => {
+      const call = mockClient.post.mock.calls.find(
+        (c) => c[0] === "/api/v1/events",
+      );
+      expect(call?.[1]).toEqual(
+        expect.objectContaining({ visibilityScope: "COUNTRY" }),
+      );
+    });
+  });
+
+  it("never submits unsupported targeting fields", async () => {
+    mockClient.post.mockImplementation((url: string) =>
+      url === "/api/v1/events" ? Promise.resolve(DETAIL) : Promise.resolve({}),
+    );
+
+    await renderScreen(<CreateEventScreen />);
+    await advanceToDetails();
+    await fillDetails();
+    await fireEvent.press(screen.getByLabelText("Continue"));
+    await fireEvent.press(await screen.findByLabelText("Create event"));
+
+    await waitFor(() => {
+      const call = mockClient.post.mock.calls.find(
+        (c) => c[0] === "/api/v1/events",
+      );
+      expect(call).toBeTruthy();
+      const body = call?.[1] as Record<string, unknown>;
+      expect(body).not.toHaveProperty("targetMode");
+      expect(body).not.toHaveProperty("targetCommunityIds");
+      expect(body).not.toHaveProperty("additionalCommunityIds");
+      // Every key must be part of CreateEventRequest — nothing extra leaks.
+      const allowed = new Set<keyof CreateEventRequest>([
+        "communityId",
+        "visibilityScope",
+        "communityIds",
+        "categoryId",
+        "countryTopicCategoryId",
+        "title",
+        "description",
+        "eventMode",
+        "startsAt",
+        "endsAt",
+        "timezone",
+        "locationName",
+        "externalUrl",
+        "capacity",
+        "coverMediaId",
+        "businessAccountId",
+        "draft",
+      ]);
+      expect(Object.keys(body).every((k) => allowed.has(k as never))).toBe(
+        true,
+      );
+    });
+  });
+
+  it("shows the server error when creation is rejected", async () => {
+    mockClient.post.mockImplementation((url: string) =>
+      url === "/api/v1/events"
+        ? Promise.reject(
+            new ApiError({
+              code: "VALIDATION_ERROR",
+              httpStatus: 422,
+              message: "EVENT_COMMUNITY_MEMBERSHIP_REQUIRED",
+              userMessage: "You are not a member of this community.",
+              backendCode: "EVENT_COMMUNITY_MEMBERSHIP_REQUIRED",
+            }),
+          )
+        : Promise.resolve({}),
+    );
+
+    await renderScreen(<CreateEventScreen />);
+    await advanceToDetails();
+    await fillDetails();
+    await fireEvent.press(screen.getByLabelText("Continue"));
+    await fireEvent.press(await screen.findByLabelText("Create event"));
+
+    expect(
+      await screen.findByText("You are not a member of this community."),
+    ).toBeTruthy();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("Edit event screen", () => {
+  beforeEach(() => {
+    mockParams = { id: "event-1" };
+    mockClient.patch.mockImplementation((url: string) =>
+      url === "/api/v1/events/event-1"
+        ? Promise.resolve(currentDetail)
+        : Promise.resolve({}),
+    );
+  });
+
+  it("restores the organising community and existing visibility", async () => {
+    await renderScreen(<EditEventScreen />);
+
+    // The session access context supplies the community name — no extra fetch.
+    expect(await screen.findByText("Organising community")).toBeTruthy();
+    expect(await screen.findByText("Ethiopians in Berlin")).toBeTruthy();
+    expect(screen.getByLabelText("Your community")).toBeTruthy();
+    expect(
+      screen.getByLabelText("All communities in the same current country"),
+    ).toBeTruthy();
+  });
+
+  it("patches changed fields without community or targeting fields", async () => {
+    await renderScreen(<EditEventScreen />);
+
+    await screen.findByText("Ethiopians in Berlin");
+    await fireEvent.changeText(
+      screen.getByDisplayValue("Coffee night"),
+      "Coffee night — updated",
+    );
+    await fireEvent.press(screen.getByLabelText("Save changes"));
+
+    await waitFor(() => {
+      const call = mockClient.patch.mock.calls.find(
+        (c) => c[0] === "/api/v1/events/event-1",
+      );
+      expect(call).toBeTruthy();
+      const body = call?.[1] as Record<string, unknown>;
+      expect(body).toEqual(
+        expect.objectContaining({ title: "Coffee night — updated" }),
+      );
+      // The PATCH contract has no community/targeting fields to send.
+      expect(body).not.toHaveProperty("communityId");
+      expect(body).not.toHaveProperty("targetMode");
+      expect(body).not.toHaveProperty("targetCommunityIds");
+      expect(body).not.toHaveProperty("additionalCommunityIds");
+    });
+    await waitFor(() => {
+      expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/events/event-1");
+    });
+  });
+
+  it("switches the visibility scope through the existing contract", async () => {
+    await renderScreen(<EditEventScreen />);
+
+    await screen.findByText("Ethiopians in Berlin");
+    await fireEvent.press(
+      await screen.findByLabelText(
+        "All communities in the same current country",
+      ),
+    );
+    await fireEvent.press(screen.getByLabelText("Save changes"));
+
+    await waitFor(() => {
+      const call = mockClient.patch.mock.calls.find(
+        (c) => c[0] === "/api/v1/events/event-1",
+      );
+      expect(call).toBeTruthy();
+      const body = call?.[1] as Record<string, unknown>;
+      expect(body).toEqual(
+        expect.objectContaining({ visibilityScope: "COUNTRY" }),
+      );
+      expect(body).not.toHaveProperty("communityId");
     });
   });
 });
@@ -667,19 +975,19 @@ describe("Event participants screen", () => {
 });
 
 describe("Events bottom nav", () => {
-  it("navigates to Posts feed, Saved, the ticket wallet and Account", async () => {
+  it("navigates to Saved, Create, the ticket wallet and Account", async () => {
     await renderScreen(<EventsBottomNav active="discover" />);
 
-    fireEvent.press(screen.getByLabelText("Posts"));
-    expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/(tabs)");
-
-    fireEvent.press(screen.getByLabelText("Saved"));
+    await fireEvent.press(screen.getByLabelText("Saved"));
     expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/events/saved");
 
-    fireEvent.press(screen.getByLabelText("Tickets"));
+    await fireEvent.press(screen.getByLabelText("Create event"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/events/create");
+
+    await fireEvent.press(screen.getByLabelText("Tickets"));
     expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/events/tickets");
 
-    fireEvent.press(screen.getByLabelText("Account"));
+    await fireEvent.press(screen.getByLabelText("Account"));
     expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/(tabs)/profile");
   });
 });

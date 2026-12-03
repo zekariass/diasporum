@@ -30,7 +30,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
+import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
 import { useFocusEffect, useRouter } from "expo-router";
 import * as Linking from "expo-linking";
 import { ReelPlayer } from "../components/reel-player";
@@ -582,7 +582,7 @@ export function ReelItem({
               name={authorName}
               mediaId={item.author?.avatarMediaId}
               userId={item.author?.id}
-              size={38}
+              size={44}
             />
           </Pressable>
           <Pressable
@@ -917,11 +917,6 @@ export default function ReelsScreen() {
     [playback],
   );
 
-  const handleBack = useCallback(() => {
-    if (router.canGoBack()) router.back();
-    else router.replace("/(app)/(tabs)" as never);
-  }, [router]);
-
   const renderItem = useCallback(
     ({ item, index }: { item: FeedItem; index: number }) => (
       <ReelItem
@@ -1074,7 +1069,7 @@ export default function ReelsScreen() {
         showsVerticalScrollIndicator={false}
       />
 
-      {/* Header — top scrim + back + mode switcher, floats over the video */}
+      {/* Header — top scrim + drawer + mode switcher, floats over the video */}
       <Scrim steps={[0.28, 0.16, 0.08, 0.03]} style={styles.scrimTop} />
       <SafeAreaView
         edges={["top"]}
@@ -1082,16 +1077,7 @@ export default function ReelsScreen() {
         pointerEvents="box-none"
       >
         <View style={styles.headerRow} pointerEvents="box-none">
-          <Pressable
-            onPress={handleBack}
-            hitSlop={12}
-            style={styles.backBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-          >
-            <Ionicons name="chevron-back" size={24} color={BrandColors.white} />
-          </Pressable>
-          <NavDrawerButton color={BrandColors.white} background="rgba(0,0,0,0.25)" size={22} />
+          <NavBackCluster color={BrandColors.white} background="rgba(0,0,0,0.25)" size={22} />
           <View style={styles.modeBar}>
             {(["community", "following"] as const).map((m) => (
               <Pressable

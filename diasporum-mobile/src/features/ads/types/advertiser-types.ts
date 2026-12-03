@@ -53,6 +53,11 @@ export interface TargetInput {
   id: string;
 }
 
+/**
+ * Campaign save payload. Pricing is platform-owned (docs/ads/rate-card-pricing.md):
+ * the server resolves the unit rate, currency and fixed fee from the advertiser's
+ * rate card, so the client never sends them — only the budget is the advertiser's.
+ */
 export interface CampaignInput {
   businessAccountId: string | null;
   name: string;
@@ -61,9 +66,6 @@ export interface CampaignInput {
   objective: CampaignObjective;
   pricingModel: PricingModel;
   chargeModel: ChargeModel;
-  bidAmountMinor: number | null;
-  currencyCode: string;
-  fixedFeeAmountMinor: number | null;
   budgetLimitMinor: number | null;
   dailyBudgetLimitMinor: number | null;
   startsAt: string;
@@ -73,6 +75,23 @@ export interface CampaignInput {
   frequencyCapWindowHours: number | null;
   placements: string[];
   targets: TargetInput[];
+}
+
+/** One charge model in the advertiser's pricing offer (`GET /ads/pricing`). */
+export interface PricingRateView {
+  chargeModel: ChargeModel;
+  rateMinor: number;
+  currencyCode: string;
+}
+
+/**
+ * What the advertiser's market charges, resolved server-side for their country of
+ * residence. Models without a rate are absent — the editor hides those options.
+ */
+export interface PricingOfferView {
+  countryId: string;
+  countryName: string | null;
+  rates: PricingRateView[];
 }
 
 export interface TargetView {
@@ -93,6 +112,8 @@ export interface AssetView {
   mediaId: string;
   role: AssetRole;
   displayOrder: number;
+  /** Short-lived signed download URL supplied by the backend when available. */
+  url?: string | null;
 }
 
 export interface SourceInput {

@@ -213,7 +213,10 @@ public class OutboxDispatcher {
                         out.add(user);
                     }
                 } else {
-                    out.addAll(businesses.activeMemberIds(biz));
+                    // Only messaging-capable members staff a business side —
+                    // a BILLING_MANAGER neither sees the inbox nor receives
+                    // its realtime events.
+                    out.addAll(businesses.messagingMemberIds(biz));
                 }
             }
         }

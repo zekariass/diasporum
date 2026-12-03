@@ -1,7 +1,8 @@
 /**
- * Two-column browse feed over the same queue as SwipeDeck. Compact cards show
- * only photo, name, age and address — details and actions live on the profile
- * screen. The first visible profile is reported to the decision bar below.
+ * BrowseGrid — the two-column discovery feed over the same queue as
+ * SwipeDeck. Compact cards show photo, presence (when supported), name, age
+ * and location; the outline-heart button sends a Like through the shared
+ * discovery action while the rest of the card opens the full profile.
  */
 
 import React from "react";
@@ -21,15 +22,21 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
 import type { PublicMatchmakingProfile } from "../types/matchmaking-types";
+import { PresenceBadge } from "./presence-badge";
 
-const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 55 };
-type ViewableItemsChanged = NonNullable<
-  React.ComponentProps<
-    typeof FlatList<PublicMatchmakingProfile>
-  >["onViewableItemsChanged"]
->;
-
-function BrowseProfileCard({ profile }: { profile: PublicMatchmakingProfile }) {
+function BrowseProfileCard({
+  profile,
+  likePending = false,
+  likeDisabled = false,
+  onLike,
+}: {
+  profile: PublicMatchmakingProfile;
+  /** This card's Like request is in flight — shows a spinner instead. */
+  likePending?: boolean;
+  /** Another discovery action is in flight — blocks duplicate requests. */
+  likeDisabled?: boolean;
+  onLike?: (profile: PublicMatchmakingProfile) => void;
+}) {
   const theme = useTheme();
   const [failedPhoto, setFailedPhoto] = React.useState<string | null>(null);
   const open = () =>
@@ -80,6 +87,12 @@ function BrowseProfileCard({ profile }: { profile: PublicMatchmakingProfile }) {
             </ThemedText>
           </View>
         )}
+        <View style={styles.presenceSlot} pointerEvents="none">
+          <PresenceBadge
+            online={profile.online}
+            lastActiveAt={profile.lastActiveAt}
+          />
+        </View>
         <LinearGradient
           colors={["rgba(0,0,0,0)", "rgba(0,0,0,0.45)", "rgba(0,0,0,0.88)"]}
           locations={[0.4, 0.7, 1]}
@@ -115,6 +128,29 @@ function BrowseProfileCard({ profile }: { profile: PublicMatchmakingProfile }) {
           ) : null}
         </View>
       </Pressable>
+      {onLike ? (
+        <Pressable
+          onPress={(event) => {
+            event.stopPropagation();
+            onLike(profile);
+          }}
+          disabled={likeDisabled || likePending}
+          accessibilityRole="button"
+          accessibilityLabel={`Like ${profile.displayName}`}
+          accessibilityState={{ disabled: likeDisabled || likePending }}
+          hitSlop={6}
+          style={({ pressed }) => [
+            styles.likeButton,
+            (pressed || likeDisabled) && styles.likePressed,
+          ]}
+        >
+          {likePending ? (
+            <ActivityIndicator size="small" color="#fff" />
+          ) : (
+            <Ionicons name="heart-outline" size={18} color="#fff" />
+          )}
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -125,7 +161,8 @@ export function BrowseGrid({
   loadingMore,
   onRefresh,
   onLoadMore,
-  onActiveProfileChange,
+  onLike,
+  actingId = null,
   empty,
 }: {
   items: PublicMatchmakingProfile[];
@@ -133,22 +170,13 @@ export function BrowseGrid({
   loadingMore: boolean;
   onRefresh: () => void;
   onLoadMore: () => void;
-  onActiveProfileChange?: (profile: PublicMatchmakingProfile) => void;
+  /** Sends the shared Like action for a card — the screen owns the request. */
+  onLike?: (profile: PublicMatchmakingProfile) => void;
+  /** userId currently being acted on (any discovery action). */
+  actingId?: string | null;
   empty?: React.ReactElement;
 }) {
   const theme = useTheme();
-  const activeCallback = React.useRef(onActiveProfileChange);
-  React.useEffect(() => {
-    activeCallback.current = onActiveProfileChange;
-  }, [onActiveProfileChange]);
-  const [onViewableItemsChanged] = React.useState<ViewableItemsChanged>(() => {
-    const handler: ViewableItemsChanged = ({ viewableItems }) => {
-      const firstVisible = viewableItems.find((item) => item.isViewable)
-        ?.item as PublicMatchmakingProfile | undefined;
-      if (firstVisible) activeCallback.current?.(firstVisible);
-    };
-    return handler;
-  });
 
   return (
     <FlatList
@@ -163,7 +191,12 @@ export function BrowseGrid({
       ]}
       renderItem={({ item }) => (
         <View style={styles.cardWrap}>
-          <BrowseProfileCard profile={item} />
+          <BrowseProfileCard
+            profile={item}
+            onLike={onLike}
+            likePending={actingId === item.userId}
+            likeDisabled={actingId !== null && actingId !== item.userId}
+          />
         </View>
       )}
       refreshControl={
@@ -175,8 +208,6 @@ export function BrowseGrid({
       }
       onEndReached={onLoadMore}
       onEndReachedThreshold={0.35}
-      onViewableItemsChanged={onViewableItemsChanged}
-      viewabilityConfig={VIEWABILITY_CONFIG}
       ListEmptyComponent={empty}
       ListFooterComponent={
         loadingMore ? (
@@ -198,7 +229,7 @@ export function BrowseGrid({
 const styles = StyleSheet.create({
   listSurface: { flex: 1 },
   list: {
-    paddingHorizontal: Spacing.three * 0.3,
+    paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.four,
   },
@@ -231,6 +262,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  presenceSlot: {
+    position: "absolute",
+    top: 10,
+    left: 10,
+    zIndex: 2,
+  },
   scrim: {
     position: "absolute",
     left: 0,
@@ -244,6 +281,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     padding: Spacing.two,
+    paddingRight: 44,
     gap: 3,
   },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 5 },
@@ -256,6 +294,20 @@ const styles = StyleSheet.create({
   },
   locationRow: { flexDirection: "row", alignItems: "center", gap: 3 },
   meta: { color: "rgba(255,255,255,0.9)", fontSize: 11, fontWeight: "500" },
+  likeButton: {
+    position: "absolute",
+    right: 9,
+    bottom: 9,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.4)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.55)",
+  },
+  likePressed: { opacity: 0.55 },
   footer: {
     flexDirection: "row",
     alignItems: "center",

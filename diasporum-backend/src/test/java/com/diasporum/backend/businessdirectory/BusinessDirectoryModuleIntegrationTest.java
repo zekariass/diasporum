@@ -3,6 +3,7 @@ package com.diasporum.backend.businessdirectory;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -291,7 +292,10 @@ class BusinessDirectoryModuleIntegrationTest {
         var second = directory.create(reviewer, new BusinessDirectoryService.CreateCommand(
                 destination, workspace.id(), category, "Account Travel", "Another public profile",
                 null, null, null, "COUNTRY", null, null));
-        assertEquals(2, directory.managed(reviewer, workspace.id(), null, 20).items().size());
+        var managedPage = directory.managed(reviewer, workspace.id(), null, 20);
+        assertEquals(2, managedPage.items().size());
+        assertTrue(managedPage.items().stream()
+                .allMatch(b -> "Habesha Group".equals(b.businessAccountName())));
         assertTrue(directory.canManage(owner, directory.requireViewable(owner, first.id())));
         assertThrows(ResponseStatusException.class, () -> directory.create(reviewer2, command));
 
@@ -330,6 +334,142 @@ class BusinessDirectoryModuleIntegrationTest {
     }
 
     @Test
+    void primaryBranchIsReassignedOnEveryDeactivationPathAndCardsShowItsCity() {
+        var business = published(owner, "Primary Restaurant");
+        var mitte = branches.create(owner, business.id(), branch("Mitte", 52.5200, 13.4050, false));
+        var potsdam = branches.create(owner, business.id(),
+                new BusinessBranchService.BranchCommand("Potsdam", null, false, true,
+                        "Europe/Berlin", address("Potsdam", 52.3906, 13.0645)));
+        assertTrue(mitte.primary());
+        assertFalse(potsdam.primary());
+        assertEquals("Berlin", directory.detail(reviewer, business.id()).primaryCity());
+
+        // Deactivating the primary through PATCH (not only DELETE) hands primary over.
+        branches.update(owner, business.id(), mitte.id(),
+                new BusinessBranchService.BranchCommand(null, null, null, false, null, null));
+        var listed = branches.list(owner, business.id());
+        assertFalse(listed.stream().filter(b -> b.id().equals(mitte.id())).findFirst()
+                .orElseThrow().primary());
+        assertTrue(listed.stream().filter(b -> b.id().equals(potsdam.id())).findFirst()
+                .orElseThrow().primary());
+        assertEquals("Potsdam", directory.detail(reviewer, business.id()).primaryCity());
+        assertEquals("Potsdam", directory.discover(reviewer,
+                new BusinessDirectoryService.SearchCommand(null, null, null, null,
+                        "Primary Restaurant", null, null, null, null, null, null, null, null, null, 10))
+                .items().get(0).primaryCity());
+
+        // Un-flagging the only active primary keeps one primary.
+        branches.update(owner, business.id(), potsdam.id(),
+                new BusinessBranchService.BranchCommand(null, null, false, null, null, null));
+        assertTrue(branches.list(reviewer, business.id()).get(0).primary());
+
+        // An inactive branch is never primary, and inactive history does not stop the next
+        // active branch from becoming primary.
+        branches.deactivate(owner, business.id(), potsdam.id());
+        assertNull(directory.detail(reviewer, business.id()).primaryCity());
+        var dormant = branches.create(owner, business.id(),
+                new BusinessBranchService.BranchCommand("Dormant", null, true, false,
+                        "Europe/Berlin", address("Hamburg", 53.55, 9.99)));
+        assertFalse(dormant.primary());
+        var reopened = branches.create(owner, business.id(), branch("Reopened", 52.52, 13.40,
+                false));
+        assertTrue(reopened.primary());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM business_locations"
+                + " WHERE business_id=? AND is_primary", Integer.class, business.id()));
+    }
+
+    @Test
+    void branchAndOpeningHoursAreSavedTogetherOrNotAtAll() {
+        var business = published(owner, "Hours Restaurant");
+        var invalidHours = List.of(new BusinessBranchService.HourCommand(1, null, null, false));
+        assertThrows(ResponseStatusException.class, () -> branches.create(owner, business.id(),
+                new BusinessBranchService.BranchCommand("Mitte", null, true, true,
+                        "Europe/Berlin", address("Berlin", 52.52, 13.405), invalidHours)));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM business_locations"
+                + " WHERE business_id=?", Integer.class, business.id()));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM addresses",
+                Integer.class));
+
+        var created = branches.create(owner, business.id(),
+                new BusinessBranchService.BranchCommand("Mitte", null, true, true,
+                        "Europe/Berlin", address("Berlin", 52.52, 13.405), List.of(
+                        new BusinessBranchService.HourCommand(1, LocalTime.of(9, 0),
+                                LocalTime.of(18, 0), false),
+                        new BusinessBranchService.HourCommand(7, null, null, true))));
+        assertEquals(2, created.hours().size());
+
+        // A failing hours update leaves the branch edit unapplied as well.
+        assertThrows(ResponseStatusException.class, () -> branches.update(owner, business.id(),
+                created.id(), new BusinessBranchService.BranchCommand("Renamed", null, null,
+                        null, null, null, invalidHours)));
+        var unchanged = branches.list(owner, business.id()).get(0);
+        assertEquals("Mitte", unchanged.locationName());
+        assertEquals(2, unchanged.hours().size());
+        var updated = branches.update(owner, business.id(), created.id(),
+                new BusinessBranchService.BranchCommand("Renamed", null, null, null, null,
+                        null, List.of()));
+        assertEquals("Renamed", updated.locationName());
+        assertTrue(updated.hours().isEmpty());
+    }
+
+    @Test
+    void managersSeeTheSelectedAudienceAndViewersFindTheirOwnReview() throws Exception {
+        var selected = directory.create(owner, new BusinessDirectoryService.CreateCommand(
+                destination, null, category, "Selected Restaurant", "Selected communities",
+                null, null, null, "SELECTED_COMMUNITIES", null, List.of(community)));
+        directory.publish(owner, selected.id());
+        assertEquals(List.of(community),
+                directory.detail(owner, selected.id()).selectedCommunityIds());
+        assertNull(directory.detail(reviewer, selected.id()).selectedCommunityIds());
+        assertNull(directory.discover(owner, new BusinessDirectoryService.SearchCommand(
+                null, null, null, null, "Selected", null, null, null, null, null, null, null, null, null, 10))
+                .items().get(0).selectedCommunityIds());
+
+        var business = published(owner, "Reviewed Restaurant");
+        assertNull(engagement.myReview(reviewer, business.id()));
+        var mine = engagement.createReview(reviewer, business.id(), 4, "Lovely injera");
+        engagement.createReview(reviewer2, business.id(), 5, "Newer review on page one");
+        // Even when the viewer's review is not on the first page, it is found directly.
+        assertFalse(engagement.reviews(reviewer, business.id(), null, 1).items().get(0).mine());
+        var found = engagement.myReview(reviewer, business.id());
+        assertEquals(mine.id(), found.id());
+        assertTrue(found.mine());
+        assertNull(engagement.myReview(outsider, business.id()));
+
+        mvc.perform(get("/api/v1/businesses/" + business.id() + "/reviews/me")
+                        .with(asUser(reviewer)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.review.rating").value(4))
+                .andExpect(jsonPath("$.review.mine").value(true));
+        mvc.perform(get("/api/v1/businesses/" + business.id() + "/reviews/me")
+                        .with(asUser(outsider)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.review").doesNotExist());
+        mvc.perform(post("/api/v1/businesses/" + business.id() + "/locations")
+                        .with(asUser(owner)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"locationName\":\"HTTP\",\"address\":{\"city\":\"Berlin\"},"
+                                + "\"hours\":[{\"dayOfWeek\":2,\"openTime\":\"10:00\","
+                                + "\"closeTime\":\"20:00\",\"closed\":false}]}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.primaryCity").doesNotExist())
+                .andExpect(jsonPath("$.hours[0].dayOfWeek").value(2))
+                .andExpect(jsonPath("$.hours[0].openTime").value("10:00:00"));
+    }
+
+    @Test
+    void keywordSearchTreatsWildcardCharactersLiterally() {
+        published(owner, "100% Halal Grill");
+        published(owner, "Plain Bakery");
+        var percent = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                null, null, null, null, "%", null, null, null, null, null, null, null, null, null, 10));
+        assertEquals(List.of("100% Halal Grill"),
+                percent.items().stream().map(BusinessView::name).toList());
+        var underscore = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                null, null, null, null, "_", null, null, null, null, null, null, null, null, null, 10));
+        assertTrue(underscore.items().isEmpty());
+    }
+
+    @Test
     void discoveryFiltersPostGisNearbyAndCursorPagination() {
         var near = published(owner, "Near Restaurant");
         var far = published(owner, "Far Restaurant");
@@ -342,17 +482,17 @@ class BusinessDirectoryModuleIntegrationTest {
 
         var firstPage = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
                 destination, null, category, "Berlin", "restaurant", null, null, null, null,
-                "newest", null, 1));
+                null, null, null, "newest", null, 1));
         assertEquals(1, firstPage.items().size());
         assertNotNull(firstPage.nextCursor());
         var secondPage = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
                 destination, null, category, "Berlin", "restaurant", null, null, null, null,
-                "newest", firstPage.nextCursor(), 1));
+                null, null, null, "newest", firstPage.nextCursor(), 1));
         assertEquals(1, secondPage.items().size());
         assertFalse(firstPage.items().get(0).id().equals(secondPage.items().get(0).id()));
 
         var nearby = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
-                null, null, null, null, null, true, 52.5201, 13.4051, 5000,
+                null, null, null, null, null, true, null, null, null, 52.5201, 13.4051, 5000,
                 "distance", null, 10));
         assertEquals(1, nearby.items().size());
         assertEquals(near.id(), nearby.items().get(0).id());
@@ -377,11 +517,108 @@ class BusinessDirectoryModuleIntegrationTest {
                 null, null, "SELECTED_COMMUNITIES", null, List.of(community)));
         directory.publish(owner, selected.id());
         assertEquals(2, directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
-                null, community, null, null, null, null, null, null, null, null, null, 20))
+                null, community, null, null, null, null, null, null, null, null, null, null, null, null, 20))
                 .items().size());
         assertTrue(directory.discover(outsider, new BusinessDirectoryService.SearchCommand(
-                null, null, null, null, null, null, null, null, null, null, null, 20))
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, 20))
                 .items().isEmpty());
+    }
+
+    @Test
+    void discoveryReportsTotalCountsOpenNowAndTrustFilters() {
+        var open = published(owner, "Always Open Cafe");
+        var closed = published(owner, "Never Open Bistro");
+        var noHours = published(owner, "Unscheduled Bakery");
+        branches.create(owner, open.id(),
+                new BusinessBranchService.BranchCommand("Mitte", null, true, true,
+                        "Europe/Berlin", address("Berlin", 52.52, 13.405),
+                        List.of(
+                                new BusinessBranchService.HourCommand(1, LocalTime.of(0, 0), LocalTime.of(23, 59), false),
+                                new BusinessBranchService.HourCommand(2, LocalTime.of(0, 0), LocalTime.of(23, 59), false),
+                                new BusinessBranchService.HourCommand(3, LocalTime.of(0, 0), LocalTime.of(23, 59), false),
+                                new BusinessBranchService.HourCommand(4, LocalTime.of(0, 0), LocalTime.of(23, 59), false),
+                                new BusinessBranchService.HourCommand(5, LocalTime.of(0, 0), LocalTime.of(23, 59), false),
+                                new BusinessBranchService.HourCommand(6, LocalTime.of(0, 0), LocalTime.of(23, 59), false),
+                                new BusinessBranchService.HourCommand(7, LocalTime.of(0, 0), LocalTime.of(23, 59), false))));
+        branches.create(owner, closed.id(),
+                new BusinessBranchService.BranchCommand("Mitte", null, true, true,
+                        "Europe/Berlin", address("Berlin", 52.52, 13.405),
+                        List.of(
+                                new BusinessBranchService.HourCommand(1, null, null, true),
+                                new BusinessBranchService.HourCommand(2, null, null, true),
+                                new BusinessBranchService.HourCommand(3, null, null, true),
+                                new BusinessBranchService.HourCommand(4, null, null, true),
+                                new BusinessBranchService.HourCommand(5, null, null, true),
+                                new BusinessBranchService.HourCommand(6, null, null, true),
+                                new BusinessBranchService.HourCommand(7, null, null, true))));
+
+        var all = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, 20));
+        assertEquals(3, all.totalCount());
+        assertEquals(3, all.items().size());
+        // The total reflects the whole filtered set, not the current page.
+        var first = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, 1));
+        assertEquals(3, first.totalCount());
+        assertEquals(1, first.items().size());
+        var rest = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                null, null, null, null, null, null, null, null, null,
+                null, null, null, null, first.nextCursor(), 20));
+        assertEquals(3, rest.totalCount());
+        assertEquals(2, rest.items().size());
+
+        var openNow = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                null, null, null, null, null, null, null, null, true,
+                null, null, null, null, null, 20));
+        assertEquals(List.of(open.id()), openNow.items().stream().map(BusinessView::id).toList());
+        var closedNow = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                null, null, null, null, null, null, null, null, false,
+                null, null, null, null, null, 20));
+        assertEquals(List.of(closed.id()), closedNow.items().stream().map(BusinessView::id).toList());
+
+        // Per-card open status resolves from the same hours data.
+        var views = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, 20));
+        var openView = views.items().stream().filter(v -> v.id().equals(open.id())).findFirst().orElseThrow();
+        assertEquals(Boolean.TRUE, openView.openNow());
+        assertNotNull(openView.openStatusTime());
+        var closedView = views.items().stream().filter(v -> v.id().equals(closed.id())).findFirst().orElseThrow();
+        assertEquals(Boolean.FALSE, closedView.openNow());
+        var unscheduledView = views.items().stream().filter(v -> v.id().equals(noHours.id())).findFirst().orElseThrow();
+        assertNull(unscheduledView.openNow());
+
+        jdbc.update("UPDATE business_listings SET is_sponsored=true WHERE id=?", open.id());
+        var sponsored = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                null, null, null, null, null, null, true, null, null,
+                null, null, null, null, null, 20));
+        assertEquals(1, sponsored.totalCount());
+        assertEquals(open.id(), sponsored.items().get(0).id());
+
+        jdbc.update("UPDATE business_listings SET average_rating=4.6,review_count=10 WHERE id=?", open.id());
+        jdbc.update("UPDATE business_listings SET average_rating=4.9,review_count=3 WHERE id=?", closed.id());
+        var rated = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                null, null, null, null, null, null, null, 4.8, null,
+                null, null, null, null, null, 20));
+        assertEquals(List.of(closed.id()), rated.items().stream().map(BusinessView::id).toList());
+
+        // Most relevant: rating first, then review count, then recency.
+        var relevant = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                null, null, null, null, null, null, null, null, null,
+                null, null, null, "relevant", null, 20));
+        assertEquals(List.of(closed.id(), open.id(), noHours.id()),
+                relevant.items().stream().map(BusinessView::id).toList());
+        var relevantPage = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                null, null, null, null, null, null, null, null, null,
+                null, null, null, "relevant", null, 1));
+        assertEquals(List.of(closed.id()),
+                relevantPage.items().stream().map(BusinessView::id).toList());
+        var relevantNext = directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                null, null, null, null, null, null, null, null, null,
+                null, null, null, "relevant", relevantPage.nextCursor(), 20));
+        assertTrue(relevantNext.items().stream().noneMatch(v -> v.id().equals(closed.id())));
     }
 
     @Test
@@ -478,6 +715,46 @@ class BusinessDirectoryModuleIntegrationTest {
         assertNotNull(conversation);
         assertEquals(conversation, directory.contact(reviewer, business.id()));
         assertThrows(ResponseStatusException.class, () -> directory.contact(owner, business.id()));
+    }
+
+    @Test
+    void mediaSortOrderCollisionsAreResolvedInsteadOfFailing() {
+        var business = published(owner, "Banner Bakery");
+        UUID logo = businessImage(owner, "business/banner-logo");
+        UUID cover = businessImage(owner, "business/banner-cover");
+        UUID replacement = businessImage(owner, "business/banner-cover-2");
+        UUID photo = businessImage(owner, "business/banner-photo");
+
+        directory.attachMedia(owner, business.id(), logo, 0, "LOGO");
+        var attachedCover = directory.attachMedia(owner, business.id(), cover, 0, "COVER");
+        assertEquals("COVER", attachedCover.role());
+        assertTrue(attachedCover.sortOrder() > 0);
+        var attachedReplacement = directory.attachMedia(owner, business.id(), replacement, 0,
+                "COVER");
+        directory.attachMedia(owner, business.id(), photo, 0, "GALLERY");
+
+        var media = directory.media(owner, business.id());
+        assertEquals(4, media.size());
+        assertEquals(4, media.stream().map(m -> m.sortOrder()).distinct().count());
+        assertEquals(1, media.stream().filter(m -> "COVER".equals(m.role())).count());
+        assertEquals(replacement, media.stream().filter(m -> "COVER".equals(m.role()))
+                .findFirst().orElseThrow().mediaId());
+
+        int coverOrder = attachedReplacement.sortOrder();
+        var moved = directory.updateMedia(owner, business.id(), cover, coverOrder, null);
+        assertEquals(coverOrder, moved.sortOrder());
+        var after = directory.media(owner, business.id());
+        assertEquals(4, after.stream().map(m -> m.sortOrder()).distinct().count());
+        assertEquals("COVER", after.stream().filter(m -> m.mediaId().equals(replacement))
+                .findFirst().orElseThrow().role());
+    }
+
+    private UUID businessImage(UUID ownerId, String key) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO media_objects(id,owner_user_id,bucket_name,object_key,purpose,"
+                + "mime_type,status,size_bytes) VALUES(?,?,'test',?,'BUSINESS','image/png',"
+                + "'READY',10)", id, ownerId, key);
+        return id;
     }
 
     @Test

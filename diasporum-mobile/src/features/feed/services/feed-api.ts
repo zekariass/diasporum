@@ -9,7 +9,6 @@ import { publishFeedUpdate } from "../utils/feed-updates";
 import type {
   CommentPage,
   CommentRow,
-  CreateHelpPostRequest,
   CreatePollRequest,
   CreatePostRequest,
   FeedPage,
@@ -84,7 +83,19 @@ export function createFeedApi(client: ApiClient) {
         { authenticated: true },
       ),
 
-    /** Community detail (name + destinationCountryId) */
+    /**
+     * Bootstrap — returns community name + destinationCountryId in one call.
+     * Use this instead of communityDetail so the category fetch can start in
+     * parallel with the first feed page (no React-state chain in between).
+     */
+    communityContext: (communityId: string) =>
+      client.get<{ communityId: string; name: string; destinationCountryId: string }>(
+        `/api/v1/feed/community-context?communityId=${communityId}`,
+        { authenticated: true },
+      ),
+
+    /** Community detail (name + destinationCountryId) — kept for screens that
+     *  need the taxonomy endpoint directly (e.g. community switcher). */
     communityDetail: (communityId: string) =>
       client.get<import("../types/feed-types").CommunityDetail>(
         `/api/v1/taxonomy/communities/${communityId}`,
@@ -249,12 +260,12 @@ export function createFeedApi(client: ApiClient) {
         )
         .then(normalizeComment),
 
-    comments: (postId: string, page = 0, size = 20) =>
+    comments: (postId: string, cursor?: string, size = 20) =>
       client
         .get<{
           items: CommentWire[];
           nextCursor: string | null;
-        }>(`/api/v1/feed/posts/${postId}/comments?page=${page}&size=${size}`, { authenticated: true })
+        }>(`/api/v1/feed/posts/${postId}/comments?size=${size}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, { authenticated: true })
         .then(
           (result): CommentPage => ({
             ...result,
@@ -275,17 +286,6 @@ export function createFeedApi(client: ApiClient) {
       client.delete(`/api/v1/feed/comments/${commentId}`, {
         authenticated: true,
       }),
-
-    // ---- community help ----
-    createHelpPost: (req: CreateHelpPostRequest) =>
-      client.post("/api/v1/feed/community-help", req, { authenticated: true }),
-
-    setHelpStatus: (postId: string, helpStatus: string) =>
-      client.patch(
-        `/api/v1/feed/community-help/${postId}/status`,
-        { helpStatus },
-        { authenticated: true },
-      ),
 
     // ---- author resolution ----
     /** Batch profile summaries — one call per page, not per post. */

@@ -85,3 +85,6 @@ $RECYCLE.BIN/
 # ---- Vercel / deployment artifacts --------------------------------------------
 .vercel
 .qoder/
+# Windows reserved-name artifacts from bash redirects and local test output
+nul
+jest-out.txt

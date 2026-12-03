@@ -95,13 +95,16 @@ public class MatchmakingController {
             @NotBlank String status) {
     }
 
-    /** Gender is derived from the caller's profile — not selectable. */
+    /** Gender is derived from the caller's profile — not selectable.
+     * {@code communityIds} is the dating community multi-select (same-origin
+     * only, membership not required; empty = active community). */
     public record PreferenceRequest(@NotNull @Min(18) @Max(110) Integer minAge,
             @NotNull @Min(18) @Max(110) Integer maxAge,
             @Min(1) @Max(20000) Integer maxDistanceKm, @NotNull Boolean showVerifiedOnly,
             @NotBlank String hasChildrenPreference, @NotBlank String wantsChildrenPreference,
             @NotNull List<@NotNull UUID> religionIds,
-            @NotNull List<@NotNull UUID> languageIds) {
+            @NotNull List<@NotNull UUID> languageIds,
+            @NotNull List<@NotNull UUID> communityIds) {
     }
 
     public record AddPhotoRequest(@NotNull UUID mediaId) {
@@ -212,7 +215,7 @@ public class MatchmakingController {
         return preferences.replace(principal.userId(), new PreferenceCommand(request.minAge(),
                 request.maxAge(), request.maxDistanceKm(), request.showVerifiedOnly(),
                 request.hasChildrenPreference(), request.wantsChildrenPreference(),
-                request.religionIds(), request.languageIds()));
+                request.religionIds(), request.languageIds(), request.communityIds()));
     }
 
     @GetMapping("/discover")

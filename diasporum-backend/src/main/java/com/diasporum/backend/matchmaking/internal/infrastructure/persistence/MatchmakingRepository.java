@@ -100,7 +100,8 @@ public class MatchmakingRepository {
                         rs.getInt("max_age"), rs.getObject("max_distance_km", Integer.class),
                         rs.getBoolean("show_verified_only"), rs.getString("has_children_preference"),
                         rs.getString("wants_children_preference"),
-                        religionIds(userId), languageIds(userId)), userId).stream().findFirst();
+                        religionIds(userId), languageIds(userId),
+                        preferenceCommunityIds(userId)), userId).stream().findFirst();
     }
 
     public void replacePreferences(UUID userId, PreferenceCommand c) {
@@ -115,6 +116,7 @@ public class MatchmakingRepository {
                 c.hasChildrenPreference(), c.wantsChildrenPreference());
         jdbc.update("DELETE FROM matchmaking_preference_religions WHERE user_id=?", userId);
         jdbc.update("DELETE FROM matchmaking_preference_languages WHERE user_id=?", userId);
+        jdbc.update("DELETE FROM matchmaking_preference_communities WHERE user_id=?", userId);
         for (UUID religion : c.religionIds()) {
             jdbc.update("INSERT INTO matchmaking_preference_religions(user_id,religion_id) VALUES(?,?)",
                     userId, religion);
@@ -123,6 +125,45 @@ public class MatchmakingRepository {
             jdbc.update("INSERT INTO matchmaking_preference_languages(user_id,language_id) VALUES(?,?)",
                     userId, language);
         }
+        for (UUID community : c.communityIds()) {
+            jdbc.update("INSERT INTO matchmaking_preference_communities(user_id,community_id)"
+                    + " VALUES(?,?)", userId, community);
+        }
+    }
+
+    /** The member's selected dating communities (empty = active community). */
+    public List<UUID> preferenceCommunityIds(UUID userId) {
+        return jdbc.queryForList("SELECT community_id FROM matchmaking_preference_communities"
+                + " WHERE user_id=? ORDER BY community_id", UUID.class, userId);
+    }
+
+    /**
+     * One community in {@code communityIds} whose dating pool (ACTIVE members ∪
+     * selectors) contains {@code target} — preferring the actor's cheapest
+     * billing context: PRIMARY membership first, then any membership, then a
+     * selected-not-joined community.
+     */
+    public Optional<UUID> sharedPoolCommunity(UUID actor, UUID target,
+            List<UUID> communityIds) {
+        if (communityIds.isEmpty()) {
+            return Optional.empty();
+        }
+        String ph = String.join(",", java.util.Collections.nCopies(communityIds.size(), "?"));
+        String sql = "SELECT pool.c FROM ("
+                + "SELECT cm.community_id AS c FROM community_memberships cm"
+                + " WHERE cm.user_id=? AND cm.status='ACTIVE'"
+                + " UNION SELECT pc.community_id FROM matchmaking_preference_communities pc"
+                + " JOIN communities c2 ON c2.id=pc.community_id AND c2.is_active"
+                + " WHERE pc.user_id=?) pool"
+                + " LEFT JOIN community_memberships am ON am.community_id=pool.c"
+                + " AND am.user_id=? AND am.status='ACTIVE'"
+                + " WHERE pool.c IN (" + ph + ")"
+                + " ORDER BY CASE WHEN am.membership_type='PRIMARY' THEN 0"
+                + " WHEN am.community_id IS NOT NULL THEN 1 ELSE 2 END, pool.c LIMIT 1";
+        var args = new java.util.ArrayList<Object>(List.of(target, target, actor));
+        args.addAll(communityIds);
+        return jdbc.query(sql, (rs, i) -> rs.getObject(1, UUID.class),
+                args.toArray()).stream().findFirst();
     }
 
     private List<UUID> religionIds(UUID userId) {
@@ -198,11 +239,21 @@ public class MatchmakingRepository {
                 a.toString(), b.toString(), a.toString(), b.toString());
     }
 
-    public List<PublicProfileRow> discover(UUID actor, UUID communityId,
+    /**
+     * Discovery feed across {@code communityIds}: a candidate is in scope when
+     * they belong to any selected community's pool — as an ACTIVE member of it
+     * or as a member who picked it in their own dating preferences.
+     */
+    public List<PublicProfileRow> discover(UUID actor, List<UUID> communityIds,
             UUID after, int limit) {
+        String ph = String.join(",", java.util.Collections.nCopies(communityIds.size(), "?"));
         String sql = PUBLIC_SELECT + " WHERE mp.user_id>? AND mp.user_id<>?"
-                + " AND EXISTS(SELECT 1 FROM community_memberships cm"
-                + " WHERE cm.community_id=? AND cm.user_id=mp.user_id AND cm.status='ACTIVE')"
+                + " AND (EXISTS(SELECT 1 FROM community_memberships cm"
+                + " WHERE cm.user_id=mp.user_id AND cm.status='ACTIVE'"
+                + " AND cm.community_id IN (" + ph + "))"
+                + " OR EXISTS(SELECT 1 FROM matchmaking_preference_communities pc"
+                + " JOIN communities c2 ON c2.id=pc.community_id AND c2.is_active"
+                + " WHERE pc.user_id=mp.user_id AND pc.community_id IN (" + ph + ")))"
                 + " AND matchmaking_user_is_eligible(mp.user_id)"
                 + " AND matchmaking_users_compatible(?,mp.user_id)"
                 + " AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE"
@@ -214,9 +265,12 @@ public class MatchmakingRepository {
                 + " WHERE m.user_a_id=least(?::uuid,mp.user_id)"
                 + " AND m.user_b_id=greatest(?::uuid,mp.user_id))"
                 + " ORDER BY mp.user_id LIMIT ?";
-        return jdbc.query(sql, (rs, row) -> publicProfile(rs, row),
-                after == null ? ZERO_UUID : after, actor, communityId, actor,
-                actor, actor, actor, actor, actor, limit);
+        var args = new java.util.ArrayList<Object>(List.of(
+                after == null ? ZERO_UUID : after, actor));
+        args.addAll(communityIds);
+        args.addAll(communityIds);
+        args.addAll(List.of(actor, actor, actor, actor, actor, actor, limit));
+        return jdbc.query(sql, (rs, row) -> publicProfile(rs, row), args.toArray());
     }
 
     public Optional<PublicProfileRow> publicProfile(UUID userId) {

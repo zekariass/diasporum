@@ -63,3 +63,43 @@ export function placementIcon(code: string): IconName {
 export function sourceIcon(type: string | null | undefined): IconName {
   return (type && SOURCE_ICONS[type]) || "pricetag-outline";
 }
+
+/** Plain-language label for how a campaign is charged — no industry jargon. */
+export function chargeModelLabel(chargeModel: string): string {
+  switch (chargeModel) {
+    case "FLAT":
+      return "Fixed price per day";
+    case "CPM":
+      return "Per 1,000 views";
+    case "CPC":
+      return "Per click";
+    default:
+      return humanize(chargeModel);
+  }
+}
+
+/** Short status explanation for non-technical advertisers. */
+export function campaignStatusLabel(status: string): string {
+  switch (status) {
+    case "DRAFT":
+      return "Draft — not yet submitted";
+    case "PENDING_REVIEW":
+      return "Waiting for review";
+    case "REJECTED":
+      return "Needs changes";
+    case "PENDING_PAYMENT":
+      return "Waiting for payment";
+    case "ACTIVE":
+      return "Live";
+    case "PAUSED":
+      return "Paused";
+    case "BUDGET_EXHAUSTED":
+      return "Budget used up";
+    case "COMPLETED":
+      return "Finished";
+    case "CANCELLED":
+      return "Cancelled";
+    default:
+      return humanize(status);
+  }
+}

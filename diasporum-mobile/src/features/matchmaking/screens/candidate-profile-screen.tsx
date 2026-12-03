@@ -12,6 +12,7 @@ import {
 } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
+import { safeBackOrHome } from "@/core/navigation/safe-back";
 import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
 import { ErrorState } from "@/shared/components/error-state";
@@ -139,7 +140,7 @@ export default function CandidateProfileScreen() {
       const result = await api.swipe(profile.userId, action);
       if (result.matched) setMatch(result);
       else if (action === "LIKE") setLiked(true);
-      else router.back();
+      else safeBackOrHome();
     } catch (swipeError) {
       setError(
         matchmakingError(swipeError, "Your decision could not be recorded."),
@@ -291,7 +292,7 @@ export default function CandidateProfileScreen() {
               </ThemedText>
               <PrimaryButton
                 label="Back to discovery"
-                onPress={() => router.back()}
+                onPress={safeBackOrHome}
               />
             </View>
           )}
@@ -303,7 +304,7 @@ export default function CandidateProfileScreen() {
             style={[styles.floatingHeader, { top: insets.top + 10 }]}
           >
             <Pressable
-              onPress={() => router.back()}
+              onPress={safeBackOrHome}
               accessibilityRole="button"
               accessibilityLabel="Back"
               hitSlop={8}
@@ -446,7 +447,7 @@ export default function CandidateProfileScreen() {
           onViewMatch={(matchId) =>
             router.replace(`/(app)/matchmaking/matches/${matchId}` as never)
           }
-          onDismiss={() => router.back()}
+          onDismiss={safeBackOrHome}
         />
       </SafeAreaView>
     </ThemedView>

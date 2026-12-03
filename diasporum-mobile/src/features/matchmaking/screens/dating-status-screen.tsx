@@ -104,7 +104,8 @@ export default function DatingStatusScreen({
         return {
           icon: "trash-outline",
           title: "Dating profile deleted",
-          body: "Your Dating profile and matches are closed, and their chats are disabled. Message history and independent follows are retained. A deleted profile cannot be restored.",
+          body: "A deleted profile cannot be restored, but you can start over with a new one.",
+          action: "Create a new profile",
         };
       case "NOT_ADULT":
         // Only reached with a stored DOB that fails the server-side 18+

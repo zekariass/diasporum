@@ -24,6 +24,13 @@ export function createTaxonomyApi(client: ApiClient) {
       );
     },
 
+    /** Single country by id — used for the "back home" strip + greeting. */
+    country(id: string) {
+      return client.get<CountryView>(`/api/v1/taxonomy/countries/${id}`, {
+        authenticated: true,
+      });
+    },
+
     languages(params: { search?: string; active?: boolean } = {}) {
       const q = new URLSearchParams();
       if (params.active !== undefined) q.set('active', String(params.active));
@@ -39,16 +46,26 @@ export function createTaxonomyApi(client: ApiClient) {
       originCountryId?: string;
       search?: string;
       active?: boolean;
+      page?: number;
+      size?: number;
     } = {}) {
       const q = new URLSearchParams();
       if (params.active !== undefined) q.set('active', String(params.active));
       if (params.originCountryId) q.set('originCountryId', params.originCountryId);
       if (params.search) q.set('search', params.search);
-      q.set('size', '100');
+      q.set('page', String(params.page ?? 0));
+      q.set('size', String(params.size ?? 100));
       return client.get<PagedResponse<CommunityView>>(
         `/api/v1/taxonomy/communities?${q}`,
         { authenticated: true }
       );
+    },
+
+    /** Single community by id — catalogue detail for pickers/display rows. */
+    community(id: string) {
+      return client.get<CommunityView>(`/api/v1/taxonomy/communities/${id}`, {
+        authenticated: true,
+      });
     },
 
     /** All active countries — for pickers. Wraps taxonomy/countries. */

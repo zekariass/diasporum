@@ -9,11 +9,6 @@ import {
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import ProfileScreen from "@/features/profile/screens/profile-screen";
 import type { FeedItem } from "@/features/feed/types/feed-types";
-import type {
-  JobCategory,
-  JobItem,
-  JobRow,
-} from "@/features/jobs/types/job-types";
 
 const mockRouter = {
   push: jest.fn(),
@@ -112,67 +107,6 @@ const POST: FeedItem = {
   ctaUrl: null,
 };
 
-const CATEGORY: JobCategory = {
-  id: "category-1",
-  countryId: null,
-  parentId: null,
-  categoryKey: "technology",
-  categoryType: "JOB",
-  displayName: "Technology",
-  description: null,
-  sortOrder: 1,
-};
-
-function makeJob(overrides: Partial<JobRow> = {}): JobRow {
-  return {
-    id: "job-1",
-    countryId: "country-1",
-    communityId: "community-1",
-    visibilityScope: "COMMUNITY",
-    employerUserId: "user-1",
-    postedByUserId: "user-1",
-    businessAccountId: null,
-    businessId: null,
-    sourceType: "EMPLOYER_DIRECT",
-    sourceName: null,
-    sourceUrl: null,
-    employerName: "Diasporum",
-    title: "Backend engineer",
-    description: "Build community services",
-    employmentType: "PERMANENT",
-    workHoursType: "FULL_TIME",
-    workSchedule: "DAY",
-    workplaceType: "HYBRID",
-    workplaceAddressId: null,
-    salaryMin: "3000",
-    salaryMax: "4500",
-    salaryCurrency: "EUR",
-    applicationMethod: "INTERNAL",
-    applicationUrl: null,
-    applicationsEnabled: true,
-    contactEnabled: true,
-    closesAt: "2027-12-31T23:59:59Z",
-    status: "PUBLISHED",
-    verifiedEmployer: false,
-    createdAt: "2026-10-01T00:00:00Z",
-    updatedAt: "2026-10-01T00:00:00Z",
-    publishedAt: "2026-10-01T00:00:00Z",
-    deletedAt: null,
-    ...overrides,
-  };
-}
-
-const JOB: JobItem = {
-  job: makeJob(),
-  categories: [CATEGORY],
-  location: { city: "Frankfurt", region: "Hesse", formattedAddress: null },
-  mediaIds: [],
-  saved: false,
-  canManage: true,
-  myApplicationId: null,
-  myApplicationStatus: null,
-};
-
 async function renderScreen() {
   return await render(
     <SafeAreaProvider
@@ -196,9 +130,6 @@ function mockDefaultResponses() {
     }
     if (url.startsWith("/api/v1/social/following")) {
       return Promise.resolve({ items: [], total: 3, page: 0, size: 1 });
-    }
-    if (url.startsWith("/api/v1/me/jobs")) {
-      return Promise.resolve({ items: [JOB], nextCursor: null });
     }
     if (url.startsWith("/api/v1/me/events")) {
       return Promise.resolve({ items: [], page: 0, size: 20 });
@@ -276,30 +207,6 @@ describe("ProfileScreen", () => {
 
     await fireEvent.press(screen.getByLabelText("Open Business Workspace"));
     expect(mockRouter.push).toHaveBeenCalledWith("/(app)/business");
-  });
-
-  it("lazy-loads the Jobs tab and renders the job listing", async () => {
-    await renderScreen();
-    await screen.findByText("Hello Diaspora", {}, { timeout: 4000 });
-
-    expect(mockClient.get).not.toHaveBeenCalledWith(
-      expect.stringContaining("/api/v1/me/jobs"),
-      expect.anything(),
-    );
-
-    await fireEvent.press(screen.getByRole("tab", { name: "Jobs" }));
-
-    await waitFor(
-      () =>
-        expect(mockClient.get).toHaveBeenCalledWith("/api/v1/me/jobs?size=20", {
-          authenticated: true,
-        }),
-      { timeout: 4000 },
-    );
-    expect(
-      await screen.findByText("Backend engineer", {}, { timeout: 4000 }),
-    ).toBeTruthy();
-    expect(screen.getByText("My Jobs")).toBeTruthy();
   });
 
   it("requests media-filtered posts for the Media tab", async () => {

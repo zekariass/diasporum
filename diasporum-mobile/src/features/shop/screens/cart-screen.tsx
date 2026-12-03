@@ -83,7 +83,7 @@ export default function CartScreen() {
          !cart || cart.groups.length === 0 ? (
           <ShopEmpty icon="cart-outline" title="Your cart is empty"
             message="Browse the marketplace to find items you love."
-            action={<Pressable onPress={() => router.push("/(app)/(tabs)/" as never)}>
+            action={<Pressable onPress={() => router.navigate("/(app)/(tabs)/" as never)}>
               <ThemedText style={{ color: theme.primary }}>Start browsing</ThemedText>
             </Pressable>} />
         ) : (

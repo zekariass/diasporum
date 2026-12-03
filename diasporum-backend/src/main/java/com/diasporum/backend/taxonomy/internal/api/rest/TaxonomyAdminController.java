@@ -62,7 +62,7 @@ public class TaxonomyAdminController {
                 (String) b.get("name"), (String) b.get("slug"),
                 (String) b.get("description"), (String) b.get("colorToken"),
                 (String) b.get("iconKey"), integer(b, "sortOrder"),
-                strings(b, "modules"));
+                strings(b, "modules"), (String) b.get("categoryCode"));
     }
 
     @PatchMapping("/{id}")

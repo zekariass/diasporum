@@ -9,6 +9,10 @@ import { ActivityIndicator, Alert, Pressable, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
@@ -94,6 +98,43 @@ export function ShopCommunitiesEditor({ shopId, api }: { shopId: string; api: Sh
         <ThemedText type="small" style={{ color: theme.textMuted }}>
           Join a community to target it with your shop.
         </ThemedText>
+      ) : needsOptionSheet(options.length) ? (
+        <>
+          <OptionSheetField
+            title="Communities"
+            options={options.map((option) => ({
+              id: option.communityId,
+              label: option.name,
+              sublabel: option.member ? undefined : "Not a member",
+            }))}
+            multi
+            values={selection.selectedIds}
+            onChange={(ids) =>
+              setSelection((s) => ({
+                selectedIds: ids.slice(0, MAX_SHOP_COMMUNITIES),
+                homeId:
+                  s.homeId && ids.includes(s.homeId) ? s.homeId : null,
+              }))
+            }
+            searchable
+          />
+          <OptionSheetField
+            label="Home community"
+            title="Home community"
+            options={options
+              .filter((option) => option.member)
+              .map((option) => ({ id: option.communityId, label: option.name }))}
+            value={selection.homeId}
+            onChange={(id) =>
+              setSelection((s) =>
+                id ? setShopHomeCommunity(s, id) : { ...s, homeId: null },
+              )
+            }
+            clearLabel="No home community"
+            placeholder="Choose home community"
+            disabled={!options.some((option) => option.member)}
+          />
+        </>
       ) : (
         <View style={{ backgroundColor: theme.backgroundElement, borderRadius: 14, overflow: "hidden" }}>
           {options.map((option, index) => {

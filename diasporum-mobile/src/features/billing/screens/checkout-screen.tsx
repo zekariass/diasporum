@@ -6,6 +6,10 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { BillingShell } from "../components/billing-shell";
 import { DetailRow } from "../components/detail-row";
@@ -161,29 +165,47 @@ export default function CheckoutScreen() {
               />
               <DetailRow label="Pay with" value={option.providerDisplayName} />
               {option.methods.length > 1 ? (
-                <View style={styles.methods}>
-                  {option.methods.map((m) => (
-                    <Pressable
-                      key={m}
-                      onPress={() => {
-                        if (m !== method) newAttempt();
-                        setMethod(m);
-                      }}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected: method === m }}
-                      style={[
-                        styles.method,
-                        {
-                          borderColor: method === m ? theme.primary : theme.border,
-                          backgroundColor:
-                            method === m ? theme.primarySurface : "transparent",
-                        },
-                      ]}
-                    >
-                      <ThemedText type="small">{m.replace(/_/g, " ")}</ThemedText>
-                    </Pressable>
-                  ))}
-                </View>
+                needsOptionSheet(option.methods.length) ? (
+                  <OptionSheetField
+                    label="Payment method"
+                    title="Payment method"
+                    options={option.methods.map((m) => ({
+                      id: m,
+                      label: m.replace(/_/g, " "),
+                    }))}
+                    value={method}
+                    onChange={(m) => {
+                      if (m == null) return;
+                      if (m !== method) newAttempt();
+                      setMethod(m);
+                    }}
+                    clearable={false}
+                  />
+                ) : (
+                  <View style={styles.methods}>
+                    {option.methods.map((m) => (
+                      <Pressable
+                        key={m}
+                        onPress={() => {
+                          if (m !== method) newAttempt();
+                          setMethod(m);
+                        }}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: method === m }}
+                        style={[
+                          styles.method,
+                          {
+                            borderColor: method === m ? theme.primary : theme.border,
+                            backgroundColor:
+                              method === m ? theme.primarySurface : "transparent",
+                          },
+                        ]}
+                      >
+                        <ThemedText type="small">{m.replace(/_/g, " ")}</ThemedText>
+                      </Pressable>
+                    ))}
+                  </View>
+                )
               ) : null}
             </View>
           ) : isRenew && !needsOption ? (

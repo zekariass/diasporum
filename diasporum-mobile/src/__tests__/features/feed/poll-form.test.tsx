@@ -16,6 +16,15 @@ let mockPickerDate: Date | null = null;
 
 jest.mock("@/global.css", () => ({}));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
+// The OptionPicker sheet reads safe-area insets; the form is rendered bare in
+// these tests, so return zeros instead of requiring a provider.
+jest.mock("react-native-safe-area-context", () => {
+  const actual = jest.requireActual("react-native-safe-area-context");
+  return {
+    ...actual,
+    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  };
+});
 jest.mock("@react-native-community/datetimepicker", () => {
   const ReactActual = jest.requireActual<typeof import("react")>("react");
   const { Pressable } = jest.requireActual<typeof import("react-native")>("react-native");
@@ -31,7 +40,18 @@ jest.mock("@react-native-community/datetimepicker", () => {
 });
 
 const CATEGORIES: CategoryView[] = [
-  { id: "category-1", countryId: "country-1", name: "Social", slug: "social", active: true },
+  {
+    id: "category-1",
+    countryId: "country-1",
+    name: "Social",
+    slug: "social",
+    description: null,
+    colorToken: null,
+    iconKey: null,
+    sortOrder: 1,
+    active: true,
+    categoryCode: "POLL",
+  },
 ];
 
 function validValue(overrides: Partial<PollFormValue> = {}): PollFormValue {
@@ -53,8 +73,6 @@ function makePoll(overrides: Partial<Poll> = {}): Poll {
     closesAt: null,
     closedAt: null,
     allowMultiple: false,
-    allowVoteChange: true,
-    allowVoteWithdraw: true,
     anonymousVoting: false,
     maxOptions: 10,
     resultsVisibility: "AFTER_VOTING",
@@ -107,8 +125,6 @@ describe("PollForm validation and request mapping", () => {
       maxOptions: 20,
       closesAt: value.closesAt,
       allowMultiple: true,
-      allowVoteChange: false,
-      allowVoteWithdraw: false,
       anonymousVoting: true,
       resultsVisibility: "AFTER_VOTING",
     });
@@ -150,8 +166,6 @@ describe("PollForm validation and request mapping", () => {
       options: ["Hall", "Park"],
       closesAt: null,
       allowMultiple: true,
-      allowVoteChange: true,
-      allowVoteWithdraw: true,
       resultsVisibility: "IMMEDIATE",
     }));
   });
@@ -162,16 +176,18 @@ describe("PollForm interactions", () => {
     const onChange = jest.fn();
     await render(<Harness initial={emptyPollFormValue()} categories={CATEGORIES} showCategory onChange={onChange} />);
 
-    await fireEvent.press(screen.getByLabelText("Category Social"));
+    // Category lives in the OptionPicker sheet; voting rules under
+    // "Poll settings".
+    await fireEvent.press(await screen.findByRole("combobox"));
+    await fireEvent.press(await screen.findByLabelText("Social"));
     await fireEvent.changeText(screen.getByLabelText("Question (required)"), "Best venue?");
     await fireEvent.changeText(screen.getByLabelText("Option 1 (required)"), "Hall");
     await fireEvent.changeText(screen.getByLabelText("Option 2 (required)"), "Park");
     await fireEvent.press(screen.getByLabelText("Add poll option"));
     await fireEvent.changeText(screen.getByLabelText("Option 3 (required)"), "Library");
     await fireEvent.press(screen.getByLabelText("Remove option 3"));
-    await fireEvent(screen.getByLabelText("Allow multiple selections"), "valueChange", true);
-    await fireEvent(screen.getByLabelText("Allow vote changes"), "valueChange", true);
-    await fireEvent(screen.getByLabelText("Allow vote withdrawal"), "valueChange", true);
+    await fireEvent.press(screen.getByLabelText("Poll settings"));
+    await fireEvent(screen.getByLabelText("Multiple selections"), "valueChange", true);
     await fireEvent(screen.getByLabelText("Anonymous voting"), "valueChange", true);
     await fireEvent.press(screen.getByLabelText("Results immediately"));
     await fireEvent.press(screen.getByLabelText("Show poll preview"));
@@ -185,8 +201,6 @@ describe("PollForm interactions", () => {
       categoryId: "category-1",
       options: ["Hall", "Park"],
       allowMultiple: true,
-      allowVoteChange: true,
-      allowVoteWithdraw: true,
       anonymousVoting: true,
       resultsVisibility: "IMMEDIATE",
     }));
@@ -210,12 +224,13 @@ describe("PollForm interactions", () => {
     mockPickerDate = new Date(Date.now() + 172_800_000);
     await render(<Harness initial={validValue({ closesAt: null })} onChange={onChange} />);
 
-    await fireEvent(screen.getByLabelText("Add closing date and time"), "valueChange", true);
+    await fireEvent.press(screen.getByLabelText("Poll settings"));
+    await fireEvent(screen.getByLabelText("Set a closing time"), "valueChange", true);
     await fireEvent.press(screen.getByLabelText("Choose closing date"));
     await fireEvent.press(screen.getByLabelText("Confirm picker"));
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ closesAt: expect.any(String) }));
 
-    await fireEvent(screen.getByLabelText("Add closing date and time"), "valueChange", false);
+    await fireEvent(screen.getByLabelText("Set a closing time"), "valueChange", false);
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ closesAt: null }));
   });
 
@@ -226,8 +241,9 @@ describe("PollForm interactions", () => {
     expect(screen.getByLabelText("Question (required)")).toBeEnabled();
     expect(screen.getByLabelText("Option 1 (required)")).not.toBeEnabled();
     expect(screen.queryByLabelText("Maximum options")).toBeNull();
-    expect(screen.getByLabelText("Allow multiple selections").props.disabled).toBe(true);
-    expect(screen.getByLabelText("Add closing date and time").props.disabled).toBe(true);
+    await fireEvent.press(screen.getByLabelText("Poll settings"));
+    expect(screen.getByLabelText("Multiple selections").props.disabled).toBe(true);
+    expect(screen.getByLabelText("Set a closing time").props.disabled).toBe(true);
     expect(screen.queryByLabelText("Add poll option")).toBeNull();
     expect(screen.getByText(/can be changed but not removed/)).toBeTruthy();
   });
@@ -237,6 +253,7 @@ describe("PollForm interactions", () => {
 
     expect(screen.getByText("Closed or expired polls are read-only.")).toBeTruthy();
     expect(screen.getByLabelText("Question (required)")).not.toBeEnabled();
+    await fireEvent.press(screen.getByLabelText("Poll settings"));
     expect(screen.getByLabelText("Choose closing date")).not.toBeEnabled();
     expect(screen.getByLabelText("Results immediately")).not.toBeEnabled();
   });

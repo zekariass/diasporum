@@ -27,6 +27,7 @@ import { BrandColors } from '@/shared/theme/colors';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 import { displayNameOf, PersonRow } from '@/features/people/components/person-row';
 import { useRelationships } from '@/features/people/hooks/use-relationships';
+import { FEATURE_FLAGS } from '@/core/config/feature-flags';
 import { createExploreApi } from '../services/explore-api';
 import { createFeedApi } from '../services/feed-api';
 import type { CommunitySummary, FeedItem, ProfileSummary, ReactionKey } from '../types/feed-types';
@@ -45,6 +46,7 @@ const CATS: { key: Cat; label: string; icon: IconName; empty: string; emptyBody:
   { key: 'posts', label: 'Posts', icon: 'newspaper-outline', empty: 'No posts yet', emptyBody: 'Posts shared in this community will show up here.' },
   { key: 'reels', label: 'Reels', icon: 'videocam-outline', empty: 'No reels yet', emptyBody: 'Short videos from this community will show up here.' },
 ];
+const VISIBLE_CATS = CATS.filter((c) => c.key !== 'reels' || FEATURE_FLAGS.clips);
 
 export default function ExploreScreen() {
   const theme = useTheme();
@@ -81,14 +83,17 @@ export default function ExploreScreen() {
         failed.error = e;
         return fallback;
       });
+    const emptyReelPage = { items: [] as FeedItem[], nextCursor: null };
     const [community, members, available, postPage, reelPage] = await Promise.all([
       exploreApi.getCommunity(communityId).catch(() => null),
       soft(exploreApi.communityMembers(communityId), { items: [] as ProfileSummary[] }),
       soft(exploreApi.availableCommunities(), { items: [] as CommunitySummary[] }),
       soft(exploreApi.communityPosts(communityId), { items: [] as FeedItem[], nextCursor: null }),
-      soft(exploreApi.communityReels(communityId), { items: [] as FeedItem[], nextCursor: null }),
+      FEATURE_FLAGS.clips
+        ? soft(exploreApi.communityReels(communityId), emptyReelPage)
+        : Promise.resolve(emptyReelPage),
     ]);
-    if (failed.count === 4) {
+    if (failed.count === (FEATURE_FLAGS.clips ? 4 : 3)) {
       setError(ApiError.isApiError(failed.error) ? failed.error.userMessage : 'Check your connection and try again.');
     } else {
       setError(null);
@@ -312,7 +317,7 @@ export default function ExploreScreen() {
   );
 
   const data = filtered[cat];
-  const meta = CATS.find((c) => c.key === cat)!;
+  const meta = VISIBLE_CATS.find((c) => c.key === cat)!;
   const searching = search.trim().length > 0;
 
   let body: React.ReactElement;
@@ -397,14 +402,6 @@ export default function ExploreScreen() {
               <Ionicons name="heart-outline" size={20} color={theme.primary} />
             </Pressable>
             <Pressable
-              onPress={() => router.push('/(app)/jobs' as never)}
-              style={[s.iconBtn, { backgroundColor: theme.backgroundElement }]}
-              accessibilityRole="button"
-              accessibilityLabel="Explore jobs"
-            >
-              <Ionicons name="briefcase-outline" size={20} color={theme.primary} />
-            </Pressable>
-            <Pressable
               onPress={() => router.push('/(app)/businesses' as never)}
               style={[s.iconBtn, { backgroundColor: theme.backgroundElement }]}
               accessibilityRole="button"
@@ -436,7 +433,7 @@ export default function ExploreScreen() {
         </View>
 
         <View style={[s.catBar, { borderBottomColor: theme.border }]} accessibilityRole="tablist">
-          {CATS.map((c) => {
+          {VISIBLE_CATS.map((c) => {
             const active = cat === c.key;
             return (
               <Pressable

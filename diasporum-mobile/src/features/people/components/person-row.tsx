@@ -14,7 +14,7 @@ import { Avatar } from "@/features/feed/components/avatar";
 import type { ProfileSummary } from "@/features/feed/types/feed-types";
 import type { RelationshipView } from "@/features/profile/services/social-api";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { SocialLayout, TextStyles } from "@/shared/theme/text-styles";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 
 export function displayNameOf(p: Pick<ProfileSummary, "displayName" | "username">): string {
@@ -59,8 +59,8 @@ export function FollowButton({
         styles.followBtn,
         compact && styles.followCompact,
         following
-          ? { backgroundColor: theme.backgroundElement, borderColor: theme.border }
-          : { backgroundColor: BrandColors.primary, borderColor: BrandColors.primary },
+          ? { backgroundColor: "transparent", borderColor: theme.border }
+          : { backgroundColor: theme.primary, borderColor: theme.primary },
         (busy || pressed || !rel) && styles.pressed,
       ]}
       accessibilityRole="button"
@@ -68,13 +68,13 @@ export function FollowButton({
       accessibilityState={{ busy, disabled: busy || !rel }}
     >
       {busy ? (
-        <ActivityIndicator size="small" color={following ? theme.textSecondary : BrandColors.white} />
+        <ActivityIndicator size="small" color={following ? theme.textSecondary : theme.onPrimary} />
       ) : (
         <>
           {following ? (
             <Ionicons name={friends ? "people" : "checkmark"} size={14} color={theme.text} />
           ) : null}
-          <ThemedText style={[styles.followText, { color: following ? theme.text : BrandColors.white }]}>
+          <ThemedText style={[styles.followText, { color: following ? theme.text : theme.onPrimary }]}>
             {label}
           </ThemedText>
         </>
@@ -113,29 +113,30 @@ export function PersonRow({
       onPress={() => onOpen(person)}
       style={({ pressed }) => [
         styles.row,
-        { borderBottomColor: theme.border },
-        pressed && { backgroundColor: theme.backgroundElement },
+        { borderBottomColor: theme.divider },
+        pressed && { backgroundColor: theme.pressed },
       ]}
       accessibilityRole="button"
       accessibilityLabel={`Open ${name}'s profile`}
       testID={`person-row-${person.id}`}
     >
-      <Avatar name={name} mediaId={blocked ? null : person.avatarMediaId} userId={person.id} size={46} />
+      <Avatar name={name} mediaId={blocked ? null : person.avatarMediaId} userId={person.id} size={SocialLayout.avatarRow} />
       <View style={styles.info}>
         <View style={styles.nameRow}>
           <ThemedText style={styles.name} numberOfLines={1}>
             {name}
           </ThemedText>
-          {blocked ? (
-            <Chip label="Blocked" tone="error" />
-          ) : rel?.followedBy && !rel.following ? (
-            <Chip label="Follows you" tone="neutral" />
-          ) : null}
+          {blocked ? <Chip label="Blocked" tone="error" /> : null}
         </View>
         <ThemedText style={styles.handle} themeColor="textSecondary" numberOfLines={1}>
           @{person.username}
           {subtitle ? ` · ${subtitle}` : ""}
         </ThemedText>
+        {!blocked && rel?.followedBy && !rel.following ? (
+          <ThemedText style={styles.relation} themeColor="textSecondary">
+            Follows you
+          </ThemedText>
+        ) : null}
         {bio && !blocked ? (
           <ThemedText style={styles.bio} numberOfLines={2}>
             {bio}
@@ -175,21 +176,22 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: Spacing.three,
-    paddingVertical: 14,
+    paddingVertical: 12,
     gap: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   info: { flex: 1, minWidth: 0, gap: 2 },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  name: { fontSize: 15, lineHeight: 20, fontWeight: "700", flexShrink: 1 },
-  handle: { fontSize: 13, lineHeight: 18 },
-  bio: { fontSize: 14, lineHeight: 20, marginTop: 4 },
+  name: { ...TextStyles.name, flexShrink: 1 },
+  handle: { ...TextStyles.meta },
+  relation: { ...TextStyles.caption },
+  bio: { ...TextStyles.body, marginTop: 2 },
   chip: { paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8 },
   chipText: { fontSize: 10, lineHeight: 14, fontWeight: "700" },
   actions: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
   iconBtn: {
-    width: 38,
-    height: 38,
+    width: 32,
+    height: 32,
     borderRadius: BorderRadius.full,
     borderWidth: 1,
     alignItems: "center",
@@ -197,16 +199,16 @@ const styles = StyleSheet.create({
   },
   followBtn: {
     minWidth: 92,
-    height: 38,
+    height: 32,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 4,
     paddingHorizontal: 12,
     borderRadius: BorderRadius.full,
-    borderWidth: 1.5,
+    borderWidth: 1,
   },
   followCompact: { minWidth: 86 },
-  followText: { fontSize: 12, fontWeight: "700" },
+  followText: { ...TextStyles.buttonSmall },
   pressed: { opacity: 0.6 },
 });

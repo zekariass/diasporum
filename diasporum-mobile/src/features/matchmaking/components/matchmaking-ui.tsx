@@ -7,9 +7,7 @@ import React, {
 } from "react";
 import {
   FlatList,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,9 +23,15 @@ import {
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
-import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
+import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
+import { safeBackOrHome } from "@/core/navigation/safe-back";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { FormInput } from "@/shared/components/form-input";
+import { KeyboardAvoiding } from "@/shared/components/keyboard-aware-scroll-view";
+import {
+  needsOptionSheet,
+  OptionSheet,
+} from "@/shared/components/option-sheet";
 import { matchmakingError } from "../services/matchmaking-errors";
 import { useTheme } from "@/hooks/use-theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
@@ -60,9 +64,9 @@ export function ScreenHeader({
   const theme = useTheme();
   return (
     <View style={[styles.header, { borderBottomColor: theme.border }]}>
-      {navMenu ? <NavDrawerButton /> : back ? (
+      {navMenu ? <NavBackCluster /> : back ? (
         <Pressable
-          onPress={() => router.back()}
+          onPress={safeBackOrHome}
           style={styles.back}
           accessibilityRole="button"
           accessibilityLabel="Back"
@@ -276,22 +280,78 @@ export function ChoiceChips({
 }) {
   const theme = useTheme();
   const selected = Array.isArray(value) ? value : value ? [value] : [];
-  const [search, setSearch] = useState("");
-  const [expanded, setExpanded] = useState(false);
-  const longList = choices.length > 16;
-  const filtered = choices.filter((choice) =>
-    choice.label
-      .toLocaleLowerCase()
-      .includes(search.trim().toLocaleLowerCase()),
-  );
-  const visible =
-    longList && !expanded && !search.trim()
-      ? filtered.filter(
-          (choice, index) =>
-            index < 12 ||
-            selected.includes("value" in choice ? choice.value : choice.id),
-        )
-      : filtered;
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const normalized = choices.map((choice) => ({
+    id: "value" in choice ? choice.value : choice.id,
+    label: choice.label,
+  }));
+  if (needsOptionSheet(normalized.length)) {
+    const selectedOptions = normalized.filter((option) =>
+      selected.includes(option.id),
+    );
+    return (
+      <View style={styles.field} accessibilityLabel={label}>
+        <ThemedText style={styles.label}>
+          {label}
+          {required ? " *" : ""}
+        </ThemedText>
+        <Pressable
+          onPress={() => setSheetOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={
+            selectedOptions.length
+              ? `${label}: ${selectedOptions.length} selected`
+              : `${label}: choose`
+          }
+          style={[
+            styles.select,
+            {
+              backgroundColor: theme.backgroundElement,
+              borderColor: theme.border,
+            },
+          ]}
+        >
+          <ThemedText
+            numberOfLines={1}
+            style={[
+              styles.selectText,
+              !selectedOptions.length && { color: theme.textSecondary },
+            ]}
+          >
+            {selectedOptions.length
+              ? selectedOptions.map((option) => option.label).join(", ")
+              : "Select"}
+          </ThemedText>
+          <Ionicons
+            name="chevron-down"
+            size={15}
+            color={theme.textSecondary}
+          />
+        </Pressable>
+        {multi ? (
+          <OptionSheet
+            visible={sheetOpen}
+            title={label}
+            options={normalized}
+            multi
+            values={selected}
+            onChange={onChange}
+            onClose={() => setSheetOpen(false)}
+          />
+        ) : (
+          <OptionSheet
+            visible={sheetOpen}
+            title={label}
+            options={normalized}
+            value={typeof value === "string" ? value : null}
+            onSelect={onChange}
+            clearLabel={required ? undefined : "Not specified"}
+            onClose={() => setSheetOpen(false)}
+          />
+        )}
+      </View>
+    );
+  }
   const choose = (next: string) => {
     if (multi) {
       onChange(
@@ -309,15 +369,8 @@ export function ChoiceChips({
         {label}
         {required ? " *" : ""}
       </ThemedText>
-      {longList ? (
-        <FormInput
-          label={`Search ${label.toLowerCase()}`}
-          value={search}
-          onChangeText={setSearch}
-        />
-      ) : null}
       <View style={styles.chips}>
-        {visible.map((choice) => {
+        {choices.map((choice) => {
           const choiceValue = "value" in choice ? choice.value : choice.id;
           const active = selected.includes(choiceValue);
           return (
@@ -346,20 +399,6 @@ export function ChoiceChips({
           );
         })}
       </View>
-      {longList && !search.trim() ? (
-        <PrimaryButton
-          variant="ghost"
-          label={
-            expanded
-              ? `Show fewer ${label.toLowerCase()}`
-              : `Show all ${label.toLowerCase()}`
-          }
-          onPress={() => setExpanded((current) => !current)}
-        />
-      ) : null}
-      {search.trim() && visible.length === 0 ? (
-        <ThemedText type="small">No choices found.</ThemedText>
-      ) : null}
     </View>
   );
 }
@@ -442,10 +481,7 @@ export function SelectField({
         animationType="fade"
         onRequestClose={() => setOpen(false)}
       >
-        <KeyboardAvoidingView
-          style={styles.modalRoot}
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-        >
+        <KeyboardAvoiding style={styles.modalRoot}>
           <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
             {/* Inner pressable swallows taps so the card itself doesn't dismiss. */}
             <Pressable
@@ -538,7 +574,7 @@ export function SelectField({
               />
             </Pressable>
           </Pressable>
-        </KeyboardAvoidingView>
+        </KeyboardAvoiding>
       </Modal>
     </View>
   );
@@ -708,10 +744,7 @@ export function SafetySheet({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <KeyboardAvoidingView
-        style={styles.sheetRoot}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-      >
+      <KeyboardAvoiding style={styles.sheetRoot}>
         <Pressable
           style={styles.modalBackdrop}
           onPress={onClose}
@@ -757,7 +790,7 @@ export function SafetySheet({
             />
           </ScrollView>
         </SafeAreaView>
-      </KeyboardAvoidingView>
+      </KeyboardAvoiding>
     </Modal>
   );
 }
@@ -834,59 +867,6 @@ export function ProfilePhoto({
 }
 
 export type DiscoveryMode = "swipe" | "browse";
-
-/** Compact, icon-only swipe/browse switcher for the discovery header. */
-export function ModeSwitch({
-  mode,
-  onChange,
-}: {
-  mode: DiscoveryMode;
-  onChange: (mode: DiscoveryMode) => void;
-}) {
-  const theme = useTheme();
-  const options: {
-    key: DiscoveryMode;
-    icon: keyof typeof Ionicons.glyphMap;
-    label: string;
-  }[] = [
-    { key: "swipe", icon: "albums-outline", label: "Swipe" },
-    { key: "browse", icon: "grid-outline", label: "Browse" },
-  ];
-  return (
-    <View
-      style={[
-        styles.modeWrap,
-        { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-      ]}
-      accessibilityRole="tablist"
-      accessibilityLabel="Discovery mode"
-    >
-      {options.map((option) => {
-        const active = mode === option.key;
-        return (
-          <Pressable
-            key={option.key}
-            onPress={() => onChange(option.key)}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: active }}
-            accessibilityLabel={`${option.label} mode`}
-            style={({ pressed }) => [
-              styles.modeOption,
-              active && { backgroundColor: theme.primarySurface },
-              pressed && { opacity: 0.65 },
-            ]}
-          >
-            <Ionicons
-              name={option.icon}
-              size={22}
-              color={active ? theme.primary : theme.textSecondary}
-            />
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
 
 export type DatingSection =
   | "home"
@@ -1008,7 +988,7 @@ function useDatingBadgeCounts() {
     void Promise.allSettled([
       api.matches(),
       api.receivedLikes(),
-      messaging.unreadCount(),
+      messaging.unreadCount({ mailbox: ["DATING"] }),
     ]).then(([matches, likes, unread]) =>
       setCounts({
         matches:
@@ -1112,18 +1092,18 @@ export function DatingBottomNavigation({
     {
       key: "home",
       label: "Discover",
-      onPress: onHome ?? (() => router.push("/(app)/matchmaking" as never)),
+      onPress: onHome ?? (() => router.replace("/(app)/matchmaking" as never)),
     },
     {
       key: "matches",
       label: "Matches",
       badge: counts.matches,
-      onPress: () => router.push("/(app)/matchmaking/matches" as never),
+      onPress: () => router.replace("/(app)/matchmaking/matches" as never),
     },
     {
       key: "messages",
       label: "Messages",
-      onPress: () => router.push("/(app)/(tabs)/messages" as never),
+      onPress: () => router.replace("/(app)/matchmaking/messages" as never),
     },
     {
       key: "likes",
@@ -1131,12 +1111,12 @@ export function DatingBottomNavigation({
       badge: counts.likes,
       onPress:
         onLikes ??
-        (() => router.push("/(app)/matchmaking?tab=received" as never)),
+        (() => router.replace("/(app)/matchmaking?tab=received" as never)),
     },
     {
       key: "profile",
       label: "Profile",
-      onPress: () => router.push("/(app)/matchmaking/profile" as never),
+      onPress: () => router.replace("/(app)/matchmaking/profile" as never),
     },
   ];
 
@@ -1375,20 +1355,6 @@ const styles = StyleSheet.create({
   toggleCopy: { flex: 1, gap: 3 },
   toggleLabel: { fontSize: 15, fontWeight: "600" },
   photoPlaceholder: { alignItems: "center", justifyContent: "center" },
-  modeWrap: {
-    flexDirection: "row",
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: 3,
-    gap: 3,
-  },
-  modeOption: {
-    width: 44,
-    height: 40,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 10,
-  },
   datingNav: { overflow: "visible" },
   datingNavSeparator: { height: StyleSheet.hairlineWidth },
   datingNavBar: {

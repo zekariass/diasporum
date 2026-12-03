@@ -14,11 +14,11 @@ import {
   isMissingResource,
   matchmakingError,
 } from "../services/matchmaking-errors";
-import { isAdultDateOfBirth } from "../utils/adult-eligibility";
-import { loadWizardDraft } from "../utils/wizard-progress";
+import { clearWizardDraft, loadWizardDraft } from "../utils/wizard-progress";
 import DatingDobScreen from "./dob-screen";
 import PreferencesScreen from "./preferences-screen";
 import type {
+  MatchmakingEligibility,
   MatchmakingProfile,
   MatchmakingProfileRequest,
   MatchmakingReferenceData,
@@ -29,6 +29,9 @@ export default function SetupScreen() {
   const api = useMatchmakingApi();
   const { session } = useSession();
   const userId = session?.me?.id ?? null;
+  const [eligibility, setEligibility] = useState<MatchmakingEligibility | null>(
+    null,
+  );
   const [profile, setProfile] = useState<MatchmakingProfile | null>(null);
   const [references, setReferences] = useState<MatchmakingReferenceData | null>(
     null,
@@ -44,9 +47,10 @@ export default function SetupScreen() {
     setLoading(true);
     setError(null);
     try {
-      const eligibility = await api.eligibility();
-      if (!eligibility.hasDateOfBirth) return;
-      if (!eligibility.adult) {
+      const status = await api.eligibility();
+      setEligibility(status);
+      if (!status.hasDateOfBirth) return;
+      if (!status.adult) {
         router.replace("/(app)/matchmaking" as never);
         return;
       }
@@ -59,12 +63,22 @@ export default function SetupScreen() {
         api.referenceData(),
         api.privacy(),
       ]);
+      // A deleted profile is an erased tombstone — setup starts from scratch.
+      // The stored wizard draft predates the erasure, so it is discarded
+      // instead of resurrecting answers the member chose to delete.
+      const deleted = ownProfile?.status === "DELETED";
+      if (deleted) await clearWizardDraft(userId);
       const saved = ownProfile?.status === "DRAFT"
         ? await loadWizardDraft(userId)
         : null;
-      setProfile(ownProfile);
+      setProfile(deleted ? null : ownProfile);
       setReferences(referenceData);
-      setOptIn(privacy.allowMatchmakingDiscovery);
+      // Fresh creations default discovery ON — activation requires it anyway.
+      // A continuing DRAFT keeps the stored value, which already reflects any
+      // explicit toggle the member made (the toggle writes through immediately).
+      setOptIn(
+        !ownProfile || deleted ? true : privacy.allowMatchmakingDiscovery,
+      );
       setPhase(saved?.profileSaved ? "preferences" : "profile");
     } catch (loadError) {
       setError(
@@ -125,11 +139,10 @@ export default function SetupScreen() {
       .catch((reason) =>
         isMissingResource(reason) ? null : Promise.reject(reason),
       );
-    if (current && current.status !== "DRAFT") return;
+    if (current && current.status !== "DRAFT" && current.status !== "DELETED")
+      return;
     await api.saveProfile(request);
   };
-
-  const adult = isAdultDateOfBirth(session?.profile?.dateOfBirth ?? null);
 
   // Setup is only for creating/completing a draft — any other lifecycle state is
   // resolved by the entry screen (discovery, paused/suspended/deleted messaging).
@@ -140,9 +153,9 @@ export default function SetupScreen() {
   }, [profile]);
 
   // Missing DOB is collected first, inside the Dating flow — the same
-  // one-time write as the entry-screen gate; the session profile refresh
-  // re-evaluates the 18+ requirement below.
-  if (!loading && !session?.profile?.dateOfBirth && !error) {
+  // one-time write as the entry-screen gate; the backend's hasDateOfBirth
+  // (not the session profile) is authoritative for whether it is needed.
+  if (!loading && !error && eligibility && !eligibility.hasDateOfBirth) {
     return <DatingDobScreen onSaved={() => void load()} />;
   }
 
@@ -165,7 +178,7 @@ export default function SetupScreen() {
             />
             <ErrorState message={error} onRetry={() => void load()} />
           </>
-        ) : !adult ? (
+        ) : eligibility && !eligibility.adult ? (
           <>
             <ScreenHeader
               title="Dating setup"

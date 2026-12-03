@@ -14,9 +14,11 @@ interface BillingShellProps {
   children: React.ReactNode;
   /** Optional fallback route when there is no history to go back to. */
   backFallback?: string;
+  /** Hide the nav-drawer button (hamburger) in the header. */
+  hideDrawer?: boolean;
 }
 
-export function BillingShell({ title, children, backFallback }: BillingShellProps) {
+export function BillingShell({ title, children, backFallback, hideDrawer = false }: BillingShellProps) {
   const theme = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -42,10 +44,10 @@ export function BillingShell({ title, children, backFallback }: BillingShellProp
         >
           <Ionicons name="chevron-back" size={26} color={theme.text} />
         </Pressable>
+        {!hideDrawer ? <NavDrawerButton /> : null}
         <ThemedText type="subtitle" style={styles.title}>
           {title}
         </ThemedText>
-        <NavDrawerButton />
       </View>
       <ScrollView
         contentContainerStyle={[

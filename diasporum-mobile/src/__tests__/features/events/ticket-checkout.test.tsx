@@ -14,6 +14,15 @@ const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGo
 const mockClient = { get: jest.fn(), post: jest.fn(), put: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 const mockPay = jest.fn();
 let mockStripe: "ready" | "no-key" | "no-native-module" = "ready";
+const defaultParams = {
+  reservationId: "res-1",
+  eventId: "event-1",
+  expiresAt: "2099-01-01T00:00:00Z",
+  ticketTypeId: "type-1",
+  quantity: "2",
+  promo: "EARLY",
+};
+let mockParams: Record<string, string | undefined> = { ...defaultParams };
 
 jest.mock("@/global.css", () => ({}));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
@@ -21,14 +30,7 @@ jest.mock("react-native-qrcode-svg", () => () => null);
 jest.mock("expo-crypto", () => ({ randomUUID: () => "attempt-key-1" }));
 jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
-  useLocalSearchParams: () => ({
-    reservationId: "res-1",
-    eventId: "event-1",
-    expiresAt: "2099-01-01T00:00:00Z",
-    ticketTypeId: "type-1",
-    quantity: "2",
-    promo: "EARLY",
-  }),
+  useLocalSearchParams: () => mockParams,
   // Getter: safe-back reads `router` at import time, before mockRouter exists.
   get router() {
     return mockRouter;
@@ -84,6 +86,7 @@ const TICKET = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockStripe = "ready";
+  mockParams = { ...defaultParams };
   mockClient.get.mockImplementation((url: string) => {
     if (url === "/api/v1/events/event-1/ticket-types") {
       return Promise.resolve({
@@ -216,6 +219,56 @@ describe("Ticket checkout", () => {
     await renderCheckout();
     await fireEvent.press(await screen.findByLabelText("Continue"));
     expect(await screen.findByText("That promo code isn't valid.")).toBeTruthy();
+  });
+
+  it("reopens an order already in flight (orderId param) without creating a new one", async () => {
+    mockParams.orderId = "order-1";
+    mockClient.post.mockResolvedValue(order());
+    await renderCheckout();
+
+    expect(await screen.findByLabelText("Pay €50.50")).toBeTruthy();
+    expect(mockClient.post).toHaveBeenCalledWith(
+      "/api/v1/ticket-orders/order-1/resume",
+      undefined,
+      { authenticated: true },
+    );
+    expect(mockClient.post).not.toHaveBeenCalledWith(
+      "/api/v1/ticket-orders",
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it("recovers when the hold was already turned into an order elsewhere", async () => {
+    const { ApiError } = jest.requireActual("@/core/api/api-error");
+    const baseGet = mockClient.get.getMockImplementation() as (u: string) => Promise<unknown>;
+    mockClient.get.mockImplementation((url: string) => {
+      if (url === "/api/v1/events/event-1/tickets/resume") {
+        return Promise.resolve({ reservation: { id: "res-1" }, orderId: "order-1" });
+      }
+      return baseGet(url);
+    });
+    mockClient.post.mockImplementation((url: string) => {
+      if (url === "/api/v1/ticket-orders/order-1/resume") return Promise.resolve(order());
+      return Promise.reject(
+        new ApiError({
+          code: "CONFLICT",
+          httpStatus: 409,
+          message: "RESERVATION_IN_CHECKOUT",
+          backendCode: "RESERVATION_IN_CHECKOUT",
+        }),
+      );
+    });
+    await renderCheckout();
+
+    await fireEvent.press(await screen.findByLabelText("Continue"));
+
+    expect(await screen.findByLabelText("Pay €50.50")).toBeTruthy();
+    expect(mockClient.post).toHaveBeenCalledWith(
+      "/api/v1/ticket-orders/order-1/resume",
+      undefined,
+      { authenticated: true },
+    );
   });
 
   it("releases the hold when the buyer cancels before ordering", async () => {

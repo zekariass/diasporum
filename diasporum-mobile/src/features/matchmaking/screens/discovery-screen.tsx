@@ -10,7 +10,6 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { ThemedView } from "@/components/themed-view";
-import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
 import { ThemedText } from "@/components/themed-text";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
@@ -20,11 +19,12 @@ import { CandidateCard } from "../components/candidate-profile";
 import { BrowseGrid } from "../components/browse-grid";
 import { MatchOverlay } from "../components/match-overlay";
 import { SwipeDeck, type SwipeDeckHandle } from "../components/swipe-deck";
+import { MatchmakingHeader } from "../components/matchmaking-header";
+import { DiscoveryModeSelector } from "../components/discovery-mode-selector";
 import {
   DatingBottomNavigation,
   DiscoverySkeleton,
   EmptyState,
-  ModeSwitch,
   type DiscoveryMode,
 } from "../components/matchmaking-ui";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
@@ -80,7 +80,6 @@ function DecisionButton({
           height: size,
           borderRadius: size / 2,
           backgroundColor,
-          borderColor: color,
         },
         (pressed || disabled) && { opacity: 0.45 },
       ]}
@@ -88,15 +87,17 @@ function DecisionButton({
       {loading ? (
         <ActivityIndicator color={color} size="small" />
       ) : (
-        <Ionicons name={icon} size={size * 0.43} color={color} />
+        <Ionicons name={icon} size={size * 0.45} color={color} />
       )}
     </Pressable>
   );
 }
 
 /**
- * Dating discovery uses all space between its compact header and persistent
- * decision/navigation bars for the shared swipe or browse profile queue.
+ * Dating discovery — the shared profile queue rendered as a swipe deck
+ * (Discover) or a two-column grid (Browse) under the Dating header and
+ * mode selector. Rewind/Pass/Like actions sit under the deck; in Browse
+ * each card carries its own Like control instead.
  */
 export default function DiscoveryScreen() {
   const theme = useTheme();
@@ -109,7 +110,6 @@ export default function DiscoveryScreen() {
   const [viewMode, setViewMode] = useState<DiscoveryMode>(() =>
     discoveryModeSnapshot(),
   );
-  const [browseActiveId, setBrowseActiveId] = useState<string | null>(null);
   const fetcher = useCallback(
     (cursor?: string) =>
       tab === "discover"
@@ -161,7 +161,6 @@ export default function DiscoveryScreen() {
 
   const selectTab = (next: DiscoveryTab) => {
     setTab(next);
-    setBrowseActiveId(null);
     setActionError(null);
     setFailedSwipe(null);
   };
@@ -232,14 +231,10 @@ export default function DiscoveryScreen() {
     }
   };
 
-  // In swipe mode the buttons drive the deck's exit animation; in browse
-  // mode the deck is unmounted, so the swipe is sent directly.
+  // The decision buttons drive the deck's exit animation; the swipe is
+  // submitted by the deck once the card leaves the screen.
   const decide = (action: SwipeAction) => {
-    if (viewMode === "swipe") {
-      deckRef.current?.flyOut(action === "LIKE" ? 1 : -1);
-    } else if (activeProfile) {
-      void swipe(activeProfile, action);
-    }
+    deckRef.current?.flyOut(action === "LIKE" ? 1 : -1);
   };
 
   const cancelLike = async (target = lastLike) => {
@@ -300,31 +295,19 @@ export default function DiscoveryScreen() {
     }, [refresh]),
   );
 
-  const activeProfile =
-    viewMode === "browse"
-      ? (page.items.find((profile) => profile.userId === browseActiveId) ??
-        page.items[0])
-      : page.items[0];
+  const activeProfile = page.items[0];
   const likeLabel = tab === "received" ? "Like back" : "Like";
+  // A member count is only meaningful once the whole queue has loaded —
+  // `items.length` is the reliable total exactly when there is no next page.
+  const memberCount =
+    page.nextCursor === null && !page.loading ? page.items.length : null;
 
-  const emptyState = (
-    <EmptyState
-      title={
-        tab === "discover"
-          ? "No compatible profiles right now"
-          : tab === "sent"
-            ? "No outgoing likes"
-            : "No received likes yet"
-      }
-      body={
-        tab === "discover"
-          ? "Check back later or review your preferences. Your latest eligible swipe can be rewound."
-          : tab === "sent"
-            ? "Your active likes appear here until matched or canceled."
-            : "Incoming active likes from compatible members will appear here."
-      }
-      action={
-        tab === "discover" ? (
+  const emptyState =
+    viewMode === "browse" && tab === "discover" ? (
+      <EmptyState
+        title="No profiles found"
+        body="Try adjusting your preferences to discover more people."
+        action={
           <PrimaryButton
             label="Review preferences"
             variant="secondary"
@@ -332,58 +315,44 @@ export default function DiscoveryScreen() {
               router.push("/(app)/matchmaking/preferences" as never)
             }
           />
-        ) : undefined
-      }
-    />
-  );
+        }
+      />
+    ) : (
+      <EmptyState
+        title={
+          tab === "discover"
+            ? "You've seen everyone for now"
+            : tab === "sent"
+              ? "No outgoing likes"
+              : "No received likes yet"
+        }
+        body={
+          tab === "discover"
+            ? "Check back later or update your preferences to discover more people."
+            : tab === "sent"
+              ? "Your active likes appear here until matched or canceled."
+              : "Incoming active likes from compatible members will appear here."
+        }
+        action={
+          tab === "discover" ? (
+            <PrimaryButton
+              label="Review preferences"
+              variant="secondary"
+              onPress={() =>
+                router.push("/(app)/matchmaking/preferences" as never)
+              }
+            />
+          ) : undefined
+        }
+      />
+    );
 
   return (
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top"]}>
-        <View style={[styles.header, { borderBottomColor: theme.border }]}>
-          <View style={[styles.headerSide, styles.headerLead]}>
-            <NavDrawerButton />
-            <ModeSwitch mode={viewMode} onChange={changeViewMode} />
-          </View>
-          <Pressable
-            onPress={() => router.push("/(app)/(tabs)" as never)}
-            accessibilityRole="button"
-            accessibilityLabel="Go to Posts"
-            hitSlop={6}
-            style={({ pressed }) => [
-              styles.postsButton,
-              { backgroundColor: theme.backgroundElement },
-              pressed && { opacity: 0.6 },
-            ]}
-          >
-            <Ionicons name="newspaper-outline" size={20} color={theme.primary} />
-            <ThemedText
-              style={[styles.postsButtonText, { color: theme.primary }]}
-            >
-              Posts
-            </ThemedText>
-          </Pressable>
-          <View style={[styles.headerSide, styles.headerSideRight]}>
-            <Pressable
-              onPress={() =>
-                router.push("/(app)/matchmaking/preferences" as never)
-              }
-              accessibilityRole="button"
-              accessibilityLabel="Discovery preferences"
-              hitSlop={6}
-              style={({ pressed }) => [
-                styles.preferencesButton,
-                { backgroundColor: theme.backgroundElement },
-                pressed && { opacity: 0.6 },
-              ]}
-            >
-              <Ionicons
-                name="options-outline"
-                size={23}
-                color={theme.primary}
-              />
-            </Pressable>
-          </View>
+        <MatchmakingHeader />
+        <View style={styles.modeSelector}>
+          <DiscoveryModeSelector mode={viewMode} onChange={changeViewMode} />
         </View>
 
         {tab !== "discover" ? (
@@ -413,6 +382,21 @@ export default function DiscoveryScreen() {
                 </Pressable>
               );
             })}
+          </View>
+        ) : null}
+
+        {viewMode === "browse" && tab === "discover" ? (
+          <View style={styles.browseHeading}>
+            <ThemedText style={styles.browseTitle}>Browse</ThemedText>
+            {memberCount !== null ? (
+              <ThemedText
+                type="small"
+                themeColor="textSecondary"
+                accessibilityLabel={`${memberCount} members`}
+              >
+                {memberCount} {memberCount === 1 ? "member" : "members"}
+              </ThemedText>
+            ) : null}
           </View>
         ) : null}
 
@@ -507,7 +491,6 @@ export default function DiscoveryScreen() {
               items={page.items}
               acting={acting !== null}
               onSwipe={swipe}
-              onBlocked={(profile) => page.remove(profile.userId)}
               rewindDirection={rewindDirection}
               onRewindConsumed={() => setRewindDirection(null)}
               empty={emptyState}
@@ -519,31 +502,24 @@ export default function DiscoveryScreen() {
               loadingMore={page.loadingMore}
               onRefresh={page.refresh}
               onLoadMore={page.loadMore}
-              onActiveProfileChange={(profile) =>
-                setBrowseActiveId(profile.userId)
-              }
+              onLike={(profile) => void swipe(profile, "LIKE")}
+              actingId={acting}
               empty={emptyState}
             />
           )}
         </View>
 
-        {tab !== "sent" ? (
+        {viewMode === "swipe" && tab !== "sent" ? (
           <View
-            style={[
-              styles.decisionBar,
-              {
-                backgroundColor: theme.background,
-                borderTopColor: theme.border,
-              },
-            ]}
+            style={styles.decisionBar}
             accessibilityLabel="Profile actions"
           >
             <DecisionButton
               icon="arrow-undo"
               label="Rewind latest swipe"
               color="#D97706"
-              backgroundColor={theme.backgroundElement}
-              size={46}
+              backgroundColor={theme.elevated}
+              size={48}
               disabled={acting !== null}
               loading={acting === "rewind"}
               onPress={() => void rewind()}
@@ -554,8 +530,8 @@ export default function DiscoveryScreen() {
                 activeProfile ? `Pass on ${activeProfile.displayName}` : "Pass"
               }
               color="#E11D48"
-              backgroundColor={theme.backgroundElement}
-              size={58}
+              backgroundColor={theme.elevated}
+              size={60}
               disabled={acting !== null || !activeProfile}
               onPress={() => decide("PASS")}
             />
@@ -566,9 +542,9 @@ export default function DiscoveryScreen() {
                   ? `${likeLabel} ${activeProfile.displayName}`
                   : likeLabel
               }
-              color="#FFFFFF"
-              backgroundColor={theme.primary}
-              size={64}
+              color={theme.primary}
+              backgroundColor={theme.elevated}
+              size={60}
               disabled={acting !== null || !activeProfile}
               loading={acting !== null && acting === activeProfile?.userId}
               onPress={() => decide("LIKE")}
@@ -589,38 +565,15 @@ export default function DiscoveryScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  header: {
-    minHeight: 60,
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.two,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerSide: { flex: 1, alignItems: "flex-start" },
-  headerLead: { flexDirection: "row", alignItems: "center", gap: 8 },
-  headerSideRight: { alignItems: "flex-end" },
-  postsButton: {
-    height: 46,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 14,
-    borderRadius: 14,
-  },
-  postsButtonText: { fontSize: 14, fontWeight: "700" },
-  preferencesButton: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
+  modeSelector: {
+    paddingHorizontal: Spacing.three,
+    paddingBottom: Spacing.two,
   },
   likesSwitch: {
     flexDirection: "row",
     alignSelf: "center",
     padding: 3,
-    marginTop: Spacing.two,
+    marginBottom: Spacing.two,
     gap: 3,
   },
   likesTab: {
@@ -632,6 +585,14 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.full,
   },
   likesTabText: { fontSize: 13, fontWeight: "700" },
+  browseHeading: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    paddingHorizontal: Spacing.three,
+    paddingBottom: Spacing.two,
+  },
+  browseTitle: { fontSize: 24, lineHeight: 30, fontWeight: "800" },
   content: { flex: 1 },
   profileList: { flex: 1 },
   sentList: { padding: Spacing.three, gap: Spacing.three, flexGrow: 1 },
@@ -639,7 +600,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     marginHorizontal: Spacing.three,
-    marginTop: Spacing.two,
+    marginBottom: Spacing.two,
     borderRadius: 16,
     paddingLeft: Spacing.three,
   },
@@ -650,20 +611,18 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   decisionBar: {
-    minHeight: 82,
+    minHeight: 84,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 28,
+    gap: 26,
     paddingHorizontal: Spacing.four,
     paddingTop: Spacing.two,
-    paddingBottom: Spacing.four,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingBottom: Spacing.three,
   },
   decisionButton: {
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1,
     shadowColor: "#000",
     shadowOpacity: 0.12,
     shadowRadius: 8,

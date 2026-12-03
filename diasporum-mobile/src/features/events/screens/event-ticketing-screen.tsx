@@ -33,6 +33,7 @@ import { safeBack } from "@/core/navigation/safe-back";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ChoiceChip, Field, FormInput } from "@/shared/components/form-controls";
+import { OptionSheetField } from "@/shared/components/option-sheet";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
 import { BrandColors } from "@/shared/theme/colors";
@@ -375,16 +376,25 @@ export default function EventTicketingScreen() {
                   <ThemedText style={styles.lockedValue}>{settings.currencyCode}</ThemedText>
                 ) : (
                   <>
-                    <View style={styles.chips}>
-                      {COMMON_CURRENCIES.map((c) => (
-                        <ChoiceChip
-                          key={c}
-                          label={c}
-                          selected={normaliseCurrency(draft.currency) === c}
-                          onPress={() => setD({ currency: c })}
-                        />
-                      ))}
-                    </View>
+                    <OptionSheetField
+                      title="Currency"
+                      options={COMMON_CURRENCIES.map((c) => ({
+                        id: c,
+                        label: c,
+                      }))}
+                      value={
+                        COMMON_CURRENCIES.includes(
+                          normaliseCurrency(draft.currency),
+                        )
+                          ? normaliseCurrency(draft.currency)
+                          : null
+                      }
+                      onChange={(currency) => {
+                        if (currency != null) setD({ currency });
+                      }}
+                      clearable={false}
+                      placeholder="Choose currency"
+                    />
                     <TextInput
                       value={COMMON_CURRENCIES.includes(normaliseCurrency(draft.currency)) ? "" : draft.currency}
                       onChangeText={(currency) => setD({ currency: currency.toUpperCase() })}

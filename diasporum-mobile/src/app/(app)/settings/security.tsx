@@ -151,7 +151,7 @@ export default function SecurityScreen() {
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.safeArea}>
         <ScrollView contentContainerStyle={styles.scroll}>
-          <NavLeading>
+          <NavLeading back>
             <ThemedText type="title">Account &amp; Security</ThemedText>
           </NavLeading>
           {notice ? <ThemedText style={[styles.notice, { color: BrandColors.primary }]}>{notice}</ThemedText> : null}

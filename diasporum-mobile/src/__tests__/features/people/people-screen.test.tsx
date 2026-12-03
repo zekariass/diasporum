@@ -28,7 +28,7 @@ jest.mock("expo-router", () => ({
   router: { push: jest.fn(), back: jest.fn(), replace: jest.fn() },
   useLocalSearchParams: () => ({}),
 }));
-jest.mock("@/core/navigation/nav-drawer-button", () => ({ NavDrawerButton: () => null }));
+jest.mock("@/core/navigation/nav-drawer-button", () => ({ NavBackCluster: () => null }));
 jest.mock("@/features/feed/components/media-image", () => ({ MediaImage: () => null }));
 jest.mock("@/core/session/session-provider", () => ({
   useSession: () => ({

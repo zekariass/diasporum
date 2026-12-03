@@ -1,6 +1,6 @@
 /**
- * SponsoredPostActions — like / comment / share / save row for a boosted feed
- * post (PROMOTED_CONTENT creative whose source is a FEED_POST).
+ * SponsoredPostActions — like / comment / share / save row for any post-backed
+ * ad: a boosted feed post or a dedicated creative's hidden backing post.
  *
  * Engagement runs against the real feed post via the feed API, so counts stay
  * in sync with the feed and the post detail screen (the feed-api methods also
@@ -25,7 +25,7 @@ import type {
 } from "@/features/feed/types/feed-types";
 import { useTheme } from "@/hooks/use-theme";
 import { BrandColors } from "@/shared/theme/colors";
-import { Spacing } from "@/shared/theme/spacing";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 
 const LIKE_COLOR = BrandColors.reaction;
 
@@ -39,10 +39,16 @@ function compact(n: number): string {
 export function SponsoredPostActions({
   postId,
   variant = "card",
+  translate,
 }: {
   postId: string;
   /** "post" matches PostItem's action row (inside the content column, no divider). */
   variant?: "card" | "post";
+  /**
+   * Translate button for the backing post body, in PostItem's position
+   * (between share and save) — omitted when the slot can't translate.
+   */
+  translate?: { onPress: () => void; active: boolean; disabled: boolean };
 }) {
   const theme = useTheme();
   const { apiClient } = useSession();
@@ -194,6 +200,43 @@ export function SponsoredPostActions({
         </ThemedText>
       </Pressable>
 
+      {translate && post.body ? (
+        // Same branded pill as PostItem's translate action: primarySurface at
+        // rest, solid primary while a translation is shown.
+        <Pressable
+          onPress={translate.onPress}
+          disabled={translate.disabled}
+          style={({ pressed }) => [
+            styles.action,
+            styles.translateAction,
+            {
+              backgroundColor: translate.active
+                ? theme.primary
+                : theme.primarySurface,
+            },
+            (pressed || translate.disabled) && styles.actionPressed,
+          ]}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Translate post"
+          testID="translate-button"
+        >
+          <Ionicons
+            name="language"
+            size={18}
+            color={translate.active ? theme.onPrimary : theme.primary}
+          />
+          <ThemedText
+            style={[
+              styles.count,
+              { color: translate.active ? theme.onPrimary : theme.primary },
+            ]}
+          >
+            Translate
+          </ThemedText>
+        </Pressable>
+      ) : null}
+
       <Pressable
         onPress={toggleSave}
         style={({ pressed }) => [
@@ -239,7 +282,11 @@ const styles = StyleSheet.create({
     gap: 6,
     minHeight: 36,
     paddingHorizontal: 4,
+    borderRadius: BorderRadius.full,
   },
+  // Mirrors PostItem's `translateAction` — the pill reads as a button, not a
+  // ghost icon like the other actions.
+  translateAction: { gap: 5, paddingHorizontal: 10 },
   // Mirrors PostItem's `actions` row inside the content column.
   postActions: {
     marginTop: 8,

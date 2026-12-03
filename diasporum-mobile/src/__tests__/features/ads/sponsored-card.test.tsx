@@ -13,6 +13,15 @@ jest.setTimeout(20000);
 
 jest.mock("@/global.css", () => ({}));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
+// The language-picker sheet reads safe-area insets; the card is rendered
+// bare in these tests, so return zeros instead of requiring a provider.
+jest.mock("react-native-safe-area-context", () => {
+  const actual = jest.requireActual("react-native-safe-area-context");
+  return {
+    ...actual,
+    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  };
+});
 
 // Boosted feed posts load their real engagement row through the feed API.
 const mockApiClient = {};
@@ -46,6 +55,7 @@ function slot(over: Partial<AdSlot> = {}): AdSlot {
       { mediaId: "m2", role: "LOGO", displayOrder: 1, url: "https://cdn.example/logo.png" },
     ],
     attributes: {},
+    engagementPostId: null,
     ...over,
   };
 }
@@ -66,7 +76,7 @@ describe("SponsoredCard", () => {
     expect(screen.queryByTestId("sponsored-logo-fallback")).toBeNull();
     expect(uriOf("sponsored-image")).toBe("https://cdn.example/m1.jpg");
     expect(screen.getByText("Fresh injera daily")).toBeTruthy();
-    expect(screen.getByText("ABEBE.EXAMPLE")).toBeTruthy();
+    expect(screen.getByText("abebe.example")).toBeTruthy();
     expect(screen.getByText("Shop now")).toBeTruthy();
 
     await fireEvent.press(screen.getByLabelText("Sponsored by Abebe Bakery: Fresh injera daily"));
@@ -111,14 +121,14 @@ describe("SponsoredCard", () => {
         slot={slot({
           callToActionLabel: null,
           callToActionUrl: null,
-          sourceType: "PROPERTY_LISTING",
+          sourceType: "SHOP_PRODUCT",
           sourceId: "p1",
         })}
         onPress={jest.fn()}
       />,
     );
     expect(screen.getByText("View")).toBeTruthy();
-    expect(screen.queryByText("ABEBE.EXAMPLE")).toBeNull();
+    expect(screen.queryByText("abebe.example")).toBeNull();
   });
 });
 
@@ -128,14 +138,16 @@ describe("SponsoredCard post variant", () => {
 
     expect(screen.getByTestId("sponsored-post")).toBeTruthy();
     expect(screen.getByText("Abebe Bakery")).toBeTruthy();
-    expect(screen.getByText("Sponsored")).toBeTruthy();
+    expect(screen.getByText("Ad")).toBeTruthy();
     expect(screen.getByTestId("sponsored-logo")).toBeTruthy();
     expect(uriOf("sponsored-logo-image")).toBe("https://cdn.example/logo.png");
     expect(screen.getByText("Fresh injera daily")).toBeTruthy();
     expect(screen.getByText("Baked every morning in Leeds.")).toBeTruthy();
     expect(uriOf("sponsored-image")).toBe("https://cdn.example/m1.jpg");
-    expect(screen.getByText("abebe.example · Order for collection")).toBeTruthy();
-    // A dedicated creative has no post to like/reply/save — only Share.
+    // Threads-style link card: host and title render as separate lines.
+    expect(screen.getByText("abebe.example")).toBeTruthy();
+    expect(screen.getByText("Order for collection")).toBeTruthy();
+    // A creative without a backing post has nothing to like/reply/save — only Share.
     expect(screen.queryByLabelText("Like")).toBeNull();
     expect(screen.getByLabelText("Share")).toBeTruthy();
   });
@@ -159,7 +171,7 @@ describe("SponsoredCard post variant", () => {
       nativeEvent: { error: "403" },
     });
     expect(screen.queryByTestId("sponsored-image")).toBeNull();
-    expect(screen.getByText("Sponsored")).toBeTruthy();
+    expect(screen.getByText("Ad")).toBeTruthy();
   });
 
   it("opens the destination only from the link and the CTA, never from the row", async () => {
@@ -203,9 +215,44 @@ describe("SponsoredCard post variant", () => {
     expect(screen.queryByTestId("sponsored-cta")).toBeNull();
     expect(screen.queryByTestId("sponsored-link")).toBeNull();
     expect(screen.queryByText("Learn more")).toBeNull();
-    expect(screen.getByText("Sponsored")).toBeTruthy();
+    expect(screen.getByText("Ad")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Share"));
     expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it("shows the real engagement row on a dedicated creative with a backing post", async () => {
+    mockGetPost.mockResolvedValueOnce({
+      post: {
+        id: "bp1",
+        postType: "TEXT",
+        communityId: "k1",
+        publishedAt: "2026-11-01T00:00:00Z",
+        title: null,
+        body: "Baked every morning in Leeds.",
+        reactionCount: 4,
+        commentCount: 1,
+        shareCount: 0,
+        targetMode: "SINGLE_COMMUNITY",
+        ctaLabel: null,
+        ctaUrl: null,
+      },
+      tags: [],
+      media: [],
+      viewerReaction: null,
+      saved: false,
+    });
+    await render(
+      <SponsoredCard slot={slot({ engagementPostId: "bp1" })} onPress={jest.fn()} variant="post" />,
+    );
+
+    // Dedicated ads engage like Threads/X ads: like, reply, share, save.
+    expect(await screen.findByText("4")).toBeTruthy();
+    expect(screen.getByLabelText("1 replies")).toBeTruthy();
+    expect(screen.getByLabelText("Like")).toBeTruthy();
+    expect(screen.getByLabelText("Share post")).toBeTruthy();
+    expect(screen.getByLabelText("Save post")).toBeTruthy();
+    expect(mockGetPost).toHaveBeenCalledWith("bp1");
+    expect(screen.getByText("Ad")).toBeTruthy();
   });
 
   it("keeps the boosted post's real engagement row for FEED_POST creatives", async () => {
@@ -231,7 +278,12 @@ describe("SponsoredCard post variant", () => {
     });
     await render(
       <SponsoredCard
-        slot={slot({ sourceType: "FEED_POST", sourceId: "p1", callToActionLabel: null })}
+        slot={slot({
+          sourceType: "FEED_POST",
+          sourceId: "p1",
+          engagementPostId: "p1",
+          callToActionLabel: null,
+        })}
         onPress={jest.fn()}
         variant="post"
       />,
@@ -241,6 +293,6 @@ describe("SponsoredCard post variant", () => {
     expect(screen.getByLabelText("3 replies")).toBeTruthy();
     expect(mockGetPost).toHaveBeenCalledWith("p1");
     expect(screen.queryByTestId("sponsored-cta")).toBeNull();
-    expect(screen.getByText("Sponsored")).toBeTruthy();
+    expect(screen.getByText("Ad")).toBeTruthy();
   });
 });

@@ -15,6 +15,10 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { uploadShopImage } from "../services/shop-media";
 import { Chip, ShopEmpty } from "../components/shop-ui";
 import {
@@ -205,12 +209,24 @@ export default function ReturnRequestScreen() {
             })}
 
             <ThemedText type="subtitle" style={{ color: theme.text }}>Reason</ThemedText>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {RETURN_REASONS.map((r) => (
-                <Chip key={r.code} label={r.label} selected={reason === r.code}
-                  onPress={() => setReason(r.code)} />
-              ))}
-            </View>
+            {needsOptionSheet(RETURN_REASONS.length) ? (
+              <OptionSheetField
+                title="Reason"
+                options={RETURN_REASONS.map((r) => ({ id: r.code, label: r.label }))}
+                value={reason}
+                onChange={(code) => {
+                  if (code != null) setReason(code);
+                }}
+                clearable={false}
+              />
+            ) : (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {RETURN_REASONS.map((r) => (
+                  <Chip key={r.code} label={r.label} selected={reason === r.code}
+                    onPress={() => setReason(r.code)} />
+                ))}
+              </View>
+            )}
             <TextInput value={description} onChangeText={setDescription} multiline maxLength={2000}
               placeholder="Describe the problem (optional)" placeholderTextColor={theme.textMuted}
               style={[input, { minHeight: 90, textAlignVertical: "top" }]} />

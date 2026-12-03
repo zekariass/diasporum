@@ -13,6 +13,10 @@ import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { createShopApi } from "../services/shop-api";
@@ -75,23 +79,37 @@ export default function OpenCaseScreen() {
           </View>
 
           <ThemedText type="subtitle" style={{ color: theme.text }}>What went wrong?</ThemedText>
-          <View style={{ gap: 4 }}>
-            {CASE_REASONS.map((r) => {
-              const selected = reason === r.code;
-              return (
-                <Pressable key={r.code} onPress={() => setReason(r.code)}
-                  accessibilityRole="radio" accessibilityState={{ selected }}
-                  style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 }}>
-                  <Ionicons name={selected ? "radio-button-on" : "radio-button-off"} size={20}
-                    color={selected ? theme.primary : theme.textMuted} />
-                  <View style={{ flex: 1 }}>
-                    <ThemedText style={{ color: theme.text }}>{r.label}</ThemedText>
-                    <ThemedText type="small" style={{ color: theme.textSecondary }}>{r.hint}</ThemedText>
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
+          {needsOptionSheet(CASE_REASONS.length) ? (
+            <OptionSheetField
+              title="What went wrong?"
+              options={CASE_REASONS.map((r) => ({
+                id: r.code,
+                label: r.label,
+                sublabel: r.hint,
+              }))}
+              value={reason}
+              onChange={(code) => setReason(code as CaseReasonCode | null)}
+              clearLabel="No reason selected"
+            />
+          ) : (
+            <View style={{ gap: 4 }}>
+              {CASE_REASONS.map((r) => {
+                const selected = reason === r.code;
+                return (
+                  <Pressable key={r.code} onPress={() => setReason(r.code)}
+                    accessibilityRole="radio" accessibilityState={{ selected }}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 }}>
+                    <Ionicons name={selected ? "radio-button-on" : "radio-button-off"} size={20}
+                      color={selected ? theme.primary : theme.textMuted} />
+                    <View style={{ flex: 1 }}>
+                      <ThemedText style={{ color: theme.text }}>{r.label}</ThemedText>
+                      <ThemedText type="small" style={{ color: theme.textSecondary }}>{r.hint}</ThemedText>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
 
           <ThemedText type="subtitle" style={{ color: theme.text }}>Your statement</ThemedText>
           <TextInput value={statement} onChangeText={setStatement} multiline maxLength={MAX_CASE_TEXT}

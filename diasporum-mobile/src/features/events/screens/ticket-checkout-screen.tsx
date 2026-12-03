@@ -1,6 +1,11 @@
 /**
  * TicketCheckoutScreen — reservation → order → payment.
- * Route: /(app)/events/checkout/[reservationId]?eventId&expiresAt&ticketTypeId&quantity&promo
+ * Route: /(app)/events/checkout/[reservationId]?eventId&expiresAt&ticketTypeId&quantity&promo&orderId
+ *
+ * `orderId` is set when the event page found an order already in flight for
+ * this hold (the buyer left checkout and came back): the screen then skips
+ * review and reopens that order via POST /ticket-orders/{id}/resume, which
+ * returns a fresh clientSecret.
  *
  * 1. Review: ticket type × quantity, promo code, hold countdown (reservation
  *    expiresAt). "Continue" → POST /ticket-orders with a client-generated
@@ -67,6 +72,7 @@ export default function TicketCheckoutScreen() {
     ticketTypeId: string;
     quantity: string;
     promo?: string;
+    orderId?: string;
   }>();
   const reservationId = params.reservationId;
   const eventId = params.eventId;
@@ -82,6 +88,7 @@ export default function TicketCheckoutScreen() {
   const [promo, setPromo] = useState(params.promo ?? "");
   const [order, setOrder] = useState<TicketOrder | null>(null);
   const [phase, setPhase] = useState<Phase>("review");
+  const [resuming, setResuming] = useState(Boolean(params.orderId));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [promoError, setPromoError] = useState<string | null>(null);
@@ -100,6 +107,14 @@ export default function TicketCheckoutScreen() {
     };
   }, []);
 
+  const applyOrder = useCallback((o: TicketOrder) => {
+    orderRef.current = o;
+    setOrder(o);
+    if (o.status === "PAID") setPhase("paid");
+    else if (o.status === "PAYMENT_PENDING" || o.status === "RESERVED") setPhase("order");
+    else setPhase("closed");
+  }, []);
+
   useEffect(() => {
     Promise.all([
       eventApi.eventDetail(eventId).catch(() => null),
@@ -109,21 +124,38 @@ export default function TicketCheckoutScreen() {
         setEventTitle(detail.event.title);
         setEventWhen(formatEventDate(detail.event.startsAt, detail.event.timezone));
       }
-      setTicketType(types?.items.find((t) => t.id === params.ticketTypeId) ?? null);
+      const wanted = params.ticketTypeId ?? orderRef.current?.ticketTypeId;
+      setTicketType(types?.items.find((t) => t.id === wanted) ?? null);
     });
   }, [eventApi, ticketApi, eventId, params.ticketTypeId]);
+
+  // Reopened checkout: the hold already has an order — skip review and load
+  // it (the resume call also returns a fresh clientSecret for paying).
+  useEffect(() => {
+    const orderId = params.orderId;
+    if (!orderId) return;
+    let cancelled = false;
+    ticketApi
+      .resumeOrder(orderId)
+      .then((o) => {
+        if (!cancelled) applyOrder(o);
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setError(friendlyTicketMessage(e, "Couldn't reopen your order. Please try again."));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setResuming(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [params.orderId, ticketApi, applyOrder]);
 
   // The header back / Cancel buttons release the hold (or cancel the order).
   // A system back gesture just leaves: the server expires the hold on its
   // own (reservation TTL), so inventory is never stranded.
-
-  const applyOrder = useCallback((o: TicketOrder) => {
-    orderRef.current = o;
-    setOrder(o);
-    if (o.status === "PAID") setPhase("paid");
-    else if (o.status === "PAYMENT_PENDING" || o.status === "RESERVED") setPhase("order");
-    else setPhase("closed");
-  }, []);
 
   const expiresAt = order?.expiresAt ?? params.expiresAt;
   const secondsLeft = useCountdown(phase === "review" || phase === "order" ? expiresAt : null);
@@ -147,6 +179,15 @@ export default function TicketCheckoutScreen() {
       const code = ticketErrorCode(e);
       if (code === "RESERVATION_EXPIRED") {
         setPhase("expired");
+      } else if (code === "RESERVATION_IN_CHECKOUT") {
+        // This hold already became an order elsewhere — reopen it.
+        try {
+          const r = await ticketApi.resumeCheckout(eventId);
+          if (r.orderId) applyOrder(await ticketApi.resumeOrder(r.orderId));
+          else setError(friendlyTicketMessage(e, "Couldn't create your order. Please try again."));
+        } catch {
+          setError(friendlyTicketMessage(e, "Couldn't create your order. Please try again."));
+        }
       } else if (code && PROMO_ERRORS.has(code)) {
         setPromoError(friendlyTicketMessage(e));
       } else {
@@ -234,6 +275,16 @@ export default function TicketCheckoutScreen() {
     phase === "order" && order != null && order.status === "PAYMENT_PENDING" && order.totalAmount > 0;
 
   // ---------------- terminal states ----------------
+  if (resuming) {
+    return (
+      <Frame title="Checkout" subtitle={eventTitle ?? undefined} onBack={backToEvent}>
+        <View style={s.centerBlock}>
+          <ActivityIndicator color={theme.primary} />
+        </View>
+      </Frame>
+    );
+  }
+
   if (phase === "expired" || holdExpired) {
     return (
       <Frame title="Hold expired" onBack={backToEvent}>

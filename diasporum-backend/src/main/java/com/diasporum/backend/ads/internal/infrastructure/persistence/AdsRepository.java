@@ -12,6 +12,8 @@ import com.diasporum.backend.ads.internal.domain.AdModels.CreativeView;
 import com.diasporum.backend.ads.internal.domain.AdModels.LedgerEntryView;
 import com.diasporum.backend.ads.internal.domain.AdModels.MetricRow;
 import com.diasporum.backend.ads.internal.domain.AdModels.PlacementView;
+import com.diasporum.backend.ads.internal.domain.AdModels.RateCardRow;
+import com.diasporum.backend.ads.internal.domain.AdModels.RateCardView;
 import com.diasporum.backend.ads.internal.domain.AdModels.TargetInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.TargetView;
 import java.sql.ResultSet;
@@ -123,7 +125,7 @@ public class AdsRepository {
     public record EligibleRow(UUID campaignId, UUID creativeId, String format, String headline,
             String primaryText, String description, String ctaCode, String ctaLabel, String ctaUrl,
             Map<String, Object> attributes, String sourceType, UUID sourceId, UUID individualUserId,
-            UUID businessAccountId) {
+            UUID businessAccountId, UUID feedPostId) {
     }
 
     /** Viewer context for one eligibility query. */
@@ -185,6 +187,53 @@ public class AdsRepository {
                         + " WHERE id=? AND is_active",
                 (rs, i) -> new CommunityGeo(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getObject(3, UUID.class)), communityId).stream().findFirst();
+    }
+
+    // ------------------------------------------------------------------ rate cards
+
+    /**
+     * The active rate row for one market+model in an active currency. A null
+     * {@code countryId} reads the global default row (IS NOT DISTINCT FROM).
+     */
+    public Optional<RateCardRow> rateCard(UUID countryId, String chargeModel) {
+        return jdbc.query("SELECT r.id,r.country_id,r.charge_model,r.rate_minor,r.currency_code"
+                        + " FROM ad_rate_cards r JOIN currencies cu ON cu.currency_code=r.currency_code AND cu.is_active"
+                        + " WHERE r.country_id IS NOT DISTINCT FROM ? AND r.charge_model=? AND r.is_active",
+                (rs, i) -> new RateCardRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getString(3), rs.getLong(4), rs.getString(5)), countryId, chargeModel)
+                .stream().findFirst();
+    }
+
+    /** Every rate row for the admin list, global defaults first, then by country and model. */
+    public List<RateCardView> rateCards() {
+        return jdbc.query("SELECT r.id,r.country_id,c.name,r.charge_model,r.rate_minor,r.currency_code,r.is_active,"
+                        + "r.created_at,r.updated_at FROM ad_rate_cards r LEFT JOIN countries c ON c.id=r.country_id"
+                        + " ORDER BY r.country_id NULLS FIRST,r.charge_model",
+                (rs, i) -> new RateCardView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getString(3), rs.getString(4), rs.getLong(5), rs.getString(6), rs.getBoolean(7),
+                        instant(rs, 8), instant(rs, 9)));
+    }
+
+    public Optional<RateCardView> rateCardView(UUID id) {
+        return jdbc.query("SELECT r.id,r.country_id,c.name,r.charge_model,r.rate_minor,r.currency_code,r.is_active,"
+                        + "r.created_at,r.updated_at FROM ad_rate_cards r LEFT JOIN countries c ON c.id=r.country_id"
+                        + " WHERE r.id=?",
+                (rs, i) -> new RateCardView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getString(3), rs.getString(4), rs.getLong(5), rs.getString(6), rs.getBoolean(7),
+                        instant(rs, 8), instant(rs, 9)), id).stream().findFirst();
+    }
+
+    public UUID insertRateCard(UUID countryId, String chargeModel, long rateMinor, String currencyCode) {
+        return jdbc.queryForObject("INSERT INTO ad_rate_cards(country_id,charge_model,rate_minor,currency_code)"
+                + " VALUES(?,?,?,?) RETURNING id", UUID.class, countryId, chargeModel, rateMinor, currencyCode);
+    }
+
+    public void updateRateCard(UUID id, long rateMinor, boolean active) {
+        jdbc.update("UPDATE ad_rate_cards SET rate_minor=?,is_active=? WHERE id=?", rateMinor, active, id);
+    }
+
+    public void deleteRateCard(UUID id) {
+        jdbc.update("DELETE FROM ad_rate_cards WHERE id=?", id);
     }
 
     // ------------------------------------------------------------------ campaigns
@@ -268,7 +317,7 @@ public class AdsRepository {
                         creatives(id)));
     }
 
-    /** Summaries (no placements/targets/creatives) for the advertiser's own campaigns. */
+    /** List rows for the advertiser's own campaigns — creatives embedded, placements/targets not. */
     public List<CampaignView> campaignsOf(UUID userId, Collection<UUID> businessIds, String status) {
         List<Object> args = new ArrayList<>();
         StringBuilder sql = new StringBuilder("SELECT " + VIEW_COLS + " FROM ad_campaigns c WHERE (c.individual_user_id=?");
@@ -283,7 +332,16 @@ public class AdsRepository {
             args.add(status);
         }
         sql.append(" ORDER BY c.created_at DESC,c.id DESC LIMIT 200");
-        return jdbc.query(sql.toString(), (rs, i) -> view(rs), args.toArray());
+        List<CampaignView> rows = jdbc.query(sql.toString(), (rs, i) -> view(rs), args.toArray());
+        Map<UUID, List<CreativeView>> creatives = creativesFor(rows.stream().map(CampaignView::id).toList());
+        return rows.stream().map(v -> new CampaignView(v.id(), v.individualUserId(), v.businessAccountId(), v.name(),
+                v.description(), v.campaignKind(), v.objective(), v.pricingModel(), v.chargeModel(),
+                v.bidAmountMinor(), v.currencyCode(), v.fixedFeeAmountMinor(), v.budgetLimitMinor(),
+                v.dailyBudgetLimitMinor(), v.startsAt(), v.endsAt(), v.timezone(),
+                v.frequencyCapCount(), v.frequencyCapWindowHours(), v.status(), v.rejectionReason(),
+                v.totalImpressions(), v.totalClicks(), v.totalSpendMinor(), v.fundedMinor(),
+                v.availableMinor(), v.createdAt(), v.updatedAt(), v.placements(), v.targets(),
+                creatives.getOrDefault(v.id(), List.of()))).toList();
     }
 
     public List<CampaignView> reviewQueue() {
@@ -375,18 +433,31 @@ public class AdsRepository {
     }
 
     public Optional<CreativeRow> creative(UUID id, boolean lock) {
-        return jdbc.query("SELECT id,campaign_id,creative_type,format,status,headline FROM ad_creatives WHERE id=?"
-                        + (lock ? " FOR UPDATE" : ""),
+        return jdbc.query("SELECT id,campaign_id,creative_type,format,status,headline,feed_post_id"
+                        + " FROM ad_creatives WHERE id=?" + (lock ? " FOR UPDATE" : ""),
                 (rs, i) -> new CreativeRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                        rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6)), id)
+                        rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6),
+                        rs.getObject(7, UUID.class)), id)
                 .stream().findFirst();
     }
 
     public List<CreativeRow> creativeRows(UUID campaignId) {
-        return jdbc.query("SELECT id,campaign_id,creative_type,format,status,headline FROM ad_creatives"
-                        + " WHERE campaign_id=? ORDER BY created_at,id",
+        return jdbc.query("SELECT id,campaign_id,creative_type,format,status,headline,feed_post_id"
+                        + " FROM ad_creatives WHERE campaign_id=? ORDER BY created_at,id",
                 (rs, i) -> new CreativeRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                        rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6)), campaignId);
+                        rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6),
+                        rs.getObject(7, UUID.class)), campaignId);
+    }
+
+    /** Links (or clears) the hidden backing post of a dedicated creative. */
+    public void setCreativeFeedPost(UUID creativeId, UUID feedPostId) {
+        jdbc.update("UPDATE ad_creatives SET feed_post_id=? WHERE id=?", feedPostId, creativeId);
+    }
+
+    /** Backing posts of every creative in the campaign (for deletion). */
+    public List<UUID> creativeFeedPostIds(UUID campaignId) {
+        return jdbc.queryForList("SELECT feed_post_id FROM ad_creatives"
+                + " WHERE campaign_id=? AND feed_post_id IS NOT NULL", UUID.class, campaignId);
     }
 
     public void setCreativeStatus(UUID id, String status) {
@@ -426,24 +497,37 @@ public class AdsRepository {
     }
 
     public List<CreativeView> creatives(UUID campaignId) {
+        return creativesFor(List.of(campaignId)).getOrDefault(campaignId, List.of());
+    }
+
+    /** Creatives for many campaigns in two queries, grouped by campaign — avoids N+1 on list views. */
+    public Map<UUID, List<CreativeView>> creativesFor(Collection<UUID> campaignIds) {
+        if (campaignIds.isEmpty()) return Map.of();
+        String in = placeholders(campaignIds.size());
+        Object[] args = campaignIds.toArray();
         Map<UUID, List<AssetView>> assets = new LinkedHashMap<>();
         jdbc.query("SELECT a.creative_id,a.media_asset_id,a.asset_role,a.display_order FROM ad_creative_assets a"
-                + " JOIN ad_creatives c ON c.id=a.creative_id WHERE c.campaign_id=? ORDER BY a.creative_id,"
+                + " JOIN ad_creatives c ON c.id=a.creative_id WHERE c.campaign_id IN (" + in + ") ORDER BY a.creative_id,"
                 + "a.display_order", rs -> {
                     assets.computeIfAbsent(rs.getObject(1, UUID.class), k -> new ArrayList<>())
                             .add(new AssetView(rs.getObject(2, UUID.class), rs.getString(3), rs.getInt(4), null));
-                }, campaignId);
-        return jdbc.query("SELECT c.id,c.campaign_id,c.name,c.creative_type,c.format,c.headline,c.primary_text,"
-                        + "c.description,c.call_to_action_code,c.call_to_action_url,c.language_code,c.attributes::text,"
-                        + "c.status,c.rejection_reason,s.source_type,s.source_id FROM ad_creatives c"
-                        + " LEFT JOIN ad_creative_sources s ON s.creative_id=c.id WHERE c.campaign_id=?"
-                        + " ORDER BY c.created_at,c.id",
-                (rs, i) -> new CreativeView(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                        rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7),
-                        rs.getString(8), rs.getString(9), rs.getString(10), rs.getString(11), map(rs.getString(12)),
-                        rs.getString(13), rs.getString(14),
-                        assets.getOrDefault(rs.getObject(1, UUID.class), List.of()), rs.getString(15),
-                        rs.getObject(16, UUID.class)), campaignId);
+                }, args);
+        Map<UUID, List<CreativeView>> result = new LinkedHashMap<>();
+        jdbc.query("SELECT c.id,c.campaign_id,c.name,c.creative_type,c.format,c.headline,c.primary_text,"
+                + "c.description,c.call_to_action_code,c.call_to_action_url,c.language_code,c.attributes::text,"
+                + "c.status,c.rejection_reason,s.source_type,s.source_id FROM ad_creatives c"
+                + " LEFT JOIN ad_creative_sources s ON s.creative_id=c.id WHERE c.campaign_id IN (" + in + ")"
+                + " ORDER BY c.campaign_id,c.created_at,c.id", rs -> {
+                    UUID campaignId = rs.getObject(2, UUID.class);
+                    CreativeView view = new CreativeView(rs.getObject(1, UUID.class), campaignId,
+                            rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7),
+                            rs.getString(8), rs.getString(9), rs.getString(10), rs.getString(11), map(rs.getString(12)),
+                            rs.getString(13), rs.getString(14),
+                            assets.getOrDefault(rs.getObject(1, UUID.class), List.of()), rs.getString(15),
+                            rs.getObject(16, UUID.class));
+                    result.computeIfAbsent(campaignId, k -> new ArrayList<>()).add(view);
+                }, args);
+        return result;
     }
 
     public Map<UUID, List<AssetView>> assetsFor(Collection<UUID> creativeIds) {
@@ -526,7 +610,7 @@ public class AdsRepository {
         StringBuilder sql = new StringBuilder("SELECT * FROM (SELECT DISTINCT ON (c.id) c.id AS campaign_id,"
                 + "cr.id AS creative_id,cr.format,cr.headline,cr.primary_text,cr.description,cr.call_to_action_code,"
                 + "cta.display_label AS cta_label,cr.call_to_action_url,cr.attributes::text AS attributes,"
-                + "s.source_type,s.source_id,c.individual_user_id,c.business_account_id"
+                + "s.source_type,s.source_id,c.individual_user_id,c.business_account_id,cr.feed_post_id"
                 + " FROM ad_campaigns c"
                 + " JOIN ad_campaign_placements cp ON cp.campaign_id=c.id AND cp.placement_type_id=?"
                 + " JOIN ad_creatives cr ON cr.campaign_id=c.id AND cr.status='APPROVED' AND cr.format=?"
@@ -573,7 +657,8 @@ public class AdsRepository {
                 rs.getString("primary_text"), rs.getString("description"), rs.getString("call_to_action_code"),
                 rs.getString("cta_label"), rs.getString("call_to_action_url"), map(rs.getString("attributes")),
                 rs.getString("source_type"), rs.getObject("source_id", UUID.class),
-                rs.getObject("individual_user_id", UUID.class), rs.getObject("business_account_id", UUID.class)),
+                rs.getObject("individual_user_id", UUID.class), rs.getObject("business_account_id", UUID.class),
+                rs.getObject("feed_post_id", UUID.class)),
                 args.toArray());
     }
 

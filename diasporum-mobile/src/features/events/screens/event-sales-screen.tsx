@@ -23,7 +23,6 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -39,8 +38,11 @@ import { safeBack } from "@/core/navigation/safe-back";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
-import { Sheet } from "@/shared/components/sheet";
 import { BrandColors } from "@/shared/theme/colors";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { ReasonSheet, type ReasonPrompt } from "../components/reason-sheet";
@@ -550,7 +552,20 @@ export default function EventSalesScreen() {
               <ThemedText style={styles.cardText} themeColor="textSecondary">
                 {payoutStatusLine(summary.payout, currency)}
               </ThemedText>
-              {usableAccounts.length > 1 ? (
+              {needsOptionSheet(usableAccounts.length) ? (
+                <OptionSheetField
+                  title="Pay out to"
+                  options={usableAccounts.map((a) => ({
+                    id: a.id,
+                    label: payoutAccountLabel(a),
+                  }))}
+                  value={account?.id ?? null}
+                  onChange={(id) => {
+                    if (id != null) setAccountId(id);
+                  }}
+                  clearable={false}
+                />
+              ) : usableAccounts.length > 1 ? (
                 <View style={styles.accountChips}>
                   {usableAccounts.map((a) => (
                     <Pressable

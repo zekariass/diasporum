@@ -10,6 +10,10 @@ import { LoadingScreen } from "@/shared/components/loading-screen";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -275,23 +279,55 @@ export default function SellerProductEditorScreen() {
             </View>
 
             <ThemedText type="small" style={{ color: theme.textSecondary }}>Category</ThemedText>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {categoryMissing && product ? (
-                <Chip label={product.categoryName} selected={categoryId === product.categoryId}
-                  onPress={() => setCategoryId(product.categoryId)} />
-              ) : null}
-              {categories.map((c) => (
-                <Chip key={c.id} label={c.name} selected={categoryId === c.id}
-                  onPress={() => setCategoryId(c.id)} />
-              ))}
-            </View>
+            {needsOptionSheet(
+              categories.length + (categoryMissing && product ? 1 : 0),
+            ) ? (
+              <OptionSheetField
+                title="Category"
+                options={[
+                  ...(categoryMissing && product
+                    ? [{ id: product.categoryId, label: product.categoryName }]
+                    : []),
+                  ...categories.map((c) => ({ id: c.id, label: c.name })),
+                ]}
+                value={categoryId}
+                onChange={setCategoryId}
+                required
+              />
+            ) : (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {categoryMissing && product ? (
+                  <Chip label={product.categoryName} selected={categoryId === product.categoryId}
+                    onPress={() => setCategoryId(product.categoryId)} />
+                ) : null}
+                {categories.map((c) => (
+                  <Chip key={c.id} label={c.name} selected={categoryId === c.id}
+                    onPress={() => setCategoryId(c.id)} />
+                ))}
+              </View>
+            )}
             <ThemedText type="small" style={{ color: theme.textSecondary }}>Condition</ThemedText>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {CONDITIONS.map((c) => (
-                <Chip key={c} label={c.replaceAll("_", " ").toLowerCase()} selected={condition === c}
-                  onPress={() => setCondition(c)} />
-              ))}
-            </View>
+            {needsOptionSheet(CONDITIONS.length) ? (
+              <OptionSheetField
+                title="Condition"
+                options={CONDITIONS.map((c) => ({
+                  id: c,
+                  label: c.replaceAll("_", " ").toLowerCase(),
+                }))}
+                value={condition}
+                onChange={(c) => {
+                  if (c != null) setCondition(c);
+                }}
+                clearable={false}
+              />
+            ) : (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {CONDITIONS.map((c) => (
+                  <Chip key={c} label={c.replaceAll("_", " ").toLowerCase()} selected={condition === c}
+                    onPress={() => setCondition(c)} />
+                ))}
+              </View>
+            )}
 
             {/* Product-level attributes defined by the chosen category (color, material…) */}
             {productDefs.map((d) => (
@@ -300,16 +336,33 @@ export default function SellerProductEditorScreen() {
                   {d.displayName}{d.required ? " *" : ""}
                 </ThemedText>
                 {d.dataType === "ENUM" ? (
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                    {d.options.map((o) => (
-                      <Chip key={o.id} label={o.displayValue}
-                        selected={productAttrs[d.attributeKey] === o.optionKey}
-                        onPress={() => setProductAttrs((c) => ({
+                  needsOptionSheet(d.options.length) ? (
+                    <OptionSheetField
+                      title={d.displayName}
+                      options={d.options.map((o) => ({
+                        id: o.optionKey,
+                        label: o.displayValue,
+                      }))}
+                      value={productAttrs[d.attributeKey] || null}
+                      onChange={(optionKey) =>
+                        setProductAttrs((c) => ({
                           ...c,
-                          [d.attributeKey]: c[d.attributeKey] === o.optionKey ? "" : o.optionKey,
-                        }))} />
-                    ))}
-                  </View>
+                          [d.attributeKey]: optionKey ?? "",
+                        }))
+                      }
+                    />
+                  ) : (
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                      {d.options.map((o) => (
+                        <Chip key={o.id} label={o.displayValue}
+                          selected={productAttrs[d.attributeKey] === o.optionKey}
+                          onPress={() => setProductAttrs((c) => ({
+                            ...c,
+                            [d.attributeKey]: c[d.attributeKey] === o.optionKey ? "" : o.optionKey,
+                          }))} />
+                      ))}
+                    </View>
+                  )
                 ) : d.dataType === "BOOLEAN" ? (
                   <View style={{ flexDirection: "row", gap: 8 }}>
                     {(["true", "false"] as const).map((b) => (

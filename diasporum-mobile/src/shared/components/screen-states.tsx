@@ -2,7 +2,7 @@
  * Shared list-screen states for the social surfaces (people, messages,
  * notifications, profiles): a pulsing row skeleton, a centred icon + copy
  * state with an optional action (empty / error / retry), and a count badge.
- * Everything is themed via useTheme / Spacing / BrandColors.
+ * Everything is themed via useTheme / Spacing / TextStyles.
  */
 
 import React, { useEffect, useState, type ComponentProps } from "react";
@@ -18,7 +18,7 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
@@ -105,18 +105,13 @@ export function StateView({
   testID?: string;
 }) {
   const theme = useTheme();
-  const disc =
-    tone === "error"
-      ? theme.errorSurface
-      : tone === "primary"
-        ? theme.primarySurface
-        : theme.backgroundElement;
-  const iconColor =
-    tone === "error" ? theme.error : tone === "primary" ? theme.primary : theme.textSecondary;
+  // Social design system: bare 32 pt hero icon, no tinted disc
+  // (docs/design/social/SOCIAL_COMPONENT_GUIDELINES.md §20).
+  const iconColor = tone === "error" ? theme.error : theme.textSecondary;
   return (
     <View style={[styles.state, style]} testID={testID}>
-      <View style={[styles.stateIcon, { backgroundColor: disc }]}>
-        <Ionicons name={icon} size={30} color={iconColor} />
+      <View style={styles.stateIcon}>
+        <Ionicons name={icon} size={32} color={iconColor} />
       </View>
       <ThemedText style={styles.stateTitle}>{title}</ThemedText>
       {body ? (
@@ -129,15 +124,17 @@ export function StateView({
           onPress={onAction}
           style={({ pressed }) => [
             styles.primaryBtn,
-            { backgroundColor: BrandColors.primary },
+            { backgroundColor: theme.primary },
             pressed && styles.pressed,
           ]}
           accessibilityRole="button"
         >
           {actionIcon ? (
-            <Ionicons name={actionIcon} size={17} color={BrandColors.white} />
+            <Ionicons name={actionIcon} size={17} color={theme.onPrimary} />
           ) : null}
-          <ThemedText style={styles.primaryText}>{actionLabel}</ThemedText>
+          <ThemedText style={[styles.primaryText, { color: theme.onPrimary }]}>
+            {actionLabel}
+          </ThemedText>
         </Pressable>
       ) : null}
       {secondaryLabel && onSecondary ? (
@@ -169,14 +166,17 @@ export function CountBadge({
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }) {
+  const theme = useTheme();
   if (count <= 0) return null;
   return (
     <View
-      style={[styles.badge, { backgroundColor: BrandColors.primary }, style]}
+      style={[styles.badge, { backgroundColor: theme.primary }, style]}
       testID={testID}
       accessibilityLabel={`${count} unread`}
     >
-      <ThemedText style={styles.badgeText}>{count > 99 ? "99+" : count}</ThemedText>
+      <ThemedText style={[styles.badgeText, { color: theme.onPrimary }]} maxFontSizeMultiplier={1.2}>
+        {count > 99 ? "99+" : count}
+      </ThemedText>
     </View>
   );
 }
@@ -201,15 +201,12 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   stateIcon: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: Spacing.one,
   },
-  stateTitle: { fontSize: 18, lineHeight: 24, fontWeight: "700", textAlign: "center" },
-  stateBody: { fontSize: 14, lineHeight: 21, textAlign: "center", maxWidth: 300 },
+  stateTitle: { ...TextStyles.headline, textAlign: "center" },
+  stateBody: { ...TextStyles.body, textAlign: "center", maxWidth: 300 },
   primaryBtn: {
     minHeight: 44,
     flexDirection: "row",
@@ -219,7 +216,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     borderRadius: BorderRadius.full,
   },
-  primaryText: { color: BrandColors.white, fontWeight: "700", fontSize: 14 },
+  primaryText: { ...TextStyles.button },
   secondaryBtn: {
     marginTop: Spacing.two,
     paddingHorizontal: Spacing.three,
@@ -227,7 +224,7 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.full,
     borderWidth: 1,
   },
-  secondaryText: { fontSize: 13, fontWeight: "700" },
+  secondaryText: { ...TextStyles.buttonSmall },
   pressed: { opacity: 0.65 },
   badge: {
     minWidth: 20,
@@ -237,5 +234,5 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  badgeText: { color: BrandColors.white, fontSize: 11, lineHeight: 14, fontWeight: "800" },
+  badgeText: { ...TextStyles.badge },
 });

@@ -24,6 +24,11 @@ public class MatchmakingProfileService {
             "LONG_TERM_DATING", "NOT_SURE_YET");
     private static final Set<String> MARITAL = Set.of("NEVER_MARRIED", "MARRIED", "SEPARATED",
             "DIVORCED", "WIDOWED", "OTHER", "PREFER_NOT_TO_SAY");
+    /** Options offered in profile create/edit. MARRIED stays valid so rows
+     *  stored before it was delisted can be re-saved, but it is never offered
+     *  as a new pick. */
+    private static final Set<String> MARITAL_CHOICES = Set.of("NEVER_MARRIED", "SEPARATED",
+            "DIVORCED", "WIDOWED", "OTHER", "PREFER_NOT_TO_SAY");
     private static final Set<String> WANTS_CHILDREN = Set.of("YES", "NO", "UNSURE",
             "PREFER_NOT_TO_SAY");
     private static final Set<String> HABITS = Set.of("NO", "OCCASIONALLY", "YES",
@@ -38,7 +43,7 @@ public class MatchmakingProfileService {
     static java.util.Map<String, List<com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ReferenceOption>> profileOptions() {
         return java.util.Map.of(
                 "education", choices(EDUCATION),
-                "intentions", choices(INTENTIONS), "marital", choices(MARITAL),
+                "intentions", choices(INTENTIONS), "marital", choices(MARITAL_CHOICES),
                 "wantsChildren", choices(WANTS_CHILDREN), "habits", choices(HABITS),
                 "activity", choices(ACTIVITY), "timeline", choices(TIMELINE),
                 "religionImportance", choices(RELIGION_IMPORTANCE));

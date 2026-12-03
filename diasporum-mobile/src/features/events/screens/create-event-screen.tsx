@@ -29,6 +29,17 @@ import { useSession } from "@/core/session/session-provider";
 import { createEventApi } from "../services/event-api";
 import { createBusinessApi } from "@/features/business/services/business-api";
 import type { BusinessAccount } from "@/features/business/types/business-types";
+import { CommunityAudienceSelector } from "@/features/communities/components/community-audience-selector";
+import { useJoinedCommunities } from "@/features/communities/hooks/use-joined-communities";
+import type {
+  CommunityRef,
+  CommunityTargeting,
+} from "@/features/communities/types/community-targeting.types";
+import { validateTargeting } from "@/features/communities/utils/community-targeting.utils";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { BrandColors } from "@/shared/theme/colors";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
@@ -38,9 +49,14 @@ import {
   initialFormState,
   uploadCover,
   validateEventForm,
+  EVENT_AUDIENCE_LABELS,
+  EVENT_AUDIENCE_MODES,
 } from "../components/event-form";
 import type { EventFormState } from "../components/event-form";
-import type { EventCategory } from "../types/event-types";
+import type {
+  EventCategory,
+  VisibilityScope,
+} from "../types/event-types";
 import { formatEventDate, zonedToUtc } from "../utils/event-time";
 
 type Step = 0 | 1 | 2;
@@ -87,12 +103,21 @@ export default function CreateEventScreen() {
   const [error, setError] = useState<string | null>(null);
 
   // ---- audience step state ----
-  const [communities, setCommunities] = useState<
-    { id: string; name: string; destinationCountryId: string | null }[]
-  >([]);
-  const [communityId, setCommunityId] = useState<string | null>(
-    session?.activeCommunityId ?? null,
+  // The organising community is one of the user's ACTIVE memberships — the
+  // selector derives that list from the session (no extra fetches).
+  const joined = useJoinedCommunities();
+  const [audience, setAudience] = useState<CommunityTargeting | null>(() =>
+    session?.activeCommunityId
+      ? { mode: "PRIMARY_COMMUNITY", communityId: session.activeCommunityId }
+      : null,
   );
+  const [community, setCommunity] = useState<CommunityRef | null>(
+    () =>
+      joined.communities.find(
+        (c) => c.id === session?.activeCommunityId,
+      ) ?? null,
+  );
+  const communityId = community?.id ?? null;
   const [accounts, setAccounts] = useState<BusinessAccount[]>([]);
   const [businessAccountId, setBusinessAccountId] = useState<string | null>(
     null,
@@ -102,26 +127,15 @@ export default function CreateEventScreen() {
   const [categories, setCategories] = useState<EventCategory[]>([]);
   const [audienceLoading, setAudienceLoading] = useState(true);
 
-  // Resolve membership community names + business accounts + event categories.
+  // Business accounts + event categories (community options come from session).
   useEffect(() => {
     let cancelled = false;
-    const contexts = session?.access?.communities ?? [];
-    const communityRows = (session?.memberships ?? [])
-      .filter((m) => m.status === "ACTIVE")
-      .map((m) => contexts.find((c) => c.communityId === m.communityId))
-      .filter((c): c is NonNullable<typeof c> => c != null)
-      .map((c) => ({
-        id: c.communityId,
-        name: c.communityName,
-        destinationCountryId: c.destinationCountryId,
-      }));
     Promise.all([
       businessApi.accounts().catch(() => ({ items: [] })),
       eventApi.categories().catch(() => ({ items: [] })),
     ])
       .then(([accountsRes, categoriesRes]) => {
         if (cancelled) return;
-        setCommunities(communityRows);
         setAccounts(accountsRes.items.filter((a) => a.status === "ACTIVE"));
         setCategories(categoriesRes.items);
         setAudienceLoading(false);
@@ -136,7 +150,7 @@ export default function CreateEventScreen() {
   }, []);
 
   // Topic categories depend on the chosen community's destination country.
-  const selectedCommunity = communities.find((c) => c.id === communityId);
+  const selectedCommunity = community;
   useEffect(() => {
     const countryId = selectedCommunity?.destinationCountryId;
     let cancelled = false;
@@ -158,21 +172,62 @@ export default function CreateEventScreen() {
     };
   }, [eventApi, selectedCommunity?.destinationCountryId]);
 
-  // Changing the community also resets the optional topic selection —
-  // done in the event handler, not an effect (set-state-in-effect).
-  const selectCommunity = useCallback((id: string) => {
-    setCommunityId(id);
-    setTopicCategoryId(null);
-  }, []);
-
   const onChange = useCallback((patch: Partial<EventFormState>) => {
     setForm((prev) => ({ ...prev, ...patch }));
   }, []);
 
+  /**
+   * Maps the audience targeting onto the event contract: the radio decides the
+   * distribution scope; the host stays the active community for the dynamic
+   * scopes and becomes the first pick under SELECTED_COMMUNITIES. Changing the
+   * host also resets the optional topic selection (it is country-scoped) —
+   * done in the handler, not an effect (set-state-in-effect).
+   */
+  const onAudienceChange = useCallback(
+    (t: CommunityTargeting) => {
+      setAudience(t);
+      const refFor = (id: string | undefined) =>
+        joined.communities.find((c) => c.id === id) ?? null;
+      const activeRef = refFor(session?.activeCommunityId ?? undefined);
+      let host: CommunityRef | null;
+      let scope: VisibilityScope;
+      let communityIds: string[] = [];
+      switch (t.mode) {
+        case "PRIMARY_COMMUNITY":
+          host = refFor(t.communityId) ?? activeRef;
+          scope = "COMMUNITY";
+          break;
+        case "ALL_SAME_ORIGIN":
+          host = activeRef;
+          scope = "ORIGIN";
+          break;
+        case "ALL_SAME_CURRENT_COUNTRY":
+          host = activeRef;
+          scope = "COUNTRY";
+          break;
+        case "SELECTED_COMMUNITIES":
+          communityIds = t.communityIds;
+          host = refFor(t.communityIds[0]) ?? activeRef;
+          scope = "SELECTED_COMMUNITIES";
+          break;
+      }
+      setCommunity((prev) => {
+        if (prev?.id !== host?.id) setTopicCategoryId(null);
+        return host;
+      });
+      onChange({ visibilityScope: scope, communityIds });
+    },
+    [joined.communities, session?.activeCommunityId, onChange],
+  );
+
   const next = useCallback(() => {
     if (step === 0) {
-      if (!communityId) {
-        setError("Choose the community this event belongs to.");
+      const targetingError = validateTargeting(audience);
+      if (targetingError || !communityId) {
+        setError(
+          targetingError ??
+              "Choose the community this event belongs to.",
+        );
         return;
       }
     }
@@ -194,7 +249,7 @@ export default function CreateEventScreen() {
     }
     setError(null);
     setStep((s) => (s < 2 ? ((s + 1) as Step) : s));
-  }, [step, communityId, form]);
+  }, [step, communityId, form, audience]);
 
   const submit = useCallback(
     async (draft: boolean) => {
@@ -234,6 +289,10 @@ export default function CreateEventScreen() {
         const created = await eventApi.createEvent({
           communityId,
           visibilityScope: form.visibilityScope,
+          communityIds:
+            form.visibilityScope === "SELECTED_COMMUNITIES"
+              ? form.communityIds
+              : undefined,
           categoryId: form.categoryId as string,
           countryTopicCategoryId: topicCategoryId ?? undefined,
           title: form.title.trim(),
@@ -304,7 +363,13 @@ export default function CreateEventScreen() {
       ["Organizer", organizerName],
       [
         "Visibility",
-        form.visibilityScope === "COUNTRY" ? "Country" : "Community",
+        form.visibilityScope === "COUNTRY"
+          ? "Whole country"
+          : form.visibilityScope === "ORIGIN"
+            ? "All same-origin communities"
+            : form.visibilityScope === "SELECTED_COMMUNITIES"
+              ? `${form.communityIds.length} selected`
+              : "Community",
       ],
       ["Topic", topics.find((t) => t.id === topicCategoryId)?.name ?? "None"],
       ["Category", categoryName],
@@ -407,31 +472,37 @@ export default function CreateEventScreen() {
             showsVerticalScrollIndicator={false}
           >
             <PickerSection
-              icon="people-outline"
-              title="Community"
-              subtitle="Choose where your event will live."
+              icon="earth-outline"
+              title="Audience"
+              subtitle="Choose who can see and join this event."
             >
-              {audienceLoading ? (
+              {joined.loading || audienceLoading ? (
                 <View style={s.loadingRow}>
                   <ActivityIndicator size="small" color={theme.primary} />
                   <ThemedText themeColor="textSecondary" style={s.loadingText}>
                     Loading your communities…
                   </ThemedText>
                 </View>
-              ) : communities.length === 0 ? (
+              ) : joined.communities.length === 0 ? (
                 <ThemedText themeColor="textSecondary" style={s.emptyText}>
                   You are not a member of any community.
                 </ThemedText>
               ) : (
-                communities.map((community) => (
-                  <OptionRow
-                    key={community.id}
-                    icon="people-outline"
-                    label={community.name}
-                    selected={communityId === community.id}
-                    onPress={() => selectCommunity(community.id)}
-                  />
-                ))
+                <CommunityAudienceSelector
+                  value={audience}
+                  onChange={onAudienceChange}
+                  modes={EVENT_AUDIENCE_MODES}
+                  labels={{
+                    ...EVENT_AUDIENCE_LABELS,
+                    SELECTED_COMMUNITIES: {
+                      label: "Select communities",
+                      description:
+                        "Pick one or more of your communities — the first becomes the organising community.",
+                    },
+                  }}
+                  communities={joined.communities}
+                  pickerTitle="Choose communities"
+                />
               )}
             </PickerSection>
 
@@ -440,23 +511,41 @@ export default function CreateEventScreen() {
               title="Host as"
               subtitle="Publish personally or for a business you manage."
             >
-              <OptionRow
-                icon="person-outline"
-                label="You (personal)"
-                sublabel="Your personal profile"
-                selected={businessAccountId === null}
-                onPress={() => setBusinessAccountId(null)}
-              />
-              {accounts.map((account) => (
-                <OptionRow
-                  key={account.id}
-                  icon="briefcase-outline"
-                  label={account.accountName}
-                  sublabel={account.role}
-                  selected={businessAccountId === account.id}
-                  onPress={() => setBusinessAccountId(account.id)}
+              {needsOptionSheet(accounts.length + 1) ? (
+                <OptionSheetField
+                  title="Host as"
+                  options={accounts.map((account) => ({
+                    id: account.id,
+                    label: account.accountName,
+                    sublabel: account.role,
+                    icon: "briefcase-outline",
+                  }))}
+                  value={businessAccountId}
+                  onChange={setBusinessAccountId}
+                  clearLabel="You (personal)"
+                  placeholder="You (personal)"
                 />
-              ))}
+              ) : (
+                <>
+                  <OptionRow
+                    icon="person-outline"
+                    label="You (personal)"
+                    sublabel="Your personal profile"
+                    selected={businessAccountId === null}
+                    onPress={() => setBusinessAccountId(null)}
+                  />
+                  {accounts.map((account) => (
+                    <OptionRow
+                      key={account.id}
+                      icon="briefcase-outline"
+                      label={account.accountName}
+                      sublabel={account.role}
+                      selected={businessAccountId === account.id}
+                      onPress={() => setBusinessAccountId(account.id)}
+                    />
+                  ))}
+                </>
+              )}
             </PickerSection>
 
             {topics.length > 0 && (
@@ -465,21 +554,38 @@ export default function CreateEventScreen() {
                 title="Topic (optional)"
                 subtitle="Help the right people discover your event."
               >
-                <OptionRow
-                  icon="remove-circle-outline"
-                  label="None"
-                  selected={topicCategoryId === null}
-                  onPress={() => setTopicCategoryId(null)}
-                />
-                {topics.map((topic) => (
-                  <OptionRow
-                    key={topic.id}
-                    icon="pricetag-outline"
-                    label={topic.name}
-                    selected={topicCategoryId === topic.id}
-                    onPress={() => setTopicCategoryId(topic.id)}
+                {needsOptionSheet(topics.length + 1) ? (
+                  <OptionSheetField
+                    title="Topic"
+                    options={topics.map((topic) => ({
+                      id: topic.id,
+                      label: topic.name,
+                      icon: "pricetag-outline",
+                    }))}
+                    value={topicCategoryId}
+                    onChange={setTopicCategoryId}
+                    clearLabel="None"
+                    placeholder="None"
                   />
-                ))}
+                ) : (
+                  <>
+                    <OptionRow
+                      icon="remove-circle-outline"
+                      label="None"
+                      selected={topicCategoryId === null}
+                      onPress={() => setTopicCategoryId(null)}
+                    />
+                    {topics.map((topic) => (
+                      <OptionRow
+                        key={topic.id}
+                        icon="pricetag-outline"
+                        label={topic.name}
+                        selected={topicCategoryId === topic.id}
+                        onPress={() => setTopicCategoryId(topic.id)}
+                      />
+                    ))}
+                  </>
+                )}
               </PickerSection>
             )}
           </ScrollView>
@@ -487,7 +593,12 @@ export default function CreateEventScreen() {
 
         {step === 1 && (
           <View style={s.formWrap}>
-            <EventForm state={form} onChange={onChange} />
+            <EventForm
+              state={form}
+              onChange={onChange}
+              organisingCommunity={community}
+              hideVisibilityScope
+            />
           </View>
         )}
 

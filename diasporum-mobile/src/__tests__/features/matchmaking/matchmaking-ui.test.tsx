@@ -73,7 +73,12 @@ jest.mock("expo-location", () => ({
   getCurrentPositionAsync: jest.fn(),
 }));
 jest.mock("expo-router", () => ({
-  router: { push: jest.fn(), replace: jest.fn(), back: jest.fn() },
+  router: {
+    push: jest.fn(),
+    replace: jest.fn(),
+    back: jest.fn(),
+    canGoBack: jest.fn(() => true),
+  },
   useLocalSearchParams: () => mockRouteParams,
   useFocusEffect: (callback: () => void) =>
     jest.requireActual("react").useEffect(callback, [callback]),
@@ -349,7 +354,7 @@ describe("Dating entry — server-driven eligibility", () => {
     mockGets(ELIGIBLE);
     await mount(<MatchmakingEntryScreen />);
     expect(await screen.findByText("Ada, 36")).toBeTruthy();
-    const swipeTab = screen.getByLabelText("Swipe mode");
+    const swipeTab = screen.getByLabelText("Discover mode");
     expect(swipeTab.props.accessibilityState?.selected).toBe(true);
     expect(jest.mocked(router.replace)).not.toHaveBeenCalled();
   });
@@ -538,7 +543,7 @@ describe("Dating entry — server-driven eligibility", () => {
 });
 
 describe("Discovery — swipe and browse modes", () => {
-  it("uses the compact header, persistent actions, and Dating bottom navigation", async () => {
+  it("uses the shared header, persistent actions, and Dating bottom navigation", async () => {
     mockClient.get.mockImplementation((path: string) => {
       if (path.startsWith("/api/v1/matchmaking/discover")) {
         return Promise.resolve({ items: [candidate], nextCursor: null });
@@ -549,32 +554,49 @@ describe("Discovery — swipe and browse modes", () => {
     await mount(<DiscoveryScreen />);
     expect(await screen.findByText("Ada, 36")).toBeTruthy();
 
-    expect(screen.queryByText("Dating")).toBeNull();
-    expect(
-      screen.queryByText("Meet people who share your direction"),
-    ).toBeNull();
-    expect(screen.queryByText("Swipe")).toBeNull();
-    expect(screen.queryByText("Browse")).toBeNull();
+    // Shared header: brand + Dating title, notifications bell, filter.
+    expect(screen.getByText("Dating")).toBeTruthy();
+    expect(screen.getByLabelText("Notifications")).toBeTruthy();
     expect(screen.getByLabelText("Discovery preferences")).toBeTruthy();
+
+    // Discover/Browse mode selector with Discover active.
+    expect(screen.getAllByText("Discover").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Browse").length).toBeGreaterThan(0);
+    expect(
+      screen.getByLabelText("Discover mode").props.accessibilityState
+        ?.selected,
+    ).toBe(true);
+
+    // Exactly three discovery actions — no Super Like / Boost / Star.
     expect(screen.getByLabelText("Rewind latest swipe")).toBeTruthy();
     expect(screen.getByLabelText("Pass on Ada")).toBeTruthy();
     expect(screen.getByLabelText("Like Ada")).toBeTruthy();
-    expect(screen.getByText("Discover")).toBeTruthy();
+    expect(screen.queryByLabelText(/super like|boost|star/i)).toBeNull();
+
+    // Dating bottom navigation keeps Messages as its own destination.
     expect(screen.getByText("Matches")).toBeTruthy();
     expect(screen.getByLabelText("Dating messages")).toBeTruthy();
     expect(screen.getByText("Likes")).toBeTruthy();
     expect(screen.getByText("Profile")).toBeTruthy();
 
-    await fireEvent.press(screen.getByLabelText("Dating matches"));
+    await fireEvent.press(screen.getByLabelText("Notifications"));
     expect(jest.mocked(router.push)).toHaveBeenCalledWith(
+      "/(app)/notifications",
+    );
+    await fireEvent.press(screen.getByLabelText("Discovery preferences"));
+    expect(jest.mocked(router.push)).toHaveBeenCalledWith(
+      "/(app)/matchmaking/preferences",
+    );
+    await fireEvent.press(screen.getByLabelText("Dating matches"));
+    expect(jest.mocked(router.replace)).toHaveBeenCalledWith(
       "/(app)/matchmaking/matches",
     );
     await fireEvent.press(screen.getByLabelText("Dating messages"));
-    expect(jest.mocked(router.push)).toHaveBeenCalledWith(
-      "/(app)/(tabs)/messages",
+    expect(jest.mocked(router.replace)).toHaveBeenCalledWith(
+      "/(app)/matchmaking/messages",
     );
     await fireEvent.press(screen.getByLabelText("Dating profile"));
-    expect(jest.mocked(router.push)).toHaveBeenCalledWith(
+    expect(jest.mocked(router.replace)).toHaveBeenCalledWith(
       "/(app)/matchmaking/profile",
     );
   });
@@ -640,7 +662,8 @@ describe("Discovery — swipe and browse modes", () => {
         ?.selected,
     ).toBe(true);
     expect(
-      screen.getByLabelText("Swipe mode").props.accessibilityState?.selected,
+      screen.getByLabelText("Discover mode").props.accessibilityState
+        ?.selected,
     ).toBe(false);
   });
 
@@ -653,7 +676,7 @@ describe("Discovery — swipe and browse modes", () => {
     });
     await mount(<DiscoveryScreen />);
     expect(
-      (await screen.findByLabelText("Swipe mode")).props.accessibilityState
+      (await screen.findByLabelText("Discover mode")).props.accessibilityState
         ?.selected,
     ).toBe(true);
     expect(await screen.findByText("Ada, 36")).toBeTruthy();
@@ -668,9 +691,10 @@ describe("Discovery — swipe and browse modes", () => {
       screen.getByLabelText("Browse mode").props.accessibilityState?.selected,
     ).toBe(true);
     expect(await screen.findByLabelText("Like Ada")).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("Swipe mode"));
+    await fireEvent.press(screen.getByLabelText("Discover mode"));
     expect(
-      screen.getByLabelText("Swipe mode").props.accessibilityState?.selected,
+      screen.getByLabelText("Discover mode").props.accessibilityState
+        ?.selected,
     ).toBe(true);
     expect(discoverCalls()).toBe(initialCalls);
   });
@@ -713,7 +737,7 @@ describe("Discovery — swipe and browse modes", () => {
     );
   });
 
-  it("records a pass in browse mode", async () => {
+  it("likes from a browse card and removes it — browse has no Pass control", async () => {
     mockClient.get.mockImplementation((path: string) => {
       if (path.startsWith("/api/v1/matchmaking/discover")) {
         return Promise.resolve({ items: [candidate], nextCursor: null });
@@ -721,7 +745,7 @@ describe("Discovery — swipe and browse modes", () => {
       return Promise.resolve({ items: [], nextCursor: null });
     });
     mockClient.post.mockResolvedValue({
-      action: "PASS",
+      action: "LIKE",
       status: "ACTIVE",
       matched: false,
       matchId: null,
@@ -729,13 +753,15 @@ describe("Discovery — swipe and browse modes", () => {
     });
     await mount(<DiscoveryScreen />);
     await fireEvent.press(await screen.findByLabelText("Browse mode"));
-    await fireEvent.press(await screen.findByLabelText("Pass on Ada"), {
+
+    expect(screen.queryByLabelText("Pass on Ada")).toBeNull();
+    await fireEvent.press(await screen.findByLabelText("Like Ada"), {
       stopPropagation: jest.fn(),
     });
     await waitFor(() =>
       expect(mockClient.post).toHaveBeenCalledWith(
         "/api/v1/matchmaking/swipes",
-        { targetUserId: "u2", action: "PASS" },
+        { targetUserId: "u2", action: "LIKE" },
         { authenticated: true },
       ),
     );
@@ -774,12 +800,13 @@ describe("Discovery — swipe and browse modes", () => {
     ).toHaveLength(2);
   });
 
-  it("shows the active profile details below the swipe card and opens the full profile", async () => {
+  it("overlays card info and opens the full profile from the info control", async () => {
     const detailedCandidate = {
       ...candidate,
       bio: "Building a meaningful life with someone kind.",
       interests: ["Travel", "Food"],
       publicLocation: "Lisbon",
+      educationLevel: "POSTGRADUATE",
     };
     mockClient.get.mockImplementation((path: string) => {
       if (path.startsWith("/api/v1/matchmaking/discover")) {
@@ -793,10 +820,15 @@ describe("Discovery — swipe and browse modes", () => {
 
     await mount(<DiscoveryScreen />);
 
-    expect(await screen.findByText("About Ada")).toBeTruthy();
-    expect(screen.getByText("At a glance")).toBeTruthy();
-    expect(screen.getAllByText("Travel").length).toBeGreaterThan(0);
-    await fireEvent.press(screen.getByLabelText("View Ada's profile"));
+    expect(await screen.findByText("Ada, 36")).toBeTruthy();
+    expect(screen.getByText("Lisbon")).toBeTruthy();
+    expect(screen.getByText("Engineer")).toBeTruthy();
+    expect(screen.getByText("Postgraduate")).toBeTruthy();
+    // The detailed sections live on the profile route, not under the card.
+    expect(screen.queryByText("About Ada")).toBeNull();
+    await fireEvent.press(
+      screen.getAllByLabelText("View Ada's profile")[0],
+    );
     expect(jest.mocked(router.push)).toHaveBeenCalledWith(
       "/(app)/matchmaking/profile/u2",
     );
@@ -1070,13 +1102,12 @@ describe("Setup wizard — step-by-step profile creation", () => {
     await fireEvent.press(screen.getByLabelText("Marriage"));
     await continueWizard();
 
-    // Step 4 — marital status rows.
+    // Step 4 — marital status (7 options → opens the option sheet).
     expect(
       await screen.findByLabelText("Profile question 4 of 14"),
     ).toBeTruthy();
-    await fireEvent.press(
-      screen.getByLabelText("Marital status: Never married"),
-    );
+    await fireEvent.press(screen.getByLabelText("Marital status: choose"));
+    await fireEvent.press(await screen.findByLabelText("Never married"));
     await continueWizard();
 
     // Step 5 — children.

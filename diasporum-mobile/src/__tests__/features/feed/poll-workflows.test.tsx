@@ -52,9 +52,48 @@ const mockFeedApi = {
   sharePost: jest.fn(),
 };
 
+const mockCategories = [
+  {
+    id: "cat-general",
+    countryId: "country-1",
+    name: "General",
+    slug: "general",
+    description: null,
+    colorToken: "slate",
+    iconKey: "chatbubbles-outline",
+    sortOrder: 1,
+    active: true,
+    categoryCode: "GENERAL",
+  },
+  {
+    id: "cat-help",
+    countryId: "country-1",
+    name: "Help",
+    slug: "help",
+    description: null,
+    colorToken: "teal",
+    iconKey: "hand-left-outline",
+    sortOrder: 3,
+    active: true,
+    categoryCode: "HELP",
+  },
+  {
+    id: "cat-poll",
+    countryId: "country-1",
+    name: "Poll",
+    slug: "poll",
+    description: null,
+    colorToken: "amber",
+    iconKey: "stats-chart-outline",
+    sortOrder: 4,
+    active: true,
+    categoryCode: "POLL",
+  },
+];
+
 const mockFeedState = {
   items: [] as FeedItem[],
-  categories: [],
+  categories: mockCategories as never[],
   categoryId: null,
   postType: null,
   loading: false,
@@ -138,8 +177,6 @@ function makePoll(overrides: Partial<Poll> = {}): Poll {
     closesAt: null,
     closedAt: null,
     allowMultiple: false,
-    allowVoteChange: false,
-    allowVoteWithdraw: false,
     anonymousVoting: false,
     maxOptions: 10,
     resultsVisibility: "IMMEDIATE",
@@ -189,6 +226,7 @@ function makePost(overrides: Partial<PostRow> = {}): PostRow {
     targetMode: "SINGLE_COMMUNITY",
     ctaLabel: null,
     ctaUrl: null,
+    sponsored: false,
     ...overrides,
   };
 }
@@ -318,9 +356,12 @@ describe("Poll creation and deep link", () => {
     mockParams = { mode: "poll" };
     await mount(<CreatePostScreen />);
 
-    expect(await screen.findByLabelText("Category Social")).toBeTruthy();
-    expect(screen.queryByLabelText("Category Archived")).toBeNull();
-    await fireEvent.press(screen.getByLabelText("Category Social"));
+    // Categories live in the OptionPicker bottom sheet — open it, verify only
+    // the active category is listed, and pick it.
+    await fireEvent.press(await screen.findByRole("combobox"));
+    expect(await screen.findByLabelText("Social")).toBeTruthy();
+    expect(screen.queryByLabelText("Archived")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Social"));
     await fireEvent.changeText(
       screen.getByLabelText("Question (required)"),
       "  Which venue?  ",
@@ -333,13 +374,10 @@ describe("Poll creation and deep link", () => {
       screen.getByLabelText("Option 2 (required)"),
       " Park ",
     );
+    // Voting rules live inside the collapsed "Poll settings" section.
+    await fireEvent.press(screen.getByLabelText("Poll settings"));
     await fireEvent(
-      screen.getByLabelText("Allow multiple selections"),
-      "valueChange",
-      true,
-    );
-    await fireEvent(
-      screen.getByLabelText("Allow vote changes"),
+      screen.getByLabelText("Multiple selections"),
       "valueChange",
       true,
     );
@@ -355,8 +393,6 @@ describe("Poll creation and deep link", () => {
           options: ["Hall", "Park"],
           maxOptions: 20,
           allowMultiple: true,
-          allowVoteChange: true,
-          allowVoteWithdraw: false,
           anonymousVoting: false,
           resultsVisibility: "IMMEDIATE",
         }),
@@ -366,10 +402,15 @@ describe("Poll creation and deep link", () => {
   });
 
   it("blocks creation without a FEED category", async () => {
+    // The form auto-defaults to the first active category, so "no category"
+    // means the community has none available.
+    mockFeedApi.feedCategories.mockResolvedValue({ items: [] });
     mockParams = { mode: "poll" };
     await mount(<CreatePostScreen />);
 
-    await screen.findByLabelText("Category Social");
+    expect(
+      await screen.findByText("No active FEED categories are available."),
+    ).toBeTruthy();
     await fireEvent.changeText(
       screen.getByLabelText("Question (required)"),
       "Which venue?",
@@ -382,9 +423,9 @@ describe("Poll creation and deep link", () => {
       screen.getByLabelText("Option 2 (required)"),
       "Park",
     );
-    await fireEvent.press(screen.getByLabelText("Publish poll"));
 
-    expect(await screen.findByText("Choose a FEED category.")).toBeTruthy();
+    // The publish button stays disabled while the required category is unset.
+    expect(screen.getByLabelText("Publish poll")).not.toBeEnabled();
     expect(mockFeedApi.createPoll).not.toHaveBeenCalled();
   });
 
@@ -393,8 +434,8 @@ describe("Poll creation and deep link", () => {
     mockFeedApi.createPoll.mockRejectedValue(new Error("network"));
     await mount(<CreatePostScreen />);
 
-    await screen.findByLabelText("Category Social");
-    await fireEvent.press(screen.getByLabelText("Category Social"));
+    await fireEvent.press(await screen.findByRole("combobox"));
+    await fireEvent.press(await screen.findByLabelText("Social"));
     await fireEvent.changeText(
       screen.getByLabelText("Question (required)"),
       "Keep this question",
@@ -542,7 +583,10 @@ describe("Feed Poll workflows", () => {
     expect(screen.queryByLabelText("Like")).toBeNull();
     expect(screen.queryByLabelText("0 replies")).toBeNull();
     expect(screen.getByLabelText("Share post")).toBeTruthy();
-    expect(screen.getByLabelText("Save post")).toBeTruthy();
+    // Save moved out of the action row — it lives in the ⋯ dropdown only.
+    expect(screen.queryByLabelText("Save post")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Post options"));
+    expect(await screen.findByLabelText("Save post")).toBeTruthy();
     expect(mockFeedState.react).not.toHaveBeenCalled();
   });
 
@@ -579,18 +623,18 @@ describe("Feed Poll workflows", () => {
     expect(mockFeedState.refresh).not.toHaveBeenCalled();
   });
 
-  it("filters the feed to polls from the Polls tab instead of opening the composer", async () => {
+  it("filters the feed by category from the category bar instead of opening the composer", async () => {
     await mount(<HomeFeedScreen />);
-    await fireEvent.press(screen.getByLabelText("Polls"));
+    await fireEvent.press(screen.getByLabelText("Poll"));
     await waitFor(() =>
-      expect(mockFeedState.setPostType).toHaveBeenCalledWith("POLL"),
+      expect(mockFeedState.setCategory).toHaveBeenCalledWith("cat-poll"),
     );
     expect(mockRouter.push).not.toHaveBeenCalledWith(
-      "/(app)/posts/create?mode=poll",
+      "/(app)/posts/create?categoryCode=POLL",
     );
     await fireEvent.press(screen.getByLabelText("Help"));
     await waitFor(() =>
-      expect(mockFeedState.setPostType).toHaveBeenCalledWith("COMMUNITY_HELP"),
+      expect(mockFeedState.setCategory).toHaveBeenCalledWith("cat-help"),
     );
   });
 
@@ -738,11 +782,14 @@ describe("Post detail engagement", () => {
     );
     await mount(<PostDetailScreen />);
 
+    // Save lives in the ⋯ dropdown, not the action row.
+    await fireEvent.press(await screen.findByLabelText("Post options"));
     await fireEvent.press(await screen.findByLabelText("Save post"));
     await waitFor(() =>
       expect(mockFeedApi.save).toHaveBeenCalledWith("post-1"),
     );
 
+    await fireEvent.press(await screen.findByLabelText("Post options"));
     await fireEvent.press(await screen.findByLabelText("Unsave post"));
     await waitFor(() =>
       expect(mockFeedApi.unsave).toHaveBeenCalledWith("post-1"),

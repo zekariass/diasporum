@@ -41,6 +41,7 @@ const slot: AdSlot = {
   sourceId: null,
   assets: [],
   attributes: {},
+  engagementPostId: null,
 };
 
 beforeEach(() => jest.clearAllMocks());

@@ -21,7 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class BusinessAccountService {
 
     private static final String SELECT_ACCOUNT = "SELECT a.id,a.account_name,a.status,"
-            + "m.role_key,a.created_at,"
+            + "m.role_key,a.created_at,a.show_staff_identity,"
             + "(SELECT count(*) FROM business_listings b"
             + " WHERE b.business_account_id=a.id AND b.deleted_at IS NULL) AS profile_count "
             + "FROM business_accounts a JOIN business_account_members m"
@@ -46,6 +46,7 @@ public class BusinessAccountService {
         return new AccountRow(rs.getObject("id", UUID.class),
                 rs.getString("account_name"), rs.getString("status"),
                 rs.getString("role_key"), rs.getLong("profile_count"),
+                rs.getBoolean("show_staff_identity"),
                 rs.getTimestamp("created_at").toInstant());
     }
 
@@ -180,12 +181,29 @@ public class BusinessAccountService {
                 ? p.displayName() : p.username();
     }
 
+    /**
+     * Updates customer-facing messaging behaviour. Currently the single
+     * staff-attribution preference: when enabled the counterparty may see the
+     * acting member's display name and role alongside the business identity.
+     * Audited as ACCOUNT_UPDATED by the lifecycle trigger.
+     */
+    @Transactional
+    public BusinessWorkspaceView updateMessagingSettings(UUID userId,
+            UUID accountId, boolean showStaffIdentity) {
+        membership.requireActiveCapability(userId, accountId,
+                Capabilities::manageSettings);
+        jdbc.update("UPDATE business_accounts SET show_staff_identity=?,"
+                + " updated_by_user_id=? WHERE id=?",
+                showStaffIdentity, userId, accountId);
+        return workspace(userId, accountId);
+    }
+
     @Transactional(readOnly = true)
     public BusinessWorkspaceView workspace(UUID userId, UUID accountId) {
         AccountRow account = accountForMember(userId, accountId);
         return new BusinessWorkspaceView(account.id(), account.accountName(),
                 account.status(), account.role(), account.profileCount(),
-                account.createdAt(),
+                account.createdAt(), account.showStaffIdentity(),
                 BusinessAccountAuthorization.capabilitiesFor(account.role()));
     }
 
@@ -214,7 +232,8 @@ public class BusinessAccountService {
     }
 
     private record AccountRow(UUID id, String accountName, String status,
-            String role, long profileCount, Instant createdAt) {
+            String role, long profileCount, boolean showStaffIdentity,
+            Instant createdAt) {
         BusinessAccountView toView() {
             return new BusinessAccountView(id, accountName, status, role,
                     profileCount, createdAt);
@@ -231,7 +250,7 @@ public class BusinessAccountService {
 
     public record BusinessWorkspaceView(UUID id, String accountName, String status,
             String role, long profileCount, Instant createdAt,
-            Capabilities capabilities) {
+            boolean showStaffIdentity, Capabilities capabilities) {
     }
 
     public record AuditEventView(UUID id, String actionKey, String reason,

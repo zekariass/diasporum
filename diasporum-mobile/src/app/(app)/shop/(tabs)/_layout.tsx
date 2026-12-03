@@ -17,9 +17,8 @@ import {
   ShopTabButton,
   useShopTabBarStyle,
 } from "@/features/shop/components/shop-bottom-nav";
-import { SHOP_CONTEXT_TYPES } from "@/features/shop/types/shop-types";
 
-/** Unread count across shop-context conversations — drives the Inbox badge. */
+/** Unread count across shop-mailbox conversations — drives the Inbox badge. */
 function useShopUnread() {
   const { apiClient } = useSession();
   const api = useMemo(() => createMessagingApi(apiClient), [apiClient]);
@@ -29,14 +28,10 @@ function useShopUnread() {
     useCallback(() => {
       let cancelled = false;
       api
-        .conversations()
-        .then((page) => {
+        .unreadCount({ mailbox: ["SHOP"] })
+        .then((count) => {
           if (cancelled) return;
-          setUnread(
-            page.items
-              .filter((c) => SHOP_CONTEXT_TYPES.has(c.contextType))
-              .reduce((sum, c) => sum + c.unreadCount, 0),
-          );
+          setUnread(count.messages);
         })
         .catch(() => {});
       return () => {

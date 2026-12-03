@@ -66,7 +66,8 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
 
   const load = useCallback(async () => {
     const [m, n] = await Promise.allSettled([
-      messaging.unreadCount(),
+      // Dating conversations badge in their own section, not here.
+      messaging.unreadCount({ excludeMailbox: ["DATING"] }),
       notifications.unreadCount(),
     ]);
     if (m.status === "fulfilled") setMessagesUnread(m.value.total);

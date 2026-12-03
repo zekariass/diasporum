@@ -1,6 +1,6 @@
 /**
  * EventsBottomNav — Eventbrite-style events tab bar pinned to the bottom
- * of the events screens: Discover / Saved / Tickets / Account.
+ * of the events screens: Discover / Saved / Create / Tickets / Account.
  * Rendered as a normal (non-absolute) child at the end of each screen's
  * SafeAreaView so list content always sits above it.
  */
@@ -18,7 +18,6 @@ import { Spacing } from "@/shared/theme/spacing";
 
 export type EventsTab =
   | "discover"
-  | "posts"
   | "saved"
   | "tickets"
   | "account";
@@ -36,13 +35,6 @@ const TABS: {
     icon: "home-outline",
     iconActive: "home",
     href: "/(app)/events",
-  },
-  {
-    key: "posts",
-    label: "Posts",
-    icon: "newspaper-outline",
-    iconActive: "newspaper",
-    href: "/(app)/(tabs)",
   },
   {
     key: "saved",
@@ -84,38 +76,69 @@ export function EventsBottomNav({ active }: { active?: EventsTab }) {
         },
       ]}
     >
-      {TABS.map((tab) => {
-        const isActive = tab.key === active;
-        return (
-          <Pressable
-            key={tab.key}
-            onPress={() => router.replace(tab.href as never)}
-            accessibilityRole="tab"
-            accessibilityLabel={tab.label}
-            accessibilityState={{ selected: isActive }}
-            style={s.tab}
-          >
-            <Ionicons
-              name={isActive ? tab.iconActive : tab.icon}
-              size={22}
-              color={isActive ? BrandColors.primary : theme.textSecondary}
-            />
-            <ThemedText
-              style={[
-                s.tabLabel,
-                {
-                  color: isActive ? BrandColors.primary : theme.textSecondary,
-                  fontWeight: isActive ? "700" : "500",
-                },
-              ]}
-            >
-              {tab.label}
-            </ThemedText>
-          </Pressable>
-        );
-      })}
+      {TABS.slice(0, 2).map((tab) => (
+        <TabItem key={tab.key} tab={tab} active={active === tab.key} />
+      ))}
+
+      {/* Center create action — same pill treatment as the feed tab bar. */}
+      <View style={s.createWrap}>
+        <Pressable
+          onPress={() => router.push("/(app)/events/create" as never)}
+          accessibilityRole="button"
+          accessibilityLabel="Create event"
+          style={({ pressed }) => [
+            s.createBtn,
+            { backgroundColor: theme.backgroundElement },
+            pressed && s.createPressed,
+          ]}
+        >
+          <Ionicons name="add" size={24} color={theme.text} />
+        </Pressable>
+        <ThemedText style={[s.tabLabel, { color: theme.textSecondary }]}>
+          Create
+        </ThemedText>
+      </View>
+
+      {TABS.slice(2).map((tab) => (
+        <TabItem key={tab.key} tab={tab} active={active === tab.key} />
+      ))}
     </View>
   );
+
+  function TabItem({
+    tab,
+    active: isActive,
+  }: {
+    tab: (typeof TABS)[number];
+    active: boolean;
+  }) {
+    return (
+      <Pressable
+        onPress={() => router.replace(tab.href as never)}
+        accessibilityRole="tab"
+        accessibilityLabel={tab.label}
+        accessibilityState={{ selected: isActive }}
+        style={s.tab}
+      >
+        <Ionicons
+          name={isActive ? tab.iconActive : tab.icon}
+          size={22}
+          color={isActive ? BrandColors.primary : theme.textSecondary}
+        />
+        <ThemedText
+          style={[
+            s.tabLabel,
+            {
+              color: isActive ? BrandColors.primary : theme.textSecondary,
+              fontWeight: isActive ? "700" : "500",
+            },
+          ]}
+        >
+          {tab.label}
+        </ThemedText>
+      </Pressable>
+    );
+  }
 }
 
 const s = StyleSheet.create({
@@ -126,4 +149,13 @@ const s = StyleSheet.create({
   },
   tab: { flex: 1, alignItems: "center", gap: 2 },
   tabLabel: { fontSize: 11 },
+  createWrap: { flex: 1, alignItems: "center", gap: 2 },
+  createBtn: {
+    width: 56,
+    height: 36,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  createPressed: { opacity: 0.7, transform: [{ scale: 0.96 }] },
 });

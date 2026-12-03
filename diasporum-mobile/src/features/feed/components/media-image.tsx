@@ -5,16 +5,10 @@
  */
 
 import React, { useCallback, useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  Image,
-  StyleSheet,
-  View,
-  type ImageLoadEvent,
-} from "react-native";
+import { StyleSheet, View } from "react-native";
+import { Image, type ImageLoadEventData } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "@/core/session/session-provider";
-import { BrandColors } from "@/shared/theme/colors";
 import { useTheme } from "@/hooks/use-theme";
 import {
   getAvatarUrl,
@@ -38,9 +32,17 @@ interface Props {
   userId?: string;
   /** Fires once the bitmap loads — lets callers size the frame to the real aspect ratio. */
   onDimensions?: (width: number, height: number) => void;
+  accessibilityLabel?: string;
 }
 
-export function MediaImage({ mediaId, style, feed, userId, onDimensions }: Props) {
+export function MediaImage({
+  mediaId,
+  style,
+  feed,
+  userId,
+  onDimensions,
+  accessibilityLabel = "Post image",
+}: Props) {
   const theme = useTheme();
   const { apiClient } = useSession();
   // Warm-cache init — skips the placeholder frame entirely when the signed
@@ -97,8 +99,9 @@ export function MediaImage({ mediaId, style, feed, userId, onDimensions }: Props
   }, [retried, apiClient, mediaId, feed, userId]);
 
   const handleLoad = useCallback(
-    (e: ImageLoadEvent) => {
-      const { width, height } = e.nativeEvent.source;
+    (e: ImageLoadEventData) => {
+      const width = e.source?.width ?? 0;
+      const height = e.source?.height ?? 0;
       if (width > 0 && height > 0) onDimensions?.(width, height);
     },
     [onDimensions],
@@ -118,24 +121,27 @@ export function MediaImage({ mediaId, style, feed, userId, onDimensions }: Props
     );
   }
   if (loading || !uri) {
+    // Neutral frame of the final shape — no spinner, no layout shift.
     return (
       <View
         style={[
           styles.placeholder,
           style,
-          { backgroundColor: theme.backgroundElement },
+          { backgroundColor: theme.mediaPlaceholder },
         ]}
-      >
-        <ActivityIndicator size="small" color={BrandColors.primary} />
-      </View>
+      />
     );
   }
   return (
     <Image
-      source={{ uri }}
-      style={[styles.image, style]}
-      resizeMode="cover"
-      accessibilityLabel="Post image"
+      // Signed URLs rotate; key the disk cache by the stable media identity.
+      source={{ uri, cacheKey: userId ? `avatar:${userId}:${mediaId}` : mediaId }}
+      recyclingKey={mediaId}
+      cachePolicy="memory-disk"
+      transition={120}
+      contentFit="cover"
+      style={[styles.image, { backgroundColor: theme.mediaPlaceholder }, style]}
+      accessibilityLabel={accessibilityLabel}
       onError={handleError}
       onLoad={handleLoad}
     />

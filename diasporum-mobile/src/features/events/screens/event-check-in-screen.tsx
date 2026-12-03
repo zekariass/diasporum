@@ -2,8 +2,10 @@
  * EventCheckInScreen — door scanner for organisers and event staff
  * (route: /(app)/events/check-in/[id]).
  *
- * - Camera QR scanning (expo-camera) with repeat-scan suppression, a torch
- *   toggle and a manual "enter code" fallback.
+ * - Camera QR scanning (expo-camera): the camera pauses as soon as a code is
+ *   captured — so one QR can't fire repeated check-ins — and staff tap
+ *   "Scan next ticket" to reopen it. Torch toggle and a manual "enter code"
+ *   fallback.
  * - Each scan shows a large colour-coded outcome: checked in (holder + ticket
  *   type), already checked in (and when), or why the ticket is not valid.
  * - "Checked in / sold" counter from the sales summary, plus recent scans.
@@ -15,6 +17,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Linking,
   Pressable,
   ScrollView,
@@ -79,6 +82,7 @@ export default function EventCheckInScreen() {
   const [title, setTitle] = useState("");
   const [counts, setCounts] = useState<{ checkedIn: number; sold: number } | null>(null);
   const [focused, setFocused] = useState(true);
+  const [scanning, setScanning] = useState(true);
   const [torch, setTorch] = useState(false);
   const [code, setCode] = useState("");
   const [current, setCurrent] = useState<ScanView | null>(null);
@@ -180,6 +184,10 @@ export default function EventCheckInScreen() {
       if (kind === "qr" && isRepeatScan(last.current, value, now)) return;
       last.current = { code: value, at: now };
       busy.current = true;
+      if (kind === "qr") {
+        setScanning(false);
+        setTorch(false);
+      }
       const scan: TicketScan = {
         eventId: id,
         deviceId,
@@ -219,6 +227,8 @@ export default function EventCheckInScreen() {
     [api, deviceId, id, remember, syncQueue],
   );
 
+  const scanNext = useCallback(() => setScanning(true), []);
+
   // ── render ────────────────────────────────────────────────────────────────
 
   let camera: React.ReactNode;
@@ -239,6 +249,27 @@ export default function EventCheckInScreen() {
           onAction={() => (permission.canAskAgain ? void requestPermission() : void Linking.openSettings())}
           style={styles.permission}
         />
+      </View>
+    );
+  } else if (!scanning) {
+    camera = (
+      <View style={[styles.camera, styles.cameraState, { backgroundColor: BrandColors.black }]}>
+        {current ? (
+          <View style={styles.pausedCard}>
+            <ResultCard view={current} />
+          </View>
+        ) : (
+          <ActivityIndicator size="large" color={BrandColors.white} accessibilityLabel="Checking ticket" />
+        )}
+        <Pressable
+          onPress={scanNext}
+          style={styles.nextBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Scan next ticket"
+        >
+          <Ionicons name="qr-code-outline" size={18} color={BrandColors.white} />
+          <ThemedText style={styles.nextBtnText}>Scan next ticket</ThemedText>
+        </Pressable>
       </View>
     );
   } else {
@@ -304,11 +335,11 @@ export default function EventCheckInScreen() {
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           {camera}
 
-          {current ? <ResultCard view={current} /> : (
+          {scanning && current ? <ResultCard view={current} /> : scanning ? (
             <ThemedText style={styles.hint} themeColor="textSecondary">
               Point the camera at the QR code on the ticket.
             </ThemedText>
-          )}
+          ) : null}
 
           {queue.length ? (
             <View style={[styles.offline, { backgroundColor: theme.backgroundElement }]}>
@@ -429,6 +460,17 @@ const styles = StyleSheet.create({
   },
   cameraState: { alignItems: "center", justifyContent: "center" },
   permission: { paddingTop: 0 },
+  pausedCard: { alignSelf: "stretch" },
+  nextBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.two,
+    minHeight: 48,
+    paddingHorizontal: Spacing.four,
+    borderRadius: BorderRadius.full,
+    backgroundColor: BrandColors.primary,
+  },
+  nextBtnText: { color: BrandColors.white, fontSize: 15, fontWeight: "700" },
   frame: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center" },
   frameBox: { width: "62%", aspectRatio: 1, borderWidth: 3, borderRadius: 20, opacity: 0.85 },
   torch: {

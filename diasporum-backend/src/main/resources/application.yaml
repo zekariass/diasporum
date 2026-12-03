@@ -1,6 +1,22 @@
 spring:
   application:
     name: diasporum-backend
+  threads:
+    virtual:
+      # Java 21 virtual threads — eliminates OS-thread overhead for blocking
+      # JDBC calls and allows higher concurrency without a larger thread pool.
+      enabled: true
+  datasource:
+    hikari:
+      # Explicit pool sizing. Spring Boot defaults (10/10) are too small when
+      # feed requests issue 7+ sequential JDBC calls per page. 25 is a safe
+      # starting point for a 4-core PostgreSQL host; tune with pg_stat_activity.
+      maximum-pool-size: 25
+      minimum-idle: 10
+      # Fail fast rather than queuing indefinitely under connection pressure.
+      connection-timeout: 5000
+      idle-timeout: 300000
+      max-lifetime: 600000
   profiles:
     # Local dev fallback only — overridden whenever a profile is set explicitly
     # (-Dspring.profiles.active, SPRING_PROFILES_ACTIVE, or run config).
@@ -63,6 +79,20 @@ diasporum:
       # New current-vote rows per user per rolling minute. Retries, changes and
       # withdrawals do not create rows and therefore do not consume this quota.
       vote-per-minute: ${DIASPORUM_POLL_VOTE_PER_MINUTE:120}
+  # On-demand content translation (POST /api/v1/translations). provider picks
+  # the adapter: google | openai | none/unset = disabled. With no provider,
+  # cached content_translations rows still serve and misses fail closed with
+  # 503 TRANSLATION_UNAVAILABLE — keys are server-side only.
+  translation:
+    provider: ${DIASPORUM_TRANSLATION_PROVIDER:openai} # google | openai | none/unset = disabled
+    google:
+      # Google Cloud Translation API v2 (basic) key.
+      api-key: ${GOOGLE_TRANSLATE_API_KEY:}
+      api-base: ${GOOGLE_TRANSLATE_API_BASE:https://translation.googleapis.com}
+    openai:
+      api-key: ${OPENAI_API_KEY:}
+      api-base: ${OPENAI_API_BASE:https://api.openai.com}
+      model: ${OPENAI_TRANSLATION_MODEL:gpt-4o-mini}
   # Direct-messaging policy limits (M2 abuse protection). Enforced
   # server-side in MessagingService, keyed on the acting user so devices,
   # sessions and business acting cannot bypass them. Values are rolling

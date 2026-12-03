@@ -1,11 +1,11 @@
 /**
- * Shop marketplace Inbox tab — conversation inbox scoped to shop contexts
- * (SHOP, SHOP_PRODUCT, SHOP_ORDER): buyer↔seller chats about shops,
- * products and orders. Incoming message requests for shop conversations
- * show accept/decline above the list, same as the main Messages tab.
+ * Shop marketplace Inbox tab — conversation inbox scoped to the SHOP
+ * mailbox (SHOP, SHOP_PRODUCT, SHOP_ORDER): buyer↔seller chats about shops,
+ * products and orders. The server filters the list, requests and the Inbox
+ * badge so pages stay dense and counts are exact.
  */
 
-import React, { useEffect, useMemo, useState } from "react";
+import React from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -21,12 +21,9 @@ import { router } from "expo-router";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { useTheme } from "@/hooks/use-theme";
-import { useSession } from "@/core/session/session-provider";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
-import { createMessagingApi } from "@/features/messaging/services/messaging-api";
 import { useConversations } from "@/features/messaging/hooks/use-conversations";
 import { timeAgo } from "@/features/feed/utils/time-ago";
-import { SHOP_CONTEXT_TYPES } from "../types/shop-types";
 import type {
   ConversationView,
   MessageRequestView,
@@ -142,58 +139,14 @@ function RequestRow({ item, acting, onRespond }: {
   );
 }
 
-/** Keeps only message requests whose conversation is a shop context. The
- * request payload carries no contextType, so look the conversation up in the
- * loaded list first and fall back to fetching its detail. */
-function useShopRequests(
-  requests: MessageRequestView[],
-  items: ConversationView[],
-): { shopRequests: MessageRequestView[]; checking: boolean } {
-  const { apiClient } = useSession();
-  const api = useMemo(() => createMessagingApi(apiClient), [apiClient]);
-  const [shopIds, setShopIds] = useState<Set<string> | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    const byId = new Map(items.map((i) => [i.id, i]));
-    queueMicrotask(() => void (async () => {
-      const verdicts = await Promise.all(requests.map(async (r) => {
-        const known = byId.get(r.conversationId);
-        if (known) return SHOP_CONTEXT_TYPES.has(known.contextType);
-        try {
-          const detail = await api.conversationDetail(r.conversationId);
-          return SHOP_CONTEXT_TYPES.has(detail.conversation.contextType);
-        } catch {
-          return false;
-        }
-      }));
-      if (!cancelled) {
-        setShopIds(new Set(requests.filter((_, i) => verdicts[i]).map((r) => r.id)));
-      }
-    })());
-    return () => { cancelled = true; };
-  }, [api, requests, items]);
-
-  return {
-    shopRequests: requests.filter((r) => shopIds?.has(r.id)),
-    checking: shopIds === null && requests.length > 0,
-  };
-}
-
 export default function ShopInboxScreen() {
   const theme = useTheme();
   const {
     items, loading, refreshing, error, requests, actingOnRequest,
     refresh, loadMore, respondToRequest,
-  } = useConversations();
+  } = useConversations(undefined, { mailbox: ["SHOP"] });
 
-  const shopItems = useMemo(
-    () => items.filter((i) => SHOP_CONTEXT_TYPES.has(i.contextType)),
-    [items],
-  );
-  const { shopRequests } = useShopRequests(requests, items);
-
-  const empty = !loading && shopItems.length === 0 && shopRequests.length === 0;
+  const empty = !loading && items.length === 0 && requests.length === 0;
 
   return (
     <ThemedView style={styles.root}>
@@ -202,11 +155,11 @@ export default function ShopInboxScreen() {
           <ThemedText style={styles.title}>Inbox</ThemedText>
         </View>
 
-        {loading && shopItems.length === 0 ? (
+        {loading && items.length === 0 ? (
           <View style={styles.center}>
             <ActivityIndicator color={theme.primary} />
           </View>
-        ) : error && shopItems.length === 0 ? (
+        ) : error && items.length === 0 ? (
           <View style={styles.center}>
             <Ionicons name="cloud-offline-outline" size={36} color={theme.textSecondary} />
             <ThemedText themeColor="textSecondary" style={styles.errorText}>
@@ -222,7 +175,7 @@ export default function ShopInboxScreen() {
           </View>
         ) : (
           <FlatList
-            data={shopItems}
+            data={items}
             keyExtractor={(item) => item.id}
             renderItem={({ item }) => <ConversationRow item={item} />}
             refreshControl={
@@ -232,12 +185,12 @@ export default function ShopInboxScreen() {
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
             ListHeaderComponent={
-              shopRequests.length > 0 ? (
+              requests.length > 0 ? (
                 <View>
                   <ThemedText style={styles.sectionHeader} themeColor="textSecondary">
                     Message requests
                   </ThemedText>
-                  {shopRequests.map((r) => (
+                  {requests.map((r) => (
                     <RequestRow key={r.id} item={r}
                       acting={actingOnRequest === r.id}
                       onRespond={(accept) => respondToRequest(r.id, accept)} />
@@ -263,7 +216,7 @@ export default function ShopInboxScreen() {
               ) : undefined
             }
             ListFooterComponent={
-              shopItems.length > 0 && error ? (
+              items.length > 0 && error ? (
                 <ThemedText style={styles.footerError} themeColor="error">
                   {error}
                 </ThemedText>

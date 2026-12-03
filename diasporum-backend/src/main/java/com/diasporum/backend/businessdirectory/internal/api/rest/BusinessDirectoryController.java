@@ -7,6 +7,7 @@ import com.diasporum.backend.businessdirectory.internal.application.BusinessEnga
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.BranchView;
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.BusinessView;
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.CategoryView;
+import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.DiscoverPage;
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.MediaView;
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.Page;
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.ReviewView;
@@ -79,7 +80,8 @@ public class BusinessDirectoryController {
 
     public record BranchRequest(@Size(max = 200) String locationName,
             @Size(max = 30) String phone, Boolean primary, Boolean active,
-            @Size(max = 100) String timezone, @Valid AddressRequest address) {
+            @Size(max = 100) String timezone, @Valid AddressRequest address,
+            List<@Valid HourRequest> hours) {
     }
 
     public record HoursRequest(@NotNull List<@Valid HourRequest> hours) {
@@ -208,13 +210,16 @@ public class BusinessDirectoryController {
     // =================== discovery ===================
 
     @GetMapping("/businesses")
-    public Page<BusinessView> discover(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+    public DiscoverPage<BusinessView> discover(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @RequestParam(required = false) UUID countryId,
             @RequestParam(required = false) UUID communityId,
             @RequestParam(required = false) UUID categoryId,
             @RequestParam(required = false) String city,
             @RequestParam(required = false) String search,
             @RequestParam(required = false) Boolean verifiedOnly,
+            @RequestParam(required = false) Boolean sponsoredOnly,
+            @RequestParam(required = false) Double minRating,
+            @RequestParam(required = false) Boolean openNow,
             @RequestParam(required = false) Double latitude,
             @RequestParam(required = false) Double longitude,
             @RequestParam(required = false) Integer radiusMeters,
@@ -223,8 +228,8 @@ public class BusinessDirectoryController {
             @RequestParam(defaultValue = "20") int size) {
         return directory.discover(principal.userId(),
                 new BusinessDirectoryService.SearchCommand(countryId, communityId, categoryId,
-                        city, search, verifiedOnly, latitude, longitude, radiusMeters, sort,
-                        cursor, size));
+                        city, search, verifiedOnly, sponsoredOnly, minRating, openNow,
+                        latitude, longitude, radiusMeters, sort, cursor, size));
     }
 
     // =================== branches and hours ===================
@@ -274,8 +279,11 @@ public class BusinessDirectoryController {
                 a.addressLine1(), a.addressLine2(), a.city(), a.region(), a.postalCode(),
                 a.formattedAddress(), a.latitude(), a.longitude(),
                 Boolean.TRUE.equals(a.clearCoordinates()));
+        var hours = r.hours() == null ? null : r.hours().stream()
+                .map(h -> new BusinessBranchService.HourCommand(h.dayOfWeek(), h.openTime(),
+                        h.closeTime(), h.closed())).toList();
         return new BusinessBranchService.BranchCommand(r.locationName(), r.phone(), r.primary(),
-                r.active(), r.timezone(), address);
+                r.active(), r.timezone(), address, hours);
     }
 
     // =================== media ===================
@@ -327,6 +335,15 @@ public class BusinessDirectoryController {
         return engagement.reviews(principal.userId(), businessId, cursor, size);
     }
 
+    public record MyReview(ReviewView review) {
+    }
+
+    @GetMapping("/businesses/{businessId}/reviews/me")
+    public MyReview myReview(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID businessId) {
+        return new MyReview(engagement.myReview(principal.userId(), businessId));
+    }
+
     @PostMapping("/businesses/{businessId}/reviews")
     public ResponseEntity<ReviewView> createReview(
             @AuthenticationPrincipal DiasporumUserPrincipal principal,
@@ -364,6 +381,14 @@ public class BusinessDirectoryController {
             @AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID businessId) {
         return engagement.rating(principal.userId(), businessId);
+    }
+
+    @GetMapping("/businesses/{businessId}/metrics")
+    public BusinessEngagementService.BusinessMetrics metrics(
+            @AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID businessId,
+            @RequestParam(defaultValue = "30") int days) {
+        return engagement.metrics(principal.userId(), businessId, days);
     }
 
     @PostMapping("/businesses/{businessId}/report")

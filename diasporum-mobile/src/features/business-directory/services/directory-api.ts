@@ -6,11 +6,14 @@ import type {
   BusinessDetail,
   BusinessMedia,
   BusinessMediaRole,
+  BusinessMetrics,
   BusinessRequest,
   BusinessReview,
+  DiscoverPage,
   DiscoveryFilters,
   OpeningHour,
   Page,
+  RatingSummary,
   SelectedImage,
 } from "../types/directory-types";
 
@@ -77,7 +80,7 @@ export function createDirectoryApi(client: ApiClient) {
       ),
 
     discover: (filters: DiscoveryFilters = {}, cursor?: string, size = 20) =>
-      client.get<Page<Business>>(
+      client.get<DiscoverPage<Business>>(
         `/api/v1/businesses${query([
           ["countryId", filters.countryId],
           ["communityId", filters.communityId],
@@ -85,6 +88,9 @@ export function createDirectoryApi(client: ApiClient) {
           ["city", filters.city],
           ["search", filters.search],
           ["verifiedOnly", filters.verifiedOnly ? "true" : undefined],
+          ["sponsoredOnly", filters.sponsoredOnly ? "true" : undefined],
+          ["minRating", filters.minRating?.toString()],
+          ["openNow", filters.openNow === undefined ? undefined : String(filters.openNow)],
           ["latitude", filters.latitude?.toString()],
           ["longitude", filters.longitude?.toString()],
           ["radiusMeters", filters.radiusMeters?.toString()],
@@ -236,6 +242,24 @@ export function createDirectoryApi(client: ApiClient) {
           ["cursor", cursor],
           ["size", String(size)],
         ])}`,
+        AUTH,
+      ),
+
+    /** Average + count + per-star distribution for the summary panel. */
+    rating: (businessId: string) =>
+      client.get<RatingSummary>(`/api/v1/businesses/${businessId}/rating`, AUTH),
+
+    /** Manager performance metrics for a rolling period (7/30/90 days). */
+    metrics: (businessId: string, days = 30) =>
+      client.get<BusinessMetrics>(
+        `/api/v1/businesses/${businessId}/metrics?days=${days}`,
+        AUTH,
+      ),
+
+    /** The viewer's own review regardless of paging; `review` is null when none. */
+    myReview: (businessId: string) =>
+      client.get<{ review: BusinessReview | null }>(
+        `/api/v1/businesses/${businessId}/reviews/me`,
         AUTH,
       ),
 

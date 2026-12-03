@@ -37,6 +37,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import type { EventCategory, EventItem } from "../types/event-types";
 import { EventCard } from "../components/event-card";
+import { eventExpired } from "../utils/event-time";
 import { SponsoredCard } from "@/features/ads/components/sponsored-card";
 import {
   sponsoredRowKey,
@@ -52,10 +53,84 @@ import {
 } from "../components/event-filter-drawer";
 import { EventsRightDrawer } from "../components/events-right-drawer";
 import { useNavigationDrawers } from "@/core/navigation/drawer-context";
+import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
 import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
-import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
+import { useActivity } from "@/features/notifications/hooks/use-activity";
+import { useColorScheme } from "@/hooks/use-color-scheme";
 
 const eventKey = (item: EventItem) => item.event.id;
+
+// ─── Discovery tabs ──────────────────────────────────────────────────────────
+
+type DiscoveryTab = "all" | "nearby" | "my";
+
+const TABS: {
+  key: DiscoveryTab;
+  label: string;
+  icon: React.ComponentProps<typeof Ionicons>["name"];
+}[] = [
+  { key: "all", label: "All Events", icon: "calendar-outline" },
+  { key: "nearby", label: "Nearby", icon: "location-outline" },
+  { key: "my", label: "My Events", icon: "ticket-outline" },
+];
+
+// ─── Category rail ────────────────────────────────────────────────────────────
+
+const CATEGORY_ICONS: [string, React.ComponentProps<typeof Ionicons>["name"]][] =
+  [
+    ["cultural", "happy-outline"],
+    ["culture", "happy-outline"],
+    ["art", "color-palette-outline"],
+    ["music", "musical-notes-outline"],
+    ["festival", "happy-outline"],
+    ["business", "briefcase-outline"],
+    ["career", "briefcase-outline"],
+    ["education", "school-outline"],
+    ["learning", "school-outline"],
+    ["networking", "people-outline"],
+    ["social", "people-outline"],
+    ["community", "people-outline"],
+    ["sport", "football-outline"],
+    ["fitness", "barbell-outline"],
+    ["food", "restaurant-outline"],
+    ["dining", "restaurant-outline"],
+    ["faith", "book-outline"],
+    ["religious", "book-outline"],
+    ["health", "leaf-outline"],
+    ["wellness", "leaf-outline"],
+    ["tech", "laptop-outline"],
+    ["charity", "heart-outline"],
+    ["family", "home-outline"],
+  ];
+
+function categoryIcon(
+  key: string,
+): React.ComponentProps<typeof Ionicons>["name"] {
+  const lower = key.toLowerCase();
+  for (const [k, icon] of CATEGORY_ICONS) {
+    if (lower.includes(k)) return icon;
+  }
+  return "pricetag-outline";
+}
+
+/** Soft pastel icon-tile pairs — lavender, blue, mint, pink, amber, cyan. */
+const PASTELS_LIGHT = [
+  { bg: "#EDE9FE", fg: "#7C3AED" },
+  { bg: "#DBEAFE", fg: "#2563EB" },
+  { bg: "#D1FAE5", fg: "#059669" },
+  { bg: "#FCE7F3", fg: "#DB2777" },
+  { bg: "#FEF3C7", fg: "#D97706" },
+  { bg: "#CFFAFE", fg: "#0891B2" },
+] as const;
+
+const PASTELS_DARK = [
+  { bg: "#2E1B6E", fg: "#A78BFA" },
+  { bg: "#1E3A8A", fg: "#60A5FA" },
+  { bg: "#14532D", fg: "#4ADE80" },
+  { bg: "#831843", fg: "#F472B6" },
+  { bg: "#78350F", fg: "#FCD34D" },
+  { bg: "#164E63", fg: "#22D3EE" },
+] as const;
 
 const DATE_CHIP_LABEL: Record<Exclude<DateFilter, "ANY">, string> = {
   TODAY: "Today",
@@ -86,14 +161,21 @@ export default function EventsScreen() {
   const router = useRouter();
   const { apiClient, session } = useSession();
   const eventApi = React.useMemo(() => createEventApi(apiClient), [apiClient]);
+  const { notificationsUnread } = useActivity();
+  const colorScheme = useColorScheme();
+  const pastels = colorScheme === "dark" ? PASTELS_DARK : PASTELS_LIGHT;
 
-  // "in {community}" line in the search pill — closest place-like label
-  // available from the session's access context.
-  const locationLabel =
+  // Closest place-like label available from the session's access context —
+  // used as the `location` text filter on the Nearby tab (the API has no
+  // geo-distance parameter; this is a server-side text match on
+  // location_name).
+  const nearbyLocation =
     session?.access?.communities.find(
       (c) => c.communityId === session.activeCommunityId,
-    )?.communityName ?? "your community";
+    )?.communityName;
 
+  const [activeTab, setActiveTab] = useState<DiscoveryTab>("all");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [filters, setFilters] = useState<EventFilterSelection>(
     EMPTY_FILTER_SELECTION,
   );
@@ -124,6 +206,8 @@ export default function EventsScreen() {
 
   // State updates live in promise continuations so the load effect never
   // sets state synchronously (react-hooks/set-state-in-effect).
+  // My Events uses page-numbered endpoints, so the shared `cursor` channel
+  // carries an encoded page index there.
   const loadPage = useCallback(
     (nextCursor?: string) => {
       if (loadingRef.current) return Promise.resolve();
@@ -132,19 +216,43 @@ export default function EventsScreen() {
         .then(() => {
           if (nextCursor) setLoadingMore(true);
         })
-        .then(() =>
-          eventApi.discover(
+        .then(() => {
+          if (activeTab === "my") {
+            const page = nextCursor ? Number(nextCursor) : 0;
+            return Promise.all([
+              eventApi.myEvents("organized", page, 20),
+              eventApi.myEvents("participating", page, 20),
+            ]).then(([org, part]) => {
+              const seen = new Set<string>();
+              const merged: EventItem[] = [];
+              for (const i of [...org.items, ...part.items]) {
+                if (!seen.has(i.event.id)) {
+                  seen.add(i.event.id);
+                  merged.push(i);
+                }
+              }
+              const hasMore =
+                org.items.length === 20 || part.items.length === 20;
+              return {
+                items: merged,
+                nextCursor: hasMore ? String(page + 1) : null,
+              };
+            });
+          }
+          return eventApi.discover(
             {
               scope: filters.scope === "ALL" ? undefined : filters.scope,
               mode: filters.mode === "ALL" ? undefined : filters.mode,
               categoryId: filters.categoryId ?? undefined,
+              location:
+                activeTab === "nearby" ? nearbyLocation : undefined,
               ...dateRange(filters.date),
               search: debouncedSearch || undefined,
             },
             nextCursor,
             20,
-          ),
-        )
+          );
+        })
         .then((page) => {
           setItems((prev) => {
             if (!nextCursor) return page.items;
@@ -166,12 +274,12 @@ export default function EventsScreen() {
           setRefreshing(false);
         });
     },
-    [eventApi, filters, debouncedSearch],
+    [eventApi, filters, debouncedSearch, activeTab, nearbyLocation],
   );
 
   // Show the skeleton again when the filters change — adjusted during
   // render instead of in the effect (set-state-in-effect).
-  const filterKey = `${filters.scope}|${filters.mode}|${filters.date}|${filters.categoryId ?? ""}|${debouncedSearch}`;
+  const filterKey = `${activeTab}|${filters.scope}|${filters.mode}|${filters.date}|${filters.categoryId ?? ""}|${debouncedSearch}`;
   const [prevFilterKey, setPrevFilterKey] = useState(filterKey);
   if (prevFilterKey !== filterKey) {
     setPrevFilterKey(filterKey);
@@ -256,7 +364,17 @@ export default function EventsScreen() {
     return list;
   }, [filters, categories]);
 
-  const sponsored = useSponsoredList("EVENTS_NATIVE", items, eventKey);
+  // Expired events never appear in discovery — the API filters them too,
+  // this is the render-side guard (My Events keeps its history).
+  const visibleItems = useMemo(
+    () =>
+      activeTab === "my"
+        ? items
+        : items.filter((i) => !eventExpired(i.event)),
+    [items, activeTab],
+  );
+
+  const sponsored = useSponsoredList("EVENTS_NATIVE", visibleItems, eventKey);
 
   // Events' feature drawer on Discover: navigation + the discovery filters
   // (bound to this screen). events/_layout supplies the navigation-only
@@ -272,12 +390,60 @@ export default function EventsScreen() {
     <ThemedView style={[s.root, { backgroundColor: theme.backgroundElement }]}>
       <StatusBar style="auto" />
       <SafeAreaView style={s.safeArea} edges={["top", "left", "right"]}>
-        {/* Header — Eventbrite-style search/location pill + filters circle */}
-        <View style={s.headerRow}>
-          <NavDrawerButton background={theme.background} />
+        {/* ── 1. Top nav row: menu + wordmark left, bell + search right ── */}
+        <View style={s.topBar}>
+          <View style={s.logoRow}>
+            <NavBackCluster />
+            <ThemedText style={s.wordmark}>Events</ThemedText>
+          </View>
+          <View style={s.topActions}>
+            <Pressable
+              onPress={() => router.push("/(app)/notifications" as never)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={
+                notificationsUnread > 0
+                  ? `Notifications, ${notificationsUnread} unread`
+                  : "Notifications"
+              }
+              style={s.iconBtn}
+            >
+              <Ionicons
+                name="notifications-outline"
+                size={22}
+                color={theme.text}
+              />
+              {notificationsUnread > 0 && <View style={s.unreadDot} />}
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setSearchOpen((o) => {
+                  if (o) setSearch("");
+                  return !o;
+                });
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={searchOpen ? "Close search" : "Search events"}
+              style={[
+                s.iconBtn,
+                searchOpen && { backgroundColor: theme.primarySurface },
+              ]}
+            >
+              <Ionicons
+                name={searchOpen ? "close" : "search"}
+                size={21}
+                color={searchOpen ? theme.primary : theme.text}
+              />
+            </Pressable>
+          </View>
+        </View>
+
+        {/* ── 2. Collapsible search input ── */}
+        {searchOpen && (
           <View
             style={[
-              s.searchPill,
+              s.searchBar,
               {
                 backgroundColor: theme.background,
                 borderColor: theme.border,
@@ -286,31 +452,25 @@ export default function EventsScreen() {
           >
             <Ionicons
               name="search"
-              size={22}
-              color={theme.text}
-              style={s.searchIcon}
+              size={17}
+              color={theme.textSecondary}
             />
-            <View style={s.searchTextCol}>
-              <TextInput
-                style={[s.searchInput, { color: theme.text }]}
-                placeholder="Find things to do"
-                placeholderTextColor={theme.textSecondary}
-                value={search}
-                onChangeText={setSearch}
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="search"
-              />
-              <ThemedText style={s.searchLocation} numberOfLines={1}>
-                in {locationLabel}
-              </ThemedText>
-            </View>
+            <TextInput
+              style={[s.searchInput, { color: theme.text }]}
+              placeholder="Search events…"
+              placeholderTextColor={theme.textSecondary}
+              value={search}
+              onChangeText={setSearch}
+              autoFocus
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+            />
             {search.length > 0 && (
               <Pressable
                 onPress={() => setSearch("")}
                 hitSlop={8}
                 accessibilityLabel="Clear search"
-                style={s.searchClear}
               >
                 <Ionicons
                   name="close-circle"
@@ -319,24 +479,104 @@ export default function EventsScreen() {
                 />
               </Pressable>
             )}
-            <Pressable
-              onPress={openRight}
-              accessibilityRole="button"
-              accessibilityLabel="Open filters"
-              style={[
-                s.filtersCircle,
-                { backgroundColor: theme.background, borderColor: theme.border },
-              ]}
-            >
-              <Ionicons name="options-outline" size={20} color={theme.text} />
-              {filterCount > 0 && (
-                <View style={s.filtersDot}>
-                  <ThemedText style={s.filtersDotText}>{filterCount}</ThemedText>
-                </View>
-              )}
-            </Pressable>
           </View>
+        )}
+
+        {/* ── 3. Discovery tabs ── */}
+        <View style={s.tabRow}>
+          {TABS.map((tab) => {
+            const active = activeTab === tab.key;
+            return (
+              <Pressable
+                key={tab.key}
+                onPress={() => {
+                  setActiveTab(tab.key);
+                  setSearch("");
+                  if (tab.key === "my") setSearchOpen(false);
+                }}
+                accessibilityRole="tab"
+                accessibilityLabel={tab.label}
+                accessibilityState={{ selected: active }}
+                style={[
+                  s.tabBtn,
+                  {
+                    backgroundColor: active
+                      ? BrandColors.primary
+                      : theme.background,
+                    borderColor: active
+                      ? BrandColors.primary
+                      : theme.backgroundSelected,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={tab.icon}
+                  size={15}
+                  color={active ? BrandColors.white : theme.textSecondary}
+                />
+                <ThemedText
+                  style={[
+                    s.tabLabel,
+                    {
+                      color: active ? BrandColors.white : theme.text,
+                      fontWeight: active ? "700" : "500",
+                    },
+                  ]}
+                >
+                  {tab.label}
+                </ThemedText>
+              </Pressable>
+            );
+          })}
         </View>
+
+        {/* ── 5. Category rail (discovery only — the My Events endpoint has
+             no category param) ── */}
+        {activeTab !== "my" && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={s.categoryRow}
+            style={s.categoryScroll}
+          >
+            {/* "All" — grid icon */}
+            <CategoryTile
+              label="All"
+              icon="grid-outline"
+              selected={filters.categoryId === null}
+              pastel={pastels[0]}
+              theme={theme}
+              onPress={() =>
+                setFilters((f) => ({ ...f, categoryId: null }))
+              }
+            />
+            {categories.map((cat, i) => (
+              <CategoryTile
+                key={cat.id}
+                label={cat.displayName}
+                icon={categoryIcon(cat.categoryKey)}
+                selected={filters.categoryId === cat.id}
+                pastel={pastels[(i + 1) % pastels.length]}
+                theme={theme}
+                onPress={() =>
+                  setFilters((f) => ({
+                    ...f,
+                    categoryId: filters.categoryId === cat.id ? null : cat.id,
+                  }))
+                }
+              />
+            ))}
+            {/* "More" opens the right drawer — full category list + filters */}
+            <CategoryTile
+              label="More"
+              icon="ellipsis-horizontal"
+              selected={false}
+              pastel={pastels[0]}
+              theme={theme}
+              onPress={openRight}
+            />
+          </ScrollView>
+        )}
 
         {/* Applied-filter chips */}
         {chips.length > 0 && (
@@ -422,12 +662,34 @@ export default function EventsScreen() {
           ListEmptyComponent={
             !loading && !error ? (
               <EventsEmpty
-                filtered={hasFilters}
-                actionLabel={hasFilters ? undefined : "Create an event"}
+                filtered={hasFilters || activeTab === "nearby"}
+                title={
+                  activeTab === "my"
+                    ? "No events yet"
+                    : activeTab === "nearby"
+                      ? "No nearby events"
+                      : undefined
+                }
+                message={
+                  activeTab === "my"
+                    ? "Events you create or register for will appear here."
+                    : activeTab === "nearby"
+                      ? "Nothing listed near your community yet — try browsing all events."
+                      : undefined
+                }
+                actionLabel={
+                  hasFilters
+                    ? undefined
+                    : activeTab === "nearby"
+                      ? "Browse all events"
+                      : "Create an event"
+                }
                 onAction={
                   hasFilters
                     ? undefined
-                    : () => router.push("/(app)/events/create" as never)
+                    : activeTab === "nearby"
+                      ? () => setActiveTab("all")
+                      : () => router.push("/(app)/events/create" as never)
                 }
               />
             ) : undefined
@@ -443,7 +705,9 @@ export default function EventsScreen() {
           }
           showsVerticalScrollIndicator={false}
           contentContainerStyle={
-            items.length === 0 ? { flexGrow: 1 } : { paddingBottom: Spacing.three }
+            visibleItems.length === 0
+              ? { flexGrow: 1 }
+              : { paddingBottom: Spacing.three }
           }
         />
       </SafeAreaView>
@@ -454,62 +718,157 @@ export default function EventsScreen() {
   );
 }
 
+/** Vertical category tile — pastel icon circle with the label underneath. */
+function CategoryTile({
+  label,
+  icon,
+  selected,
+  pastel,
+  theme,
+  onPress,
+}: {
+  label: string;
+  icon: React.ComponentProps<typeof Ionicons>["name"];
+  selected: boolean;
+  pastel: { bg: string; fg: string };
+  theme: ReturnType<typeof useTheme>;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected }}
+      style={s.catTile}
+    >
+      <View
+        style={[
+          s.catCircle,
+          {
+            backgroundColor: selected ? BrandColors.primary : pastel.bg,
+          },
+        ]}
+      >
+        <Ionicons
+          name={icon}
+          size={20}
+          color={selected ? BrandColors.white : pastel.fg}
+        />
+      </View>
+      <ThemedText
+        style={[
+          s.catLabel,
+          {
+            color: selected ? theme.primary : theme.textSecondary,
+            fontWeight: selected ? "700" : "500",
+          },
+        ]}
+        numberOfLines={1}
+      >
+        {label}
+      </ThemedText>
+    </Pressable>
+  );
+}
+
 const s = StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
-  headerRow: {
+
+  // 1. top nav row
+  topBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.one,
+  },
+  logoRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  wordmark: {
+    fontSize: 20,
+    fontWeight: "800",
+    letterSpacing: -0.3,
+  },
+  topActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.three,
+  },
+  iconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  unreadDot: {
+    position: "absolute",
+    top: 6,
+    right: 7,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: BrandColors.error,
+    borderWidth: 1.5,
+    borderColor: BrandColors.white,
+  },
+
+  // 2. collapsible search
+  searchBar: {
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two,
+    marginHorizontal: Spacing.three,
+    marginTop: Spacing.one,
+    marginBottom: Spacing.two,
+    borderWidth: 1,
+    borderRadius: BorderRadius.full,
     paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.two,
-    paddingBottom: Spacing.two,
+    paddingVertical: 9,
   },
-  searchPill: {
-    flex: 1,
+  searchInput: { flex: 1, fontSize: 15, padding: 0, margin: 0 },
+
+  // 3. discovery tabs
+  tabRow: {
+    flexDirection: "row",
+    paddingHorizontal: Spacing.three,
+    paddingBottom: Spacing.three,
+    gap: Spacing.two,
+  },
+  tabBtn: {
     flexDirection: "row",
     alignItems: "center",
-    borderWidth: StyleSheet.hairlineWidth,
+    gap: 6,
     borderRadius: BorderRadius.full,
-    paddingLeft: Spacing.three + 4,
-    paddingRight: Spacing.two,
-    paddingVertical: Spacing.two,
-    minHeight: 68,
-    shadowColor: BrandColors.black,
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
-  },
-  searchIcon: { marginRight: Spacing.three },
-  searchTextCol: { flex: 1, justifyContent: "center" },
-  searchInput: { fontSize: 16, padding: 0, margin: 0 },
-  searchLocation: { fontSize: 18, fontWeight: "800", marginTop: 1 },
-  searchClear: { marginRight: Spacing.two },
-  filtersCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
     borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  tabLabel: { fontSize: 14, lineHeight: 18 },
+
+  // 5. category rail
+  categoryScroll: { flexGrow: 0, marginBottom: Spacing.two },
+  categoryRow: {
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.half,
+    paddingBottom: Spacing.four,
+    gap: Spacing.four,
+  },
+  catTile: { alignItems: "center", gap: 6, minWidth: 60 },
+  catCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     alignItems: "center",
     justifyContent: "center",
   },
-  filtersDot: {
-    position: "absolute",
-    top: -4,
-    right: -4,
-    minWidth: 17,
-    height: 17,
-    borderRadius: 9,
-    paddingHorizontal: 4,
-    backgroundColor: BrandColors.primary,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  filtersDotText: {
-    color: BrandColors.white,
-    fontSize: 10,
-    fontWeight: "800",
+  catLabel: {
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: "center",
+    paddingBottom: 2,
   },
   chipsScroll: { flexGrow: 0, marginBottom: Spacing.two },
   chipRow: {

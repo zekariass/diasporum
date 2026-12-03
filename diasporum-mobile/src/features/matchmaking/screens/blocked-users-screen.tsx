@@ -6,6 +6,7 @@ import {
   StyleSheet,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
@@ -63,7 +64,8 @@ export default function BlockedUsersScreen() {
 
   return (
     <ThemedView style={styles.root}>
-      <ScreenHeader title="Blocked members" />
+      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
+        <ScreenHeader title="Blocked members" />
       {users === null && !error ? (
         <ActivityIndicator style={styles.loader} color={theme.primary} />
       ) : error && users === null ? (
@@ -130,6 +132,7 @@ export default function BlockedUsersScreen() {
           ) : null}
         </ScrollView>
       )}
+      </SafeAreaView>
     </ThemedView>
   );
 }

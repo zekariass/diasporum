@@ -14,12 +14,12 @@ import { router } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { safeBack } from "@/core/navigation/safe-back";
+import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
 import { timeAgo } from "@/features/feed/utils/time-ago";
 import { useTheme } from "@/hooks/use-theme";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
 import { BrandColors } from "@/shared/theme/colors";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { Spacing } from "@/shared/theme/spacing";
 import { useNotifications } from "../hooks/use-notifications";
 import type { NotificationView } from "../types/notification-types";
 import { notificationIcon, notificationRoute } from "../utils/notification-route";
@@ -86,15 +86,7 @@ export default function NotificationsScreen() {
       <StatusBar style="auto" />
       <SafeAreaView style={styles.root} edges={["top"]}>
         <View style={styles.header}>
-          <Pressable
-            onPress={safeBack}
-            hitSlop={8}
-            style={[styles.circle, { backgroundColor: theme.backgroundElement }]}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-          >
-            <Ionicons name="chevron-back" size={22} color={theme.text} />
-          </Pressable>
+          <NavBackCluster />
           <ThemedText style={styles.headerTitle} accessibilityRole="header">
             Notifications
           </ThemedText>
@@ -173,13 +165,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
     minHeight: 56,
-  },
-  circle: {
-    width: 40,
-    height: 40,
-    borderRadius: BorderRadius.full,
-    alignItems: "center",
-    justifyContent: "center",
   },
   headerTitle: { flex: 1, fontSize: 22, lineHeight: 28, fontWeight: "800" },
   markAll: { paddingHorizontal: Spacing.two, paddingVertical: Spacing.one },

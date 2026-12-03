@@ -1,88 +1,115 @@
-import React, { useCallback, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  FlatList,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  View,
-} from "react-native";
+import React, { useCallback, useMemo, useRef, useState } from "react";
+import { FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { ApiError } from "@/core/api/api-error";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { LoadingScreen } from "@/shared/components/loading-screen";
-import { PrimaryButton } from "@/shared/components/primary-button";
-import { BrandColors } from "@/shared/theme/colors";
 import { Spacing } from "@/shared/theme/spacing";
 import { BusinessCard } from "../components/business-card";
 import {
-  DirectoryEmpty,
+  DIRECTORY_GUTTER,
+  DirectoryButton,
   DirectoryHeader,
-  DirectoryMessage,
+  EmptyState,
+  ErrorView,
+  IconButton,
+  ListFooterLoader,
+  Notice,
+  SkeletonCards,
 } from "../components/directory-ui";
 import { createDirectoryApi } from "../services/directory-api";
 import type { Business } from "../types/directory-types";
+import { directoryErrorMessage } from "../utils/directory-errors";
 
-export default function BusinessCollectionScreen({
-  mode,
-}: {
-  mode: "saved" | "managed";
-}) {
+const PAGE_SIZE = 20;
+
+export default function BusinessCollectionScreen({ mode }: { mode: "saved" | "managed" }) {
   const router = useRouter();
   const theme = useTheme();
   const { accountId } = useLocalSearchParams<{ accountId?: string }>();
   const { apiClient } = useSession();
-  const api = React.useMemo(() => createDirectoryApi(apiClient), [apiClient]);
+  const api = useMemo(() => createDirectoryApi(apiClient), [apiClient]);
   const [items, setItems] = useState<Business[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const loadingRef = useRef(false);
+  const [pageError, setPageError] = useState<string | null>(null);
+  const sequenceRef = useRef(0);
+  const pagingRef = useRef(false);
+  const cursorRef = useRef<string | null>(null);
   const saved = mode === "saved";
 
+  const fetchPage = useCallback(
+    (nextCursor?: string) =>
+      saved ? api.saved(nextCursor, PAGE_SIZE) : api.managed(accountId || undefined, nextCursor, PAGE_SIZE),
+    [accountId, api, saved],
+  );
+
+  /** First page; a newer request (focus, pull to refresh) always wins. */
   const load = useCallback(
-    async (nextCursor?: string) => {
-      if (loadingRef.current) return;
-      loadingRef.current = true;
-      if (nextCursor) setLoadingMore(true);
+    async (refresh = false) => {
+      const sequence = ++sequenceRef.current;
+      pagingRef.current = false;
+      setLoadingMore(false);
+      setPageError(null);
+      if (refresh) setRefreshing(true);
       try {
-        const page = saved
-          ? await api.saved(nextCursor)
-          : await api.managed(accountId || undefined, nextCursor);
-        setItems((previous) => {
-          if (!nextCursor) return page.items;
-          const seen = new Set(previous.map((item) => item.id));
-          return [
-            ...previous,
-            ...page.items.filter((item) => !seen.has(item.id)),
-          ];
-        });
+        const page = await fetchPage();
+        if (sequence !== sequenceRef.current) return;
+        setItems(page.items);
+        cursorRef.current = page.nextCursor;
         setCursor(page.nextCursor);
         setError(null);
       } catch (cause) {
+        if (sequence !== sequenceRef.current) return;
         setError(
-          ApiError.isApiError(cause)
-            ? cause.userMessage
-            : `Failed to load ${saved ? "saved" : "managed"} businesses.`,
+          directoryErrorMessage(
+            cause,
+            saved ? "Your saved businesses didn't load." : "Your business profiles didn't load.",
+          ),
         );
       } finally {
-        loadingRef.current = false;
-        setLoading(false);
-        setRefreshing(false);
-        setLoadingMore(false);
+        if (sequence === sequenceRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
-    [accountId, api, saved],
+    [fetchPage, saved],
   );
+
+  const loadMore = useCallback(async () => {
+    const next = cursorRef.current;
+    if (!next || pagingRef.current) return;
+    pagingRef.current = true;
+    const sequence = sequenceRef.current;
+    setLoadingMore(true);
+    setPageError(null);
+    try {
+      const page = await fetchPage(next);
+      if (sequence !== sequenceRef.current) return;
+      setItems((previous) => {
+        const seen = new Set(previous.map((item) => item.id));
+        return [...previous, ...page.items.filter((item) => !seen.has(item.id))];
+      });
+      cursorRef.current = page.nextCursor;
+      setCursor(page.nextCursor);
+    } catch (cause) {
+      if (sequence !== sequenceRef.current) return;
+      setPageError(directoryErrorMessage(cause, "More businesses didn't load."));
+    } finally {
+      if (sequence === sequenceRef.current) {
+        pagingRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, [fetchPage]);
 
   useFocusEffect(
     useCallback(() => {
@@ -90,52 +117,63 @@ export default function BusinessCollectionScreen({
     }, [load]),
   );
 
-  if (loading && items.length === 0) return <LoadingScreen />;
+  const createRoute = `/(app)/businesses/create${accountId ? `?accountId=${accountId}` : ""}`;
+  const openCreate = () => router.push(createRoute as never);
+
+  const empty = loading ? (
+    <SkeletonCards count={3} label={saved ? "Loading saved businesses" : "Loading business profiles"} />
+  ) : error ? (
+    <ErrorView message={error} onRetry={() => void load()} />
+  ) : saved ? (
+    <EmptyState
+      icon="bookmark-outline"
+      title="No saved businesses"
+      hint="Tap the bookmark on a business profile to keep it here for later."
+      actionLabel="Browse businesses"
+      actionIcon="search-outline"
+      onAction={() => router.push("/(app)/businesses" as never)}
+    />
+  ) : (
+    <EmptyState
+      icon="briefcase-outline"
+      title="No business profiles yet"
+      hint="Create a profile, add a location and photos, then publish it so people can find you."
+      actionLabel="Create business profile"
+      actionIcon="add"
+      onAction={openCreate}
+    />
+  );
 
   return (
     <ThemedView style={styles.root}>
       <StatusBar style="auto" />
-      <SafeAreaView style={styles.safeArea} edges={["top"]}>
+      <SafeAreaView style={styles.root} edges={["top"]}>
         <DirectoryHeader
-          title={saved ? "Saved businesses" : "Business profiles"}
+          title={saved ? "Saved businesses" : "My business profiles"}
+          subtitle={
+            saved
+              ? "Businesses you bookmarked"
+              : accountId
+                ? "Profiles managed by this Business Account"
+                : "Profiles you own or help manage"
+          }
           action={
             saved ? undefined : (
-              <Pressable
-                onPress={() =>
-                  router.push(
-                    `/(app)/businesses/create${accountId ? `?accountId=${accountId}` : ""}` as never,
-                  )
-                }
-                accessibilityLabel="Create business profile"
-                hitSlop={8}
-              >
-                <Ionicons name="add" size={25} color={theme.text} />
-              </Pressable>
+              <IconButton icon="add" label="Create business profile" onPress={openCreate} />
             )
           }
         />
-        {!saved && accountId ? (
-          <ThemedText style={styles.accountNote} themeColor="textSecondary">
-            Public Business Profiles managed by this Business Account. Listings
-            published under a profile appear on it.
-          </ThemedText>
-        ) : null}
-        {error ? (
-          <View style={styles.error}>
-            <DirectoryMessage error>{error}</DirectoryMessage>
-            <Pressable onPress={() => void load()} accessibilityLabel="Retry business list">
-              <ThemedText style={styles.retry}>Try again</ThemedText>
-            </Pressable>
-          </View>
-        ) : null}
         <FlatList
           data={items}
           keyExtractor={(item) => item.id}
           renderItem={({ item }) => (
             <BusinessCard
               business={item}
+              showStatus={!saved}
               onPress={() =>
-                router.push(`/(app)/businesses/${item.id}` as never)
+                router.push(
+                  (saved ? `/(app)/businesses/${item.id}` : `/(app)/businesses/${item.id}/manage`) as never,
+                )
               }
             />
           )}
@@ -143,45 +181,32 @@ export default function BusinessCollectionScreen({
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              onRefresh={() => {
-                setRefreshing(true);
-                void load();
-              }}
-              tintColor={BrandColors.primary}
+              onRefresh={() => void load(true)}
+              tintColor={theme.primary}
+              colors={[theme.primary]}
             />
           }
-          onEndReached={() => {
-            if (cursor && !loadingRef.current) void load(cursor);
-          }}
+          onEndReached={() => void loadMore()}
           onEndReachedThreshold={0.4}
-          ListEmptyComponent={
-            <DirectoryEmpty
-              title={saved ? "No saved businesses" : "No business profiles yet"}
-              body={
-                saved
-                  ? "Save a business from its public profile and it will stay here while it remains visible to you."
-                  : "Create a personal or Business Account-owned profile, add its public details, and publish it when ready."
-              }
-            />
-          }
-          ListFooterComponent={
-            loadingMore ? (
-              <ActivityIndicator color={BrandColors.primary} style={styles.more} />
+          ListHeaderComponent={
+            error && items.length > 0 ? (
+              <Notice tone="error" body={error} actionLabel="Try again" onAction={() => void load(true)} />
             ) : undefined
           }
+          ListEmptyComponent={empty}
+          ListFooterComponent={
+            pageError ? (
+              <View style={styles.pageError}>
+                <ThemedText type="small" themeColor="textSecondary">
+                  {pageError}
+                </ThemedText>
+                <DirectoryButton label="Load more" variant="ghost" size="sm" onPress={() => void loadMore()} />
+              </View>
+            ) : (
+              <ListFooterLoader visible={loadingMore && cursor !== null} />
+            )
+          }
         />
-        {!saved ? (
-          <View style={styles.footer}>
-            <PrimaryButton
-              label="Create Business Profile"
-              onPress={() =>
-                router.push(
-                  `/(app)/businesses/create${accountId ? `?accountId=${accountId}` : ""}` as never,
-                )
-              }
-            />
-          </View>
-        ) : null}
       </SafeAreaView>
     </ThemedView>
   );
@@ -189,21 +214,12 @@ export default function BusinessCollectionScreen({
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  safeArea: { flex: 1 },
-  list: { padding: Spacing.four, gap: Spacing.three, flexGrow: 1 },
-  error: {
-    margin: Spacing.four,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
+  list: {
+    paddingHorizontal: DIRECTORY_GUTTER,
+    paddingTop: Spacing.three,
+    paddingBottom: Spacing.six,
+    gap: Spacing.three,
+    flexGrow: 1,
   },
-  retry: { color: BrandColors.primary, fontWeight: "700" },
-  more: { padding: Spacing.three },
-  accountNote: {
-    fontSize: 12,
-    lineHeight: 17,
-    marginHorizontal: Spacing.four,
-    marginTop: Spacing.two,
-  },
-  footer: { padding: Spacing.four },
+  pageError: { alignItems: "center", gap: Spacing.one, paddingVertical: Spacing.three },
 });

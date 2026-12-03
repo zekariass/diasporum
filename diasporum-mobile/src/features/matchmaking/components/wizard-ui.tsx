@@ -6,6 +6,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
+import {
+  needsOptionSheet,
+  OptionSheet,
+} from '@/shared/components/option-sheet';
 import type { Choice } from '../types/matchmaking-options';
 import type { ReferenceOption } from '../types/matchmaking-types';
 
@@ -123,23 +127,6 @@ export function StepQuestion({ icon, title, description }: {
   );
 }
 
-/** Completion artwork used after preferences have been saved and previewed. */
-export function CompletionHero() {
-  const theme = useTheme();
-  return (
-    <View style={styles.completionHero} accessibilityElementsHidden
-      importantForAccessibility="no">
-      <View style={[styles.completionRing, styles.completionRingOuter,
-        { backgroundColor: theme.primarySurface }]} />
-      <View style={[styles.completionRing, styles.completionRingInner,
-        { backgroundColor: theme.primarySurface }]} />
-      <View style={[styles.completionCheck, { backgroundColor: theme.primary }]}>
-        <Ionicons name="checkmark" size={54} color="#fff" />
-      </View>
-    </View>
-  );
-}
-
 /** Small label heading used above each question inside a two-question step. */
 export function FieldLabel({ label, required = false }: { label: string; required?: boolean }) {
   return (
@@ -203,6 +190,77 @@ export function OptionGrid({ children }: { children: React.ReactNode }) {
   return <View style={styles.grid}>{children}</View>;
 }
 
+/**
+ * Single-select group of large OptionCards for visually rich questions.
+ * Option sets larger than INLINE_OPTION_LIMIT collapse into a bottom sheet.
+ */
+export function OptionCardGroup({
+  options,
+  value,
+  onChange,
+  clearable = false,
+  placeholder = 'Select',
+}: {
+  options: { value: string; label: string; icon?: IconName; hint?: string }[];
+  value: string | null;
+  onChange: (value: string | null) => void;
+  /** Allow clearing the selection (retap a card, or the sheet's clear row). */
+  clearable?: boolean;
+  placeholder?: string;
+}) {
+  const [sheetOpen, setSheetOpen] = useState(false);
+  if (needsOptionSheet(options.length)) {
+    const selected = options.find(option => option.value === value);
+    return (
+      <>
+        <SheetTrigger
+          value={selected?.label ?? null}
+          placeholder={placeholder}
+          accessibilityLabel={
+            selected ? `${selected.label} selected` : 'Choose an option'
+          }
+          onPress={() => setSheetOpen(true)}
+        />
+        <OptionSheet
+          visible={sheetOpen}
+          title={placeholder}
+          options={options.map(option => ({
+            id: option.value,
+            label: option.label,
+            sublabel: option.hint,
+            icon: option.icon,
+          }))}
+          value={value}
+          onSelect={onChange}
+          clearLabel={clearable ? 'Not specified' : undefined}
+          onClose={() => setSheetOpen(false)}
+        />
+      </>
+    );
+  }
+  return (
+    <OptionGrid>
+      {options.map((option, index) => (
+        <GridItem
+          key={option.value}
+          wide={options.length % 2 === 1 && index === options.length - 1}
+        >
+          <OptionCard
+            icon={option.icon ?? 'square-outline'}
+            label={option.label}
+            hint={option.hint}
+            selected={value === option.value}
+            accessibilityLabel={option.label}
+            onPress={() =>
+              onChange(clearable && value === option.value ? null : option.value)
+            }
+          />
+        </GridItem>
+      ))}
+    </OptionGrid>
+  );
+}
+
 export function GridItem({ children, wide = false }: {
   children: React.ReactNode;
   wide?: boolean;
@@ -210,9 +268,44 @@ export function GridItem({ children, wide = false }: {
   return <View style={[styles.gridItem, wide && styles.gridItemWide]}>{children}</View>;
 }
 
+/** Dropdown-style field row that opens the option bottom sheet. */
+function SheetTrigger({
+  value,
+  placeholder = 'Select',
+  onPress,
+  accessibilityLabel,
+}: {
+  value: string | null;
+  placeholder?: string;
+  onPress: () => void;
+  accessibilityLabel?: string;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      style={({ pressed }) => [
+        styles.sheetTrigger,
+        {
+          backgroundColor: theme.backgroundElement,
+          borderColor: theme.border,
+        },
+        pressed && styles.pressed,
+      ]}>
+      <ThemedText
+        style={[styles.sheetTriggerText, !value && { color: theme.textSecondary }]}
+        numberOfLines={1}>
+        {value ?? placeholder}
+      </ThemedText>
+      <Ionicons name="chevron-down" size={16} color={theme.textSecondary} />
+    </Pressable>
+  );
+}
+
 /**
  * Single-select list of full-width rows with a leading icon (optional) and a
  * trailing check — used for longer enum questions where chips feel cramped.
+ * Option sets larger than INLINE_OPTION_LIMIT collapse into a bottom sheet.
  */
 export function OptionRows({ label, options, value, onChange, required = false }: {
   label: string;
@@ -222,12 +315,42 @@ export function OptionRows({ label, options, value, onChange, required = false }
   required?: boolean;
 }) {
   const theme = useTheme();
+  const [sheetOpen, setSheetOpen] = useState(false);
   const normalized = options.map(option => ({
     value: 'value' in option ? option.value : option.id,
     label: option.label,
     icon: 'icon' in option ? option.icon : undefined,
     hint: 'hint' in option ? option.hint : undefined,
   }));
+  if (needsOptionSheet(normalized.length)) {
+    const selected = normalized.find(option => option.value === value);
+    return (
+      <View style={styles.field} accessibilityLabel={label}>
+        <FieldLabel label={label} required={required} />
+        <SheetTrigger
+          value={selected?.label ?? null}
+          accessibilityLabel={
+            selected ? `${label}: ${selected.label}` : `${label}: choose`
+          }
+          onPress={() => setSheetOpen(true)}
+        />
+        <OptionSheet
+          visible={sheetOpen}
+          title={label}
+          options={normalized.map(option => ({
+            id: option.value,
+            label: option.label,
+            sublabel: option.hint,
+            icon: option.icon,
+          }))}
+          value={value}
+          onSelect={onChange}
+          clearLabel={required ? undefined : 'Not specified'}
+          onClose={() => setSheetOpen(false)}
+        />
+      </View>
+    );
+  }
   return (
     <View style={styles.field} accessibilityLabel={label}>
       <FieldLabel label={label} required={required} />
@@ -279,7 +402,8 @@ export function OptionRows({ label, options, value, onChange, required = false }
 
 /**
  * Compact selection chips (with optional leading icons) for short option
- * lists and paired lifestyle questions.
+ * lists and paired lifestyle questions. Option sets larger than
+ * INLINE_OPTION_LIMIT collapse into a bottom sheet.
  */
 export function OptionChips({ label, options, value, onChange, required = false }: {
   label: string;
@@ -289,11 +413,40 @@ export function OptionChips({ label, options, value, onChange, required = false 
   required?: boolean;
 }) {
   const theme = useTheme();
+  const [sheetOpen, setSheetOpen] = useState(false);
   const normalized = options.map(option => ({
     value: 'value' in option ? option.value : option.id,
     label: option.label,
     icon: 'icon' in option ? option.icon : undefined,
   }));
+  if (needsOptionSheet(normalized.length)) {
+    const selected = normalized.find(option => option.value === value);
+    return (
+      <View style={styles.field} accessibilityLabel={label}>
+        <FieldLabel label={label} required={required} />
+        <SheetTrigger
+          value={selected?.label ?? null}
+          accessibilityLabel={
+            selected ? `${label}: ${selected.label}` : `${label}: choose`
+          }
+          onPress={() => setSheetOpen(true)}
+        />
+        <OptionSheet
+          visible={sheetOpen}
+          title={label}
+          options={normalized.map(option => ({
+            id: option.value,
+            label: option.label,
+            icon: option.icon,
+          }))}
+          value={value}
+          onSelect={onChange}
+          clearLabel={required ? undefined : 'Not specified'}
+          onClose={() => setSheetOpen(false)}
+        />
+      </View>
+    );
+  }
   return (
     <View style={styles.field} accessibilityLabel={label}>
       <FieldLabel label={label} required={required} />
@@ -432,13 +585,6 @@ const styles = StyleSheet.create({
     minHeight: 6, alignItems: 'center' },
   subSegment: { width: 6, height: 6, borderRadius: 3 },
   counter: { fontWeight: '600', width: 76, textAlign: 'right', flexShrink: 0 },
-  completionHero: { width: 190, height: 170, alignSelf: 'center',
-    alignItems: 'center', justifyContent: 'center' },
-  completionRing: { position: 'absolute', borderRadius: BorderRadius.full },
-  completionRingOuter: { width: 170, height: 170, opacity: 0.45 },
-  completionRingInner: { width: 136, height: 136, opacity: 0.85 },
-  completionCheck: { width: 104, height: 104, borderRadius: 52,
-    alignItems: 'center', justifyContent: 'center' },
   question: { gap: Spacing.two, marginBottom: Spacing.four },
   questionIcon: {
     width: 52, height: 52, borderRadius: BorderRadius.lg,
@@ -484,6 +630,13 @@ const styles = StyleSheet.create({
   rowCircle: {
     width: 20, height: 20, borderRadius: 10, borderWidth: 1.5,
   },
+  sheetTrigger: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.three,
+    borderWidth: 1.5, borderRadius: BorderRadius.lg,
+    paddingHorizontal: Spacing.three, paddingVertical: Spacing.three,
+    minHeight: 56,
+  },
+  sheetTriggerText: { flex: 1, fontSize: 15, fontWeight: '600' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
   chip: {
     flexDirection: 'row', alignItems: 'center', gap: Spacing.one,

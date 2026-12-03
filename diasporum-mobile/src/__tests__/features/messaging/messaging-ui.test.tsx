@@ -71,7 +71,7 @@ describe('MessagesScreen', () => {
       if (path.startsWith('/api/v1/conversations?')) {
         return Promise.resolve({ items: [conversation()], nextCursor: null });
       }
-      if (path === '/api/v1/message-requests') return Promise.resolve([]);
+      if (path.startsWith('/api/v1/message-requests')) return Promise.resolve([]);
       return Promise.reject(new Error('unexpected ' + path));
     });
     await mount(<MessagesScreen />);
@@ -82,7 +82,7 @@ describe('MessagesScreen', () => {
 
   it('renders the derived Matched badge for an active match', async () => {
     mockClient.get.mockImplementation((path: string) =>
-      path === '/api/v1/message-requests'
+      path.startsWith('/api/v1/message-requests')
         ? Promise.resolve([])
         : Promise.resolve({ items: [conversation({ matched: true })], nextCursor: null }));
     await mount(<MessagesScreen />);
@@ -92,7 +92,7 @@ describe('MessagesScreen', () => {
 
   it('renders empty state with no conversations or requests', async () => {
     mockClient.get.mockImplementation((path: string) =>
-      path === '/api/v1/message-requests'
+      path.startsWith('/api/v1/message-requests')
         ? Promise.resolve([])
         : Promise.resolve({ items: [], nextCursor: null }));
     await mount(<MessagesScreen />);
@@ -101,7 +101,7 @@ describe('MessagesScreen', () => {
 
   it('renders error state with retry', async () => {
     mockClient.get.mockImplementation((path: string) =>
-      path === '/api/v1/message-requests'
+      path.startsWith('/api/v1/message-requests')
         ? Promise.resolve([])
         : Promise.reject(new ApiError({ code: 'NETWORK_ERROR', message: 'offline' })));
     await mount(<MessagesScreen />);
@@ -117,7 +117,7 @@ describe('MessagesScreen', () => {
       respondedAt: null,
     };
     mockClient.get.mockImplementation((path: string) =>
-      path === '/api/v1/message-requests'
+      path.startsWith('/api/v1/message-requests')
         ? Promise.resolve([request])
         : Promise.resolve({ items: [], nextCursor: null }));
     mockClient.post.mockResolvedValue({});
@@ -131,7 +131,7 @@ describe('MessagesScreen', () => {
 
   it('navigates to the thread on row press', async () => {
     mockClient.get.mockImplementation((path: string) =>
-      path === '/api/v1/message-requests'
+      path.startsWith('/api/v1/message-requests')
         ? Promise.resolve([])
         : Promise.resolve({ items: [conversation()], nextCursor: null }));
     await mount(<MessagesScreen />);

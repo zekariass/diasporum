@@ -34,6 +34,11 @@ describe("validateCreativeForm", () => {
     expect(validateCreativeForm(form({ creativeType: "PROMOTED_CONTENT" })).sourceId).toBeDefined();
   });
 
+  it("validates the optional creative language code", () => {
+    expect(validateCreativeForm(form({ languageCode: "english" })).languageCode).toBeDefined();
+    expect(validateCreativeForm(form({ languageCode: "am-ET" }))).toEqual({});
+  });
+
   it("requires an https link when a sponsored post has a button", () => {
     expect(validateCreativeForm(form({ callToActionCode: "LEARN_MORE" })).callToActionUrl).toMatch(
       /link/,

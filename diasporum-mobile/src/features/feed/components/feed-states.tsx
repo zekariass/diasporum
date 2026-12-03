@@ -214,7 +214,7 @@ const styles = StyleSheet.create({
     maxWidth: 720,
     alignSelf: "center",
     paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth * 1.5,
   },
   skAvatarCol: { width: 42, alignItems: "center" },
   skAvatar: { width: 42, height: 42, borderRadius: 21 },

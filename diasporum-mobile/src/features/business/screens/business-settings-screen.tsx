@@ -4,6 +4,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -57,6 +58,8 @@ export default function BusinessSettingsScreen() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [showStaffIdentity, setShowStaffIdentity] = useState(false);
+  const [savingMessaging, setSavingMessaging] = useState(false);
 
   const load = useCallback(
     async (initial = false) => {
@@ -71,6 +74,7 @@ export default function BusinessSettingsScreen() {
         setWorkspace(ws);
         setEvents(audit.items);
         setAccountName((current) => current || ws.accountName);
+        setShowStaffIdentity(ws.showStaffIdentity);
       } catch (cause) {
         setError(
           ApiError.isApiError(cause)
@@ -109,6 +113,30 @@ export default function BusinessSettingsScreen() {
       );
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function toggleStaffIdentity(value: boolean) {
+    if (savingMessaging || !accountId) return;
+    setShowStaffIdentity(value);
+    setSavingMessaging(true);
+    try {
+      const updated = await businessApi.updateMessagingSettings(
+        accountId,
+        value,
+      );
+      setWorkspace(updated);
+      setShowStaffIdentity(updated.showStaffIdentity);
+    } catch (cause) {
+      setShowStaffIdentity(!value);
+      Alert.alert(
+        "Could not update",
+        ApiError.isApiError(cause)
+          ? cause.userMessage
+          : "The messaging preference could not be saved.",
+      );
+    } finally {
+      setSavingMessaging(false);
     }
   }
 
@@ -208,6 +236,46 @@ export default function BusinessSettingsScreen() {
                   workspace.status !== "ACTIVE"
                 }
               />
+            </View>
+
+            <ThemedText style={styles.sectionTitle}>
+              Customer conversations
+            </ThemedText>
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: theme.backgroundElement,
+                  borderColor: theme.border,
+                },
+              ]}
+            >
+              <View style={styles.settingRow}>
+                <View style={styles.settingCopy}>
+                  <ThemedText style={styles.settingTitle}>
+                    Show staff names
+                  </ThemedText>
+                  <ThemedText
+                    style={styles.settingText}
+                    themeColor="textSecondary"
+                  >
+                    Replies always appear from {workspace.accountName}. When
+                    on, customers also see which team member replied (for
+                    example, &quot;Reply by Daniel · Customer
+                    Support&quot;).
+                  </ThemedText>
+                </View>
+                <Switch
+                  value={showStaffIdentity}
+                  onValueChange={(v) => void toggleStaffIdentity(v)}
+                  disabled={savingMessaging || workspace.status !== "ACTIVE"}
+                  trackColor={{
+                    false: theme.border,
+                    true: BrandColors.primary,
+                  }}
+                  accessibilityLabel="Show staff names in conversations"
+                />
+              </View>
             </View>
 
             <ThemedText style={styles.sectionTitle}>Activity</ThemedText>
@@ -349,6 +417,14 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   emptyText: { fontSize: 13, lineHeight: 19 },
+  settingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.three,
+  },
+  settingCopy: { flex: 1, gap: 2 },
+  settingTitle: { fontSize: 14, fontWeight: "800" },
+  settingText: { fontSize: 12, lineHeight: 17 },
   eventRow: { paddingVertical: Spacing.two },
   eventCopy: { gap: 1 },
   eventAction: { fontSize: 14, fontWeight: "700" },

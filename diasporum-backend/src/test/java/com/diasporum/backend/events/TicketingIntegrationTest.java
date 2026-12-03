@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -163,7 +164,7 @@ class TicketingIntegrationTest {
                 + "required_fields,optional_fields,field_patterns) VALUES(?,'BANK_ACCOUNT',"
                 + "ARRAY['iban'],ARRAY['swift_code'],'{\"iban\":\"^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$\"}')",
                 dest);
-        eventId = events.create(organizer, community, "COMMUNITY", categoryId, null, "Gala night",
+        eventId = events.create(organizer, community, "COMMUNITY", null, categoryId, null, "Gala night",
                 "Ticketed integration event", "IN_PERSON", inHours(72), inHours(76),
                 "Europe/Berlin", "Hall", null, null, null, null, false).event().id();
         setup.updateSettings(organizer, eventId,
@@ -339,6 +340,50 @@ class TicketingIntegrationTest {
         // the same raw key from another buyer is a different namespace
         var r3 = reservations.reserve(buyer2, eventId, type, 1);
         assertTrue(!orders.create(buyer2, r3.id(), null, "key-1").id().equals(first.id()));
+    }
+
+    @Test
+    void unfinishedCheckoutIsResumable() throws Exception {
+        UUID type = ticketType("20.00", 10);
+
+        // Nothing in flight for a buyer who never reserved.
+        var empty = reservations.resumeState(buyer, eventId);
+        assertNull(empty.reservation());
+        assertNull(empty.orderId());
+
+        // A bare hold: resumable, no order yet.
+        var r = reservations.reserve(buyer, eventId, type, 2);
+        var hold = reservations.resumeState(buyer, eventId);
+        assertEquals(r.id(), hold.reservation().id());
+        assertNull(hold.orderId());
+
+        // Once the hold becomes an order, resumeState points at that order and
+        // orders.resume returns it PAYMENT_PENDING with a client secret — the
+        // same intent, not a new one.
+        OrderView order = orders.create(buyer, r.id(), null, "resume-key");
+        assertEquals("PAYMENT_PENDING", order.status());
+        var inCheckout = reservations.resumeState(buyer, eventId);
+        assertEquals(order.id(), inCheckout.orderId());
+        assertEquals(r.id(), inCheckout.reservation().id());
+        OrderView resumed = orders.resume(buyer, order.id());
+        assertEquals(order.id(), resumed.id());
+        assertEquals("PAYMENT_PENDING", resumed.status());
+        assertNotNull(resumed.clientSecret());
+        assertEquals(1, fake.createCalls.get());
+        assertEquals("ORDER_NOT_FOUND", code(() -> orders.resume(buyer2, order.id())));
+
+        mvc.perform(get("/api/v1/events/{eventId}/tickets/resume", eventId).with(as(buyer)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reservation.id").value(r.id().toString()))
+                .andExpect(jsonPath("$.orderId").value(order.id().toString()));
+
+        // After the order expires there is nothing to resume.
+        jdbc.update("UPDATE ticket_orders SET expires_at=now()-interval '1 second' WHERE id=?",
+                order.id());
+        jobs.run();
+        var closed = reservations.resumeState(buyer, eventId);
+        assertNull(closed.reservation());
+        assertNull(closed.orderId());
     }
 
     @Test

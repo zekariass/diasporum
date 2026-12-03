@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { router } from "expo-router";
+import { safeBackOrHome } from "@/core/navigation/safe-back";
 import { Ionicons } from "@expo/vector-icons";
 import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
@@ -64,7 +64,7 @@ export default function EditProfileScreen() {
     setError(null);
     try {
       setProfile(await api.saveProfile(request));
-      router.back();
+      safeBackOrHome();
     } catch (saveError) {
       setError(
         matchmakingError(
@@ -86,7 +86,7 @@ export default function EditProfileScreen() {
       <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
         <View style={styles.header}>
           <Pressable
-            onPress={() => router.back()}
+            onPress={safeBackOrHome}
             accessibilityRole="button"
             accessibilityLabel="Back"
             style={({ pressed }) => [

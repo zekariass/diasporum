@@ -8,6 +8,10 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { Chip } from "./shop-ui";
 import type { AttributeDefinition } from "../types/shop-types";
 import type { PhotoDraft, VariantDraft } from "../utils/product-drafts";
@@ -98,15 +102,30 @@ export function VariantCard({
             {d.displayName}{d.required ? " *" : ""}
           </ThemedText>
           {d.dataType === "ENUM" ? (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {d.options.map((o) => (
-                <Chip key={o.id} label={o.displayValue}
-                  selected={v.attrs[d.id] === o.id}
-                  onPress={() => onChange({
-                    attrs: { ...v.attrs, [d.id]: v.attrs[d.id] === o.id ? "" : o.id },
-                  })} />
-              ))}
-            </View>
+            needsOptionSheet(d.options.length) ? (
+              <OptionSheetField
+                title={d.displayName}
+                options={d.options.map((o) => ({
+                  id: o.id,
+                  label: o.displayValue,
+                }))}
+                value={v.attrs[d.id] || null}
+                onChange={(id) =>
+                  onChange({ attrs: { ...v.attrs, [d.id]: id ?? "" } })
+                }
+                inputStyle={{ backgroundColor: theme.background }}
+              />
+            ) : (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {d.options.map((o) => (
+                  <Chip key={o.id} label={o.displayValue}
+                    selected={v.attrs[d.id] === o.id}
+                    onPress={() => onChange({
+                      attrs: { ...v.attrs, [d.id]: v.attrs[d.id] === o.id ? "" : o.id },
+                    })} />
+                ))}
+              </View>
+            )
           ) : (
             <TextInput value={v.attrs[d.id] ?? ""}
               onChangeText={(t) => onChange({ attrs: { ...v.attrs, [d.id]: t } })}

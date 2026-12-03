@@ -52,14 +52,27 @@ public class DirectConversationController {
         return ConversationResponse.from(value, matches.isMatched(value.id()));
     }
 
-    /** Inbox page — keyset cursor on (last activity, id). */
+    /**
+     * Inbox page — keyset cursor on (last activity, id).
+     * {@code businessAccountId} scopes the list to that business's inbox;
+     * requires messaging-capable membership (404 otherwise).
+     * {@code mailbox} narrows the list to derived mailboxes (CSV — e.g.
+     * {@code DATING} or {@code DIRECT,COMMUNITY}); {@code excludeMailbox}
+     * drops mailboxes from the full inbox (e.g. {@code DATING} so dating
+     * chats stay out of the main Messages tab).
+     */
     @GetMapping
     public ConversationResponse.Page conversations(
             @AuthenticationPrincipal DiasporumUserPrincipal principal,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int size,
-            @RequestParam(defaultValue = "false") boolean archived) {
-        var page = service.conversations(principal.userId(), cursor, size, archived);
+            @RequestParam(defaultValue = "false") boolean archived,
+            @RequestParam(required = false) UUID businessAccountId,
+            @RequestParam(required = false) String mailbox,
+            @RequestParam(required = false) String excludeMailbox) {
+        var page = service.conversations(principal.userId(), cursor, size,
+                archived, businessAccountId,
+                MessagingService.MailboxFilter.of(mailbox, excludeMailbox));
         var ids = page.items().stream().map(ConversationView::id).toList();
         var matched = matches.matchedFor(ids);
         return new ConversationResponse.Page(page.items().stream()
@@ -68,11 +81,18 @@ public class DirectConversationController {
                 .toList(), page.nextCursor());
     }
 
-    /** Aggregate unread: unread messages + incoming pending requests. */
+    /**
+     * Aggregate unread: unread messages + incoming pending requests.
+     * {@code mailbox}/{@code excludeMailbox} scope the count to a mailbox —
+     * per-section badges count their own mailboxes only.
+     */
     @GetMapping("/unread-count")
     public UnreadCountView unreadCount(
-            @AuthenticationPrincipal DiasporumUserPrincipal principal) {
-        return service.unreadCount(principal.userId());
+            @AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestParam(required = false) String mailbox,
+            @RequestParam(required = false) String excludeMailbox) {
+        return service.unreadCount(principal.userId(),
+                MessagingService.MailboxFilter.of(mailbox, excludeMailbox));
     }
 
     /** Conversation detail with both participant side identities. */
@@ -83,7 +103,7 @@ public class DirectConversationController {
         var detail = service.conversationDetail(principal.userId(), id);
         var value = (ConversationView) detail.get("conversation");
         return ConversationResponse.detail(value, matches.isMatched(id),
-                detail.get("participants"));
+                detail.get("participants"), detail.get("context"));
     }
 
     /** Advance the caller's read cursor (monotonic, clamped at last seq). */

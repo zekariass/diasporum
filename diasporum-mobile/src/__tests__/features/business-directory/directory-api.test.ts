@@ -102,6 +102,25 @@ describe("Business Directory API", () => {
     );
   });
 
+  it("saves branch hours with the branch and reads the viewer's own review", async () => {
+    const hours = [{ dayOfWeek: 1, openTime: "09:00", closeTime: "17:00", closed: false }];
+    await api.createBranch("business-1", { address: { city: "Berlin" }, hours });
+    await api.updateBranch("business-1", "branch-1", { hours: [] });
+    await api.myReview("business-1");
+    expect(client.post).toHaveBeenCalledWith(
+      "/api/v1/businesses/business-1/locations",
+      { address: { city: "Berlin" }, hours },
+      AUTH,
+    );
+    expect(client.patch).toHaveBeenCalledWith(
+      "/api/v1/businesses/business-1/locations/branch-1",
+      { hours: [] },
+      AUTH,
+    );
+    expect(client.get).toHaveBeenCalledWith("/api/v1/businesses/business-1/reviews/me", AUTH);
+    expect(client.put).not.toHaveBeenCalled();
+  });
+
   it("authorizes images through the parent business rather than generic media", async () => {
     client.post.mockResolvedValue({ downloadUrl: "https://signed.example/image" });
     const result = await api.mediaUrl("business-1", "media-1");

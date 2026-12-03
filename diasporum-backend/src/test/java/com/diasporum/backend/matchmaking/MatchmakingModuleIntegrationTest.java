@@ -226,7 +226,7 @@ class MatchmakingModuleIntegrationTest {
 
     private static PreferenceCommand preference() {
         return new PreferenceCommand(18, 110, null, false, "ANY", "ANY",
-                List.of(), List.of());
+                List.of(), List.of(), List.of());
     }
 
     private int count(String table) {

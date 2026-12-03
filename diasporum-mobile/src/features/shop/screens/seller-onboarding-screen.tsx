@@ -9,6 +9,10 @@ import { LoadingScreen } from "@/shared/components/loading-screen";
 import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -155,7 +159,31 @@ export default function SellerOnboardingScreen() {
                 {isBusiness ? (
                   <View style={{ gap: 8 }}>
                     <ThemedText type="smallBold" style={{ color: theme.text }}>Business</ThemedText>
-                    {choices.map((c) => (
+                    {needsOptionSheet(choices.length) ? (
+                      <OptionSheetField
+                        title="Business"
+                        options={choices.map((c) => ({
+                          id: c.key,
+                          label: c.name,
+                          sublabel:
+                            c.kind === "seller"
+                              ? "Registered seller"
+                              : "Register this Business Account as a seller",
+                        }))}
+                        value={selectedKey}
+                        onChange={(key) => {
+                          const c = choices.find((x) => x.key === key);
+                          if (!c) return;
+                          setSelectedKey(c.key);
+                          if (c.kind === "seller" && markets.some((m) => m.countryId === c.legalCountryId)) {
+                            setMarketId(c.legalCountryId);
+                          }
+                        }}
+                        clearable={false}
+                        searchable
+                      />
+                    ) : (
+                      choices.map((c) => (
                       <Pressable key={c.key}
                         onPress={() => {
                           setSelectedKey(c.key);
@@ -178,7 +206,8 @@ export default function SellerOnboardingScreen() {
                           </ThemedText>
                         </View>
                       </Pressable>
-                    ))}
+                    ))
+                    )}
                     <Pressable onPress={() => router.push("/(app)/business/create" as never)}>
                       <ThemedText style={{ color: theme.primary, marginTop: 2 }}>
                         + Create another Business Account

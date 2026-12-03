@@ -25,7 +25,7 @@ import { router } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { NavDrawerButton } from '@/core/navigation/nav-drawer-button';
+import { NavBackCluster } from '@/core/navigation/nav-drawer-button';
 import { useSession } from '@/core/session/session-provider';
 import { ApiError } from '@/core/api/api-error';
 import { createExploreApi } from '@/features/feed/services/explore-api';
@@ -255,7 +255,7 @@ export default function PeopleScreen() {
       <StatusBar style="auto" />
       <SafeAreaView style={st.root} edges={['top']}>
         <View style={st.header}>
-          <NavDrawerButton />
+          <NavBackCluster />
           <View style={st.headerText}>
             <ThemedText style={st.title} accessibilityRole="header">People</ThemedText>
             <ThemedText style={st.subtitle} themeColor="textSecondary" numberOfLines={1}>

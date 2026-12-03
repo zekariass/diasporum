@@ -63,6 +63,16 @@ export interface ReserveRequest {
   quantity: number;
 }
 
+/**
+ * GET /api/v1/events/{eventId}/tickets/resume → the buyer's in-flight
+ * checkout (ResumeView): the live hold, plus `orderId` when it already
+ * became an order. Both null when there is nothing to resume.
+ */
+export interface CheckoutResume {
+  reservation: Reservation | null;
+  orderId: string | null;
+}
+
 /** Issued ticket (TicketView) — /me/tickets items and OrderView.tickets. */
 export interface IssuedTicket {
   id: string;

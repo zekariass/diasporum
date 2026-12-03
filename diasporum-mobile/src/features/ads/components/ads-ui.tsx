@@ -6,6 +6,7 @@
 
 import React, { useState } from "react";
 import {
+  ActivityIndicator,
   Platform,
   Pressable,
   ScrollView,
@@ -19,11 +20,16 @@ import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import type { StatusTone } from "../utils/campaign-status";
-import { parseDateInput, toDateInput } from "../utils/campaign-form";
+import { parseDateInput, parseTimeInput, toDateInput, toTimeInput } from "../utils/campaign-form";
 
 export type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -35,6 +41,9 @@ export function AdsShell({
   children,
   backFallback = "/(app)/ads",
   scroll = true,
+  flat = false,
+  hideDrawer = true,
+  right,
 }: {
   title: string;
   /** Small caption under the title. */
@@ -42,6 +51,12 @@ export function AdsShell({
   children: React.ReactNode;
   backFallback?: string;
   scroll?: boolean;
+  /** Edge-to-edge timeline layout: plain canvas, no card gutter or gaps. */
+  flat?: boolean;
+  /** Hide the nav-drawer button (hamburger) in the header. */
+  hideDrawer?: boolean;
+  /** Optional trailing header action(s). */
+  right?: React.ReactNode;
 }) {
   const theme = useTheme();
   const router = useRouter();
@@ -51,14 +66,16 @@ export function AdsShell({
     else router.replace(backFallback as never);
   };
   return (
-    <View style={[styles.root, { backgroundColor: theme.backgroundElement }]}>
+    <View
+      style={[styles.root, { backgroundColor: flat ? theme.background : theme.backgroundElement }]}
+    >
       <View
         style={[
           styles.header,
           {
-            paddingTop: insets.top + Spacing.two,
+            paddingTop: insets.top,
             backgroundColor: theme.background,
-            borderBottomColor: theme.border,
+            borderBottomColor: theme.divider,
           },
         ]}
       >
@@ -66,26 +83,35 @@ export function AdsShell({
           onPress={goBack}
           accessibilityRole="button"
           accessibilityLabel="Go back"
-          hitSlop={8}
-          style={[styles.backButton, { borderColor: theme.border, backgroundColor: theme.background }]}
+          hitSlop={10}
+          style={({ pressed }) => [styles.backButton, pressed && { backgroundColor: theme.pressed }]}
         >
-          <Ionicons name="chevron-back" size={20} color={theme.text} />
+          <Ionicons name="arrow-back" size={22} color={theme.text} />
         </Pressable>
+        {!hideDrawer ? <NavDrawerButton /> : null}
         <View style={styles.titleBlock}>
-          <ThemedText style={styles.title} numberOfLines={1} accessibilityRole="header">
+          <ThemedText
+            style={TextStyles.headline}
+            numberOfLines={1}
+            accessibilityRole="header"
+            maxFontSizeMultiplier={1.4}
+          >
             {title}
           </ThemedText>
           {subtitle ? (
-            <ThemedText style={styles.subtitle} themeColor="textSecondary" numberOfLines={1}>
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
               {subtitle}
             </ThemedText>
           ) : null}
         </View>
-        <NavDrawerButton />
+        {right}
       </View>
       {scroll ? (
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + Spacing.five }]}
+          contentContainerStyle={[
+            flat ? styles.flatContent : styles.content,
+            { paddingBottom: insets.bottom + Spacing.five },
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
@@ -94,6 +120,183 @@ export function AdsShell({
       ) : (
         <View style={[styles.fill, { paddingBottom: insets.bottom }]}>{children}</View>
       )}
+    </View>
+  );
+}
+
+// ── Flat (timeline-style) primitives ────────────────────────────────────────
+
+/** Edge-to-edge section separated by a hairline, for `flat` shells. */
+export function ListSection({
+  title,
+  subtitle,
+  right,
+  children,
+}: {
+  title?: string;
+  subtitle?: string;
+  right?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={[styles.listSection, { backgroundColor: theme.backgroundElement }]}>
+      {title ? (
+        <View style={styles.listSectionHead}>
+          <View style={styles.sectionHeadText}>
+            <ThemedText style={TextStyles.headline} accessibilityRole="header">
+              {title}
+            </ThemedText>
+            {subtitle ? (
+              <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                {subtitle}
+              </ThemedText>
+            ) : null}
+          </View>
+          {right}
+        </View>
+      ) : null}
+      {children}
+    </View>
+  );
+}
+
+function useToneColors(): Record<StatusTone, { bg: string; fg: string }> {
+  const theme = useTheme();
+  return {
+    neutral: { bg: theme.backgroundSelected, fg: theme.textSecondary },
+    info: { bg: theme.primarySurface, fg: theme.primary },
+    success: { bg: theme.successSurface, fg: theme.success },
+    warning: { bg: theme.warningSurface, fg: theme.warning },
+    danger: { bg: theme.errorSurface, fg: theme.error },
+  };
+}
+
+/** Status as a coloured dot and label — no tinted pill. */
+export function StatusText({ label, tone }: { label: string; tone: StatusTone }) {
+  const fg = useToneColors()[tone].fg;
+  return (
+    <View style={styles.statusText}>
+      <View style={[styles.pillDot, { backgroundColor: fg }]} />
+      <ThemedText style={[TextStyles.buttonSmall, { color: fg }]} numberOfLines={1}>
+        {label}
+      </ThemedText>
+    </View>
+  );
+}
+
+export function PillButton({
+  label,
+  onPress,
+  variant = "solid",
+  icon,
+  loading,
+  disabled,
+  style,
+}: {
+  label: string;
+  onPress: () => void;
+  variant?: "solid" | "outline" | "danger";
+  icon?: IconName;
+  loading?: boolean;
+  disabled?: boolean;
+  style?: ViewStyle;
+}) {
+  const theme = useTheme();
+  const solid = variant === "solid";
+  const fg = solid ? theme.onPrimary : variant === "danger" ? theme.error : theme.text;
+  const off = !!(disabled || loading);
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={off}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: off, busy: !!loading }}
+      style={({ pressed }) => [
+        styles.pillButton,
+        solid
+          ? {
+              backgroundColor: pressed ? theme.primaryPressed : theme.primary,
+              borderColor: "transparent",
+            }
+          : { borderColor: theme.border, backgroundColor: pressed ? theme.pressed : "transparent" },
+        off && styles.disabled,
+        style,
+      ]}
+    >
+      {loading ? (
+        <ActivityIndicator size="small" color={fg} />
+      ) : (
+        <>
+          {icon ? <Ionicons name={icon} size={16} color={fg} /> : null}
+          <ThemedText style={[TextStyles.button, { color: fg }]} numberOfLines={1}>
+            {label}
+          </ThemedText>
+        </>
+      )}
+    </Pressable>
+  );
+}
+
+/** Equal-width tabs with an underline on the selected one. */
+export function UnderlineTabs<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={[styles.tabs, { borderBottomColor: theme.divider }]} accessibilityRole="tablist">
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <Pressable
+            key={o.value}
+            onPress={() => onChange(o.value)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            accessibilityLabel={o.label}
+            style={({ pressed }) => [styles.tab, pressed && { backgroundColor: theme.pressed }]}
+          >
+            <ThemedText
+              style={[
+                TextStyles.name,
+                { color: on ? theme.text : theme.textSecondary },
+                on && styles.tabActive,
+              ]}
+              numberOfLines={1}
+            >
+              {o.label}
+            </ThemedText>
+            <View
+              style={[styles.tabIndicator, { backgroundColor: on ? theme.primary : "transparent" }]}
+            />
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Big number over a small label, without a tile. */
+export function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.metric}>
+      <ThemedText
+        style={[TextStyles.title, styles.tabular]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+      >
+        {value}
+      </ThemedText>
+      <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+        {label}
+      </ThemedText>
     </View>
   );
 }
@@ -157,15 +360,7 @@ export function Section({
 // ── Status pill ─────────────────────────────────────────────────────────────
 
 export function StatusPill({ label, tone }: { label: string; tone: StatusTone }) {
-  const theme = useTheme();
-  const colors: Record<StatusTone, { bg: string; fg: string }> = {
-    neutral: { bg: theme.backgroundSelected, fg: theme.textSecondary },
-    info: { bg: theme.primarySurface, fg: theme.primaryDark },
-    success: { bg: theme.successSurface, fg: theme.success },
-    warning: { bg: theme.warningSurface, fg: theme.warning },
-    danger: { bg: theme.errorSurface, fg: theme.error },
-  };
-  const c = colors[tone];
+  const c = useToneColors()[tone];
   return (
     <View style={[styles.pill, { backgroundColor: c.bg }]}>
       <View style={[styles.pillDot, { backgroundColor: c.fg }]} />
@@ -195,6 +390,24 @@ export function ChipGroup<T extends string>({
   accessibilityLabel?: string;
 }) {
   const theme = useTheme();
+  if (needsOptionSheet(options.length)) {
+    return (
+      <OptionSheetField
+        title={accessibilityLabel ?? "Choose options"}
+        options={options.map((o) => ({
+          id: o.value,
+          label: o.label,
+          icon: o.icon,
+          disabled: o.disabled,
+        }))}
+        value={selected[0] ?? null}
+        clearable={false}
+        onChange={(id) => {
+          if (id && id !== selected[0]) onToggle(id as T);
+        }}
+      />
+    );
+  }
   return (
     <View style={styles.chips} accessibilityLabel={accessibilityLabel}>
       {options.map((o) => {
@@ -237,6 +450,7 @@ export function DateField({
   onChange,
   error,
   minimumDate,
+  maximumDate,
 }: {
   label: string;
   /** YYYY-MM-DD */
@@ -244,6 +458,7 @@ export function DateField({
   onChange: (value: string) => void;
   error?: string;
   minimumDate?: Date;
+  maximumDate?: Date;
 }) {
   const theme = useTheme();
   const [open, setOpen] = useState(false);
@@ -277,6 +492,7 @@ export function DateField({
           mode="date"
           value={date ?? new Date()}
           minimumDate={minimumDate}
+          maximumDate={maximumDate}
           display={Platform.OS === "ios" ? "inline" : "default"}
           onChange={(event, picked) => {
             setOpen(false);
@@ -289,7 +505,102 @@ export function DateField({
   );
 }
 
+// ── Time field ──────────────────────────────────────────────────────────────
+
+export function TimeField({
+  label,
+  value,
+  onChange,
+  error,
+}: {
+  label: string;
+  /** HH:mm, 24-hour clock */
+  value: string;
+  onChange: (value: string) => void;
+  error?: string;
+}) {
+  const theme = useTheme();
+  const [open, setOpen] = useState(false);
+  const parsed = parseTimeInput(value);
+  const date = new Date();
+  if (parsed) {
+    date.setHours(parsed.hours, parsed.minutes, 0, 0);
+  }
+  const shown = parsed
+    ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+    : "Choose a time";
+  return (
+    <View style={styles.dateField}>
+      <ThemedText style={styles.label}>{label}</ThemedText>
+      <Pressable
+        onPress={() => setOpen(true)}
+        accessibilityRole="button"
+        accessibilityLabel={`${label}: ${shown}`}
+        style={[
+          styles.dateButton,
+          {
+            borderColor: error ? theme.error : theme.border,
+            backgroundColor: theme.backgroundElement,
+          },
+        ]}
+      >
+        <Ionicons name="time-outline" size={18} color={theme.primary} />
+        <ThemedText style={styles.dateText} numberOfLines={1}>
+          {shown}
+        </ThemedText>
+      </Pressable>
+      {error ? <ThemedText style={[styles.error, { color: theme.error }]}>{error}</ThemedText> : null}
+      {open ? (
+        <DateTimePicker
+          mode="time"
+          value={date}
+          display={Platform.OS === "ios" ? "spinner" : "default"}
+          onChange={(event, picked) => {
+            setOpen(false);
+            if (!picked || event.type === "dismissed") return;
+            onChange(toTimeInput(picked));
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 // ── Row ─────────────────────────────────────────────────────────────────────
+
+export function ListRow({
+  icon,
+  title,
+  subtitle,
+  onPress,
+  chevron = false,
+}: {
+  icon: IconName;
+  title: string;
+  subtitle?: string;
+  onPress?: () => void;
+  chevron?: boolean;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={!onPress}
+      accessibilityRole={onPress ? "button" : undefined}
+      accessibilityLabel={title}
+      style={({ pressed }) => [styles.listRow, pressed && { backgroundColor: theme.pressed }]}
+    >
+      <View style={[styles.listRowIcon, { backgroundColor: theme.primarySurface }]}>
+        <Ionicons name={icon} size={18} color={theme.primary} />
+      </View>
+      <View style={styles.listRowBody}>
+        <ThemedText style={TextStyles.name} numberOfLines={1}>{title}</ThemedText>
+        {subtitle ? <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={2}>{subtitle}</ThemedText> : null}
+      </View>
+      {chevron ? <Ionicons name="chevron-forward" size={18} color={theme.textSecondary} /> : null}
+    </Pressable>
+  );
+}
 
 export function InfoRow({ label, value, style }: { label: string; value: string; style?: ViewStyle }) {
   return (
@@ -359,22 +670,19 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.two + 4,
-    paddingHorizontal: Spacing.three,
-    paddingBottom: Spacing.two + 2,
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.two,
+    minHeight: 44,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
   },
-  titleBlock: { flex: 1 },
-  title: { fontSize: 20, lineHeight: 26, fontWeight: "800", letterSpacing: -0.3 },
-  subtitle: { fontSize: 12, lineHeight: 16 },
+  titleBlock: { flex: 1, paddingVertical: Spacing.one },
   content: {
     padding: Spacing.three,
     gap: Spacing.three,
@@ -382,6 +690,33 @@ const styles = StyleSheet.create({
     maxWidth: 640,
     alignSelf: "center",
   },
+  flatContent: { width: "100%", maxWidth: 600, alignSelf: "center" },
+  listSection: {
+    marginHorizontal: Spacing.two,
+    marginTop: Spacing.two,
+    borderRadius: BorderRadius.lg,
+    paddingHorizontal: Spacing.two + Spacing.one,
+    paddingVertical: Spacing.three,
+    gap: Spacing.two + Spacing.one,
+  },
+  listSectionHead: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.two },
+  statusText: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 },
+  pillButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: Spacing.three,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+  },
+  tabs: { flexDirection: "row", borderBottomWidth: StyleSheet.hairlineWidth },
+  tab: { flex: 1, alignItems: "center", paddingTop: Spacing.three - 4, minHeight: 48 },
+  tabActive: { fontWeight: "700" },
+  tabIndicator: { height: 3, width: 40, borderRadius: 2, marginTop: Spacing.two + 2 },
+  metric: { flexBasis: "50%", flexGrow: 1, paddingVertical: Spacing.two, gap: 2 },
+  tabular: { fontVariant: ["tabular-nums"] },
   section: {
     borderRadius: BorderRadius.lg,
     borderWidth: StyleSheet.hairlineWidth,
@@ -436,6 +771,23 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   dateText: { flexShrink: 1, fontSize: 15 },
+  listRow: {
+    minHeight: 58,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.three - 4,
+    borderRadius: BorderRadius.md,
+    paddingVertical: Spacing.one,
+    paddingHorizontal: Spacing.one,
+  },
+  listRowIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  listRowBody: { flex: 1, gap: 1 },
   infoRow: { flexDirection: "row", justifyContent: "space-between", gap: Spacing.three },
   infoLabel: { fontSize: 14, lineHeight: 20 },
   infoValue: { fontSize: 14, lineHeight: 20, fontWeight: "600", flexShrink: 1, textAlign: "right" },

@@ -8,6 +8,7 @@
 import React from 'react';
 import {
   FlatList,
+  Image,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -30,15 +31,25 @@ import { useConversations } from '../hooks/use-conversations';
 import { timeAgo } from '@/features/feed/utils/time-ago';
 import type {
   ConversationView,
+  MailboxFilter,
   MessageRequestView,
+  ParticipantView,
 } from '../types/messaging-types';
 
-function Avatar({ name, business }: { name: string; business: boolean }) {
+/**
+ * Inbox avatar: the participant's public image when available — a business
+ * shows its logo/cover, a person their profile photo — with a storefront
+ * fallback for business sides and an initial for personal sides.
+ */
+function Avatar({ participant }: { participant: ParticipantView }) {
   const theme = useTheme();
-  const initial = (name || '?').trim().charAt(0).toUpperCase();
+  const { displayName, business, avatarUrl } = participant;
+  const initial = (displayName || '?').trim().charAt(0).toUpperCase();
   return (
     <View style={[styles.avatar, { backgroundColor: business ? theme.primarySurface : theme.backgroundElement }]}>
-      {business ? (
+      {avatarUrl ? (
+        <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
+      ) : business ? (
         <Ionicons name="storefront-outline" size={20} color={theme.primary} />
       ) : (
         <ThemedText style={[styles.avatarText, { color: theme.textSecondary }]}>
@@ -46,6 +57,19 @@ function Avatar({ name, business }: { name: string; business: boolean }) {
         </ThemedText>
       )}
     </View>
+  );
+}
+
+/** Small verified mark shown next to verified business names. */
+export function VerifiedBadge() {
+  const theme = useTheme();
+  return (
+    <Ionicons
+      name="checkmark-circle"
+      size={14}
+      color={theme.primary}
+      accessibilityLabel="Verified business"
+    />
   );
 }
 
@@ -67,7 +91,7 @@ function ConversationRow({ item }: { item: ConversationView }) {
       accessibilityRole="button"
       accessibilityLabel={`Conversation with ${item.other.displayName}`}
     >
-      <Avatar name={item.other.displayName} business={item.other.business} />
+      <Avatar participant={item.other} />
       <View style={styles.rowBody}>
         <View style={styles.rowTop}>
           <ThemedText
@@ -76,6 +100,7 @@ function ConversationRow({ item }: { item: ConversationView }) {
           >
             {item.other.displayName}
           </ThemedText>
+          {item.other.business && item.other.verified ? <VerifiedBadge /> : null}
           {item.matched ? <MatchedBadge compact /> : null}
           <ThemedText style={styles.rowTime} themeColor="textSecondary">
             {timeAgo(when)}
@@ -104,7 +129,7 @@ function RequestRow({ item, acting, onRespond }: {
   const theme = useTheme();
   return (
     <View style={[styles.requestRow, { borderBottomColor: theme.border }]}>
-      <Avatar name={item.sender.displayName} business={item.sender.business} />
+      <Avatar participant={item.sender} />
       <View style={styles.rowBody}>
         <ThemedText style={styles.rowName} numberOfLines={1}>
           {item.sender.displayName}
@@ -141,11 +166,36 @@ function RequestRow({ item, acting, onRespond }: {
   );
 }
 
-export default function MessagesScreen() {
+/**
+ * Shared conversation inbox — the personal Messages tab, a business
+ * workspace's inbox (`businessAccountId`), or a section mailbox (`filter` —
+ * e.g. the dating inbox shows DATING only, the main tab excludes it). The
+ * backend scopes business-filtered lists to messaging-capable members only.
+ */
+export function InboxScreen({ businessAccountId, filter, title, subtitle,
+    header, footer, emptyState }: {
+  businessAccountId?: string;
+  /** Derived-mailbox filter applied server-side to list + requests. */
+  filter?: MailboxFilter;
+  title: string;
+  subtitle?: string;
+  /** Replaces the default NavLeading title block (section inboxes bring their own header). */
+  header?: React.ReactNode;
+  /** Pinned below the list — e.g. the dating bottom navigation. */
+  footer?: React.ReactNode;
+  /** Empty-state copy/action override for section inboxes. */
+  emptyState?: {
+    title: string;
+    body: string;
+    actionLabel?: string;
+    actionIcon?: React.ComponentProps<typeof Ionicons>['name'];
+    onAction?: () => void;
+  };
+}) {
   const {
     items, loading, refreshing, error, requests, actingOnRequest,
     refresh, loadMore, respondToRequest,
-  } = useConversations();
+  } = useConversations(businessAccountId, filter);
 
   const empty = !loading && items.length === 0 && requests.length === 0;
 
@@ -153,11 +203,20 @@ export default function MessagesScreen() {
     <ThemedView style={styles.root}>
       <StatusBar style="auto" />
       <SafeAreaView style={styles.safeArea} edges={['top']}>
-        <View style={styles.header}>
-          <NavLeading>
-            <ThemedText style={styles.title}>Messages</ThemedText>
-          </NavLeading>
-        </View>
+        {header ?? (
+          <View style={styles.header}>
+            <NavLeading>
+              <View>
+                <ThemedText style={styles.title}>{title}</ThemedText>
+                {subtitle ? (
+                  <ThemedText style={styles.headerSub} themeColor="textSecondary">
+                    {subtitle}
+                  </ThemedText>
+                ) : null}
+              </View>
+            </NavLeading>
+          </View>
+        )}
 
         {loading && items.length === 0 ? (
           <RowSkeleton rows={7} avatarSize={44} label="Loading conversations" />
@@ -201,15 +260,30 @@ export default function MessagesScreen() {
             }
             ListEmptyComponent={
               empty ? (
-                <StateView
-                  icon="chatbubbles-outline"
-                  tone="primary"
-                  title="No conversations yet"
-                  body="Message someone from People or their profile, or wait for someone to reach out."
-                  actionLabel="Find people"
-                  actionIcon="people-outline"
-                  onAction={() => router.push('/(app)/people' as never)}
-                />
+                emptyState ? (
+                  <StateView
+                    icon="chatbubbles-outline"
+                    tone="primary"
+                    title={emptyState.title}
+                    body={emptyState.body}
+                    actionLabel={emptyState.actionLabel}
+                    actionIcon={emptyState.actionIcon}
+                    onAction={emptyState.onAction}
+                  />
+                ) : (
+                  <StateView
+                    icon="chatbubbles-outline"
+                    tone="primary"
+                    title={businessAccountId ? 'No enquiries yet' : 'No conversations yet'}
+                    body={businessAccountId
+                      ? 'When customers message this business, their conversations appear here.'
+                      : 'Message someone from People or their profile, or wait for someone to reach out.'}
+                    actionLabel={businessAccountId ? undefined : 'Find people'}
+                    actionIcon={businessAccountId ? undefined : 'people-outline'}
+                    onAction={businessAccountId ? undefined
+                      : () => router.push('/(app)/people' as never)}
+                  />
+                )
               ) : undefined
             }
             ListFooterComponent={
@@ -221,8 +295,35 @@ export default function MessagesScreen() {
             }
           />
         )}
+        {footer}
       </SafeAreaView>
     </ThemedView>
+  );
+}
+
+/**
+ * Personal + every business inbox the viewer can staff — everything except
+ * dating conversations, which live in the dating section's own inbox.
+ */
+export default function MessagesScreen() {
+  return <InboxScreen title="Messages"
+    filter={{ excludeMailbox: ['DATING'] }} />;
+}
+
+/**
+ * Business workspace inbox — only the conversations where this Business
+ * Account is a side; customers appear under their personal identity.
+ */
+export function BusinessInboxScreen({ accountId, accountName }: {
+  accountId: string;
+  accountName?: string;
+}) {
+  return (
+    <InboxScreen
+      businessAccountId={accountId}
+      title={accountName ? `${accountName}` : 'Business inbox'}
+      subtitle="Business inbox"
+    />
   );
 }
 
@@ -231,6 +332,8 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1 },
   header: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.three },
   title: { fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.5 },
+  headerSub: { fontSize: 13, fontWeight: '600', marginTop: 2 },
+  avatarImage: { width: 44, height: 44, borderRadius: 22 },
   pressed: { opacity: 0.65 },
   sectionHeader: {
     paddingHorizontal: Spacing.three, paddingTop: Spacing.three,

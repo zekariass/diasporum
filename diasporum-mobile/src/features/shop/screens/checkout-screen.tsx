@@ -8,6 +8,10 @@ import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { KeyboardAvoiding } from "@/shared/components/keyboard-aware-scroll-view";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { useSession } from "@/core/session/session-provider";
@@ -147,16 +151,29 @@ export default function CheckoutScreen() {
           keyboardShouldPersistTaps="handled" keyboardDismissMode="none">
           <View style={{ gap: 8 }}>
             <ThemedText type="subtitle" style={{ color: theme.text }}>Delivery address</ThemedText>
-            {addresses.map((address) => (
-              <Pressable key={address.id} onPress={() => setAddressId(address.id)}
-                style={{ flexDirection: "row", gap: 10, alignItems: "center",
-                  borderWidth: 1.5, borderRadius: 12, padding: 12,
-                  borderColor: addressId === address.id ? theme.primary : theme.border }}>
-                <Ionicons name={addressId === address.id ? "radio-button-on" : "radio-button-off"}
-                  size={18} color={addressId === address.id ? theme.primary : theme.textMuted} />
-                <ThemedText style={{ color: theme.text, flex: 1 }}>{address.formatted}</ThemedText>
-              </Pressable>
-            ))}
+            {needsOptionSheet(addresses.length) ? (
+              <OptionSheetField
+                title="Delivery address"
+                options={addresses.map((address) => ({
+                  id: address.id,
+                  label: address.formatted,
+                }))}
+                value={addressId}
+                onChange={setAddressId}
+                clearable={false}
+              />
+            ) : (
+              addresses.map((address) => (
+                <Pressable key={address.id} onPress={() => setAddressId(address.id)}
+                  style={{ flexDirection: "row", gap: 10, alignItems: "center",
+                    borderWidth: 1.5, borderRadius: 12, padding: 12,
+                    borderColor: addressId === address.id ? theme.primary : theme.border }}>
+                  <Ionicons name={addressId === address.id ? "radio-button-on" : "radio-button-off"}
+                    size={18} color={addressId === address.id ? theme.primary : theme.textMuted} />
+                  <ThemedText style={{ color: theme.text, flex: 1 }}>{address.formatted}</ThemedText>
+                </Pressable>
+              ))
+            )}
             {addingAddress ? (
               <View style={{ gap: 8 }}>
                 {(["line1", "line2", "city", "region", "postalCode", "recipientName"] as const).map((key) => (
@@ -195,28 +212,56 @@ export default function CheckoutScreen() {
                   <ThemedText type="small" style={{ color: theme.textSecondary, marginTop: 4 }}>
                     Shipping
                   </ThemedText>
-                  {group.shippingOptions.map((option) => (
-                    <Pressable key={option.optionKey}
-                      onPress={() => {
-                        const next = { ...selections, [group.shopId]: option.optionKey };
+                  {needsOptionSheet(group.shippingOptions.length) ? (
+                    <OptionSheetField
+                      title={`${group.shopName} shipping`}
+                      options={group.shippingOptions.map((option) => ({
+                        id: option.optionKey,
+                        label: option.name,
+                        sublabel: [
+                          option.estimatedMinDays != null
+                            ? `${option.estimatedMinDays}–${option.estimatedMaxDays ?? option.estimatedMinDays} days`
+                            : null,
+                          formatMoney(option.amount),
+                        ]
+                          .filter(Boolean)
+                          .join(" · "),
+                      }))}
+                      value={
+                        selections[group.shopId] ?? group.selectedOptionKey
+                      }
+                      onChange={(optionKey) => {
+                        if (optionKey == null) return;
+                        const next = { ...selections, [group.shopId]: optionKey };
                         setSelections(next);
                         void requote(addressId, next);
                       }}
-                      style={{ flexDirection: "row", gap: 10, alignItems: "center",
-                        borderWidth: 1.5, borderRadius: 12, padding: 12,
-                        borderColor: selections[group.shopId] === option.optionKey
-                          || (!selections[group.shopId] && group.selectedOptionKey === option.optionKey)
-                          ? theme.primary : theme.border }}>
-                      <ThemedText style={{ color: theme.text, flex: 1 }}>
-                        {option.name}
-                        {option.estimatedMinDays != null
-                          ? ` · ${option.estimatedMinDays}–${option.estimatedMaxDays ?? option.estimatedMinDays} days` : ""}
-                      </ThemedText>
-                      <ThemedText type="smallBold" style={{ color: theme.text }}>
-                        {formatMoney(option.amount)}
-                      </ThemedText>
-                    </Pressable>
-                  ))}
+                      clearable={false}
+                    />
+                  ) : (
+                    group.shippingOptions.map((option) => (
+                      <Pressable key={option.optionKey}
+                        onPress={() => {
+                          const next = { ...selections, [group.shopId]: option.optionKey };
+                          setSelections(next);
+                          void requote(addressId, next);
+                        }}
+                        style={{ flexDirection: "row", gap: 10, alignItems: "center",
+                          borderWidth: 1.5, borderRadius: 12, padding: 12,
+                          borderColor: selections[group.shopId] === option.optionKey
+                            || (!selections[group.shopId] && group.selectedOptionKey === option.optionKey)
+                            ? theme.primary : theme.border }}>
+                        <ThemedText style={{ color: theme.text, flex: 1 }}>
+                          {option.name}
+                          {option.estimatedMinDays != null
+                            ? ` · ${option.estimatedMinDays}–${option.estimatedMaxDays ?? option.estimatedMinDays} days` : ""}
+                        </ThemedText>
+                        <ThemedText type="smallBold" style={{ color: theme.text }}>
+                          {formatMoney(option.amount)}
+                        </ThemedText>
+                      </Pressable>
+                    ))
+                  )}
                 </View>
               ))}
 
@@ -257,22 +302,37 @@ export default function CheckoutScreen() {
               {quote.paymentMethods.length > 0 ? (
                 <View style={{ gap: 8 }} accessibilityRole="radiogroup">
                   <ThemedText type="subtitle" style={{ color: theme.text }}>Payment method</ThemedText>
-                  {quote.paymentMethods.map((method) => {
-                    const selected = selectedPayment?.optionKey === method.optionKey;
-                    return (
-                      <Pressable key={method.optionKey} onPress={() => setPaymentOptionKey(method.optionKey)}
-                        accessibilityRole="radio" accessibilityState={{ selected }}
-                        style={{ flexDirection: "row", gap: 10, alignItems: "center",
-                          borderWidth: 1.5, borderRadius: 12, padding: 12,
-                          borderColor: selected ? theme.primary : theme.border }}>
-                        <Ionicons name={selected ? "radio-button-on" : "radio-button-off"}
-                          size={18} color={selected ? theme.primary : theme.textMuted} />
-                        <ThemedText style={{ color: theme.text, flex: 1 }}>
-                          {paymentMethodLabel(method.paymentMethod)}
-                        </ThemedText>
-                      </Pressable>
-                    );
-                  })}
+                  {needsOptionSheet(quote.paymentMethods.length) ? (
+                    <OptionSheetField
+                      title="Payment method"
+                      options={quote.paymentMethods.map((method) => ({
+                        id: method.optionKey,
+                        label: paymentMethodLabel(method.paymentMethod),
+                      }))}
+                      value={selectedPayment?.optionKey ?? null}
+                      onChange={(optionKey) => {
+                        if (optionKey != null) setPaymentOptionKey(optionKey);
+                      }}
+                      clearable={false}
+                    />
+                  ) : (
+                    quote.paymentMethods.map((method) => {
+                      const selected = selectedPayment?.optionKey === method.optionKey;
+                      return (
+                        <Pressable key={method.optionKey} onPress={() => setPaymentOptionKey(method.optionKey)}
+                          accessibilityRole="radio" accessibilityState={{ selected }}
+                          style={{ flexDirection: "row", gap: 10, alignItems: "center",
+                            borderWidth: 1.5, borderRadius: 12, padding: 12,
+                            borderColor: selected ? theme.primary : theme.border }}>
+                          <Ionicons name={selected ? "radio-button-on" : "radio-button-off"}
+                            size={18} color={selected ? theme.primary : theme.textMuted} />
+                          <ThemedText style={{ color: theme.text, flex: 1 }}>
+                            {paymentMethodLabel(method.paymentMethod)}
+                          </ThemedText>
+                        </Pressable>
+                      );
+                    })
+                  )}
                 </View>
               ) : null}
               {Array.from(new Set(quote.blockingIssues.map(checkoutIssueMessage))).map((issue) => (

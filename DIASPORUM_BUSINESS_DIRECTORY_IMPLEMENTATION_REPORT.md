@@ -130,3 +130,58 @@ The full mobile test run also retains pre-existing non-fatal React `act(...)` co
 - Mobile API and UI behavior was verified with mocked native/session boundaries. No physical-device, simulator, browser, Keycloak, live-R2, or end-to-end messaging run was performed.
 - Expo public config validation passed; Expo Doctor and native iOS/Android builds were not run.
 - No live production deployment or manual moderation workflow was performed.
+
+---
+
+## Addendum (2026-11-19): end-to-end review, UI modernisation and gap completion
+
+### Backend (no migration)
+- **Primary branch integrity:**
+  - Deactivating the primary branch through `PATCH .../locations/{id}` (`active:false`) or un-flagging it no longer leaves a profile with no primary. A shared `ensurePrimary` promotes the oldest active branch, and it also runs on DELETE.
+  - The first *active* branch becomes primary; previously, inactive history blocked this.
+  - Inactive branches can no longer be created as primary.
+- **Search:** user-typed `%` and `_` are now escaped in the name `ILIKE`. Previously `%` matched every business.
+- **`BusinessView.primaryCity`:** the city of the primary active branch, shown on cards.
+- **Account name:** the managed list (`/me/businesses`) now includes `businessAccountName`.
+- **`BusinessView.selectedCommunityIds`:** returned only to managers, on detail/create/update, for `SELECTED_COMMUNITIES`. This lets the edit form show the current audience.
+- **`GET /api/v1/businesses/{id}/reviews/me`:** returns `{review}`, the viewer's own review regardless of paging.
+- **Branch with hours:** `BranchRequest.hours` saves opening hours in the same transaction as POST and PATCH on `/locations`. Invalid hours roll back the branch create or update, so nothing is half-saved.
+
+### Mobile
+- **Redesign:** every directory screen now uses the theme tokens (light and dark) through a rebuilt `directory-ui` kit. The affected screens are discovery, detail, reviews, report, saved/managed, create/edit, manage, branch/hours and linked listings.
+- **New helpers:** `utils/` (errors, validation, formatting, location, discovery) and `discovery-filters-sheet`.
+- **Discovery:** filter or search changes made during a load were dropped, and stale responses could overwrite newer ones; the newest request now always wins.
+  - Filters are compact.
+  - "Nearest" uses the device location (`expo-location`), with manual entry as a fallback.
+  - Coordinate fields have a minus key on iOS.
+- **Forms:** validated inline with the same rules as the backend, and raw server codes are never shown.
+  - Edit forms no longer open blank (and saveable) after a failed load.
+  - Address required on edit.
+  - Existing map pin shown.
+- **Other bugs fixed:**
+  - "Loading listings…" spinner that never finished.
+  - A failed refresh blanking the detail page.
+  - A crash on names containing `%`.
+  - Deleted profile reloading after delete.
+  - Gallery reorder not working.
+  - Publishing allowed without a category.
+  - Image placeholders that never updated.
+  - Double-submit guards everywhere.
+
+### Verification (2026-11-19)
+- Backend `BusinessDirectoryModuleIntegrationTest`: 16/16 on real PostgreSQL/PostGIS (4 new tests plus an extended account test). `ModuleBoundaryTest`: 29/29.
+- Backend full `./mvnw -o clean verify`: 585 tests, 1 failure.
+  - The failure is `AdsPromotedSourcesIntegrationTest.feedPostBoostFollowsPostVisibilityAndBorrowsPostImage`.
+  - It is in the in-progress, untracked ads module, and was already failing before this work.
+- Mobile:
+  - `tsc --noEmit`: clean. `eslint` on directory paths: clean.
+  - Directory tests: 3 suites, 54/54. Property tests (which use `BusinessImage`): 49/49.
+- Mobile full `jest`: 1018 tests, 11 failures in 4 suites, none in the directory.
+  - `events-ui`, `poll-form` and `poll-workflows` belong to the in-progress feed/events rework and were failing beforehand.
+  - `auth-onboarding-ui` passes alone (15/15); it timed out under full-suite load.
+
+### Remaining limitations
+- No device or simulator run, and no live R2, Keycloak or messaging run.
+- A new logo or cover moves the previous one into the gallery rather than deleting it; the UI says so.
+- Drafts still require a category, matching the existing API contract.
+- The linked-listings screen loads at most 50 listings per type, with no paging.

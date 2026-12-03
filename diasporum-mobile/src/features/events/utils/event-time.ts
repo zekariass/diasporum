@@ -154,6 +154,13 @@ export function formatEventDate(instant: string, timeZone: string): string {
   return `${WEEKDAYS[p.weekday]}, ${MONTHS[p.month - 1]} ${p.day} · ${pad(p.hour)}:${pad(p.minute)}`;
 }
 
+/** "Sat · 18:30" — weekday + time; pair with eventDayBadge for the date. */
+export function formatEventTime(instant: string, timeZone: string): string {
+  const p = partsInZone(instant, timeZone);
+  if (!p) return "";
+  return `${WEEKDAYS[p.weekday]} · ${pad(p.hour)}:${pad(p.minute)}`;
+}
+
 /** Day-of-month + short month for compact card badges. */
 export function eventDayBadge(
   instant: string,
@@ -176,6 +183,16 @@ export function toTimeInput(instant: string, timeZone: string): string {
   const p = partsInZone(instant, timeZone);
   if (!p) return "";
   return `${pad(p.hour)}:${pad(p.minute)}`;
+}
+
+/** True once the event is over — ends_at when set, otherwise starts_at
+ * (same expiry rule as the discovery query). */
+export function eventExpired(e: {
+  startsAt: string;
+  endsAt: string | null;
+}): boolean {
+  const end = Date.parse(e.endsAt ?? e.startsAt);
+  return !Number.isNaN(end) && end <= Date.now();
 }
 
 /** "3 going · 5 interested · 1 waitlisted" style summary. */

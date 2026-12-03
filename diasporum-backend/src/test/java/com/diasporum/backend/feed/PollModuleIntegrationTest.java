@@ -190,8 +190,9 @@ class PollModuleIntegrationTest {
         PollResponse changed = service.vote(voter, second, false);
         assertEquals(List.of(second), changed.myVotes());
         assertEquals(1L, changed.totalVotes());
-        assertEquals(HttpStatus.CONFLICT,
-                failure(() -> service.vote(voter, second, true)).getStatusCode());
+        PollResponse withdrawn = service.vote(voter, second, true);
+        assertTrue(withdrawn.myVotes().isEmpty());
+        assertEquals(0L, withdrawn.totalVotes());
     }
 
     @Test

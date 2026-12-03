@@ -1,104 +1,83 @@
-import { Image } from 'expo-image';
+/**
+ * Web platform variant of animated-icon.
+ * AnimatedSplashOverlay is a no-op on web (no native splash).
+ * AnimatedIcon renders the Diasporum D-mark in a purple rounded square.
+ */
+
 import { StyleSheet, View } from 'react-native';
 import Animated, { Keyframe, Easing } from 'react-native-reanimated';
+import Svg, {
+  Circle,
+  Defs,
+  LinearGradient as SvgGradient,
+  Path,
+  Stop,
+} from 'react-native-svg';
 
 import classes from './animated-icon.module.css';
-const DURATION = 300;
+
+const DURATION = 400;
 
 export function AnimatedSplashOverlay() {
   return null;
 }
 
-const keyframe = new Keyframe({
-  0: {
-    transform: [{ scale: 0 }],
-  },
-  60: {
-    transform: [{ scale: 1.2 }],
-    easing: Easing.elastic(1.2),
-  },
-  100: {
-    transform: [{ scale: 1 }],
-    easing: Easing.elastic(1.2),
-  },
+function DiasporumWebMark({ size = 52 }: { size?: number }) {
+  const h = size * (34 / 30);
+  return (
+    <Svg width={size} height={h} viewBox="0 0 30 34">
+      <Defs>
+        <SvgGradient id="wm" x1="0" y1="0" x2="1" y2="1">
+          <Stop offset="0" stopColor="#FFFFFF" />
+          <Stop offset="1" stopColor="#C4B5FD" />
+        </SvgGradient>
+      </Defs>
+      <Circle cx="7.5" cy="6" r="5" fill="rgba(255,255,255,0.92)" />
+      <Path
+        fillRule="evenodd"
+        d="M2 13h11.5a10.5 10.5 0 0 1 0 21H2Z M8.5 19.5h5a4 4 0 0 1 0 8h-5Z"
+        fill="url(#wm)"
+      />
+    </Svg>
+  );
+}
+
+const bgKeyframe = new Keyframe({
+  0:   { transform: [{ scale: 0.6 }], opacity: 0 },
+  60:  { transform: [{ scale: 1.1 }], opacity: 1, easing: Easing.out(Easing.back(1.5)) },
+  100: { transform: [{ scale: 1 }],  opacity: 1 },
 });
 
-const logoKeyframe = new Keyframe({
-  0: {
-    opacity: 0,
-  },
-  60: {
-    transform: [{ scale: 1.2 }],
-    opacity: 0,
-    easing: Easing.elastic(1.2),
-  },
-  100: {
-    transform: [{ scale: 1 }],
-    opacity: 1,
-    easing: Easing.elastic(1.2),
-  },
-});
-
-const glowKeyframe = new Keyframe({
-  0: {
-    transform: [{ rotateZ: '-180deg' }, { scale: 0.8 }],
-    opacity: 0,
-  },
-  [DURATION / 1000]: {
-    transform: [{ rotateZ: '0deg' }, { scale: 1 }],
-    opacity: 1,
-    easing: Easing.elastic(0.7),
-  },
-  100: {
-    transform: [{ rotateZ: '7200deg' }],
-  },
+const markKeyframe = new Keyframe({
+  0:   { transform: [{ scale: 1.2 }], opacity: 0 },
+  40:  { transform: [{ scale: 1.2 }], opacity: 0, easing: Easing.elastic(0.7) },
+  100: { opacity: 1, transform: [{ scale: 1 }], easing: Easing.elastic(0.7) },
 });
 
 export function AnimatedIcon() {
   return (
     <View style={styles.iconContainer}>
-      <Animated.View entering={glowKeyframe.duration(60 * 1000 * 4)} style={styles.glow}>
-        <Image style={styles.glow} source={require('@/assets/images/logo-glow.png')} />
+      <Animated.View style={styles.background} entering={bgKeyframe.duration(DURATION)}>
+        <div className={classes.diasporumIconBackground} />
       </Animated.View>
 
-      <Animated.View style={styles.background} entering={keyframe.duration(DURATION)}>
-        <div className={classes.expoLogoBackground} />
-      </Animated.View>
-
-      <Animated.View style={styles.imageContainer} entering={logoKeyframe.duration(DURATION)}>
-        <Image style={styles.image} source={require('@/assets/images/expo-logo.png')} />
+      <Animated.View style={styles.markContainer} entering={markKeyframe.duration(DURATION)}>
+        <DiasporumWebMark size={52} />
       </Animated.View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    alignItems: 'center',
-    width: '100%',
-    zIndex: 1000,
-    position: 'absolute',
-    top: 128 / 2 + 138,
-  },
-  imageContainer: {
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  glow: {
-    width: 201,
-    height: 201,
-    position: 'absolute',
-  },
   iconContainer: {
     justifyContent: 'center',
     alignItems: 'center',
     width: 128,
     height: 128,
   },
-  image: {
-    position: 'absolute',
-    width: 76,
-    height: 71,
+  markContainer: {
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   background: {
     width: 128,

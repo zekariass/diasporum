@@ -10,8 +10,6 @@ const TARGET_ROUTES: Record<string, (id: string) => string> = {
   FEED_POST: (id) => `/(app)/posts/${id}`,
   CONVERSATION: (id) => `/(app)/messages/${id}`,
   EVENT: (id) => `/(app)/events/${id}`,
-  PROPERTY_LISTING: (id) => `/(app)/properties/${id}`,
-  VEHICLE_LISTING: (id) => `/(app)/vehicles/${id}`,
   MATCHMAKING_MATCH: () => "/(app)/matchmaking/matches",
 };
 
@@ -30,6 +28,7 @@ type IconKey =
   | "mail-unread"
   | "calendar"
   | "sparkles"
+  | "briefcase"
   | "notifications";
 
 /** Icon per notification type (Ionicons names). */
@@ -50,6 +49,7 @@ export function notificationIcon(type: string): IconKey {
     default:
       if (type.startsWith("EVENT_")) return "calendar";
       if (type.startsWith("MATCHMAKING_")) return "sparkles";
+      if (type.startsWith("JOB_")) return "briefcase";
       return "notifications";
   }
 }

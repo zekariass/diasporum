@@ -53,4 +53,12 @@ public interface MessagingApi {
      * membership changes take effect immediately.
      */
     boolean canAccess(UUID viewerUserId, UUID conversationId);
+
+    /**
+     * Counts context conversations started since {@code since} for a resource
+     * (e.g. {@code BUSINESS_PROFILE} inquiries for business performance
+     * metrics). Read-only aggregate — no message contents are exposed.
+     */
+    long countContextConversations(String contextType, UUID contextId,
+            java.time.Instant since);
 }

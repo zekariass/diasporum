@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { safeBackOrHome } from '@/core/navigation/safe-back';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemedView } from '@/components/themed-view';
 import { ThemedText } from '@/components/themed-text';
@@ -55,7 +55,7 @@ export default function DatingDobScreen({ onSaved }: { onSaved: () => void }) {
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
         <WizardHeader step={0} total={5} title="Basic profile" icon="person"
-          onBack={() => router.back()} />
+          onBack={safeBackOrHome} />
         <ScrollView contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled">
           <View style={[styles.iconWrap, { backgroundColor: theme.primarySurface }]}

@@ -28,6 +28,8 @@ export interface CreativeFormState {
   description: string;
   callToActionCode: string | null;
   callToActionUrl: string;
+  /** BCP-47-like language tag accepted by the backend, e.g. en or am-ET. */
+  languageCode: string;
   assets: CreativeAssetDraft[];
   sourceType: string | null;
   sourceId: string | null;
@@ -87,6 +89,7 @@ export function emptyCreativeForm(format = "NATIVE_CARD"): CreativeFormState {
     description: "",
     callToActionCode: null,
     callToActionUrl: "",
+    languageCode: "",
     assets: [],
     sourceType: null,
     sourceId: null,
@@ -104,6 +107,7 @@ export function formFromCreative(c: CreativeView): CreativeFormState {
     description: c.description ?? "",
     callToActionCode: c.callToActionCode,
     callToActionUrl: c.callToActionUrl ?? "",
+    languageCode: c.languageCode ?? "",
     assets: [...c.assets]
       .sort((a, b) => a.displayOrder - b.displayOrder)
       .map((a) => ({ mediaId: a.mediaId, role: a.role })),
@@ -134,6 +138,10 @@ export function validateCreativeForm(f: CreativeFormState): CreativeFormErrors {
   else if (headline.length > 300) e.headline = "Keep the headline under 300 characters.";
   if (f.primaryText.trim().length > 2000) e.primaryText = "Keep the text under 2,000 characters.";
   if (f.description.trim().length > 2000) e.description = "Keep the description under 2,000 characters.";
+
+  const language = f.languageCode.trim();
+  if (language && !/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(language))
+    e.languageCode = "Enter a valid language code, such as en or am-ET.";
 
   const url = f.callToActionUrl.trim();
   if (url) {
@@ -175,7 +183,7 @@ export function toCreativeInput(f: CreativeFormState): CreativeInput {
     description: f.description.trim() || null,
     callToActionCode: f.callToActionCode,
     callToActionUrl: f.callToActionUrl.trim() || null,
-    languageCode: null,
+    languageCode: f.languageCode.trim() || null,
     attributes: {},
     // Drop assets left over from a different format so they can't fail validation.
     assets: f.assets

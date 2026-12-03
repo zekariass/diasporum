@@ -28,12 +28,8 @@ const asset = (role: string, order: number, url: string | null): AdAsset => ({
 
 describe("adDestination", () => {
   it.each([
-    ["PROPERTY_LISTING", "/(app)/properties/s1"],
-    ["VEHICLE_LISTING", "/(app)/vehicles/s1"],
-    ["JOB_LISTING", "/(app)/jobs/s1"],
     ["BUSINESS_PROFILE", "/(app)/businesses/s1"],
     ["SHOP_PRODUCT", "/(app)/shop/product/s1"],
-    ["SERVICE_LISTING", "/(app)/services/providers/s1"],
     ["EVENT", "/(app)/events/s1"],
   ])("routes promoted %s in-app", (sourceType, href) => {
     expect(adDestination(slot({ sourceType, sourceId: "s1" }))).toEqual({
@@ -57,7 +53,7 @@ describe("adDestination", () => {
     expect(
       adDestination(
         slot({
-          sourceType: "JOB_LISTING",
+          sourceType: "SHOP_PRODUCT",
           sourceId: "j1",
           callToActionUrl: "https://example.com",
         }),

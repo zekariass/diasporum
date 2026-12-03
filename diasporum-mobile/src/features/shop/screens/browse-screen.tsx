@@ -18,7 +18,7 @@ import { ShopRightDrawer } from "../components/shop-filter-drawers";
 import { communitySearchFilter } from "../utils/shop-communities";
 import { useNavigationDrawers } from "@/core/navigation/drawer-context";
 import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
-import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
+import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
 import type { Category, ProductCard } from "../types/shop-types";
 import { SponsoredCard } from "@/features/ads/components/sponsored-card";
 import { sponsoredRowKey, useSponsoredList } from "@/features/ads/hooks/use-sponsored-list";
@@ -133,7 +133,7 @@ export default function BrowseScreen() {
       <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
         <View style={{ padding: 16, paddingBottom: 8, gap: 10 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <NavDrawerButton />
+          <NavBackCluster />
           <View style={{
             flex: 1, flexDirection: "row", alignItems: "center", gap: 8,
             backgroundColor: theme.backgroundElement, borderRadius: 12, paddingHorizontal: 12,

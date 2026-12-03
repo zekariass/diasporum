@@ -231,7 +231,7 @@ class FeedModuleIntegrationTest {
         service.updateComment(u2, c.id(), "edited");
         assertThrows(ResponseStatusException.class,        // not comment author
                 () -> service.deleteComment(u1, c.id()));
-        var page = service.comments(u1, id, 0, 20);
+        var page = service.comments(u1, id, null, 20);
         assertEquals(2, page.items().size());
         service.deleteComment(u2, c.id());
         assertEquals(1, api.commentCount(id));
@@ -265,8 +265,9 @@ class FeedModuleIntegrationTest {
         UUID optId = poll.options().get(0).id();
         service.vote(u2, optId, false);
         assertEquals(1, service.poll(created.postId(), u2).myVotes().size());
-        assertThrows(ResponseStatusException.class,
-                () -> service.vote(u2, poll.options().get(1).id(), false));
+        var switched = service.vote(u2, poll.options().get(1).id(), false);
+        assertEquals(List.of(poll.options().get(1).id()), switched.myVotes());
+        assertEquals(1L, switched.totalVotes());
     }
 
     @Test
@@ -562,7 +563,8 @@ class FeedModuleIntegrationTest {
         var p2 = service.myPosts(u1, null, false, p1.nextCursor(), 2);
         assertEquals(2, p1.items().size());
         assertEquals(1, p2.items().size());
-        assertEquals(3, p2.total());                         // total is cursor-free
+        assertEquals(3, p1.total());                         // counted on the first page
+        assertEquals(-1, p2.total());                        // cursored pages skip the count scan
         var ids = new java.util.HashSet<String>();
         p1.items().forEach(i -> ids.add(i.itemId()));
         p2.items().forEach(i -> ids.add(i.itemId()));

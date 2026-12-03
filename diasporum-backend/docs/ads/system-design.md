@@ -104,11 +104,21 @@ Submission requires at least one geographic INCLUDE rule; there are no platform-
 
 All amounts are bigint minor units in the campaign currency (an FK to `currencies`).
 
+**Prices are platform-owned rate cards, never advertiser input** — see
+`docs/ads/rate-card-pricing.md` for the full design. `ad_rate_cards` (V64) holds one row per
+(country, charge model) with NULL-country rows as global defaults; the advertiser's country of
+residence (the profile's current country — the same resolution rule as billing, never IP) selects
+the market, and the global default fills per-model gaps. `GET /api/v1/ads/pricing` returns the
+viewer's pricing offer; admins manage rows under `/api/v1/admin/ads/rate-cards`. Campaign creation
+and edit re-resolve the rate server-side and snapshot it onto the campaign row, so editing a rate
+card never reprices existing campaigns, and client-supplied bid/fee/currency values are ignored.
+A model with no row in a market is simply unavailable there — the editor hides it.
+
 | pricing_model | charge_model | Meaning |
 |---|---|---|
-| FIXED_FEE | FLAT | One fee covers the schedule. The fee is recognised as spend on activation. |
-| PREPAID_BUDGET | CPM | `bid_amount_minor` per 1,000 counted impressions |
-| PREPAID_BUDGET | CPC | `bid_amount_minor` per billable click |
+| FIXED_FEE | FLAT | `daily rate × billable days` covers the schedule (a billable day is each started 24h of the schedule). The fee is recognised as spend on activation. |
+| PREPAID_BUDGET | CPM | snapshotted `bid_amount_minor` per 1,000 counted impressions |
+| PREPAID_BUDGET | CPC | snapshotted `bid_amount_minor` per billable click |
 
 **How spend is accrued:**
 - Spend is `floor(billable_units × bid / divisor)` over **cumulative** units. A £5 CPM (0.5p per

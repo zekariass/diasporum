@@ -104,11 +104,20 @@ function Actions({
   );
 }
 
-function Tags({ item }: { item: EventItem }) {
+function Tags({
+  item,
+  soldOutTag = false,
+}: {
+  item: EventItem;
+  soldOutTag?: boolean;
+}) {
   const theme = useTheme();
   const cancelled = item.event.cancelledAt !== null;
   const isDraft = item.event.status === "DRAFT";
-  if (!item.category && !cancelled && !isDraft && !item.myRsvp) return null;
+  const soldOut = soldOutTag && item.soldOut && !cancelled;
+  if (!item.category && !cancelled && !isDraft && !item.myRsvp && !soldOut) {
+    return null;
+  }
   return (
     <View style={styles.tagRow}>
       {item.category && (
@@ -137,12 +146,30 @@ function Tags({ item }: { item: EventItem }) {
           </ThemedText>
         </View>
       )}
+      {soldOut && (
+        <View style={[styles.tag, { backgroundColor: theme.errorSurface }]}>
+          <ThemedText style={[styles.tagText, { color: theme.error }]}>
+            Sold out
+          </ThemedText>
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** Rotated "SOLD OUT" stamp on the cover's bottom-right corner — takes
+ * precedence over the urgency badge, so a sold-out card never also says
+ * "Few spots left". */
+function SoldOutStamp() {
+  return (
+    <View style={styles.stamp} pointerEvents="none">
+      <ThemedText style={styles.stampText}>Sold out</ThemedText>
     </View>
   );
 }
 
 function CoverBadge({ item }: { item: EventItem }) {
-  if (hasFewSpotsLeft(item)) {
+  if (!item.soldOut && hasFewSpotsLeft(item)) {
     return (
       <View style={[styles.badge, styles.urgencyBadge]}>
         <Ionicons name="flame" size={12} color="#3F6212" />
@@ -199,7 +226,7 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
             {counts}
             {capacity}
           </ThemedText>
-          <Tags item={item} />
+          <Tags item={item} soldOutTag />
         </View>
       </Pressable>
     );
@@ -210,11 +237,19 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
       onPress={() => onPress(e.id)}
       accessibilityRole="button"
       accessibilityLabel={`${e.title} event, ${when}`}
-      style={({ pressed }) => [styles.heroCard, { opacity: pressed ? 0.94 : 1 }]}
+      style={({ pressed }) => [
+        styles.heroCard,
+        {
+          borderBottomWidth: 1,
+          borderBottomColor: theme.border,
+          opacity: pressed ? 0.94 : 1,
+        },
+      ]}
     >
       <View style={styles.heroCoverWrap}>
         <EventCover eventId={e.id} coverMediaId={e.coverMediaId} style={styles.heroCover} />
         <CoverBadge item={item} />
+        {item.soldOut && !e.cancelledAt && <SoldOutStamp />}
       </View>
       <View style={styles.titleRow}>
         <ThemedText style={styles.heroTitle} numberOfLines={2}>
@@ -242,7 +277,11 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.two,
     gap: 6,
   },
-  heroCoverWrap: { position: "relative", marginBottom: Spacing.two },
+  heroCoverWrap: {
+    position: "relative",
+    marginBottom: Spacing.two,
+    marginHorizontal: -Spacing.two,
+  },
   heroCover: { width: "100%", aspectRatio: 16 / 9, borderRadius: BorderRadius.lg },
   heroTitle: { flex: 1, fontSize: 20, fontWeight: "800", lineHeight: 26 },
   heroMeta: { fontSize: 15, lineHeight: 21 },
@@ -268,6 +307,26 @@ const styles = StyleSheet.create({
   },
   scopeBadge: { backgroundColor: "rgba(17,24,39,0.72)" },
   scopeBadgeText: { color: BrandColors.white, fontSize: 11, fontWeight: "700" },
+  stamp: {
+    position: "absolute",
+    bottom: Spacing.two,
+    right: Spacing.two,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    alignItems: "center",
+    borderWidth: 2.5,
+    borderColor: "#DC2626",
+    borderRadius: BorderRadius.sm,
+    backgroundColor: "rgba(255,255,255,0.88)",
+    transform: [{ rotate: "-12deg" }],
+  },
+  stampText: {
+    color: "#DC2626",
+    fontSize: 15,
+    fontWeight: "900",
+    letterSpacing: 2,
+    textTransform: "uppercase",
+  },
   // shared
   titleRow: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.two },
   actions: { flexDirection: "row", alignItems: "center", gap: 14, paddingTop: 2 },

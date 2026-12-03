@@ -16,10 +16,12 @@ import com.diasporum.backend.ads.internal.domain.AdModels.CreativeView;
 import com.diasporum.backend.ads.internal.domain.AdModels.LedgerEntryView;
 import com.diasporum.backend.ads.internal.domain.AdModels.MetricRow;
 import com.diasporum.backend.ads.internal.domain.AdModels.PlacementView;
+import com.diasporum.backend.ads.internal.domain.AdModels.RateCardRow;
 import com.diasporum.backend.ads.internal.domain.AdModels.SourceInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.TargetInput;
 import com.diasporum.backend.ads.internal.infrastructure.persistence.AdsRepository;
 import com.diasporum.backend.billing.BillingApi;
+import com.diasporum.backend.feed.FeedApi;
 import com.diasporum.backend.media.MediaApi;
 import java.time.DateTimeException;
 import java.time.Instant;
@@ -63,19 +65,24 @@ public class AdCampaignService {
     private final AdAccess access;
     private final BillingApi billing;
     private final MediaApi media;
+    private final FeedApi feed;
     private final ObjectMapper json;
     private final AdsProperties properties;
     private final AdAssetUrls urls;
+    private final AdRateCardService rateCards;
 
     public AdCampaignService(AdsRepository repository, AdAccess access, BillingApi billing, MediaApi media,
-            ObjectMapper json, AdsProperties properties, AdAssetUrls urls) {
+            FeedApi feed, ObjectMapper json, AdsProperties properties, AdAssetUrls urls,
+            AdRateCardService rateCards) {
         this.repository = repository;
         this.access = access;
         this.billing = billing;
         this.media = media;
+        this.feed = feed;
         this.json = json;
         this.properties = properties;
         this.urls = urls;
+        this.rateCards = rateCards;
     }
 
     // ------------------------------------------------------------------ reference data
@@ -102,7 +109,7 @@ public class AdCampaignService {
 
     @Transactional
     public CampaignView create(UUID actor, CampaignInput input) {
-        CampaignInput c = normalize(input);
+        CampaignInput c = normalize(actor, input);
         UUID individual = null;
         if (c.businessAccountId() == null) {
             individual = actor;
@@ -122,7 +129,7 @@ public class AdCampaignService {
     public CampaignView update(UUID actor, UUID id, CampaignInput input) {
         CampaignRow row = access.requireOwnCampaign(actor, id, true);
         if (!DRAFT_LIKE.contains(row.status())) throw conflict("AD_CAMPAIGN_NOT_EDITABLE");
-        CampaignInput c = normalize(input);
+        CampaignInput c = normalize(actor, input);
         if (!Objects.equals(c.businessAccountId(), row.businessAccountId())) {
             throw bad("AD_ADVERTISER_IMMUTABLE");
         }
@@ -140,6 +147,7 @@ public class AdCampaignService {
                 || !repository.ledger(id).isEmpty()) {
             throw conflict("AD_CAMPAIGN_NOT_DELETABLE");
         }
+        repository.creativeFeedPostIds(id).forEach(feed::deleteSponsoredPost);
         repository.deleteCampaign(id);
     }
 
@@ -244,8 +252,16 @@ public class AdCampaignService {
     }
 
     public List<MetricRow> metrics(UUID actor, UUID id, LocalDate from, LocalDate to) {
-        access.requireOwnCampaign(actor, id, false);
-        LocalDate end = to == null ? LocalDate.now() : to;
+        CampaignRow row = access.requireOwnCampaign(actor, id, false);
+        // Rows are bucketed in the campaign timezone — default "today" in that
+        // zone, not the server's, or tz-ahead campaigns hide their freshest rows.
+        ZoneId zone;
+        try {
+            zone = ZoneId.of(row.timezone());
+        } catch (RuntimeException e) {
+            zone = ZoneId.of("UTC");
+        }
+        LocalDate end = to == null ? LocalDate.now(zone) : to;
         LocalDate start = from == null ? end.minusDays(30) : from;
         if (start.isAfter(end) || ChronoUnit.DAYS.between(start, end) > 366) throw bad("AD_METRICS_RANGE_INVALID");
         return repository.metrics(id, start, end);
@@ -270,6 +286,7 @@ public class AdCampaignService {
         repository.replaceAssets(id, c.assets());
         repository.replaceSource(id, c.source() == null ? null : c.source().type(),
                 c.source() == null ? null : c.source().id());
+        reconcileBackingPost(actor, null, c, id);
         return creativeView(campaignId, id);
     }
 
@@ -291,6 +308,7 @@ public class AdCampaignService {
         repository.replaceAssets(creativeId, c.assets());
         repository.replaceSource(creativeId, c.source() == null ? null : c.source().type(),
                 c.source() == null ? null : c.source().id());
+        reconcileBackingPost(actor, existing, c, creativeId);
         return creativeView(row.id(), creativeId);
     }
 
@@ -299,7 +317,39 @@ public class AdCampaignService {
         CreativeRow existing = repository.creative(creativeId, true)
                 .orElseThrow(() -> notFound("AD_CREATIVE_NOT_FOUND"));
         access.requireOwnCampaign(actor, existing.campaignId(), true);
+        if (existing.feedPostId() != null) {
+            feed.deleteSponsoredPost(existing.feedPostId());
+        }
         repository.setCreativeStatus(creativeId, "ARCHIVED");
+    }
+
+    /**
+     * Dedicated creatives get a hidden feed post so viewers can like, comment,
+     * share and save the ad like a normal post. The post id lands on
+     * {@code ad_creatives.feed_post_id} and rides out in delivered slots.
+     * Promoted content points at an existing post/listing, so it never needs
+     * (or keeps) a backing post.
+     */
+    private void reconcileBackingPost(UUID actor, CreativeRow existing,
+            CreativeInput c, UUID creativeId) {
+        UUID postId = existing == null ? null : existing.feedPostId();
+        if (!"DEDICATED".equals(c.creativeType())) {
+            if (postId != null) {
+                feed.deleteSponsoredPost(postId);
+                repository.setCreativeFeedPost(creativeId, null);
+            }
+            return;
+        }
+        String title = c.primaryText() == null ? null : c.headline();
+        String body = c.primaryText() == null ? c.headline() : c.primaryText();
+        List<UUID> mediaIds = c.assets().stream()
+                .filter(a -> !"LOGO".equals(a.role())).map(AssetInput::mediaId).toList();
+        if (postId == null) {
+            repository.setCreativeFeedPost(creativeId, feed.createSponsoredPost(
+                    actor, title, body, c.callToActionUrl(), mediaIds));
+        } else {
+            feed.updateSponsoredPost(postId, title, body, c.callToActionUrl(), mediaIds);
+        }
     }
 
     private CreativeView creativeView(UUID campaignId, UUID creativeId) {
@@ -322,7 +372,13 @@ public class AdCampaignService {
 
     // ------------------------------------------------------------------ validation
 
-    private CampaignInput normalize(CampaignInput c) {
+    /**
+     * Validates and normalizes the save payload, resolving the platform rate card for
+     * the actor's market (docs/ads/rate-card-pricing.md). Client-supplied bid, fee and
+     * currency are ignored: the rate snapshot and currency always come from the card,
+     * and the fixed fee is the FLAT daily rate times the billable schedule days.
+     */
+    private CampaignInput normalize(UUID actor, CampaignInput c) {
         if (c == null) throw bad("AD_CAMPAIGN_REQUIRED");
         String name = text(c.name(), 200, true, "AD_CAMPAIGN_NAME_INVALID");
         String description = text(c.description(), 5000, false, "AD_CAMPAIGN_DESCRIPTION_INVALID");
@@ -332,17 +388,12 @@ public class AdCampaignService {
         if (!OBJECTIVES.contains(objective)) throw bad("AD_OBJECTIVE_INVALID");
         String pricing = upper(c.pricingModel(), null);
         String charge = upper(c.chargeModel(), "FIXED_FEE".equals(pricing) ? "FLAT" : null);
-        Long bid = c.bidAmountMinor();
-        Long fee = c.fixedFeeAmountMinor();
         Long budget = c.budgetLimitMinor();
         if ("FIXED_FEE".equals(pricing)) {
-            if (!"FLAT".equals(charge) || bid != null) throw bad("AD_PRICING_INVALID");
-            if (fee == null || fee <= 0) throw bad("AD_FIXED_FEE_REQUIRED");
+            if (!"FLAT".equals(charge)) throw bad("AD_PRICING_INVALID");
         } else if ("PREPAID_BUDGET".equals(pricing)) {
             if (!Set.of("CPM", "CPC").contains(charge)) throw bad("AD_PRICING_INVALID");
-            if (bid == null || bid <= 0) throw bad("AD_BID_REQUIRED");
             if (budget == null || budget <= 0) throw bad("AD_BUDGET_REQUIRED");
-            fee = null;
         } else {
             throw bad("AD_PRICING_INVALID");
         }
@@ -350,14 +401,27 @@ public class AdCampaignService {
                 || (budget != null && c.dailyBudgetLimitMinor() > budget))) {
             throw bad("AD_DAILY_BUDGET_INVALID");
         }
-        String currency = upper(c.currencyCode(), null);
-        if (currency == null || !currency.matches("[A-Z]{3}") || !repository.currencyActive(currency)) {
-            throw bad("AD_CURRENCY_INVALID");
-        }
         if (c.startsAt() == null || c.endsAt() == null || !c.endsAt().isAfter(c.startsAt())) {
             throw bad("AD_SCHEDULE_INVALID");
         }
         if (!c.endsAt().isAfter(Instant.now())) throw bad("AD_SCHEDULE_ENDED");
+        // Rate-card resolution: the advertiser never sets a price or picks a currency.
+        Long bid = null;
+        Long fee = null;
+        Long daily = c.dailyBudgetLimitMinor();
+        String currency;
+        if ("FIXED_FEE".equals(pricing)) {
+            RateCardRow rate = rateCards.resolve(actor, "FLAT");
+            currency = rate.currencyCode();
+            fee = Math.multiplyExact(rate.rateMinor(), billableDays(c.startsAt(), c.endsAt()));
+            // Spend is the one-off fee, so prepaid budget caps are meaningless on FLAT.
+            budget = null;
+            daily = null;
+        } else {
+            RateCardRow rate = rateCards.resolve(actor, charge);
+            currency = rate.currencyCode();
+            bid = rate.rateMinor();
+        }
         String timezone = c.timezone() == null || c.timezone().isBlank() ? "UTC" : c.timezone().trim();
         try {
             ZoneId.of(timezone);
@@ -374,8 +438,14 @@ public class AdCampaignService {
                         .map(p -> upper(p, null)).filter(Objects::nonNull).toList()));
         List<TargetInput> targets = normalizeTargets(c.targets());
         return new CampaignInput(c.businessAccountId(), name, description, kind, objective, pricing, charge, bid,
-                currency, fee, budget, c.dailyBudgetLimitMinor(), c.startsAt(), c.endsAt(), timezone,
+                currency, fee, budget, daily, c.startsAt(), c.endsAt(), timezone,
                 c.frequencyCapCount(), c.frequencyCapWindowHours(), placements, targets);
+    }
+
+    /** Fixed-fee billable days: elapsed 24h periods rounded up, minimum 1. */
+    static long billableDays(Instant startsAt, Instant endsAt) {
+        long seconds = java.time.Duration.between(startsAt, endsAt).getSeconds();
+        return Math.max(1, (seconds + 86399) / 86400);
     }
 
     private List<TargetInput> normalizeTargets(List<TargetInput> input) {

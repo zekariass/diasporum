@@ -79,7 +79,7 @@ public class AdDeliveryService implements AdsApi {
             result.add(new AdSlot(r.campaignId(), r.creativeId(), placement.get().code(),
                     viewer.get().community().id(), r.format(), names.get(r.campaignId()), r.headline(),
                     r.primaryText(), r.description(), r.ctaCode(), r.ctaLabel(), r.ctaUrl(), r.sourceType(),
-                    r.sourceId(), slotAssets, r.attributes()));
+                    r.sourceId(), slotAssets, r.attributes(), engagementPost(r)));
         }
         return result;
     }
@@ -200,6 +200,15 @@ public class AdDeliveryService implements AdsApi {
             }
             return Optional.ofNullable(userNames.get(r.individualUserId())).orElse("Sponsored");
         }, (a, b) -> a));
+    }
+
+    /**
+     * The post id the viewer's like/comment/share/save actions attach to: the
+     * dedicated creative's hidden backing post, else the boosted feed post.
+     */
+    private UUID engagementPost(EligibleRow r) {
+        if (r.feedPostId() != null) return r.feedPostId();
+        return "FEED_POST".equals(r.sourceType()) ? r.sourceId() : null;
     }
 
     /**

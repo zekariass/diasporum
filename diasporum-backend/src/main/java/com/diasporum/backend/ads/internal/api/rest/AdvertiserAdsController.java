@@ -1,6 +1,7 @@
 package com.diasporum.backend.ads.internal.api.rest;
 
 import com.diasporum.backend.ads.internal.application.AdCampaignService;
+import com.diasporum.backend.ads.internal.application.AdRateCardService;
 import com.diasporum.backend.ads.internal.domain.AdModels.CallToActionView;
 import com.diasporum.backend.ads.internal.domain.AdModels.CampaignInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.CampaignView;
@@ -9,6 +10,7 @@ import com.diasporum.backend.ads.internal.domain.AdModels.CreativeView;
 import com.diasporum.backend.ads.internal.domain.AdModels.LedgerEntryView;
 import com.diasporum.backend.ads.internal.domain.AdModels.MetricRow;
 import com.diasporum.backend.ads.internal.domain.AdModels.PlacementView;
+import com.diasporum.backend.ads.internal.domain.AdModels.PricingOfferView;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import java.time.LocalDate;
 import java.util.List;
@@ -33,14 +35,22 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/ads")
 public class AdvertiserAdsController {
     private final AdCampaignService campaigns;
+    private final AdRateCardService rateCards;
 
-    public AdvertiserAdsController(AdCampaignService campaigns) {
+    public AdvertiserAdsController(AdCampaignService campaigns, AdRateCardService rateCards) {
         this.campaigns = campaigns;
+        this.rateCards = rateCards;
     }
 
     @GetMapping("/placements")
     public Map<String, List<PlacementView>> placements() {
         return Map.of("items", campaigns.placements());
+    }
+
+    /** The platform's pricing offer for the caller's market — drives the campaign editor. */
+    @GetMapping("/pricing")
+    public PricingOfferView pricing(@AuthenticationPrincipal DiasporumUserPrincipal p) {
+        return rateCards.offer(p.userId());
     }
 
     @GetMapping("/call-to-actions")

@@ -13,6 +13,7 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { useTheme } from "@/hooks/use-theme";
 import { useNavigationDrawers } from "./drawer-context";
+import { safeBackOrHome } from "./safe-back";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -73,18 +74,61 @@ export function FeatureDrawerButton({
 }
 
 /**
+ * NavBackButton — circular back chevron for pushed feature screens. Goes
+ * back in the stack; falls back to the Home tab when opened without history
+ * (deep link, notification tap).
+ */
+export function NavBackButton({ color, background, size = 22, style }: ButtonProps) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={safeBackOrHome}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel="Go back"
+      style={({ pressed }) => [
+        styles.circle,
+        { backgroundColor: background ?? theme.backgroundElement },
+        pressed && styles.pressed,
+        style,
+      ]}
+    >
+      <Ionicons name="chevron-back" size={size} color={color ?? theme.text} />
+    </Pressable>
+  );
+}
+
+/**
+ * NavBackCluster — leading pair for pushed feature index screens: back
+ * chevron + global-nav hamburger side by side. Left cluster = app-level
+ * navigation (back / switch feature); right side stays for feature actions.
+ */
+export function NavBackCluster({ color, background, size, style }: ButtonProps) {
+  return (
+    <View style={[styles.cluster, style]}>
+      <NavBackButton color={color} background={background} size={size} />
+      <NavDrawerButton color={color} background={background} size={size} />
+    </View>
+  );
+}
+
+/**
  * NavLeading — puts the hamburger in front of an existing header title
  * without restructuring the header: `<NavLeading><Title/></NavLeading>`.
+ * `back` prepends a back chevron for pushed (non-tab) screens.
  */
 export function NavLeading({
   children,
+  back = false,
   style,
 }: {
   children: React.ReactNode;
+  back?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   return (
     <View style={[styles.leading, style]}>
+      {back ? <NavBackButton /> : null}
       <NavDrawerButton />
       <View style={styles.leadingContent}>{children}</View>
     </View>
@@ -92,6 +136,7 @@ export function NavLeading({
 }
 
 const styles = StyleSheet.create({
+  cluster: { flexDirection: "row", alignItems: "center", gap: 8 },
   leading: { flexDirection: "row", alignItems: "center", gap: 12 },
   leadingContent: { flexShrink: 1 },
   circle: {

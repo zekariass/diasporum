@@ -41,7 +41,7 @@ export function ComposerBar({ userName, displayName, avatarMediaId }: Props) {
       <Avatar
         name={displayName ?? userName}
         mediaId={avatarMediaId}
-        size={42}
+        size={52}
       />
       <View style={styles.textCol}>
         <ThemedText style={styles.handle} numberOfLines={1}>
@@ -103,7 +103,7 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     paddingHorizontal: Spacing.three,
     paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth * 1.5,
   },
   pressed: { opacity: 0.6 },
   textCol: { flex: 1, minWidth: 0, gap: 1 },

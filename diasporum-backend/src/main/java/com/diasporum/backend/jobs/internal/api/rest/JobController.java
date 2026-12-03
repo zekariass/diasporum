@@ -156,6 +156,12 @@ public class JobController {
         return jobs.publish(principal.userId(), jobId);
     }
 
+    @PostMapping("/jobs/{jobId}/pause")
+    public JobDetail pause(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID jobId) {
+        return jobs.pause(principal.userId(), jobId);
+    }
+
     @PostMapping("/jobs/{jobId}/close")
     public JobDetail close(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID jobId) {

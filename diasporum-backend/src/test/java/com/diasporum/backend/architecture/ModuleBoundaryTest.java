@@ -27,7 +27,7 @@ class ModuleBoundaryTest {
             "businessdirectory", "events", "jobs", "propertylistings",
             "vehiclelistings", "sparebag", "matchmaking", "servicemarketplace",
             "shopmarketplace", "payments", "ads", "billing", "notifications", "moderation", "administration",
-            "appconfiguration", "security", "platform");
+            "appconfiguration", "security", "platform", "translation");
 
     private static com.tngtech.archunit.core.domain.JavaClasses mainClasses() {
         return new ClassFileImporter()

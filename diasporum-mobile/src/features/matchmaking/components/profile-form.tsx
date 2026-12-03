@@ -12,8 +12,6 @@ import {
   type ProfileCompatibility,
 } from "@/features/profile/services/profile-api";
 import {
-  KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -21,6 +19,8 @@ import {
 } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { FormInput } from "@/shared/components/form-input";
+import { KeyboardAvoiding } from "@/shared/components/keyboard-aware-scroll-view";
+import { OptionSheetField } from "@/shared/components/option-sheet";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
@@ -201,6 +201,13 @@ export function SharedProfileFields({
   framed?: boolean;
 }) {
   const { form, catalog, change } = state;
+  const sortedLanguages = useMemo(
+    () =>
+      [...(catalog?.languages ?? [])].sort((a, b) =>
+        a.label.localeCompare(b.label),
+      ),
+    [catalog?.languages],
+  );
   return (
     <>
       {state.error ? (
@@ -252,7 +259,7 @@ export function SharedProfileFields({
           />
           <ChoiceChips
             label="Your languages"
-            choices={catalog.languages}
+            choices={sortedLanguages}
             value={form.languageIds}
             multi
             onChange={(value) =>
@@ -338,8 +345,8 @@ export function profileRequestFrom(
     longDistanceRelationship: profile?.longDistanceRelationship ?? null,
     religionImportance: profile?.religionImportance ?? null,
     willingToRelocate: profile?.willingToRelocate ?? null,
-    blurPhotosUntilMatch: profile?.blurPhotosUntilMatch ?? true,
-    hideNameUntilMatch: profile?.hideNameUntilMatch ?? true,
+    blurPhotosUntilMatch: profile?.blurPhotosUntilMatch ?? false,
+    hideNameUntilMatch: profile?.hideNameUntilMatch ?? false,
     anonymousAlias: profile?.anonymousAlias ?? "Diasporum member",
     status:
       profile?.status === "ACTIVE" || profile?.status === "PAUSED"
@@ -504,10 +511,7 @@ export function ProfileForm({
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.root}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-    >
+    <KeyboardAvoiding style={styles.root}>
       <View style={styles.progressBlock}>
         <View
           style={styles.progressSegments}
@@ -593,19 +597,22 @@ export function ProfileForm({
             </Section>
 
             <Section title="Background" compact framed>
-              <SelectField
+              <OptionSheetField
                 label="Nationality"
+                title="Nationality"
                 options={references.countries}
                 searchable
                 value={form.nationalityCountryId}
                 onChange={single("nationalityCountryId")}
+                placeholder="Select nationality"
               />
-              <SelectField
+              <OptionSheetField
                 label="Religion"
                 options={references.religions}
                 searchable
                 value={form.religionId}
                 onChange={single("religionId")}
+                placeholder="Select religion"
               />
               <ChoiceChips
                 label="Religion importance"
@@ -613,16 +620,6 @@ export function ProfileForm({
                 value={form.religionImportance}
                 onChange={single("religionImportance")}
               />
-              <SelectField
-                label="Private address reference"
-                options={references.addresses}
-                value={form.addressId}
-                onChange={single("addressId")}
-              />
-              <ThemedText type="small" themeColor="textSecondary">
-                Only your saved private addresses are listed. Exact coordinates
-                and address details are never shared.
-              </ThemedText>
               <ChoiceChips
                 label="Education"
                 choices={profileChoices(references, "education")}
@@ -823,7 +820,7 @@ export function ProfileForm({
           style={styles.saveButton}
         />
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardAvoiding>
   );
 }
 

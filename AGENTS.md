@@ -115,7 +115,7 @@ providers only, not session authorities.
 - Backend: Testcontainers PostgreSQL for integration tests, ArchUnit for module boundaries
 - Mobile: Jest + jest-expo (`jest-expo` preset, tests in `src/__tests__/`)
 - Web: no tests configured yet
-- Run before declaring done: `./mvnw verify` (backend), `npx expo lint && npx tsc --noEmit` (mobile), `npx next lint` (web)
+- Run before declaring done: `./mvnw verify` (backend), `npx expo lint && npx tsc --noEmit` (mobile), `npx eslint . && npx tsc --noEmit` (web — `next lint` was removed in Next 16)
 
 ## Do NOT
 

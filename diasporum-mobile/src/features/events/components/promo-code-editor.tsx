@@ -18,6 +18,10 @@ import {
   SegmentedControl,
 } from "@/shared/components/form-controls";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import {
+  needsOptionSheet,
+  OptionSheetField,
+} from "@/shared/components/option-sheet";
 import { Sheet } from "@/shared/components/sheet";
 import { Spacing } from "@/shared/theme/spacing";
 import type { DiscountType, PromoCode, PromoCodeInput, TicketType } from "../types/ticket-types";
@@ -150,16 +154,27 @@ export function PromoCodeEditor({
           label="Applies to"
           hint={draft.ticketTypeIds.length ? undefined : "Every ticket type."}
         >
-          <View style={styles.chips}>
-            {ticketTypes.map((t) => (
-              <ChoiceChip
-                key={t.id}
-                label={t.name}
-                selected={draft.ticketTypeIds.includes(t.id)}
-                onPress={() => toggleType(t.id)}
-              />
-            ))}
-          </View>
+          {needsOptionSheet(ticketTypes.length) ? (
+            <OptionSheetField
+              title="Applies to"
+              options={ticketTypes.map((t) => ({ id: t.id, label: t.name }))}
+              multi
+              values={draft.ticketTypeIds}
+              onChange={(ticketTypeIds) => set({ ticketTypeIds })}
+              placeholder="Every ticket type"
+            />
+          ) : (
+            <View style={styles.chips}>
+              {ticketTypes.map((t) => (
+                <ChoiceChip
+                  key={t.id}
+                  label={t.name}
+                  selected={draft.ticketTypeIds.includes(t.id)}
+                  onPress={() => toggleType(t.id)}
+                />
+              ))}
+            </View>
+          )}
         </Field>
       ) : null}
       <DateField

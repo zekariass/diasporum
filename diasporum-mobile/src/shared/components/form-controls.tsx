@@ -17,6 +17,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { needsOptionSheet, OptionSheetField } from "./option-sheet";
 
 export function Field({ label, labelAccessory, hint, children }: { label: string; labelAccessory?: React.ReactNode; hint?: string; children: React.ReactNode }) {
   return (
@@ -94,6 +95,24 @@ export function SegmentedControl<T extends string>({ label, values, value, onCha
   onChange: (value: T) => void;
 }) {
   const theme = useTheme();
+  if (needsOptionSheet(values.length)) {
+    return (
+      <OptionSheetField
+        label={label}
+        title={label}
+        options={values.map((item) => ({
+          id: item.value,
+          label: item.label,
+          icon: item.icon,
+        }))}
+        value={value}
+        onChange={(next) => {
+          if (next != null) onChange(next as T);
+        }}
+        clearable={false}
+      />
+    );
+  }
   return (
     <Field label={label}>
       <View style={[styles.segment, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>

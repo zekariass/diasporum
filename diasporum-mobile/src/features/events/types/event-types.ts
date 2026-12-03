@@ -8,7 +8,14 @@ export type RsvpStatus = "GOING" | "INTERESTED" | "NOT_GOING" | "WAITLISTED";
  * ONLINE_VOICE_NOT_SUPPORTED until the Voice Rooms milestone ships; the form
  * therefore only offers the two modes below. */
 export type EventMode = "IN_PERSON" | "ONLINE_EXTERNAL";
-export type VisibilityScope = "COMMUNITY" | "COUNTRY";
+/** Event audience model — SELECTED_COMMUNITIES targets the explicit
+ *  event_listing_communities set (host always included); ORIGIN matches the
+ *  viewer's profile origin country against the event's origin snapshot. */
+export type VisibilityScope =
+  | "COMMUNITY"
+  | "COUNTRY"
+  | "SELECTED_COMMUNITIES"
+  | "ORIGIN";
 
 /** Single event row as serialized by the backend EventRow record. */
 export interface EventRow {
@@ -16,6 +23,8 @@ export interface EventRow {
   countryId: string | null;
   communityId: string;
   visibilityScope: VisibilityScope;
+  /** Origin-country snapshot for ORIGIN-scope events (null otherwise). */
+  originCountryId: string | null;
   organizerId: string;
   ownerUserId: string | null;
   businessAccountId: string | null;
@@ -74,6 +83,9 @@ export interface EventItem {
   myRsvp: RsvpStatus | null;
   saved: boolean;
   canManage: boolean;
+  /** Ticketed event with nothing currently purchasable (sold out / sales
+   * closed). Absent on older backends — treat undefined as false. */
+  soldOut: boolean;
 }
 
 export interface EventPage {
@@ -81,10 +93,19 @@ export interface EventPage {
   nextCursor: string | null;
 }
 
+/** A community the event explicitly targets (SELECTED_COMMUNITIES scope). */
+export interface EventTargetCommunity {
+  id: string;
+  name: string;
+}
+
 /** Full detail — list item + organizer + business account name. */
 export interface EventDetail extends EventItem {
   organizer: ProfileSummaryLite | null;
   businessAccountName: string | null;
+  /** Explicit audience (host included) — only populated for
+   *  SELECTED_COMMUNITIES scope; absent on older backends. */
+  targetCommunities?: EventTargetCommunity[];
 }
 
 export interface RsvpResult {
@@ -110,6 +131,9 @@ export interface ParticipantPage {
 export interface CreateEventRequest {
   communityId: string;
   visibilityScope?: VisibilityScope;
+  /** Explicit audience for SELECTED_COMMUNITIES scope (the host is added
+   *  server-side). Rejected for other scopes. */
+  communityIds?: string[];
   categoryId: string;
   countryTopicCategoryId?: string;
   title: string;
@@ -130,6 +154,9 @@ export interface CreateEventRequest {
  * visibilityScope is validated server-side (membership / event country). */
 export interface UpdateEventRequest {
   visibilityScope?: VisibilityScope;
+  /** Replaces the explicit audience — only valid while the resulting scope
+   *  is SELECTED_COMMUNITIES. */
+  communityIds?: string[];
   title?: string;
   description?: string;
   eventMode?: EventMode;

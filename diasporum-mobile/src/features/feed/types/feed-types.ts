@@ -12,6 +12,12 @@ export interface ProfileSummary {
   profileCompleted: boolean;
   avatarMediaId: string | null;
   bio?: string | null;
+  /** Author's origin country UUID — present since V1 of ProfileSummary. */
+  originCountryId?: string | null;
+  /** Author's current country UUID — present since V1 of ProfileSummary. */
+  currentCountryId?: string | null;
+  /** Author's city — present after the city field was added to ProfileSummary. */
+  city?: string | null;
 }
 
 /** feed_posts.target_mode — fixed CHECK constraint, don't invent new values. */
@@ -23,8 +29,8 @@ export type TargetMode =
 
 // ---- FeedItem (FeedService.FeedItem — JSON field order follows record order) ----
 export interface FeedItem {
-  itemId: string; // "FEED_POST:<uuid>"
-  contentType: PostType; // GENERAL | ANNOUNCEMENT | POLL | REEL | COMMUNITY_HELP
+  itemId: string; // "FEED_POST:<uuid>" | "EVENT_REFERENCE:<uuid>"
+  contentType: PostType | "EVENT_REFERENCE"; // posts carry post_type; events EVENT_REFERENCE
   sourceModule: string; // "feed"
   sourceId: string; // post UUID
   author: ProfileSummary | null; // resolved server-side via profileSummaries
@@ -77,7 +83,47 @@ export interface CategoryView {
   countryId: string;
   name: string;
   slug: string;
+  description: string | null;
+  colorToken: string | null;
+  iconKey: string | null;
+  sortOrder: number;
   active: boolean;
+  /** Canonical v10.17 code (GENERAL, QUESTIONS, HELP, JOB, PROPERTY, VEHICLE,
+   *  SPARE_BAG, SERVICE, POLL) — null for legacy subject-based rows. */
+  categoryCode: string | null;
+}
+
+/** EventsApi.EventSummary — typed payload object on EVENT_REFERENCE items. */
+export interface EventSummary {
+  eventId: string;
+  communityId: string | null;
+  title: string;
+  description: string;
+  startsAt: string;
+  endsAt: string | null;
+  timezone: string;
+  eventMode: string; // IN_PERSON | ONLINE_VOICE | ONLINE_EXTERNAL
+  locationName: string | null;
+  status: string;
+  cancelled: boolean;
+  coverMediaId: string | null;
+  organizerDisplayName: string | null;
+  organizerAvatarMediaId: string | null;
+  /** Personal organizer's user id — needed for block-checked avatar
+   * resolution. Null for business-organized events. Absent on older backends. */
+  organizerId?: string | null;
+  /** True when the organizer identity is a business account — never expose
+   * the publishing staff member for those. Absent on older backends. */
+  organizerBusiness?: boolean;
+  rsvpCount: number;
+  /** INTERESTED rsvp total — absent on older backends. */
+  interestedCount?: number;
+  ticketsAvailable: boolean;
+  /** Ticketed event with nothing currently purchasable. Absent on older backends. */
+  soldOut?: boolean;
+  /** Event category display name (Cultural, Business, …) — the Events
+   * taxonomy, NOT a community feed category. Absent on older backends. */
+  categoryDisplayName?: string | null;
 }
 
 /** CommunityView from /api/v1/taxonomy/communities/{id} */
@@ -139,6 +185,7 @@ export interface PostRow {
   // feed-listing FeedItems (community/following feed), not GET /posts/{id}.
   ctaLabel: string | null;
   ctaUrl: string | null;
+  sponsored: boolean; // true for ad backing posts — render a Sponsored label
 }
 
 export interface CommentRow {
@@ -161,7 +208,15 @@ export type PostType =
   | "POLL"
   | "REEL"
   | "COMMUNITY_HELP";
-export type ReactionKey = "LIKE" | "LOVE" | "HELPFUL" | "INSIGHTFUL" | "THANKS";
+/** Mirrors FeedService.REACTIONS (backend) — keep the two lists identical. */
+export const REACTION_KEYS = [
+  "LIKE",
+  "LOVE",
+  "HELPFUL",
+  "SUPPORT",
+  "THANKS",
+] as const;
+export type ReactionKey = (typeof REACTION_KEYS)[number];
 /** FOLLOWING = posts from people the viewer follows, across communities. */
 export type FeedMode = "FOR_YOU" | "FOLLOWING" | "LATEST";
 /** Home-feed content filter behind the Help / Polls tabs (server-side). */
@@ -179,22 +234,6 @@ export interface CreatePostRequest {
   linkUrl?: string;
   visibilityScope?: string;
   categoryId?: string;
-  mediaIds?: string[];
-  tags?: string[];
-  idempotencyKey?: string;
-  targetMode?: TargetMode;
-  targetCommunityIds?: string[];
-  ctaLabel?: string;
-  ctaUrl?: string;
-}
-
-export interface CreateHelpPostRequest {
-  communityId: string;
-  categoryId?: string;
-  helpKind: HelpKind;
-  title?: string;
-  body?: string;
-  expiresAt?: string;
   mediaIds?: string[];
   tags?: string[];
   idempotencyKey?: string;
@@ -248,8 +287,6 @@ export interface Poll {
   closesAt: string | null;
   closedAt: string | null;
   allowMultiple: boolean;
-  allowVoteChange: boolean;
-  allowVoteWithdraw: boolean;
   anonymousVoting: boolean;
   maxOptions: number;
   resultsVisibility: PollResultsVisibility;
@@ -266,6 +303,8 @@ export interface FeedPayload extends Record<string, unknown> {
   helpKind?: HelpKind;
   helpStatus?: HelpStatus;
   poll?: Poll;
+  /** Typed event summary on EVENT_REFERENCE items. */
+  event?: EventSummary;
 }
 
 export interface CreatePollRequest {
@@ -276,8 +315,6 @@ export interface CreatePollRequest {
   maxOptions?: number;
   closesAt?: string;
   allowMultiple?: boolean;
-  allowVoteChange?: boolean;
-  allowVoteWithdraw?: boolean;
   anonymousVoting?: boolean;
   resultsVisibility?: PollResultsVisibility;
 }
@@ -288,8 +325,6 @@ export interface UpdatePollRequest {
   maxOptions?: number;
   closesAt?: string;
   allowMultiple?: boolean;
-  allowVoteChange?: boolean;
-  allowVoteWithdraw?: boolean;
   anonymousVoting?: boolean;
   resultsVisibility?: PollResultsVisibility;
 }
@@ -301,4 +336,18 @@ export interface ReportPostRequest {
 
 export interface ReportResponse {
   reportId: string;
+}
+
+// ---- TranslationApi.TranslationView — POST /api/v1/translations ----
+export interface TranslationResult {
+  contentType: string; // "FEED_POST"
+  contentId: string;
+  fieldName: string; // "body" | "title"
+  /** Null when the provider couldn't map the detected language to the
+   *  taxonomy — the result is served but deliberately not cached. */
+  sourceLanguageCode: string | null;
+  targetLanguageCode: string;
+  translatedText: string;
+  provider: string;
+  cached: boolean;
 }

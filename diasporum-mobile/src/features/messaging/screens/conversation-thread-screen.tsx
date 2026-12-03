@@ -5,7 +5,7 @@
  */
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, FlatList, KeyboardAvoidingView,
+  ActivityIndicator, FlatList, Image, KeyboardAvoidingView,
   Platform, Pressable, StyleSheet, TextInput, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -32,8 +32,61 @@ import { PresenceDot } from '../components/presence-dot';
 import { ImageBubble } from '../components/image-bubble';
 import { DocumentBubble } from '../components/document-bubble';
 import { AttachmentPreviewBar } from '../components/attachment-preview-bar';
-import type { AttachmentView, MessageView } from '../types/messaging-types';
-import { SpareBagContextHeader } from '@/features/spare-bag/components/spare-bag-context-header';
+import type {
+  AttachmentView,
+  ConversationContextView,
+  ConversationView,
+  MessageView,
+} from '../types/messaging-types';
+
+/** A message belongs to "my" side when it was sent under the identity the
+ * viewer currently occupies: their user id for personal sides, their
+ * Business Account for business sides — any staff member's reply counts. */
+export function isOwnSideMessage(m: MessageView, self: ConversationView['self'] | undefined): boolean {
+  if (!self) return false;
+  if (m.senderBusinessAccountId) {
+    return m.senderBusinessAccountId === self.businessAccountId;
+  }
+  return m.senderId === self.userId;
+}
+
+/** "Customer Support" from a role key. */
+function roleLabel(role: string): string {
+  return role.toLowerCase().split('_')
+    .map(p => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
+}
+
+/** Compact card describing the resource this conversation is about. */
+function ContextCard({ context }: { context: ConversationContextView }) {
+  const theme = useTheme();
+  if (!context.title && !context.available) return null;
+  return (
+    <View style={[styles.contextCard, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
+      {context.imageUrl ? (
+        <Image source={{ uri: context.imageUrl }} style={styles.contextImage} />
+      ) : (
+        <View style={[styles.contextImage, styles.contextImageFallback, { backgroundColor: theme.primarySurface }]}>
+          <Ionicons name="pricetag-outline" size={18} color={theme.primary} />
+        </View>
+      )}
+      <View style={styles.contextBody}>
+        <ThemedText style={styles.contextTitle} numberOfLines={1}>
+          {context.title ?? 'Listing unavailable'}
+        </ThemedText>
+        {context.subtitle ? (
+          <ThemedText style={styles.contextSubtitle} themeColor="textSecondary" numberOfLines={1}>
+            {context.subtitle}
+          </ThemedText>
+        ) : null}
+        {!context.available ? (
+          <ThemedText style={styles.contextSubtitle} themeColor="textSecondary">
+            No longer available
+          </ThemedText>
+        ) : null}
+      </View>
+    </View>
+  );
+}
 
 interface BubbleProps {
   item: ThreadItem;
@@ -67,10 +120,24 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
 
   const m: MessageView = item.message;
   const isRead = mine && m.sequenceNo <= partnerReadSeq;
+  // Business-originated messages keep the business as the visible sender;
+  // staff attribution only exists when the business enabled it (or the
+  // viewer staffs that business) — the server decides, the client renders.
+  const senderLabel = !mine && m.senderBusinessAccountId && m.senderDisplayName
+    ? m.senderDisplayName
+    : null;
+  const attribution = m.actorDisplayName
+    ? `Reply by ${m.actorDisplayName}${m.actorRole ? ` · ${roleLabel(m.actorRole)}` : ''}`
+    : null;
 
   return (
     <View style={[styles.bubbleRow, mine ? styles.rowMine : styles.rowTheirs]}>
       <View style={[styles.bubble, mine ? { backgroundColor: theme.primary } : { backgroundColor: theme.backgroundElement }]}>
+        {senderLabel ? (
+          <ThemedText style={[styles.senderLabel, { color: theme.textSecondary }]}>
+            {senderLabel}
+          </ThemedText>
+        ) : null}
         {m.body ? (
           <ThemedText style={[styles.bubbleText, { color: mine ? BrandColors.white : theme.text }]}>
             {m.body}
@@ -92,6 +159,11 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
           )
         )}
         <View style={styles.metaRow}>
+          {attribution ? (
+            <ThemedText style={[styles.attribution, { color: mine ? BrandColors.white : theme.textSecondary }]}>
+              {attribution}
+            </ThemedText>
+          ) : null}
           <ThemedText style={[styles.bubbleMeta, { color: mine ? BrandColors.white : theme.textSecondary }]}>
             {timeAgo(m.createdAt)}
           </ThemedText>
@@ -118,7 +190,7 @@ export default function ConversationScreen() {
   const mediaApiObj = useMemo(() => createMediaApi(apiClient), [apiClient]);
 
   const {
-    conversation, items, loading, loadingOlder, sending, error,
+    conversation, context, items, loading, loadingOlder, sending, error,
     loadOlder, send, retry, anyoneTyping, partnerOnline, partnerReadSeqs,
     notifyTyping, reload, dismissError,
   } = useThread(conversationId, viewerId);
@@ -139,20 +211,43 @@ export default function ConversationScreen() {
   );
 
   const title = conversation?.other.displayName ?? 'Conversation';
+  // "Mine" is side-aware: a business side counts every staff member's reply
+  // as outgoing, and a business's own messages never read as the rep user's.
+  const mineOf = (m: MessageView) => isOwnSideMessage(m, conversation?.self);
   // A pending outgoing request carries exactly one opening message (schema
   // rule) — the requester may write it when the thread was opened without one
   // (e.g. "Message" from People), then waits for acceptance.
   const sentAnything = items.some(i => i.kind === 'pending'
-    || i.message.senderId === viewerId);
+    || mineOf(i.message));
   const canSend = conversation?.status === 'ACCEPTED'
     || (conversation?.status === 'REQUESTED'
       && conversation.pendingRequestDirection === 'OUTGOING' && !sentAnything);
   const otherIsPerson = !!conversation && !conversation.other.business;
+  const otherBusiness = !!conversation && conversation.other.business;
+  const selfBusiness = !!conversation && conversation.self.business;
   const openOther = () => {
-    if (otherIsPerson && conversation) {
-      router.push(`/(app)/people/${conversation.other.userId}` as never);
+    if (!conversation) return;
+    const { publicProfileType, publicProfileId, userId } = conversation.other;
+    if (publicProfileType === 'BUSINESS_LISTING' && publicProfileId) {
+      router.push(`/(app)/businesses/${publicProfileId}` as never);
+    } else if (otherIsPerson) {
+      router.push(`/(app)/people/${userId}` as never);
     }
   };
+  const headerSub = conversation
+    ? otherBusiness
+      ? (conversation.other.verified ? 'Verified business' : 'Business')
+      : selfBusiness
+        ? `via ${conversation.self.displayName}`
+        : null
+    : null;
+  const composerPlaceholder = conversation?.status === 'REQUESTED'
+    ? 'Write your opening message…'
+    : otherBusiness
+      ? `Message ${title}…`
+      : selfBusiness
+        ? `Reply to ${title}…`
+        : 'Message…';
 
   const requestBanner = useMemo(() => {
     if (conversation?.status !== 'REQUESTED') return null;
@@ -193,27 +288,38 @@ export default function ConversationScreen() {
             <Ionicons name="chevron-back" size={24} color={theme.text} />
           </Pressable>
           {conversation ? (
-            <Pressable onPress={openOther} disabled={!otherIsPerson}
-              accessibilityRole={otherIsPerson ? 'link' : undefined}
-              accessibilityLabel={otherIsPerson ? `Open ${title}'s profile` : undefined}>
-              <Avatar name={title} userId={otherIsPerson ? conversation.other.userId : null} size={36} />
+            <Pressable onPress={openOther}
+              disabled={!otherIsPerson && conversation.other.publicProfileType !== 'BUSINESS_LISTING'}
+              accessibilityRole={otherIsPerson || conversation.other.publicProfileType === 'BUSINESS_LISTING' ? 'link' : undefined}
+              accessibilityLabel={`Open ${title}`}>
+              {otherBusiness && conversation.other.avatarUrl ? (
+                <Image source={{ uri: conversation.other.avatarUrl }} style={styles.headerAvatar} />
+              ) : otherBusiness ? (
+                <View style={[styles.headerAvatar, styles.headerAvatarFallback, { backgroundColor: theme.primarySurface }]}>
+                  <Ionicons name="storefront-outline" size={18} color={theme.primary} />
+                </View>
+              ) : (
+                <Avatar name={title} userId={otherIsPerson ? conversation.other.userId : null} size={36} />
+              )}
             </Pressable>
           ) : null}
           <View style={styles.headerBody}>
             <View style={styles.headerNameRow}>
               <ThemedText style={styles.headerTitle} numberOfLines={1}>{title}</ThemedText>
+              {otherBusiness && conversation?.other.verified ? (
+                <Ionicons name="checkmark-circle" size={15} color={theme.primary}
+                  accessibilityLabel="Verified business" />
+              ) : null}
               {conversation?.matched ? <MatchedBadge compact /> : null}
               <PresenceDot online={partnerOnline} size={9} />
             </View>
-            {conversation?.other.business && (
-              <ThemedText style={styles.headerSub} themeColor="textSecondary">Business account</ThemedText>
-            )}
+            {headerSub ? (
+              <ThemedText style={styles.headerSub} themeColor="textSecondary">{headerSub}</ThemedText>
+            ) : null}
           </View>
         </View>
 
-        {conversation?.contextType === 'SPARE_BAG_CONTACT' && conversation.contextId ? (
-          <SpareBagContextHeader client={apiClient} contactId={conversation.contextId} />
-        ) : null}
+        {context ? <ContextCard context={context} /> : null}
 
         <KeyboardAvoidingView style={styles.flex}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0}>
@@ -245,7 +351,7 @@ export default function ConversationScreen() {
                   item={item}
                   mine={item.kind === 'pending'
                     ? item.pending.senderId === viewerId
-                    : item.message.senderId === viewerId}
+                    : mineOf(item.message)}
                   fetchAttachmentUrl={fetchAttachmentUrl}
                   partnerReadSeq={partnerReadSeq}
                 />
@@ -296,7 +402,7 @@ export default function ConversationScreen() {
               </Pressable>
               <TextInput
                 style={[styles.input, { backgroundColor: theme.backgroundElement, color: theme.text }]}
-                placeholder={conversation?.status === 'REQUESTED' ? 'Write your opening message…' : 'Message…'}
+                placeholder={composerPlaceholder}
                 placeholderTextColor={theme.textSecondary}
                 value={draft}
                 onChangeText={onDraftChange}
@@ -341,6 +447,20 @@ const styles = StyleSheet.create({
   headerNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   headerTitle: { fontSize: 17, fontWeight: '700' },
   headerSub: { fontSize: 12 },
+  headerAvatar: { width: 36, height: 36, borderRadius: 18 },
+  headerAvatarFallback: { alignItems: 'center', justifyContent: 'center' },
+  senderLabel: { fontSize: 11, fontWeight: '700', marginBottom: 2 },
+  attribution: { fontSize: 10, opacity: 0.75, fontStyle: 'italic' },
+  contextCard: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.two,
+    marginHorizontal: Spacing.three, marginTop: Spacing.two,
+    borderWidth: 1, borderRadius: BorderRadius.md, padding: Spacing.two,
+  },
+  contextImage: { width: 44, height: 44, borderRadius: BorderRadius.sm },
+  contextImageFallback: { alignItems: 'center', justifyContent: 'center' },
+  contextBody: { flex: 1, gap: 1 },
+  contextTitle: { fontSize: 14, fontWeight: '700' },
+  contextSubtitle: { fontSize: 12 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.three, paddingHorizontal: Spacing.five },
   errorBanner: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, marginHorizontal: Spacing.three, marginBottom: Spacing.two, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, borderRadius: BorderRadius.md },
   errorBannerText: { flex: 1, fontSize: 13, lineHeight: 18, fontWeight: '600' },

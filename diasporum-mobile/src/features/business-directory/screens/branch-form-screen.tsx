@@ -1,43 +1,56 @@
-import React, { useEffect, useRef, useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { StyleSheet, Switch, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { ApiError } from "@/core/api/api-error";
 import { useSession } from "@/core/session/session-provider";
-import { LoadingScreen } from "@/shared/components/loading-screen";
-import { PrimaryButton } from "@/shared/components/primary-button";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
+import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
+import { SelectField } from "@/shared/components/select-field";
+import { BrandColors } from "@/shared/theme/colors";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import {
+  BottomActionBar,
+  Card,
+  CardHeader,
+  DirectoryButton,
   DirectoryChip,
-  DirectoryField,
   DirectoryHeader,
-  DirectoryInput,
-  DirectoryMessage,
+  Divider,
+  ErrorView,
+  MetaItem,
+  Notice,
+  SkeletonCards,
+  SwitchRow,
+  TextField,
+  directoryStyles,
+  useBrandFill,
 } from "../components/directory-ui";
 import { createDirectoryApi } from "../services/directory-api";
-import type { OpeningHour } from "../types/directory-types";
+import type { AddressRequest, BranchRequest, OpeningHour } from "../types/directory-types";
+import { directoryErrorMessage } from "../utils/directory-errors";
+import {
+  COORDINATE_KEYBOARD,
+  TIME_KEYBOARD,
+  getDeviceLocation,
+  locationFailureMessage,
+} from "../utils/directory-location";
+import {
+  WEEKDAYS,
+  branchFieldErrors,
+  deviceTimezone,
+  hasBranchErrors,
+  normalizeTime,
+  parseDecimal,
+  type HourState,
+} from "../utils/directory-validation";
+import { timeZoneOptions } from "@/shared/utils/time-zones";
 
-const DAYS = [
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-  "Sunday",
-] as const;
-
-interface HourState {
-  dayOfWeek: number;
-  openTime: string;
-  closeTime: string;
-  closed: boolean;
-}
+/** Kept for existing importers. */
+export { validTimezone, validateBranchForm } from "../utils/directory-validation";
 
 interface BranchFormState {
   locationName: string;
@@ -53,12 +66,19 @@ interface BranchFormState {
   formattedAddress: string;
   latitude: string;
   longitude: string;
-  clearCoordinates: boolean;
+  hoursEnabled: boolean;
   hours: HourState[];
 }
 
+interface Original {
+  primary: boolean;
+  active: boolean;
+  latitude: number | null;
+  longitude: number | null;
+}
+
 function defaultHours(): HourState[] {
-  return DAYS.map((_, index) => ({
+  return WEEKDAYS.map((_, index) => ({
     dayOfWeek: index + 1,
     openTime: "09:00",
     closeTime: "17:00",
@@ -66,93 +86,8 @@ function defaultHours(): HourState[] {
   }));
 }
 
-function deviceTimezone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
-}
-
-export function validTimezone(value: string): boolean {
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: value.trim() }).format();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function validateBranchForm(
-  state: Pick<
-    BranchFormState,
-    | "addressLine1"
-    | "city"
-    | "formattedAddress"
-    | "latitude"
-    | "longitude"
-    | "clearCoordinates"
-    | "timezone"
-    | "hours"
-  >,
-  creating: boolean,
-): string | null {
-  if (
-    creating &&
-    !state.addressLine1.trim() &&
-    !state.city.trim() &&
-    !state.formattedAddress.trim()
-  ) {
-    return "Enter an address line, city, or formatted public address.";
-  }
-  if (!validTimezone(state.timezone)) {
-    return "Enter a valid IANA timezone, such as Europe/Berlin.";
-  }
-  const hasLatitude = state.latitude.trim().length > 0;
-  const hasLongitude = state.longitude.trim().length > 0;
-  if (state.clearCoordinates && (hasLatitude || hasLongitude)) {
-    return "Clear the coordinate fields or turn off Clear coordinates.";
-  }
-  if (!state.clearCoordinates && hasLatitude !== hasLongitude) {
-    return "Enter both latitude and longitude.";
-  }
-  if (hasLatitude && hasLongitude) {
-    const lat = Number(state.latitude);
-    const lon = Number(state.longitude);
-    if (
-      !Number.isFinite(lat) ||
-      !Number.isFinite(lon) ||
-      lat < -90 ||
-      lat > 90 ||
-      lon < -180 ||
-      lon > 180
-    ) {
-      return "Enter valid discovery coordinates.";
-    }
-  }
-  for (const hour of state.hours) {
-    if (hour.closed) continue;
-    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(hour.openTime)) {
-      return `${DAYS[hour.dayOfWeek - 1]} opening time must be HH:MM (24-hour).`;
-    }
-    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(hour.closeTime)) {
-      return `${DAYS[hour.dayOfWeek - 1]} closing time must be HH:MM (24-hour).`;
-    }
-  }
-  return null;
-}
-
-export default function BranchFormScreen() {
-  const router = useRouter();
-  const theme = useTheme();
-  const params = useLocalSearchParams<{
-    businessId: string;
-    locationId?: string;
-  }>();
-  const creating = !params.locationId;
-  const { apiClient } = useSession();
-  const api = React.useMemo(() => createDirectoryApi(apiClient), [apiClient]);
-  const [state, setState] = useState<BranchFormState>(() => ({
+function emptyBranch(): BranchFormState {
+  return {
     locationName: "",
     phone: "",
     timezone: deviceTimezone(),
@@ -166,29 +101,56 @@ export default function BranchFormScreen() {
     formattedAddress: "",
     latitude: "",
     longitude: "",
-    clearCoordinates: false,
+    hoursEnabled: true,
     hours: defaultHours(),
-  }));
-  const [loading, setLoading] = useState(!creating);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const savingRef = useRef(false);
+  };
+}
 
-  useEffect(() => {
+export default function BranchFormScreen() {
+  const router = useRouter();
+  const theme = useTheme();
+  const params = useLocalSearchParams<{ businessId: string; locationId?: string }>();
+  const editing = Boolean(params.locationId);
+  const { apiClient } = useSession();
+  const api = useMemo(() => createDirectoryApi(apiClient), [apiClient]);
+  const [state, setState] = useState<BranchFormState>(emptyBranch);
+  const [original, setOriginal] = useState<Original | null>(null);
+  const [loading, setLoading] = useState(editing);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [attempted, setAttempted] = useState(false);
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [locating, setLocating] = useState(false);
+  const [locationNotice, setLocationNotice] = useState<string | null>(null);
+  const savingRef = useRef(false);
+  const locatingRef = useRef(false);
+  const device = useMemo(() => deviceTimezone(), []);
+  const zoneOptions = useMemo(() => timeZoneOptions([device, state.timezone]), [device, state.timezone]);
+
+  const loadBranch = useCallback(() => {
     if (!params.businessId || !params.locationId) return;
+    // State is only written once the request settles (retry resets it).
     api
       .detail(params.businessId)
       .then((detail) => {
         if (!detail.business.canManage) {
-          throw new Error("You cannot manage branches for this business.");
+          setForbidden(true);
+          return;
         }
-        const branch = detail.locations.find(
-          (item) => item.id === params.locationId,
-        );
-        if (!branch) throw new Error("This branch could not be found.");
-        const existingHours = new Map<number, OpeningHour>(
-          branch.hours.map((hour) => [hour.dayOfWeek, hour]),
-        );
+        const branch = detail.locations.find((item) => item.id === params.locationId);
+        if (!branch) {
+          setLoadError("This location no longer exists.");
+          return;
+        }
+        const existing = new Map<number, OpeningHour>(branch.hours.map((hour) => [hour.dayOfWeek, hour]));
+        setOriginal({
+          primary: branch.primary,
+          active: branch.active,
+          latitude: branch.address.latitude,
+          longitude: branch.address.longitude,
+        });
         setState({
           locationName: branch.locationName ?? "",
           phone: branch.phone ?? "",
@@ -201,336 +163,518 @@ export default function BranchFormScreen() {
           region: branch.address.region ?? "",
           postalCode: branch.address.postalCode ?? "",
           formattedAddress: branch.address.formattedAddress ?? "",
-          latitude: "",
-          longitude: "",
-          clearCoordinates: false,
+          latitude: branch.address.latitude != null ? String(branch.address.latitude) : "",
+          longitude: branch.address.longitude != null ? String(branch.address.longitude) : "",
+          hoursEnabled: branch.hours.length > 0,
           hours: defaultHours().map((fallback) => {
-            const hour = existingHours.get(fallback.dayOfWeek);
-            return hour
-              ? {
-                  dayOfWeek: hour.dayOfWeek,
-                  openTime: hour.openTime?.slice(0, 5) ?? "09:00",
-                  closeTime: hour.closeTime?.slice(0, 5) ?? "17:00",
-                  closed: hour.closed,
-                }
-              : fallback;
+            const hour = existing.get(fallback.dayOfWeek);
+            if (!hour) return branch.hours.length ? { ...fallback, closed: true } : fallback;
+            return {
+              dayOfWeek: hour.dayOfWeek,
+              openTime: hour.openTime?.slice(0, 5) ?? "09:00",
+              closeTime: hour.closeTime?.slice(0, 5) ?? "17:00",
+              closed: hour.closed,
+            };
           }),
         });
-        setError(null);
       })
-      .catch((cause) =>
-        setError(
-          ApiError.isApiError(cause)
-            ? cause.userMessage
-            : cause instanceof Error
-              ? cause.message
-              : "Could not load this branch.",
-        ),
-      )
+      .catch((cause) => setLoadError(directoryErrorMessage(cause, "This location couldn't be loaded.")))
       .finally(() => setLoading(false));
   }, [api, params.businessId, params.locationId]);
 
-  const patch = (value: Partial<BranchFormState>) =>
-    setState((previous) => ({ ...previous, ...value }));
+  useEffect(() => {
+    loadBranch();
+  }, [loadBranch]);
+
+  const patch = (value: Partial<BranchFormState>) => setState((previous) => ({ ...previous, ...value }));
+  const touch = (key: string) => setTouched((previous) => ({ ...previous, [key]: true }));
+  const patchHour = (dayOfWeek: number, value: Partial<HourState>) =>
+    setState((previous) => ({
+      ...previous,
+      hours: previous.hours.map((hour) => (hour.dayOfWeek === dayOfWeek ? { ...hour, ...value } : hour)),
+    }));
+
+  const hadCoordinates = original?.latitude != null && original?.longitude != null;
+  const coordinatesCleared = editing && hadCoordinates && !state.latitude.trim() && !state.longitude.trim();
+  const errors = branchFieldErrors(
+    { ...state, clearCoordinates: coordinatesCleared },
+    !editing,
+  );
+  const show = (key: string) => attempted || touched[key];
+
+  const locate = async () => {
+    if (locatingRef.current) return;
+    locatingRef.current = true;
+    setLocating(true);
+    setLocationNotice(null);
+    const result = await getDeviceLocation(5);
+    locatingRef.current = false;
+    setLocating(false);
+    if (result.ok) {
+      patch({ latitude: String(result.latitude), longitude: String(result.longitude) });
+    } else {
+      setLocationNotice(locationFailureMessage(result.reason));
+    }
+  };
+
+  const buildRequest = (): BranchRequest => {
+    const lat = parseDecimal(state.latitude);
+    const lon = parseDecimal(state.longitude);
+    const address: AddressRequest = {
+      addressLine1: state.addressLine1.trim(),
+      addressLine2: state.addressLine2.trim(),
+      city: state.city.trim(),
+      region: state.region.trim(),
+      postalCode: state.postalCode.trim(),
+      formattedAddress: state.formattedAddress.trim(),
+    };
+    const updatingExisting = Boolean(params.locationId);
+    if (lat !== null && lon !== null) {
+      const changed = !updatingExisting || lat !== original?.latitude || lon !== original?.longitude;
+      if (changed) {
+        address.latitude = lat;
+        address.longitude = lon;
+      }
+    } else if (updatingExisting && coordinatesCleared) {
+      address.clearCoordinates = true;
+    }
+    return {
+      locationName: state.locationName.trim(),
+      phone: state.phone.trim(),
+      primary: state.active ? state.primary : false,
+      active: state.active,
+      timezone: state.timezone.trim(),
+      address,
+      // Saved in the same transaction as the branch (an invalid day rolls the
+      // whole save back); [] publishes no opening hours. Closed days carry
+      // null times.
+      hours: state.hoursEnabled
+        ? state.hours.map((hour) => ({
+            dayOfWeek: hour.dayOfWeek,
+            openTime: hour.closed ? null : hour.openTime,
+            closeTime: hour.closed ? null : hour.closeTime,
+            closed: hour.closed,
+          }))
+        : [],
+    };
+  };
 
   const save = async () => {
     if (savingRef.current) return;
-    const validation = validateBranchForm(state, creating);
-    if (validation) {
-      setError(validation);
+    setAttempted(true);
+    setSaveError(null);
+    if (hasBranchErrors(errors)) {
+      setSaveError("Check the highlighted fields.");
       return;
     }
     savingRef.current = true;
     setSaving(true);
-    setError(null);
     try {
-      const hasCoordinates = state.latitude.trim() && state.longitude.trim();
-      const request = {
-        locationName: state.locationName.trim(),
-        phone: state.phone.trim(),
-        primary: state.primary,
-        active: state.active,
-        timezone: state.timezone.trim(),
-        address: {
-          addressLine1: state.addressLine1.trim(),
-          addressLine2: state.addressLine2.trim(),
-          city: state.city.trim(),
-          region: state.region.trim(),
-          postalCode: state.postalCode.trim(),
-          formattedAddress: state.formattedAddress.trim(),
-          ...(hasCoordinates
-            ? {
-                latitude: Number(state.latitude),
-                longitude: Number(state.longitude),
-              }
-            : {}),
-          ...(!creating && state.clearCoordinates
-            ? { clearCoordinates: true }
-            : {}),
-        },
-      };
-      const branch = creating
-        ? await api.createBranch(params.businessId, request)
-        : await api.updateBranch(params.businessId, params.locationId as string, request);
-      await api.replaceHours(
-        params.businessId,
-        branch.id,
-        state.hours.map((hour) => ({
-          dayOfWeek: hour.dayOfWeek,
-          openTime: hour.closed ? null : hour.openTime,
-          closeTime: hour.closed ? null : hour.closeTime,
-          closed: hour.closed,
-        })),
-      );
+      const request = buildRequest();
+      if (params.locationId) await api.updateBranch(params.businessId, params.locationId, request);
+      else await api.createBranch(params.businessId, request);
       router.back();
     } catch (cause) {
-      setError(
-        ApiError.isApiError(cause)
-          ? cause.userMessage
-          : "The branch or its opening hours could not be saved.",
-      );
+      // Branch and hours save atomically, so nothing was stored: retrying is safe.
+      setSaveError(directoryErrorMessage(cause, "This location couldn't be saved. Try again."));
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
   };
 
-  if (loading) return <LoadingScreen />;
+  const title = editing ? "Edit Location and Hours" : "Add Location and Hours";
+
+  if (loading || forbidden || loadError) {
+    return (
+      <ThemedView style={styles.root}>
+        <SafeAreaView style={styles.root} edges={["top"]}>
+          <DirectoryHeader title={title} />
+          {loading ? (
+            <View style={styles.padded}>
+              <SkeletonCards count={3} label="Loading location" />
+            </View>
+          ) : forbidden ? (
+            <ErrorView
+              icon="lock-closed-outline"
+              title="You can't edit this location"
+              message="Only people who manage this business can change its locations."
+            />
+          ) : (
+            <ErrorView
+              message={loadError as string}
+              onRetry={() => {
+                setLoading(true);
+                setLoadError(null);
+                loadBranch();
+              }}
+            />
+          )}
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
+
+  const primaryLocked = Boolean(editing && original?.primary && original.active && state.active);
+  const monday = state.hours[0];
 
   return (
     <ThemedView style={styles.root}>
       <StatusBar style="auto" />
-      <SafeAreaView style={styles.safeArea} edges={["top"]}>
-        <DirectoryHeader title={creating ? "Add branch" : "Edit branch"} />
-        <ScrollView contentContainerStyle={styles.content}>
-          <DirectoryField label="Branch name (optional)">
-            <DirectoryInput
-              label="Branch name (optional)"
+      <SafeAreaView style={styles.root} edges={["top"]}>
+        <DirectoryHeader title={title} subtitle={state.locationName.trim() || undefined} />
+        <KeyboardAwareScrollView contentContainerStyle={directoryStyles.content}>
+          <Card>
+            <CardHeader icon="storefront-outline" title="Details" />
+            <TextField
+              label="Location name"
               value={state.locationName}
               onChangeText={(locationName) => patch({ locationName })}
-              placeholder="Main office, City centre…"
+              placeholder="e.g. City centre shop"
+              hint="Optional. Helpful when you have more than one location."
+              autoCapitalize="words"
               maxLength={200}
             />
-          </DirectoryField>
-          <DirectoryField label="Branch phone (optional)">
-            <DirectoryInput
-              label="Branch phone (optional)"
+            <TextField
+              label="Phone for this location"
               value={state.phone}
               onChangeText={(phone) => patch({ phone })}
+              onBlur={() => touch("phone")}
+              placeholder="+49 30 1234567"
               keyboardType="phone-pad"
               autoCapitalize="none"
-              maxLength={30}
+              maxLength={26}
+              error={show("phone") ? errors.phone : null}
             />
-          </DirectoryField>
-          <DirectoryField label="Timezone (IANA)">
-            <DirectoryInput
-              label="Timezone (IANA)"
-              value={state.timezone}
-              onChangeText={(timezone) => patch({ timezone })}
-              placeholder="Europe/Berlin"
-              autoCapitalize="none"
-              maxLength={100}
-            />
-          </DirectoryField>
-          <View style={styles.chips}>
-            <DirectoryChip
-              label="Primary branch"
-              active={state.primary}
-              onPress={() => patch({ primary: !state.primary })}
-            />
-            <DirectoryChip
-              label="Active"
-              active={state.active}
-              onPress={() => patch({ active: !state.active })}
-            />
-          </View>
+          </Card>
 
-          <ThemedText style={styles.sectionTitle}>Public address</ThemedText>
-          <DirectoryInput
-            label="Address line 1"
-            value={state.addressLine1}
-            onChangeText={(addressLine1) => patch({ addressLine1 })}
-            placeholder="Street and number"
-            maxLength={240}
-          />
-          <DirectoryInput
-            label="Address line 2"
-            value={state.addressLine2}
-            onChangeText={(addressLine2) => patch({ addressLine2 })}
-            placeholder="Apartment, suite, etc. (optional)"
-            maxLength={240}
-          />
-          <View style={styles.row}>
-            <View style={styles.rowField}>
-              <DirectoryInput
-                label="City"
-                value={state.city}
-                onChangeText={(city) => patch({ city })}
-                maxLength={120}
-              />
-            </View>
-            <View style={styles.rowField}>
-              <DirectoryInput
-                label="Region"
-                value={state.region}
-                onChangeText={(region) => patch({ region })}
-                maxLength={120}
-              />
-            </View>
-          </View>
-          <DirectoryInput
-            label="Postal code"
-            value={state.postalCode}
-            onChangeText={(postalCode) => patch({ postalCode })}
-            autoCapitalize="characters"
-            maxLength={40}
-          />
-          <DirectoryInput
-            label="Formatted public address"
-            value={state.formattedAddress}
-            onChangeText={(formattedAddress) => patch({ formattedAddress })}
-            placeholder="Address shown to directory visitors"
-            maxLength={1000}
-          />
-
-          <ThemedText style={styles.sectionTitle}>Discovery coordinates</ThemedText>
-          <ThemedText style={styles.hint} themeColor="textSecondary">
-            {creating
-              ? "Optional coordinates enable nearby search. Both fields are required when used."
-              : "Leave both fields blank to keep the existing coordinates. Enter both to replace them."}
-          </ThemedText>
-          <View style={styles.row}>
-            <View style={styles.rowField}>
-              <DirectoryInput
-                label="Latitude"
-                value={state.latitude}
-                onChangeText={(latitude) => patch({ latitude })}
-                keyboardType="decimal-pad"
-                autoCapitalize="none"
-              />
-            </View>
-            <View style={styles.rowField}>
-              <DirectoryInput
-                label="Longitude"
-                value={state.longitude}
-                onChangeText={(longitude) => patch({ longitude })}
-                keyboardType="decimal-pad"
-                autoCapitalize="none"
-              />
-            </View>
-          </View>
-          {!creating ? (
-            <DirectoryChip
-              label="Clear existing coordinates"
-              active={state.clearCoordinates}
-              onPress={() =>
-                patch({ clearCoordinates: !state.clearCoordinates })
-              }
+          <Card>
+            <CardHeader icon="location-outline" title="Address" detail="Shown to visitors" />
+            {show("address") && errors.address ? <Notice tone="error" body={errors.address} /> : null}
+            <TextField
+              label="Street address"
+              value={state.addressLine1}
+              onChangeText={(addressLine1) => patch({ addressLine1 })}
+              onBlur={() => touch("address")}
+              placeholder="Street and number"
+              autoComplete="street-address"
+              maxLength={240}
             />
-          ) : null}
-
-          <ThemedText style={styles.sectionTitle}>Weekly opening hours</ThemedText>
-          <ThemedText style={styles.hint} themeColor="textSecondary">
-            One opening period per weekday, interpreted in the branch timezone.
-          </ThemedText>
-          {state.hours.map((hour, index) => (
-            <View
-              key={hour.dayOfWeek}
-              style={[
-                styles.hourCard,
-                { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-              ]}
-            >
-              <View style={styles.hourHeader}>
-                <ThemedText style={styles.day}>{DAYS[index]}</ThemedText>
-                <DirectoryChip
-                  label={hour.closed ? "Closed" : "Open"}
-                  active={!hour.closed}
-                  onPress={() =>
-                    patch({
-                      hours: state.hours.map((item) =>
-                        item.dayOfWeek === hour.dayOfWeek
-                          ? { ...item, closed: !item.closed }
-                          : item,
-                      ),
-                    })
-                  }
+            <TextField
+              label="Address line 2"
+              value={state.addressLine2}
+              onChangeText={(addressLine2) => patch({ addressLine2 })}
+              placeholder="Floor, unit, building (optional)"
+              maxLength={240}
+            />
+            <View style={directoryStyles.rowFields}>
+              <View style={directoryStyles.rowField}>
+                <TextField
+                  label="City"
+                  value={state.city}
+                  onChangeText={(city) => patch({ city })}
+                  onBlur={() => touch("address")}
+                  autoCapitalize="words"
+                  maxLength={120}
                 />
               </View>
-              {!hour.closed ? (
-                <View style={styles.row}>
-                  <View style={styles.rowField}>
-                    <DirectoryInput
-                      label={`${DAYS[index]} opening time`}
-                      value={hour.openTime}
-                      onChangeText={(openTime) =>
-                        patch({
-                          hours: state.hours.map((item) =>
-                            item.dayOfWeek === hour.dayOfWeek
-                              ? { ...item, openTime }
-                              : item,
-                          ),
-                        })
-                      }
-                      placeholder="09:00"
-                      autoCapitalize="none"
-                    />
-                  </View>
-                  <View style={styles.rowField}>
-                    <DirectoryInput
-                      label={`${DAYS[index]} closing time`}
-                      value={hour.closeTime}
-                      onChangeText={(closeTime) =>
-                        patch({
-                          hours: state.hours.map((item) =>
-                            item.dayOfWeek === hour.dayOfWeek
-                              ? { ...item, closeTime }
-                              : item,
-                          ),
-                        })
-                      }
-                      placeholder="17:00"
-                      autoCapitalize="none"
-                    />
-                  </View>
-                </View>
-              ) : null}
+              <View style={directoryStyles.rowField}>
+                <TextField
+                  label="Postal code"
+                  value={state.postalCode}
+                  onChangeText={(postalCode) => patch({ postalCode })}
+                  autoCapitalize="characters"
+                  maxLength={40}
+                />
+              </View>
             </View>
-          ))}
+            <TextField
+              label="Region or state"
+              value={state.region}
+              onChangeText={(region) => patch({ region })}
+              autoCapitalize="words"
+              maxLength={120}
+            />
+            <TextField
+              label="Full address as shown"
+              value={state.formattedAddress}
+              onChangeText={(formattedAddress) => patch({ formattedAddress })}
+              onBlur={() => touch("address")}
+              placeholder="Optional. Overrides the lines above on your profile"
+              maxLength={1000}
+            />
+          </Card>
 
-          {error ? <DirectoryMessage error>{error}</DirectoryMessage> : null}
-          <PrimaryButton
-            label={creating ? "Add branch and hours" : "Save branch and hours"}
+          <Card>
+            <CardHeader
+              icon="map-outline"
+              title="Map pin"
+              detail="Optional. Lets people find you with “Nearest”."
+            />
+            {locationNotice ? <Notice tone="warning" body={locationNotice} /> : null}
+            {state.latitude.trim() && state.longitude.trim() && !errors.latitude && !errors.longitude ? (
+              <MetaItem icon="pin" label={`${state.latitude}, ${state.longitude}`} color={theme.primary} />
+            ) : null}
+            <DirectoryButton
+              label="Use my current location"
+              icon="locate-outline"
+              variant="secondary"
+              loading={locating}
+              onPress={() => void locate()}
+              accessibilityHint="Fills in the coordinates from this device. Use it while you're at the location."
+            />
+            <View style={directoryStyles.rowFields}>
+              <View style={directoryStyles.rowField}>
+                <TextField
+                  label="Latitude"
+                  value={state.latitude}
+                  onChangeText={(latitude) => patch({ latitude })}
+                  onBlur={() => touch("coordinates")}
+                  placeholder="52.52"
+                  keyboardType={COORDINATE_KEYBOARD}
+                  autoCapitalize="none"
+                  maxLength={14}
+                  error={show("coordinates") ? errors.latitude : null}
+                />
+              </View>
+              <View style={directoryStyles.rowField}>
+                <TextField
+                  label="Longitude"
+                  value={state.longitude}
+                  onChangeText={(longitude) => patch({ longitude })}
+                  onBlur={() => touch("coordinates")}
+                  placeholder="-0.1276"
+                  keyboardType={COORDINATE_KEYBOARD}
+                  autoCapitalize="none"
+                  maxLength={15}
+                  error={show("coordinates") ? errors.longitude : null}
+                />
+              </View>
+            </View>
+            <ThemedText style={styles.hint} themeColor="textSecondary">
+              {coordinatesCleared
+                ? "The map pin will be removed when you save."
+                : "Use a minus sign for south and west. Leave both empty for no pin."}
+            </ThemedText>
+            {hadCoordinates && !coordinatesCleared ? (
+              <DirectoryButton
+                label="Remove map pin"
+                variant="ghost"
+                size="sm"
+                onPress={() => patch({ latitude: "", longitude: "" })}
+              />
+            ) : null}
+          </Card>
+
+          <Card>
+            <CardHeader icon="options-outline" title="Settings" />
+            <SwitchRow
+              label="Visible to customers"
+              detail={
+                state.active
+                  ? null
+                  : editing && original?.primary
+                    ? "Hidden. Another active location becomes your main one."
+                    : "Hidden from your public profile."
+              }
+              value={state.active}
+              onValueChange={(active) => patch({ active, primary: active ? state.primary : false })}
+            />
+            <SwitchRow
+              label="Main location"
+              detail={
+                primaryLocked
+                  ? "This is your main location. To change it, make another location the main one."
+                  : !state.active
+                    ? "Hidden locations can't be the main one."
+                    : editing
+                      ? "Shown first, and its city appears on your profile."
+                      : "Your first visible location becomes the main one automatically."
+              }
+              value={state.active && state.primary}
+              onValueChange={(primary) => patch({ primary })}
+              disabled={!state.active || primaryLocked}
+            />
+            <SelectField
+              label="Time zone"
+              value={state.timezone}
+              options={zoneOptions}
+              onChange={(timezone) => {
+                patch({ timezone });
+                touch("timezone");
+              }}
+              placeholder="Choose a time zone"
+              modalTitle="Time zone"
+              searchPlaceholder="Search city, region or GMT offset"
+              leadingIcon="globe-outline"
+              hint="Opening hours are shown in this time zone."
+              error={show("timezone") ? (errors.timezone ?? undefined) : undefined}
+            />
+            {state.timezone.trim() !== device ? (
+              <View style={styles.chipLine}>
+                <DirectoryChip
+                  label={`Use ${device.replaceAll("_", " ")}`}
+                  icon="phone-portrait-outline"
+                  onPress={() => patch({ timezone: device })}
+                />
+              </View>
+            ) : null}
+          </Card>
+
+          <Card>
+            <CardHeader icon="time-outline" title="Opening hours" />
+            <SwitchRow
+              label="Show opening hours"
+              detail={state.hoursEnabled ? null : "Visitors will see “Opening hours not provided”."}
+              value={state.hoursEnabled}
+              onValueChange={(hoursEnabled) => patch({ hoursEnabled })}
+            />
+            {state.hoursEnabled ? (
+              <>
+                {state.hours.map((hour, index) => (
+                  <React.Fragment key={hour.dayOfWeek}>
+                    {index > 0 ? <Divider /> : null}
+                    <HourRow
+                      hour={hour}
+                      showErrors={attempted || Boolean(touched[`hour-${hour.dayOfWeek}`])}
+                      error={errors.hours[hour.dayOfWeek]}
+                      onChange={(value) => patchHour(hour.dayOfWeek, value)}
+                      onBlur={() => touch(`hour-${hour.dayOfWeek}`)}
+                    />
+                  </React.Fragment>
+                ))}
+                {!monday.closed && !errors.hours[1] ? (
+                  <DirectoryButton
+                    label="Copy Monday to all open days"
+                    icon="copy-outline"
+                    variant="ghost"
+                    size="sm"
+                    onPress={() =>
+                      setState((previous) => ({
+                        ...previous,
+                        hours: previous.hours.map((item) =>
+                          item.closed ? item : { ...item, openTime: monday.openTime, closeTime: monday.closeTime },
+                        ),
+                      }))
+                    }
+                  />
+                ) : null}
+                <ThemedText style={styles.hint} themeColor="textSecondary">
+                  Use 24-hour times. A closing time earlier than the opening time means you close after midnight.
+                </ThemedText>
+              </>
+            ) : null}
+          </Card>
+        </KeyboardAwareScrollView>
+        <BottomActionBar>
+          {saveError ? <Notice tone="error" body={saveError} /> : null}
+          <DirectoryButton
+            label="Save Location and Hours"
+            icon="checkmark"
             onPress={() => void save()}
             loading={saving}
-            disabled={saving}
           />
-        </ScrollView>
+        </BottomActionBar>
       </SafeAreaView>
     </ThemedView>
   );
 }
 
+function HourRow({
+  hour,
+  error,
+  showErrors,
+  onChange,
+  onBlur,
+}: {
+  hour: HourState;
+  error?: { open?: string; close?: string };
+  showErrors: boolean;
+  onChange: (value: Partial<HourState>) => void;
+  onBlur: () => void;
+}) {
+  const theme = useTheme();
+  const fill = useBrandFill();
+  const day = WEEKDAYS[hour.dayOfWeek - 1];
+  const message = showErrors ? (error?.open ?? error?.close) : undefined;
+  const timeInput = (key: "openTime" | "closeTime", label: string, invalid: boolean) => (
+    <TextInput
+      accessibilityLabel={label}
+      value={hour[key]}
+      onChangeText={(text) => onChange({ [key]: text })}
+      onBlur={() => {
+        onChange({ [key]: normalizeTime(hour[key]) });
+        onBlur();
+      }}
+      placeholder={key === "openTime" ? "09:00" : "17:00"}
+      placeholderTextColor={theme.textMuted}
+      keyboardType={TIME_KEYBOARD}
+      autoCapitalize="none"
+      autoCorrect={false}
+      maxLength={5}
+      style={[
+        styles.timeInput,
+        {
+          color: theme.text,
+          backgroundColor: theme.backgroundElement,
+          borderColor: invalid ? theme.error : theme.border,
+        },
+      ]}
+    />
+  );
+  return (
+    <View style={styles.hourBlock}>
+      <View style={styles.hourRow}>
+        <ThemedText type="smallBold" style={styles.day}>
+          {day}
+        </ThemedText>
+        {hour.closed ? (
+          <ThemedText type="small" themeColor="textSecondary" style={styles.flex}>
+            Closed
+          </ThemedText>
+        ) : (
+          <View style={styles.times}>
+            {timeInput("openTime", `${day} opening time`, showErrors && Boolean(error?.open))}
+            <ThemedText themeColor="textSecondary">–</ThemedText>
+            {timeInput("closeTime", `${day} closing time`, showErrors && Boolean(error?.close))}
+          </View>
+        )}
+        <Switch
+          accessibilityLabel={`Open on ${day}`}
+          value={!hour.closed}
+          onValueChange={(open) => onChange({ closed: !open })}
+          trackColor={{ false: theme.backgroundSelected, true: fill }}
+          thumbColor={BrandColors.white}
+          ios_backgroundColor={theme.backgroundSelected}
+        />
+      </View>
+      {message ? (
+        <ThemedText style={[styles.hint, { color: theme.error }]} accessibilityRole="alert">
+          {message}
+        </ThemedText>
+      ) : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  safeArea: { flex: 1 },
-  content: { padding: Spacing.four, paddingBottom: Spacing.six, gap: Spacing.three },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
-  sectionTitle: { fontSize: 18, fontWeight: "800", marginTop: Spacing.three },
-  hint: { fontSize: 12, lineHeight: 18 },
-  row: { flexDirection: "row", gap: Spacing.two },
-  rowField: { flex: 1 },
-  hourCard: {
+  flex: { flex: 1 },
+  padded: { padding: Spacing.three },
+  hint: { fontSize: 12, lineHeight: 17 },
+  chipLine: { flexDirection: "row" },
+  hourBlock: { gap: 4 },
+  hourRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two, minHeight: 44 },
+  day: { width: 92 },
+  times: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6 },
+  timeInput: {
+    flex: 1,
+    minWidth: 0,
     borderWidth: 1,
-    borderRadius: BorderRadius.md,
-    padding: Spacing.three,
-    gap: Spacing.two,
+    borderRadius: BorderRadius.sm,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: 8,
+    fontSize: 15,
+    textAlign: "center",
   },
-  hourHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: Spacing.two,
-  },
-  day: { fontSize: 14, fontWeight: "700" },
 });

@@ -52,6 +52,7 @@ const detail = {
     targetMode: "SINGLE_COMMUNITY",
     ctaLabel: null,
     ctaUrl: null,
+    sponsored: false,
   },
   tags: [],
   media: [],

@@ -32,6 +32,7 @@ import { useSession } from "@/core/session/session-provider";
 import {
   activeCommunityContext,
   isCommunityModuleEnabled,
+  MARKET_MODULES,
 } from "@/core/session/community-capabilities";
 import type { CommunityModuleKey } from "@/features/communities/types/community-types";
 
@@ -48,6 +49,8 @@ interface DrawerFeature {
   tab?: boolean;
   /** Backend module that gates visibility; undefined = always visible. */
   module?: CommunityModuleKey;
+  /** Alternative gate: visible when ANY listed module is enabled. */
+  anyModules?: readonly CommunityModuleKey[];
   isActive: (pathname: string) => boolean;
 }
 
@@ -112,15 +115,6 @@ const SECTIONS: { title: string | null; items: DrawerFeature[] }[] = [
         isActive: startsWith("/events"),
       },
       {
-        key: "jobs",
-        label: "Jobs",
-        icon: "briefcase-outline",
-        activeIcon: "briefcase",
-        route: "/(app)/jobs",
-        module: "JOBS",
-        isActive: startsWith("/jobs"),
-      },
-      {
         key: "chat",
         label: "Community Chat",
         icon: "chatbubble-ellipses-outline",
@@ -146,6 +140,16 @@ const SECTIONS: { title: string | null; items: DrawerFeature[] }[] = [
     title: "MARKETPLACE",
     items: [
       {
+        key: "market",
+        label: "Market",
+        icon: "basket-outline",
+        activeIcon: "basket",
+        route: "/(app)/(tabs)/market",
+        tab: true,
+        anyModules: MARKET_MODULES,
+        isActive: startsWith("/market"),
+      },
+      {
         key: "business",
         label: "Business Directory",
         icon: "storefront-outline",
@@ -162,42 +166,6 @@ const SECTIONS: { title: string | null; items: DrawerFeature[] }[] = [
         route: "/(app)/shop",
         module: "SHOP_MARKETPLACE",
         isActive: startsWith("/shop"),
-      },
-      {
-        key: "services",
-        label: "Service Marketplace",
-        icon: "construct-outline",
-        activeIcon: "construct",
-        route: "/(app)/services",
-        module: "SERVICE_MARKETPLACE",
-        isActive: startsWith("/services"),
-      },
-      {
-        key: "spare-bag",
-        label: "Spare Bag",
-        icon: "bag-handle-outline",
-        activeIcon: "bag-handle",
-        route: "/(app)/spare-bag",
-        module: "SPARE_BAG",
-        isActive: startsWith("/spare-bag"),
-      },
-      {
-        key: "properties",
-        label: "Properties",
-        icon: "business-outline",
-        activeIcon: "business",
-        route: "/(app)/properties",
-        module: "PROPERTY",
-        isActive: startsWith("/properties"),
-      },
-      {
-        key: "vehicles",
-        label: "Vehicles",
-        icon: "car-outline",
-        activeIcon: "car",
-        route: "/(app)/vehicles",
-        module: "VEHICLE",
-        isActive: startsWith("/vehicles"),
       },
     ],
   },
@@ -250,8 +218,17 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
 
   const go = (item: DrawerFeature) => {
     onClose();
-    if (item.tab) router.navigate(item.route as never);
-    else router.push(item.route as never);
+    // Already on this feature's index — don't reset it.
+    if (item.route.replace(/^\/\(app\)/, "") === pathname) return;
+    if (item.tab) {
+      router.navigate(item.route as never);
+      return;
+    }
+    // Global-nav picks are switches, not stacks: pop any pushed screens back
+    // to the tabs, then push — Back always returns to the tab bar, never to
+    // the feature the user came from.
+    if (router.canDismiss()) router.dismissAll();
+    router.push(item.route as never);
   };
 
   const openProfile = () => {
@@ -369,8 +346,12 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
             {SECTIONS.map((section, sectionIndex) => {
               const items = section.items.filter(
                 (item) =>
-                  item.module == null ||
-                  isCommunityModuleEnabled(access, item.module),
+                  (item.module == null ||
+                    isCommunityModuleEnabled(access, item.module)) &&
+                  (item.anyModules == null ||
+                    item.anyModules.some((m) =>
+                      isCommunityModuleEnabled(access, m),
+                    )),
               );
               if (items.length === 0) return null;
               return (

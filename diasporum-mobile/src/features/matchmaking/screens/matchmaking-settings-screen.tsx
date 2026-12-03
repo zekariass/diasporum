@@ -13,6 +13,7 @@ import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { profileRequestFrom } from "../components/profile-form";
@@ -24,6 +25,7 @@ import {
 } from "../components/matchmaking-ui";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { matchmakingError } from "../services/matchmaking-errors";
+import { clearWizardDraft } from "../utils/wizard-progress";
 import type {
   MatchmakingProfile,
   MatchmakingProfileRequest,
@@ -102,6 +104,7 @@ function SettingsRow({
 export default function MatchmakingSettingsScreen() {
   const theme = useTheme();
   const api = useMatchmakingApi();
+  const { session } = useSession();
   const [profile, setProfile] = useState<MatchmakingProfile | null>(null);
   const [references, setReferences] = useState<MatchmakingReferenceData | null>(
     null,
@@ -187,6 +190,9 @@ export default function MatchmakingSettingsScreen() {
     setError(null);
     try {
       await api.deleteProfile();
+      // The stored setup draft holds pre-delete answers — wipe it with the
+      // profile so re-onboarding starts blank.
+      await clearWizardDraft(session?.me?.id);
       router.replace("/(app)/matchmaking" as never);
     } catch (cause) {
       setError(matchmakingError(cause, "The profile could not be deleted."));

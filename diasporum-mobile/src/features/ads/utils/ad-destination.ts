@@ -17,12 +17,8 @@ export type AdDestination =
 // back to the creative's call-to-action URL.
 const SOURCE_ROUTES: Record<string, (id: string) => string> = {
   FEED_POST: (id) => `/(app)/posts/${id}`,
-  PROPERTY_LISTING: (id) => `/(app)/properties/${id}`,
-  VEHICLE_LISTING: (id) => `/(app)/vehicles/${id}`,
-  JOB_LISTING: (id) => `/(app)/jobs/${id}`,
   BUSINESS_PROFILE: (id) => `/(app)/businesses/${id}`,
   SHOP_PRODUCT: (id) => `/(app)/shop/product/${id}`,
-  SERVICE_LISTING: (id) => `/(app)/services/providers/${id}`,
   EVENT: (id) => `/(app)/events/${id}`,
 };
 

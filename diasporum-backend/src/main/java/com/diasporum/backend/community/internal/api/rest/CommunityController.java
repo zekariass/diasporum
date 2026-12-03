@@ -4,6 +4,8 @@ import com.diasporum.backend.billing.BillingApi.ActionEligibility;
 import com.diasporum.backend.community.CommunityApi.MembershipView;
 import com.diasporum.backend.community.internal.application.CommunityAccessPolicyService;
 import com.diasporum.backend.community.internal.application.CommunityAccessPolicyService.MyAccessView;
+import com.diasporum.backend.community.internal.application.CommunityPulseService;
+import com.diasporum.backend.community.internal.application.CommunityPulseService.CommunityPulse;
 import com.diasporum.backend.community.internal.application.CommunityService;
 import com.diasporum.backend.identity.IdentityApi;
 import java.util.List;
@@ -38,12 +40,15 @@ public class CommunityController {
     private final IdentityApi identity;
     private final CommunityService service;
     private final CommunityAccessPolicyService accessPolicy;
+    private final CommunityPulseService pulseService;
 
     public CommunityController(IdentityApi identity, CommunityService service,
-            CommunityAccessPolicyService accessPolicy) {
+            CommunityAccessPolicyService accessPolicy,
+            CommunityPulseService pulseService) {
         this.identity = identity;
         this.service = service;
         this.accessPolicy = accessPolicy;
+        this.pulseService = pulseService;
     }
 
     private UUID me(DiasporumUserPrincipal principal) {
@@ -185,6 +190,17 @@ public class CommunityController {
         return service.membershipOf(userId, communityId).orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "MEMBERSHIP_NOT_FOUND"));
+    }
+
+    /** Aggregated feed "pulse" card — members only (same gate as members()).
+     *  {@code exclude} lets the client ask for a different suggestion draw than
+     *  the ids it is already showing (refresh button on the card). */
+    @GetMapping("/communities/{communityId}/pulse")
+    public CommunityPulse pulse(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID communityId,
+            @RequestParam(required = false) java.util.Set<UUID> exclude) {
+        return pulseService.pulse(principal.userId(), communityId,
+                exclude == null ? java.util.Set.of() : exclude);
     }
 
     // ---- admin ----

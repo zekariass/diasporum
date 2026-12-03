@@ -105,7 +105,7 @@ export default function ShopProfileScreen() {
       <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
         <ScrollView contentContainerStyle={styles.content}>
           <Pressable
-            onPress={() => router.push("/(app)/(tabs)/profile" as never)}
+            onPress={() => router.navigate("/(app)/(tabs)/profile" as never)}
             accessibilityRole="button"
             style={({ pressed }) => [styles.identity, pressed && { opacity: 0.8 }]}
           >

@@ -3,11 +3,14 @@
 -- ----------------------------------------------------------------------------
 -- country_categories and business_categories are admin-managed at runtime
 -- (TaxonomyAdminService / BusinessDirectoryAdminService) and intentionally not
--- populated by Flyway migrations. This seed gives every country the standard
--- practical-life category set — mapped to FEED / EVENT / COMMUNITY_HELP via
--- country_category_modules — plus a global business-directory category list
+-- populated by Flyway migrations. This seed gives every country the canonical
+-- contribution-purpose category set introduced in V62, mapped to FEED via
+-- country_category_modules, plus a global business-directory category list
 -- (country_id NULL = visible in every country), so category pickers work in
 -- local development.
+--
+-- The old subject-based categories (housing, work-career, etc.) are no longer
+-- seeded here. V62 deactivates any such rows already in the database.
 --
 -- Idempotent: safe to re-run (ON CONFLICT DO NOTHING throughout).
 --
@@ -17,43 +20,65 @@
 -- ============================================================================
 
 -- --------------------------------------------------------------------------
--- 1. Country practical categories — the same set for every destination
---    country. modules[] drives country_category_modules (category_module
---    enum: FEED, EVENT, COMMUNITY_HELP).
+-- 1. Canonical contribution-purpose categories (v10.17+).
+--    One row per active country. category_code is the stable identifier.
+--    modules[] drives country_category_modules (only FEED for all canonical).
 -- --------------------------------------------------------------------------
 CREATE TEMPORARY TABLE _seed_country_cats(
-    slug text, name text, description text, color_token text, icon_key text,
-    sort_order int, modules text[]
+    category_code text, slug text, name text, description text,
+    color_token text, icon_key text, sort_order int
 );
 
 INSERT INTO _seed_country_cats VALUES
-('general','General','Catch-all community discussion and announcements','slate','chatbubbles',1,'{FEED,EVENT,COMMUNITY_HELP}'),
-('housing','Housing & Accommodation','Renting, flat shares, landlords and neighbourhoods','blue','home',2,'{FEED,COMMUNITY_HELP}'),
-('immigration-legal','Immigration & Legal','Visas, permits, citizenship and official paperwork','violet','document-text',3,'{FEED,COMMUNITY_HELP}'),
-('work-career','Work & Career','Job hunting, qualifications and workplace life','indigo','briefcase',4,'{FEED,COMMUNITY_HELP}'),
-('money-banking','Money & Banking','Bank accounts, taxes, remittances and budgeting','green','cash',5,'{FEED,COMMUNITY_HELP}'),
-('health-wellbeing','Health & Wellbeing','Doctors, health insurance, mental health and fitness','teal','medkit',6,'{FEED,COMMUNITY_HELP}'),
-('education-family','Education & Family','Schools, childcare and family life abroad','amber','school',7,'{FEED,COMMUNITY_HELP}'),
-('transport-driving','Transport & Driving','Driving licences, cars and public transport','cyan','car',8,'{FEED,COMMUNITY_HELP}'),
-('food-culture','Food & Culture','Home cooking, restaurants and cultural life','orange','restaurant',9,'{FEED,EVENT}'),
-('events-meetups','Events & Meetups','Community gatherings, meetups and celebrations','pink','calendar',10,'{FEED,EVENT}'),
-('language-integration','Language & Integration','Language learning and settling into a new country','lime','language',11,'{FEED,COMMUNITY_HELP}'),
-('faith-community','Faith & Community','Places of worship and faith community life','purple','people',12,'{FEED,EVENT}'),
-('recommendations','Recommendations','Ask for and share local recommendations','rose','star',13,'{FEED,COMMUNITY_HELP}');
+('GENERAL',   'general',   'General',   'Community discussions and information',               'slate',   'chatbubbles-outline', 1),
+('QUESTIONS', 'questions', 'Questions', 'Asking questions and requesting information',          'blue',    'help-circle-outline', 2),
+('HELP',      'help',      'Help',      'Requesting assistance or support from the community',  'teal',    'hand-left-outline',   3),
+('POLL',      'poll',      'Poll',      'Community polls and votes',                            'amber',   'stats-chart-outline', 4),
+('JOB',       'job',       'Jobs',      'Employment opportunities and job-related information', 'indigo',  'briefcase-outline',   5),
+('PROPERTY',  'property',  'Property',  'Accommodation and property information',               'violet',  'home-outline',        6),
+('VEHICLE',   'vehicle',   'Vehicles',  'Vehicle information and opportunities',                'cyan',    'car-outline',         7),
+('SPARE_BAG', 'spare-bag', 'Spare Bag', 'Travel logistics and baggage assistance',              'orange',  'bag-handle-outline',  8),
+('SERVICE',   'service',   'Services',  'Offering, requesting or recommending services',        'green',   'construct-outline',   9);
 
-INSERT INTO country_categories(country_id,name,slug,description,color_token,icon_key,sort_order)
-SELECT c.id, v.name, v.slug, v.description, v.color_token, v.icon_key, v.sort_order
+-- Insert one row per active country for each canonical category.
+INSERT INTO country_categories(country_id,name,slug,description,color_token,icon_key,sort_order,is_active,category_code)
+SELECT c.id, v.name, v.slug, v.description, v.color_token, v.icon_key, v.sort_order, true, v.category_code
 FROM _seed_country_cats v CROSS JOIN countries c
+WHERE c.is_active = true
 ON CONFLICT(country_id,slug) DO NOTHING;
 
--- Module mappings join back by slug so re-runs also repair missing mappings
--- on pre-existing rows.
+-- Set category_code on any pre-existing row with the same slug (e.g. 'general'
+-- seeded before V62). Re-runs are safe — DO NOTHING on the INSERT means this
+-- UPDATE only fires for pre-existing rows that still lack a category_code.
+UPDATE country_categories cc
+SET    category_code = v.category_code,
+       is_active     = true,
+       color_token   = v.color_token,
+       icon_key      = v.icon_key,
+       sort_order    = v.sort_order
+FROM   _seed_country_cats v
+JOIN   countries c ON c.is_active = true
+WHERE  cc.country_id = c.id
+AND    cc.slug       = v.slug
+AND    cc.category_code IS DISTINCT FROM v.category_code;
+
+-- FEED module mappings for all canonical rows.
 INSERT INTO country_category_modules(category_id,module_key)
-SELECT cc.id, m::category_module
+SELECT cc.id, 'FEED'::category_module
 FROM country_categories cc
-JOIN _seed_country_cats v ON v.slug=cc.slug
-CROSS JOIN LATERAL unnest(v.modules) AS m
+WHERE cc.category_code IN
+      ('GENERAL','QUESTIONS','HELP','JOB','PROPERTY','VEHICLE','SPARE_BAG','SERVICE','POLL')
 ON CONFLICT DO NOTHING;
+
+-- Deactivate any legacy subject-based rows still present (safe on fresh DBs
+-- where none exist — zero rows updated is fine).
+UPDATE country_categories
+SET    is_active = false
+WHERE  slug IN ('housing','immigration-legal','work-career','money-banking',
+                'health-wellbeing','education-family','transport-driving',
+                'food-culture','events-meetups','language-integration',
+                'faith-community','recommendations')
+AND    category_code IS NULL;
 
 DROP TABLE _seed_country_cats;
 

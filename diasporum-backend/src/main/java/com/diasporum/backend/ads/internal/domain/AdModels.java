@@ -11,6 +11,12 @@ public final class AdModels {
     private AdModels() {
     }
 
+    /**
+     * Campaign save payload. {@code bidAmountMinor}, {@code currencyCode} and
+     * {@code fixedFeeAmountMinor} are never read from the client: the server resolves
+     * them from the advertiser's rate card (docs/ads/rate-card-pricing.md) and the
+     * normalized record carries the snapshot values into persistence.
+     */
     public record CampaignInput(UUID businessAccountId, String name, String description,
             String campaignKind, String objective, String pricingModel, String chargeModel,
             Long bidAmountMinor, String currencyCode, Long fixedFeeAmountMinor,
@@ -84,6 +90,38 @@ public final class AdModels {
     }
 
     public record CreativeRow(UUID id, UUID campaignId, String creativeType, String format,
-            String status, String headline) {
+            String status, String headline, UUID feedPostId) {
+    }
+
+    // ------------------------------------------------------------------ rate cards
+
+    /** One rate-card row as resolved for a charge model (no joins). */
+    public record RateCardRow(UUID id, UUID countryId, String chargeModel, long rateMinor,
+            String currencyCode) {
+    }
+
+    /** Admin list/detail row; {@code countryName} is null for the global default. */
+    public record RateCardView(UUID id, UUID countryId, String countryName, String chargeModel,
+            long rateMinor, String currencyCode, boolean active, Instant createdAt, Instant updatedAt) {
+    }
+
+    /** Admin create payload; null {@code countryId} writes the global default row. */
+    public record RateCardInput(UUID countryId, String chargeModel, Long rateMinor, String currencyCode) {
+    }
+
+    /** Admin update payload; the country+charge-model identity of a row is immutable. */
+    public record RateCardUpdate(Long rateMinor, Boolean active) {
+    }
+
+    /** One charge model in the advertiser's pricing offer. */
+    public record PricingRateView(String chargeModel, long rateMinor, String currencyCode) {
+    }
+
+    /**
+     * What the advertiser's market charges, resolved for their country of residence
+     * with the global default filling gaps per charge model. Models without a rate
+     * are absent — the editor hides the corresponding pricing options.
+     */
+    public record PricingOfferView(UUID countryId, String countryName, List<PricingRateView> rates) {
     }
 }

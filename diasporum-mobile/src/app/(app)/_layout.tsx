@@ -27,6 +27,8 @@ import { NavigationDrawerProvider } from "@/core/navigation/drawer-context";
 import { DrawerEdgeGestures } from "@/core/navigation/drawer-edge-gestures";
 import { AppDrawers } from "@/core/navigation/app-drawers";
 import { ActivityProvider } from "@/features/notifications/hooks/use-activity";
+import { ToastProvider } from "@/shared/components/social/toast";
+import { FEATURE_FLAGS } from "@/core/config/feature-flags";
 
 export default function AppLayout() {
   const { authState } = useAuth();
@@ -35,6 +37,7 @@ export default function AppLayout() {
   const params = useLocalSearchParams<{ mode?: string | string[] }>();
   const mode = Array.isArray(params.mode) ? params.mode[0] : params.mode;
   const requiredModule = communityModuleForPath(pathname, mode);
+  const clipsPath = /(?:^|\/)reels(?:\/|$)/.test(pathname.split("?")[0]);
 
   if (authState.status === "loading" || isLoading) {
     return <LoadingScreen />;
@@ -52,6 +55,10 @@ export default function AppLayout() {
     return <Redirect href={`/(onboarding)/${onboardingStep}` as never} />;
   }
 
+  if (!FEATURE_FLAGS.clips && clipsPath) {
+    return <Redirect href="/(app)/(tabs)" />;
+  }
+
   if (
     requiredModule &&
     !isCommunityModuleEnabled(session?.access, requiredModule)
@@ -66,12 +73,14 @@ export default function AppLayout() {
 
   return (
     <ActivityProvider>
-      <NavigationDrawerProvider>
-        <DrawerEdgeGestures>
-          <Stack screenOptions={{ headerShown: false }} />
-        </DrawerEdgeGestures>
-        <AppDrawers />
-      </NavigationDrawerProvider>
+      <ToastProvider>
+        <NavigationDrawerProvider>
+          <DrawerEdgeGestures>
+            <Stack screenOptions={{ headerShown: false }} />
+          </DrawerEdgeGestures>
+          <AppDrawers />
+        </NavigationDrawerProvider>
+      </ToastProvider>
     </ActivityProvider>
   );
 }

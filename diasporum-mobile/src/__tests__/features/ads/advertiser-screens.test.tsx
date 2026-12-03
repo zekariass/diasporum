@@ -146,6 +146,16 @@ function routeGets(c: CampaignView) {
       return Promise.resolve({
         items: [{ code: "FEED_NATIVE", name: "Feed Native Ad", surface: "FEED", format: "NATIVE_CARD" }],
       });
+    if (url === "/api/v1/ads/pricing")
+      return Promise.resolve({
+        countryId: "gb",
+        countryName: "United Kingdom",
+        rates: [
+          { chargeModel: "FLAT", rateMinor: 1000, currencyCode: "GBP" },
+          { chargeModel: "CPM", rateMinor: 500, currencyCode: "GBP" },
+          { chargeModel: "CPC", rateMinor: 50, currencyCode: "GBP" },
+        ],
+      });
     if (url === "/api/v1/me/billing/options")
       return Promise.resolve({ defaultCurrency: "GBP", supportedCurrencies: ["GBP"] });
     return Promise.resolve({ items: [] });
@@ -164,10 +174,9 @@ describe("CampaignDetailScreen", () => {
     mockApiClient.post.mockResolvedValue(campaign({ status: "PENDING_REVIEW" }));
     await mount(<CampaignDetailScreen />);
 
-    // Campaign and its creative are both drafts.
-    expect(await screen.findAllByText("Draft")).toHaveLength(2);
-    // 12 clicks âˆ’ 2 invalid = 10 valid; CTR 10/1000.
+    // Campaign and its creative are both drafts, visible on the main overview.
     expect(await screen.findByText("1.00%")).toBeTruthy();
+    expect(await screen.findAllByText("Draft")).toHaveLength(2);
     expect(screen.getByText("Card A")).toBeTruthy();
 
     await fireEvent.press(screen.getByLabelText("Submit for review"));
@@ -210,40 +219,39 @@ describe("CampaignDetailScreen", () => {
 });
 
 describe("CampaignEditorScreen", () => {
-  it("shows inline errors and does not call the API for an incomplete form", async () => {
+  it("shows inline errors and does not call the API for an incomplete first step", async () => {
     routeGets(campaign());
     await mount(<CampaignEditorScreen />);
 
-    await fireEvent.press(await screen.findByLabelText("Create draft"));
+    await fireEvent.press(await screen.findByLabelText("Next"));
     expect(await screen.findByText("Give your campaign a name.")).toBeTruthy();
-    expect(
-      screen.getByText("Include at least one community, origin country or destination country."),
-    ).toBeTruthy();
     expect(mockApiClient.post).not.toHaveBeenCalled();
   });
 
-  it("loads an existing campaign for editing and saves it", async () => {
+  it("loads an existing campaign for editing and saves it before the creative step", async () => {
     mockParams = { id: "c1" };
     routeGets(campaign({ pricingModel: "FIXED_FEE", chargeModel: "FLAT", bidAmountMinor: null, fixedFeeAmountMinor: 2500, budgetLimitMinor: null, endsAt: "2099-01-01T00:00:00Z" }));
     mockApiClient.put.mockResolvedValue(campaign());
     await mount(<CampaignEditorScreen />);
 
     expect(await screen.findByDisplayValue("Diwali offers")).toBeTruthy();
-    expect(screen.getByDisplayValue("25.00")).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("Save changes"));
+    // Move through details, pricing, audience and placements, then saving the
+    // budget/schedule step creates the editable server-side draft.
+    for (let index = 0; index < 5; index += 1) {
+      await fireEvent.press(await screen.findByLabelText("Next"));
+    }
     await waitFor(() =>
       expect(mockApiClient.put).toHaveBeenCalledWith(
         "/api/v1/ads/campaigns/c1",
         expect.objectContaining({
           name: "Diwali offers",
           pricingModel: "FIXED_FEE",
-          fixedFeeAmountMinor: 2500,
+          chargeModel: "FLAT",
           targets: [{ dimension: "COMMUNITY", mode: "INCLUDE", id: "k1" }],
         }),
         expect.objectContaining({ authenticated: true }),
       ),
     );
-    expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/ads/campaigns/c1");
   });
 });
 
@@ -301,9 +309,11 @@ describe("CreativeEditorScreen", () => {
     await mount(<CreativeEditorScreen />);
 
     await fireEvent.press(await screen.findByLabelText("Promote content"));
+    await fireEvent.press(screen.getByLabelText("Content type"));
     for (const source of PROMOTABLE_SOURCES) {
       expect(screen.getByLabelText(source.label)).toBeTruthy();
     }
+    await fireEvent.press(screen.getByLabelText("Feed post"));
     await fireEvent.changeText(
       screen.getByLabelText("Creative name (only you see this) (required)"),
       "Promo",

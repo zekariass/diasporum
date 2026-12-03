@@ -83,6 +83,20 @@ public class BusinessAccountController {
         return service.rename(principal.userId(), accountId, request.accountName());
     }
 
+    /**
+     * Messaging preferences for the workspace. {@code showStaffIdentity}
+     * controls whether the counterparty may see which member replied
+     * (name + role) — the business remains the primary sender identity.
+     */
+    @PatchMapping("/{accountId}/messaging-settings")
+    public BusinessWorkspaceView messagingSettings(
+            @AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID accountId,
+            @Valid @RequestBody MessagingSettingsRequest request) {
+        return service.updateMessagingSettings(principal.userId(), accountId,
+                Boolean.TRUE.equals(request.showStaffIdentity()));
+    }
+
     @PostMapping("/{accountId}/close")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void close(@AuthenticationPrincipal DiasporumUserPrincipal principal,
@@ -188,6 +202,9 @@ public class BusinessAccountController {
     }
 
     public record CloseBusinessAccountRequest(@Size(max = 500) String reason) {
+    }
+
+    public record MessagingSettingsRequest(Boolean showStaffIdentity) {
     }
 
     public record InviteMemberRequest(

@@ -1,7 +1,28 @@
-import React, { useCallback, useRef, useState } from "react";
+/**
+ * ManageBusinessScreen — rebuilt to screen-designs/manage_business.png:
+ * header (back, "Manage Business" + business name, outlined View Listing
+ * pill), business summary card, five tab cards (Overview / Listings /
+ * Reviews / Media / Settings), Business Performance with a reporting-period
+ * selector and four real metrics, Quick Actions, and the "Manage Your
+ * Business" row list.
+ *
+ * Analytics: GET /businesses/{id}/metrics?days=N returns real aggregates —
+ * inquiries (BUSINESS_PROFILE conversations started), new published reviews
+ * and new saves, each with the previous period for trends. Listing views are
+ * not tracked anywhere yet: the Views tile renders "—" rather than a
+ * fabricated number.
+ *
+ * Promotions → the ads manager (the only supported promotion surface);
+ * Business Account → the business workspace (member management lives there);
+ * Branches → ./manage-branches-screen (extracted from this screen); media →
+ * ./components/manage-media-section.
+ */
+
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   View,
@@ -9,539 +30,1237 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
-import * as ImagePicker from "expo-image-picker";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { ApiError } from "@/core/api/api-error";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { LoadingScreen } from "@/shared/components/loading-screen";
-import { PrimaryButton } from "@/shared/components/primary-button";
-import { BrandColors } from "@/shared/theme/colors";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { BusinessImage } from "../components/business-image";
+import { BusinessRatingSummary } from "../components/business-rating-summary";
+import { BusinessReviews } from "../components/business-reviews";
+import { ManageMediaSection } from "../components/manage-media-section";
 import {
-  DirectoryChip,
-  DirectoryHeader,
-  DirectoryMessage,
+  ActionRow,
+  Card,
+  CardHeader,
+  DIRECTORY_GUTTER,
+  DirectoryButton,
+  Divider,
+  ErrorView,
+  FeedbackBanner,
+  Notice,
+  SkeletonCards,
+  StatusBadge,
+  type DirectoryIconName,
+  type Feedback,
 } from "../components/directory-ui";
-import {
-  createDirectoryApi,
-  uploadBusinessImage,
-} from "../services/directory-api";
-import type {
-  BusinessDetail,
-  BusinessMediaRole,
-} from "../types/directory-types";
+import { createDirectoryApi } from "../services/directory-api";
+import type { BusinessDetail, BusinessMetrics } from "../types/directory-types";
+import { directoryErrorMessage } from "../utils/directory-errors";
+import { cardOpenStatus, plural } from "../utils/directory-format";
+
+type ManageTab = "overview" | "listings" | "reviews" | "media" | "settings";
+
+const TABS: { key: ManageTab; icon: DirectoryIconName; label: string }[] = [
+  { key: "overview", icon: "stats-chart-outline", label: "Overview" },
+  { key: "listings", icon: "storefront-outline", label: "Listings" },
+  { key: "reviews", icon: "star-outline", label: "Reviews" },
+  { key: "media", icon: "images-outline", label: "Media" },
+  { key: "settings", icon: "settings-outline", label: "Settings" },
+];
+
+const PERIODS = [7, 30, 90] as const;
+const periodLabel = (days: number) => `Last ${days} days`;
 
 export default function ManageBusinessScreen() {
   const router = useRouter();
   const theme = useTheme();
   const { businessId } = useLocalSearchParams<{ businessId: string }>();
   const { apiClient } = useSession();
-  const api = React.useMemo(() => createDirectoryApi(apiClient), [apiClient]);
+  const api = useMemo(() => createDirectoryApi(apiClient), [apiClient]);
+
   const [detail, setDetail] = useState<BusinessDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [tab, setTab] = useState<ManageTab>("overview");
+  const [metrics, setMetrics] = useState<{
+    days: number;
+    data: BusinessMetrics | null;
+    loading: boolean;
+    error: boolean;
+  }>({ days: 30, data: null, loading: true, error: false });
   const busyRef = useRef(false);
+  const deletedRef = useRef(false);
+  const requestSeq = useRef(0);
 
-  const load = useCallback(async () => {
-    if (!businessId) return;
-    try {
-      const result = await api.detail(businessId);
-      if (!result.business.canManage) {
-        throw new Error("You do not have permission to manage this profile.");
+  const loadMetrics = useCallback(
+    async (days: number) => {
+      setMetrics((state) => ({ ...state, days, loading: true, error: false }));
+      try {
+        const data = await api.metrics(businessId!, days);
+        setMetrics({ days, data, loading: false, error: false });
+      } catch {
+        setMetrics((state) => ({ ...state, loading: false, error: true }));
       }
-      setDetail(result);
-      setError(null);
-    } catch (cause) {
-      setDetail(null);
-      setError(
-        ApiError.isApiError(cause)
-          ? cause.userMessage
-          : cause instanceof Error
-            ? cause.message
-            : "Could not load business management.",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [api, businessId]);
+    },
+    [api, businessId],
+  );
+  const metricsRequested = useRef(false);
+
+  const load = useCallback(
+    async (mode: "initial" | "refresh" | "silent" = "initial") => {
+      const seq = ++requestSeq.current;
+      if (mode === "refresh") setRefreshing(true);
+      try {
+        const result = await api.detail(businessId!);
+        if (seq !== requestSeq.current) return;
+        if (!result.business.canManage) setForbidden(true);
+        else {
+          setForbidden(false);
+          setDetail(result);
+          if (!metricsRequested.current) {
+            metricsRequested.current = true;
+            void loadMetrics(30);
+          }
+        }
+        setLoadError(null);
+      } catch (cause) {
+        if (seq !== requestSeq.current) return;
+        setLoadError(directoryErrorMessage(cause, "This business profile is unavailable."));
+      } finally {
+        if (seq === requestSeq.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [api, businessId, loadMetrics],
+  );
 
   useFocusEffect(
     useCallback(() => {
+      if (deletedRef.current) return;
       void load();
     }, [load]),
   );
 
-  const run = async (key: string, operation: () => Promise<void>) => {
+  const run = async (
+    key: string,
+    operation: () => Promise<string | null>,
+    reload = true,
+  ) => {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(key);
-    setError(null);
-    setNotice(null);
+    setFeedback(null);
     try {
-      await operation();
-      await load();
+      const message = await operation();
+      if (reload) await load("silent");
+      if (message) setFeedback({ tone: "success", message });
     } catch (cause) {
-      setError(
-        ApiError.isApiError(cause)
-          ? cause.userMessage
-          : cause instanceof Error
-            ? cause.message
-            : "The operation could not be completed.",
-      );
+      setFeedback({
+        tone: "error",
+        message: directoryErrorMessage(cause, "That change didn't save. Please try again."),
+      });
     } finally {
       busyRef.current = false;
       setBusy(null);
     }
   };
 
-  const pickAndUpload = (role: BusinessMediaRole) => {
-    void run(`upload-${role}`, async () => {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        throw new Error("Photo library access is required to choose an image.");
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images"],
-        allowsEditing: true,
-        aspect: role === "LOGO" ? [1, 1] : role === "COVER" ? [16, 9] : [4, 3],
-        quality: 0.9,
-      });
-      if (result.canceled) return;
-      const asset = result.assets[0];
-      const mimeType = (asset.mimeType ?? "image/jpeg").toLowerCase();
-      if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) {
-        throw new Error("Choose a JPEG, PNG, or WebP image.");
-      }
-      await uploadBusinessImage(
-        apiClient,
-        businessId,
-        {
-          uri: asset.uri,
-          mimeType,
-          size: asset.fileSize,
-        },
-        role,
-        detail?.media.length ?? 0,
-      );
-      setNotice(`${role.toLowerCase()} image uploaded.`);
-    });
-  };
+  const confirm = (
+    title: string,
+    message: string,
+    action: string,
+    onConfirm: () => void,
+    destructive = true,
+  ) =>
+    Alert.alert(title, message, [
+      { text: "Cancel", style: "cancel" },
+      { text: action, style: destructive ? "destructive" : "default", onPress: onConfirm },
+    ]);
 
-  const confirmDelete = () => {
-    Alert.alert(
-      "Delete business profile?",
-      "This removes the public profile from discovery. This action cannot be undone in the app.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: () =>
-            void run("delete", async () => {
-              await api.remove(businessId);
-              router.replace("/(app)/businesses/manage" as never);
-            }),
-        },
-      ],
-    );
-  };
-
-  if (loading) return <LoadingScreen />;
-
-  if (!detail) {
+  if (loading || forbidden || !detail) {
     return (
       <ThemedView style={styles.root}>
-        <SafeAreaView style={styles.safeArea} edges={["top"]}>
-          <DirectoryHeader title="Manage business" />
-          <View style={styles.unavailable}>
-            <DirectoryMessage error>
-              {error ?? "This business profile is unavailable."}
-            </DirectoryMessage>
-            <PrimaryButton label="Try again" onPress={() => void load()} />
-          </View>
+        <SafeAreaView style={styles.root} edges={["top"]}>
+          <ManageHeader title="Manage Business" onBack={() => router.back()} />
+          {loading ? (
+            <View style={styles.padded}>
+              <SkeletonCards count={3} label="Loading business" />
+            </View>
+          ) : forbidden ? (
+            <ErrorView
+              icon="lock-closed-outline"
+              title="You can't manage this business"
+              message="Only owners, administrators and editors can change this profile."
+            />
+          ) : (
+            <ErrorView
+              message={loadError ?? "This business profile is unavailable."}
+              onRetry={() => {
+                setLoading(true);
+                void load();
+              }}
+            />
+          )}
         </SafeAreaView>
       </ThemedView>
     );
   }
 
-  const { business, locations, media } = detail;
+  const { business, locations } = detail;
+  const activeBranches = locations.filter((branch) => branch.active);
+  const published = business.status === "PUBLISHED";
   const canRequestVerification = ["UNVERIFIED", "REJECTED", "REVOKED"].includes(
     business.verificationStatus,
   );
+  const checklist = [
+    { label: "Category chosen", done: Boolean(business.category), required: true },
+    { label: "At least one active location", done: activeBranches.length > 0, required: false },
+    { label: "Logo added", done: Boolean(business.logoMediaId), required: false },
+    {
+      label: "Contact details added",
+      done: Boolean(business.phone || business.email || business.websiteUrl),
+      required: false,
+    },
+  ];
+  const anyBusy = busy !== null;
+
+  const editRoute = `/(app)/businesses/${businessId}/edit` as never;
+  const viewRoute = `/(app)/businesses/${businessId}` as never;
+  const branchesRoute = `/(app)/businesses/${businessId}/branches` as never;
+  const confirmDelete = () =>
+    confirm(
+      `Delete “${business.name}”?`,
+      "The profile disappears from the directory, saved lists and search. Reviews and listings links go with it. This can't be undone.",
+      "Delete profile",
+      () =>
+        void run(
+          "delete",
+          async () => {
+            await api.remove(businessId);
+            deletedRef.current = true;
+            router.replace("/(app)/businesses/manage" as never);
+            return null;
+          },
+          false,
+        ),
+    );
+
+  const choosePeriod = () =>
+    Alert.alert("Reporting period", "Metrics cover the selected number of days.", [
+      ...PERIODS.map((days) => ({
+        text: periodLabel(days),
+        onPress: () => void loadMetrics(days),
+      })),
+      { text: "Cancel", style: "cancel" as const },
+    ]);
 
   return (
     <ThemedView style={styles.root}>
       <StatusBar style="auto" />
-      <SafeAreaView style={styles.safeArea} edges={["top"]}>
-        <DirectoryHeader title="Manage business" />
-        <ScrollView contentContainerStyle={styles.content}>
-          <View style={styles.titleRow}>
-            <View style={styles.titleCopy}>
-              <ThemedText style={styles.title}>{business.name}</ThemedText>
-              <ThemedText style={styles.subtitle} themeColor="textSecondary">
-                {business.status} · {business.verificationStatus}
-              </ThemedText>
-            </View>
+      <SafeAreaView style={styles.root} edges={["top"]}>
+        <ManageHeader
+          title="Manage Business"
+          subtitle={business.name}
+          onBack={() => router.back()}
+          action={
             <Pressable
-              onPress={() =>
-                router.push(`/(app)/businesses/${businessId}/edit` as never)
-              }
-              accessibilityLabel="Edit business profile"
+              accessibilityRole="button"
+              accessibilityLabel="View Listing"
+              onPress={() => router.push(viewRoute)}
+              style={({ pressed }) => [
+                styles.viewListing,
+                { borderColor: theme.primary },
+                pressed && styles.pressed,
+              ]}
             >
-              <Ionicons name="create-outline" size={25} color={BrandColors.primary} />
+              <Ionicons name="open-outline" size={14} color={theme.primary} />
+              <ThemedText style={[styles.viewListingText, { color: theme.primary }]}>
+                View Listing
+              </ThemedText>
             </Pressable>
-          </View>
+          }
+        />
+        <FeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
+        <ScrollView
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                void load("refresh");
+                void loadMetrics(metrics.days);
+              }}
+              tintColor={theme.primary}
+              colors={[theme.primary]}
+            />
+          }
+        >
+          <SummaryCard detail={detail} onEdit={() => router.push(editRoute)} onStatus={() => router.push(branchesRoute)} />
 
-          {error ? <DirectoryMessage error>{error}</DirectoryMessage> : null}
-          {notice ? <DirectoryMessage>{notice}</DirectoryMessage> : null}
+          <ManageTabs active={tab} onSelect={setTab} />
 
-          <Section title="Publication" icon="megaphone-outline">
-            <ThemedText style={styles.body} themeColor="textSecondary">
-              {business.status === "PUBLISHED"
-                ? "This profile is visible according to its country or community audience."
-                : "This draft is visible only to its managers. Add branches and media before publishing."}
-            </ThemedText>
-            {business.status === "DRAFT" ? (
-              <PrimaryButton
-                label="Publish profile"
-                loading={busy === "publish"}
-                onPress={() =>
-                  void run("publish", async () => {
-                    await api.publish(businessId);
-                    setNotice("Profile published.");
-                  })
+          {tab === "overview" ? (
+            <>
+              <PerformanceCard
+                metrics={metrics}
+                onChoosePeriod={choosePeriod}
+                onRetry={() => void loadMetrics(metrics.days)}
+              />
+              <QuickActions
+                onEdit={() => router.push(editRoute)}
+                onPhotos={() => setTab("media")}
+                onHours={() => router.push(branchesRoute)}
+                onBranches={() => router.push(branchesRoute)}
+                onPromote={() => router.push(
+                  (business.businessAccountId
+                    ? `/(app)/ads/campaigns/new?businessAccountId=${encodeURIComponent(business.businessAccountId)}`
+                    : "/(app)/ads/campaigns/new") as never,
+                )}
+              />
+              <ManageRows
+                newReviews={metrics.data?.newReviews ?? null}
+                showAccount={Boolean(business.businessAccountId)}
+                onInfo={() => router.push(editRoute)}
+                onBranches={() => router.push(branchesRoute)}
+                onMedia={() => setTab("media")}
+                onReviews={() => setTab("reviews")}
+                onPromotions={() => router.push("/(app)/ads" as never)}
+                onAccount={() =>
+                  router.push(
+                    `/(app)/business/workspace/${business.businessAccountId}` as never,
+                  )
                 }
               />
-            ) : (
-              <PrimaryButton
-                label="Unpublish profile"
-                variant="secondary"
-                loading={busy === "unpublish"}
-                onPress={() =>
-                  Alert.alert("Unpublish profile?", "It will leave public discovery and become a draft.", [
-                    { text: "Cancel", style: "cancel" },
-                    {
-                      text: "Unpublish",
-                      onPress: () =>
-                        void run("unpublish", async () => {
-                          await api.unpublish(businessId);
-                          setNotice("Profile moved back to draft.");
-                        }),
-                    },
-                  ])
-                }
-              />
-            )}
-            <PrimaryButton
-              label="View public profile"
-              variant="ghost"
-              onPress={() => router.push(`/(app)/businesses/${businessId}` as never)}
-            />
-          </Section>
+            </>
+          ) : null}
 
-          <Section title={`Branches and hours (${locations.length})`} icon="location-outline">
-            {locations.map((branch) => (
-              <View
-                key={branch.id}
-                style={[styles.branch, { borderColor: theme.border }]}
-              >
-                <View style={styles.branchCopy}>
-                  <ThemedText style={styles.branchName}>
-                    {branch.locationName || "Branch"}
-                    {branch.primary ? " · Primary" : ""}
-                  </ThemedText>
-                  <ThemedText style={styles.body} themeColor="textSecondary">
-                    {branch.address.formattedAddress ||
-                      [branch.address.addressLine1, branch.address.city]
-                        .filter(Boolean)
-                        .join(", ") ||
-                      "No public address"}
-                  </ThemedText>
-                  <ThemedText style={styles.body} themeColor="textSecondary">
-                    {branch.active ? "Active" : "Inactive"} · {branch.timezone} · {branch.hours.length} hours rows
-                  </ThemedText>
-                </View>
-                <Pressable
-                  onPress={() =>
-                    router.push(
-                      `/(app)/businesses/${businessId}/branch?locationId=${branch.id}` as never,
-                    )
-                  }
-                  accessibilityLabel={`Edit ${branch.locationName || "branch"}`}
-                >
-                  <Ionicons name="create-outline" size={22} color={BrandColors.primary} />
-                </Pressable>
-                {branch.active ? (
-                  <Pressable
-                    onPress={() =>
-                      Alert.alert("Deactivate branch?", "It will no longer appear to directory visitors.", [
-                        { text: "Cancel", style: "cancel" },
-                        {
-                          text: "Deactivate",
-                          style: "destructive",
-                          onPress: () =>
-                            void run(`branch-${branch.id}`, async () => {
-                              await api.deactivateBranch(businessId, branch.id);
-                            }),
-                        },
-                      ])
-                    }
-                    accessibilityLabel={`Deactivate ${branch.locationName || "branch"}`}
-                  >
-                    <Ionicons name="trash-outline" size={21} color={BrandColors.error} />
-                  </Pressable>
-                ) : null}
-              </View>
-            ))}
-            <PrimaryButton
-              label="Add branch"
-              variant="secondary"
-              onPress={() =>
-                router.push(`/(app)/businesses/${businessId}/branch` as never)
-              }
+          {tab === "listings" ? (
+            <ListingsTab
+              detail={detail}
+              onView={() => router.push(viewRoute)}
+              onEdit={() => router.push(editRoute)}
             />
-          </Section>
+          ) : null}
 
-          <Section title="Logo, cover, and gallery" icon="images-outline">
-            <View style={styles.uploadRow}>
-              {(["LOGO", "COVER", "GALLERY"] as const).map((role) => (
-                <Pressable
-                  key={role}
-                  onPress={() => pickAndUpload(role)}
-                  disabled={busy !== null}
-                  accessibilityLabel={`Add ${role.toLowerCase()} image`}
-                  style={[styles.uploadButton, { borderColor: theme.border }]}
-                >
-                  {busy === `upload-${role}` ? (
-                    <ThemedText style={styles.uploadText}>Uploading…</ThemedText>
-                  ) : (
-                    <ThemedText style={styles.uploadText}>Add {role.toLowerCase()}</ThemedText>
-                  )}
-                </Pressable>
-              ))}
+          {tab === "reviews" ? (
+            <View style={styles.tabBody}>
+              <Card>
+                <BusinessRatingSummary businessId={businessId!} />
+              </Card>
+              <Card>
+                <BusinessReviews
+                  businessId={businessId!}
+                  canManage
+                  averageRating={business.averageRating}
+                  reviewCount={business.reviewCount}
+                  onChanged={() => void load("silent")}
+                />
+              </Card>
             </View>
-            {media.length === 0 ? (
-              <DirectoryMessage>No business images have been attached.</DirectoryMessage>
-            ) : null}
-            {media.map((item) => (
-              <View
-                key={item.mediaId}
-                style={[styles.mediaRow, { borderColor: theme.border }]}
-              >
-                <View style={styles.mediaImage}>
-                  <BusinessImage
-                    businessId={businessId}
-                    mediaId={item.mediaId}
-                    label={`${item.role.toLowerCase()} image`}
-                  />
-                </View>
-                <View style={styles.mediaControls}>
-                  <ThemedText style={styles.branchName}>
-                    {item.role} · Position {item.sortOrder}
-                  </ThemedText>
-                  <View style={styles.chips}>
-                    {(["LOGO", "COVER", "GALLERY"] as const).map((role) => (
-                      <DirectoryChip
-                        key={role}
-                        label={role}
-                        active={item.role === role}
-                        onPress={() =>
-                          void run(`media-${item.mediaId}`, async () => {
-                            await api.updateMedia(businessId, item.mediaId, role);
-                          })
-                        }
-                      />
+          ) : null}
+
+          {tab === "media" ? (
+            <View style={styles.tabBody}>
+              <Card>
+                <ManageMediaSection
+                  businessId={businessId!}
+                  detail={detail}
+                  client={apiClient}
+                  onChanged={() => void load("silent")}
+                />
+              </Card>
+            </View>
+          ) : null}
+
+          {tab === "settings" ? (
+            <View style={styles.tabBody}>
+              <Card>
+                <CardHeader
+                  icon="megaphone-outline"
+                  title="Publishing"
+                  detail={
+                    published
+                      ? "Your profile is live for the audience you chose."
+                      : "Draft. Only people who manage it can see it."
+                  }
+                />
+                {!published ? (
+                  <View style={styles.checklist}>
+                    {checklist.map((item) => (
+                      <View key={item.label} style={styles.checkRow}>
+                        <Ionicons
+                          name={item.done ? "checkmark-circle" : "ellipse-outline"}
+                          size={18}
+                          color={
+                            item.done
+                              ? theme.success
+                              : item.required
+                                ? theme.warning
+                                : theme.textMuted
+                          }
+                        />
+                        <ThemedText type="small" style={styles.flex}>
+                          {item.label}
+                          {!item.done && item.required
+                            ? " (required)"
+                            : !item.done
+                              ? " (recommended)"
+                              : ""}
+                        </ThemedText>
+                      </View>
                     ))}
                   </View>
-                  <View style={styles.orderRow}>
-                    <Pressable
-                      accessibilityLabel={`Move ${item.mediaId} earlier`}
-                      onPress={() =>
-                        void run(`media-${item.mediaId}`, async () => {
-                          await api.updateMedia(
-                            businessId,
-                            item.mediaId,
-                            undefined,
-                            Math.max(0, item.sortOrder - 1),
-                          );
-                        })
-                      }
-                    >
-                      <ThemedText style={styles.actionText}>Move earlier</ThemedText>
-                    </Pressable>
-                    <Pressable
-                      accessibilityLabel={`Move ${item.mediaId} later`}
-                      onPress={() =>
-                        void run(`media-${item.mediaId}`, async () => {
-                          await api.updateMedia(
-                            businessId,
-                            item.mediaId,
-                            undefined,
-                            item.sortOrder + 1,
-                          );
-                        })
-                      }
-                    >
-                      <ThemedText style={styles.actionText}>Move later</ThemedText>
-                    </Pressable>
-                    <Pressable
-                      accessibilityLabel={`Remove ${item.mediaId}`}
-                      onPress={() =>
-                        Alert.alert("Remove image?", "The image will be detached from this business profile.", [
-                          { text: "Cancel", style: "cancel" },
-                          {
-                            text: "Remove",
-                            style: "destructive",
-                            onPress: () =>
-                              void run(`media-${item.mediaId}`, async () => {
-                                await api.detachMedia(businessId, item.mediaId);
-                              }),
-                          },
-                        ])
-                      }
-                    >
-                      <ThemedText style={styles.deleteText}>Remove</ThemedText>
-                    </Pressable>
-                  </View>
-                </View>
-              </View>
-            ))}
-          </Section>
+                ) : null}
+                {!published && !business.category ? (
+                  <Notice
+                    tone="warning"
+                    body="Choose a category before publishing."
+                    actionLabel="Add a category"
+                    onAction={() => router.push(editRoute)}
+                  />
+                ) : null}
+                {published ? (
+                  <DirectoryButton
+                    label="Unpublish profile"
+                    icon="eye-off-outline"
+                    variant="outline"
+                    loading={busy === "unpublish"}
+                    disabled={anyBusy}
+                    onPress={() =>
+                      confirm(
+                        "Unpublish this profile?",
+                        "It will leave the directory and go back to being a draft. Reviews and saves are kept, and you can publish again any time.",
+                        "Unpublish",
+                        () =>
+                          void run("unpublish", async () => {
+                            await api.unpublish(businessId!);
+                            return "Your profile is now a draft.";
+                          }),
+                        false,
+                      )
+                    }
+                  />
+                ) : (
+                  <DirectoryButton
+                    label="Publish profile"
+                    icon="rocket-outline"
+                    loading={busy === "publish"}
+                    disabled={anyBusy || !business.category}
+                    onPress={() =>
+                      void run("publish", async () => {
+                        await api.publish(businessId!);
+                        return "Published! Your profile is now in the directory.";
+                      })
+                    }
+                  />
+                )}
+              </Card>
 
-          <Section title={`Listings (${business.listingCount})`} icon="albums-outline">
-            <ThemedText style={styles.body} themeColor="textSecondary">
-              Property and vehicle listings owned by the Business Account can be published under this public profile.
-            </ThemedText>
-            <PrimaryButton
-              label="Manage profile listings"
-              variant="secondary"
-              onPress={() =>
-                router.push(
-                  `/(app)/businesses/${businessId}/listings?profileName=${encodeURIComponent(business.name)}${business.businessAccountId ? `&accountId=${business.businessAccountId}` : ""}` as never,
-                )
-              }
-            />
-          </Section>
+              <Card>
+                <CardHeader
+                  icon="shield-checkmark-outline"
+                  title="Verification"
+                  detail={
+                    business.verificationStatus === "VERIFIED"
+                      ? "Your business is verified."
+                      : business.verificationStatus === "PENDING"
+                        ? "Verification is under review."
+                        : "Verified profiles earn a blue badge in the directory."
+                  }
+                  right={<StatusBadge status={business.verificationStatus} />}
+                />
+                {canRequestVerification ? (
+                  <DirectoryButton
+                    label={
+                      business.verificationStatus === "UNVERIFIED"
+                        ? "Request verification"
+                        : "Request verification again"
+                    }
+                    icon="shield-checkmark-outline"
+                    variant="outline"
+                    loading={busy === "verification"}
+                    disabled={anyBusy}
+                    onPress={() =>
+                      void run("verification", async () => {
+                        await api.requestVerification(businessId!);
+                        return "Verification requested. We'll review your profile.";
+                      })
+                    }
+                  />
+                ) : null}
+              </Card>
 
-          <Section title="Verification" icon="shield-checkmark-outline">
-            <ThemedText style={styles.verification}>{business.verificationStatus}</ThemedText>
-            <ThemedText style={styles.body} themeColor="textSecondary">
-              {business.verificationStatus === "VERIFIED"
-                ? "Platform staff verified this business. Verification is separate from publication."
-                : business.verificationStatus === "PENDING"
-                  ? "Your request is waiting for platform review."
-                  : "Verification is optional. Submit the profile for platform review when its public details are ready."}
-            </ThemedText>
-            {canRequestVerification ? (
-              <PrimaryButton
-                label={
-                  ["REJECTED", "REVOKED"].includes(business.verificationStatus)
-                    ? "Request verification again"
-                    : "Request verification"
-                }
-                variant="secondary"
-                loading={busy === "verification"}
-                onPress={() =>
-                  void run("verification", async () => {
-                    await api.requestVerification(businessId);
-                    setNotice("Verification request submitted.");
-                  })
-                }
-              />
-            ) : null}
-          </Section>
 
-          <PrimaryButton
-            label="Delete business profile"
-            variant="danger"
-            onPress={confirmDelete}
-            loading={busy === "delete"}
-          />
+              {business.businessAccountId ? (
+                <Card>
+                  <CardHeader
+                    icon="people-outline"
+                    title="Business account"
+                    detail={business.businessAccountName ?? "Your business account"}
+                  />
+                  <ActionRow
+                    icon="people-circle-outline"
+                    label="Members and permissions"
+                    detail="View the team and manage access"
+                    onPress={() =>
+                      router.push(
+                        `/(app)/business/workspace/${business.businessAccountId}` as never,
+                      )
+                    }
+                  />
+                </Card>
+              ) : null}
+
+              <Card>
+                <CardHeader
+                  icon="trash-outline"
+                  title="Delete profile"
+                  detail="Removes the profile from the directory permanently."
+                />
+                <DirectoryButton
+                  label="Delete business profile"
+                  icon="trash-outline"
+                  variant="danger"
+                  loading={busy === "delete"}
+                  disabled={anyBusy}
+                  onPress={confirmDelete}
+                />
+              </Card>
+            </View>
+          ) : null}
         </ScrollView>
       </SafeAreaView>
     </ThemedView>
   );
 }
 
-function Section({
+// ------------------------------------------------------------------ header
+
+function ManageHeader({
   title,
-  icon,
-  children,
+  subtitle,
+  onBack,
+  action,
 }: {
   title: string;
-  icon: keyof typeof Ionicons.glyphMap;
-  children: React.ReactNode;
+  subtitle?: string;
+  onBack: () => void;
+  action?: React.ReactNode;
 }) {
   const theme = useTheme();
   return (
-    <View
-      style={[
-        styles.section,
-        { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-      ]}
-    >
-      <View style={styles.sectionHeader}>
-        <Ionicons name={icon} size={20} color={BrandColors.primary} />
-        <ThemedText style={styles.sectionTitle}>{title}</ThemedText>
+    <View style={[styles.header, { borderBottomColor: theme.border }]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Go back"
+        onPress={onBack}
+        hitSlop={10}
+        style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+      >
+        <Ionicons name="arrow-back" size={22} color={theme.text} />
+      </Pressable>
+      <View style={styles.headerText}>
+        <ThemedText style={styles.headerTitle} numberOfLines={1} accessibilityRole="header">
+          {title}
+        </ThemedText>
+        {subtitle ? (
+          <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+            {subtitle}
+          </ThemedText>
+        ) : null}
       </View>
-      {children}
+      {action}
     </View>
   );
 }
 
+// ------------------------------------------------------------------ summary
+
+function SummaryCard({
+  detail,
+  onEdit,
+  onStatus,
+}: {
+  detail: BusinessDetail;
+  onEdit: () => void;
+  onStatus: () => void;
+}) {
+  const theme = useTheme();
+  const { business } = detail;
+  const status = cardOpenStatus(business);
+  const verified = business.verificationStatus === "VERIFIED";
+  return (
+    <Card>
+      <View style={styles.summaryRow}>
+        <BusinessImage
+          businessId={business.id}
+          mediaId={business.logoMediaId}
+          label={`${business.name} logo`}
+          iconSize={28}
+          style={styles.summaryLogo}
+        />
+        <View style={styles.summaryInfo}>
+          <View style={styles.summaryNameRow}>
+            <ThemedText style={styles.summaryName} numberOfLines={2}>
+              {business.name}
+            </ThemedText>
+            {verified ? (
+              <Ionicons name="checkmark-circle" size={16} color={theme.primary} />
+            ) : null}
+          </View>
+          <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+            {business.category?.name ?? "No category yet"}
+          </ThemedText>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Opening hours — manage branches"
+            onPress={onStatus}
+            style={({ pressed }) => [styles.statusRow, pressed && styles.pressed]}
+          >
+            {status ? (
+              <>
+                <View
+                  style={[
+                    styles.statusDot,
+                    { backgroundColor: status.open ? theme.success : theme.error },
+                  ]}
+                />
+                <ThemedText
+                  type="small"
+                  style={{ color: status.open ? theme.success : theme.error }}
+                  numberOfLines={1}
+                >
+                  {status.label}
+                </ThemedText>
+              </>
+            ) : (
+              <ThemedText type="small" themeColor="textMuted" numberOfLines={1}>
+                Hours not published
+              </ThemedText>
+            )}
+            <Ionicons name="chevron-down" size={13} color={theme.textMuted} />
+          </Pressable>
+          {business.sponsored ? (
+            <View style={[styles.sponsored, { backgroundColor: theme.warningSurface }]}>
+              <Ionicons name="ribbon-outline" size={11} color={theme.warning} />
+              <ThemedText style={[styles.sponsoredText, { color: theme.warning }]}>
+                Sponsored
+              </ThemedText>
+            </View>
+          ) : null}
+        </View>
+        <DirectoryButton
+          label="Edit Profile"
+          icon="create-outline"
+          variant="secondary"
+          size="sm"
+          onPress={onEdit}
+          accessibilityLabel="Edit Profile"
+          style={styles.summaryEdit}
+        />
+      </View>
+    </Card>
+  );
+}
+
+// ------------------------------------------------------------------ tabs
+
+function ManageTabs({
+  active,
+  onSelect,
+}: {
+  active: ManageTab;
+  onSelect: (tab: ManageTab) => void;
+}) {
+  const theme = useTheme();
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.tabsRow}
+    >
+      {TABS.map((item) => {
+        const selected = item.key === active;
+        return (
+          <Pressable
+            key={item.key}
+            accessibilityRole="tab"
+            accessibilityLabel={`${item.label} tab`}
+            accessibilityState={{ selected }}
+            onPress={() => onSelect(item.key)}
+            style={[
+              styles.tabCard,
+              {
+                backgroundColor: selected ? theme.primarySurface : theme.elevated,
+                borderColor: selected ? theme.primary : theme.border,
+              },
+            ]}
+          >
+            <Ionicons
+              name={item.icon}
+              size={18}
+              color={selected ? theme.primary : theme.textMuted}
+            />
+            <ThemedText
+              style={[styles.tabLabel, { color: selected ? theme.primary : theme.text }]}
+              numberOfLines={1}
+            >
+              {item.label}
+            </ThemedText>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+// ------------------------------------------------------------------ performance
+
+function PerformanceCard({
+  metrics,
+  onChoosePeriod,
+  onRetry,
+}: {
+  metrics: { days: number; data: BusinessMetrics | null; loading: boolean; error: boolean };
+  onChoosePeriod: () => void;
+  onRetry: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Card>
+      <View style={styles.performanceHead}>
+        <View style={styles.performanceTitle}>
+          <ThemedText style={styles.sectionTitle} accessibilityRole="header">
+            Business Performance
+          </ThemedText>
+          <ThemedText type="small" themeColor="textSecondary">
+            ({periodLabel(metrics.days)})
+          </ThemedText>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Reporting period: ${periodLabel(metrics.days)}. Change`}
+          onPress={onChoosePeriod}
+          style={[styles.periodPicker, { borderColor: theme.border }]}
+        >
+          <ThemedText type="smallBold" style={{ color: theme.text }}>
+            {periodLabel(metrics.days)}
+          </ThemedText>
+          <Ionicons name="chevron-down" size={13} color={theme.textMuted} />
+        </Pressable>
+      </View>
+      {metrics.error ? (
+        <Notice
+          tone="warning"
+          body="Performance metrics aren't available right now."
+          actionLabel="Retry"
+          onAction={onRetry}
+        />
+      ) : (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.growFill}
+        >
+          <View style={styles.metricRow}>
+            <MetricTile
+            icon="eye-outline"
+            label="Views"
+            value={metrics.loading ? null : metrics.data?.views ?? null}
+            current={metrics.data?.views ?? null}
+            previous={null}
+            unavailable={!metrics.loading && metrics.data?.views == null}
+            unavailableHint="Not tracked yet"
+          />
+          <MetricTile
+            icon="chatbubble-ellipses-outline"
+            label="Inquiries"
+            value={metrics.loading ? null : metrics.data?.inquiries ?? null}
+            current={metrics.data?.inquiries ?? null}
+            previous={metrics.data?.previousInquiries ?? null}
+          />
+          <MetricTile
+            icon="star-outline"
+            label="New reviews"
+            value={metrics.loading ? null : metrics.data?.newReviews ?? null}
+            current={metrics.data?.newReviews ?? null}
+            previous={metrics.data?.previousNewReviews ?? null}
+          />
+          <MetricTile
+            icon="bookmark-outline"
+            label="Saves"
+            value={metrics.loading ? null : metrics.data?.saves ?? null}
+            current={metrics.data?.saves ?? null}
+            previous={metrics.data?.previousSaves ?? null}
+          />
+          </View>
+        </ScrollView>
+      )}
+    </Card>
+  );
+}
+
+function MetricTile({
+  icon,
+  label,
+  value,
+  current,
+  previous,
+  unavailable = false,
+  unavailableHint,
+}: {
+  icon: DirectoryIconName;
+  label: string;
+  value: number | null;
+  current: number | null;
+  previous: number | null;
+  unavailable?: boolean;
+  unavailableHint?: string;
+}) {
+  const theme = useTheme();
+  const trend =
+    current != null && previous != null && previous > 0
+      ? Math.round(((current - previous) / previous) * 100)
+      : null;
+  return (
+    <View style={[styles.metric, { backgroundColor: theme.primarySurface }]}>
+      <Ionicons name={icon} size={16} color={theme.primary} />
+      {value == null && !unavailable ? (
+        <View style={[styles.metricSkeleton, { backgroundColor: theme.border }]} />
+      ) : (
+        <ThemedText style={styles.metricValue} numberOfLines={1}>
+          {unavailable ? "—" : value!.toLocaleString()}
+        </ThemedText>
+      )}
+      <ThemedText style={styles.metricLabel} numberOfLines={1}>
+        {label}
+      </ThemedText>
+      {unavailable ? (
+        <ThemedText style={styles.metricTrend} themeColor="textMuted" numberOfLines={1}>
+          {unavailableHint}
+        </ThemedText>
+      ) : trend != null ? (
+        <View style={styles.metricTrendRow}>
+          <Ionicons
+            name={trend > 0 ? "trending-up" : trend < 0 ? "trending-down" : "remove"}
+            size={11}
+            color={trend > 0 ? theme.success : trend < 0 ? theme.error : theme.textMuted}
+          />
+          <ThemedText
+            style={[
+              styles.metricTrend,
+              { color: trend > 0 ? theme.success : trend < 0 ? theme.error : theme.textMuted },
+            ]}
+          >
+            {trend > 0 ? `+${trend}%` : `${trend}%`}
+          </ThemedText>
+        </View>
+      ) : (
+        <ThemedText style={styles.metricTrend} themeColor="textMuted">
+          {" "}
+        </ThemedText>
+      )}
+    </View>
+  );
+}
+
+// ------------------------------------------------------------------ quick actions
+
+function QuickActions({
+  onEdit,
+  onPhotos,
+  onHours,
+  onBranches,
+  onPromote,
+}: {
+  onEdit: () => void;
+  onPhotos: () => void;
+  onHours: () => void;
+  onBranches: () => void;
+  onPromote: () => void;
+}) {
+  const actions: { icon: DirectoryIconName; label: string; onPress: () => void }[] = [
+    { icon: "create-outline", label: "Edit Profile", onPress: onEdit },
+    { icon: "camera-outline", label: "Add Photos", onPress: onPhotos },
+    { icon: "time-outline", label: "Update Hours", onPress: onHours },
+    { icon: "location-outline", label: "Branches", onPress: onBranches },
+    { icon: "megaphone-outline", label: "Promotion", onPress: onPromote },
+  ];
+  const theme = useTheme();
+  return (
+    <Card>
+      <ThemedText style={styles.sectionTitle} accessibilityRole="header">
+        Quick Actions
+      </ThemedText>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.growFill}
+      >
+        <View style={styles.actionsRow}>
+          {actions.map((action) => (
+            <Pressable
+              key={action.label}
+              accessibilityRole="button"
+              accessibilityLabel={action.label}
+              onPress={action.onPress}
+              style={({ pressed }) => [
+                styles.actionTile,
+                { backgroundColor: theme.primarySurface },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name={action.icon} size={19} color={theme.primary} />
+              <ThemedText style={[styles.actionLabel, { color: theme.text }]} numberOfLines={2}>
+                {action.label}
+              </ThemedText>
+            </Pressable>
+          ))}
+        </View>
+      </ScrollView>
+    </Card>
+  );
+}
+
+// ------------------------------------------------------------------ manage rows
+
+function ManageRows({
+  newReviews,
+  showAccount,
+  onInfo,
+  onBranches,
+  onMedia,
+  onReviews,
+  onPromotions,
+  onAccount,
+}: {
+  newReviews: number | null;
+  showAccount: boolean;
+  onInfo: () => void;
+  onBranches: () => void;
+  onMedia: () => void;
+  onReviews: () => void;
+  onPromotions: () => void;
+  onAccount: () => void;
+}) {
+  const rows: {
+    icon: DirectoryIconName;
+    title: string;
+    subtitle: string;
+    badge?: string | null;
+    onPress: () => void;
+  }[] = [
+    {
+      icon: "storefront-outline",
+      title: "Business Information",
+      subtitle: "Update your business details, description and categories",
+      onPress: onInfo,
+    },
+    {
+      icon: "location-outline",
+      title: "Branches & Locations",
+      subtitle: "Manage branches, addresses and opening hours",
+      onPress: onBranches,
+    },
+    {
+      icon: "images-outline",
+      title: "Media & Gallery",
+      subtitle: "Add and manage your logo, cover and business photos",
+      onPress: onMedia,
+    },
+    {
+      icon: "star-outline",
+      title: "Reviews",
+      subtitle: "View and respond to customer reviews",
+      badge: newReviews && newReviews > 0 ? `(${newReviews} new)` : null,
+      onPress: onReviews,
+    },
+    {
+      icon: "megaphone-outline",
+      title: "Promotions",
+      subtitle: "Create and manage special offers and promotions",
+      onPress: onPromotions,
+    },
+  ];
+  if (showAccount) {
+    rows.push({
+      icon: "people-outline",
+      title: "Business Account",
+      subtitle: "Manage team members and access permissions",
+      onPress: onAccount,
+    });
+  }
+  return (
+    <Card>
+      <ThemedText style={styles.sectionTitle} accessibilityRole="header">
+        Manage Your Business
+      </ThemedText>
+      <View style={styles.rowsList}>
+        {rows.map((row, index) => (
+          <React.Fragment key={row.title}>
+            {index > 0 ? <Divider /> : null}
+            <ManageRow {...row} />
+          </React.Fragment>
+        ))}
+      </View>
+    </Card>
+  );
+}
+
+function ManageRow({
+  icon,
+  title,
+  subtitle,
+  badge,
+  onPress,
+}: {
+  icon: DirectoryIconName;
+  title: string;
+  subtitle: string;
+  badge?: string | null;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      onPress={onPress}
+      style={({ pressed }) => [styles.manageRow, pressed && styles.pressed]}
+    >
+      <Ionicons name={icon} size={22} color={theme.primary} />
+      <View style={styles.flexGap}>
+        <View style={styles.manageTitleRow}>
+          <ThemedText type="smallBold" style={styles.manageTitle} numberOfLines={1}>
+            {title}
+          </ThemedText>
+          {badge ? (
+            <ThemedText type="small" style={{ color: theme.primary }}>
+              {badge}
+            </ThemedText>
+          ) : null}
+        </View>
+        <ThemedText type="small" themeColor="textSecondary" numberOfLines={2}>
+          {subtitle}
+        </ThemedText>
+      </View>
+      <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+    </Pressable>
+  );
+}
+
+// ------------------------------------------------------------------ listings tab
+
+function ListingsTab({
+  detail,
+  onView,
+  onEdit,
+}: {
+  detail: BusinessDetail;
+  onView: () => void;
+  onEdit: () => void;
+}) {
+  const theme = useTheme();
+  const { business } = detail;
+  return (
+    <View style={styles.tabBody}>
+      <Card>
+        <View style={styles.listingHead}>
+          <BusinessImage
+            businessId={business.id}
+            mediaId={business.logoMediaId}
+            label={`${business.name} logo`}
+            iconSize={22}
+            style={styles.listingLogo}
+          />
+          <View style={styles.flexGap}>
+            <View style={styles.summaryNameRow}>
+              <ThemedText style={styles.listingName} numberOfLines={1}>
+                {business.name}
+              </ThemedText>
+              {business.verificationStatus === "VERIFIED" ? (
+                <Ionicons name="checkmark-circle" size={14} color={theme.primary} />
+              ) : null}
+            </View>
+            <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+              {business.category?.name ?? "No category"} ·{" "}
+              {plural(business.locationCount, "branch")}
+            </ThemedText>
+            <View style={styles.listingBadges}>
+              <StatusBadge
+                status={business.status}
+                icon={business.status === "PUBLISHED" ? "globe-outline" : "eye-off-outline"}
+              />
+              {business.sponsored ? (
+                <View style={[styles.sponsored, { backgroundColor: theme.warningSurface }]}>
+                  <Ionicons name="ribbon-outline" size={11} color={theme.warning} />
+                  <ThemedText style={[styles.sponsoredText, { color: theme.warning }]}>
+                    Sponsored
+                  </ThemedText>
+                </View>
+              ) : null}
+            </View>
+          </View>
+        </View>
+        <View style={styles.listingActions}>
+          <DirectoryButton
+            label="View listing"
+            icon="open-outline"
+            variant="outline"
+            size="sm"
+            onPress={onView}
+          />
+          <DirectoryButton
+            label="Edit listing"
+            icon="create-outline"
+            variant="secondary"
+            size="sm"
+            onPress={onEdit}
+          />
+        </View>
+      </Card>
+    </View>
+  );
+}
+
+// ------------------------------------------------------------------ styles
+
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  safeArea: { flex: 1 },
-  content: { padding: Spacing.four, paddingBottom: Spacing.six, gap: Spacing.four },
-  unavailable: { padding: Spacing.five, gap: Spacing.four },
-  titleRow: { flexDirection: "row", alignItems: "center", gap: Spacing.three },
-  titleCopy: { flex: 1 },
-  title: { fontSize: 25, lineHeight: 32, fontWeight: "800" },
-  subtitle: { fontSize: 12, lineHeight: 18, fontWeight: "600" },
-  body: { fontSize: 13, lineHeight: 19 },
-  section: {
-    borderWidth: 1,
-    borderRadius: BorderRadius.lg,
-    padding: Spacing.four,
+  padded: { paddingHorizontal: DIRECTORY_GUTTER / 2, paddingTop: Spacing.three },
+  content: {
+    paddingHorizontal: DIRECTORY_GUTTER / 2,
+    paddingTop: Spacing.three,
+    paddingBottom: Spacing.six,
     gap: Spacing.three,
   },
-  sectionHeader: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  sectionTitle: { flex: 1, fontSize: 17, fontWeight: "800" },
-  branch: {
+  header: {
     flexDirection: "row",
     alignItems: "center",
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: Spacing.three,
-    gap: Spacing.three,
+    paddingHorizontal: DIRECTORY_GUTTER / 2,
+    paddingVertical: Spacing.two,
+    gap: Spacing.two,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  branchCopy: { flex: 1, gap: 3 },
-  branchName: { fontSize: 14, fontWeight: "700" },
-  uploadRow: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
-  uploadButton: {
+  backButton: { padding: 2 },
+  headerText: { flex: 1 },
+  headerTitle: { fontSize: 20, fontWeight: "700" },
+  viewListing: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: 6,
     borderWidth: 1,
     borderRadius: BorderRadius.full,
-    paddingHorizontal: Spacing.three,
+  },
+  viewListingText: { fontSize: 12, fontWeight: "600" },
+  summaryRow: { flexDirection: "row", gap: Spacing.two + 2, alignItems: "center" },
+  summaryLogo: { width: 76, height: 76, borderRadius: BorderRadius.lg },
+  summaryInfo: { flex: 1, gap: 3 },
+  summaryNameRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+  summaryName: { fontSize: 16, fontWeight: "700", flexShrink: 1 },
+  statusRow: { flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start" },
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  sponsored: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    alignSelf: "flex-start",
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: BorderRadius.full,
+    marginTop: 2,
+  },
+  sponsoredText: { fontSize: 10, fontWeight: "700" },
+  summaryEdit: { alignSelf: "center" },
+  tabsRow: { flexDirection: "row", gap: Spacing.two, paddingRight: DIRECTORY_GUTTER / 2 },
+  tabCard: {
+    minWidth: 84,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.two,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1.5,
+    alignItems: "center",
+    gap: 4,
+  },
+  tabLabel: { fontSize: 11, fontWeight: "600" },
+  sectionTitle: { fontSize: 16, fontWeight: "700" },
+  performanceHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: Spacing.two,
+  },
+  performanceTitle: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: 4,
+    flexWrap: "wrap",
+  },
+  periodPicker: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: BorderRadius.full,
+  },
+  growFill: { flexGrow: 1 },
+  metricRow: { flexDirection: "row", gap: Spacing.two, flexGrow: 1 },
+  metric: {
+    flex: 1,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.two,
+    gap: 3,
+    minWidth: 92,
+  },
+  metricValue: { fontSize: 17, fontWeight: "800" },
+  metricLabel: { fontSize: 11 },
+  metricTrend: { fontSize: 10, fontWeight: "600" },
+  metricTrendRow: { flexDirection: "row", alignItems: "center", gap: 2 },
+  metricSkeleton: { height: 20, width: "70%", borderRadius: 4 },
+  actionsRow: { flexDirection: "row", gap: Spacing.two, flexGrow: 1 },
+  actionTile: {
+    flex: 1,
+    minWidth: 78,
+    borderRadius: BorderRadius.md,
+    paddingVertical: Spacing.two,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    gap: 5,
+  },
+  actionLabel: { fontSize: 10, fontWeight: "600", textAlign: "center" },
+  rowsList: { gap: 0 },
+  manageRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.two,
     paddingVertical: Spacing.two,
   },
-  uploadText: { fontSize: 12, fontWeight: "700", textTransform: "capitalize" },
-  mediaRow: {
-    flexDirection: "row",
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: Spacing.three,
-    gap: Spacing.three,
-  },
-  mediaImage: { width: 74, height: 74, borderRadius: BorderRadius.md, overflow: "hidden" },
-  mediaControls: { flex: 1, gap: Spacing.two },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: 5 },
-  orderRow: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.three },
-  actionText: { color: BrandColors.primary, fontSize: 11, fontWeight: "700" },
-  deleteText: { color: BrandColors.error, fontSize: 11, fontWeight: "700" },
-  verification: { fontSize: 18, fontWeight: "800", color: BrandColors.primary },
+  manageTitleRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+  manageTitle: { fontSize: 14 },
+  flex: { flex: 1 },
+  flexGap: { flex: 1, gap: 2 },
+  tabBody: { gap: Spacing.three },
+  checklist: { gap: Spacing.two },
+  checkRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
+  pressed: { opacity: 0.7 },
+  listingHead: { flexDirection: "row", gap: Spacing.two, alignItems: "center" },
+  listingLogo: { width: 56, height: 56, borderRadius: BorderRadius.md },
+  listingName: { fontSize: 15, fontWeight: "700", flexShrink: 1 },
+  listingBadges: { flexDirection: "row", gap: Spacing.two, marginTop: 2 },
+  listingActions: { flexDirection: "row", gap: Spacing.two, marginTop: Spacing.two },
 });

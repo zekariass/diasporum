@@ -231,3 +231,57 @@ These remain unchanged because they are unrelated to Jobs:
 Final branch: `feature/jobs`.
 
 The working tree contains only the Jobs implementation, its tests, this report, and the approved media/navigation integration changes listed above. All changes are unstaged/uncommitted. No files were deleted, and no dependency manifest changes were introduced.
+
+---
+
+## Addendum (2026-11-19): end-to-end completion and UI modernisation
+
+### Backend (no migration; uses the existing `JOB_UPDATE` notification type)
+- **Pause:** `POST /api/v1/jobs/{id}/pause` moves PUBLISHED → PAUSED. Previously nothing could ever set PAUSED, although edit, resume and close already supported it. Resume uses `publish`.
+- **Expired jobs:**
+  - A PUBLISHED job past its deadline is reported as `EXPIRED` by every read, including My jobs and application lists. Before, the status only changed after someone opened the detail.
+  - EXPIRED jobs can be edited (move or clear the deadline), republished, or closed.
+  - CLOSED remains final.
+- **Applicant counts:** `applicationCount` / `newApplicationCount` (still SUBMITTED) on job items and detail, computed only for managers and null for everyone else.
+- **Applying again:** a WITHDRAWN applicant can apply again. The same application is reopened as SUBMITTED, with a new cover letter, résumé and submission time. Any other existing application still returns 409 `JOB_APPLICATION_DUPLICATE`. The check happens under a row lock before insert, because a failed INSERT would abort the PostgreSQL transaction.
+- **Notifications** (type `JOB_UPDATE`, target `JOB_APPLICATION`):
+  - The poster is notified of new applications and withdrawals, but only while they can still manage the job.
+  - The applicant is notified when shortlisted, hired or rejected; "viewed" stays silent.
+  - Dedupe keys include the submission round, so applying again notifies again.
+- **Application location:** application payloads now carry the job's public `location`.
+- **City filter:** a literal, case-insensitive match. Before, `%` and `_` acted as wildcards.
+
+### Mobile
+- **Redesign:** every Jobs screen was rebuilt on a themed `job-ui` kit (light and dark): discovery, card, filters, detail, apply, editor wizard, My jobs / Saved, employer applicants, my applications, and application detail.
+- **New helpers:** `utils/job-errors.ts` maps backend codes to plain language. `utils/job-events.ts` keeps open lists in sync after saving, applying, withdrawing, pausing or deleting.
+- **Employer side:**
+  - Status-aware actions: publish/resume, edit, pause, close, delete, and "Update deadline & republish".
+  - Applicant counts with "new" badges.
+  - Hire and reject ask for confirmation.
+- **Seeker side:** Apply / Apply again / View my application / external apply, a status progress bar, and withdraw with confirmation.
+- **Notifications:** job notifications open `/(app)/jobs/application/{id}`, with a fallback back route for deep links.
+- **Bugs fixed:**
+  - discovery and applicant filters dropped changes made during a load;
+  - screens were stale after returning to them;
+  - withdrawn applicants couldn't apply again;
+  - expired jobs were stuck, and closed jobs offered Edit;
+  - generic error messages;
+  - double submits;
+  - the job image was re-uploaded on every retry;
+  - "5,000" made the salary filter be silently dropped;
+  - a dead Back button on deep-linked screens;
+  - the apply form appeared for jobs already applied to.
+
+### Verification (2026-11-19)
+- Backend `JobsModuleIntegrationTest`: 16/16 on real PostgreSQL/PostGIS (2 new). `ModuleBoundaryTest`: 29/29.
+- Mobile:
+  - `tsc --noEmit`: clean. `eslint` on Jobs and notifications paths: 0 errors.
+  - Jobs tests: 5 suites, 94/94. Jobs, notifications and profile together: 109/111.
+  - The 2 failing cases are in `notifications.test.tsx` (`NotificationsScreen`). They also fail with this work's changes removed, so they predate it.
+
+### Remaining limitations
+- No device or simulator run.
+- Salary filters compare amounts across currencies; there is no currency filter.
+- The media upload size limit isn't exposed to the client.
+- Employers can't start a message to an applicant; the `JOB_LISTING` context is seeker → employer.
+- Business-account jobs notify only the posting member, not every manager.

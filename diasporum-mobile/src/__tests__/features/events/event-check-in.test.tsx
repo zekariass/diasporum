@@ -145,8 +145,27 @@ describe("EventCheckInScreen", () => {
       { authenticated: true },
     );
     expect(screen.getByText("5 / 10")).toBeTruthy();
+    // The camera closed on capture — reopen it, then the repeat is ignored.
+    expect(screen.queryByLabelText("scan QR-A")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Scan next ticket"));
     await fireEvent.press(screen.getByLabelText("scan QR-A"));
     expect(mockClient.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the camera after a scan and reopens it for the next ticket", async () => {
+    mockClient.post.mockResolvedValue(result());
+    await mount();
+    await fireEvent.press(await screen.findByLabelText("scan QR-A"));
+    expect(await screen.findAllByText("Checked in")).toBeTruthy();
+    expect(screen.queryByLabelText("scan QR-B")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Scan next ticket"));
+    await fireEvent.press(await screen.findByLabelText("scan QR-B"));
+    await waitFor(() => expect(mockClient.post).toHaveBeenCalledTimes(2));
+    expect(mockClient.post).toHaveBeenLastCalledWith(
+      "/api/v1/tickets/check-in",
+      expect.objectContaining({ qrPayload: "QR-B" }),
+      { authenticated: true },
+    );
   });
 
   it("warns about a ticket that was already checked in", async () => {

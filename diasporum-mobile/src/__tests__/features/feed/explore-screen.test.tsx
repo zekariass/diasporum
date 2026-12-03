@@ -111,6 +111,17 @@ beforeEach(() => {
 });
 
 describe("ExploreScreen", () => {
+  it("hides reels while the clips feature is disabled", async () => {
+    await mount();
+    expect(await screen.findByText("Abebe")).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "Reels" })).toBeNull();
+    expect(
+      mockClient.get.mock.calls.some(([path]) =>
+        String(path).startsWith("/api/v1/feed/reels/community"),
+      ),
+    ).toBe(false);
+  });
+
   it("loads people with one batched relationship request and follows back", async () => {
     mockClient.post.mockResolvedValue({ following: true });
     await mount();

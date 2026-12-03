@@ -232,14 +232,40 @@ public class TaxonomyService {
         return s == null ? "" : s;
     }
 
+    private static TaxonomyApi.CategoryView category(java.sql.ResultSet rs)
+            throws java.sql.SQLException {
+        return new TaxonomyApi.CategoryView(
+                rs.getObject("id", UUID.class),
+                rs.getObject("country_id", UUID.class),
+                rs.getString("name"), rs.getString("slug"),
+                rs.getString("description"), rs.getString("color_token"),
+                rs.getString("icon_key"), rs.getInt("sort_order"),
+                rs.getBoolean("is_active"), rs.getString("category_code"));
+    }
+
+    private static final String CATEGORY_COLUMNS =
+            "id,country_id,name,slug,description,color_token,icon_key,"
+            + "sort_order,is_active,category_code";
+
     public Optional<TaxonomyApi.CategoryView> findCategory(UUID id) {
-        return jdbc.query("SELECT id,country_id,name,slug,is_active"
+        return jdbc.query("SELECT " + CATEGORY_COLUMNS
                         + " FROM country_categories WHERE id=?",
-                (rs, i) -> new TaxonomyApi.CategoryView(
-                        rs.getObject("id", UUID.class),
-                        rs.getObject("country_id", UUID.class),
-                        rs.getString("name"), rs.getString("slug"),
-                        rs.getBoolean("is_active")), id)
+                (rs, i) -> category(rs), id)
+                .stream().findFirst();
+    }
+
+    /** Active canonical category for a contribution-purpose code within a
+     * country (e.g. ('DE','JOB') — the row V62 seeds per active country). */
+    public Optional<TaxonomyApi.CategoryView> findCategoryByCode(
+            UUID countryId, String categoryCode) {
+        if (categoryCode == null || categoryCode.isBlank()) {
+            return Optional.empty();
+        }
+        return jdbc.query("SELECT " + CATEGORY_COLUMNS
+                        + " FROM country_categories"
+                        + " WHERE country_id=? AND category_code=? AND is_active",
+                (rs, i) -> category(rs), countryId,
+                categoryCode.trim().toUpperCase())
                 .stream().findFirst();
     }
 
@@ -247,17 +273,15 @@ public class TaxonomyService {
      * driven by country_category_modules, never hardcoded per country. */
     public List<TaxonomyApi.CategoryView> categoriesForCountryModule(
             UUID countryId, String module) {
-        return jdbc.query("SELECT cc.id,cc.country_id,cc.name,cc.slug,cc.is_active"
+        return jdbc.query("SELECT cc.id,cc.country_id,cc.name,cc.slug,"
+                        + "cc.description,cc.color_token,cc.icon_key,"
+                        + "cc.sort_order,cc.is_active,cc.category_code"
                         + " FROM country_categories cc"
                         + " JOIN country_category_modules ccm ON ccm.category_id=cc.id"
                         + " WHERE cc.country_id=? AND cc.is_active"
                         + " AND ccm.module_key=?::category_module"
                         + " ORDER BY cc.sort_order,cc.name",
-                (rs, i) -> new TaxonomyApi.CategoryView(
-                        rs.getObject("id", UUID.class),
-                        rs.getObject("country_id", UUID.class),
-                        rs.getString("name"), rs.getString("slug"),
-                        rs.getBoolean("is_active")), countryId, module);
+                (rs, i) -> category(rs), countryId, module);
     }
 
     public boolean isCategoryActiveInCountry(UUID categoryId, UUID countryId,

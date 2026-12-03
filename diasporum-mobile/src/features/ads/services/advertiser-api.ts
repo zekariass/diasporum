@@ -17,6 +17,7 @@ import type {
   MetricRow,
   PickOption,
   PlacementView,
+  PricingOfferView,
 } from "../types/advertiser-types";
 
 const AUTH = { authenticated: true } as const;
@@ -72,6 +73,8 @@ export function createAdvertiserApi(client: ApiClient) {
     placements: () => client.get<Items<PlacementView>>(`${BASE}/placements`, AUTH),
     callToActions: () =>
       client.get<Items<CallToActionView>>(`${BASE}/call-to-actions`, AUTH),
+    /** The platform's pricing offer for the viewer's market — drives the editor. */
+    pricing: () => client.get<PricingOfferView>(`${BASE}/pricing`, AUTH),
 
     // ---- campaigns ----
     campaigns: (status?: string) =>
@@ -114,16 +117,6 @@ export function createAdvertiserApi(client: ApiClient) {
       return res.items
         .filter((a) => a.status === "ACTIVE" && AD_MANAGER_ROLES.includes(a.role))
         .map((a) => ({ id: a.id, label: a.accountName }));
-    },
-
-    /** Currencies the viewer's billing country accepts, default first. */
-    async currencies(): Promise<string[]> {
-      const res = await client.get<{ defaultCurrency: string; supportedCurrencies: string[] }>(
-        "/api/v1/me/billing/options",
-        AUTH,
-      );
-      const all = [res.defaultCurrency, ...(res.supportedCurrencies ?? [])].filter(Boolean);
-      return Array.from(new Set(all));
     },
 
     async communities(search?: string): Promise<PickOption[]> {
