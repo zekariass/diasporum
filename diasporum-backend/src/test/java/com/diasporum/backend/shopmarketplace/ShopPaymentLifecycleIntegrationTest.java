@@ -561,6 +561,26 @@ class ShopPaymentLifecycleIntegrationTest {
     }
 
     @Test
+    void chargebackDuringTheHoldKeepsSellerEarningsHeld() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        String charge = jdbc.queryForObject("SELECT provider_charge_id FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId);
+        provider.registerEvent("evt_hold", "charge.dispute.created", null, Map.of("id", "dp_hold", "charge", charge,
+                "amount", 4500, "currency", "usd"));
+        payments.handleWebhook("evt_hold", "valid");
+
+        deliveredDaysAgo(so, 8); // past the 7-day hold
+        assertEquals(0, lifecycle.releaseDueEarnings());
+        assertEquals(4500, balance("SELLER.PENDING"));
+
+        provider.registerEvent("evt_hold_won", "charge.dispute.closed", null, Map.of("id", "dp_hold", "status", "won"));
+        payments.handleWebhook("evt_hold_won", "valid");
+        assertEquals(1, lifecycle.releaseDueEarnings());
+    }
+
+    @Test
     void categoryCommissionRuleOnlyAppliesToItsOwnCategory() {
         UUID otherCategory = UUID.randomUUID();
         jdbc.update("INSERT INTO product_categories(id,category_key,is_active) VALUES(?,?,true)", otherCategory,

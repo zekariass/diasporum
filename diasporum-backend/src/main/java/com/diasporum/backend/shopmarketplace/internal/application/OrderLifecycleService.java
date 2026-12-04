@@ -348,10 +348,14 @@ public class OrderLifecycleService {
                 + "FROM orders o JOIN marketplace_country_settings m ON m.country_id=o.market_country_id "
                 + "WHERE o.id=so.order_id AND so.funds_released_at IS NULL "
                 + "AND (so.delivered_at IS NOT NULL OR so.dispatched_at IS NOT NULL)"));
-        // An open dispute linked to the seller order (buyer case) keeps its earnings held until resolved.
+        // An open dispute keeps the earnings held until resolved: a buyer case linked to the seller
+        // order, or a chargeback on the order's payment (PAY-P1-4), which holds every seller order
+        // that payment funded.
         String due = "funds_released_at IS NULL AND funds_release_eligible_at<=now() "
                 + "AND status NOT IN ('PAYMENT_PENDING','CANCELLED') AND NOT EXISTS(SELECT 1 FROM marketplace_disputes d "
-                + "WHERE d.seller_order_id=seller_orders.id AND d.status IN ('OPEN','NEEDS_RESPONSE','UNDER_REVIEW'))";
+                + "WHERE d.status IN ('OPEN','NEEDS_RESPONSE','UNDER_REVIEW') AND (d.seller_order_id=seller_orders.id "
+                + "OR (d.seller_order_id IS NULL AND d.payment_id IN (SELECT mp.id FROM marketplace_payments mp "
+                + "WHERE mp.order_id=seller_orders.order_id))))";
         int released = 0;
         for (UUID sellerOrderId : jdbc.queryForList("SELECT id FROM seller_orders WHERE " + due
                 + " ORDER BY funds_release_eligible_at LIMIT 100", UUID.class)) {
