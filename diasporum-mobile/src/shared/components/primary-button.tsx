@@ -11,6 +11,8 @@ interface PrimaryButtonProps {
   disabled?: boolean;
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
   style?: ViewStyle;
+  /** Extra screen-reader context when the label alone is not enough. */
+  accessibilityHint?: string;
 }
 
 export function PrimaryButton({
@@ -20,6 +22,7 @@ export function PrimaryButton({
   disabled = false,
   variant = 'primary',
   style,
+  accessibilityHint,
 }: PrimaryButtonProps) {
   const isDisabled = disabled || loading;
 
@@ -37,6 +40,7 @@ export function PrimaryButton({
       disabled={isDisabled}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={accessibilityHint}
       accessibilityState={{ busy: loading, disabled: isDisabled }}
       style={({ pressed }) => [
         styles.button,

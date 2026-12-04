@@ -144,6 +144,32 @@ export default function SecurityScreen() {
       },
     ]);
 
+  const deleteAccount = () =>
+    Alert.alert(
+      'Delete your account?',
+      'You will be signed out everywhere. Your profile, posts, dating profile and messages '
+        + 'will be permanently erased after 30 days. Sign in again before then to cancel. '
+        + 'Orders and tickets are kept anonymised where the law requires it.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete account', style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setBusy('delete'); setError(null); setNotice(null);
+              try {
+                await api.requestAccountDeletion();
+                // The server has already revoked every session, this one included.
+                void auth.logout();
+              } catch (e) {
+                setError(msg(e, 'Could not delete your account. Please try again.'));
+              } finally { setBusy(null); }
+            })();
+          },
+        },
+      ],
+    );
+
   const currentSid = auth.authState.status === 'authenticated'
     ? auth.authState.user.sessionId : null;
 
@@ -210,6 +236,15 @@ export default function SecurityScreen() {
             disabled={busy !== null} />
           <PrimaryButton label="Sign out of all sessions" variant="secondary"
             onPress={logoutAll} loading={busy === 'all'} disabled={busy !== null} />
+
+          <ThemedText type="subtitle">Delete account</ThemedText>
+          <ThemedText style={styles.note}>
+            Permanently delete your Diasporum account and personal data. You have 30 days to
+            change your mind by signing in again.
+          </ThemedText>
+          <PrimaryButton label="Delete my account" variant="danger" onPress={deleteAccount}
+            loading={busy === 'delete'} disabled={busy !== null}
+            accessibilityHint="Opens a confirmation before your account is scheduled for deletion" />
         </ScrollView>
       </SafeAreaView>
     </ThemedView>

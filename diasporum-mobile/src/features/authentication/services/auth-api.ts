@@ -28,7 +28,14 @@ export const AUTH_ENDPOINTS = {
   linkApple: '/api/v1/auth/link/apple',
   link: (id: string) => `/api/v1/auth/link/${id}`,
   session: (id: string) => `/api/v1/auth/sessions/${id}`,
+  accountDeletion: '/api/v1/me/account-deletion',
 } as const;
+
+/** Result of requesting account deletion (server schedules erasure after a grace period). */
+export interface AccountDeletionResult {
+  status: 'DELETION_PENDING';
+  scheduledFor: string;
+}
 
 async function publicPost<T>(
   path: string,
@@ -116,6 +123,14 @@ export function createAuthApi(client: ApiClient) {
     },
     unlinkIdentity(externalIdentityId: string): Promise<void> {
       return client.delete<void>(AUTH_ENDPOINTS.link(externalIdentityId), { authenticated: true });
+    },
+    /**
+     * Requests permanent deletion. The server signs out every session at once and
+     * erases the account after the grace period; signing in again before then cancels.
+     */
+    requestAccountDeletion(): Promise<AccountDeletionResult> {
+      return client.post<AccountDeletionResult>(
+        AUTH_ENDPOINTS.accountDeletion, { confirmation: 'DELETE' }, { authenticated: true });
     },
   };
 }
