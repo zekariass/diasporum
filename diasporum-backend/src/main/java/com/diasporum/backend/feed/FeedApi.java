@@ -35,17 +35,21 @@ public interface FeedApi {
 
     /**
      * Hidden backing post for a dedicated ad creative: {@code is_sponsored}
-     * means it never appears in an organic listing, but it is still a real post
-     * that viewers can open and engage with (reactions, comments, shares,
-     * saves). Owned by the ads module — no posting billing, module gates or
-     * moderation restrictions apply (ads is already paid and review-gated).
+     * means it never appears in an organic listing, but viewers can open and
+     * engage with it once it is live. Owned by the ads module — no posting
+     * billing or module gates apply, but a muted or banned author cannot create
+     * or edit one. It starts as DRAFT and is visible to others only while
+     * {@link #publishSponsoredPost} says so.
      *
      * @return the new post id — stored on {@code ad_creatives.feed_post_id}
      */
     UUID createSponsoredPost(UUID authorId, String title, String body,
             String linkUrl, List<UUID> mediaIds);
 
-    /** Syncs a backing post after its creative was edited (text, link, media). */
+    /** Makes a backing post public after its creative passed review. */
+    void publishSponsoredPost(UUID postId);
+
+    /** Syncs a backing post after its creative was edited and hides it again until re-review. */
     void updateSponsoredPost(UUID postId, String title, String body,
             String linkUrl, List<UUID> mediaIds);
 

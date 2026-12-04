@@ -111,6 +111,14 @@ public class FeedController {
         service.deletePost(principal.userId(), postId);
     }
 
+    @PostMapping("/comments/{commentId}/reports")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ReportResponse reportComment(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID commentId, @Valid @RequestBody ReportPostRequest request) {
+        return new ReportResponse(service.reportComment(principal.userId(), commentId,
+                request.reason(), request.details()));
+    }
+
     @PostMapping("/posts/{postId}/reports")
     @ResponseStatus(HttpStatus.CREATED)
     public ReportResponse report(@AuthenticationPrincipal DiasporumUserPrincipal principal,
