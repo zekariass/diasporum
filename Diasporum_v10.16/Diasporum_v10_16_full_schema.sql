@@ -8277,7 +8277,10 @@ CREATE TABLE public.marketplace_payments (
     collection_route_id uuid,
     provider_account_id uuid,
     payment_method text,
+    checkout_attempts integer DEFAULT 0 NOT NULL,
+    checkout_requested_at timestamp with time zone,
     CONSTRAINT marketplace_payments_amount_minor_check CHECK ((amount_minor >= 0)),
+    CONSTRAINT marketplace_payments_checkout_attempts_check CHECK ((checkout_attempts >= 0)),
     CONSTRAINT marketplace_payments_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT marketplace_payments_payment_method_check CHECK (((payment_method IS NULL) OR (payment_method ~ '^[A-Z][A-Z0-9_]*$'::text))),
     CONSTRAINT marketplace_payments_status_check CHECK ((status = ANY (ARRAY['CREATED'::text, 'REQUIRES_ACTION'::text, 'PROCESSING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'CANCELLED'::text, 'PARTIALLY_REFUNDED'::text, 'REFUNDED'::text])))

@@ -37,6 +37,11 @@ public class RecordingPaymentProvider implements PaymentProvider {
     public final AtomicInteger refundUncertain = new AtomicInteger();
     /** Number of upcoming refund calls the provider definitely rejects (and never executes). */
     public final AtomicInteger refundRejections = new AtomicInteger();
+    /** Number of upcoming hosted-checkout creations that fail as if the provider were down. */
+    public final AtomicInteger checkoutCreateFailures = new AtomicInteger();
+    /** Whether each hosted-checkout creation ran inside a database transaction (it must not). */
+    public final List<Boolean> checkoutCreatedInTransaction = new ArrayList<>();
+    public final List<String> checkoutKeys = new ArrayList<>();
     private volatile String lastSuccessUrl;
 
     /** The success URL of the most recent hosted checkout (provider redirect target). */
@@ -61,6 +66,9 @@ public class RecordingPaymentProvider implements PaymentProvider {
         reversalFailures.set(0);
         refundUncertain.set(0);
         refundRejections.set(0);
+        checkoutCreateFailures.set(0);
+        checkoutCreatedInTransaction.clear();
+        checkoutKeys.clear();
     }
 
     /** Reports the checkout as paid with an explicit collected amount/currency. */
@@ -85,6 +93,12 @@ public class RecordingPaymentProvider implements PaymentProvider {
 
     @Override
     public HostedCheckout createHostedCheckout(HostedCheckoutRequest request) {
+        checkoutCreatedInTransaction.add(
+                org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+        checkoutKeys.add(request.idempotencyKey());
+        if (checkoutCreateFailures.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            throw new IllegalStateException("simulated provider outage");
+        }
         String id = "cs_" + request.idempotencyKey();
         lastSuccessUrl = request.successUrl();
         checkouts.putIfAbsent(id, new CheckoutStatus("OPEN", null, null, null, null));

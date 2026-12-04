@@ -43,7 +43,9 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
@@ -67,10 +69,12 @@ public class CheckoutService {
     private final List<PaymentProvider> paymentProviders;
     private final OrderLifecycleService lifecycle;
     private final PaymentsApi payments;
+    private final TransactionTemplate tx;
 
     public CheckoutService(ShopSupport support, MarketService markets, CartService carts, DiscountService discounts,
             ShippingQuoteService shipping, TaxService tax, CommissionService commission, ShopProperties properties,
-            List<PaymentProvider> paymentProviders, OrderLifecycleService lifecycle, PaymentsApi payments) {
+            List<PaymentProvider> paymentProviders, OrderLifecycleService lifecycle, PaymentsApi payments,
+            PlatformTransactionManager transactionManager) {
         this.jdbc = support.jdbc();
         this.support = support;
         this.markets = markets;
@@ -83,6 +87,7 @@ public class CheckoutService {
         this.paymentProviders = List.copyOf(paymentProviders);
         this.lifecycle = lifecycle;
         this.payments = payments;
+        this.tx = new TransactionTemplate(transactionManager);
     }
 
     /** Provider keys this module can execute right now (adapter present and configured). */
@@ -438,7 +443,6 @@ public class CheckoutService {
 
     // ------------------------------------------------------------------ place
 
-    @Transactional
     public PlacedOrder place(UUID actor, UUID sessionId) {
         return place(actor, sessionId, null);
     }
@@ -451,8 +455,22 @@ public class CheckoutService {
     /** Unpaid (PAYMENT_PENDING) orders one buyer may have at a time. */
     static final int MAX_UNPAID_ORDERS = 3;
 
-    @Transactional
+    /** A provider checkout request older than this is considered abandoned and may be retried. */
+    static final int CHECKOUT_CLAIM_SECONDS = 60;
+
+    /**
+     * Places the order, then opens the provider's hosted checkout (PAY-P2-4). The order, its stock
+     * hold and a payment row are committed first; the provider is called with no transaction open,
+     * so a slow provider never holds the checkout or inventory row locks; the checkout is recorded
+     * in a second short transaction. Calling again for the same session returns the order and, if
+     * its checkout could not be created, tries again.
+     */
     public PlacedOrder place(UUID actor, UUID sessionId, String paymentOptionKey) {
+        UUID orderId = tx.execute(s -> placeOrder(actor, sessionId, paymentOptionKey));
+        return openCheckout(orderId);
+    }
+
+    private UUID placeOrder(UUID actor, UUID sessionId, String paymentOptionKey) {
         support.requireActive(actor);
         Object[] session = jdbc.query("SELECT user_id,status,cart_id,market_country_id,currency_code::text,expires_at,"
                 + "subtotal_amount_minor,shipping_amount_minor,discount_amount_minor,tax_amount_minor,total_amount_minor "
@@ -466,7 +484,7 @@ public class CheckoutService {
         UUID existing = jdbc.query("SELECT o.id FROM orders o WHERE o.checkout_session_id=?",
                 rs -> rs.next() ? rs.getObject(1, UUID.class) : null, sessionId);
         if (existing != null) {
-            return placedView(existing);
+            return existing;
         }
         if (!"QUOTED".equals(session[1])) {
             throw conflict("CHECKOUT_NOT_QUOTED");
@@ -512,6 +530,72 @@ public class CheckoutService {
         reserve(items, sessionId);
         UUID orderId = createOrder(actor, sessionId, session, items, marketCountryId, currency, option);
         jdbc.update("UPDATE checkout_sessions SET status='PAYMENT_PENDING',updated_at=now() WHERE id=?", sessionId);
+        return orderId;
+    }
+
+    /**
+     * Creates the provider checkout for an order whose payment has none yet, outside any
+     * transaction. Only one caller at a time makes the provider call (a claim on the payment row);
+     * the others get the order as it is. A failed call leaves the order pending without a payment
+     * link: placing again retries, and the expiry job fails the order once its hold lapses.
+     */
+    private PlacedOrder openCheckout(UUID orderId) {
+        Object[] pay = jdbc.query("SELECT mp.id,mp.provider_key,mp.provider_checkout_id,o.status,o.order_number,"
+                + "o.currency_code::text FROM marketplace_payments mp JOIN orders o ON o.id=mp.order_id "
+                + "WHERE mp.order_id=? ORDER BY mp.created_at DESC LIMIT 1", rs -> rs.next() ? new Object[] {
+                        rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
+                        rs.getString(6).trim()} : null, orderId);
+        if (pay == null || pay[2] != null || !"PAYMENT_PENDING".equals(pay[3])) {
+            return placedView(orderId);
+        }
+        UUID paymentId = (UUID) pay[0];
+        PaymentProvider provider = adapter((String) pay[1]);
+        Integer attempt = jdbc.query("UPDATE marketplace_payments SET checkout_attempts=checkout_attempts+1,"
+                + "checkout_requested_at=now(),updated_at=now() WHERE id=? AND provider_checkout_id IS NULL "
+                + "AND status='CREATED' AND (checkout_requested_at IS NULL OR checkout_requested_at<now()-? * interval "
+                + "'1 second') RETURNING checkout_attempts", rs -> rs.next() ? rs.getInt(1) : null, paymentId,
+                CHECKOUT_CLAIM_SECONDS);
+        if (attempt == null) {
+            return placedView(orderId); // another request is creating it right now
+        }
+        List<CheckoutLine> lines = jdbc.query("SELECT s.name,so.subtotal_amount_minor+so.shipping_amount_minor"
+                + "-so.discount_amount_minor+so.tax_amount_minor FROM seller_orders so JOIN shops s ON s.id=so.shop_id "
+                + "WHERE so.order_id=? ORDER BY so.seller_order_number", (rs, i) -> new CheckoutLine(
+                        "Diasporum order from " + rs.getString(1), rs.getLong(2), 1), orderId);
+        // A new key per attempt: an earlier attempt's session (if the provider created it before the
+        // answer was lost) was never shown to the buyer and expires on its own.
+        String key = "checkout-" + orderId + (attempt > 1 ? "-" + attempt : "");
+        HostedCheckout hosted;
+        try {
+            hosted = provider.createHostedCheckout(new HostedCheckoutRequest(key, (String) pay[5], lines,
+                    "order-" + orderId, properties.paymentReturnUrlFor(orderId), properties.paymentCancelUrlFor(orderId),
+                    Instant.now().plus(properties.reservationTtl()), Map.of("orderId", orderId.toString(),
+                            "orderNumber", (String) pay[4])));
+        } catch (RuntimeException e) {
+            jdbc.update("UPDATE marketplace_payments SET checkout_requested_at=NULL,updated_at=now() WHERE id=?",
+                    paymentId);
+            throw e;
+        }
+        Boolean recorded = tx.execute(s -> {
+            if (jdbc.update("UPDATE marketplace_payments SET provider_payment_intent_id=?,provider_checkout_id=?,"
+                    + "updated_at=now() WHERE id=? AND provider_checkout_id IS NULL AND status='CREATED'",
+                    hosted.providerCheckoutId(), hosted.providerCheckoutId(), paymentId) == 0) {
+                return false;
+            }
+            jdbc.update("INSERT INTO marketplace_payment_transactions(payment_id,transaction_type,provider_key,"
+                    + "provider_transaction_id,amount_minor,currency_code,status,metadata) SELECT id,'AUTHORIZATION',"
+                    + "provider_key,?,amount_minor,currency_code,'PENDING',?::jsonb FROM marketplace_payments WHERE id=?",
+                    hosted.providerCheckoutId(), ShopSupport.json(Map.of("hostedUrl", hosted.url())), paymentId);
+            return true;
+        });
+        if (!Boolean.TRUE.equals(recorded)) {
+            // The order was cancelled or failed while the provider was answering: close the new page.
+            try {
+                provider.expireHostedCheckout(hosted.providerCheckoutId());
+            } catch (RuntimeException e) {
+                // It expires on its own at expiresAt; nobody was given its link.
+            }
+        }
         return placedView(orderId);
     }
 
@@ -661,29 +745,11 @@ public class CheckoutService {
                     conditionOf(item.productId()), item.quantity(), currency, item.unitPrice(), item.discount(),
                     item.tax(), item.lineTotal());
         }
-        UUID paymentId = UUID.randomUUID();
-        List<CheckoutLine> lines = new ArrayList<>();
-        for (Map.Entry<UUID, UUID> e : sellerOrderIds.entrySet()) {
-            String shopName = jdbc.queryForObject("SELECT name FROM shops WHERE id=?", String.class, e.getKey());
-            long total = jdbc.queryForObject("SELECT subtotal_amount_minor+shipping_amount_minor-discount_amount_minor"
-                    + "+tax_amount_minor FROM seller_orders WHERE id=?", Long.class, e.getValue());
-            lines.add(new CheckoutLine("Diasporum order from " + shopName, total, 1));
-        }
-        HostedCheckout hosted = paymentProvider.createHostedCheckout(new HostedCheckoutRequest("checkout-" + orderId,
-                currency, lines, "order-" + orderId, properties.paymentReturnUrlFor(orderId),
-                properties.paymentCancelUrlFor(orderId),
-                Instant.now().plus(properties.reservationTtl()), Map.of("orderId", orderId.toString(),
-                        "orderNumber", orderNumber)));
-        jdbc.update("INSERT INTO marketplace_payments(id,order_id,provider_key,provider_payment_intent_id,"
-                + "provider_checkout_id,currency_code,amount_minor,status,collection_route_id,provider_account_id,"
-                + "payment_method) VALUES(?,?,?,?,?,?,?,'CREATED',?,?,?)", paymentId, orderId, paymentProvider.key(),
-                hosted.providerCheckoutId(), hosted.providerCheckoutId(), currency, session[10],
+        // The provider checkout is created after this transaction commits (openCheckout).
+        jdbc.update("INSERT INTO marketplace_payments(id,order_id,provider_key,currency_code,amount_minor,status,"
+                + "collection_route_id,provider_account_id,payment_method) VALUES(?,?,?,?,?,'CREATED',?,?,?)",
+                UUID.randomUUID(), orderId, paymentProvider.key(), currency, session[10],
                 option.collectionRouteId(), option.providerAccountId(), option.paymentMethod());
-        jdbc.update("INSERT INTO marketplace_payment_transactions(payment_id,transaction_type,provider_key,"
-                + "provider_transaction_id,amount_minor,currency_code,status,metadata) "
-                + "VALUES(?,'AUTHORIZATION',?,?,?,?,'PENDING',?::jsonb)", paymentId, paymentProvider.key(),
-                hosted.providerCheckoutId(),
-                session[10], currency, ShopSupport.json(Map.of("hostedUrl", hosted.url())));
         lifecycle.linkTax(orderId, sessionId);
         return orderId;
     }

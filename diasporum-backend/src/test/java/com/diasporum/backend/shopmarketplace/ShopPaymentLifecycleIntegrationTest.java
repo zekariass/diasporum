@@ -2,6 +2,7 @@ package com.diasporum.backend.shopmarketplace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -488,6 +489,56 @@ class ShopPaymentLifecycleIntegrationTest {
         assertEquals(5, onHand());
         assertEquals(0, balance("PLATFORM.CASH"));
         assertEquals(0, balance("SELLER.PENDING"));
+    }
+
+    @Test
+    void theHostedCheckoutIsCreatedAfterTheOrderCommitsNotWhileItHoldsLocks() {
+        UUID orderId = placeOrder(1);
+        assertEquals(List.of(false), provider.checkoutCreatedInTransaction);
+        assertEquals(List.of("checkout-" + orderId), provider.checkoutKeys);
+        assertNotNull(checkoutId(orderId));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM marketplace_payment_transactions t JOIN "
+                + "marketplace_payments mp ON mp.id=t.payment_id WHERE mp.order_id=? AND t.transaction_type='AUTHORIZATION'",
+                Integer.class, orderId));
+    }
+
+    @Test
+    void aFailedCheckoutCreationKeepsTheOrderAndPlacingAgainOpensTheCheckout() {
+        CheckoutQuote quote = quote(2);
+        String option = quote.paymentMethods().getFirst().optionKey();
+        provider.checkoutCreateFailures.set(1);
+        assertThrows(IllegalStateException.class, () -> checkout.place(buyerUser, quote.checkoutSessionId(), option));
+        UUID orderId = jdbc.queryForObject("SELECT id FROM orders WHERE checkout_session_id=?", UUID.class,
+                quote.checkoutSessionId());
+        assertEquals("PAYMENT_PENDING", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, orderId));
+        assertNull(checkoutId(orderId));
+        assertEquals(2, jdbc.queryForObject("SELECT COALESCE(sum(quantity),0)::int FROM inventory_reservations "
+                + "WHERE checkout_session_id=? AND status='ACTIVE'", Integer.class, quote.checkoutSessionId()));
+
+        var placed = checkout.place(buyerUser, quote.checkoutSessionId(), option);
+        assertEquals(orderId, placed.orderId());
+        assertNotNull(placed.paymentUrl());
+        assertEquals(List.of("checkout-" + orderId, "checkout-" + orderId + "-2"), provider.checkoutKeys);
+        pay(orderId);
+        assertEquals("PLACED", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, orderId));
+    }
+
+    @Test
+    void anOrderWhoseCheckoutWasNeverCreatedFailsWhenItsHoldLapses() {
+        CheckoutQuote quote = quote(2);
+        provider.checkoutCreateFailures.set(1);
+        assertThrows(IllegalStateException.class, () -> checkout.place(buyerUser, quote.checkoutSessionId(),
+                quote.paymentMethods().getFirst().optionKey()));
+        UUID orderId = jdbc.queryForObject("SELECT id FROM orders WHERE checkout_session_id=?", UUID.class,
+                quote.checkoutSessionId());
+        jdbc.update("UPDATE inventory_reservations SET expires_at=now()-interval '1 minute',"
+                + "created_at=now()-interval '2 hours'");
+        lifecycle.expireStaleSessions();
+        assertEquals("PAYMENT_FAILED", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, orderId));
+        assertEquals("CHECKOUT_NOT_CREATED", jdbc.queryForObject(
+                "SELECT failure_code FROM marketplace_payments WHERE order_id=?", String.class, orderId));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM inventory_reservations WHERE checkout_session_id=? "
+                + "AND status='ACTIVE'", Integer.class, quote.checkoutSessionId()));
     }
 
     @Test

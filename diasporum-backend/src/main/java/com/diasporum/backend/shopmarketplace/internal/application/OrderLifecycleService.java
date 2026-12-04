@@ -711,10 +711,22 @@ public class OrderLifecycleService {
         String status = jdbc.queryForObject("SELECT status FROM checkout_sessions WHERE id=?", String.class, sessionId);
         if ("PAYMENT_PENDING".equals(status)) {
             // Ask the provider before failing the order; a late success still finalizes.
-            Object[] pay = jdbc.query("SELECT mp.id,COALESCE(mp.provider_checkout_id,mp.provider_payment_intent_id) "
+            Object[] pay = jdbc.query("SELECT mp.id,COALESCE(mp.provider_checkout_id,mp.provider_payment_intent_id),"
+                    + "(mp.checkout_requested_at IS NOT NULL AND mp.checkout_requested_at>now()-interval '"
+                    + CheckoutService.CHECKOUT_CLAIM_SECONDS + " seconds') "
                     + "FROM marketplace_payments mp JOIN orders o ON o.id=mp.order_id "
                     + "WHERE o.checkout_session_id=? ORDER BY mp.created_at DESC LIMIT 1",
-                    rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2)} : null, sessionId);
+                    rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2), rs.getBoolean(3)}
+                            : null, sessionId);
+            if (pay != null && pay[1] == null) {
+                // The provider checkout was never created (PAY-P2-4), so no buyer holds a payment link:
+                // fail the order and free its stock, unless a creation is in flight right now.
+                if (!(Boolean) pay[2]) {
+                    requiresNew.executeWithoutResult(s -> finalizeFailed((UUID) pay[0], "CHECKOUT_NOT_CREATED",
+                            "The payment page could not be opened in time."));
+                }
+                return;
+            }
             PaymentProvider collector = pay == null ? null : providers.availableForPayment((UUID) pay[0]);
             if (collector != null && pay[1] != null) {
                 CheckoutStatus state = collector.retrieveHostedCheckout((String) pay[1]);

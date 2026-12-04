@@ -289,7 +289,7 @@ public class PaymentService {
             throw notFound("PAYMENT_NOT_FOUND");
         }
         PaymentProvider provider = providers.byKey((String) payment[3]);
-        if (provider == null || !provider.available()
+        if (payment[1] == null || provider == null || !provider.available()
                 || !java.util.Set.of("CREATED", "REQUIRES_ACTION", "PROCESSING").contains((String) payment[2])) {
             return;
         }
