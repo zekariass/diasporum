@@ -33,6 +33,10 @@ public class RecordingPaymentProvider implements PaymentProvider {
     public final AtomicInteger checkoutLookupFailures = new AtomicInteger();
     /** Number of upcoming transfer reversals the provider declines (e.g. connected balance empty). */
     public final AtomicInteger reversalFailures = new AtomicInteger();
+    /** Number of upcoming refund calls whose outcome is unknown (Stripe 5xx/409/timeout after executing it). */
+    public final AtomicInteger refundUncertain = new AtomicInteger();
+    /** Number of upcoming refund calls the provider definitely rejects (and never executes). */
+    public final AtomicInteger refundRejections = new AtomicInteger();
     private volatile String lastSuccessUrl;
 
     /** The success URL of the most recent hosted checkout (provider redirect target). */
@@ -55,6 +59,8 @@ public class RecordingPaymentProvider implements PaymentProvider {
         transferTimeouts.set(0);
         checkoutLookupFailures.set(0);
         reversalFailures.set(0);
+        refundUncertain.set(0);
+        refundRejections.set(0);
     }
 
     /** Reports the checkout as paid with an explicit collected amount/currency. */
@@ -131,6 +137,15 @@ public class RecordingPaymentProvider implements PaymentProvider {
     @Override
     public RefundResult refund(String idempotencyKey, String paymentIntentId, long amountMinor, String reason) {
         refundCalls.incrementAndGet();
+        if (refundRejections.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            return new RefundResult(null, "FAILED", "charge_already_refunded");
+        }
+        if (refundUncertain.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            // Executed at the provider, but the answer was lost; the same key later returns it.
+            refundAmountByKey.putIfAbsent(idempotencyKey, amountMinor);
+            refundsByKey.computeIfAbsent(idempotencyKey, k -> new RefundResult("re_" + k, "SUCCEEDED", null));
+            return new RefundResult(null, "FAILED", "PROVIDER_UNCERTAIN");
+        }
         refundAmountByKey.putIfAbsent(idempotencyKey, amountMinor);
         return refundsByKey.computeIfAbsent(idempotencyKey, k -> new RefundResult("re_" + k, "SUCCEEDED", null));
     }

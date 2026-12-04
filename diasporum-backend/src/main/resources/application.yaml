@@ -239,6 +239,8 @@ diasporum:
     stripe:
       secret-key: ${DIASPORUM_SHOP_STRIPE_SECRET_KEY:}
       webhook-secret: ${DIASPORUM_SHOP_STRIPE_WEBHOOK_SECRET:}
+      # Signing secret of the separate Connect webhook endpoint (connected-account events).
+      connect-webhook-secret: ${DIASPORUM_SHOP_STRIPE_CONNECT_WEBHOOK_SECRET:}
       api-base: ${DIASPORUM_SHOP_STRIPE_API_BASE:https://api.stripe.com}
     shippo:
       api-token: ${DIASPORUM_SHOP_SHIPPO_API_TOKEN:}

@@ -82,7 +82,8 @@ public class MarketplaceFinanceAdminService {
                 + "ORDER BY updated_at DESC LIMIT 200"));
         out.put("failedRefunds", jdbc.queryForList("SELECT id,payment_id,seller_order_id,currency_code::text AS currency,"
                 + "amount_minor,failure_code,updated_at FROM marketplace_refunds WHERE status='FAILED' "
-                + "OR transfer_reversal_status='FAILED' ORDER BY updated_at DESC LIMIT 200"));
+                + "OR transfer_reversal_status='FAILED' OR (status='PENDING' AND provider_refund_id IS NULL "
+                + "AND created_at<now()-interval '20 hours') ORDER BY updated_at DESC LIMIT 200"));
         out.put("failedChargebackRecoveries", jdbc.queryForList("SELECT ca.id,ca.dispute_id,ca.seller_order_id,"
                 + "ca.marketplace_seller_id AS seller_id,ca.currency_code::text AS currency,ca.seller_share_minor,"
                 + "ca.updated_at FROM marketplace_chargeback_allocations ca WHERE ca.transfer_reversal_status='FAILED' "

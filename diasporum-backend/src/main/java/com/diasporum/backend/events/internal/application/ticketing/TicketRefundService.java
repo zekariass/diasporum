@@ -430,7 +430,11 @@ public class TicketRefundService {
     List<UUID> stuck(int limit) {
         return jdbc.queryForList("SELECT id FROM ticket_refunds WHERE (status='APPROVED'"
                 + " AND coalesce(approved_at,created_at) < now()-interval '1 minute')"
-                + " OR (status='PROCESSING' AND created_at < now()-interval '5 minutes')"
+                + " OR (status='PROCESSING' AND created_at < now()-interval '5 minutes'"
+                // An unsent refund (no provider id) is only resent while the provider still honours
+                // its idempotency key (~24 h); after that a resend could refund twice, so it waits
+                // for a person (it stays PROCESSING and visible).
+                + " AND (provider_refund_id IS NOT NULL OR created_at > now()-interval '20 hours'))"
                 + " ORDER BY created_at LIMIT ?", UUID.class, limit);
     }
 

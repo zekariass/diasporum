@@ -127,6 +127,7 @@ public class MarketplaceJobs {
     @Scheduled(fixedDelayString = "${diasporum.shop.jobs.transfer-interval:PT5M}")
     public void transfers() {
         exclusive("transfers", lifecycle::processPendingTransfers);
+        exclusive("uncertain-refunds", lifecycle::retryUncertainRefunds);
     }
 
     /** Held earnings → available after delivery + hold, then payout resolution. */

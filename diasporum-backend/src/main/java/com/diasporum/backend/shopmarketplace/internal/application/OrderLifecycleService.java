@@ -6,6 +6,7 @@ import static com.diasporum.backend.shopmarketplace.internal.application.ShopSup
 import com.diasporum.backend.payments.PaymentsApi;
 import com.diasporum.backend.payments.PaymentsApi.PayeeRef;
 import com.diasporum.backend.payments.PaymentsApi.PayoutResolution;
+import com.diasporum.backend.payments.stripe.StripeErrors;
 import com.diasporum.backend.shopmarketplace.internal.application.LedgerService.Entry;
 import com.diasporum.backend.shopmarketplace.internal.application.PaymentProvider.CheckoutStatus;
 import com.diasporum.backend.shopmarketplace.internal.application.PaymentProvider.RefundResult;
@@ -615,10 +616,11 @@ public class OrderLifecycleService {
             return; // stays visible to admins via the FAILED refund + settled payment on a cancelled order
         }
         RefundResult result = paymentProvider.refund("refund-" + key, paymentIntent, amount, "duplicate");
-        boolean ok = "SUCCEEDED".equals(result.status()) || "PENDING".equals(result.status());
+        boolean uncertain = uncertain(result);
+        boolean ok = "SUCCEEDED".equals(result.status()) || "PENDING".equals(result.status()) || uncertain;
         jdbc.update("UPDATE marketplace_refunds SET provider_refund_id=?,status=?,failure_code=?,processed_at=now(),"
-                + "updated_at=now() WHERE id=?", result.providerRefundId(), ok ? result.status() : "FAILED",
-                result.failureCode(), refundId);
+                + "updated_at=now() WHERE id=?", result.providerRefundId(),
+                uncertain ? "PENDING" : ok ? result.status() : "FAILED", result.failureCode(), refundId);
         if (!ok) {
             return;
         }
@@ -785,12 +787,17 @@ public class OrderLifecycleService {
         }
         RefundResult result = paymentProvider.refund("refund-" + logicalKey, (String) payment[1], amountMinor,
                 "requested_by_customer");
-        if (!"SUCCEEDED".equals(result.status()) && !"PENDING".equals(result.status())) {
+        boolean uncertain = uncertain(result);
+        if (!"SUCCEEDED".equals(result.status()) && !"PENDING".equals(result.status()) && !uncertain) {
             // Definite provider rejection: nothing moved. Roll back so the caller can retry/decide.
             throw conflict("REFUND_FAILED:" + (result.failureCode() == null ? "PROVIDER" : result.failureCode()));
         }
-        jdbc.update("UPDATE marketplace_refunds SET provider_refund_id=?,status=?,processed_at=now(),updated_at=now() "
-                + "WHERE id=?", result.providerRefundId(), result.status(), refundId);
+        // An uncertain outcome (409/429/5xx/timeout) may still be executed by the provider: it is
+        // booked as PENDING without a provider id and resent with the same key by
+        // retryUncertainRefunds() until the provider gives a definite answer.
+        jdbc.update("UPDATE marketplace_refunds SET provider_refund_id=?,status=?,failure_code=?,processed_at=now(),"
+                + "updated_at=now() WHERE id=?", result.providerRefundId(), uncertain ? "PENDING" : result.status(),
+                uncertain ? result.failureCode() : null, refundId);
         recordRefundTransaction(paymentId, result, amountMinor, currency);
         // Before release the seller share comes out of held earnings; after release, out of the
         // available balance (which may go negative = receivable, recovered by transfer reversal below).
@@ -1029,6 +1036,59 @@ public class OrderLifecycleService {
                         Entry.seller(LedgerService.SELLER_PAYABLE, "CREDIT", sellerId, amount)));
     }
 
+    private static boolean uncertain(RefundResult result) {
+        return "FAILED".equals(result.status()) && StripeErrors.UNCERTAIN.equals(result.failureCode());
+    }
+
+    /**
+     * Resends refunds whose outcome the provider left open (no provider refund id), with the
+     * original idempotency key, while the provider still honours it. A definite answer settles
+     * the refund like a webhook would; after the window the refund stays PENDING for a person
+     * (MarketplaceFinanceAdminService.failures lists it).
+     */
+    public int retryUncertainRefunds() {
+        if (paymentProvider == null || !paymentProvider.available()) {
+            return 0;
+        }
+        int settled = 0;
+        for (UUID refundId : jdbc.queryForList("SELECT id FROM marketplace_refunds WHERE status='PENDING' "
+                + "AND provider_refund_id IS NULL AND created_at>now()-interval '" + RETRY_WINDOW + "' "
+                + "ORDER BY created_at LIMIT 50", UUID.class)) {
+            if (runItem("retry-refund", refundId, () -> retryUncertainRefund(refundId))) {
+                settled++;
+            }
+        }
+        return settled;
+    }
+
+    private boolean retryUncertainRefund(UUID refundId) {
+        Object[] r = jdbc.query("SELECT r.idempotency_key,r.amount_minor,r.seller_order_id,mp.provider_payment_intent_id,"
+                + "r.payment_id,r.currency_code::text FROM marketplace_refunds r JOIN marketplace_payments mp "
+                + "ON mp.id=r.payment_id WHERE r.id=? AND r.status='PENDING' AND r.provider_refund_id IS NULL "
+                + "FOR UPDATE OF r SKIP LOCKED", rs -> rs.next() ? new Object[] {rs.getString(1), rs.getLong(2),
+                        rs.getObject(3, UUID.class), rs.getString(4), rs.getObject(5, UUID.class),
+                        rs.getString(6).trim()} : null, refundId);
+        if (r == null) {
+            return false;
+        }
+        // Same key and same parameters as the first attempt, so the provider returns that refund.
+        String reason = r[2] == null ? "duplicate" : "requested_by_customer";
+        RefundResult result = paymentProvider.refund("refund-" + r[0], (String) r[3], (Long) r[1], reason);
+        if (uncertain(result) || result.providerRefundId() == null && !"FAILED".equals(result.status())) {
+            return false; // still unknown
+        }
+        if (result.providerRefundId() != null) {
+            jdbc.update("UPDATE marketplace_refunds SET provider_refund_id=?,failure_code=NULL,updated_at=now() "
+                    + "WHERE id=?", result.providerRefundId(), refundId);
+            recordRefundTransaction((UUID) r[4], result, (Long) r[1], (String) r[5]);
+            applyRefundOutcome(result.providerRefundId(), result.status(), result.failureCode());
+        } else {
+            // Definite rejection without an id: the refund never happened; undo it like a failed one.
+            applyRefundOutcome(refundId, "FAILED", result.failureCode());
+        }
+        return true;
+    }
+
     private void recordRefundTransaction(UUID paymentId, RefundResult result, long amountMinor, String currency) {
         if (result.providerRefundId() == null) {
             return;
@@ -1055,11 +1115,19 @@ public class OrderLifecycleService {
      */
     @Transactional
     public void applyRefundOutcome(String providerRefundId, String outcome, String failureCode) {
+        UUID id = jdbc.query("SELECT id FROM marketplace_refunds WHERE provider_refund_id=?",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, providerRefundId);
+        if (id != null) {
+            applyRefundOutcome(id, outcome, failureCode);
+        }
+    }
+
+    private void applyRefundOutcome(UUID refundIdToSettle, String outcome, String failureCode) {
         Object[] r = jdbc.query("SELECT id,status,payment_id,seller_order_id,amount_minor,commission_reversal_minor,"
-                + "seller_share_minor,currency_code::text FROM marketplace_refunds WHERE provider_refund_id=? FOR UPDATE",
+                + "seller_share_minor,currency_code::text FROM marketplace_refunds WHERE id=? FOR UPDATE",
                 rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, UUID.class),
                         rs.getObject(4, UUID.class), rs.getLong(5), rs.getLong(6), rs.getObject(7, Long.class),
-                        rs.getString(8).trim()} : null, providerRefundId);
+                        rs.getString(8).trim()} : null, refundIdToSettle);
         if (r == null || !Set.of("REQUESTED", "PENDING").contains((String) r[1])) {
             return;
         }

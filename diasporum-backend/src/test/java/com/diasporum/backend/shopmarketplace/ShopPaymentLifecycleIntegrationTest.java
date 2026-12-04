@@ -719,6 +719,46 @@ class ShopPaymentLifecycleIntegrationTest {
     }
 
     @Test
+    void anUncertainRefundIsBookedAndResentWithTheSameKey() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        provider.refundUncertain.set(1);
+        sellerOrders.cancel(sellerUser, shopId, so, "out of stock");
+
+        assertEquals("PENDING", jdbc.queryForObject("SELECT status FROM marketplace_refunds", String.class));
+        assertNull(jdbc.queryForObject("SELECT provider_refund_id FROM marketplace_refunds", String.class));
+        assertEquals("PROVIDER_UNCERTAIN", jdbc.queryForObject("SELECT failure_code FROM marketplace_refunds",
+                String.class));
+        assertEquals(0, balance("SELLER.PENDING")); // booked as in flight, never paid out
+
+        assertEquals(1, lifecycle.retryUncertainRefunds());
+        assertEquals(0, lifecycle.retryUncertainRefunds()); // settled: nothing left to resend
+        assertEquals(2, provider.refundCalls.get());
+        assertEquals(1, provider.refundAmountByKey.size()); // one key, so one refund at the provider
+        assertEquals("SUCCEEDED", jdbc.queryForObject("SELECT status FROM marketplace_refunds", String.class));
+        assertEquals("re_refund-so-cancel:" + so, jdbc.queryForObject(
+                "SELECT provider_refund_id FROM marketplace_refunds", String.class));
+    }
+
+    @Test
+    void anUncertainRefundTheProviderThenRejectsIsUndone() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        provider.refundUncertain.set(1);
+        sellerOrders.cancel(sellerUser, shopId, so, "out of stock");
+        // The first attempt never reached the provider after all; the resend is rejected.
+        provider.refundsByKey.clear();
+        provider.refundRejections.set(1);
+
+        assertEquals(1, lifecycle.retryUncertainRefunds());
+        assertEquals("FAILED", jdbc.queryForObject("SELECT status FROM marketplace_refunds", String.class));
+        assertEquals(4500, balance("SELLER.PENDING")); // the seller's earnings are back
+        assertEquals(0, balance("PLATFORM.CLEARING"));
+    }
+
+    @Test
     void aDisputedPaymentCannotAlsoBeRefunded() {
         UUID orderId = placeOrder(1);
         pay(orderId);

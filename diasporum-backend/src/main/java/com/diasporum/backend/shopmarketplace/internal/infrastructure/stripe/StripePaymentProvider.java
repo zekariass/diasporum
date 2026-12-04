@@ -6,19 +6,16 @@ import static com.diasporum.backend.shopmarketplace.internal.infrastructure.Prov
 import static com.diasporum.backend.shopmarketplace.internal.infrastructure.ProviderHttp.obj;
 import static com.diasporum.backend.shopmarketplace.internal.infrastructure.ProviderHttp.str;
 
+import com.diasporum.backend.payments.stripe.StripeErrors;
+import com.diasporum.backend.payments.stripe.StripeSignatures;
 import com.diasporum.backend.shopmarketplace.internal.application.PaymentProvider;
 import com.diasporum.backend.shopmarketplace.internal.application.ShopProperties;
 import com.diasporum.backend.shopmarketplace.internal.infrastructure.ProviderHttp;
 import com.diasporum.backend.shopmarketplace.internal.infrastructure.ProviderHttp.ProviderException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Instant;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -30,7 +27,6 @@ import org.springframework.web.server.ResponseStatusException;
  */
 @Component
 public class StripePaymentProvider implements PaymentProvider {
-    private static final long SIGNATURE_TOLERANCE_SECONDS = 300;
 
     private final ShopProperties.Stripe config;
 
@@ -203,7 +199,10 @@ public class StripePaymentProvider implements PaymentProvider {
             return new RefundResult(str(refund.get("id")), "succeeded".equals(status) ? "SUCCEEDED"
                     : "failed".equals(status) || "canceled".equals(status) ? "FAILED" : "PENDING", null);
         } catch (ProviderException e) {
-            return new RefundResult(null, "FAILED", errorCode(e));
+            // 409/429/5xx: Stripe may still execute it; the caller retries with the same key.
+            return new RefundResult(null, "FAILED", transferFailureCode(e));
+        } catch (ResponseStatusException e) {
+            return new RefundResult(null, "FAILED", StripeErrors.UNCERTAIN); // transport error: unknown outcome
         }
     }
 
@@ -227,58 +226,12 @@ public class StripePaymentProvider implements PaymentProvider {
      * releasing the reservation and paying again under a new key (PAY-P2-1).
      */
     public static String transferFailureCode(ProviderException e) {
-        int status = e.status();
-        if (status == 409 || status == 429 || status >= 500 || status <= 0) {
-            return "PROVIDER_UNCERTAIN";
-        }
-        return errorCode(e);
-    }
-
-    private static String errorCode(ProviderException e) {
-        Map<String, Object> error = obj(e.body().get("error"));
-        String code = str(error.get("code"));
-        return code == null ? "provider_error_" + e.status() : code;
+        return StripeErrors.failureCode(e.status(), e.body());
     }
 
     @Override
     public WebhookEvent verifyWebhook(String payload, String signatureHeader) {
-        String secret = config.webhookSecret();
-        if (secret == null || secret.isBlank() || signatureHeader == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "WEBHOOK_SIGNATURE_INVALID");
-        }
-        String timestamp = null;
-        List<String> signatures = new java.util.ArrayList<>();
-        for (String part : signatureHeader.split(",")) {
-            String[] kv = part.trim().split("=", 2);
-            if (kv.length == 2 && "t".equals(kv[0])) {
-                timestamp = kv[1];
-            } else if (kv.length == 2 && "v1".equals(kv[0])) {
-                signatures.add(kv[1]);
-            }
-        }
-        if (timestamp == null || signatures.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "WEBHOOK_SIGNATURE_INVALID");
-        }
-        long ts;
-        try {
-            ts = Long.parseLong(timestamp);
-        } catch (NumberFormatException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "WEBHOOK_SIGNATURE_INVALID");
-        }
-        if (Math.abs(Instant.now().getEpochSecond() - ts) > SIGNATURE_TOLERANCE_SECONDS) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "WEBHOOK_SIGNATURE_EXPIRED");
-        }
-        byte[] expected = hmac(secret, timestamp + "." + payload);
-        boolean match = signatures.stream().anyMatch(sig -> {
-            try {
-                return MessageDigest.isEqual(expected, HexFormat.of().parseHex(sig));
-            } catch (IllegalArgumentException e) {
-                return false;
-            }
-        });
-        if (!match) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "WEBHOOK_SIGNATURE_INVALID");
-        }
+        StripeSignatures.verify(payload, signatureHeader, config.webhookSecrets(), java.time.Clock.systemUTC());
         Map<String, Object> event = ProviderHttp.parse(payload);
         Map<String, Object> data = obj(event.get("data"));
         return new WebhookEvent(str(event.get("id")), str(event.get("type")), str(event.get("account")),
@@ -286,12 +239,6 @@ public class StripePaymentProvider implements PaymentProvider {
     }
 
     public static byte[] hmac(String secret, String value) {
-        try {
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-            return mac.doFinal(value.getBytes(StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
+        return StripeSignatures.hmac(secret, value);
     }
 }
