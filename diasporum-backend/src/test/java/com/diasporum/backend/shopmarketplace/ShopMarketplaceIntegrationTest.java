@@ -219,6 +219,28 @@ class ShopMarketplaceIntegrationTest {
     }
 
     @Test
+    void productAndCartShowListedDeliveryPricesWithoutQuoting() {
+        SellerProduct product = publishedProduct(media(sellerUser));
+        var detail = catalog.product(buyerUser, product.id(), marketCountryId, "USD");
+        var standard = detail.shipping().methods().getFirst();
+        assertTrue(standard.shipsToMarket());
+        assertEquals(500, standard.price().amountMinor());
+
+        // A cheaper method that turns free above 60.00: the cart follows its subtotal.
+        ShippingZoneView zone = shipping.saveZone(sellerUser, shopId, null, "Offers",
+                List.of(marketCountryId));
+        shipping.saveMethod(sellerUser, shopId, zone.id(), null, new ShippingMethodInput(
+                "Saver", "FREE_ABOVE_THRESHOLD", "USD",
+                new ShippingRules(300L, null, 6000L, null, 3, 7)));
+        UUID variantId = product.variants().getFirst().id();
+        Cart cart = carts.add(buyerUser, variantId, 1, marketCountryId, "USD");
+        assertEquals(300, cart.groups().getFirst().deliveryFrom().amountMinor());
+        cart = carts.add(buyerUser, variantId, 1, marketCountryId, "USD");
+        assertEquals(0, cart.groups().getFirst().deliveryFrom().amountMinor());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM checkout_sessions", Integer.class));
+    }
+
+    @Test
     void wishlistTogglesFavourites() {
         SellerProduct product = publishedProduct(media(sellerUser));
         carts.addToWishlist(buyerUser, product.id());

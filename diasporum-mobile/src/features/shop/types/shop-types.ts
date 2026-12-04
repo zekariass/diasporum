@@ -156,7 +156,9 @@ export interface MarketAvailability {
 export interface ShippingSummary {
   handlingMinDays: number | null;
   handlingMaxDays: number | null;
-  methods: { name: string; methodType: string; shipsToMarket: boolean }[];
+  /** price is the listed fixed price to this market; null when it depends on
+   *  weight or carrier. Absent on older backends. */
+  methods: { name: string; methodType: string; shipsToMarket: boolean; price?: Money | null }[];
 }
 
 export interface ProductDetail {
@@ -563,6 +565,9 @@ export interface CartGroup {
   logoUrl: string | null;
   items: CartItem[];
   subtotal: Money;
+  /** Cheapest fixed-price delivery the shop lists; null when none has one.
+   *  Absent on older backends. */
+  deliveryFrom?: Money | null;
 }
 
 export interface Cart {

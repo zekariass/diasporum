@@ -24,7 +24,7 @@ import type { AddressView, CheckoutQuote } from "../types/shop-types";
 import { checkoutIssueMessage, paymentMethodLabel } from "../utils/payment-labels";
 
 export default function CheckoutScreen() {
-  const { market } = useLocalSearchParams<{ market?: string }>();
+  const { market, code: cartCode } = useLocalSearchParams<{ market?: string; code?: string }>();
   const router = useRouter();
   const theme = useTheme();
   const { apiClient } = useSession();
@@ -37,7 +37,8 @@ export default function CheckoutScreen() {
   const [quote, setQuote] = useState<CheckoutQuote | null>(null);
   const [selections, setSelections] = useState<Record<string, string>>({});
   const [discountCode, setDiscountCode] = useState("");
-  const [appliedCodes, setAppliedCodes] = useState<string[]>([]);
+  // A code typed in the cart is applied with the first quote.
+  const [appliedCodes, setAppliedCodes] = useState<string[]>(cartCode ? [cartCode] : []);
   const [loading, setLoading] = useState(true);
   const [quoting, setQuoting] = useState(false);
   const [placing, setPlacing] = useState(false);
@@ -65,13 +66,26 @@ export default function CheckoutScreen() {
   const requote = useCallback(async (nextAddressId: string | null, nextSelections?: Record<string, string>, codes?: string[]) => {
     if (!market || !nextAddressId) return;
     setQuoting(true);
+    const used = codes ?? appliedCodes;
+    const price = (discountCodes: string[]) => api.quote({
+      marketCountryId: market, shippingAddressId: nextAddressId,
+      recipientName: form.recipientName || undefined,
+      shippingSelections: nextSelections ?? selections,
+      discountCodes,
+    });
     try {
-      setQuote(await api.quote({
-        marketCountryId: market, shippingAddressId: nextAddressId,
-        recipientName: form.recipientName || undefined,
-        shippingSelections: nextSelections ?? selections,
-        discountCodes: codes ?? appliedCodes,
-      }));
+      try {
+        setQuote(await price(used));
+      } catch (cause) {
+        const rejected = ApiError.isApiError(cause)
+          && /DISCOUNT/.test(cause.backendCode ?? "") && used.length > 0;
+        if (!rejected) throw cause;
+        // Drop the code just added rather than leaving the order unpriced.
+        const kept = used.slice(0, -1);
+        setAppliedCodes(kept);
+        Alert.alert("Discount code not applied", `“${used[used.length - 1]}” isn't valid for these items.`);
+        setQuote(await price(kept));
+      }
       setError(null);
     } catch (cause) {
       setQuote(null);

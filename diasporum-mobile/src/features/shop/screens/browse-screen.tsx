@@ -1,7 +1,14 @@
+/**
+ * BrowseScreen — Figma "Shop — Discovery".
+ * Route: /(app)/shop/browse
+ * Large title with cart and menu, search, category chips and a two-column grid.
+ * The menu opens the shop drawer (sort, condition, wishlist, orders, sell,
+ * inbox); the app tab bar replaces the marketplace one on this screen.
+ */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Pressable, RefreshControl, TextInput, useWindowDimensions, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
@@ -11,21 +18,31 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
+import { ChoiceChip } from "@/shared/components/social/choice-chip";
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
-import { ShopEmpty, ShopProductCard } from "../components/shop-ui";
+import { useShopUnread } from "../hooks/use-shop-unread";
+import { conditionLabel, ShopEmpty, ShopProductCard } from "../components/shop-ui";
 import { ShopRightDrawer } from "../components/shop-filter-drawers";
 import { communitySearchFilter } from "../utils/shop-communities";
 import { useNavigationDrawers } from "@/core/navigation/drawer-context";
 import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
-import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
+import { AppTabBar } from "@/core/navigation/app-tab-bar";
 import type { Category, ProductCard } from "../types/shop-types";
 import { SponsoredCard } from "@/features/ads/components/sponsored-card";
 import { sponsoredRowKey, useSponsoredList } from "@/features/ads/hooks/use-sponsored-list";
 
 type ProductPair = readonly ProductCard[];
 const pairKey = (pair: ProductPair) => pair.map((p) => p.id).join("+");
+
+const SORT_LABELS: Record<string, string> = {
+  NEWEST: "Newest",
+  POPULAR: "Popular",
+  PRICE_ASC: "Price ↑",
+  PRICE_DESC: "Price ↓",
+};
 
 /** Two products per grid row, so full-width ads can sit between rows. */
 export function pairProducts(items: readonly ProductCard[]): ProductPair[] {
@@ -34,7 +51,6 @@ export function pairProducts(items: readonly ProductCard[]): ProductPair[] {
   return pairs;
 }
 
-/** Browse tab — full search with category, condition, price and sort filters. */
 export default function BrowseScreen() {
   const router = useRouter();
   const theme = useTheme();
@@ -46,7 +62,8 @@ export default function BrowseScreen() {
   const [myCommunity, setMyCommunity] = useState(false);
   const communityId = communitySearchFilter(myCommunity, activeCommunityId);
   const { width } = useWindowDimensions();
-  const cardWidth = (width - 16 * 2 - 12) / 2;
+  const cardWidth = (width - Spacing.three * 2 - 12) / 2;
+  const searchRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const [q, setQ] = useState("");
   const [submitted, setSubmitted] = useState("");
@@ -76,8 +93,20 @@ export default function BrowseScreen() {
       }}
     />,
   );
+  const unread = useShopUnread();
+  const [cartCount, setCartCount] = useState(0);
+  useFocusEffect(
+    useCallback(() => {
+      let live = true;
+      api.cartCount()
+        .then((r) => { if (live) setCartCount(r.count ?? 0); })
+        .catch(() => {});
+      return () => { live = false; };
+    }, [api]),
+  );
+
   const [cursor, setCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const loadingRef = useRef(false);
@@ -114,6 +143,7 @@ export default function BrowseScreen() {
       if (!market) return;
       setItems([]);
       setCursor(null);
+      setLoading(true);
       void load();
     });
   }, [market, load]);
@@ -129,89 +159,144 @@ export default function BrowseScreen() {
     (product.favourited ? api.unfavourite(product.id) : api.favourite(product.id)).catch(() => {});
   }, [api]);
 
+  const heading = submitted
+    ? `Results for “${submitted}”`
+    : myCommunity
+      ? "From sellers in your community"
+      : market
+        ? `For sale in ${market.countryName}`
+        : "For sale";
+
   return (
-    <ThemedView style={{ flex: 1 }}>
-      <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
-        <View style={{ padding: 16, paddingBottom: 8, gap: 12 }}>
-          <ThemedText style={TextStyles.largeTitle}>Shop</ThemedText>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <NavBackCluster />
-          <View style={{
-            flex: 1, flexDirection: "row", alignItems: "center", gap: 8,
-            backgroundColor: theme.surface, borderColor: theme.borderDefault, borderWidth: 1,
-            borderRadius: 12, paddingHorizontal: 12,
-          }}>
-            <Ionicons name="search" size={18} color={theme.textSecondary} />
-            <TextInput
-              value={q}
-              onChangeText={setQ}
-              onSubmitEditing={() => setSubmitted(q.trim())}
-              placeholder="Search items and brands"
-              placeholderTextColor={theme.textMuted}
-              returnKeyType="search"
-              autoCapitalize="none"
-              style={{ flex: 1, paddingVertical: 11, color: theme.text, fontSize: 15 }}
-            />
-            {q.length > 0 && (
-              <Ionicons name="close-circle" size={18} color={theme.textMuted}
-                onPress={() => { setQ(""); setSubmitted(""); }} />
-            )}
-          </View>
-          </View>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-            <DrawerButton
-              icon="grid-outline"
-              label="Categories"
-              activeCount={categoryId ? 1 : 0}
+    <ThemedView style={styles.root}>
+      <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
+        <View style={styles.topBar}>
+          <ThemedText style={TextStyles.largeTitle} accessibilityRole="header">Shop</ThemedText>
+          <View style={styles.topActions}>
+            <Pressable
+              onPress={() => router.push("/(app)/shop/cart" as never)}
+              accessibilityRole="button"
+              accessibilityLabel={cartCount > 0 ? `Cart, ${cartCount} items` : "Cart"}
+              style={styles.iconBtn}
+            >
+              <Ionicons name="cart-outline" size={22} color={theme.text} />
+              {cartCount > 0 ? (
+                <View style={[styles.badge, { backgroundColor: theme.brand }]}>
+                  <ThemedText style={[TextStyles.badge, { color: theme.textOnBrand }]}>
+                    {cartCount > 99 ? "99+" : cartCount}
+                  </ThemedText>
+                </View>
+              ) : null}
+            </Pressable>
+            <Pressable
               onPress={openRight}
-            />
-            <DrawerButton
-              icon="options-outline"
-              label="Filter & Sort"
-              activeCount={(condition ? 1 : 0) + (sort !== "RELEVANCE" ? 1 : 0)}
-              onPress={openRight}
-            />
-            {activeCommunityId ? (
-              <Pressable
-                onPress={() => setMyCommunity((on) => !on)}
-                accessibilityRole="switch"
-                accessibilityState={{ checked: myCommunity }}
-                accessibilityLabel="Only shops in my community"
-                style={({ pressed }) => [{
-                  flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 999,
-                  paddingHorizontal: 14, paddingVertical: 9,
-                  backgroundColor: myCommunity ? theme.inverseBackground : theme.surface,
-                  borderWidth: 1, borderColor: myCommunity ? theme.inverseBackground : theme.borderDefault,
-                }, pressed && { opacity: 0.85 }]}
-              >
-                <Ionicons name="people-outline" size={16}
-                  color={myCommunity ? theme.inverseText : theme.text} />
-                <ThemedText style={{ fontSize: 13, fontWeight: "600",
-                  color: myCommunity ? theme.inverseText : theme.text }}>
-                  My community
-                </ThemedText>
-              </Pressable>
-            ) : null}
+              accessibilityRole="button"
+              accessibilityLabel={unread > 0 ? `Filters and shop menu, ${unread} unread messages` : "Filters and shop menu"}
+              style={styles.iconBtn}
+            >
+              <Ionicons name="options-outline" size={22} color={theme.text} />
+              {unread > 0 ? <View style={[styles.dot, { backgroundColor: theme.brand }]} /> : null}
+            </Pressable>
           </View>
         </View>
+
+        <Pressable
+          onPress={() => searchRef.current?.focus()}
+          accessible={false}
+          style={[styles.search, { backgroundColor: theme.surface }]}
+        >
+          <Ionicons name="search-outline" size={18} color={theme.textSecondary} />
+          <TextInput
+            ref={searchRef}
+            value={q}
+            onChangeText={setQ}
+            onSubmitEditing={() => setSubmitted(q.trim())}
+            placeholder="Search products and sellers"
+            placeholderTextColor={theme.textMuted}
+            accessibilityLabel="Search products and sellers"
+            returnKeyType="search"
+            autoCapitalize="none"
+            style={[styles.searchInput, { color: theme.text }]}
+          />
+          {q.length > 0 && (
+            <Pressable
+              onPress={() => { setQ(""); setSubmitted(""); }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
+              <Ionicons name="close-circle" size={18} color={theme.textMuted} />
+            </Pressable>
+          )}
+        </Pressable>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipRow}
+          style={styles.chips}
+        >
+          <ChoiceChip label="All" selected={categoryId === null} onPress={() => setCategoryId(null)} />
+          {activeCommunityId ? (
+            <ChoiceChip
+              label="My community"
+              icon="people-outline"
+              selected={myCommunity}
+              accessibilityLabel="Only shops in my community"
+              onPress={() => setMyCommunity((on) => !on)}
+            />
+          ) : null}
+          {condition ? (
+            <ChoiceChip
+              label={conditionLabel(condition)}
+              selected
+              trailingIcon="close"
+              accessibilityLabel={`Remove ${conditionLabel(condition)} filter`}
+              onPress={() => setCondition(null)}
+            />
+          ) : null}
+          {SORT_LABELS[sort] ? (
+            <ChoiceChip
+              label={SORT_LABELS[sort]}
+              selected
+              trailingIcon="close"
+              accessibilityLabel={`Remove ${SORT_LABELS[sort]} sort`}
+              onPress={() => setSort("RELEVANCE")}
+            />
+          ) : null}
+          {categories.map((c) => (
+            <ChoiceChip
+              key={c.id}
+              label={c.name}
+              selected={categoryId === c.id}
+              onPress={() => setCategoryId(categoryId === c.id ? null : c.id)}
+            />
+          ))}
+        </ScrollView>
+
         <FlatList
           data={sponsored.rows}
           keyExtractor={sponsoredRowKey}
           onViewableItemsChanged={sponsored.onViewableItemsChanged}
           viewabilityConfig={sponsored.viewabilityConfig}
-          contentContainerStyle={{ padding: 16, gap: 12, paddingTop: 4, paddingBottom: 100 }}
+          contentContainerStyle={styles.list}
           refreshControl={<RefreshControl refreshing={refreshing}
             onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.primary} />}
           onEndReachedThreshold={0.5}
           onEndReached={() => { if (cursor) void load(cursor); }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="none"
+          ListHeaderComponent={
+            items.length > 0 ? (
+              <ThemedText style={styles.heading} accessibilityRole="header">{heading}</ThemedText>
+            ) : undefined
+          }
           renderItem={({ item: row }) =>
             row.kind === "ad" ? (
               <SponsoredCard slot={row.slot} onPress={sponsored.open}
                 style={{ marginHorizontal: 0, marginVertical: 0 }} />
             ) : (
-              <View style={{ flexDirection: "row", gap: 12 }}>
+              <View style={styles.pair}>
                 {row.item.map((item) => (
                   <ShopProductCard key={item.id} product={item} width={cardWidth}
                     onPress={() => router.push(`/(app)/shop/product/${item.id}?market=${market?.countryId}` as never)}
@@ -221,7 +306,7 @@ export default function BrowseScreen() {
             )
           }
           ListEmptyComponent={
-            loading ? <></> : error ? (
+            loading ? undefined : error ? (
               <ErrorState message={error} onRetry={() => void load()} />
             ) : (
               <ShopEmpty icon="search" title="No results"
@@ -232,47 +317,50 @@ export default function BrowseScreen() {
           }
         />
       </SafeAreaView>
+      <AppTabBar active="discover" />
     </ThemedView>
   );
 }
 
-/** Pill button that opens a filter drawer; badge shows the active filter count. */
-function DrawerButton({
-  icon,
-  label,
-  activeCount,
-  onPress,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  label: string;
-  activeCount: number;
-  onPress: () => void;
-}) {
-  
-  const theme = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      style={({ pressed }) => [{
-        flexDirection: "row", alignItems: "center", gap: 6,
-        backgroundColor: theme.surface, borderRadius: 999, borderWidth: 1, borderColor: theme.borderDefault,
-        paddingHorizontal: 14, paddingVertical: 9,
-      }, pressed && { opacity: 0.85 }]}
-    >
-      <Ionicons name={icon} size={16} color={theme.text} />
-      <ThemedText style={{ fontSize: 13, fontWeight: "600", color: theme.text }}>{label}</ThemedText>
-      {activeCount > 0 && (
-        <View style={{
-          minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5,
-          backgroundColor: theme.brand, alignItems: "center", justifyContent: "center",
-        }}>
-          <ThemedText style={{ fontSize: 11, fontWeight: "800", color: theme.textOnBrand }}>
-            {activeCount}
-          </ThemedText>
-        </View>
-      )}
-    </Pressable>
-  );
-}
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  topBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    height: 56,
+    paddingLeft: Spacing.three,
+    paddingRight: Spacing.two,
+  },
+  topActions: { flexDirection: "row", alignItems: "center" },
+  iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  badge: {
+    position: "absolute",
+    top: 4,
+    right: 2,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 3,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  dot: { position: "absolute", top: 10, right: 9, width: 8, height: 8, borderRadius: 4 },
+  search: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.two,
+    height: 40,
+    marginHorizontal: Spacing.three,
+    marginTop: 4,
+    marginBottom: 12,
+    paddingHorizontal: 12,
+    borderRadius: BorderRadius.full,
+  },
+  searchInput: { flex: 1, padding: 0, ...TextStyles.body, lineHeight: 20 },
+  chips: { flexGrow: 0 },
+  chipRow: { flexDirection: "row", gap: Spacing.two, paddingHorizontal: Spacing.three },
+  list: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.four, gap: Spacing.three },
+  heading: { ...TextStyles.headline, paddingTop: 20 },
+  pair: { flexDirection: "row", gap: 12 },
+});
