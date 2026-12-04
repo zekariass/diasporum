@@ -53,10 +53,13 @@ public class BillingCheckoutService {
     private final TaxonomyApi taxonomy;
     private final MediaApi media;
     private final ObjectMapper mapper;
+    private final com.diasporum.backend.payments.PaymentsApi payments;
 
     public BillingCheckoutService(BillingPurchaseRepository purchases,
             CountryBillingRepository config, PaymentProviderRegistry registry,
-            IdentityApi identity, TaxonomyApi taxonomy, MediaApi media, ObjectMapper mapper) {
+            IdentityApi identity, TaxonomyApi taxonomy, MediaApi media, ObjectMapper mapper,
+            com.diasporum.backend.payments.PaymentsApi payments) {
+        this.payments = payments;
         this.purchases = purchases;
         this.config = config;
         this.registry = registry;
@@ -100,6 +103,7 @@ public class BillingCheckoutService {
         var usable = config.capabilities(countryId).stream()
                 .filter(ProviderCapability::enabled)
                 .filter(ProviderCapability::providerActive)
+                .filter(c -> payments.providerOperational(c.providerKey()))
                 .filter(this::adapterUsable)
                 .toList();
         var prices = preferCountrySpecific(config.purchasableOptions(countryId,
@@ -320,7 +324,8 @@ public class BillingCheckoutService {
         ProviderCapability capability = config.capability(normalized(providerKey), countryId)
                 .orElseThrow(() -> error(HttpStatus.CONFLICT,
                         "PAYMENT_PROVIDER_NOT_AVAILABLE"));
-        if (!capability.enabled() || !capability.providerActive()) {
+        if (!capability.enabled() || !capability.providerActive()
+                || !payments.providerOperational(capability.providerKey())) {
             throw error(HttpStatus.CONFLICT, "PAYMENT_PROVIDER_NOT_AVAILABLE");
         }
         if (!capability.supportsArrangement(price.billingArrangement())) {

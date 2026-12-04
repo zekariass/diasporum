@@ -129,6 +129,23 @@ class CountryBillingIntegrationTest {
                 "BANK_TRANSFER", "BANK_TRANSFER", idempotencyKey);
     }
 
+    @Test
+    void aProviderSuspendedInThePaymentsConsoleIsNotOfferedForSubscriptions() {
+        configureEthiopiaPrepaid();
+        UUID price = silverPrepaidPrice(ethiopia, "ETB", "MONTH", 1, "300.00");
+        assertFalse(checkout.options(buyer, null).options().isEmpty());
+
+        jdbc.update("UPDATE payment_providers SET operational_status='SUSPENDED' WHERE provider_key='BANK_TRANSFER'");
+        try {
+            assertTrue(checkout.options(buyer, null).options().isEmpty());
+            var e = assertThrows(ResponseStatusException.class,
+                    () -> checkout.checkout(buyer, prepaidRequest(price, "suspended-provider")));
+            assertEquals("PAYMENT_PROVIDER_NOT_AVAILABLE", e.getReason());
+        } finally {
+            jdbc.update("UPDATE payment_providers SET operational_status='OPERATIONAL' WHERE provider_key='BANK_TRANSFER'");
+        }
+    }
+
     /** Runs the full manual flow: checkout, submit proof, admin verifies. */
     private BillingCheckoutService.CheckoutResult payManually(UUID priceId, String key) {
         var result = checkout.checkout(buyer, prepaidRequest(priceId, key));
