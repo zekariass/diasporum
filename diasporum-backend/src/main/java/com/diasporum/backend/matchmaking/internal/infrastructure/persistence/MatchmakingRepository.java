@@ -32,6 +32,16 @@ public class MatchmakingRepository {
     private static final UUID ZERO_UUID = new UUID(0, 0);
     private final JdbcTemplate jdbc;
 
+    /** Anonymous aliases for dating profiles, keyed by user id (missing profiles omitted). */
+    public java.util.Map<UUID, String> aliases(java.util.Collection<UUID> userIds) {
+        if (userIds == null || userIds.isEmpty()) return java.util.Map.of();
+        var out = new java.util.HashMap<UUID, String>();
+        jdbc.query("SELECT user_id,anonymous_alias FROM matchmaking_profiles WHERE user_id = ANY(?)",
+                rs -> { out.put(rs.getObject(1, UUID.class), rs.getString(2)); },
+                (Object) userIds.toArray(new UUID[0]));
+        return out;
+    }
+
     public MatchmakingRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }

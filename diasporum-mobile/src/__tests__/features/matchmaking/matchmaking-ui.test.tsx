@@ -1930,7 +1930,7 @@ describe("Rewind, safety actions, blocked members and photo gallery", () => {
 
     await waitFor(() =>
       expect(mockClient.post).toHaveBeenCalledWith(
-        "/api/v1/social/blocks/u2",
+        "/api/v1/matchmaking/blocks/u2",
         {},
         AUTH,
       ),
@@ -1962,7 +1962,7 @@ describe("Rewind, safety actions, blocked members and photo gallery", () => {
     await fireEvent.press(screen.getByLabelText("Confirm block"));
     await waitFor(() =>
       expect(mockClient.post).toHaveBeenCalledWith(
-        "/api/v1/social/blocks/u2",
+        "/api/v1/matchmaking/blocks/u2",
         {},
         AUTH,
       ),
@@ -1991,7 +1991,7 @@ describe("Rewind, safety actions, blocked members and photo gallery", () => {
 
     await waitFor(() => expect(screen.queryByText("Sam")).toBeNull());
     expect(mockClient.delete).toHaveBeenCalledWith(
-      "/api/v1/social/blocks/u3",
+      "/api/v1/matchmaking/blocks/u3",
       AUTH,
     );
     expect(screen.getByText("Lia")).toBeTruthy();

@@ -183,6 +183,26 @@ public class SocialService {
                 actor, target, target, actor);
     }
 
+    /** Reason marking blocks made from anonymous dating; hidden from named block lists. */
+    public static final String MATCHMAKING_BLOCK_REASON = "MATCHMAKING_ANONYMOUS";
+
+    @Transactional
+    public void blockFromMatchmaking(UUID actor, UUID target) {
+        requireNotSelf(actor, target, "BLOCK");
+        requireTarget(target);
+        jdbc.update("INSERT INTO user_blocks(blocker_user_id,blocked_user_id,reason)"
+                + " VALUES(?,?,?) ON CONFLICT DO NOTHING", actor, target, MATCHMAKING_BLOCK_REASON);
+        jdbc.update("DELETE FROM user_follows WHERE (follower_user_id=? AND"
+                + " followed_user_id=?) OR (follower_user_id=? AND followed_user_id=?)",
+                actor, target, target, actor);
+    }
+
+    public List<UUID> matchmakingBlocked(UUID actor, int limit) {
+        return jdbc.queryForList("SELECT blocked_user_id FROM user_blocks WHERE blocker_user_id=?"
+                + " AND reason=? ORDER BY created_at DESC LIMIT ?", UUID.class, actor,
+                MATCHMAKING_BLOCK_REASON, limit);
+    }
+
     public void unblock(UUID actor, UUID target) {
         jdbc.update("DELETE FROM user_blocks WHERE blocker_user_id=?"
                 + " AND blocked_user_id=?", actor, target);
@@ -194,9 +214,11 @@ public class SocialService {
     }
 
     public List<UUID> blocked(UUID userId, int page, int size) {
+        // Dating blocks are excluded: this list is shown with names and avatars.
         return jdbc.queryForList("SELECT blocked_user_id FROM user_blocks WHERE"
-                + " blocker_user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?",
-                UUID.class, userId, size, page * size);
+                + " blocker_user_id=? AND reason IS DISTINCT FROM ?"
+                + " ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                UUID.class, userId, MATCHMAKING_BLOCK_REASON, size, page * size);
     }
 
     // ---- queries ----

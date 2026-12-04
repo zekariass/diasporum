@@ -60,6 +60,18 @@ public interface SocialApi {
     List<UUID> blockedIds(UUID userId);
 
     /**
+     * Blocks {@code target} on behalf of an anonymous dating interaction. The block
+     * is enforced like any other, but it is left out of the social block list (which
+     * shows names), so blocking can never be used to unmask a dating profile.
+     */
+    void blockFromMatchmaking(UUID actor, UUID target);
+
+    /** Users {@code actor} blocked through dating, newest first. */
+    List<UUID> matchmakingBlockedIds(UUID actor);
+
+    void unblock(UUID actor, UUID target);
+
+    /**
      * Establish the durable friendship for a matchmaking match. This is
      * idempotent, race-safe and independent of directional follow edges.
      * Unmatching deliberately has no friendship-dissolution operation.

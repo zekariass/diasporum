@@ -8,9 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -121,6 +123,7 @@ class MatchmakingModuleIntegrationTest {
     @Autowired CancelLikeService cancelLikes;
     @Autowired RewindSwipeService rewinds;
     @Autowired MatchService matches;
+    @Autowired com.diasporum.backend.matchmaking.internal.application.CandidateHandles handles;
     @Autowired UnmatchService unmatches;
     @Autowired MessagingService messagingService;
     @Autowired ConversationMatchProjection matchProjection;
@@ -288,7 +291,8 @@ class MatchmakingModuleIntegrationTest {
 
         mvc.perform(get("/api/v1/matchmaking/discover").with(authentication(auth(u1))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].userId").value(u2.toString()))
+                // The wire id is u1's handle for u2, never u2's user id.
+                .andExpect(jsonPath("$.items[0].userId").value(handles.toHandle(u1, u2).toString()))
                 .andExpect(jsonPath("$.items[0].dateOfBirth").doesNotExist())
                 .andExpect(jsonPath("$.items[0].addressId").doesNotExist())
                 .andExpect(jsonPath("$.items[0].photoMediaId").doesNotExist())
@@ -755,7 +759,8 @@ class MatchmakingModuleIntegrationTest {
         activate(u1, "FEMALE");
         activate(u2, "MALE");
         assertThrows(ResponseStatusException.class, () -> profiles.save(u1, profile("FEMALE", "DRAFT")));
-        mvc.perform(post("/api/v1/social/blocks/{id}", u2).with(authentication(auth(u1))))
+        mvc.perform(post("/api/v1/matchmaking/blocks/{id}", handles.toHandle(u1, u2))
+                        .with(authentication(auth(u1))))
                 .andExpect(status().isOk());
         assertNotNull(matches.reportProfile(u1, u2, "HARASSMENT", "Please investigate"));
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM reports WHERE target_id=?",
@@ -867,17 +872,64 @@ class MatchmakingModuleIntegrationTest {
                 .andExpect(jsonPath("$.userId").value(u1.toString()));
         mvc.perform(post("/api/v1/matchmaking/swipes").with(authentication(auth(u1)))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"targetUserId\":\"" + u2 + "\",\"action\":\"LIKE\"}"))
+                        .content("{\"targetUserId\":\"" + handles.toHandle(u1, u2)
+                                + "\",\"action\":\"LIKE\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.matched").value(false));
         mvc.perform(post("/api/v1/matchmaking/swipes").with(authentication(auth(u2)))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"targetUserId\":\"" + u1 + "\",\"action\":\"LIKE\"}"))
+                        .content("{\"targetUserId\":\"" + handles.toHandle(u2, u1)
+                                + "\",\"action\":\"LIKE\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.matched").value(true))
                 .andExpect(jsonPath("$.matchId").exists())
                 .andExpect(jsonPath("$.conversationId").exists());
         assertEquals(1, count("matchmaking_matches"));
+    }
+
+    @Test
+    void candidateHandlesHideIdentityFromEveryOtherEndpoint() throws Exception {
+        activate(u1, "FEMALE");
+        activate(u2, "MALE");
+        UUID handle = handles.toHandle(u1, u2);
+        assertNotEquals(u2, handle);
+        assertNotEquals(handle, handles.toHandle(u3Viewer(), u2), "handles are per viewer");
+        assertEquals(u2, handles.fromHandle(u1, handle));
+        assertNotEquals(u2, handles.fromHandle(u3Viewer(), handle), "another viewer cannot decode it");
+
+        // The handle opens the candidate inside Dating ...
+        mvc.perform(get("/api/v1/matchmaking/profiles/{id}", handle).with(authentication(auth(u1))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value(handle.toString()));
+        // ... but is not a user id anywhere else.
+        mvc.perform(get("/api/v1/social/profiles/{id}", handle).with(authentication(auth(u1))))
+                .andExpect(status().is4xxClientError());
+        // Sending the real user id to Dating no longer resolves the candidate.
+        mvc.perform(get("/api/v1/matchmaking/profiles/{id}", u2).with(authentication(auth(u1))))
+                .andExpect(status().is4xxClientError());
+
+        // A dating block is enforced but stays out of the named social block list.
+        mvc.perform(post("/api/v1/matchmaking/blocks/{id}", handle).with(authentication(auth(u1))))
+                .andExpect(status().isOk());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM user_blocks WHERE blocker_user_id=?"
+                + " AND blocked_user_id=?", Integer.class, u1, u2));
+        mvc.perform(get("/api/v1/social/blocks").with(authentication(auth(u1))))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString(u2.toString()))));
+        mvc.perform(get("/api/v1/matchmaking/blocked").with(authentication(auth(u1))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(handle.toString()))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString(u2.toString()))));
+        mvc.perform(delete("/api/v1/matchmaking/blocks/{id}", handle).with(authentication(auth(u1))))
+                .andExpect(status().isNoContent());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM user_blocks WHERE blocker_user_id=?",
+                Integer.class, u1));
+    }
+
+    private UUID u3Viewer() {
+        return UUID.fromString("00000000-0000-0000-0000-0000000000a3");
     }
 
     // ---------------- V44: erasure + reversible system suspensions ----------------

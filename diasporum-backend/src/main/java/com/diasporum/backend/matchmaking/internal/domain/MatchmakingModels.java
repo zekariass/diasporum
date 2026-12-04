@@ -112,6 +112,16 @@ public final class MatchmakingModels {
             String religionImportance, Boolean willingToRelocate,
             String verificationStatus, String bio, String publicLocation,
             List<String> interests, List<String> languages) {
+
+        /** Same profile with a different identifier (e.g. the viewer's candidate handle). */
+        public PublicProfileView withUserId(UUID id) {
+            return new PublicProfileView(id, displayName, photoUrl, photos, nameRevealed, genderKey,
+                    age, nationalityCountryId, religionId, educationLevel, occupation,
+                    relationshipIntention, maritalStatus, hasChildren, wantsChildren, smoking,
+                    drinking, activityLevel, heightCm, marriageTimeline, longDistanceRelationship,
+                    religionImportance, willingToRelocate, verificationStatus, bio, publicLocation,
+                    interests, languages);
+        }
     }
 
     public record MatchRow(UUID id, UUID userAId, UUID userBId, String status,

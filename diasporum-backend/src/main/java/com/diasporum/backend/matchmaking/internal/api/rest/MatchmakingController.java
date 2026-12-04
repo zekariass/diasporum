@@ -1,6 +1,7 @@
 package com.diasporum.backend.matchmaking.internal.api.rest;
 
 import com.diasporum.backend.matchmaking.internal.application.CancelLikeService;
+import com.diasporum.backend.matchmaking.internal.application.CandidateHandles;
 import com.diasporum.backend.matchmaking.internal.application.DiscoveryService;
 import com.diasporum.backend.matchmaking.internal.application.EligibilityService;
 import com.diasporum.backend.matchmaking.internal.application.MatchService;
@@ -61,12 +62,15 @@ public class MatchmakingController {
     private final UnmatchService unmatches;
     private final ReferenceDataService referenceData;
     private final MatchmakingPhotoService photoService;
+    private final CandidateHandles handles;
 
     public MatchmakingController(MatchmakingProfileService profiles,
             EligibilityService eligibility, PreferenceService preferences, DiscoveryService discovery,
             RecordSwipeService swipes, CancelLikeService cancelLikes,
             RewindSwipeService rewinds, MatchService matches, UnmatchService unmatches,
-            ReferenceDataService referenceData, MatchmakingPhotoService photoService) {
+            ReferenceDataService referenceData, MatchmakingPhotoService photoService,
+            CandidateHandles handles) {
+        this.handles = handles;
         this.profiles = profiles;
         this.photoService = photoService;
         this.eligibility = eligibility;
@@ -194,7 +198,22 @@ public class MatchmakingController {
     /** Profile summaries of users the caller blocked (management view). */
     @GetMapping("/blocked")
     public Map<String, Object> blocked(@AuthenticationPrincipal DiasporumUserPrincipal principal) {
-        return Map.of("items", matches.blockedUsers(principal.userId()));
+        return Map.of("items", matches.blockedUsers(principal.userId(), handles));
+    }
+
+    /** Blocks a candidate by handle. Enforced everywhere; never listed with a name. */
+    @PostMapping("/blocks/{handle}")
+    public Map<String, Object> block(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID handle) {
+        matches.block(principal.userId(), handles.fromHandle(principal.userId(), handle));
+        return Map.of("blocked", true);
+    }
+
+    @DeleteMapping("/blocks/{handle}")
+    public ResponseEntity<Void> unblock(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID handle) {
+        matches.unblock(principal.userId(), handles.fromHandle(principal.userId(), handle));
+        return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping("/profile")
@@ -222,33 +241,39 @@ public class MatchmakingController {
     public Page<PublicProfileView> discover(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int limit) {
-        return discovery.discover(principal.userId(), cursor, limit);
+        return masked(principal.userId(), discovery.discover(principal.userId(), cursor, limit));
     }
+
+    // Candidate ids are per-viewer handles on the wire (CandidateHandles): every
+    // {targetUserId} below is a handle, decoded for the authenticated viewer only.
 
     @GetMapping("/profiles/{targetUserId}")
     public PublicProfileView candidate(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID targetUserId) {
-        return discovery.profile(principal.userId(), targetUserId);
+        UUID viewer = principal.userId();
+        return masked(viewer, discovery.profile(viewer, handles.fromHandle(viewer, targetUserId)));
     }
 
     @PostMapping("/profiles/{targetUserId}/report")
     public ResponseEntity<Map<String, UUID>> reportProfile(
             @AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID targetUserId, @Valid @RequestBody ReportRequest request) {
-        UUID id = matches.reportProfile(principal.userId(), targetUserId, request.reason(), request.details());
+        UUID id = matches.reportProfile(principal.userId(),
+                handles.fromHandle(principal.userId(), targetUserId), request.reason(), request.details());
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", id));
     }
 
     @PostMapping("/swipes")
     public SwipeResult swipe(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @Valid @RequestBody SwipeRequest request) {
-        return swipes.record(principal.userId(), request.targetUserId(), request.action());
+        return swipes.record(principal.userId(),
+                handles.fromHandle(principal.userId(), request.targetUserId()), request.action());
     }
 
     @DeleteMapping("/likes/{targetUserId}")
     public SwipeResult cancelLike(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID targetUserId) {
-        return cancelLikes.cancel(principal.userId(), targetUserId);
+        return cancelLikes.cancel(principal.userId(), handles.fromHandle(principal.userId(), targetUserId));
     }
 
     @PostMapping("/rewind")
@@ -261,27 +286,29 @@ public class MatchmakingController {
             @AuthenticationPrincipal DiasporumUserPrincipal principal,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int limit) {
-        return discovery.receivedLikes(principal.userId(), cursor, limit);
+        return masked(principal.userId(), discovery.receivedLikes(principal.userId(), cursor, limit));
     }
 
     @GetMapping("/likes/sent")
     public Page<PublicProfileView> sentLikes(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int limit) {
-        return discovery.sentLikes(principal.userId(), cursor, limit);
+        return masked(principal.userId(), discovery.sentLikes(principal.userId(), cursor, limit));
     }
 
     @GetMapping("/matches")
     public Page<MatchView> matches(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int limit) {
-        return matches.matches(principal.userId(), cursor, limit);
+        Page<MatchView> page = matches.matches(principal.userId(), cursor, limit);
+        return new Page<>(page.items().stream().map(m -> masked(principal.userId(), m)).toList(),
+                page.nextCursor());
     }
 
     @GetMapping("/matches/{matchId}")
     public MatchView match(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID matchId) {
-        return matches.detail(principal.userId(), matchId);
+        return masked(principal.userId(), matches.detail(principal.userId(), matchId));
     }
 
     @PostMapping("/matches/{matchId}/report")
@@ -295,7 +322,22 @@ public class MatchmakingController {
     @PostMapping("/matches/{matchId}/unmatch")
     public MatchView unmatch(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID matchId, @Valid @RequestBody(required = false) UnmatchRequest request) {
-        return unmatches.unmatch(principal.userId(), matchId,
-                request == null ? null : request.reason());
+        return masked(principal.userId(), unmatches.unmatch(principal.userId(), matchId,
+                request == null ? null : request.reason()));
+    }
+
+    private PublicProfileView masked(UUID viewer, PublicProfileView profile) {
+        return profile == null ? null : profile.withUserId(handles.toHandle(viewer, profile.userId()));
+    }
+
+    private Page<PublicProfileView> masked(UUID viewer, Page<PublicProfileView> page) {
+        return new Page<>(page.items().stream().map(p -> masked(viewer, p)).toList(), page.nextCursor());
+    }
+
+    /** A live match reveals the other member; anything else keeps the handle. */
+    private MatchView masked(UUID viewer, MatchView match) {
+        if (match == null || match.other() == null || "MATCHED".equals(match.status())) return match;
+        return new MatchView(match.id(), match.status(), masked(viewer, match.other()),
+                match.matchedAt(), match.closedAt(), match.conversationId());
     }
 }

@@ -13,6 +13,15 @@ public interface NotificationsApi {
             String targetType, UUID targetId, String dedupeKey);
 
     /**
+     * A dating like. Eligibility, compatibility and block checks run against the
+     * real {@code likerUserId}, but the stored and delivered target is
+     * {@code likerHandle} — the recipient's pseudonym for the liker — so the
+     * notification never reveals who liked them before a match.
+     */
+    void notifyMatchmakingLike(UUID recipientUserId, UUID likerUserId, UUID likerHandle,
+            String title, String body, String dedupeKey);
+
+    /**
      * Social notification caused by {@code actorUserId} (follow, comment,
      * reaction, message). Never created for oneself or across a block in
      * either direction, and later hidden from the inbox if a block appears.
