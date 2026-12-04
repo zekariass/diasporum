@@ -228,3 +228,6 @@ export const BrandPalette = {
 export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
 export type ThemeTokens = { [K in ThemeColor]: string };
 export type ColorScheme = 'light' | 'dark';
+
+/** Shadow ink for Figma elevation tokens (same in both themes). */
+export const ShadowColor = '#14121A';

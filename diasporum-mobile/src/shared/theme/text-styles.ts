@@ -10,14 +10,16 @@ import { StyleSheet } from "react-native";
 import { Fonts } from "@/constants/theme";
 
 export const TextStyles = StyleSheet.create({
-  largeTitle: { fontFamily: Fonts.bold, fontSize: 28, lineHeight: 34 },
-  title: { fontFamily: Fonts.bold, fontSize: 22, lineHeight: 28 },
-  headline: { fontFamily: Fonts.semiBold, fontSize: 17, lineHeight: 22 },
-  postBodyFocus: { fontFamily: Fonts.regular, fontSize: 17, lineHeight: 25 },
+  largeTitle: { fontFamily: Fonts.bold, fontSize: 28, lineHeight: 34, letterSpacing: -0.6 },
+  title: { fontFamily: Fonts.bold, fontSize: 22, lineHeight: 28, letterSpacing: -0.4 },
+  headline: { fontFamily: Fonts.semiBold, fontSize: 17, lineHeight: 22, letterSpacing: -0.2 },
+  postBodyFocus: { fontFamily: Fonts.regular, fontSize: 17, lineHeight: 25, letterSpacing: -0.1 },
   postBody: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 22 },
   name: { fontFamily: Fonts.semiBold, fontSize: 15, lineHeight: 20 },
   meta: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 20 },
-  body: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 21 },
+  body: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 22 },
+  labelSmall: { fontFamily: Fonts.semiBold, fontSize: 13, lineHeight: 18 },
+  overline: { fontFamily: Fonts.semiBold, fontSize: 12, lineHeight: 16, letterSpacing: 0.4 },
   secondary: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20 },
   button: { fontFamily: Fonts.semiBold, fontSize: 15, lineHeight: 20 },
   buttonSmall: { fontFamily: Fonts.semiBold, fontSize: 13, lineHeight: 18 },
@@ -28,8 +30,8 @@ export const TextStyles = StyleSheet.create({
     fontVariant: ["tabular-nums"],
   },
   caption: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18 },
-  tabLabel: { fontFamily: Fonts.semiBold, fontSize: 11, lineHeight: 14 },
-  badge: { fontFamily: Fonts.bold, fontSize: 11, lineHeight: 14 },
+  tabLabel: { fontFamily: Fonts.semiBold, fontSize: 11, lineHeight: 14, letterSpacing: 0.1 },
+  badge: { fontFamily: Fonts.bold, fontSize: 11, lineHeight: 14, letterSpacing: 0.2 },
 });
 
 export type TextStyleName = keyof typeof TextStyles;
