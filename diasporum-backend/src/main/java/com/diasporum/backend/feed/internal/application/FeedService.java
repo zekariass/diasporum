@@ -269,7 +269,8 @@ public class FeedService {
                 : "REEL".equals(type) ? "REELS" : "FEED";
         community.requireModule(authorId, communityId, module);
         requireNotPostingRestricted(authorId, communityId);
-        requirePostingRight(authorId, communityId, mode, targetCommunityIds);
+        List<UUID> extendedTargets = requirePostingRight(authorId, communityId, mode,
+                targetCommunityIds);
         var c = taxonomy.findCommunityById(communityId).orElseThrow(
                 () -> bad("COMMUNITY_NOT_FOUND"));
         if (categoryId != null && !taxonomy.isCategoryActiveInCountry(categoryId,
@@ -305,6 +306,7 @@ public class FeedService {
         syncTags(id, authorId, tags, body);
         applyTargeting(authorId, id, communityId, mode, targetCommunityIds,
                 authorProfile);
+        consumeExtendedQuota(authorId, id, type, extendedTargets);
         if ("REEL".equals(type)) {
             publish(id);    // DRAFT -> PUBLISHED; the integrity trigger now
                             // sees the attached READY FEED_VIDEO asset
@@ -441,21 +443,40 @@ public class FeedService {
      * the broadcast modes, which reach communities beyond the default one.
      * There is no per-post purchase.
      */
-    private void requirePostingRight(UUID authorId, UUID homeCommunityId,
+    private List<UUID> requirePostingRight(UUID authorId, UUID homeCommunityId,
             String mode, List<UUID> targetCommunityIds) {
-        boolean premiumNeeded = !isDefaultMembership(authorId, homeCommunityId);
-        if ("ALL_SAME_ORIGIN".equals(mode) || "ALL_SAME_CURRENT_COUNTRY".equals(mode)) {
-            premiumNeeded = true;
-        } else if ("SELECTED_COMMUNITIES".equals(mode) && targetCommunityIds != null) {
+        var extended = new java.util.LinkedHashSet<UUID>();
+        boolean broadcast = "ALL_SAME_ORIGIN".equals(mode) || "ALL_SAME_CURRENT_COUNTRY".equals(mode);
+        if (!isDefaultMembership(authorId, homeCommunityId)) {
+            extended.add(homeCommunityId);
+        }
+        if ("SELECTED_COMMUNITIES".equals(mode) && targetCommunityIds != null) {
             for (UUID targetId : targetCommunityIds) {
                 if (!isDefaultMembership(authorId, targetId)) {
-                    premiumNeeded = true;
-                    break;
+                    extended.add(targetId);
                 }
             }
         }
-        if (premiumNeeded && !billing.hasActivePremium(authorId)) {
+        if ((broadcast || !extended.isEmpty()) && !billing.hasActivePremium(authorId)) {
             throw forbidden("PREMIUM_REQUIRED");
+        }
+        return List.copyOf(extended);
+    }
+
+    /**
+     * Premium members still have a posting allowance per non-default community (owner
+     * decision Q4), configured per plan in billing_plan_entitlements for
+     * EXTENDED_FEED_POST_PUBLISH / EXTENDED_REEL_PUBLISH (quantity, reset period, and the
+     * feature's quota scope — per community by default). One unit per post per community,
+     * idempotent per post, so a retarget never charges twice. Fails closed when a paid
+     * plan has no allowance configured.
+     */
+    private void consumeExtendedQuota(UUID authorId, UUID postId, String postType,
+            List<UUID> extendedTargets) {
+        String featureKey = "REEL".equals(postType) ? "EXTENDED_REEL_PUBLISH" : "EXTENDED_FEED_POST_PUBLISH";
+        for (UUID communityId : extendedTargets) {
+            billing.consume(new BillingApi.ConsumptionCommand(authorId, null, featureKey, 1,
+                    "COMMUNITY", communityId, "extended-post:" + postId + ":" + communityId));
         }
     }
 
@@ -594,8 +615,9 @@ public class FeedService {
             if (!p.authorId().equals(actor)) {
                 throw forbidden("NOT_AUTHOR");
             }
-            requirePostingRight(p.authorId(), p.communityId(), targetMode,
-                    targetCommunityIds);
+            List<UUID> extendedTargets = requirePostingRight(p.authorId(), p.communityId(),
+                    targetMode, targetCommunityIds);
+            consumeExtendedQuota(p.authorId(), postId, p.postType(), extendedTargets);
             var authorProfile = identity.profileSummary(p.authorId()).orElseThrow(
                     () -> bad("AUTHOR_PROFILE_NOT_FOUND"));
             // Atomic replace: clear any prior SELECTED_COMMUNITIES rows before

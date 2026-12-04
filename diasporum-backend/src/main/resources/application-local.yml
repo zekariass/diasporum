@@ -50,10 +50,6 @@ diasporum:
   matchmaking:
     # Local-only fixed value; DevShortcutGuard refuses it in any other profile.
     handle-secret: ${DIASPORUM_MATCHMAKING_HANDLE_SECRET:local-dev-matchmaking-handle-secret}
-  spare-bag:
-    v2:
-      # Local dev: v10.15 sender requests / journeys publish without review.
-      moderation-mode: ${DIASPORUM_SPARE_BAG_MODERATION_MODE:AUTO_APPROVE}
   shop:
     # Local dev: sellers/shops/products go straight to ACTIVE without the
     # moderation queue, and the demo marketplace fixture (demo seller, shop and

@@ -25,22 +25,21 @@ public class PaymentService {
     private final JdbcTemplate jdbc;
     private final ShopSupport support;
     private final OrderLifecycleService lifecycle;
-    private final PaymentProvider provider;
+    private final ShopPaymentProviders providers;
     private final SellerAccessPolicy policy;
     private final SellerService sellers;
 
     private final LedgerService ledger;
 
     public PaymentService(ShopSupport support, OrderLifecycleService lifecycle, SellerAccessPolicy policy,
-            List<PaymentProvider> providers, SellerService sellers, LedgerService ledger) {
+            ShopPaymentProviders providers, SellerService sellers, LedgerService ledger) {
         this.ledger = ledger;
         this.jdbc = support.jdbc();
         this.support = support;
         this.lifecycle = lifecycle;
         this.policy = policy;
         this.sellers = sellers;
-        this.provider = providers.stream().filter(PaymentProvider::available).findFirst()
-                .orElse(providers.isEmpty() ? null : providers.getFirst());
+        this.providers = providers;
     }
 
     // ------------------------------------------------------------------ webhooks
@@ -55,7 +54,8 @@ public class PaymentService {
      * own, so a failed dispatch leaves a durable RETRY record. Each handler it calls is
      * individually transactional and idempotent.
      */
-    public void handleWebhook(String payload, String signatureHeader) {
+    public void handleWebhook(String providerKey, String payload, String signatureHeader) {
+        PaymentProvider provider = providers.byKey(providerKey);
         if (provider == null || !provider.available()) {
             throw unavailable("PAYMENT_PROVIDER_UNAVAILABLE");
         }
@@ -74,7 +74,7 @@ public class PaymentService {
             return; // already processed, or another worker holds it — acknowledging is safe
         }
         try {
-            dispatch(event);
+            dispatch(provider, event);
             jdbc.update("UPDATE marketplace_webhook_events SET processing_status='PROCESSED',processed_at=now(),"
                     + "last_error=NULL WHERE provider_key=? AND external_event_id=?", provider.key(), event.id());
         } catch (RuntimeException e) {
@@ -86,15 +86,24 @@ public class PaymentService {
         }
     }
 
-    private void dispatch(WebhookEvent event) {
+    /** For callers without a provider path (single-provider deployments and tests). */
+    public void handleWebhook(String payload, String signatureHeader) {
+        PaymentProvider only = providers.single();
+        if (only == null) {
+            throw unavailable("PAYMENT_PROVIDER_UNAVAILABLE");
+        }
+        handleWebhook(only.key(), payload, signatureHeader);
+    }
+
+    private void dispatch(PaymentProvider provider, WebhookEvent event) {
         Map<String, Object> object = event.object() == null ? Map.of() : event.object();
         switch (event.type()) {
             case "checkout.session.completed", "checkout.session.async_payment_succeeded" ->
-                onCheckoutSettled(String.valueOf(object.get("id")), true);
+                onCheckoutSettled(provider, String.valueOf(object.get("id")), true);
             case "checkout.session.expired", "checkout.session.async_payment_failed" ->
-                onCheckoutSettled(String.valueOf(object.get("id")), false);
-            case "account.updated" -> syncConnectedAccount(String.valueOf(object.get("id")));
-            case "payout.paid", "payout.failed", "payout.canceled", "payout.created" -> onPayout(event, object);
+                onCheckoutSettled(provider, String.valueOf(object.get("id")), false);
+            case "account.updated" -> syncConnectedAccount(provider, String.valueOf(object.get("id")));
+            case "payout.paid", "payout.failed", "payout.canceled", "payout.created" -> onPayout(provider, event, object);
             case "charge.dispute.created" -> onDispute(object);
             case "charge.dispute.closed" -> onDisputeClosed(object);
             case "transfer.reversed" -> lifecycle.applyProviderTransferReversal(String.valueOf(object.get("id")),
@@ -118,7 +127,7 @@ public class PaymentService {
         }
     }
 
-    private void onCheckoutSettled(String checkoutSessionId, boolean succeeded) {
+    private void onCheckoutSettled(PaymentProvider provider, String checkoutSessionId, boolean succeeded) {
         UUID paymentId = jdbc.query("SELECT id FROM marketplace_payments WHERE provider_key=? "
                 + "AND (provider_checkout_id=? OR provider_payment_intent_id=?) ORDER BY created_at DESC LIMIT 1",
                 rs -> rs.next() ? rs.getObject(1, UUID.class) : null, provider.key(), checkoutSessionId,
@@ -136,7 +145,17 @@ public class PaymentService {
 
     /** Re-fetches the connected account — the webhook payload is a hint, not the truth. */
     public void syncConnectedAccount(String connectedAccountId) {
-        if (connectedAccountId == null || connectedAccountId.isBlank() || provider == null) {
+        String providerKey = connectedAccountId == null ? null : jdbc.query("SELECT provider_key FROM "
+                + "seller_payment_accounts WHERE connected_account_id=? LIMIT 1",
+                rs -> rs.next() ? rs.getString(1) : null, connectedAccountId);
+        PaymentProvider provider = providers.byKey(providerKey);
+        if (provider != null) {
+            syncConnectedAccount(provider, connectedAccountId);
+        }
+    }
+
+    private void syncConnectedAccount(PaymentProvider provider, String connectedAccountId) {
+        if (connectedAccountId == null || connectedAccountId.isBlank()) {
             return;
         }
         UUID accountId = jdbc.query("SELECT id FROM seller_payment_accounts WHERE provider_key=? "
@@ -163,7 +182,7 @@ public class PaymentService {
      * Connected-account payouts (provider balance → seller bank). The connected account is the
      * event's {@code account}; {@code object.destination} is the bank account and never matches.
      */
-    private void onPayout(WebhookEvent event, Map<String, Object> object) {
+    private void onPayout(PaymentProvider provider, WebhookEvent event, Map<String, Object> object) {
         String type = event.type();
         String payoutId = String.valueOf(object.get("id"));
         if (event.account() == null || event.account().isBlank()) {
@@ -211,19 +230,21 @@ public class PaymentService {
         }
         long amount = ((Number) object.getOrDefault("amount", 0)).longValue();
         String currency = String.valueOf(object.getOrDefault("currency", "usd")).toUpperCase();
-        int inserted = jdbc.update("INSERT INTO marketplace_disputes(payment_id,provider_dispute_id,dispute_type,reason_code,"
-                + "amount_minor,currency_code,evidence_due_at,status) VALUES(?,?,'CHARGEBACK',?,?,?,?, 'OPEN') "
-                + "ON CONFLICT(provider_dispute_id) DO NOTHING", paymentId, object.get("id"),
+        UUID disputeId = jdbc.query("INSERT INTO marketplace_disputes(payment_id,provider_dispute_id,dispute_type,"
+                + "reason_code,amount_minor,currency_code,evidence_due_at,status) VALUES(?,?,'CHARGEBACK',?,?,?,?, 'OPEN') "
+                + "ON CONFLICT(provider_dispute_id) DO NOTHING RETURNING id",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, paymentId, object.get("id"),
                 object.get("reason") == null ? null : String.valueOf(object.get("reason")), amount, currency,
                 object.get("evidence_details") instanceof Map<?, ?> ev && ev.get("due_by") instanceof Number n
                         ? java.sql.Timestamp.from(Instant.ofEpochSecond(n.longValue())) : null);
-        if (inserted > 0 && amount > 0) {
+        if (disputeId != null && amount > 0) {
             // Separate charges and transfers: the provider debits the disputed amount from the platform
-            // balance. Recovery from the seller is a policy decision (transfer reversal / adjustment), never automatic.
+            // balance. The seller is liable: their share is held now and charged if the dispute is lost.
             UUID orderId = jdbc.queryForObject("SELECT order_id FROM marketplace_payments WHERE id=?", UUID.class, paymentId);
             ledger.post("DISPUTE_OPENED", "dispute-opened-" + object.get("id"), orderId, null, paymentId, currency,
                     "Chargeback opened", List.of(LedgerService.Entry.debit("PLATFORM.DISPUTE_LOSSES", amount),
                             LedgerService.Entry.credit(OrderLifecycleService.CASH, amount)));
+            lifecycle.holdForChargeback(disputeId);
         }
     }
 
@@ -238,8 +259,17 @@ public class PaymentService {
         if (dispute == null) {
             return;
         }
-        boolean won = "won".equals(status);
-        jdbc.update("UPDATE marketplace_disputes SET status=?,updated_at=now() WHERE id=?", won ? "WON" : "LOST", dispute[0]);
+        if (!java.util.Set.of("won", "lost", "warning_closed").contains(status)) {
+            return; // not a final outcome
+        }
+        // An inquiry closed without a chargeback ("warning_closed") never took the money for good.
+        boolean won = !"lost".equals(status);
+        int closed = jdbc.update("UPDATE marketplace_disputes SET status=?,resolved_at=now(),updated_at=now() "
+                + "WHERE id=? AND status IN ('OPEN','NEEDS_RESPONSE','UNDER_REVIEW')", won ? "WON" : "LOST", dispute[0]);
+        if (closed == 0) {
+            return; // already settled (redelivery)
+        }
+        lifecycle.settleChargeback((UUID) dispute[0], won);
         if (won && (Long) dispute[2] > 0) {
             ledger.post("DISPUTE_WON", "dispute-won-" + disputeId, (UUID) dispute[4], null, (UUID) dispute[1],
                     (String) dispute[3], "Chargeback won; funds returned",
@@ -251,14 +281,15 @@ public class PaymentService {
     /** Manual payment state reconciliation (order detail polling, admin repair, missed webhook job). */
     @Transactional
     public void reconcilePayment(UUID orderId) {
-        Object[] payment = jdbc.query("SELECT id,COALESCE(provider_checkout_id,provider_payment_intent_id),status "
-                + "FROM marketplace_payments "
+        Object[] payment = jdbc.query("SELECT id,COALESCE(provider_checkout_id,provider_payment_intent_id),status,"
+                + "provider_key FROM marketplace_payments "
                 + "WHERE order_id=? ORDER BY created_at DESC LIMIT 1", rs -> rs.next() ? new Object[] {
-                        rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3)} : null, orderId);
+                        rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4)} : null, orderId);
         if (payment == null) {
             throw notFound("PAYMENT_NOT_FOUND");
         }
-        if (provider == null || !provider.available()
+        PaymentProvider provider = providers.byKey((String) payment[3]);
+        if (payment[1] == null || provider == null || !provider.available()
                 || !java.util.Set.of("CREATED", "REQUIRES_ACTION", "PROCESSING").contains((String) payment[2])) {
             return;
         }
@@ -270,13 +301,8 @@ public class PaymentService {
         }
     }
 
-    public PaymentProvider provider() {
-        return provider;
-    }
-
-    void requireProvider() {
-        if (provider == null || !provider.available()) {
-            throw conflict("PAYMENT_PROVIDER_UNAVAILABLE");
-        }
+    /** The adapter that collected this payment, or null. */
+    public PaymentProvider providerFor(UUID paymentId) {
+        return providers.forPayment(paymentId);
     }
 }

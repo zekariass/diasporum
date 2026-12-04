@@ -63,10 +63,8 @@ export default function RegisterScreen() {
     if (!valid || state.isLoading) return;
     if (!(await register(email, password))) return;
     rememberRegistrationName(name);
-    // Signing in flips the auth state; the root guards route into onboarding.
-    if (!(await loginWithPassword(email, password))) {
-      router.replace({ pathname: '/(auth)/login', params: { email: email.trim() } } as never);
-    }
+    // Email verification is mandatory: the account can sign in once the link is confirmed.
+    router.replace({ pathname: '/(auth)/verify-email', params: { email: email.trim() } } as never);
   };
 
   return (

@@ -48,7 +48,7 @@ public class TicketDisputeService {
                         + "amount,currency_code,reason) VALUES(?,?,?,?,?,?)"
                         + " ON CONFLICT (provider_key,provider_dispute_id) DO NOTHING RETURNING id",
                 rs -> rs.next() ? rs.getObject(1, UUID.class) : null, order.id(),
-                TicketPaymentGateway.PROVIDER_KEY, disputeId, amount, order.currencyCode(),
+                TicketPaymentWebhookService.PROVIDER, disputeId, amount, order.currencyCode(),
                 str(dispute.get("reason")));
         if (rowId == null) {
             return new Outcome("IGNORED", order.id(), "dispute already recorded");
@@ -81,7 +81,7 @@ public class TicketDisputeService {
                 rs -> rs.next() ? Map.<String, Object>of("id", rs.getObject(1, UUID.class),
                         "orderId", rs.getObject(2, UUID.class), "status", rs.getString(3),
                         "debit", rs.getBigDecimal(4), "tickets", rs.getArray(5).getArray()) : null,
-                TicketPaymentGateway.PROVIDER_KEY, disputeId);
+                TicketPaymentWebhookService.PROVIDER, disputeId);
         if (row == null) {
             return new Outcome("IGNORED", null, "unknown dispute");
         }
@@ -110,7 +110,7 @@ public class TicketDisputeService {
 
     private OrderRow orderFor(Map<String, Object> dispute) {
         String intent = str(dispute.get("payment_intent"));
-        return intent == null ? null : store.byPaymentIntent(intent);
+        return intent == null ? null : store.byPaymentIntent(TicketPaymentWebhookService.PROVIDER, intent);
     }
 
     private static String str(Object o) {

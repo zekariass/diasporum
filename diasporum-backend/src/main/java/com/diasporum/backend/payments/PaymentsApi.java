@@ -25,6 +25,26 @@ public interface PaymentsApi {
     /** ISO 4217 minor-unit digits; throws {@code CURRENCY_NOT_SUPPORTED} for unknown/inactive codes. */
     int currencyMinorUnit(String currencyCode);
 
+    /**
+     * Whether a provider may be offered at all right now: active and not operationally
+     * suspended. The payments module owns this state for every module (DB-A-2): suspending a
+     * provider in the payments console removes it from shop, billing and ticket checkouts alike.
+     */
+    boolean providerOperational(String providerKey);
+
+    /** Whether a provider was operationally suspended in the payments console (its kill switch). */
+    boolean providerSuspended(String providerKey);
+
+    /** Whether the provider is registered in {@code payment_providers} at all (active or not). */
+    boolean providerRegistered(String providerKey);
+
+    /**
+     * The provider's adapter configuration (a JSON object, e.g. manual bank-transfer account
+     * details per country), as set in the payments console. Empty when the provider is unknown.
+     * Only the payments module writes provider rows (DB-A-2); feature modules read them here.
+     */
+    java.util.Optional<String> providerConfig(String providerKey);
+
     // ------------------------------------------------------------------ collection
 
     /**

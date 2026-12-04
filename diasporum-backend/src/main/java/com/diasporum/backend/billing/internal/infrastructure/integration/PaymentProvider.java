@@ -19,6 +19,15 @@ import java.util.Map;
  */
 public interface PaymentProvider {
 
+    /** {@link PaymentInitiation#details()} key: hosted checkout page the client opens. */
+    String HOSTED_CHECKOUT_URL = "paymentUrl";
+    /** Details key: ISO-8601 instant after which the hosted checkout page is no longer valid. */
+    String HOSTED_CHECKOUT_EXPIRES_AT = "expiresAt";
+    /** Details key: the provider's id for the payment (persisted as provider_payment_id). */
+    String PROVIDER_PAYMENT_ID = "providerPaymentId";
+    /** Details key: URL prefix the provider redirects to when the customer is done. */
+    String RETURN_URL_PREFIX = "returnUrlPrefix";
+
     /** Must match a {@code payment_providers.provider_key} value. */
     String providerKey();
 
@@ -44,6 +53,17 @@ public interface PaymentProvider {
      * {@code billing_payment_proofs} row drives them instead.
      */
     PaymentConfirmation confirm(WebhookContext event);
+
+    /**
+     * Asks the provider for the current state of a payment it is collecting. Used by providers
+     * whose callbacks cannot be authenticated (hosted checkouts with unsigned notifications):
+     * the answer from the provider's API is what settles the payment, never the callback body.
+     * Empty when the adapter has no lookup or the provider has no record yet.
+     */
+    default java.util.Optional<PaymentConfirmation> retrieve(BillingPaymentView payment,
+            Map<String, Object> providerConfig) {
+        return java.util.Optional.empty();
+    }
 
     /** Requests a refund. Adapters that cannot refund return a rejection. */
     RefundResult refund(BillingPaymentView payment, BigDecimal amount);

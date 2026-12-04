@@ -31,6 +31,19 @@ public class RecordingPaymentProvider implements PaymentProvider {
     public final AtomicInteger transferTimeouts = new AtomicInteger();
     /** Number of upcoming checkout lookups that throw (simulated provider outage). */
     public final AtomicInteger checkoutLookupFailures = new AtomicInteger();
+    /** Number of upcoming transfer reversals the provider declines (e.g. connected balance empty). */
+    public final AtomicInteger reversalFailures = new AtomicInteger();
+    /** Number of upcoming refund calls whose outcome is unknown (Stripe 5xx/409/timeout after executing it). */
+    public final AtomicInteger refundUncertain = new AtomicInteger();
+    /** Number of upcoming refund calls the provider definitely rejects (and never executes). */
+    public final AtomicInteger refundRejections = new AtomicInteger();
+    /** Number of upcoming hosted-checkout creations that fail as if the provider were down. */
+    public final AtomicInteger checkoutCreateFailures = new AtomicInteger();
+    /** Whether each hosted-checkout creation ran inside a database transaction (it must not). */
+    public final List<Boolean> checkoutCreatedInTransaction = new ArrayList<>();
+    public final List<String> checkoutKeys = new ArrayList<>();
+    /** Processing fee per charge id, as the provider would report it once booked. */
+    public final Map<String, ProcessingFee> processingFees = new ConcurrentHashMap<>();
     private volatile String lastSuccessUrl;
 
     /** The success URL of the most recent hosted checkout (provider redirect target). */
@@ -52,6 +65,18 @@ public class RecordingPaymentProvider implements PaymentProvider {
         refundCalls.set(0);
         transferTimeouts.set(0);
         checkoutLookupFailures.set(0);
+        reversalFailures.set(0);
+        refundUncertain.set(0);
+        refundRejections.set(0);
+        checkoutCreateFailures.set(0);
+        checkoutCreatedInTransaction.clear();
+        checkoutKeys.clear();
+        processingFees.clear();
+    }
+
+    @Override
+    public java.util.Optional<ProcessingFee> processingFee(String chargeId) {
+        return java.util.Optional.ofNullable(processingFees.get(chargeId));
     }
 
     /** Reports the checkout as paid with an explicit collected amount/currency. */
@@ -76,6 +101,12 @@ public class RecordingPaymentProvider implements PaymentProvider {
 
     @Override
     public HostedCheckout createHostedCheckout(HostedCheckoutRequest request) {
+        checkoutCreatedInTransaction.add(
+                org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+        checkoutKeys.add(request.idempotencyKey());
+        if (checkoutCreateFailures.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            throw new IllegalStateException("simulated provider outage");
+        }
         String id = "cs_" + request.idempotencyKey();
         lastSuccessUrl = request.successUrl();
         checkouts.putIfAbsent(id, new CheckoutStatus("OPEN", null, null, null, null));
@@ -128,12 +159,24 @@ public class RecordingPaymentProvider implements PaymentProvider {
     @Override
     public RefundResult refund(String idempotencyKey, String paymentIntentId, long amountMinor, String reason) {
         refundCalls.incrementAndGet();
+        if (refundRejections.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            return new RefundResult(null, "FAILED", "charge_already_refunded");
+        }
+        if (refundUncertain.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            // Executed at the provider, but the answer was lost; the same key later returns it.
+            refundAmountByKey.putIfAbsent(idempotencyKey, amountMinor);
+            refundsByKey.computeIfAbsent(idempotencyKey, k -> new RefundResult("re_" + k, "SUCCEEDED", null));
+            return new RefundResult(null, "FAILED", "PROVIDER_UNCERTAIN");
+        }
         refundAmountByKey.putIfAbsent(idempotencyKey, amountMinor);
         return refundsByKey.computeIfAbsent(idempotencyKey, k -> new RefundResult("re_" + k, "SUCCEEDED", null));
     }
 
     @Override
     public TransferResult reverseTransfer(String idempotencyKey, String transferId, long amountMinor) {
+        if (reversalFailures.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            return new TransferResult(null, "FAILED", "balance_insufficient");
+        }
         reversalAmountByKey.putIfAbsent(idempotencyKey, amountMinor);
         return new TransferResult("trr_" + idempotencyKey, "SUCCEEDED", null);
     }

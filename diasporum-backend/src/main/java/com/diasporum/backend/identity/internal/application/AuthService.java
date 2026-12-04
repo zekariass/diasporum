@@ -54,12 +54,12 @@ public class AuthService {
         if (password.length() < 8) throw new IllegalArgumentException("PASSWORD_TOO_SHORT");
 
         UUID userId = UUID.randomUUID();
-        // Email verification deferred — accounts activate immediately.
-        // To re-enable: insert 'PENDING_VERIFICATION' here and restore the
-        // INITIAL_REGISTRATION token + sendVerification call (verifyEmail /
-        // resendVerification below are still functional).
-        db.update("INSERT INTO users(id,email,account_status) VALUES(?,?,'ACTIVE')", userId, normalized);
+        // Email verification is mandatory (owner decision Q5): the account stays
+        // PENDING_VERIFICATION and cannot sign in with a password until the emailed link
+        // is confirmed. Google/Apple sign-in proves the address and activates it.
+        db.update("INSERT INTO users(id,email,account_status) VALUES(?,?,'PENDING_VERIFICATION')", userId, normalized);
         db.update("INSERT INTO user_credentials(user_id,password_hash) VALUES(?,?)", userId, passwordEncoder.encode(password));
+        sendVerificationToken(userId, normalized);
         return userId;
     }
 
@@ -82,6 +82,9 @@ public class AuthService {
             (rs, n) -> rs.getString(1), user.get().id()).stream().findFirst();
         if (hash.isEmpty() || !passwordEncoder.matches(password, hash.get()))
             throw new IllegalArgumentException("INVALID_CREDENTIALS");
+        // Checked after the password so the account state is never revealed to a guesser.
+        if ("PENDING_VERIFICATION".equals(status))
+            throw new IllegalArgumentException("EMAIL_NOT_VERIFIED");
         // Signing in during the deletion grace period cancels the deletion.
         if (deletionPending && !accountDeletion.cancelIfPending(user.get().id()))
             throw new IllegalArgumentException("ACCOUNT_RESTRICTED");
@@ -142,13 +145,17 @@ public class AuthService {
     public void resendVerification(String email) {
         String normalized = email.trim().toLowerCase();
         db.query("SELECT id FROM users WHERE email_normalized=? AND deleted_at IS NULL AND email_verified_at IS NULL",
-            (rs, n) -> rs.getObject(1, UUID.class), normalized).stream().findFirst().ifPresent(userId -> {
-            String token = UUID.randomUUID().toString().replace("-", "");
-            db.update("INSERT INTO email_verification_tokens(id,user_id,purpose,email_to_verify,token_hash,expires_at) VALUES(?,?,?,?,?,now()+interval '24 hours')",
-                UUID.randomUUID(), userId, "INITIAL_REGISTRATION", normalized, digest(token));
-            emailService.sendVerification(normalized, token);
-        });
+            (rs, n) -> rs.getObject(1, UUID.class), normalized).stream().findFirst()
+            .ifPresent(userId -> sendVerificationToken(userId, normalized));
         // Always return — do not reveal whether email exists or is already verified
+    }
+
+    /** Issues a 24-hour single-use verification token and emails the link. */
+    private void sendVerificationToken(UUID userId, String email) {
+        String token = UUID.randomUUID().toString().replace("-", "");
+        db.update("INSERT INTO email_verification_tokens(id,user_id,purpose,email_to_verify,token_hash,expires_at) VALUES(?,?,?,?,?,now()+interval '24 hours')",
+            UUID.randomUUID(), userId, "INITIAL_REGISTRATION", email, digest(token));
+        emailService.sendVerification(email, token);
     }
 
     // ---- Password reset ----

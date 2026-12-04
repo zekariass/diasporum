@@ -5,6 +5,7 @@ import static com.diasporum.backend.events.internal.infrastructure.stripe.Stripe
 import static com.diasporum.backend.events.internal.infrastructure.stripe.StripeHttp.str;
 
 import com.diasporum.backend.events.internal.application.ticketing.TicketPaymentGateway;
+import com.diasporum.backend.payments.stripe.StripeErrors;
 import com.diasporum.backend.events.internal.application.ticketing.TicketingProperties;
 import com.diasporum.backend.events.internal.infrastructure.stripe.StripeHttp.StripeException;
 import java.net.URLEncoder;
@@ -30,6 +31,11 @@ public class StripeTicketPaymentGateway implements TicketPaymentGateway {
 
     public StripeTicketPaymentGateway(TicketingProperties properties) {
         this.config = properties.stripe();
+    }
+
+    @Override
+    public String key() {
+        return "STRIPE";
     }
 
     @Override
@@ -98,7 +104,13 @@ public class StripeTicketPaymentGateway implements TicketPaymentGateway {
         try {
             return refundOf(call("POST", "/v1/refunds", form, idempotencyKey));
         } catch (StripeException e) {
-            return new Refund(null, "FAILED", e.errorCode());
+            // 409/429/5xx: Stripe may still execute it. PENDING without an id keeps the refund
+            // PROCESSING, and the worker resends it with the same key (PAY-P2-1).
+            return StripeErrors.uncertain(e.status())
+                    ? new Refund(null, "PENDING", StripeErrors.UNCERTAIN)
+                    : new Refund(null, "FAILED", e.errorCode());
+        } catch (ResponseStatusException e) {
+            return new Refund(null, "PENDING", StripeErrors.UNCERTAIN); // transport error: unknown outcome
         }
     }
 

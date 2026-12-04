@@ -74,11 +74,19 @@ diasporum:
     apple:
       client-id: ${DIASPORUM_APPLE_CLIENT_ID:}
   mail:
-    # Delivery provider: "local" (log-only, dev/tests) or "smtp". Empty → no
+    # Delivery provider: "local" (log-only, dev/tests), "smtp" or "zeptomail". Empty → no
     # EmailService bean exists → startup fails rather than silently logging
     # verification/reset links in production.
     provider: ${DIASPORUM_MAIL_PROVIDER:}
     from: ${DIASPORUM_MAIL_FROM:no-reply@diasporum.local}
+    from-name: ${DIASPORUM_MAIL_FROM_NAME:Diasporum}
+    # Provider "zeptomail": Zoho ZeptoMail HTTP send API. The token is the mail agent's
+    # Send Mail token (without the "Zoho-enczapikey" prefix). The bounce address must be
+    # a verified Return-Path address of the agent's domain (optional).
+    zeptomail:
+      api-url: ${DIASPORUM_ZEPTOMAIL_API_URL:https://cpaas.zoho.com/v1.1/email}
+      token: ${DIASPORUM_ZEPTOMAIL_TOKEN:}
+      bounce-address: ${DIASPORUM_ZEPTOMAIL_BOUNCE_ADDRESS:}
     # Public base URL used to build verification/reset links in emails.
     app-base-url: ${DIASPORUM_APP_BASE_URL:https://app.diasporum.local}
   cors:
@@ -177,14 +185,6 @@ diasporum:
       download-url-ttl: ${R2_DOWNLOAD_URL_TTL:PT2M}
       session-ttl: ${R2_UPLOAD_SESSION_TTL:PT15M}
       max-upload-bytes: ${R2_MAX_UPLOAD_BYTES:26214400}
-  service-marketplace:
-    # Distinct approved providers that may respond, quote or unlock a lead per job round.
-    # Reposting creates a new job round with a fresh capacity allowance.
-    max-providers-per-request: ${DIASPORUM_SERVICE_MAX_PROVIDERS_PER_REQUEST:5}
-    # Zero makes lead access free and skips SERVICE_LEAD_ACCESS consumption.
-    # Positive prices consume that entitlement exactly once per provider/job round.
-    lead-price: ${DIASPORUM_SERVICE_LEAD_PRICE:0}
-    lead-currency: ${DIASPORUM_SERVICE_LEAD_CURRENCY:USD}
   matchmaking:
     # Maximum photos per dating profile, enforced server-side. Administrators
     # can raise or lower this without a code change or migration; profiles
@@ -214,17 +214,6 @@ diasporum:
         secret-key: ${STRIPE_SECRET_KEY:}
         webhook-secret: ${STRIPE_TICKETS_WEBHOOK_SECRET:}
         api-base: ${STRIPE_API_BASE:https://api.stripe.com}
-  spare-bag:
-    # v10.15 model (/api/v1/spare-bag/v2). The legacy listing worker keeps its
-    # own code default (diasporum.spare-bag.expiry-interval, PT15M).
-    v2:
-      # MANUAL: publish -> PENDING_REVIEW until a moderator approves via
-      # /api/v1/admin/spare-bag. AUTO_APPROVE: publish goes straight to PUBLISHED.
-      moderation-mode: ${DIASPORUM_SPARE_BAG_MODERATION_MODE:MANUAL}
-      # closes_at applied to sender requests published without one.
-      request-default-ttl: ${DIASPORUM_SPARE_BAG_REQUEST_TTL:P30D}
-      # Idempotent expiry worker for journeys, requests and match requests.
-      expiry-interval: ${DIASPORUM_SPARE_BAG_V2_EXPIRY_INTERVAL:PT15M}
   shop:
     # MANUAL (default): seller, shop and product submissions wait in
     # PENDING_REVIEW for a moderator (/api/v1/admin/shop/{sellers,shops,products}).
@@ -250,6 +239,8 @@ diasporum:
     stripe:
       secret-key: ${DIASPORUM_SHOP_STRIPE_SECRET_KEY:}
       webhook-secret: ${DIASPORUM_SHOP_STRIPE_WEBHOOK_SECRET:}
+      # Signing secret of the separate Connect webhook endpoint (connected-account events).
+      connect-webhook-secret: ${DIASPORUM_SHOP_STRIPE_CONNECT_WEBHOOK_SECRET:}
       api-base: ${DIASPORUM_SHOP_STRIPE_API_BASE:https://api.stripe.com}
     shippo:
       api-token: ${DIASPORUM_SHOP_SHIPPO_API_TOKEN:}
@@ -272,6 +263,23 @@ diasporum:
     # How long before a term ends the one renewal reminder is sent. A new
     # purchased term re-arms the reminder.
     renewal-reminder-lead: ${DIASPORUM_BILLING_RENEWAL_REMINDER_LEAD:P7D}
+    # Pending provider-collected payments (ArifPay) are re-checked with the provider this often.
+    provider-reconcile-interval: ${DIASPORUM_BILLING_PROVIDER_RECONCILE_INTERVAL:PT5M}
+    # Where the hosted-checkout return page sends the customer back to.
+    app-return-url: ${DIASPORUM_BILLING_APP_RETURN_URL:diasporummobile://billing}
+    # ArifPay hosted checkout (Ethiopia). The adapter stays unavailable until the API key and
+    # both HTTPS URLs are set, and the provider is activated by an admin
+    # (PUT /api/v1/admin/billing/providers/ARIFPAY). Sandbox: https://gateway.arifpay.org.
+    arifpay:
+      api-key: ${DIASPORUM_ARIFPAY_API_KEY:}
+      base-url: ${DIASPORUM_ARIFPAY_BASE_URL:https://gateway.arifpay.net}
+      session-path: ${DIASPORUM_ARIFPAY_SESSION_PATH:/api/checkout/session}
+      # Public URL of GET /api/v1/billing/checkout/return
+      return-url: ${DIASPORUM_ARIFPAY_RETURN_URL:}
+      # Public URL of POST /api/v1/billing/webhooks/arifpay
+      notify-url: ${DIASPORUM_ARIFPAY_NOTIFY_URL:}
+      session-ttl: ${DIASPORUM_ARIFPAY_SESSION_TTL:PT1H}
+      lang: ${DIASPORUM_ARIFPAY_LANG:EN}
   ads:
     # MANUAL (default): submit -> PENDING_REVIEW until a platform admin approves
     # via /api/v1/admin/ads, and an admin-recorded deposit is required before

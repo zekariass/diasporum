@@ -250,6 +250,8 @@ class ExternalIdentityIntegrationTest {
         UUID userId = registerPasswordUser(e);
         assertNull(jdbc.queryForObject("SELECT email_verified_at FROM users WHERE id=?",
                 java.sql.Timestamp.class, userId));
+        // Accounts created before verification became mandatory are ACTIVE but unverified.
+        jdbc.update("UPDATE users SET account_status='ACTIVE' WHERE id=?", userId);
         JsonNode attackerSession = passwordLogin(e);
         jdbc.update("INSERT INTO external_identities(id,user_id,issuer,subject,email_verified) VALUES(?,?,?,?,?)",
                 UUID.randomUUID(), userId, GOOGLE_ISS, "g-attacker", true);
@@ -278,7 +280,7 @@ class ExternalIdentityIntegrationTest {
     void providerSignInOnVerifiedPasswordAccountKeepsPassword() throws Exception {
         String e = "verified-owner@diasporum.test";
         UUID userId = registerPasswordUser(e);
-        jdbc.update("UPDATE users SET email_verified_at=now() WHERE id=?", userId);
+        jdbc.update("UPDATE users SET email_verified_at=now(),account_status='ACTIVE' WHERE id=?", userId);
 
         externalLogin("google", googleToken("g-verified-owner", e, true));
 

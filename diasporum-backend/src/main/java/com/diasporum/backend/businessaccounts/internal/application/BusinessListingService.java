@@ -35,17 +35,9 @@ public class BusinessListingService {
                         + " AND deleted_at IS NULL", accountId),
                 section("SELECT id,title,status::text AS status,created_at"
                         + " FROM events WHERE business_account_id=?", accountId),
-                section("SELECT id,title,status::text AS status,created_at"
-                        + " FROM job_listings WHERE business_account_id=?", accountId),
-                section("SELECT id,title,status,created_at"
-                        + " FROM property_listings WHERE business_account_id=?"
-                        + " AND status<>'REMOVED'", accountId),
-                section("SELECT id,title,status,created_at"
-                        + " FROM vehicle_listings WHERE business_account_id=?"
-                        + " AND status<>'REMOVED'", accountId),
-                section("SELECT id,display_name AS title,status,created_at"
-                        + " FROM service_providers WHERE business_account_id=?",
-                        accountId));
+                // Jobs, properties, vehicles and service providers were retired (Q1); the
+                // sections stay in the response, empty, so older clients keep working.
+                Section.EMPTY, Section.EMPTY, Section.EMPTY, Section.EMPTY);
     }
 
     private Section section(String baseSql, UUID accountId) {
@@ -69,26 +61,21 @@ public class BusinessListingService {
     public BusinessOverviewView overview(UUID actor, UUID accountId, int days) {
         membership.requireCapability(actor, accountId, Capabilities::manageListings);
         int period = days <= 0 ? 30 : Math.min(days, 365);
+        // Views of the business's own profiles (content_type BUSINESS). Profile views are
+        // not recorded yet, so this reads 0 until the directory records them.
         Long views = jdbc.queryForObject("SELECT count(*) FROM user_content_views v"
                 + " WHERE v.last_viewed_at>=now()-make_interval(days => ?)"
-                + " AND ((v.content_type='PROPERTY' AND EXISTS(SELECT 1"
-                + " FROM property_listings p WHERE p.id=v.content_id"
-                + " AND p.business_account_id=?))"
-                + " OR (v.content_type='VEHICLE' AND EXISTS(SELECT 1"
-                + " FROM vehicle_listings x WHERE x.id=v.content_id"
-                + " AND x.business_account_id=?)))",
-                Long.class, period, accountId, accountId);
+                + " AND v.content_type='BUSINESS' AND EXISTS(SELECT 1 FROM business_listings b"
+                + " WHERE b.id=v.content_id AND b.business_account_id=?)",
+                Long.class, period, accountId);
         Long enquiries = jdbc.queryForObject("SELECT count(*) FROM direct_conversations dc"
                 + " WHERE dc.created_at>=now()-make_interval(days => ?)"
                 + " AND (dc.participant_a_business_account_id=?"
                 + " OR dc.participant_b_business_account_id=?)",
                 Long.class, period, accountId, accountId);
-        Long active = jdbc.queryForObject("SELECT"
-                + " (SELECT count(*) FROM property_listings WHERE business_account_id=?"
-                + " AND status='PUBLISHED' AND (expires_at IS NULL OR expires_at>now()))"
-                + " +(SELECT count(*) FROM vehicle_listings WHERE business_account_id=?"
-                + " AND status='PUBLISHED' AND (expires_at IS NULL OR expires_at>now()))",
-                Long.class, accountId, accountId);
+        Long active = jdbc.queryForObject("SELECT count(*) FROM business_listings"
+                + " WHERE business_account_id=? AND status='PUBLISHED' AND deleted_at IS NULL",
+                Long.class, accountId);
         Long upcoming = jdbc.queryForObject("SELECT count(*) FROM events"
                 + " WHERE business_account_id=? AND status='PUBLISHED' AND starts_at>now()",
                 Long.class, accountId);
@@ -110,6 +97,7 @@ public class BusinessListingService {
     }
 
     public record Section(long total, List<ListingItem> items) {
+        static final Section EMPTY = new Section(0, List.of());
     }
 
     public record ListingItem(UUID id, String title, String status,

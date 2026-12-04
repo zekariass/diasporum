@@ -4,13 +4,20 @@ import com.diasporum.backend.events.internal.application.ticketing.OrganiserPayo
 import com.diasporum.backend.events.internal.application.ticketing.OrganiserPayoutService.PayoutView;
 import com.diasporum.backend.events.internal.application.ticketing.PayoutAccountService;
 import com.diasporum.backend.events.internal.application.ticketing.PayoutAccountService.AccountView;
+import com.diasporum.backend.events.internal.application.ticketing.TicketFeeAdminService;
+import com.diasporum.backend.events.internal.application.ticketing.TicketFeeAdminService.FeeRuleCommand;
+import com.diasporum.backend.events.internal.application.ticketing.TicketFeeAdminService.FeeRuleView;
 import com.diasporum.backend.events.internal.application.ticketing.TicketRefundService;
 import com.diasporum.backend.events.internal.application.ticketing.TicketRefundService.RefundView;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -25,7 +32,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Platform-admin ticketing operations: payout queue, payout account verification, override refunds. */
+/**
+ * Platform-admin ticketing operations: fee rules, payout queue, payout account verification,
+ * override refunds.
+ */
 @RestController
 @RequestMapping("/api/v1/admin/ticketing")
 public class TicketingAdminController {
@@ -33,12 +43,25 @@ public class TicketingAdminController {
     private final OrganiserPayoutService payouts;
     private final PayoutAccountService accounts;
     private final TicketRefundService refunds;
+    private final TicketFeeAdminService fees;
 
     public TicketingAdminController(OrganiserPayoutService payouts, PayoutAccountService accounts,
-            TicketRefundService refunds) {
+            TicketRefundService refunds, TicketFeeAdminService fees) {
         this.payouts = payouts;
         this.accounts = accounts;
         this.refunds = refunds;
+        this.fees = fees;
+    }
+
+    /** {@code countryId == null} publishes the global rule; {@code eventCategoryId == null} covers all categories. */
+    public record FeeRuleRequest(UUID countryId, UUID eventCategoryId,
+            @NotNull @Min(0) @Max(5000) Integer commissionRateBps,
+            @NotNull @PositiveOrZero Long fixedFeeMinor,
+            @NotBlank @Size(min = 3, max = 3) String currencyCode,
+            @NotBlank String feeModel,
+            @Min(0) @Max(10000) Integer organiserSplitBps,
+            @PositiveOrZero BigDecimal minPayoutAmount,
+            @NotNull @Min(0) @Max(90) Integer payoutDelayDays) {
     }
 
     public record CompleteRequest(@NotBlank @Size(max = 200) String transferReference) {
@@ -52,6 +75,29 @@ public class TicketingAdminController {
 
     public record OverrideRefundRequest(@NotNull UUID orderId, List<UUID> ticketIds,
             @NotBlank @Size(max = 2000) String reason) {
+    }
+
+    // fee rules
+    @GetMapping("/fee-rules")
+    public Map<String, List<FeeRuleView>> feeRules(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @RequestParam(required = false) UUID countryId,
+            @RequestParam(defaultValue = "false") boolean includeInactive) {
+        return Map.of("items", fees.list(p.userId(), countryId, includeInactive));
+    }
+
+    @PostMapping("/fee-rules")
+    public ResponseEntity<FeeRuleView> publishFeeRule(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @Valid @RequestBody FeeRuleRequest body) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(fees.publish(p.userId(),
+                new FeeRuleCommand(body.countryId(), body.eventCategoryId(), body.commissionRateBps(),
+                        body.fixedFeeMinor(), body.currencyCode(), body.feeModel(),
+                        body.organiserSplitBps(), body.minPayoutAmount(), body.payoutDelayDays())));
+    }
+
+    @PostMapping("/fee-rules/{ruleId}/deactivate")
+    public FeeRuleView deactivateFeeRule(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID ruleId) {
+        return fees.deactivate(p.userId(), ruleId);
     }
 
     // payouts

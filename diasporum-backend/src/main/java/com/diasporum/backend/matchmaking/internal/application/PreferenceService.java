@@ -26,9 +26,12 @@ public class PreferenceService {
     private final IdentityApi identity;
 
     private final TaxonomyApi taxonomy;
+    private final com.diasporum.backend.community.CommunityApi community;
 
     public PreferenceService(MatchmakingRepository repository, MatchmakingAccess access,
-            IdentityApi identity, TaxonomyApi taxonomy) {
+            IdentityApi identity, TaxonomyApi taxonomy,
+            com.diasporum.backend.community.CommunityApi community) {
+        this.community = community;
         this.repository = repository;
         this.access = access;
         this.identity = identity;
@@ -66,9 +69,9 @@ public class PreferenceService {
     }
 
     /**
-     * Selected dating communities must be active and share the member's origin
-     * country — the same rule community joins enforce. Membership is not
-     * required: selecting a community is how the member dates in it.
+     * Selected dating communities must be active communities the member has joined
+     * (DAT-02): dating never browses a community the member is not part of, and the
+     * Dating module must be enabled there.
      */
     private void validateCommunities(UUID actor, List<UUID> communityIds) {
         if (communityIds.isEmpty()) {
@@ -82,9 +85,10 @@ public class PreferenceService {
             if (!community.active()) {
                 throw MatchmakingSupport.bad("INVALID_MATCHMAKING_REFERENCE");
             }
-            if (origin == null || !origin.equals(community.originCountryId())) {
-                throw MatchmakingSupport.forbidden("COMMUNITY_ORIGIN_MISMATCH");
+            if (origin == null || !this.community.isActiveMember(actor, communityId)) {
+                throw MatchmakingSupport.forbidden("NOT_A_MEMBER");
             }
+            this.community.requireModule(actor, communityId, "MATCHMAKING");
         }
     }
 

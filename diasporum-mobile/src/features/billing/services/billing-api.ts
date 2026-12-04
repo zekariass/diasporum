@@ -1,12 +1,16 @@
+import { Platform } from "react-native";
+
 import type { ApiClient } from "@/core/api/api-client";
 import type {
   BillingOptionsView,
   CheckoutRequest,
   CheckoutResult,
+  PaymentState,
   ProofRequest,
   ProofResult,
   SubscriptionView,
 } from "../types/billing-types";
+import { visibleOptions } from "../utils/hosted-checkout";
 
 const BASE = "/api/v1/me/billing";
 
@@ -17,13 +21,18 @@ function blankToUndefined(v: string | null | undefined): string | undefined {
 
 export function createBillingApi(client: ApiClient) {
   return {
-    options: (countryId?: string) =>
-      client.get<BillingOptionsView>(
+    /** Hosted-checkout options are dropped on platforms this build may not offer them on. */
+    options: async (countryId?: string): Promise<BillingOptionsView> => {
+      const view = await client.get<BillingOptionsView>(
         countryId
           ? `${BASE}/options?countryId=${encodeURIComponent(countryId)}`
           : `${BASE}/options`,
         { authenticated: true },
-      ),
+      );
+      return view && Array.isArray(view.options)
+        ? { ...view, options: visibleOptions(view.options, Platform.OS) }
+        : view;
+    },
 
     checkout: (req: CheckoutRequest) =>
       client.post<CheckoutResult>(`${BASE}/checkout`, req, {
@@ -44,6 +53,14 @@ export function createBillingApi(client: ApiClient) {
       client.post<CheckoutResult>(
         `${BASE}/subscription/renew`,
         { ...req, billingArrangement: "PREPAID" },
+        { authenticated: true },
+      ),
+
+    /** Back from a hosted checkout: the backend confirms with the provider. */
+    confirmPayment: (paymentId: string) =>
+      client.post<PaymentState>(
+        `${BASE}/payments/${encodeURIComponent(paymentId)}/confirm`,
+        {},
         { authenticated: true },
       ),
 

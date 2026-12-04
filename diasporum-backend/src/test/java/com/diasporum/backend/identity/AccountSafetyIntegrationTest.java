@@ -63,7 +63,10 @@ class AccountSafetyIntegrationTest {
         MvcResult r = mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\"}"))
                 .andExpect(status().isCreated()).andReturn();
-        return UUID.fromString(JSON.readTree(r.getResponse().getContentAsString()).get("userId").asString());
+        UUID id = UUID.fromString(JSON.readTree(r.getResponse().getContentAsString()).get("userId").asString());
+        // Email verification is mandatory; these tests are about what happens afterwards.
+        jdbc.update("UPDATE users SET account_status='ACTIVE',email_verified_at=now() WHERE id=?", id);
+        return id;
     }
 
     private JsonNode login(String email) throws Exception {

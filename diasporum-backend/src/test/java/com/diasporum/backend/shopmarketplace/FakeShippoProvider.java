@@ -13,6 +13,9 @@ public class FakeShippoProvider implements ShippingProvider {
 
     public volatile boolean enabled;
     public final List<String> purchasedRateIds = new ArrayList<>();
+    /** Upcoming purchases Shippo executes but whose answer is lost (timeout / 5xx). */
+    public final java.util.concurrent.atomic.AtomicInteger lostAnswers = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.Map<String, PurchasedLabel> byKey = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Override
     public String key() {
@@ -33,8 +36,24 @@ public class FakeShippoProvider implements ShippingProvider {
     public synchronized PurchasedLabel purchaseLabel(String rateId, String idempotencyKey) {
         purchasedRateIds.add(rateId);
         int n = purchasedRateIds.size();
-        return new PurchasedLabel("PURCHASED", "tx-" + n, "label-" + n, "TRK-SHIPPO-" + n,
+        PurchasedLabel label = new PurchasedLabel("PURCHASED", "tx-" + n, "label-" + n, "TRK-SHIPPO-" + n,
                 "https://track.example/" + n, "USPS", "Priority", null, null, null);
+        byKey.put(idempotencyKey + "|" + rateId, label);
+        if (lostAnswers.getAndUpdate(v -> Math.max(0, v - 1)) > 0) {
+            return new PurchasedLabel("UNCERTAIN", null, null, null, null, null, null, null, null, "timeout");
+        }
+        return label;
+    }
+
+    @Override
+    public PurchasedLabel findPurchasedLabel(String rateId, String idempotencyKey) {
+        return byKey.get(idempotencyKey + "|" + rateId);
+    }
+
+    public void reset() {
+        purchasedRateIds.clear();
+        byKey.clear();
+        lostAnswers.set(0);
     }
 
     @Override

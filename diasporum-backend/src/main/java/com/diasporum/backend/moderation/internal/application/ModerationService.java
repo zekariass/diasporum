@@ -21,8 +21,7 @@ public class ModerationService implements ModerationApi {
     private static final Set<String> TARGET_TYPES = Set.of("USER", "FEED_POST",
             "FEED_COMMENT", "CHAT_MESSAGE", "DIRECT_MESSAGE", "VOICE_ROOM",
             "VOICE_ROOM_MESSAGE", "BUSINESS", "BUSINESS_REVIEW", "EVENT", "JOB",
-            "MATCHMAKING_PROFILE", "MATCHMAKING_MATCH", "SPARE_BAG_LISTING",
-            "SPARE_BAG_CONTACT_REQUEST", "VEHICLE", "SHOP", "PRODUCT", "PRODUCT_REVIEW",
+            "MATCHMAKING_PROFILE", "MATCHMAKING_MATCH", "SHOP", "PRODUCT", "PRODUCT_REVIEW",
             "SHOP_REVIEW");
 
     private final JdbcTemplate jdbc;

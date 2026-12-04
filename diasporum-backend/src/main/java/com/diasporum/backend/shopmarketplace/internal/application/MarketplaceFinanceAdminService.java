@@ -47,7 +47,9 @@ public class MarketplaceFinanceAdminService {
 
     // ------------------------------------------------------------------ policy
 
-    public record PayoutPolicy(Integer payoutHoldDays, Integer autoConfirmDeliveryDays, Long minPayoutAmountMinor) {
+    /** @param untrackedAutoConfirmDays auto-confirm window for dispatches without carrier tracking (>= the tracked one) */
+    public record PayoutPolicy(Integer payoutHoldDays, Integer autoConfirmDeliveryDays, Long minPayoutAmountMinor,
+            Integer untrackedAutoConfirmDays) {
     }
 
     @Transactional
@@ -55,16 +57,20 @@ public class MarketplaceFinanceAdminService {
         requireAdmin(actor);
         int n = jdbc.update("UPDATE marketplace_country_settings SET payout_hold_days=COALESCE(?,payout_hold_days),"
                 + "auto_confirm_delivery_days=COALESCE(?,auto_confirm_delivery_days),"
-                + "min_payout_amount_minor=COALESCE(?,min_payout_amount_minor),updated_at=now() WHERE country_id=?",
-                in.payoutHoldDays(), in.autoConfirmDeliveryDays(), in.minPayoutAmountMinor(), countryId);
+                + "min_payout_amount_minor=COALESCE(?,min_payout_amount_minor),"
+                + "untracked_auto_confirm_days=COALESCE(?,untracked_auto_confirm_days),updated_at=now() WHERE country_id=?",
+                in.payoutHoldDays(), in.autoConfirmDeliveryDays(), in.minPayoutAmountMinor(),
+                in.untrackedAutoConfirmDays(), countryId);
         if (n == 0) {
             throw notFound("MARKET_NOT_FOUND");
         }
         audit(actor, "SHOP_PAYOUT_POLICY_UPDATED", "SHOP_MARKET", countryId, ShopSupport.json(Map.of(
                 "payoutHoldDays", String.valueOf(in.payoutHoldDays()),
                 "autoConfirmDeliveryDays", String.valueOf(in.autoConfirmDeliveryDays()),
-                "minPayoutAmountMinor", String.valueOf(in.minPayoutAmountMinor()))));
-        return jdbc.queryForMap("SELECT country_id,payout_hold_days,auto_confirm_delivery_days,min_payout_amount_minor "
+                "minPayoutAmountMinor", String.valueOf(in.minPayoutAmountMinor()),
+                "untrackedAutoConfirmDays", String.valueOf(in.untrackedAutoConfirmDays()))));
+        return jdbc.queryForMap("SELECT country_id,payout_hold_days,auto_confirm_delivery_days,min_payout_amount_minor,"
+                + "untracked_auto_confirm_days "
                 + "FROM marketplace_country_settings WHERE country_id=?", countryId);
     }
 
@@ -82,8 +88,13 @@ public class MarketplaceFinanceAdminService {
                 + "ORDER BY updated_at DESC LIMIT 200"));
         out.put("failedRefunds", jdbc.queryForList("SELECT id,payment_id,seller_order_id,currency_code::text AS currency,"
                 + "amount_minor,failure_code,updated_at FROM marketplace_refunds WHERE status='FAILED' "
-                + "OR transfer_reversal_status='FAILED' ORDER BY updated_at DESC LIMIT 200"));
-        out.put("sellerReceivables", jdbc.queryForList("SELECT e.seller_id,e.currency_code::text AS currency,"
+                + "OR transfer_reversal_status='FAILED' OR (status='PENDING' AND provider_refund_id IS NULL "
+                + "AND created_at<now()-interval '20 hours') ORDER BY updated_at DESC LIMIT 200"));
+        out.put("failedChargebackRecoveries", jdbc.queryForList("SELECT ca.id,ca.dispute_id,ca.seller_order_id,"
+                + "ca.marketplace_seller_id AS seller_id,ca.currency_code::text AS currency,ca.seller_share_minor,"
+                + "ca.updated_at FROM marketplace_chargeback_allocations ca WHERE ca.transfer_reversal_status='FAILED' "
+                + "ORDER BY ca.updated_at DESC LIMIT 200"));
+        out.put("sellerReceivables",jdbc.queryForList("SELECT e.seller_id,e.currency_code::text AS currency,"
                 + "sum(CASE e.entry_side WHEN 'CREDIT' THEN e.amount_minor ELSE -e.amount_minor END) AS available_minor "
                 + "FROM marketplace_ledger_entries e WHERE e.ledger_account_code='SELLER.PAYABLE' "
                 + "GROUP BY e.seller_id,e.currency_code HAVING sum(CASE e.entry_side WHEN 'CREDIT' THEN e.amount_minor "

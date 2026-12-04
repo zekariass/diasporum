@@ -393,16 +393,12 @@ class BusinessWorkspaceOperationsIntegrationTest {
                         + "created_by_user_id,name,slug,description)"
                         + " VALUES(?,?,?,?,?,?)",
                 country, account.id(), owner, "Shop", "shop", "A shop");
-        jdbc.update("INSERT INTO job_listings(country_id,business_account_id,"
-                        + "employer_name,title,description,visibility_scope,"
-                        + "application_method) VALUES(?,?,?,?,?,'COUNTRY','INTERNAL')",
-                country, account.id(), "Listings Workspace", "Driver", "Drive");
 
         var view = listings.listings(owner, account.id());
         assertEquals(1, view.profiles().total());
         assertEquals("Shop", view.profiles().items().get(0).title());
-        assertEquals(1, view.jobs().total());
-        assertEquals("Driver", view.jobs().items().get(0).title());
+        // The jobs marketplace is retired; its section stays empty.
+        assertEquals(0, view.jobs().total());
         assertEquals(0, view.events().total());
 
         team.invite(owner, account.id(), "listings-editor", "EDITOR", null);

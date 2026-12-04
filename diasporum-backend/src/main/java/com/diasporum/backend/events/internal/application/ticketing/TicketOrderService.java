@@ -64,19 +64,19 @@ public class TicketOrderService {
     private final TicketOrderStore store;
     private final TicketFeeConfigs feeConfigs;
     private final TicketFulfilmentService fulfilment;
-    private final TicketPaymentGateway gateway;
+    private final TicketPaymentGateways gateways;
     private final TicketingProperties properties;
 
     public TicketOrderService(JdbcTemplate jdbc, org.springframework.transaction.PlatformTransactionManager txManager, TicketingAccess access,
             TicketOrderStore store, TicketFeeConfigs feeConfigs, TicketFulfilmentService fulfilment,
-            TicketPaymentGateway gateway, TicketingProperties properties) {
+            TicketPaymentGateways gateways, TicketingProperties properties) {
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txManager);
         this.access = access;
         this.store = store;
         this.feeConfigs = feeConfigs;
         this.fulfilment = fulfilment;
-        this.gateway = gateway;
+        this.gateways = gateways;
         this.properties = properties;
     }
 
@@ -153,7 +153,13 @@ public class TicketOrderService {
             throw conflict("TICKET_FEE_SPLIT_UNCONFIGURED");
         }
         OrderTotals totals = TicketFeeCalculator.totals(unit, r.quantity());
-        if (totals.total().signum() > 0 && !gateway.available()) {
+        if (totals.total().signum() > 0 && !config.configured()) {
+            // Fail closed (PAY-P2-9): without a fee row every paid sale would cost the platform
+            // the provider's processing fee. Free tickets still work.
+            throw conflict("TICKET_FEES_NOT_CONFIGURED");
+        }
+        TicketPaymentGateway gateway = totals.total().signum() > 0 ? gateways.route(e) : null;
+        if (totals.total().signum() > 0 && gateway == null) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "PAYMENT_PROVIDER_UNAVAILABLE");
         }
@@ -162,6 +168,10 @@ public class TicketOrderService {
                 TicketCodes.orderNumber(), e.currencyCode(), totals.subtotal(), totals.platformFee(),
                 totals.discount(), totals.total(), unit.feePaidBy(), promoId, storedKey,
                 reservationId, ttl);
+        if (gateway != null) {
+            // Routed now; every later payment operation on this order uses this provider.
+            jdbc.update("UPDATE ticket_orders SET payment_provider=? WHERE id=?", gateway.key(), orderId);
+        }
         jdbc.update(CREATED_HISTORY, orderId, buyer, TicketFulfilmentService.pricingJson(
                 new PricingSnapshot(r.quantity(), unit.unitPrice(), unit.unitDiscount(),
                         unit.unitFee(), unit.buyerFee(), unit.organiserFee(), r.ticketTypeId())));
@@ -235,6 +245,7 @@ public class TicketOrderService {
      */
     private OrderView resumePayment(OrderRow order) {
         if ("RESERVED".equals(order.status()) && order.totalAmount().signum() > 0) {
+            TicketPaymentGateway gateway = gateways.forOrder(order);
             Intent intent = gateway.createPaymentIntent("ticket-order:" + order.id(),
                     TicketMoney.toMinor(order.totalAmount(), order.currencyCode()),
                     order.currencyCode(), Map.of("ticket_order_id", order.id().toString(),
@@ -243,7 +254,7 @@ public class TicketOrderService {
             Boolean attached = tx.execute(s -> {
                 int n = jdbc.update("UPDATE ticket_orders SET payment_provider=?,"
                         + "payment_provider_id=? WHERE id=? AND status='RESERVED'",
-                        TicketPaymentGateway.PROVIDER_KEY, intent.id(), order.id());
+                        gateway.key(), intent.id(), order.id());
                 return n == 1 && store.transition(order.id(), List.of("RESERVED"),
                         "PAYMENT_PENDING", order.buyerUserId(), "BUYER", null);
             });
@@ -255,7 +266,7 @@ public class TicketOrderService {
             return view(store.order(order.id()), intent.clientSecret(), false);
         }
         if ("PAYMENT_PENDING".equals(order.status()) && order.paymentProviderId() != null) {
-            Intent intent = gateway.retrieve(order.paymentProviderId());
+            Intent intent = gateways.forOrder(order).retrieve(order.paymentProviderId());
             return view(order, intent.clientSecret(), false);
         }
         return view(order, null, true);
@@ -286,7 +297,7 @@ public class TicketOrderService {
             throw conflict("ORDER_NOT_CANCELLABLE");
         }
         if (order.paymentProviderId() != null) {
-            Intent intent = gateway.cancel(order.paymentProviderId());
+            Intent intent = gateways.forOrder(order).cancel(order.paymentProviderId());
             if (intent.succeeded()) {
                 if (!TicketFulfilmentService.amountMatches(order, intent)) {
                     throw conflict("PAYMENT_AMOUNT_MISMATCH");

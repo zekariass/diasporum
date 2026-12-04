@@ -47,7 +47,7 @@ class AuthExceptionHandler {
             case "INVALID_CREDENTIALS" -> "Invalid email or password";
             case "INVALID_EXTERNAL_TOKEN" -> "External identity token is invalid";
             case "ACCOUNT_RESTRICTED" -> "This account is restricted";
-            case "EMAIL_NOT_VERIFIED" -> "External identity email is not verified";
+            case "EMAIL_NOT_VERIFIED" -> "Email address is not verified";
             case "PASSWORD_TOO_SHORT" -> "Password must be at least 8 characters";
             default -> "Request could not be processed";
         };

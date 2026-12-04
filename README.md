@@ -2,9 +2,10 @@
 
 A community-based social platform for diaspora communities. Users are
 auto-assigned to a community from their origin country and country of
-residence. Features include a social feed, messaging, marketplaces
-(properties, vehicles, jobs, services, shop), events with ticketing,
-matchmaking, spare-bag travel logistics, advertising, and business tools.
+residence. Features include a social feed, messaging, a shop,
+events with ticketing, matchmaking, advertising, and business tools. The
+standalone jobs, properties, vehicles, services and spare-bag marketplaces are
+retired and being removed.
 
 ## Applications
 
@@ -13,7 +14,7 @@ matchmaking, spare-bag travel logistics, advertising, and business tools.
 | `diasporum-backend/` | REST API — modular monolith | Spring Boot 4.1, Java 21, Maven, PostgreSQL 17 + PostGIS |
 | `diasporum-mobile/` | iOS/Android app | Expo ~58, React Native 0.88, Expo Router |
 | `diasporum-web/` | Web frontend (early stage) | Next.js 16, React 19, Tailwind CSS 4 |
-| `Diasporum_v10.14/` | Canonical schema + design docs | PostgreSQL DDL |
+| `Diasporum_v10.16/` | Canonical schema (generated from Flyway) | PostgreSQL DDL |
 | `compose.yaml` | Local infrastructure | PostGIS only |
 
 ## Quick start
@@ -32,7 +33,7 @@ cd diasporum-web && npm run dev
 ```bash
 cd diasporum-backend && ./mvnw verify        # tests + ArchUnit module boundaries
 cd diasporum-mobile && npx expo lint && npx tsc --noEmit
-cd diasporum-web && npx next lint
+cd diasporum-web && npx eslint . && npx tsc --noEmit
 ```
 
 ## For AI agents and contributors

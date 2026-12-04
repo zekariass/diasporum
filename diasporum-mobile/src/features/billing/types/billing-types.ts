@@ -52,6 +52,13 @@ export interface CheckoutResult {
   details: Record<string, unknown> | null;
 }
 
+/** POST /payments/{id}/confirm: the payment's state as the provider reports it. */
+export interface PaymentState {
+  paymentId: string;
+  status: "PENDING" | "SUCCEEDED" | "FAILED" | "CANCELED" | string;
+  subscriptionId: string | null;
+}
+
 export interface SubscriptionView {
   id: string;
   userId: string;

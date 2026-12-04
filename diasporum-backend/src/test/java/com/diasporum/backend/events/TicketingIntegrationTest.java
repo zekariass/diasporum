@@ -305,6 +305,99 @@ class TicketingIntegrationTest {
     // =================== checkout ===================
 
     @Test
+    void oneBuyerCannotHoardTicketsWithUnpaidCheckouts() {
+        UUID type = ticketType("25.00", 50); // max 5 per order
+        buy(buyer, type, 3, null); // unpaid order holding 3
+        assertEquals("TICKET_HOLD_LIMIT_REACHED", code(() -> reservations.reserve(buyer, eventId, type, 3)));
+        buy(buyer, type, 2, null); // still within one order's worth
+        UUID other = ticketType("30.00", 50);
+        assertEquals("TOO_MANY_UNPAID_ORDERS", code(() -> reservations.reserve(buyer, eventId, other, 1)));
+        // Another buyer is unaffected.
+        assertEquals("PAYMENT_PENDING", buy(buyer2, type, 5, null).status());
+    }
+
+    @Test
+    void paidOrdersAreRoutedByCountryAndASuspendedProviderSellsNothing() {
+        UUID paid = ticketType("25.00", 50);
+        UUID country = jdbc.queryForObject("SELECT country_id FROM events WHERE id=?", UUID.class, eventId);
+        // A country route to a provider without a ticket adapter is skipped; the global route applies.
+        jdbc.update("INSERT INTO ticket_payment_routes(country_id,provider_key,priority) VALUES(?,'ARIFPAY',1)",
+                country);
+        try {
+            OrderView order = buy(buyer, paid, 1, null);
+            assertEquals("STRIPE", order.paymentProvider());
+
+            jdbc.update("UPDATE payment_providers SET operational_status='SUSPENDED' WHERE provider_key='STRIPE'");
+            assertEquals("PAYMENT_PROVIDER_UNAVAILABLE", code(() -> buy(buyer2, paid, 1, null)));
+        } finally {
+            jdbc.update("UPDATE payment_providers SET operational_status='OPERATIONAL' WHERE provider_key='STRIPE'");
+            jdbc.update("DELETE FROM ticket_payment_routes WHERE provider_key='ARIFPAY'");
+        }
+    }
+
+    @Test
+    void paidTicketsAreNotSoldInAMarketWithoutFeeConfiguration() {
+        jdbc.update("DELETE FROM ticket_fee_configurations");
+        UUID paid = ticketType("25.00", 10);
+        assertEquals("TICKET_FEES_NOT_CONFIGURED", code(() -> buy(buyer, paid, 1, null)));
+        assertEquals(0, fake.createCalls.get());
+        // Free tickets do not depend on fee configuration.
+        assertEquals("PAID", buy(buyer, ticketType("0.00", 10), 1, null).status());
+    }
+
+    @Test
+    void adminPublishesAFeeRuleThatReplacesTheMarketsActiveRule() throws Exception {
+        jdbc.update("DELETE FROM ticket_fee_configurations");
+        UUID paid = ticketType("25.00", 10);
+        assertEquals("TICKET_FEES_NOT_CONFIGURED", code(() -> buy(buyer, paid, 1, null)));
+
+        String rule = "{\"countryId\":\"" + dest + "\",\"commissionRateBps\":%d,\"fixedFeeMinor\":0,"
+                + "\"currencyCode\":\"eur\",\"feeModel\":\"BUYER_PAYS\",\"payoutDelayDays\":3}";
+        // Only platform admins manage fee rules.
+        mvc.perform(post("/api/v1/admin/ticketing/fee-rules").with(as(organizer))
+                .contentType(MediaType.APPLICATION_JSON).content(rule.formatted(500)))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/admin/ticketing/fee-rules").with(as(admin))
+                .contentType(MediaType.APPLICATION_JSON).content(rule.formatted(500)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.countryCode").value("DE"))
+                .andExpect(jsonPath("$.currencyCode").value("EUR"))
+                .andExpect(jsonPath("$.active").value(true));
+        OrderView first = buy(buyer, paid, 1, null);
+        assertEquals(0, new BigDecimal("1.25").compareTo(first.platformFeeAmount()));
+
+        // Publishing again for the same scope replaces the rule instead of failing on the unique index.
+        mvc.perform(post("/api/v1/admin/ticketing/fee-rules").with(as(admin))
+                .contentType(MediaType.APPLICATION_JSON).content(rule.formatted(1000)))
+                .andExpect(status().isCreated());
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM ticket_fee_configurations", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM ticket_fee_configurations WHERE is_active", Integer.class));
+        assertEquals(1000, jdbc.queryForObject(
+                "SELECT commission_rate_bps FROM ticket_fee_configurations WHERE is_active", Integer.class));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM audit_logs"
+                + " WHERE action_key='TICKET_FEE_RULE_PUBLISHED' AND actor_user_id=?", Integer.class, admin));
+        mvc.perform(get("/api/v1/admin/ticketing/fee-rules").with(as(admin)).param("includeInactive", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2));
+
+        // Invalid rules are refused with a reason.
+        mvc.perform(post("/api/v1/admin/ticketing/fee-rules").with(as(admin))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"commissionRateBps\":100,"
+                        + "\"fixedFeeMinor\":0,\"currencyCode\":\"EUR\",\"feeModel\":\"SPLIT\","
+                        + "\"payoutDelayDays\":3}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("TICKET_FEE_SPLIT_INVALID"));
+
+        // Deactivating the market's only rule stops paid sales there again.
+        UUID active = jdbc.queryForObject("SELECT id FROM ticket_fee_configurations WHERE is_active", UUID.class);
+        mvc.perform(post("/api/v1/admin/ticketing/fee-rules/{id}/deactivate", active).with(as(admin)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(false));
+        assertEquals("TICKET_FEES_NOT_CONFIGURED", code(() -> buy(buyer2, paid, 1, null)));
+    }
+
+    @Test
     void freeTicketsArePaidAndIssuedWithoutPayment() {
         UUID type = ticketType("0.00", 10);
         OrderView order = buy(buyer, type, 2, null);
@@ -558,16 +651,16 @@ class TicketingIntegrationTest {
 
     @Test
     void refundPolicyIsEnforcedForBuyers() throws Exception {
-        UUID type = ticketType("20.00", 10);
-        OrderView order = payViaWebhook(buy(buyer, type, 1, null));
-        setup.updateSettings(organizer, eventId, new SettingsCommand(true, "EUR", null,
-                "NO_REFUNDS", null));
-        assertEquals("REFUND_NOT_ALLOWED",
-                code(() -> refunds.requestByBuyer(buyer, order.id(), null, "please")));
+        // The event starts in 72h; a 96h cutoff has already passed.
         setup.updateSettings(organizer, eventId, new SettingsCommand(true, "EUR", null,
                 "REFUND_UNTIL_CUTOFF", 96));
+        UUID type = ticketType("20.00", 10);
+        OrderView order = payViaWebhook(buy(buyer, type, 1, null));
         assertEquals("REFUND_WINDOW_CLOSED",
                 code(() -> refunds.requestByBuyer(buyer, order.id(), null, "please")));
+        // Buyers keep the terms they bought under: the policy cannot change after a sale.
+        assertEquals("REFUND_POLICY_LOCKED", code(() -> setup.updateSettings(organizer, eventId,
+                new SettingsCommand(true, "EUR", null, "NO_REFUNDS", null))));
         // admin override bypasses the policy and also returns the buyer's booking fee
         var r = refunds.createByAdmin(admin, order.id(), null, "Goodwill");
         assertEquals("PROCESSED", r.get(0).status());

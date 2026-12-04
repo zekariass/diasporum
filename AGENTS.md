@@ -2,8 +2,10 @@
 
 A community-based social platform for diaspora communities. Users are auto-assigned
 to a community based on their origin country and current country of residence.
-Features include social feed, messaging, marketplace (properties, vehicles, jobs,
-services, shop), events, matchmaking, spare-bag travel logistics, and business tools.
+Features include social feed, messaging, shop, events with ticketing, matchmaking,
+advertising, and business tools. The standalone jobs, properties, vehicles,
+services and spare-bag marketplaces are retired and being deleted (see
+`DIASPORUM_REVIEW_AND_REFACTOR_PLAN.md`, Q1).
 
 ## Repository structure
 
@@ -15,11 +17,10 @@ Monorepo with three applications and shared infrastructure:
 | `diasporum-mobile/` | Mobile app (iOS/Android) | Expo ~58, React Native 0.88, Expo Router |
 | `diasporum-web/` | Web frontend | Next.js 16, React 19, Tailwind CSS 4 |
 | `Diasporum_v10.16/` | Generated fresh-install + full-schema SQL | pg_dump of Flyway V1–latest (see Database) |
-| `Diasporum_v10.14/` | Historical schema SQL + design docs | Superseded DDL (pre-V29), design update docs |
 | `keycloak/` | Realm config (deprecated) | Keycloak removed per v10.12 — first-party auth |
 | `compose.yaml` | Local dev infrastructure | PostGIS only (no other services) |
-| `seed_*.sql` | Reference data seeds | communities, service marketplace categories |
-| `*.md` (root) | Implementation reports | ~30 dated status/design reports |
+| `seed_*.sql` | Reference data seeds | communities, categories |
+| `DIASPORUM_REVIEW_AND_REFACTOR_PLAN.md`, `docs/HISTORY_AND_DECISIONS.md` | Review plan; history and decisions | Old status reports were removed |
 | `screen-designs/` | UI design assets | |
 
 ## Architecture: modular monolith backend + thin clients
@@ -50,7 +51,7 @@ com.diasporum.backend.{module}/
 ## Database
 
 - PostgreSQL 17 + PostGIS via `compose.yaml` (`docker compose --env-file diasporum-backend/.env up -d`)
-- Flyway owns the schema — migrations in `diasporum-backend/src/main/resources/db/migration/` (V1–V48)
+- Flyway owns the schema — migrations in `diasporum-backend/src/main/resources/db/migration/` (V1–V70)
 - `ddl-auto: validate` — JPA is on the classpath but **no `@Entity` classes exist**; all persistence is `JdbcTemplate`
 - Never create JPA entities or `JpaRepository` interfaces — use `@Repository` + `JdbcTemplate` + row mappers
 - Domain models are Java records in `internal.domain.*Models.java` or inner records on services

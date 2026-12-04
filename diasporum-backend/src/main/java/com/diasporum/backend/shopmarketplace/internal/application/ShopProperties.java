@@ -41,7 +41,7 @@ public record ShopProperties(
         reservationTtl = reservationTtl == null ? Duration.ofMinutes(30) : reservationTtl;
         quoteTtl = quoteTtl == null ? Duration.ofMinutes(30) : quoteTtl;
         taxEnvironment = taxEnvironment == null ? "TEST" : taxEnvironment.toUpperCase();
-        stripe = stripe == null ? new Stripe(null, null, null, null) : stripe;
+        stripe = stripe == null ? new Stripe(null, null, null, null, null) : stripe;
         shippo = shippo == null ? new Shippo(null, null, null) : shippo;
     }
 
@@ -69,7 +69,18 @@ public record ShopProperties(
         return "AUTO_APPROVE".equals(moderationMode);
     }
 
-    public record Stripe(String secretKey, String webhookSecret, String apiBase, String connectAccountType) {
+    /**
+     * @param webhookSecret signing secret of the platform webhook endpoint (checkout, refunds, disputes)
+     * @param connectWebhookSecret signing secret of the Connect endpoint (connected-account events such as
+     *     {@code payout.*} and {@code account.updated}); Stripe signs the two with different secrets (PAY-P2-6)
+     */
+    public record Stripe(String secretKey, String webhookSecret, String apiBase, String connectAccountType,
+            String connectWebhookSecret) {
+        public java.util.List<String> webhookSecrets() {
+            return java.util.stream.Stream.of(webhookSecret, connectWebhookSecret)
+                    .filter(s -> s != null && !s.isBlank()).toList();
+        }
+
         public boolean configured() {
             return secretKey != null && !secretKey.isBlank();
         }
