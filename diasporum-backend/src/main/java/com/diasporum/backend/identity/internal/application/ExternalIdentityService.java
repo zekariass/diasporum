@@ -88,8 +88,9 @@ public class ExternalIdentityService {
 
         String normalized = claims.email().trim().toLowerCase();
         var existingUser = db.query(
-            "SELECT id, account_status FROM users WHERE email_normalized=? AND deleted_at IS NULL",
-            (rs, n) -> new Object[]{rs.getObject(1, UUID.class), rs.getString(2)},
+            "SELECT id, account_status, email_verified_at IS NOT NULL FROM users "
+            + "WHERE email_normalized=? AND deleted_at IS NULL",
+            (rs, n) -> new Object[]{rs.getObject(1, UUID.class), rs.getString(2), rs.getBoolean(3)},
             normalized).stream().findFirst();
 
         UUID userId;
@@ -98,11 +99,15 @@ public class ExternalIdentityService {
             if ("SUSPENDED".equals(status) || "DELETION_PENDING".equals(status))
                 throw new IllegalArgumentException("ACCOUNT_RESTRICTED");
             userId = (UUID) existingUser.get()[0];
+            boolean emailWasVerified = (Boolean) existingUser.get()[2];
+            if (!emailWasVerified) {
+                claimUnverifiedAccount(userId);
+            }
             linkIdentity(userId, issuer, claims.subject(), normalized, true);
             // Provider-verified email proves ownership — complete verification on
             // accounts still pending rather than creating a duplicate user row
             // (ux_users_email_normalized would reject the insert anyway).
-            if (!"ACTIVE".equals(status))
+            if (!emailWasVerified || !"ACTIVE".equals(status))
                 db.update("UPDATE users SET email_verified_at=COALESCE(email_verified_at,now()),account_status='ACTIVE' WHERE id=?",
                     userId);
         } else {
@@ -113,6 +118,21 @@ public class ExternalIdentityService {
             linkIdentity(userId, issuer, claims.subject(), normalized, true);
         }
         return createSession(userId, claims.method(), clientType, deviceId, deviceName, ip, userAgent);
+    }
+
+    /**
+     * The provider has just proved ownership of an email address whose account
+     * was created without anyone proving it (password sign-up skips
+     * verification). Whoever created that account may not be the owner, so
+     * everything they could use to get back in is removed: the password, any
+     * other linked sign-in identities, and every session. The real owner can set
+     * a password again through the reset flow, which goes to their inbox.
+     */
+    private void claimUnverifiedAccount(UUID userId) {
+        db.update("DELETE FROM user_credentials WHERE user_id=?", userId);
+        db.update("DELETE FROM external_identities WHERE user_id=?", userId);
+        sessionService.revokeAllForUser(userId, "UNVERIFIED_ACCOUNT_CLAIMED");
+        log.info("Unverified account {} claimed by verified provider identity; prior credentials removed", userId);
     }
 
     private void linkIdentity(UUID userId, String issuer, String subject, String email, boolean verified) {
