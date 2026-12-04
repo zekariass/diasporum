@@ -30,7 +30,11 @@ const mockRouter = {
 };
 let mockParams: Record<string, string> = {};
 const mockFlow = {
-  state: { isLoading: false, error: null as string | null },
+  state: { isLoading: false, error: null as string | null } as {
+    isLoading: boolean;
+    error: string | null;
+    errorCode?: string | null;
+  },
   register: jest.fn(),
   loginWithPassword: jest.fn(),
   loginWithGoogle: jest.fn(),
