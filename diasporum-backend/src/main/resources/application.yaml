@@ -196,6 +196,13 @@ diasporum:
     handle-secret: ${DIASPORUM_MATCHMAKING_HANDLE_SECRET:}
   events:
     ticketing:
+      # ArifPay ticket checkout (Ethiopia, ETB). Uses the ArifPay merchant key under
+      # diasporum.billing.arifpay; unavailable until both HTTPS URLs are set.
+      arifpay:
+        # Public URL of GET /api/v1/webhooks/ticket-payments/arifpay/return
+        return-url: ${DIASPORUM_EVENTS_TICKETING_ARIFPAY_RETURN_URL:}
+        # Public URL of POST /api/v1/webhooks/ticket-payments/arifpay
+        notify-url: ${DIASPORUM_EVENTS_TICKETING_ARIFPAY_NOTIFY_URL:}
       # Checkout holds: a reservation keeps inventory for reservation-ttl; once
       # an order is created the hold is extended to payment-ttl. The expiry
       # worker (idempotent, guarded updates) releases holds and expires unpaid
@@ -269,7 +276,7 @@ diasporum:
     app-return-url: ${DIASPORUM_BILLING_APP_RETURN_URL:diasporummobile://billing}
     # ArifPay hosted checkout (Ethiopia). The adapter stays unavailable until the API key and
     # both HTTPS URLs are set, and the provider is activated by an admin
-    # (PUT /api/v1/admin/billing/providers/ARIFPAY). Sandbox: https://gateway.arifpay.org.
+    # (PUT /api/v1/admin/payments/providers/ARIFPAY). Sandbox: https://gateway.arifpay.org.
     arifpay:
       api-key: ${DIASPORUM_ARIFPAY_API_KEY:}
       base-url: ${DIASPORUM_ARIFPAY_BASE_URL:https://gateway.arifpay.net}
