@@ -10,6 +10,8 @@
 import React from "react";
 import { StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
+import { useTheme } from '@/hooks/use-theme';
+import { blackAlpha, StaticColors } from '@/constants/theme';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -39,6 +41,7 @@ export function PresenceBadge({
   /** ISO timestamp; shown as a relative last-active label when supported. */
   lastActiveAt?: string | null;
 }) {
+  const theme = useTheme();
   if (!online && !lastActiveAt) return null;
   const label = online ? "Online" : lastActiveLabel(lastActiveAt!);
   if (!label) return null;
@@ -50,7 +53,7 @@ export function PresenceBadge({
       }
     >
       <View
-        style={[styles.dot, { backgroundColor: online ? "#22C55E" : "#9CA3AF" }]}
+        style={[styles.dot, { backgroundColor: online ? theme.success : theme.textMuted }]}
       />
       <ThemedText style={styles.label}>{label}</ThemedText>
     </View>
@@ -65,8 +68,8 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingHorizontal: 9,
     paddingVertical: 5,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: blackAlpha(0.55),
   },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  label: { color: "#fff", fontSize: 11, fontWeight: "700" },
+  label: { color: StaticColors.white, fontSize: 11, fontWeight: "700" },
 });

@@ -44,7 +44,7 @@ export function MetricCard({
   const theme = useTheme();
   return (
     <View
-      style={[styles.metricCard, { backgroundColor: theme.background, borderColor: theme.border }]}
+      style={[styles.metricCard, { backgroundColor: theme.surface, borderColor: theme.borderDefault }]}
     >
       <View style={styles.metricHead}>
         <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
@@ -112,7 +112,7 @@ function Thumb({
       style={[
         shape,
         styles.thumbFallback,
-        { backgroundColor: theme.primarySurface, borderColor: theme.border },
+        { backgroundColor: theme.brandSubtle, borderColor: theme.borderDefault },
       ]}
     >
       <Ionicons name={icon} size={24} color={theme.primary} />
@@ -140,7 +140,7 @@ export function CampaignCard({
       accessibilityLabel={`${campaign.name}, ${status.label}`}
       style={({ pressed }) => [
         styles.rowCard,
-        { backgroundColor: theme.background, borderColor: theme.border },
+        { backgroundColor: theme.surface, borderColor: theme.borderDefault },
         pressed && { backgroundColor: theme.pressed },
       ]}
     >
@@ -201,7 +201,7 @@ export function CreativeCard({
       accessibilityLabel={`${creative.name}, ${creativeStatusInfo(creative.status).label}`}
       style={({ pressed }) => [
         styles.rowCard,
-        { backgroundColor: theme.background, borderColor: theme.border },
+        { backgroundColor: theme.surface, borderColor: theme.borderDefault },
         pressed && { backgroundColor: theme.pressed },
       ]}
     >
@@ -278,7 +278,7 @@ export function AttentionCard({
       accessibilityLabel={title}
       style={({ pressed }) => [
         styles.attention,
-        { backgroundColor: theme.warningSurface, borderColor: theme.warning },
+        { backgroundColor: theme.warningSubtle, borderColor: theme.warning },
         pressed && styles.pressed,
       ]}
     >
@@ -290,7 +290,7 @@ export function AttentionCard({
         </ThemedText>
       </View>
       {actionLabel ? (
-        <ThemedText style={[TextStyles.buttonSmall, { color: theme.primaryDark }]}>
+        <ThemedText style={[TextStyles.buttonSmall, { color: theme.textBrand }]}>
           {actionLabel}
         </ThemedText>
       ) : null}

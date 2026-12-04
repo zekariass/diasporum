@@ -25,7 +25,7 @@ import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { ApiError } from "@/core/api/api-error";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
-import { BrandColors } from "@/shared/theme/colors";
+import { useTheme } from '@/hooks/use-theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 
 import { PostItem } from "@/features/feed/components/post-item";
@@ -43,6 +43,7 @@ import { useProfileCollection } from "../hooks/use-profile-collection";
 import { useMyPosts, type MyPosts } from "../hooks/use-my-posts";
 import { ProfileCover } from "../components/profile-cover";
 import { ProfileIdentity } from "../components/profile-identity";
+import { ProfileCommunities } from "../components/profile-communities";
 import { SubscriptionEntryCard } from "@/features/billing/components/subscription-entry-card";
 import { AdsEntryCard } from "@/features/ads/components/ads-entry-card";
 import { WorkspaceCard } from "../components/workspace-card";
@@ -87,6 +88,7 @@ function restoreAt(items: FeedItem[], item: FeedItem, index: number) {
 }
 
 export default function ProfileScreen() {
+  const theme = useTheme();
   const router = useRouter();
   const { session, apiClient } = useSession();
   const profile = session?.profile;
@@ -347,6 +349,10 @@ export default function ProfileScreen() {
         onPress={() => router.push("/(app)/billing" as never)}
       />
       <AdsEntryCard onPress={() => router.push("/(app)/ads" as never)} />
+      <ProfileCommunities
+        communities={session?.access?.communities ?? []}
+        onDiscover={() => router.push("/(app)/(tabs)/discover" as never)}
+      />
       <ProfileStats
         posts={postsTotal}
         followers={social.followers}
@@ -415,8 +421,8 @@ export default function ProfileScreen() {
           <RefreshControl
             refreshing={activeCollection.refreshing}
             onRefresh={onRefresh}
-            tintColor={BrandColors.primary}
-            colors={[BrandColors.primary]}
+            tintColor={theme.brand}
+            colors={[theme.brand]}
           />
         }
         ListEmptyComponent={
@@ -456,7 +462,7 @@ export default function ProfileScreen() {
           activeCollection.loadingMore ? (
             <ActivityIndicator
               style={styles.footer}
-              color={BrandColors.primary}
+              color={theme.brand}
             />
           ) : activeCollection.error && rows.length > 0 ? (
             <StateView

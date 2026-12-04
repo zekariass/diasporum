@@ -15,6 +15,7 @@ import {
 import { Chip } from "./shop-ui";
 import type { AttributeDefinition } from "../types/shop-types";
 import type { PhotoDraft, VariantDraft } from "../utils/product-drafts";
+import { StaticColors, blackAlpha } from '@/constants/theme';
 
 export {
   newVariant,
@@ -49,15 +50,15 @@ export function PhotoStrip({
             <Ionicons name="image-outline" size={22} color={theme.textMuted} />
           )}
           {p.uploading ? (
-            <View style={{ position: "absolute", inset: 0, backgroundColor: "#0008",
+            <View style={{ position: "absolute", inset: 0, backgroundColor: blackAlpha(0.53),
               alignItems: "center", justifyContent: "center" }}>
-              <ThemedText type="small" style={{ color: "#fff" }}>…</ThemedText>
+              <ThemedText type="small" style={{ color: StaticColors.white }}>…</ThemedText>
             </View>
           ) : null}
           <Pressable accessibilityLabel="Remove photo" onPress={() => onRemove(p.key)}
-            style={{ position: "absolute", top: 2, right: 2, backgroundColor: "#000a",
+            style={{ position: "absolute", top: 2, right: 2, backgroundColor: blackAlpha(0.67),
               borderRadius: 10, padding: 2 }}>
-            <Ionicons name="close" size={14} color="#fff" />
+            <Ionicons name="close" size={14} color={StaticColors.white} />
           </Pressable>
         </View>
       ))}

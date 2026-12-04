@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Image, Pressable, ScrollView, View } from "react-native";
+import { Alert, Image, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -74,7 +75,7 @@ export default function CartScreen() {
           <Pressable onPress={() => router.back()} accessibilityLabel="Back">
             <Ionicons name="arrow-back" size={22} color={theme.text} />
           </Pressable>
-          <ThemedText style={{ color: theme.text, fontSize: 20, fontWeight: "700" }}>
+          <ThemedText style={TextStyles.headline}>
             Cart{totalItems ? ` (${totalItems})` : ""}
           </ThemedText>
         </View>
@@ -121,10 +122,11 @@ export default function CartScreen() {
                   </Pressable>
                   {group.items.map((item) => (
                     <View key={item.id} style={{ flexDirection: "row", gap: 12,
-                      backgroundColor: theme.backgroundElement, borderRadius: 12, padding: 10 }}>
+                      paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth,
+                      borderBottomColor: theme.divider }}>
                       <Image source={{ uri: item.imageUrl ?? undefined }}
-                        style={{ width: 72, height: 90, borderRadius: 8,
-                          backgroundColor: theme.backgroundSelected }} />
+                        style={{ width: 64, height: 64, borderRadius: 8,
+                          backgroundColor: theme.selected }} />
                       <View style={{ flex: 1, gap: 4 }}>
                         <ThemedText numberOfLines={2} type="smallBold"
                           style={{ color: theme.text }}>{item.productName}</ThemedText>
@@ -133,7 +135,7 @@ export default function CartScreen() {
                             {item.variantLabel}
                           </ThemedText>
                         ) : null}
-                        <ThemedText type="small" style={{ color: theme.textSecondary }}>
+                        <ThemedText type="smallBold" style={{ color: theme.text }}>
                           {formatMoney(item.unitPrice)}
                         </ThemedText>
                         {cartIssueMessage(item) ? (
@@ -144,14 +146,14 @@ export default function CartScreen() {
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 14, marginTop: 4 }}>
                           <Pressable onPress={() => void updateQuantity(item.id, item.quantity - 1)}
                             accessibilityLabel="Decrease quantity" hitSlop={8}>
-                            <Ionicons name="remove-circle-outline" size={22} color={theme.text} />
+                            <View style={[stepper, { borderColor: theme.borderDefault }]}><Ionicons name="remove" size={18} color={theme.text} /></View>
                           </Pressable>
                           <ThemedText type="smallBold" style={{ color: theme.text }}>
                             {item.quantity}
                           </ThemedText>
                           <Pressable onPress={() => void updateQuantity(item.id, item.quantity + 1)}
                             accessibilityLabel="Increase quantity" hitSlop={8}>
-                            <Ionicons name="add-circle-outline" size={22} color={theme.text} />
+                            <View style={[stepper, { borderColor: theme.borderDefault }]}><Ionicons name="add" size={18} color={theme.text} /></View>
                           </Pressable>
                           <Pressable onPress={() => void updateQuantity(item.id, 0)}
                             accessibilityLabel="Remove" hitSlop={8} style={{ marginLeft: "auto" }}>
@@ -166,7 +168,7 @@ export default function CartScreen() {
             </ScrollView>
             <View style={{ position: "absolute", bottom: 0, left: 0, right: 0, padding: 16,
               paddingBottom: 28, backgroundColor: theme.background,
-              borderTopWidth: 1, borderTopColor: theme.border, gap: 8 }}>
+              borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider, gap: 8 }}>
               <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
                 <ThemedText type="smallBold" style={{ color: theme.text }}>Subtotal</ThemedText>
                 <ThemedText type="smallBold" style={{ color: theme.text }}>
@@ -182,3 +184,8 @@ export default function CartScreen() {
     </ThemedView>
   );
 }
+
+const stepper = {
+  width: 32, height: 32, borderRadius: 16, borderWidth: 1,
+  alignItems: "center", justifyContent: "center",
+} as const;

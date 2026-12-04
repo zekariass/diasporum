@@ -25,7 +25,7 @@ describe("validateCreativeForm", () => {
     expect(validateCreativeForm(form({ headline: "" })).headline).toBeDefined();
     expect(
       validateCreativeForm(
-        form({ headline: "", creativeType: "PROMOTED_CONTENT", sourceType: "JOB_LISTING", sourceId: "j1" }),
+        form({ headline: "", creativeType: "PROMOTED_CONTENT", sourceType: "SHOP_PRODUCT", sourceId: "j1" }),
       ),
     ).toEqual({});
   });
@@ -66,7 +66,7 @@ describe("validateCreativeForm", () => {
         form({
           format: "BANNER",
           creativeType: "PROMOTED_CONTENT",
-          sourceType: "JOB_LISTING",
+          sourceType: "SHOP_PRODUCT",
           sourceId: "j1",
         }),
       ).assets,
@@ -101,13 +101,13 @@ describe("toCreativeInput", () => {
 
   it("sends the source only for promoted content", () => {
     expect(
-      toCreativeInput(form({ sourceType: "JOB_LISTING", sourceId: "j1" })).source,
+      toCreativeInput(form({ sourceType: "SHOP_PRODUCT", sourceId: "j1" })).source,
     ).toBeNull();
     expect(
       toCreativeInput(
-        form({ creativeType: "PROMOTED_CONTENT", sourceType: "JOB_LISTING", sourceId: "j1" }),
+        form({ creativeType: "PROMOTED_CONTENT", sourceType: "SHOP_PRODUCT", sourceId: "j1" }),
       ).source,
-    ).toEqual({ type: "JOB_LISTING", id: "j1" });
+    ).toEqual({ type: "SHOP_PRODUCT", id: "j1" });
   });
 
   it("restores assets in display order from a creative", () => {

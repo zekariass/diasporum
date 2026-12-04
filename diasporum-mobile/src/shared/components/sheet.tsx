@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { blackAlpha } from '@/constants/theme';
 
 /** Keyboard-safe bottom-sheet wrapper shared by dashboard filter/sort sheets. */
 export function Sheet({
@@ -126,7 +127,7 @@ export function Sheet({
 
 const styles = StyleSheet.create({
   modalRoot: { flex: 1 },
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)" },
+  backdrop: { flex: 1, backgroundColor: blackAlpha(0.4) },
   sheet: {
     borderTopLeftRadius: BorderRadius.xl,
     borderTopRightRadius: BorderRadius.xl,

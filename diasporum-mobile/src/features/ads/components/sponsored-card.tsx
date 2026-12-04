@@ -29,7 +29,7 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { AdSlot } from "../types/ads-types";
 import { adDestination, logoUrl, primaryImageUrl } from "../utils/ad-destination";
@@ -82,6 +82,7 @@ const AVATAR_SIZE = 42;
 
 /** Advertiser identity as a circular avatar, like a post's author photo. */
 function AdvertiserLogo({ uri, name }: { uri: string | null; name: string | null }) {
+  
   const theme = useTheme();
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const shown = uri && uri !== failedUri ? uri : null;
@@ -89,7 +90,7 @@ function AdvertiserLogo({ uri, name }: { uri: string | null; name: string | null
 
   return shown ? (
       <View
-        style={[styles.avatar, { backgroundColor: BrandColors.white, borderColor: theme.border }]}
+        style={[styles.avatar, { backgroundColor: theme.surfaceRaised, borderColor: theme.border }]}
         testID="sponsored-logo"
       >
         <Image

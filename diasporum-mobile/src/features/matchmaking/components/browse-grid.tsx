@@ -23,6 +23,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
 import type { PublicMatchmakingProfile } from "../types/matchmaking-types";
 import { PresenceBadge } from "./presence-badge";
+import { StaticColors, blackAlpha, whiteAlpha } from '@/constants/theme';
 
 function BrowseProfileCard({
   profile,
@@ -94,7 +95,7 @@ function BrowseProfileCard({
           />
         </View>
         <LinearGradient
-          colors={["rgba(0,0,0,0)", "rgba(0,0,0,0.45)", "rgba(0,0,0,0.88)"]}
+          colors={[StaticColors.transparent, blackAlpha(0.45), blackAlpha(0.88)]}
           locations={[0.4, 0.7, 1]}
           style={styles.scrim}
           pointerEvents="none"
@@ -109,7 +110,7 @@ function BrowseProfileCard({
               <Ionicons
                 name="checkmark-circle"
                 size={16}
-                color="#67E8F9"
+                color={theme.categoryServices}
                 accessibilityLabel="Verified"
               />
             ) : null}
@@ -119,7 +120,7 @@ function BrowseProfileCard({
               <Ionicons
                 name="location-sharp"
                 size={11}
-                color="rgba(255,255,255,0.88)"
+                color={whiteAlpha(0.88)}
               />
               <ThemedText style={styles.meta} numberOfLines={1}>
                 {profile.publicLocation}
@@ -145,9 +146,9 @@ function BrowseProfileCard({
           ]}
         >
           {likePending ? (
-            <ActivityIndicator size="small" color="#fff" />
+            <ActivityIndicator size="small" color={StaticColors.white} />
           ) : (
-            <Ionicons name="heart-outline" size={18} color="#fff" />
+            <Ionicons name="heart-outline" size={18} color={StaticColors.white} />
           )}
         </Pressable>
       ) : null}
@@ -241,7 +242,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     overflow: "hidden",
     borderWidth: StyleSheet.hairlineWidth,
-    shadowColor: "#000",
+    shadowColor: StaticColors.black,
     shadowOpacity: 0.08,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 5 },
@@ -286,14 +287,14 @@ const styles = StyleSheet.create({
   },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 5 },
   name: {
-    color: "#fff",
+    color: StaticColors.white,
     fontSize: 15,
     lineHeight: 20,
     fontWeight: "800",
     flexShrink: 1,
   },
   locationRow: { flexDirection: "row", alignItems: "center", gap: 3 },
-  meta: { color: "rgba(255,255,255,0.9)", fontSize: 11, fontWeight: "500" },
+  meta: { color: whiteAlpha(0.9), fontSize: 11, fontWeight: "500" },
   likeButton: {
     position: "absolute",
     right: 9,
@@ -303,9 +304,9 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.4)",
+    backgroundColor: blackAlpha(0.4),
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.55)",
+    borderColor: whiteAlpha(0.55),
   },
   likePressed: { opacity: 0.55 },
   footer: {

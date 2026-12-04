@@ -31,7 +31,8 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { createEventApi } from "../services/event-api";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeColor, ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -56,7 +57,6 @@ import { useNavigationDrawers } from "@/core/navigation/drawer-context";
 import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
 import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
 import { useActivity } from "@/features/notifications/hooks/use-activity";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 
 const eventKey = (item: EventItem) => item.event.id;
 
@@ -114,23 +114,14 @@ function categoryIcon(
 }
 
 /** Soft pastel icon-tile pairs — lavender, blue, mint, pink, amber, cyan. */
-const PASTELS_LIGHT = [
-  { bg: "#EDE9FE", fg: "#7C3AED" },
-  { bg: "#DBEAFE", fg: "#2563EB" },
-  { bg: "#D1FAE5", fg: "#059669" },
-  { bg: "#FCE7F3", fg: "#DB2777" },
-  { bg: "#FEF3C7", fg: "#D97706" },
-  { bg: "#CFFAFE", fg: "#0891B2" },
-] as const;
-
-const PASTELS_DARK = [
-  { bg: "#2E1B6E", fg: "#A78BFA" },
-  { bg: "#1E3A8A", fg: "#60A5FA" },
-  { bg: "#14532D", fg: "#4ADE80" },
-  { bg: "#831843", fg: "#F472B6" },
-  { bg: "#78350F", fg: "#FCD34D" },
-  { bg: "#164E63", fg: "#22D3EE" },
-] as const;
+const PASTEL_TOKENS: readonly { bg: ThemeColor; fg: ThemeColor }[] = [
+  { bg: "brandSubtle", fg: "brand" },
+  { bg: "categoryQuestionsSubtle", fg: "categoryQuestions" },
+  { bg: "categoryShopSubtle", fg: "categoryShop" },
+  { bg: "categoryEventsSubtle", fg: "categoryEvents" },
+  { bg: "categoryPropertySubtle", fg: "categoryProperty" },
+  { bg: "categoryServicesSubtle", fg: "categoryServices" },
+];
 
 const DATE_CHIP_LABEL: Record<Exclude<DateFilter, "ANY">, string> = {
   TODAY: "Today",
@@ -157,13 +148,13 @@ function dateRange(f: DateFilter): { from?: string; to?: string } {
 }
 
 export default function EventsScreen() {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   const router = useRouter();
   const { apiClient, session } = useSession();
   const eventApi = React.useMemo(() => createEventApi(apiClient), [apiClient]);
   const { notificationsUnread } = useActivity();
-  const colorScheme = useColorScheme();
-  const pastels = colorScheme === "dark" ? PASTELS_DARK : PASTELS_LIGHT;
+  const pastels = PASTEL_TOKENS.map((p) => ({ bg: theme[p.bg], fg: theme[p.fg] }));
 
   // Closest place-like label available from the session's access context —
   // used as the `location` text filter on the Nearby tab (the API has no
@@ -387,7 +378,7 @@ export default function EventsScreen() {
   );
 
   return (
-    <ThemedView style={[s.root, { backgroundColor: theme.backgroundElement }]}>
+    <ThemedView style={[s.root, { backgroundColor: theme.canvas }]}>
       <StatusBar style="auto" />
       <SafeAreaView style={s.safeArea} edges={["top", "left", "right"]}>
         {/* ── 1. Top nav row: menu + wordmark left, bell + search right ── */}
@@ -445,8 +436,8 @@ export default function EventsScreen() {
             style={[
               s.searchBar,
               {
-                backgroundColor: theme.background,
-                borderColor: theme.border,
+                backgroundColor: theme.surface,
+                borderColor: theme.borderDefault,
               },
             ]}
           >
@@ -501,25 +492,25 @@ export default function EventsScreen() {
                   s.tabBtn,
                   {
                     backgroundColor: active
-                      ? BrandColors.primary
-                      : theme.background,
+                      ? theme.inverseBackground
+                      : theme.surface,
                     borderColor: active
-                      ? BrandColors.primary
-                      : theme.backgroundSelected,
+                      ? theme.inverseBackground
+                      : theme.borderDefault,
                   },
                 ]}
               >
                 <Ionicons
                   name={tab.icon}
                   size={15}
-                  color={active ? BrandColors.white : theme.textSecondary}
+                  color={active ? theme.inverseText : theme.textSecondary}
                 />
                 <ThemedText
                   style={[
                     s.tabLabel,
                     {
-                      color: active ? BrandColors.white : theme.text,
-                      fontWeight: active ? "700" : "500",
+                      color: active ? theme.inverseText : theme.text,
+                      fontWeight: "600",
                     },
                   ]}
                 >
@@ -592,12 +583,12 @@ export default function EventsScreen() {
                 onPress={chip.clear}
                 accessibilityRole="button"
                 accessibilityLabel={`Remove ${chip.label} filter`}
-                style={[s.chip, { backgroundColor: BrandColors.primarySurface }]}
+                style={[s.chip, { backgroundColor: theme.brandSubtle }]}
               >
-                <ThemedText style={[s.chipText, { color: BrandColors.primary }]}>
+                <ThemedText style={[s.chipText, { color: theme.brand }]}>
                   {chip.label}
                 </ThemedText>
-                <Ionicons name="close" size={13} color={BrandColors.primary} />
+                <Ionicons name="close" size={13} color={theme.brand} />
               </Pressable>
             ))}
             {chips.length > 1 && (
@@ -638,7 +629,7 @@ export default function EventsScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={refresh}
-              tintColor={BrandColors.primary}
+              tintColor={theme.brand}
             />
           }
           ListHeaderComponent={
@@ -734,6 +725,7 @@ function CategoryTile({
   theme: ReturnType<typeof useTheme>;
   onPress: () => void;
 }) {
+  const s = useThemedStyles(createS);
   return (
     <Pressable
       onPress={onPress}
@@ -746,21 +738,21 @@ function CategoryTile({
         style={[
           s.catCircle,
           {
-            backgroundColor: selected ? BrandColors.primary : pastel.bg,
+            backgroundColor: selected ? theme.inverseBackground : pastel.bg,
           },
         ]}
       >
         <Ionicons
           name={icon}
           size={20}
-          color={selected ? BrandColors.white : pastel.fg}
+          color={selected ? theme.inverseText : pastel.fg}
         />
       </View>
       <ThemedText
         style={[
           s.catLabel,
           {
-            color: selected ? theme.primary : theme.textSecondary,
+            color: selected ? theme.textPrimary : theme.textSecondary,
             fontWeight: selected ? "700" : "500",
           },
         ]}
@@ -772,7 +764,7 @@ function CategoryTile({
   );
 }
 
-const s = StyleSheet.create({
+const createS = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
 
@@ -787,9 +779,10 @@ const s = StyleSheet.create({
   },
   logoRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   wordmark: {
-    fontSize: 20,
-    fontWeight: "800",
-    letterSpacing: -0.3,
+    fontSize: 28,
+    lineHeight: 34,
+    fontWeight: "700",
+    letterSpacing: -0.6,
   },
   topActions: {
     flexDirection: "row",
@@ -810,9 +803,9 @@ const s = StyleSheet.create({
     width: 9,
     height: 9,
     borderRadius: 5,
-    backgroundColor: BrandColors.error,
+    backgroundColor: theme.danger,
     borderWidth: 1.5,
-    borderColor: BrandColors.white,
+    borderColor: theme.textOnBrand,
   },
 
   // 2. collapsible search
@@ -894,7 +887,7 @@ const s = StyleSheet.create({
     paddingHorizontal: Spacing.four,
   },
   errorText: { fontSize: 14, textAlign: "center" },
-  retryText: { color: BrandColors.primary, fontWeight: "700", fontSize: 14 },
+  retryText: { color: theme.brand, fontWeight: "700", fontSize: 14 },
   footer: { alignItems: "center", paddingVertical: Spacing.three },
   footerText: { fontSize: 13 },
 });

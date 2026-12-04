@@ -43,7 +43,8 @@ import {
   OptionSheetField,
 } from "@/shared/components/option-sheet";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { ReasonSheet, type ReasonPrompt } from "../components/reason-sheet";
 import { StatusChip, SummaryRow } from "../components/ticket-ui";
@@ -93,6 +94,7 @@ function when(iso: string | null): string {
 }
 
 export default function EventSalesScreen() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -344,7 +346,7 @@ export default function EventSalesScreen() {
                 {t.label}
               </ThemedText>
               {count ? (
-                <View style={[styles.tabBadge, { backgroundColor: BrandColors.warning }]}>
+                <View style={[styles.tabBadge, { backgroundColor: theme.warning }]}>
                   <ThemedText style={styles.tabBadgeText}>{count}</ThemedText>
                 </View>
               ) : null}
@@ -357,7 +359,7 @@ export default function EventSalesScreen() {
   );
 
   const refreshControl = (
-    <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={BrandColors.primary} />
+    <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.brand} />
   );
 
   let body: React.ReactNode;
@@ -519,14 +521,14 @@ export default function EventSalesScreen() {
                   <Pressable
                     onPress={() => void approve(r)}
                     disabled={busy === r.id}
-                    style={[styles.decisionBtn, { backgroundColor: BrandColors.primary, borderColor: BrandColors.primary }]}
+                    style={[styles.decisionBtn, { backgroundColor: theme.brand, borderColor: theme.brand }]}
                     accessibilityRole="button"
                     accessibilityLabel="Approve refund"
                   >
                     {busy === r.id ? (
-                      <ActivityIndicator size="small" color={BrandColors.white} />
+                      <ActivityIndicator size="small" color={theme.textOnBrand} />
                     ) : (
-                      <ThemedText style={[styles.smallBtnText, { color: BrandColors.white }]}>Approve</ThemedText>
+                      <ThemedText style={[styles.smallBtnText, { color: theme.textOnBrand }]}>Approve</ThemedText>
                     )}
                   </Pressable>
                 </View>
@@ -654,6 +656,7 @@ export default function EventSalesScreen() {
 // ── pieces ──────────────────────────────────────────────────────────────────
 
 function Stat({ label, value }: { label: string; value: number }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={[styles.stat, { backgroundColor: theme.backgroundElement }]}>
@@ -666,6 +669,7 @@ function Stat({ label, value }: { label: string; value: number }) {
 }
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={[styles.card, { borderColor: theme.border, backgroundColor: theme.background }]}>
@@ -677,7 +681,7 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   header: {
     flexDirection: "row",
@@ -696,7 +700,7 @@ const styles = StyleSheet.create({
   tabLabelRow: { flexDirection: "row", alignItems: "center", gap: 4, paddingBottom: Spacing.two },
   tabLabel: { fontSize: 14, fontWeight: "500" },
   tabBadge: { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: "center", justifyContent: "center" },
-  tabBadgeText: { color: BrandColors.white, fontSize: 11, lineHeight: 14, fontWeight: "800" },
+  tabBadgeText: { color: theme.textOnBrand, fontSize: 11, lineHeight: 14, fontWeight: "800" },
   tabLine: { height: 2, width: 32, borderRadius: 1 },
   content: { padding: Spacing.three, gap: Spacing.three },
   listContent: { paddingBottom: Spacing.six },

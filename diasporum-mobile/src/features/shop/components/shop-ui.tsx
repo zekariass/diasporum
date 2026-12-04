@@ -20,6 +20,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import type { Money, ProductCard } from "../types/shop-types";
+import { StaticColors } from '@/constants/theme';
 
 // ------------------------------------------------------------------ money
 
@@ -196,7 +197,7 @@ export function ShopProductCard({
             onPress={onFavourite}
             accessibilityRole="button"
             accessibilityLabel={product.favourited ? "Remove from favourites" : "Add to favourites"}
-            style={[styles.heart, { backgroundColor: theme.background }]}
+            style={[styles.heart, { backgroundColor: theme.surfaceRaised }]}
             hitSlop={8}
           >
             <Ionicons
@@ -213,12 +214,12 @@ export function ShopProductCard({
         ) : null}
       </View>
       <View style={styles.cardBody}>
+        <ThemedText numberOfLines={2} style={[styles.cardName, { color: theme.text }]}>
+          {product.name}
+        </ThemedText>
         <PriceText money={product.price} compareAt={product.compareAtPrice} />
         <ThemedText numberOfLines={1} style={[styles.cardTitle, { color: theme.textSecondary }]}>
           {product.brand ? `${product.brand} · ` : ""}{conditionLabel(product.condition)}
-        </ThemedText>
-        <ThemedText numberOfLines={1} style={[styles.cardName, { color: theme.text }]}>
-          {product.name}
         </ThemedText>
       </View>
     </Pressable>
@@ -244,11 +245,14 @@ export function Chip({
       accessibilityState={{ selected: !!selected }}
       style={({ pressed }) => [
         styles.chip,
-        { backgroundColor: selected ? theme.text : theme.backgroundElement },
+        {
+          backgroundColor: selected ? theme.inverseBackground : theme.surface,
+          borderColor: selected ? theme.inverseBackground : theme.borderDefault,
+        },
         pressed && styles.cardPressed,
       ]}
     >
-      <Text style={[styles.chipText, { color: selected ? theme.background : theme.text }]}>
+      <Text style={[styles.chipText, { color: selected ? theme.inverseText : theme.text }]}>
         {label}
       </Text>
     </Pressable>
@@ -284,7 +288,7 @@ export function SegmentedTabs<T extends string>({
               styles.segment,
               selected && {
                 backgroundColor: theme.background,
-                shadowColor: "#000",
+                shadowColor: StaticColors.black,
                 shadowOpacity: 0.12,
                 shadowRadius: 4,
                 shadowOffset: { width: 0, height: 1 },
@@ -400,9 +404,9 @@ const styles = StyleSheet.create({
   compareAt: { fontSize: 12, textDecorationLine: "line-through" },
   pill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, alignSelf: "flex-start" },
   pillText: { fontSize: 11, fontWeight: "700", letterSpacing: 0.3, textTransform: "capitalize" },
-  card: { borderRadius: 14, overflow: "hidden" },
+  card: { borderRadius: 12, overflow: "hidden" },
   cardPressed: { opacity: 0.85 },
-  cardImageWrap: { aspectRatio: 0.8, borderRadius: 14, overflow: "hidden", justifyContent: "center" },
+  cardImageWrap: { aspectRatio: 1, borderRadius: 12, overflow: "hidden", justifyContent: "center" },
   cardImage: { width: "100%", height: "100%" },
   cardIcon: { alignSelf: "center" },
   heart: {
@@ -414,11 +418,11 @@ const styles = StyleSheet.create({
     position: "absolute", left: 8, bottom: 8, borderRadius: 8,
     paddingHorizontal: 8, paddingVertical: 3,
   },
-  soldOutText: { color: "#fff", fontSize: 10, fontWeight: "700" },
-  cardBody: { paddingTop: 6, gap: 1 },
-  cardTitle: { fontSize: 11 },
-  cardName: { fontSize: 13 },
-  chip: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
+  soldOutText: { color: StaticColors.white, fontSize: 10, fontWeight: "700" },
+  cardBody: { paddingTop: 8, gap: 2 },
+  cardTitle: { fontSize: 13, lineHeight: 18 },
+  cardName: { fontSize: 15, lineHeight: 20 },
+  chip: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 8 },
   chipText: { fontSize: 13, fontWeight: "600" },
   segmentedTrack: {
     flexDirection: "row", borderRadius: 12, padding: 3, marginHorizontal: 16,

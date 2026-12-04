@@ -11,7 +11,8 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useNavigationDrawers } from "@/core/navigation/drawer-context";
 import { useActivity } from "@/features/notifications/hooks/use-activity";
@@ -21,6 +22,7 @@ import { useHomeCountry } from "../hooks/use-home-country";
 import { greetingForCountry } from "../utils/home-country";
 
 export function FeedHeader() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const router = useRouter();
   const { openLeft, openCommunity } = useNavigationDrawers();
@@ -51,7 +53,7 @@ export function FeedHeader() {
         accessibilityLabel={firstName ? greetingLabel : "Diasporum"}
       >
         <View
-          style={[styles.logoBadge, { backgroundColor: BrandColors.primary }]}
+          style={[styles.logoBadge, { backgroundColor: theme.brand }]}
         >
           <ThemedText style={styles.logoLetter}>D</ThemedText>
         </View>
@@ -93,7 +95,7 @@ export function FeedHeader() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -131,7 +133,7 @@ const styles = StyleSheet.create({
   logoLetter: {
     fontSize: 16,
     fontWeight: "800",
-    color: BrandColors.white,
+    color: theme.textOnBrand,
     lineHeight: 20,
   },
   wordmark: {

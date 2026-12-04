@@ -33,7 +33,7 @@ import { PrimaryButton } from "@/shared/components/primary-button";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
 import { SelectField } from "@/shared/components/select-field";
 import { Sheet } from "@/shared/components/sheet";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { StatusChip } from "../components/ticket-ui";
 import { ToggleRow } from "../components/ticket-type-editor";
@@ -54,6 +54,7 @@ import {
 } from "../utils/payout-accounts";
 
 export default function PayoutAccountsScreen() {
+  
   const theme = useTheme();
   const params = useLocalSearchParams<{ businessAccountId?: string; currency?: string }>();
   const businessAccountId = params.businessAccountId || null;
@@ -130,7 +131,7 @@ export default function PayoutAccountsScreen() {
               setRefreshing(true);
               void load();
             }}
-            tintColor={BrandColors.primary}
+            tintColor={theme.brand}
           />
         }
         contentContainerStyle={accounts.length ? styles.list : styles.emptyList}
@@ -257,6 +258,7 @@ function AddAccountSheet({
   onClose: () => void;
   onCreated: (a: PayoutAccount) => void;
 }) {
+  const theme = useTheme();
   const { apiClient } = useSession();
   const taxonomy = useMemo(() => createTaxonomyApi(apiClient), [apiClient]);
   const [draft, setDraft] = useState<PayoutAccountDraft>(() =>
@@ -326,7 +328,7 @@ function AddAccountSheet({
       footer={
         <View style={styles.footer}>
           {error ? (
-            <ThemedText style={[styles.error, { color: BrandColors.error }]} accessibilityRole="alert">
+            <ThemedText style={[styles.error, { color: theme.danger }]} accessibilityRole="alert">
               {error}
             </ThemedText>
           ) : null}

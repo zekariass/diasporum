@@ -16,9 +16,10 @@ import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { ThemedText } from "@/components/themed-text";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius } from "@/shared/theme/spacing";
 import { getFeedMediaUrl, refreshFeedMediaUrl } from "../utils/media-cache";
+import { StaticColors } from '@/constants/theme';
 
 /** Playback coordinator — pauses whichever attachment was playing. */
 let activePlayer: { pause(): void } | null = null;
@@ -45,6 +46,7 @@ interface Props {
 }
 
 export function AudioAttachment({ mediaId, durationMs }: Props) {
+  
   const theme = useTheme();
   const { apiClient } = useSession();
   const [uri, setUri] = useState<string | null>(null);
@@ -128,17 +130,17 @@ export function AudioAttachment({ mediaId, durationMs }: Props) {
       <Pressable
         onPress={toggle}
         disabled={!status.isLoaded}
-        style={[styles.btn, { backgroundColor: BrandColors.primary }]}
+        style={[styles.btn, { backgroundColor: theme.brand }]}
         accessibilityRole="button"
         accessibilityLabel={status.playing ? "Pause voice message" : "Play voice message"}
       >
         {!status.isLoaded || status.isBuffering ? (
-          <ActivityIndicator size="small" color="#FFFFFF" />
+          <ActivityIndicator size="small" color={StaticColors.white} />
         ) : (
           <Ionicons
             name={status.playing ? "pause" : "play"}
             size={20}
-            color="#FFFFFF"
+            color={StaticColors.white}
           />
         )}
       </Pressable>
@@ -156,7 +158,7 @@ export function AudioAttachment({ mediaId, durationMs }: Props) {
             <View
               style={[
                 styles.fill,
-                { backgroundColor: BrandColors.primary, width: `${progress * 100}%` },
+                { backgroundColor: theme.brand, width: `${progress * 100}%` },
               ]}
             />
           </View>

@@ -18,7 +18,7 @@ import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
 import { timeAgo } from "@/features/feed/utils/time-ago";
 import { useTheme } from "@/hooks/use-theme";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { Spacing } from "@/shared/theme/spacing";
 import { useNotifications } from "../hooks/use-notifications";
 import type { NotificationView } from "../types/notification-types";
@@ -31,6 +31,7 @@ function NotificationRow({
   item: NotificationView;
   onPress: (n: NotificationView) => void;
 }) {
+  
   const theme = useTheme();
   return (
     <Pressable
@@ -62,13 +63,14 @@ function NotificationRow({
         </ThemedText>
       </View>
       {!item.read ? (
-        <View style={[styles.dot, { backgroundColor: BrandColors.primary }]} testID="unread-dot" />
+        <View style={[styles.dot, { backgroundColor: theme.brand }]} testID="unread-dot" />
       ) : null}
     </Pressable>
   );
 }
 
 export default function NotificationsScreen() {
+  
   const theme = useTheme();
   const n = useNotifications();
 
@@ -127,8 +129,8 @@ export default function NotificationsScreen() {
               <RefreshControl
                 refreshing={n.refreshing}
                 onRefresh={n.refresh}
-                tintColor={BrandColors.primary}
-                colors={[BrandColors.primary]}
+                tintColor={theme.brand}
+                colors={[theme.brand]}
               />
             }
             contentContainerStyle={n.items.length === 0 ? styles.emptyContent : styles.content}
@@ -142,7 +144,7 @@ export default function NotificationsScreen() {
             }
             ListFooterComponent={
               n.loadingMore ? (
-                <ActivityIndicator style={styles.footer} color={BrandColors.primary} />
+                <ActivityIndicator style={styles.footer} color={theme.brand} />
               ) : n.error ? (
                 <ThemedText style={styles.footerText} themeColor="textSecondary">
                   {n.error} Pull to retry.

@@ -111,30 +111,19 @@ describe("lookups", () => {
     );
   });
 
-  it("lists only listings owned by the campaign's advertiser", async () => {
+  it("lists only feed posts for personal campaigns", async () => {
     client.get.mockResolvedValueOnce({
-      items: [
-        { job: { id: "j1", title: "Mine", status: "PUBLISHED", businessAccountId: null } },
-        { job: { id: "j2", title: "Business", status: "PUBLISHED", businessAccountId: "a1" } },
-      ],
+      items: [{ sourceId: "p1", title: "Hello", body: null, contentType: "GENERAL" }],
     });
-    expect(await api.ownListings("JOB_LISTING", null)).toEqual([
-      { id: "j1", label: "Mine", detail: "PUBLISHED" },
+    expect(await api.ownListings("FEED_POST", null)).toEqual([
+      { id: "p1", label: "Hello", detail: null },
     ]);
-
-    client.get.mockResolvedValueOnce({
-      items: [{ property: { id: "p1", title: "Flat", status: "PUBLISHED", businessAccountId: "a1" } }],
-    });
-    expect(await api.ownListings("PROPERTY_LISTING", "a1")).toEqual([
-      { id: "p1", label: "Flat", detail: "PUBLISHED" },
-    ]);
-    expect(client.get).toHaveBeenLastCalledWith(
-      "/api/v1/me/properties?businessAccountId=a1&size=50",
-      AUTH,
-    );
+    client.get.mockClear();
+    expect(await api.ownListings("FEED_POST", "a1")).toEqual([]);
+    expect(client.get).not.toHaveBeenCalled();
   });
 
-  it("lists organised events and service providers for the advertiser", async () => {
+  it("lists organised events for the advertiser", async () => {
     client.get.mockResolvedValueOnce({
       items: [
         { event: { id: "e1", title: "Meetup", status: "PUBLISHED", businessAccountId: null } },
@@ -149,17 +138,6 @@ describe("lookups", () => {
       "/api/v1/me/events?role=organized&size=50",
       AUTH,
     );
-
-    client.get.mockResolvedValueOnce({
-      items: [
-        { id: "s1", displayName: "Cleaner", status: "ACTIVE", businessAccountId: "a1" },
-        { id: "s2", displayName: "Mine", status: "ACTIVE", businessAccountId: null },
-      ],
-    });
-    expect(await api.ownListings("SERVICE_LISTING", "a1")).toEqual([
-      { id: "s1", label: "Cleaner", detail: "ACTIVE" },
-    ]);
-    expect(client.get).toHaveBeenLastCalledWith("/api/v1/service/providers/mine?size=50", AUTH);
   });
 
   it("lists products from the shops matching the campaign's seller type", async () => {
@@ -178,37 +156,5 @@ describe("lookups", () => {
       AUTH,
     );
     expect(client.get).toHaveBeenCalledTimes(2);
-  });
-
-  it("lists spare-bag trips and requests for personal campaigns only", async () => {
-    client.get.mockResolvedValueOnce({
-      items: [
-        {
-          journey: {
-            id: "j1", fromCity: "London", toCity: "Addis Ababa",
-            travelDate: "2026-12-01", status: "PUBLISHED",
-          },
-        },
-      ],
-    });
-    expect(await api.ownListings("SPARE_BAG_TRAVELLER_JOURNEY", null)).toEqual([
-      { id: "j1", label: "London → Addis Ababa", detail: "2026-12-01 · PUBLISHED" },
-    ]);
-    expect(client.get).toHaveBeenLastCalledWith("/api/v1/spare-bag/v2/me/journeys?size=50", AUTH);
-
-    client.get.mockResolvedValueOnce({
-      items: [{ request: { id: "r1", fromCity: null, toCity: null, status: "DRAFT" } }],
-    });
-    expect(await api.ownListings("SPARE_BAG_SENDER_REQUEST", null)).toEqual([
-      { id: "r1", label: "Sender request", detail: "DRAFT" },
-    ]);
-    expect(client.get).toHaveBeenLastCalledWith(
-      "/api/v1/spare-bag/v2/me/sender-requests?size=50",
-      AUTH,
-    );
-
-    client.get.mockClear();
-    expect(await api.ownListings("SPARE_BAG_SENDER_REQUEST", "a1")).toEqual([]);
-    expect(client.get).not.toHaveBeenCalled();
   });
 });

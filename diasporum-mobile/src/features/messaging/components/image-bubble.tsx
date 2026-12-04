@@ -8,6 +8,7 @@ import { ActivityIndicator, Image, Modal, Pressable, StyleSheet, View } from 're
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/hooks/use-theme';
 import type { AttachmentView } from '../types/messaging-types';
+import { StaticColors, blackAlpha } from '@/constants/theme';
 
 interface Props {
   attachment: AttachmentView;
@@ -43,7 +44,7 @@ export function ImageBubble({ attachment, fetchUrl }: Props) {
       <Modal visible={viewerVisible} transparent animationType="fade" onRequestClose={() => setViewerVisible(false)}>
         <View style={styles.overlay}>
           <Pressable style={styles.closeBtn} onPress={() => setViewerVisible(false)} accessibilityRole="button" accessibilityLabel="Close">
-            <Ionicons name="close" size={28} color="#fff" />
+            <Ionicons name="close" size={28} color={StaticColors.white} />
           </Pressable>
           {fullUrl && <Image source={{ uri: fullUrl }} style={styles.fullImg} resizeMode="contain" />}
         </View>
@@ -56,7 +57,7 @@ const styles = StyleSheet.create({
   thumb: { width: 200, height: 160, borderRadius: 12, overflow: 'hidden' },
   img: { width: '100%', height: '100%' },
   placeholder: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', justifyContent: 'center', alignItems: 'center' },
+  overlay: { flex: 1, backgroundColor: blackAlpha(0.92), justifyContent: 'center', alignItems: 'center' },
   closeBtn: { position: 'absolute', top: 52, right: 20, zIndex: 10, padding: 8 },
   fullImg: { width: '100%', height: '80%' },
 });

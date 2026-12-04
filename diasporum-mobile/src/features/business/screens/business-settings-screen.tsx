@@ -20,7 +20,8 @@ import { useSession } from "@/core/session/session-provider";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { FormInput } from "@/shared/components/form-input";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { timeAgo } from "@/features/feed/utils/time-ago";
@@ -39,6 +40,7 @@ function actionLabel(actionKey: string) {
 }
 
 export default function BusinessSettingsScreen() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const router = useRouter();
   const { accountId } = useLocalSearchParams<{ accountId: string }>();
@@ -271,7 +273,7 @@ export default function BusinessSettingsScreen() {
                   disabled={savingMessaging || workspace.status !== "ACTIVE"}
                   trackColor={{
                     false: theme.border,
-                    true: BrandColors.primary,
+                    true: theme.brand,
                   }}
                   accessibilityLabel="Show staff names in conversations"
                 />
@@ -348,7 +350,7 @@ export default function BusinessSettingsScreen() {
                   style={[
                     styles.card,
                     styles.dangerCard,
-                    { borderColor: BrandColors.error },
+                    { borderColor: theme.danger },
                   ]}
                 >
                   <View style={styles.dangerCopy}>
@@ -370,7 +372,7 @@ export default function BusinessSettingsScreen() {
                     accessibilityLabel="Close Business Account"
                     style={[
                       styles.dangerButton,
-                      { borderColor: BrandColors.error },
+                      { borderColor: theme.danger },
                       (closing || workspace.status !== "ACTIVE") &&
                         styles.disabled,
                     ]}
@@ -389,7 +391,7 @@ export default function BusinessSettingsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   nav: {
@@ -445,7 +447,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two,
   },
   dangerButtonText: {
-    color: BrandColors.error,
+    color: theme.danger,
     fontSize: 13,
     fontWeight: "800",
   },

@@ -20,11 +20,13 @@ import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import { type ThemeTokens, StaticColors, blackAlpha, whiteAlpha } from '@/constants/theme';
 import { Spacing } from "@/shared/theme/spacing";
 import type { MatchView } from "../types/matchmaking-types";
 
 function MatchCard({ match }: { match: MatchView }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const [failedPhoto, setFailedPhoto] = React.useState<string | null>(null);
   const { other } = match;
@@ -77,11 +79,11 @@ function MatchCard({ match }: { match: MatchView }) {
           </View>
         )}
         <View style={styles.matchBadge} pointerEvents="none">
-          <Ionicons name="heart" size={11} color={BrandColors.primary} />
+          <Ionicons name="heart" size={11} color={theme.brand} />
           <ThemedText style={styles.matchBadgeText}>Match</ThemedText>
         </View>
         <LinearGradient
-          colors={["rgba(0,0,0,0)", "rgba(0,0,0,0.45)", "rgba(0,0,0,0.88)"]}
+          colors={[StaticColors.transparent, blackAlpha(0.45), blackAlpha(0.88)]}
           locations={[0.4, 0.7, 1]}
           style={styles.scrim}
           pointerEvents="none"
@@ -96,7 +98,7 @@ function MatchCard({ match }: { match: MatchView }) {
               <Ionicons
                 name="checkmark-circle"
                 size={16}
-                color="#67E8F9"
+                color={theme.categoryServices}
                 accessibilityLabel="Verified"
               />
             ) : null}
@@ -106,7 +108,7 @@ function MatchCard({ match }: { match: MatchView }) {
               <Ionicons
                 name="location-sharp"
                 size={11}
-                color="rgba(255,255,255,0.88)"
+                color={whiteAlpha(0.88)}
               />
               <ThemedText style={styles.meta} numberOfLines={1}>
                 {other.publicLocation}
@@ -134,6 +136,7 @@ export function MatchGrid({
   onLoadMore: () => void;
   empty?: React.ReactElement;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <FlatList
@@ -175,7 +178,7 @@ export function MatchGrid({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   listSurface: { flex: 1 },
   list: {
     paddingHorizontal: Spacing.three,
@@ -190,7 +193,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     overflow: "hidden",
     borderWidth: StyleSheet.hairlineWidth,
-    shadowColor: "#000",
+    shadowColor: StaticColors.black,
     shadowOpacity: 0.08,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 5 },
@@ -222,10 +225,10 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingHorizontal: 9,
     paddingVertical: 4,
-    backgroundColor: "rgba(255,255,255,0.94)",
+    backgroundColor: whiteAlpha(0.94),
   },
   matchBadgeText: {
-    color: BrandColors.primary,
+    color: theme.brand,
     fontSize: 11,
     lineHeight: 14,
     fontWeight: "800",
@@ -247,14 +250,14 @@ const styles = StyleSheet.create({
   },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 5 },
   name: {
-    color: "#fff",
+    color: StaticColors.white,
     fontSize: 15,
     lineHeight: 20,
     fontWeight: "800",
     flexShrink: 1,
   },
   locationRow: { flexDirection: "row", alignItems: "center", gap: 3 },
-  meta: { color: "rgba(255,255,255,0.9)", fontSize: 11, fontWeight: "500" },
+  meta: { color: whiteAlpha(0.9), fontSize: 11, fontWeight: "500" },
   footer: {
     flexDirection: "row",
     alignItems: "center",

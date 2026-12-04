@@ -20,7 +20,8 @@ import { useSession } from "@/core/session/session-provider";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { FormInput } from "@/shared/components/form-input";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { timeAgo } from "@/features/feed/utils/time-ago";
@@ -62,6 +63,7 @@ function roleLabel(role: string) {
 }
 
 export default function BusinessTeamScreen() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const router = useRouter();
   const { accountId } = useLocalSearchParams<{ accountId: string }>();
@@ -327,11 +329,11 @@ export default function BusinessTeamScreen() {
                       {
                         borderColor:
                           inviteRole === role
-                            ? BrandColors.primary
+                            ? theme.brand
                             : theme.border,
                         backgroundColor:
                           inviteRole === role
-                            ? BrandColors.primarySurface
+                            ? theme.brandSubtle
                             : "transparent",
                       },
                     ]}
@@ -339,7 +341,7 @@ export default function BusinessTeamScreen() {
                     <ThemedText
                       style={[
                         styles.roleChipText,
-                        inviteRole === role && { color: BrandColors.primary },
+                        inviteRole === role && { color: theme.brand },
                       ]}
                     >
                       {roleLabel(role)}
@@ -422,6 +424,7 @@ function MemberRow({
   onRemove?: () => void;
   onTransfer?: () => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const pending = member.membershipStatus === "PENDING";
   const name = member.displayName ?? member.username ?? "Member";
@@ -447,7 +450,7 @@ function MemberRow({
           <ThemedText
             style={[
               styles.memberRole,
-              member.role === "OWNER" && { color: BrandColors.primary },
+              member.role === "OWNER" && { color: theme.brand },
             ]}
           >
             {roleLabel(member.role)}
@@ -511,6 +514,7 @@ function ActionChip({
   disabled?: boolean;
   destructive?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <Pressable
@@ -523,7 +527,7 @@ function ActionChip({
       <ThemedText
         style={[
           styles.actionChipText,
-          { color: destructive ? BrandColors.error : BrandColors.primary },
+          { color: destructive ? theme.danger : theme.brand },
         ]}
       >
         {label}
@@ -532,7 +536,7 @@ function ActionChip({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   nav: {
@@ -589,12 +593,12 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: BrandColors.primarySurface,
+    backgroundColor: theme.brandSubtle,
   },
   memberInitial: {
     fontSize: 16,
     fontWeight: "800",
-    color: BrandColors.primary,
+    color: theme.brand,
   },
   memberCopy: { flex: 1, marginLeft: Spacing.three },
   memberNameRow: {

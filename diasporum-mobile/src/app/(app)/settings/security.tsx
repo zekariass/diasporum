@@ -12,6 +12,7 @@ import { ThemedView } from '@/components/themed-view';
 import { AdPreferencesSection } from '@/features/ads/components/ad-preferences-section';
 import { FormInput } from '@/shared/components/form-input';
 import { PrimaryButton } from '@/shared/components/primary-button';
+import { AppearanceSetting } from '@/shared/components/appearance-setting';
 import { useAuth } from '@/core/auth/auth-provider';
 import { createApiClient } from '@/core/api/api-client';
 import { createAuthApi } from '@/features/authentication/services/auth-api';
@@ -22,11 +23,15 @@ import {
 } from '@/features/authentication/services/provider-signin';
 import { ApiError } from '@/core/api/api-error';
 import type { SessionView } from '@/core/auth/auth-types';
-import { BrandColors } from '@/shared/theme/colors';
+
 import { Spacing } from '@/shared/theme/spacing';
 import { useTheme } from '@/hooks/use-theme';
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 
 export default function SecurityScreen() {
+  const styles = useThemedStyles(createStyles);
+  
   const theme = useTheme();
   const auth = useAuth();
   const api = React.useMemo(() => createAuthApi(createApiClient({ authContext: auth })), [auth]);
@@ -180,8 +185,10 @@ export default function SecurityScreen() {
           <NavLeading back>
             <ThemedText type="title">Account &amp; Security</ThemedText>
           </NavLeading>
-          {notice ? <ThemedText style={[styles.notice, { color: BrandColors.primary }]}>{notice}</ThemedText> : null}
+          {notice ? <ThemedText style={[styles.notice, { color: theme.brand }]}>{notice}</ThemedText> : null}
           {error ? <ThemedText style={styles.error}>{error}</ThemedText> : null}
+
+          <AppearanceSetting />
 
           <ThemedText type="subtitle">Change password</ThemedText>
           <FormInput label="Current password" value={curPw} onChangeText={setCurPw} secureTextEntry />
@@ -251,17 +258,17 @@ export default function SecurityScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   scroll: { padding: Spacing.four, gap: Spacing.three, paddingBottom: Spacing.six },
   row: { flexDirection: 'row', gap: Spacing.two },
   notice: { textAlign: 'center' },
-  error: { color: '#DC2626', textAlign: 'center' },
-  note: { fontSize: 12, color: '#8E8E93' },
+  error: { color: theme.danger, textAlign: 'center' },
+  note: { fontSize: 12, color: theme.textMuted },
   sessionRow: { flexDirection: 'row', alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, padding: Spacing.three, marginBottom: Spacing.two },
   sessionInfo: { flex: 1, gap: 2 },
   sessionTitle: { fontWeight: '600' },
   sessionMeta: { fontSize: 12 },
-  revoke: { color: '#DC2626', fontWeight: '600', paddingHorizontal: Spacing.two },
+  revoke: { color: theme.danger, fontWeight: '600', paddingHorizontal: Spacing.two },
 });

@@ -61,7 +61,7 @@ export function PerformanceChart({
 
   if (!geometry) {
     return (
-      <View style={[styles.empty, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}>
+      <View style={[styles.empty, { borderColor: theme.borderDefault, backgroundColor: theme.surface }]}>
         <ThemedText themeColor="textSecondary" style={styles.emptyText}>
           {emptyLabel}
         </ThemedText>
@@ -75,7 +75,7 @@ export function PerformanceChart({
 
   return (
     <View
-      style={[styles.card, { borderColor: theme.border, backgroundColor: theme.background }]}
+      style={[styles.card, { borderColor: theme.borderDefault, backgroundColor: theme.surface }]}
       accessibilityRole="image"
       accessibilityLabel={`Performance chart from ${first} to ${last}`}
     >
@@ -95,7 +95,7 @@ export function PerformanceChart({
             />
           );
         })}
-        <Path d={geometry.area} fill={theme.primarySurface} opacity={0.9} />
+        <Path d={geometry.area} fill={theme.brandSubtle} opacity={0.9} />
         <Path
           d={geometry.line}
           fill="none"
@@ -111,7 +111,7 @@ export function PerformanceChart({
             cy={coord.y}
             r={index === geometry.coords.length - 1 ? 4 : 2.5}
             fill={theme.primary}
-            stroke={theme.background}
+            stroke={theme.surface}
             strokeWidth={1.5}
           />
         ))}

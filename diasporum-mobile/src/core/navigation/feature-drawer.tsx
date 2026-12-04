@@ -26,13 +26,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import { type ThemeTokens, blackAlpha, StaticColors } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useSession } from "@/core/session/session-provider";
 import {
   activeCommunityContext,
   isCommunityModuleEnabled,
-  MARKET_MODULES,
 } from "@/core/session/community-capabilities";
 import type { CommunityModuleKey } from "@/features/communities/types/community-types";
 
@@ -116,7 +116,7 @@ const SECTIONS: { title: string | null; items: DrawerFeature[] }[] = [
       },
       {
         key: "chat",
-        label: "Community Chat",
+        label: "Inbox",
         icon: "chatbubble-ellipses-outline",
         activeIcon: "chatbubble-ellipses",
         route: "/(app)/(tabs)/messages",
@@ -124,31 +124,11 @@ const SECTIONS: { title: string | null; items: DrawerFeature[] }[] = [
         module: "GENERAL_CHAT",
         isActive: startsWith("/messages"),
       },
-      {
-        key: "rooms",
-        label: "Voice Rooms",
-        icon: "mic-outline",
-        activeIcon: "mic",
-        route: "/(app)/(tabs)/rooms",
-        tab: true,
-        module: "VOICE_ROOMS",
-        isActive: startsWith("/rooms"),
-      },
     ],
   },
   {
     title: "MARKETPLACE",
     items: [
-      {
-        key: "market",
-        label: "Market",
-        icon: "basket-outline",
-        activeIcon: "basket",
-        route: "/(app)/(tabs)/market",
-        tab: true,
-        anyModules: MARKET_MODULES,
-        isActive: startsWith("/market"),
-      },
       {
         key: "business",
         label: "Business Directory",
@@ -181,6 +161,7 @@ interface Props {
 const PANEL_WIDTH = 320;
 
 export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const router = useRouter();
   const pathname = usePathname();
@@ -278,7 +259,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
               <View
                 style={[
                   styles.logoBadge,
-                  { backgroundColor: BrandColors.primary },
+                  { backgroundColor: theme.brand },
                 ]}
               >
                 <ThemedText style={styles.logoLetter}>D</ThemedText>
@@ -311,7 +292,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
               ]}
             >
               <ThemedText
-                style={[styles.avatarText, { color: BrandColors.primary }]}
+                style={[styles.avatarText, { color: theme.brand }]}
               >
                 {initial}
               </ThemedText>
@@ -393,7 +374,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
                           style={[
                             styles.itemIcon,
                             active && {
-                              backgroundColor: BrandColors.primary,
+                              backgroundColor: theme.brand,
                             },
                           ]}
                         >
@@ -401,7 +382,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
                             name={active ? item.activeIcon : item.icon}
                             size={20}
                             color={
-                              active ? BrandColors.white : theme.textSecondary
+                              active ? theme.textOnBrand : theme.textSecondary
                             }
                           />
                         </View>
@@ -409,7 +390,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
                           style={[
                             styles.itemLabel,
                             active && {
-                              color: BrandColors.primary,
+                              color: theme.brand,
                               fontWeight: "800",
                             },
                           ]}
@@ -421,7 +402,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
                           <Ionicons
                             name="chevron-forward"
                             size={16}
-                            color={BrandColors.primary}
+                            color={theme.brand}
                           />
                         ) : null}
                       </Pressable>
@@ -454,7 +435,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
               <Ionicons
                 name="people"
                 size={18}
-                color={BrandColors.primary}
+                color={theme.brand}
               />
             </View>
             <View style={styles.communityText}>
@@ -473,7 +454,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
             <Ionicons
               name="swap-horizontal"
               size={22}
-              color={BrandColors.primary}
+              color={theme.brand}
             />
           </Pressable>
         </Animated.View>
@@ -482,7 +463,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   backdrop: { flex: 1, flexDirection: "row", justifyContent: "flex-start" },
   backdropTouch: {
     position: "absolute",
@@ -490,7 +471,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.4)",
+    backgroundColor: blackAlpha(0.4),
   },
   backdropInner: { flex: 1 },
   panel: {
@@ -498,7 +479,7 @@ const styles = StyleSheet.create({
     maxWidth: "85%",
     height: "100%",
     borderRightWidth: StyleSheet.hairlineWidth,
-    shadowColor: "#000",
+    shadowColor: StaticColors.black,
     shadowOpacity: 0.2,
     shadowRadius: 16,
     shadowOffset: { width: 4, height: 0 },
@@ -523,7 +504,7 @@ const styles = StyleSheet.create({
   logoLetter: {
     fontSize: 16,
     fontWeight: "800",
-    color: BrandColors.white,
+    color: theme.textOnBrand,
     lineHeight: 20,
   },
   wordmark: {

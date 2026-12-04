@@ -20,7 +20,8 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { createEventApi } from "../services/event-api";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -33,6 +34,7 @@ import { EventsEmpty, EventsSkeleton } from "../components/event-states";
 const PAGE_SIZE = 20;
 
 export default function SavedEventsScreen() {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   const router = useRouter();
   const { apiClient } = useSession();
@@ -154,7 +156,7 @@ export default function SavedEventsScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={refresh}
-              tintColor={BrandColors.primary}
+              tintColor={theme.brand}
             />
           }
           ListHeaderComponent={
@@ -208,7 +210,7 @@ export default function SavedEventsScreen() {
   );
 }
 
-const s = StyleSheet.create({
+const createS = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   errorRow: {
@@ -218,7 +220,7 @@ const s = StyleSheet.create({
     paddingHorizontal: Spacing.four,
   },
   errorText: { fontSize: 14, textAlign: "center" },
-  retryText: { color: BrandColors.primary, fontWeight: "700", fontSize: 14 },
+  retryText: { color: theme.brand, fontWeight: "700", fontSize: 14 },
   footer: { alignItems: "center", paddingVertical: Spacing.three },
   footerText: { fontSize: 13 },
 });

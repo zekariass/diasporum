@@ -7,8 +7,9 @@ import { Animated, Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { StaticColors } from '@/constants/theme';
 
 export function FeedSkeleton() {
   const theme = useTheme();
@@ -94,7 +95,7 @@ export function FeedError({
         accessibilityRole="button"
         accessibilityLabel="Retry loading the feed"
       >
-        <ThemedText style={[styles.emptyBtnText, { color: "#FFFFFF" }]}>
+        <ThemedText style={[styles.emptyBtnText, { color: StaticColors.white }]}>
           Try again
         </ThemedText>
       </Pressable>
@@ -121,6 +122,7 @@ export function FeedEmpty({
   following?: boolean;
   onFindPeople?: () => void;
 }) {
+  
   const theme = useTheme();
   if (kind) {
     const help = kind === "help";
@@ -147,7 +149,7 @@ export function FeedEmpty({
             style={[styles.emptyBtn, { backgroundColor: theme.primary }]}
             accessibilityRole="button"
           >
-            <ThemedText style={[styles.emptyBtnText, { color: BrandColors.white }]}>
+            <ThemedText style={[styles.emptyBtnText, { color: theme.textOnBrand }]}>
               {help ? "Ask for help" : "Create a poll"}
             </ThemedText>
           </Pressable>
@@ -170,7 +172,7 @@ export function FeedEmpty({
           style={[styles.emptyBtn, { backgroundColor: theme.primary }]}
           accessibilityRole="button"
         >
-          <ThemedText style={[styles.emptyBtnText, { color: BrandColors.white }]}>
+          <ThemedText style={[styles.emptyBtnText, { color: theme.textOnBrand }]}>
             Find people
           </ThemedText>
         </Pressable>
@@ -197,7 +199,7 @@ export function FeedEmpty({
         style={[styles.emptyBtn, { backgroundColor: theme.primary }]}
         accessibilityRole="button"
       >
-        <ThemedText style={[styles.emptyBtnText, { color: BrandColors.white }]}>
+        <ThemedText style={[styles.emptyBtnText, { color: theme.textOnBrand }]}>
           {filtered ? "Show all posts" : "Create a post"}
         </ThemedText>
       </Pressable>

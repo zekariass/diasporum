@@ -1,10 +1,10 @@
 /**
- * CommunityDrawer — community switching (slides in from the right). Opened
+ * CommunityDrawer — community switching (bottom sheet). Opened
  * via openCommunity() from the FeatureDrawer footer and the feed header swap
  * button; the right edge swipe never opens it (that belongs to features).
  * Slides in/out with an animated panel + fading backdrop.
- * Sections: current community · communities to join (origin match) ·
- * manage footer with safe-area padding.
+ * Bottom sheet (Figma Community Switcher): current · joined · joinable,
+ * with a Discover footer.
  */
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -21,8 +21,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
-import { Spacing } from "@/shared/theme/spacing";
+
+import { BorderRadius, Elevation, Space } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
+import type { ThemeTokens } from "@/constants/theme";
 import { createFeedApi } from "../services/feed-api";
 import { useSession } from "@/core/session/session-provider";
 import type { CommunityDetail } from "../types/feed-types";
@@ -33,9 +35,11 @@ interface Props {
   onClose: () => void;
 }
 
-const PANEL_WIDTH = 320;
+const PANEL_HEIGHT = 520;
+const ACCENTS = ['SpareBag', 'Events', 'Jobs', 'Services', 'Shop', 'Polls'] as const;
 
 export function CommunityDrawer({ visible, onClose }: Props) {
+  
   const theme = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -49,10 +53,9 @@ export function CommunityDrawer({ visible, onClose }: Props) {
       context,
     ]),
   );
-  const currentAccess = activeId ? accessContexts.get(activeId) : null;
 
   const [mounted, setMounted] = useState(visible);
-  const [slide] = useState(() => new Animated.Value(PANEL_WIDTH));
+  const [slide] = useState(() => new Animated.Value(PANEL_HEIGHT));
 
   const [current, setCurrent] = useState<CommunityDetail | null>(null);
   const [currentCount, setCurrentCount] = useState<number | null>(null);
@@ -73,7 +76,7 @@ export function CommunityDrawer({ visible, onClose }: Props) {
       }).start();
     } else {
       Animated.timing(slide, {
-        toValue: PANEL_WIDTH,
+        toValue: PANEL_HEIGHT,
         duration: 220,
         useNativeDriver: true,
       }).start(() => setMounted(false));
@@ -146,13 +149,85 @@ export function CommunityDrawer({ visible, onClose }: Props) {
   };
 
   const backdropOpacity = slide.interpolate({
-    inputRange: [0, PANEL_WIDTH],
+    inputRange: [0, PANEL_HEIGHT],
     outputRange: [1, 0],
   });
   const membersLabel =
     currentCount != null
       ? `${currentCount >= 1000 ? `${(currentCount / 1000).toFixed(1)}K` : currentCount} members`
       : "";
+
+  const accentFor = (index: number) => {
+    const key = ACCENTS[index % ACCENTS.length];
+    return {
+      fg: theme[`category${key}` as keyof ThemeTokens] as string,
+      bg: theme[`category${key}Subtle` as keyof ThemeTokens] as string,
+    };
+  };
+
+  const renderOption = (
+    c: CommunityDetail,
+    index: number,
+    kind: "current" | "mine" | "join",
+  ) => {
+    const { fg, bg } = accentFor(index);
+    const access = accessContexts.get(c.id);
+    const kindLabel =
+      kind === "join"
+        ? "Extended"
+        : access?.accessType === "ORIGIN_EXTENDED"
+          ? "Extended"
+          : "Default";
+    const sub =
+      kind === "current"
+        ? [kindLabel, membersLabel].filter(Boolean).join(" · ")
+        : kind === "mine"
+          ? `Joined${access ? ` · ${enabledModuleSummary(access)}` : ""}`
+          : `Extended community${c.description ? ` · ${c.description}` : ""}`;
+    const busy = joiningId === c.id;
+    return (
+      <Pressable
+        key={c.id}
+        onPress={() => void pick(c)}
+        style={styles.option}
+        accessibilityRole="button"
+        accessibilityLabel={
+          kind === "current"
+            ? `${c.name}, current community`
+            : kind === "mine"
+              ? `Switch to ${c.name}`
+              : `Join ${c.name}`
+        }
+      >
+        <View style={[styles.avatar, { backgroundColor: bg }]}>
+          <ThemedText style={[TextStyles.name, { color: fg }]}>
+            {initials(c.name)}
+          </ThemedText>
+        </View>
+        <View style={styles.optionText}>
+          <ThemedText style={TextStyles.name} numberOfLines={1}>
+            {c.name}
+          </ThemedText>
+          {sub ? (
+            <ThemedText
+              style={TextStyles.caption}
+              themeColor="textSecondary"
+              numberOfLines={1}
+            >
+              {sub}
+            </ThemedText>
+          ) : null}
+        </View>
+        {busy ? (
+          <ActivityIndicator size="small" color={theme.brand} />
+        ) : kind === "current" ? (
+          <Ionicons name="checkmark-circle" size={22} color={theme.brand} />
+        ) : kind === "join" ? (
+          <Ionicons name="add-circle-outline" size={22} color={theme.brand} />
+        ) : null}
+      </Pressable>
+    );
+  };
 
   return (
     <Modal
@@ -163,7 +238,10 @@ export function CommunityDrawer({ visible, onClose }: Props) {
     >
       <View style={styles.backdrop}>
         <Animated.View
-          style={[styles.backdropTouch, { opacity: backdropOpacity }]}
+          style={[
+            styles.backdropTouch,
+            { backgroundColor: theme.scrim, opacity: backdropOpacity },
+          ]}
         >
           <Pressable
             style={styles.backdropInner}
@@ -174,24 +252,28 @@ export function CommunityDrawer({ visible, onClose }: Props) {
 
         <Animated.View
           style={[
-            styles.panel,
+            styles.sheet,
+            Elevation[3],
             {
-              backgroundColor: theme.background,
-              borderLeftColor: theme.border,
-              paddingTop: insets.top,
+              backgroundColor: theme.surfaceRaised,
+              paddingBottom: Space.xxxl + insets.bottom,
+              transform: [{ translateY: slide }],
             },
-            { transform: [{ translateX: slide }] },
           ]}
         >
-          {/* Header */}
+          <View style={styles.handleArea}>
+            <View
+              style={[styles.handle, { backgroundColor: theme.borderStrong }]}
+            />
+          </View>
           <View style={styles.head}>
-            <ThemedText style={styles.headTitle}>Communities</ThemedText>
+            <ThemedText style={TextStyles.headline}>Browse community</ThemedText>
             <Pressable
               onPress={onClose}
               hitSlop={10}
               accessibilityLabel="Close drawer"
             >
-              <Ionicons name="close" size={24} color={theme.text} />
+              <Ionicons name="close" size={22} color={theme.textSecondary} />
             </Pressable>
           </View>
 
@@ -202,228 +284,9 @@ export function CommunityDrawer({ visible, onClose }: Props) {
                 color={theme.textSecondary}
               />
             ) : null}
-
-            {/* Current community */}
-            {current ? (
-              <View style={styles.section}>
-                <ThemedText
-                  style={styles.sectionTitle}
-                  themeColor="textSecondary"
-                >
-                  CURRENT
-                </ThemedText>
-                <View
-                  style={[
-                    styles.card,
-                    {
-                      backgroundColor: BrandColors.primary,
-                      borderColor: BrandColors.primary,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.cardIcon,
-                      { backgroundColor: "rgba(255,255,255,0.22)" },
-                    ]}
-                  >
-                    <Ionicons name="people" size={16} color="#FFF" />
-                  </View>
-                  <View style={styles.cardText}>
-                    <ThemedText
-                      style={[styles.cardName, { color: "#FFF" }]}
-                      numberOfLines={2}
-                    >
-                      {current.name}
-                    </ThemedText>
-                    {currentAccess ? (
-                      <ThemedText
-                        style={[
-                          styles.cardMeta,
-                          { color: "rgba(255,255,255,0.9)" },
-                        ]}
-                      >
-                        {currentAccess.accessType === "DEFAULT"
-                          ? "Default"
-                          : "Extended"}{" "}
-                        · Active
-                      </ThemedText>
-                    ) : null}
-                    {membersLabel ? (
-                      <ThemedText
-                        style={[
-                          styles.cardMeta,
-                          { color: "rgba(255,255,255,0.85)" },
-                        ]}
-                      >
-                        {membersLabel}
-                      </ThemedText>
-                    ) : null}
-                    {currentAccess ? (
-                      <ThemedText
-                        style={[
-                          styles.cardMeta,
-                          { color: "rgba(255,255,255,0.85)" },
-                        ]}
-                      >
-                        {enabledModuleSummary(currentAccess)}
-                      </ThemedText>
-                    ) : null}
-                  </View>
-                  <Ionicons name="checkmark-circle" size={20} color="#FFF" />
-                </View>
-              </View>
-            ) : null}
-
-            {/* Joined communities you can switch back to */}
-            {mine.length > 0 ? (
-              <View style={styles.section}>
-                <ThemedText
-                  style={styles.sectionTitle}
-                  themeColor="textSecondary"
-                >
-                  YOUR COMMUNITIES
-                </ThemedText>
-                {mine.map((c) => (
-                  <Pressable
-                    key={c.id}
-                    onPress={() => void pick(c)}
-                    style={[
-                      styles.card,
-                      {
-                        backgroundColor: theme.backgroundElement,
-                        borderColor: theme.border,
-                      },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Switch to ${c.name}`}
-                  >
-                    <View
-                      style={[
-                        styles.cardIcon,
-                        { backgroundColor: theme.textSecondary },
-                      ]}
-                    >
-                      <Ionicons
-                        name="people"
-                        size={16}
-                        color={theme.background}
-                      />
-                    </View>
-                    <View style={styles.cardText}>
-                      <ThemedText style={styles.cardName} numberOfLines={2}>
-                        {c.name}
-                      </ThemedText>
-                      {accessContexts.get(c.id) ? (
-                        <ThemedText
-                          style={styles.cardDesc}
-                          themeColor="textSecondary"
-                        >
-                          {accessContexts.get(c.id)?.accessType === "DEFAULT"
-                            ? "Default"
-                            : "Extended"}{" "}
-                          · {enabledModuleSummary(accessContexts.get(c.id)!)}
-                        </ThemedText>
-                      ) : null}
-                      {c.description ? (
-                        <ThemedText
-                          style={styles.cardDesc}
-                          themeColor="textSecondary"
-                          numberOfLines={1}
-                        >
-                          {c.description}
-                        </ThemedText>
-                      ) : null}
-                    </View>
-                    {joiningId === c.id ? (
-                      <ActivityIndicator
-                        size="small"
-                        color={BrandColors.primary}
-                      />
-                    ) : (
-                      <Ionicons
-                        name="swap-horizontal"
-                        size={22}
-                        color={BrandColors.primary}
-                      />
-                    )}
-                  </Pressable>
-                ))}
-              </View>
-            ) : null}
-
-            {/* Joinable communities (origin match, not yet joined) */}
-            {joinable.length > 0 ? (
-              <View style={styles.section}>
-                <ThemedText
-                  style={styles.sectionTitle}
-                  themeColor="textSecondary"
-                >
-                  COMMUNITIES YOU CAN JOIN
-                </ThemedText>
-                {joinable.map((c) => (
-                  <Pressable
-                    key={c.id}
-                    onPress={() => void pick(c)}
-                    style={[
-                      styles.card,
-                      {
-                        backgroundColor: theme.backgroundElement,
-                        borderColor: theme.border,
-                      },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Join ${c.name}`}
-                  >
-                    <View
-                      style={[
-                        styles.cardIcon,
-                        { backgroundColor: theme.textSecondary },
-                      ]}
-                    >
-                      <Ionicons
-                        name="earth"
-                        size={16}
-                        color={theme.background}
-                      />
-                    </View>
-                    <View style={styles.cardText}>
-                      <ThemedText style={styles.cardName} numberOfLines={2}>
-                        {c.name}
-                      </ThemedText>
-                      <ThemedText
-                        style={styles.cardDesc}
-                        themeColor="textSecondary"
-                      >
-                        Extended community
-                      </ThemedText>
-                      {c.description ? (
-                        <ThemedText
-                          style={styles.cardDesc}
-                          themeColor="textSecondary"
-                          numberOfLines={1}
-                        >
-                          {c.description}
-                        </ThemedText>
-                      ) : null}
-                    </View>
-                    {joiningId === c.id ? (
-                      <ActivityIndicator
-                        size="small"
-                        color={BrandColors.primary}
-                      />
-                    ) : (
-                      <Ionicons
-                        name="add-circle-outline"
-                        size={22}
-                        color={BrandColors.primary}
-                      />
-                    )}
-                  </Pressable>
-                ))}
-              </View>
-            ) : null}
-
+            {current ? renderOption(current, 0, "current") : null}
+            {mine.map((c, i) => renderOption(c, i + 1, "mine"))}
+            {joinable.map((c, i) => renderOption(c, i + 1 + mine.length, "join"))}
             {!loading &&
             !current &&
             mine.length === 0 &&
@@ -434,103 +297,93 @@ export function CommunityDrawer({ visible, onClose }: Props) {
             ) : null}
           </ScrollView>
 
-          {/* Footer — padded for the system nav bar */}
-          <Pressable
-            onPress={() => {
-              onClose();
-              router.navigate("/(app)/(tabs)/communities" as never);
-            }}
-            style={[
-              styles.manage,
-              {
-                borderTopColor: theme.border,
-                paddingBottom: Spacing.four + insets.bottom,
-              },
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Manage communities"
-          >
-            <Ionicons name="settings-outline" size={18} color={theme.text} />
-            <ThemedText style={styles.manageText}>
-              Manage communities
-            </ThemedText>
-          </Pressable>
+          <View style={styles.footer}>
+            <Pressable
+              onPress={() => {
+                onClose();
+                router.navigate("/(app)/(tabs)/discover" as never);
+              }}
+              style={[
+                styles.discover,
+                {
+                  backgroundColor: theme.surfaceRaised,
+                  borderColor: theme.borderDefault,
+                },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Discover more communities"
+            >
+              <Ionicons name="compass-outline" size={18} color={theme.text} />
+              <ThemedText style={TextStyles.button}>
+                Discover more communities
+              </ThemedText>
+            </Pressable>
+          </View>
         </Animated.View>
       </View>
     </Modal>
   );
 }
 
+function initials(name: string): string {
+  const words = name.split(/\s+/).filter((w) => /^[A-Za-z]/.test(w));
+  const caps = words.filter((w) => /^[A-Z]/.test(w));
+  const pick = (caps.length >= 2 ? caps : words).slice(0, 2);
+  return pick.map((w) => w[0]!.toUpperCase()).join("") || name.slice(0, 2).toUpperCase();
+}
+
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, flexDirection: "row", justifyContent: "flex-end" },
+  backdrop: { flex: 1, justifyContent: "flex-end" },
   backdropTouch: {
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.4)",
   },
   backdropInner: { flex: 1 },
-  panel: {
-    width: PANEL_WIDTH,
-    maxWidth: "85%",
-    height: "100%",
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    shadowColor: "#000",
-    shadowOpacity: 0.2,
-    shadowRadius: 16,
-    shadowOffset: { width: -4, height: 0 },
-    elevation: 10,
+  sheet: {
+    maxHeight: "80%",
+    borderTopLeftRadius: BorderRadius.xl,
+    borderTopRightRadius: BorderRadius.xl,
   },
+  handleArea: { height: 20, alignItems: "center", justifyContent: "center" },
+  handle: { width: 36, height: 5, borderRadius: 3 },
   head: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.four,
-    paddingBottom: Spacing.three,
+    paddingHorizontal: Space.lg,
+    paddingTop: Space.xs,
+    paddingBottom: Space.sm,
   },
-  headTitle: { fontSize: 20, fontWeight: "800" },
-  list: { flex: 1 },
-  loader: { marginTop: Spacing.four },
-  section: { marginBottom: Spacing.four },
-  sectionTitle: {
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 0.8,
-    paddingHorizontal: Spacing.four,
-    marginBottom: Spacing.two,
-  },
-  card: {
+  list: { flexGrow: 0 },
+  loader: { marginVertical: Space.lg },
+  option: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.two,
-    marginHorizontal: Spacing.four,
-    marginBottom: Spacing.two,
-    padding: Spacing.three,
-    borderRadius: 14,
-    borderWidth: 1,
+    gap: Space.md,
+    paddingHorizontal: Space.lg,
+    paddingVertical: Space.md,
   },
-  cardIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+  avatar: {
+    width: 40,
+    height: 40,
+    borderRadius: BorderRadius.md,
     alignItems: "center",
     justifyContent: "center",
   },
-  cardText: { flex: 1 },
-  cardName: { fontSize: 15, fontWeight: "700", lineHeight: 20 },
-  cardMeta: { fontSize: 12, fontWeight: "600", marginTop: 1 },
-  cardDesc: { fontSize: 12, marginTop: 1 },
-  none: { paddingHorizontal: Spacing.four, paddingTop: Spacing.four },
-  manage: {
+  optionText: { flex: 1, gap: Space.xxs },
+  none: { paddingHorizontal: Space.lg, paddingVertical: Space.lg },
+  footer: { paddingHorizontal: Space.lg, paddingTop: Space.sm },
+  discover: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.four,
+    justifyContent: "center",
+    gap: Space.sm,
+    paddingHorizontal: Space.xl,
+    paddingVertical: Space.md,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
   },
-  manageText: { fontSize: 14, fontWeight: "600" },
 });

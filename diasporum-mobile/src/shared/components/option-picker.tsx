@@ -3,6 +3,7 @@
  * opens a bottom-sheet picker (optional search, checkmark on the selection).
  * Use instead of inline chip rows when the option list can grow large.
  */
+import { blackAlpha } from '@/constants/theme';
 import React, { useMemo, useState } from "react";
 import {
   FlatList,
@@ -167,14 +168,14 @@ const styles = StyleSheet.create({
     width: 26, height: 26, borderRadius: 13,
     alignItems: "center", justifyContent: "center",
   },
-  backdrop: { flex: 1, backgroundColor: "#00000066" },
+  backdrop: { flex: 1, backgroundColor: blackAlpha(0.4) },
   sheet: {
     maxHeight: "65%",
     borderTopLeftRadius: 16, borderTopRightRadius: 16,
   },
   grabber: {
     alignSelf: "center", width: 36, height: 4, borderRadius: 2,
-    backgroundColor: "#00000022", marginTop: 8, marginBottom: 4,
+    backgroundColor: blackAlpha(0.13), marginTop: 8, marginBottom: 4,
   },
   search: {
     borderWidth: 1, borderRadius: 10,

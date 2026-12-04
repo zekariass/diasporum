@@ -19,8 +19,9 @@ import {
 } from "expo-audio";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius } from "@/shared/theme/spacing";
+import { StaticColors } from '@/constants/theme';
 
 export interface RecordedVoice {
   uri: string;
@@ -43,6 +44,7 @@ function fmt(ms: number): string {
 }
 
 export function VoiceRecorder({ visible, disabled, onRecorded, onCancel, onError }: Props) {
+  
   const theme = useTheme();
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recState = useAudioRecorderState(recorder);
@@ -135,14 +137,14 @@ export function VoiceRecorder({ visible, disabled, onRecorded, onCancel, onError
             onPress={() =>
               previewStatus.playing ? previewPlayer.pause() : previewPlayer.play()
             }
-            style={[styles.btn, { backgroundColor: BrandColors.primary }]}
+            style={[styles.btn, { backgroundColor: theme.brand }]}
             accessibilityRole="button"
             accessibilityLabel={previewStatus.playing ? "Pause preview" : "Play preview"}
           >
             <Ionicons
               name={previewStatus.playing ? "pause" : "play"}
               size={18}
-              color="#FFFFFF"
+              color={StaticColors.white}
             />
           </Pressable>
           <ThemedText style={styles.dur}>{fmt(preview.durationMs)}</ThemedText>
@@ -161,7 +163,7 @@ export function VoiceRecorder({ visible, disabled, onRecorded, onCancel, onError
                 reset();
               }}
               disabled={disabled || busy}
-              style={[styles.attach, { backgroundColor: BrandColors.primary }]}
+              style={[styles.attach, { backgroundColor: theme.brand }]}
               accessibilityRole="button"
               accessibilityLabel="Attach voice message"
             >
@@ -185,7 +187,7 @@ export function VoiceRecorder({ visible, disabled, onRecorded, onCancel, onError
               <Ionicons name="close" size={20} color={theme.textSecondary} />
             </Pressable>
             {busy ? (
-              <ActivityIndicator size="small" color={BrandColors.primary} />
+              <ActivityIndicator size="small" color={theme.brand} />
             ) : (
               <Pressable
                 onPress={stop}
@@ -227,5 +229,5 @@ const styles = StyleSheet.create({
   },
   stopFill: { width: 12, height: 12, borderRadius: 3 },
   attach: { borderRadius: BorderRadius.sm, paddingHorizontal: 12, paddingVertical: 6 },
-  attachText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+  attachText: { color: StaticColors.white, fontSize: 12, fontWeight: "700" },
 });

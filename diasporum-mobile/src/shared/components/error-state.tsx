@@ -2,8 +2,10 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
 import { PrimaryButton } from './primary-button';
-import { BrandColors } from '@/shared/theme/colors';
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { Spacing } from '@/shared/theme/spacing';
 
 interface ErrorStateProps {
@@ -13,8 +15,9 @@ interface ErrorStateProps {
 }
 
 export function ErrorState({ message, onRetry, retryLabel = 'Try again' }: ErrorStateProps) {
+  const styles = useThemedStyles(createStyles);
   return (
-    <View style={styles.container} accessibilityRole="alert" accessibilityLiveRegion="assertive">
+    <ThemedView style={styles.container} accessibilityRole="alert" accessibilityLiveRegion="assertive">
       <View style={styles.iconWrap}>
         <ThemedText style={styles.icon}>!</ThemedText>
       </View>
@@ -25,11 +28,11 @@ export function ErrorState({ message, onRetry, retryLabel = 'Try again' }: Error
       {onRetry ? (
         <PrimaryButton label={retryLabel} onPress={onRetry} variant="secondary" />
       ) : null}
-    </View>
+    </ThemedView>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   container: {
     flex: 1,
     alignItems: 'center',
@@ -41,14 +44,14 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: BrandColors.errorSurface,
+    backgroundColor: theme.dangerSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
   icon: {
     fontSize: 32,
     fontWeight: '700',
-    color: BrandColors.error,
+    color: theme.danger,
   },
   title: { textAlign: 'center' },
   message: { textAlign: 'center', maxWidth: 300 },

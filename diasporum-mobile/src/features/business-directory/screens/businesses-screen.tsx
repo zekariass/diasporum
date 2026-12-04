@@ -53,6 +53,7 @@ import {
   getDeviceLocationQuietly,
   locationFailureMessage,
 } from "../utils/directory-location";
+import { StaticColors } from '@/constants/theme';
 
 const PAGE_SIZE = 20;
 
@@ -431,7 +432,7 @@ export default function BusinessesScreen() {
               pressed && styles.pressed,
             ]}
           >
-            <Ionicons name="add" size={16} color="#FFFFFF" />
+            <Ionicons name="add" size={16} color={StaticColors.white} />
             <ThemedText style={styles.addButtonText}>Add Business</ThemedText>
           </Pressable>
         </View>
@@ -801,7 +802,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.two + 2,
     paddingVertical: Spacing.one + 4,
   },
-  addButtonText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
+  addButtonText: { color: StaticColors.white, fontSize: 13, fontWeight: "700" },
   controls: { gap: Spacing.two + 2, paddingBottom: Spacing.two },
   searchRow: {
     flexDirection: "row",

@@ -23,10 +23,12 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { PostItem } from "../components/post-item";
 import { EventCard } from "../components/event-card";
 import { FeedHeader } from "../components/feed-header";
+import { PremiumPostingBanner } from "../components/premium-posting-banner";
 import { CategoryFilterBar } from "../components/category-filter-bar";
 import { FeedModeTabs } from "../components/feed-controls";
 import { FeedSkeleton, FeedEmpty, FeedError } from "../components/feed-states";
@@ -117,6 +119,7 @@ const REPORT_REASONS: ReportReason[] = [
 ];
 
 export default function HomeFeedScreen() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const router = useRouter();
   const { session, apiClient } = useSession();
@@ -450,6 +453,7 @@ export default function HomeFeedScreen() {
   const feedListHeader = (
     <View>
       <BackHomeStrip />
+      <PremiumPostingBanner />
       <CategoryFilterBar
         categories={feed.categories}
         loading={feed.loading && feed.categories.length === 0}
@@ -482,13 +486,13 @@ export default function HomeFeedScreen() {
             onPress={() => router.push(intro.route as never)}
             style={({ pressed }) => [
               styles.filterCta,
-              { backgroundColor: BrandColors.primary },
+              { backgroundColor: theme.brand },
               pressed && styles.pressed,
             ]}
             accessibilityRole="button"
             accessibilityLabel={intro.cta}
           >
-          <Ionicons name="add" size={16} color={BrandColors.white} />
+          <Ionicons name="add" size={16} color={theme.textOnBrand} />
           <ThemedText style={styles.filterCtaText}>{intro.cta}</ThemedText>
         </Pressable>
         </View>
@@ -587,7 +591,7 @@ export default function HomeFeedScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   content: { flex: 1 },
@@ -625,6 +629,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     borderRadius: 20,
   },
-  filterCtaText: { color: BrandColors.white, fontSize: 13, fontWeight: "700" },
+  filterCtaText: { color: theme.textOnBrand, fontSize: 13, fontWeight: "700" },
   pressed: { opacity: 0.7 },
 });

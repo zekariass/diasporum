@@ -17,6 +17,7 @@ import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
 import { createDirectoryApi } from "../services/directory-api";
 import type { BusinessMedia } from "../types/directory-types";
 import { BusinessImage } from "./business-image";
+import { StaticColors, blackAlpha } from '@/constants/theme';
 
 export const COVER_HEIGHT = 280;
 
@@ -24,7 +25,7 @@ function FloatButton({
   icon,
   label,
   onPress,
-  color = "#1F2937",
+  color = StaticColors.black,
   disabled,
 }: {
   icon: React.ComponentProps<typeof Ionicons>["name"];
@@ -115,7 +116,7 @@ export function BusinessDetailCover({
           <FloatButton
             icon={saved ? "heart" : "heart-outline"}
             label={saved ? `Unsave ${name}` : `Save ${name}`}
-            color={saved ? theme.error : "#1F2937"}
+            color={saved ? theme.error : theme.text}
             disabled={saveBusy}
             onPress={onToggleSave}
           />
@@ -131,7 +132,7 @@ export function BusinessDetailCover({
           onPress={() => setViewerIndex(0)}
           style={({ pressed }) => [styles.counter, pressed && styles.floatPressed]}
         >
-          <Ionicons name="images-outline" size={14} color="#FFFFFF" />
+          <Ionicons name="images-outline" size={14} color={StaticColors.white} />
           <ThemedText style={styles.counterText}>{`1/${slides.length}`}</ThemedText>
         </Pressable>
       ) : null}
@@ -167,10 +168,10 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 21,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: StaticColors.white,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#000",
+    shadowColor: StaticColors.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.18,
     shadowRadius: 4,
@@ -184,10 +185,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: blackAlpha(0.55),
     borderRadius: 14,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
-  counterText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+  counterText: { color: StaticColors.white, fontSize: 12, fontWeight: "700" },
 });

@@ -21,7 +21,7 @@ import { useRouter } from "expo-router";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTicketApi } from "../hooks/use-ticket-api";
 import { EventsHeader } from "../components/events-header";
@@ -32,8 +32,10 @@ import type { IssuedTicket } from "../types/ticket-types";
 import { deviceTimezone, formatEventDate } from "../utils/event-time";
 import { friendlyTicketMessage } from "../utils/ticket-errors";
 import { groupTicketsByEvent } from "../utils/ticket-order-state";
+import { blackAlpha } from '@/constants/theme';
 
 export default function TicketWalletScreen() {
+  
   const theme = useTheme();
   const router = useRouter();
   const ticketApi = useTicketApi();
@@ -116,7 +118,7 @@ export default function TicketWalletScreen() {
                 setRefreshing(true);
                 void load();
               }}
-              tintColor={BrandColors.primary}
+              tintColor={theme.brand}
             />
           }
           ListHeaderComponent={
@@ -194,7 +196,7 @@ const s = StyleSheet.create({
   retry: { fontWeight: "700", fontSize: 14 },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.6)",
+    backgroundColor: blackAlpha(0.6),
     justifyContent: "center",
     padding: Spacing.three,
   },

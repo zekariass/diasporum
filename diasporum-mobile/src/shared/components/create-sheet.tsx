@@ -17,6 +17,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useSession } from "@/core/session/session-provider";
 import { isCommunityModuleEnabled } from "@/core/session/community-capabilities";
+import { blackAlpha, StaticColors } from '@/constants/theme';
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -49,7 +50,7 @@ export function CreateSheet({ visible, onClose }: Props) {
       title: "Post",
       description: "Share an update, question or offer with your community",
       icon: "newspaper-outline",
-      color: "#2563EB",
+      color: theme.info,
       route: "/(app)/posts/create",
     });
   }
@@ -59,7 +60,7 @@ export function CreateSheet({ visible, onClose }: Props) {
       title: "Event",
       description: "Organize a gathering and sell tickets or collect RSVPs",
       icon: "calendar-outline",
-      color: "#0F766E",
+      color: theme.categoryJobs,
       route: "/(app)/events/create",
     });
   }
@@ -69,7 +70,7 @@ export function CreateSheet({ visible, onClose }: Props) {
       title: "Business profile",
       description: "List a business in the community directory",
       icon: "storefront-outline",
-      color: "#4F46E5",
+      color: theme.categoryVehicles,
       route: "/(app)/businesses/create",
     });
   }
@@ -78,7 +79,7 @@ export function CreateSheet({ visible, onClose }: Props) {
     title: "Ad",
     description: "Promote your business or event with a sponsored campaign",
     icon: "megaphone-outline",
-    color: "#D97706",
+    color: theme.warning,
     route: "/(app)/ads/campaigns/new",
   });
 
@@ -237,7 +238,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: "rgba(15, 14, 23, 0.52)",
+    backgroundColor: blackAlpha(0.52),
   },
   panel: {
     maxHeight: "88%",
@@ -246,7 +247,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: Spacing.four / 2,
     paddingTop: 10,
-    shadowColor: "#000",
+    shadowColor: StaticColors.black,
     shadowOpacity: 0.18,
     shadowRadius: 24,
     shadowOffset: { width: 0, height: -8 },

@@ -26,7 +26,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import type { CommunityRef } from "../types/community-targeting.types";
@@ -92,6 +92,7 @@ export function CommunityPickerSheet({
   searchable = true,
   onSearchChange,
 }: CommunityPickerSheetProps) {
+  
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState("");
@@ -332,13 +333,13 @@ export function CommunityPickerSheet({
                 style={[
                   styles.footerBtn,
                   styles.footerBtnGrow,
-                  { backgroundColor: BrandColors.primary },
+                  { backgroundColor: theme.brand },
                 ]}
               >
                 <ThemedText
                   style={[
                     styles.footerBtnText,
-                    { color: BrandColors.white },
+                    { color: theme.textOnBrand },
                   ]}
                 >
                   {confirmLabel}

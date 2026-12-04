@@ -17,7 +17,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { safeBack } from "@/core/navigation/safe-back";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { formatAmount } from "@/features/billing/utils/billing-format";
 import { useTicketApi } from "../hooks/use-ticket-api";
@@ -70,6 +70,7 @@ function OrderRow({ order, onPress }: { order: TicketOrder; onPress: () => void 
 }
 
 export default function TicketOrdersScreen() {
+  
   const theme = useTheme();
   const router = useRouter();
   const ticketApi = useTicketApi();
@@ -131,7 +132,7 @@ export default function TicketOrdersScreen() {
                 setRefreshing(true);
                 void load();
               }}
-              tintColor={BrandColors.primary}
+              tintColor={theme.brand}
             />
           }
           ListHeaderComponent={

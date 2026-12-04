@@ -5,6 +5,7 @@ import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 import { MAX_DOB_YEAR, MIN_DOB } from '../utils/date-of-birth';
+import { blackAlpha } from '@/constants/theme';
 
 type Field = 'day' | 'month' | 'year';
 
@@ -150,7 +151,7 @@ const styles = StyleSheet.create({
   selectText: { fontSize: 15, flexShrink: 1 },
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: blackAlpha(0.45),
     alignItems: 'center',
     justifyContent: 'center',
     padding: Spacing.four,

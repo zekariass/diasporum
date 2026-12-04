@@ -14,6 +14,7 @@ import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { Chip, formatMoney, ShopEmpty, StatusPill } from "../components/shop-ui";
 import type { SellerProductRow } from "../types/shop-types";
+import { StaticColors } from '@/constants/theme';
 
 // Mirrors ProductService.STATUSES (REMOVED is moderator-only and hidden by default).
 const STATUS_FILTERS = [
@@ -107,7 +108,7 @@ export default function SellerProductsScreen() {
             onPress={() => router.push(`/(app)/shop/seller/product-editor?shopId=${shopId}` as never)}
             accessibilityLabel="New product"
             style={{ backgroundColor: theme.primary, borderRadius: 10, padding: 8 }}>
-            <Ionicons name="add" size={20} color="#fff" />
+            <Ionicons name="add" size={20} color={StaticColors.white} />
           </Pressable>
         </View>
         <View style={{ paddingHorizontal: 16, gap: 10, paddingBottom: 6 }}>

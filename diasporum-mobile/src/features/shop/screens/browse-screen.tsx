@@ -10,7 +10,8 @@ import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
-import { BrandColors } from "@/shared/theme/colors";
+
+import { TextStyles } from "@/shared/theme/text-styles";
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
 import { ShopEmpty, ShopProductCard } from "../components/shop-ui";
@@ -131,12 +132,14 @@ export default function BrowseScreen() {
   return (
     <ThemedView style={{ flex: 1 }}>
       <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
-        <View style={{ padding: 16, paddingBottom: 8, gap: 10 }}>
+        <View style={{ padding: 16, paddingBottom: 8, gap: 12 }}>
+          <ThemedText style={TextStyles.largeTitle}>Shop</ThemedText>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <NavBackCluster />
           <View style={{
             flex: 1, flexDirection: "row", alignItems: "center", gap: 8,
-            backgroundColor: theme.backgroundElement, borderRadius: 12, paddingHorizontal: 12,
+            backgroundColor: theme.surface, borderColor: theme.borderDefault, borderWidth: 1,
+            borderRadius: 12, paddingHorizontal: 12,
           }}>
             <Ionicons name="search" size={18} color={theme.textSecondary} />
             <TextInput
@@ -177,13 +180,14 @@ export default function BrowseScreen() {
                 style={({ pressed }) => [{
                   flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 999,
                   paddingHorizontal: 14, paddingVertical: 9,
-                  backgroundColor: myCommunity ? theme.text : theme.backgroundElement,
+                  backgroundColor: myCommunity ? theme.inverseBackground : theme.surface,
+                  borderWidth: 1, borderColor: myCommunity ? theme.inverseBackground : theme.borderDefault,
                 }, pressed && { opacity: 0.85 }]}
               >
                 <Ionicons name="people-outline" size={16}
-                  color={myCommunity ? theme.background : theme.text} />
+                  color={myCommunity ? theme.inverseText : theme.text} />
                 <ThemedText style={{ fontSize: 13, fontWeight: "600",
-                  color: myCommunity ? theme.background : theme.text }}>
+                  color: myCommunity ? theme.inverseText : theme.text }}>
                   My community
                 </ThemedText>
               </Pressable>
@@ -244,6 +248,7 @@ function DrawerButton({
   activeCount: number;
   onPress: () => void;
 }) {
+  
   const theme = useTheme();
   return (
     <Pressable
@@ -252,7 +257,7 @@ function DrawerButton({
       accessibilityLabel={label}
       style={({ pressed }) => [{
         flexDirection: "row", alignItems: "center", gap: 6,
-        backgroundColor: theme.backgroundElement, borderRadius: 999,
+        backgroundColor: theme.surface, borderRadius: 999, borderWidth: 1, borderColor: theme.borderDefault,
         paddingHorizontal: 14, paddingVertical: 9,
       }, pressed && { opacity: 0.85 }]}
     >
@@ -261,9 +266,9 @@ function DrawerButton({
       {activeCount > 0 && (
         <View style={{
           minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5,
-          backgroundColor: BrandColors.primary, alignItems: "center", justifyContent: "center",
+          backgroundColor: theme.brand, alignItems: "center", justifyContent: "center",
         }}>
-          <ThemedText style={{ fontSize: 11, fontWeight: "800", color: BrandColors.white }}>
+          <ThemedText style={{ fontSize: 11, fontWeight: "800", color: theme.textOnBrand }}>
             {activeCount}
           </ThemedText>
         </View>

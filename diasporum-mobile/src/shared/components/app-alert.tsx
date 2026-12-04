@@ -24,6 +24,7 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { StaticColors } from '@/constants/theme';
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -218,7 +219,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.four,
     paddingTop: Spacing.four,
     paddingBottom: Spacing.three,
-    shadowColor: "#000",
+    shadowColor: StaticColors.black,
     shadowOpacity: 0.25,
     shadowRadius: 24,
     shadowOffset: { width: 0, height: 8 },

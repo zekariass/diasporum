@@ -18,6 +18,7 @@ import type { TabTriggerSlotProps } from "expo-router/ui";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useTheme } from "@/hooks/use-theme";
 import { ThemedText } from "@/components/themed-text";
+import { whiteAlpha, blackAlpha, StaticColors } from '@/constants/theme';
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -27,9 +28,9 @@ function useNavColors() {
   const scheme = useColorScheme();
   return {
     theme,
-    inactive: scheme === "dark" ? "#64748B" : "#111827",
+    inactive: scheme === "dark" ? theme.categoryGeneral : theme.text,
     separator:
-      scheme === "dark" ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.30)",
+      scheme === "dark" ? whiteAlpha(0.15) : blackAlpha(0.30),
   };
 }
 
@@ -181,7 +182,7 @@ export function ShopSellButton({
               { backgroundColor: theme.primary, shadowColor: theme.primary },
             ]}
           >
-            <Ionicons name="add" size={24} color="#FFFFFF" />
+            <Ionicons name="add" size={24} color={StaticColors.white} />
           </View>
         </View>
       </View>
@@ -264,5 +265,5 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  badgeText: { color: "#FFFFFF", fontSize: 10, fontWeight: "800" },
+  badgeText: { color: StaticColors.white, fontSize: 10, fontWeight: "800" },
 });

@@ -20,7 +20,8 @@ import { ApiError } from "@/core/api/api-error";
 import { useSession } from "@/core/session/session-provider";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { createBusinessApi } from "../services/business-api";
@@ -40,6 +41,7 @@ function roleLabel(role: string) {
 }
 
 export default function BusinessAccountsScreen() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const router = useRouter();
   const { apiClient } = useSession();
@@ -157,10 +159,10 @@ export default function BusinessAccountsScreen() {
             <View
               style={[
                 styles.errorCard,
-                { backgroundColor: BrandColors.errorSurface },
+                { backgroundColor: theme.dangerSubtle },
               ]}
             >
-              <ThemedText style={{ color: BrandColors.error }}>
+              <ThemedText style={{ color: theme.danger }}>
                 {error}
               </ThemedText>
               <Pressable onPress={() => void load(true)}>
@@ -189,7 +191,7 @@ export default function BusinessAccountsScreen() {
                     <Ionicons
                       name="mail-outline"
                       size={22}
-                      color={BrandColors.primary}
+                      color={theme.brand}
                     />
                   </View>
                   <View style={styles.inviteCopy}>
@@ -264,7 +266,7 @@ export default function BusinessAccountsScreen() {
                 <Ionicons
                   name="briefcase-outline"
                   size={42}
-                  color={BrandColors.primary}
+                  color={theme.brand}
                 />
               </View>
               <ThemedText style={styles.emptyTitle}>
@@ -300,7 +302,7 @@ export default function BusinessAccountsScreen() {
                     <Ionicons
                       name="briefcase"
                       size={25}
-                      color={BrandColors.primary}
+                      color={theme.brand}
                     />
                   </View>
                   <View style={styles.accountCopy}>
@@ -347,7 +349,7 @@ export default function BusinessAccountsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   nav: {
@@ -369,7 +371,7 @@ const styles = StyleSheet.create({
     padding: Spacing.four,
     gap: Spacing.two,
   },
-  retry: { color: BrandColors.error, fontWeight: "700" },
+  retry: { color: theme.danger, fontWeight: "700" },
   empty: {
     flex: 1,
     alignItems: "center",
@@ -382,7 +384,7 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: BrandColors.primarySurface,
+    backgroundColor: theme.brandSubtle,
     marginBottom: Spacing.four,
   },
   emptyTitle: {
@@ -417,7 +419,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: BrandColors.primarySurface,
+    backgroundColor: theme.brandSubtle,
   },
   inviteCopy: { flex: 1, marginLeft: Spacing.three },
   inviteTitle: { fontSize: 15, fontWeight: "700" },
@@ -429,12 +431,12 @@ const styles = StyleSheet.create({
   },
   inviteAccept: {
     borderRadius: BorderRadius.full,
-    backgroundColor: BrandColors.primary,
+    backgroundColor: theme.brand,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.one,
   },
   inviteAcceptText: {
-    color: BrandColors.white,
+    color: theme.textOnBrand,
     fontSize: 12,
     fontWeight: "800",
   },
@@ -447,7 +449,7 @@ const styles = StyleSheet.create({
   inviteDeclineText: { fontSize: 12, fontWeight: "700" },
   inviteDisabled: { opacity: 0.5 },
   lastUsed: {
-    color: BrandColors.primary,
+    color: theme.brand,
     fontSize: 9,
     fontWeight: "800",
     textTransform: "uppercase",
@@ -466,7 +468,7 @@ const styles = StyleSheet.create({
     borderRadius: 15,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: BrandColors.primarySurface,
+    backgroundColor: theme.brandSubtle,
   },
   accountCopy: { flex: 1, marginHorizontal: Spacing.three },
   accountNameRow: {
@@ -480,7 +482,7 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     fontWeight: "700",
   },
-  status: { color: BrandColors.warning, fontSize: 9, fontWeight: "800" },
+  status: { color: theme.warning, fontSize: 9, fontWeight: "800" },
   accountMeta: { fontSize: 12, lineHeight: 18, marginTop: 2 },
   pressed: { opacity: 0.72, transform: [{ scale: 0.99 }] },
 });

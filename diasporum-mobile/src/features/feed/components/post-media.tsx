@@ -8,7 +8,7 @@
  *  - Several images: 240 pt-high carousel, each tile at its own (clamped)
  *    ratio, 4 pt gap, bleeding to the right screen edge; "1/4" pill on the
  *    first tile when there are more than two.
- *  - Video: same clamp, native controls; `#000` letterbox while loading.
+ *  - Video: same clamp, native controls; black letterbox while loading.
  *  - Audio: AudioAttachment row. Document: neutral chip with type + size.
  *
  * Tapping an image opens the full-screen viewer (not post detail).
@@ -22,7 +22,8 @@ import { ThemedText } from "@/components/themed-text";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import { type ThemeTokens, StaticColors } from '@/constants/theme';
 import { BorderRadius } from "@/shared/theme/spacing";
 import { SocialLayout, TextStyles } from "@/shared/theme/text-styles";
 import { compactCount } from "@/shared/utils/intl";
@@ -83,6 +84,7 @@ function SingleImage({
   onPress: () => void;
   label: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const [ratio, setRatio] = useState(
     () => mediaRatios.get(media.id) ?? SocialLayout.mediaMinRatio,
@@ -139,6 +141,7 @@ function CarouselTile({
   onPress: () => void;
   label: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const [ratio, setRatio] = useState(
     () => mediaRatios.get(media.id) ?? SocialLayout.mediaMinRatio,
@@ -190,6 +193,7 @@ function CarouselTile({
 
 /** Video attachment — feed-authorized source, native controls. */
 function VideoAttachment({ mediaId }: { mediaId: string }) {
+  const styles = useThemedStyles(createStyles);
   const { apiClient } = useSession();
   const [uri, setUri] = useState<string | null>(() => peekFeedMediaUrl(mediaId));
   useEffect(() => {
@@ -214,6 +218,7 @@ function VideoAttachment({ mediaId }: { mediaId: string }) {
 }
 
 function DocumentChip({ attachment }: { attachment: MediaAttachment }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const kind = docKind(attachment.mimeType);
   const size = fmtSize(attachment.sizeBytes);
@@ -249,6 +254,7 @@ export function PostMedia({
   /** Multi-image carousel bleeds to the right screen edge (feed rows). */
   bleed?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const { apiClient } = useSession();
   const images = media.filter((m) => m.purpose === "FEED_IMAGE");
   const others = media.filter((m) => m.purpose !== "FEED_IMAGE");
@@ -317,7 +323,7 @@ export function PostMedia({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   wrap: { gap: SocialLayout.blockGap },
   frame: {
     borderRadius: R,
@@ -336,12 +342,12 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.full,
   },
   // White on the scrim pill is a physically-anchored media overlay.
-  counterText: { color: BrandColors.white },
+  counterText: { color: theme.staticWhite },
   video: {
     width: "100%",
     aspectRatio: 16 / 9,
     borderRadius: R,
-    backgroundColor: "#000",
+    backgroundColor: StaticColors.black,
   },
   docChip: {
     flexDirection: "row",

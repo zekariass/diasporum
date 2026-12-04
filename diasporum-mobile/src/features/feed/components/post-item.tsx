@@ -24,8 +24,10 @@ import { useSession } from "@/core/session/session-provider";
 import { createFeedApi } from "../services/feed-api";
 import { createSocialApi } from "@/features/profile/services/social-api";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import { type ThemeTokens, StaticColors, blackAlpha } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { SocialLayout } from "@/shared/theme/text-styles";
 import type {
   FeedItem,
   MediaAttachment,
@@ -48,6 +50,7 @@ import { MediaImage } from "./media-image";
 import { AppAlert } from "@/shared/components/app-alert";
 import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
 import { PollCard } from "./poll-card";
+import { CategoryBadge, showsCategoryBadge } from "@/shared/components/social/category-badge";
 
 const TYPE_LABEL: Record<string, string> = {
   ANNOUNCEMENT: "Announcement",
@@ -68,7 +71,6 @@ const TARGET_MODE_BADGE: Partial<Record<string, string>> = {
   ALL_SAME_CURRENT_COUNTRY: "Posted to all communities here",
 };
 
-const LIKE_COLOR = BrandColors.reaction;
 const MEDIA_RADIUS = 12;
 const MEDIA_MAX_HEIGHT = 320;
 const MIN_RATIO = 0.56; // 9:16 portrait
@@ -149,6 +151,7 @@ function VideoAttachment({
   active?: boolean;
   onPress?: () => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const { apiClient } = useSession();
   const [uri, setUri] = useState<string | null>(() =>
     peekFeedMediaUrl(mediaId),
@@ -248,7 +251,7 @@ function VideoAttachment({
           <Ionicons
             name={muted ? "volume-mute" : "volume-high"}
             size={15}
-            color="#fff"
+            color={StaticColors.white}
           />
         </Pressable>
       </View>
@@ -257,6 +260,7 @@ function VideoAttachment({
 }
 
 function DocumentChip({ attachment }: { attachment: MediaAttachment }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View
@@ -266,7 +270,7 @@ function DocumentChip({ attachment }: { attachment: MediaAttachment }) {
       <Ionicons
         name="document-text-outline"
         size={22}
-        color={BrandColors.primary}
+        color={theme.brand}
       />
       <ThemedText style={styles.docText} themeColor="textSecondary">
         {fmtSize(attachment.sizeBytes)}
@@ -302,6 +306,7 @@ export function PostMedia({
   /** Autoplay gate for embedded videos — feed rows pass their viewability. */
   videoActive?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const { apiClient } = useSession();
   const images = media.filter((m) => mediaKind(m) === "image");
   const others = media.filter((m) => mediaKind(m) !== "image");
@@ -426,6 +431,7 @@ export const PostItem = React.memo(function PostItem({
   onClosePoll,
   onReport,
 }: Props) {
+  const styles = useThemedStyles(createStyles);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPos, setMenuPos] = useState({ top: 0, left: 0 });
   const moreRef = useRef<React.ComponentRef<typeof Pressable>>(null);
@@ -558,7 +564,7 @@ export const PostItem = React.memo(function PostItem({
             name={item.author?.displayName}
             mediaId={item.author?.avatarMediaId}
             userId={item.author?.id}
-            size={46}
+            size={SocialLayout.avatarFeed}
           />
         </Pressable>
       </View>
@@ -593,15 +599,6 @@ export const PostItem = React.memo(function PostItem({
           <ThemedText style={styles.time} themeColor="textSecondary">
             {timeAgo(item.publishedAt)}
           </ThemedText>
-          {categoryName ? (
-            <ThemedText
-              style={styles.category}
-              themeColor="textSecondary"
-              numberOfLines={1}
-            >
-              · {categoryName}
-            </ThemedText>
-          ) : null}
           {authorCity ? (
             <ThemedText
               style={styles.city}
@@ -634,7 +631,7 @@ export const PostItem = React.memo(function PostItem({
               styles.typeBadge,
               {
                 backgroundColor: isPoll
-                  ? BrandColors.primary
+                  ? theme.brand
                   : theme.primarySurface,
               },
             ]}
@@ -643,13 +640,13 @@ export const PostItem = React.memo(function PostItem({
               <Ionicons
                 name={typeIcon}
                 size={13}
-                color={isPoll ? BrandColors.white : theme.primary}
+                color={isPoll ? theme.textOnBrand : theme.primary}
               />
             ) : null}
             <ThemedText
               style={[
                 styles.typeLabel,
-                { color: isPoll ? BrandColors.white : theme.primary },
+                { color: isPoll ? theme.textOnBrand : theme.primary },
               ]}
             >
               {typeLabel}
@@ -681,6 +678,8 @@ export const PostItem = React.memo(function PostItem({
             </ThemedText>
           </View>
         ) : null}
+
+        {showsCategoryBadge(categoryName) ? <CategoryBadge name={categoryName} /> : null}
 
         {/* Title + body */}
         {item.title ? (
@@ -955,12 +954,12 @@ export const PostItem = React.memo(function PostItem({
                 <Ionicons
                   name={reacted ? "heart" : "heart-outline"}
                   size={20}
-                  color={reacted ? LIKE_COLOR : theme.textSecondary}
+                  color={reacted ? theme.like : theme.textSecondary}
                 />
                 <ThemedText
                   style={[
                     styles.count,
-                    { color: reacted ? LIKE_COLOR : theme.textSecondary },
+                    { color: reacted ? theme.like : theme.textSecondary },
                   ]}
                 >
                   {compact(item.reactionCount)}
@@ -1082,22 +1081,22 @@ export const PostItem = React.memo(function PostItem({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   row: {
     flexDirection: "row",
-    gap: 9,
+    gap: SocialLayout.avatarGap,
     width: "100%",
     maxWidth: 720,
     alignSelf: "center",
-    paddingHorizontal: Spacing.two,
+    paddingHorizontal: SocialLayout.gutter,
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   rowPressed: { opacity: 0.7 },
-  avatarCol: { width: 46, flexShrink: 0, paddingTop: 1, alignItems: "center" },
+  avatarCol: { width: SocialLayout.avatarFeed, flexShrink: 0, paddingTop: 1, alignItems: "center" },
   body: { flex: 1, minWidth: 0, gap: 4 },
   header: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: 24 },
-  name: { fontSize: 15, fontWeight: "700", lineHeight: 21, flexShrink: 1 },
+  name: { fontSize: 15, fontWeight: "600", lineHeight: 20, flexShrink: 1 },
   followBtn: {
     borderWidth: 1,
     borderRadius: BorderRadius.full,
@@ -1124,7 +1123,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
     lineHeight: 14,
   },
-  title: { fontSize: 17, fontWeight: "700", lineHeight: 24, marginTop: 3 },
+  title: { fontSize: 17, fontWeight: "600", lineHeight: 22, marginTop: 3 },
   ctaButton: {
     flexDirection: "row",
     alignItems: "center",
@@ -1138,7 +1137,7 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.full,
   },
   ctaButtonText: { fontSize: 14, fontWeight: "700" },
-  text: { fontSize: 15, fontWeight: "400", lineHeight: 23 },
+  text: { fontSize: 15, fontWeight: "400", lineHeight: 22 },
   // Language badge — replaces the old plain txCaption
   langBadge: {
     flexDirection: "row",
@@ -1157,19 +1156,19 @@ const styles = StyleSheet.create({
   videoWrap: { marginTop: 10, width: "100%", alignItems: "flex-start" },
   video: {
     borderRadius: MEDIA_RADIUS,
-    backgroundColor: "#000",
+    backgroundColor: StaticColors.black,
     overflow: "hidden",
   },
   videoBadge: {
     position: "absolute",
     left: 8,
     bottom: 8,
-    backgroundColor: "rgba(0,0,0,0.6)",
+    backgroundColor: blackAlpha(0.6),
     borderRadius: 6,
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
-  videoBadgeText: { color: "#fff", fontSize: 11, fontWeight: "600" },
+  videoBadgeText: { color: StaticColors.white, fontSize: 11, fontWeight: "600" },
   videoMute: {
     position: "absolute",
     right: 8,
@@ -1177,7 +1176,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: "rgba(0,0,0,0.6)",
+    backgroundColor: blackAlpha(0.6),
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1193,7 +1192,7 @@ const styles = StyleSheet.create({
   },
   docText: { fontSize: 13, fontWeight: "500" },
   tagRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 },
-  tag: { fontSize: 14, fontWeight: "600", color: BrandColors.primary },
+  tag: { fontSize: 14, fontWeight: "600", color: theme.brand },
   gallery: { marginTop: 10, marginRight: -Spacing.three },
   galleryContent: { gap: 8, paddingRight: Spacing.three },
   galleryItem: {
@@ -1232,7 +1231,7 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.md,
     paddingVertical: 4,
     minWidth: 190,
-    shadowColor: "#000",
+    shadowColor: StaticColors.black,
     shadowOpacity: 0.12,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
@@ -1263,6 +1262,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     borderRadius: BorderRadius.sm,
   },
-  deleteBtn: { backgroundColor: BrandColors.error },
-  deleteBtnText: { color: BrandColors.white, fontWeight: "600" },
+  deleteBtn: { backgroundColor: theme.danger },
+  deleteBtnText: { color: theme.textOnBrand, fontWeight: "600" },
 });

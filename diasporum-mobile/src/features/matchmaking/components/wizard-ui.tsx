@@ -12,6 +12,7 @@ import {
 } from '@/shared/components/option-sheet';
 import type { Choice } from '../types/matchmaking-options';
 import type { ReferenceOption } from '../types/matchmaking-types';
+import { StaticColors } from '@/constants/theme';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -166,7 +167,7 @@ export function OptionCard({ icon, label, hint, selected, onPress, accessibility
         backgroundColor: selected ? theme.primary : theme.background,
       }]}>
         <Ionicons name={icon} size={26}
-          color={selected ? '#fff' : theme.primary} />
+          color={selected ? StaticColors.white : theme.primary} />
       </View>
       <ThemedText style={[styles.cardLabel, selected && { color: theme.primary }]}>
         {label}
@@ -178,7 +179,7 @@ export function OptionCard({ icon, label, hint, selected, onPress, accessibility
       ) : null}
       {selected ? (
         <View style={[styles.cardCheck, { backgroundColor: theme.primary }]}>
-          <Ionicons name="checkmark" size={12} color="#fff" />
+          <Ionicons name="checkmark" size={12} color={StaticColors.white} />
         </View>
       ) : null}
     </Pressable>
@@ -376,7 +377,7 @@ export function OptionRows({ label, options, value, onChange, required = false }
                   backgroundColor: active ? theme.primary : theme.background,
                 }]}>
                   <Ionicons name={option.icon} size={18}
-                    color={active ? '#fff' : theme.primary} />
+                    color={active ? StaticColors.white : theme.primary} />
                 </View>
               ) : null}
               <View style={styles.rowCopy}>
@@ -469,7 +470,7 @@ export function OptionChips({ label, options, value, onChange, required = false 
               ]}>
               {option.icon ? (
                 <Ionicons name={option.icon} size={15}
-                  color={active ? '#fff' : theme.primary} />
+                  color={active ? StaticColors.white : theme.primary} />
               ) : null}
               <ThemedText style={[styles.chipText, active && styles.chipTextActive]}>
                 {option.label}
@@ -644,7 +645,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three, paddingVertical: 10,
   },
   chipText: { fontSize: 14, fontWeight: '600' },
-  chipTextActive: { color: '#fff' },
+  chipTextActive: { color: StaticColors.white },
   toggleCard: {
     flexDirection: 'row', alignItems: 'center', gap: Spacing.three,
     borderWidth: 1, borderRadius: BorderRadius.lg,

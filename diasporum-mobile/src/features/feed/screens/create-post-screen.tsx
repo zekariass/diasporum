@@ -18,7 +18,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
 import { Image } from "expo-image";
@@ -33,11 +33,14 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { createFeedApi } from "../services/feed-api";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import { type ThemeTokens, StaticColors } from '@/constants/theme';
 import { Spacing, BorderRadius } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
-import { OptionPicker } from "@/shared/components/option-picker";
+import { ChoiceChip } from "@/shared/components/social/choice-chip";
+import { PremiumRequiredSheet } from "../components/premium-required-sheet";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { MultiSelectField } from "@/shared/components/multi-select-field";
 import { FormattingToolbar, continueList } from "../components/formatting-toolbar";
 import type {
@@ -151,6 +154,7 @@ function formatFileSize(size?: number) {
 }
 
 export default function CreatePostScreen() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const params = useLocalSearchParams<{ mode?: string; categoryCode?: string }>();
 
@@ -580,6 +584,8 @@ export default function CreatePostScreen() {
     });
   }
 
+  const [premiumSheet, setPremiumSheet] = useState(false);
+
   async function handleSubmit() {
     const err = validate();
     if (err) {
@@ -678,6 +684,14 @@ export default function CreatePostScreen() {
       }
       safeBack();
     } catch (e) {
+      if (
+        ApiError.isApiError(e) &&
+        ["ENTITLEMENT_NOT_CONFIGURED", "ENTITLEMENT_QUOTA_EXCEEDED"].includes(
+          e.backendCode ?? e.message,
+        )
+      ) {
+        setPremiumSheet(true);
+      }
       setError(
         friendlyTargetModeMessage(e) ??
           (ApiError.isApiError(e)
@@ -698,22 +712,14 @@ export default function CreatePostScreen() {
     <ThemedView style={styles.root}>
       <StatusBar style="auto" />
       <SafeAreaView style={styles.safeArea}>
-        <View style={[styles.navBar, { borderBottomColor: theme.border }]}>
+        <View style={[styles.navBar, { borderBottomColor: theme.divider }]}>
           <Pressable
             onPress={() => safeBack()}
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel="Cancel"
-            style={[
-              styles.cancelBtn,
-              {
-                borderColor: theme.border,
-                backgroundColor: theme.backgroundElement,
-              },
-            ]}
           >
-            <Ionicons name="close" size={15} color={theme.text} />
-            <ThemedText style={styles.cancelBtnText}>Cancel</ThemedText>
+            <ThemedText style={TextStyles.body}>Cancel</ThemedText>
           </Pressable>
           <View style={styles.navTitleWrap}>
             <ThemedText style={styles.navTitle}>
@@ -737,14 +743,14 @@ export default function CreatePostScreen() {
               style={[
                 styles.postBtn,
                 {
-                  backgroundColor: canPost ? BrandColors.primary : theme.border,
+                  backgroundColor: canPost ? theme.brand : theme.brandSubtle,
                 },
               ]}
             >
               {submitting ? (
-                <ActivityIndicator size="small" color={BrandColors.white} />
+                <ActivityIndicator size="small" color={theme.textOnBrand} />
               ) : (
-                <ThemedText style={styles.postBtnText}>Post</ThemedText>
+                <ThemedText style={[styles.postBtnText, { color: canPost ? theme.textOnBrand : theme.textBrand }]}>Post</ThemedText>
               )}
             </Pressable>
           )}
@@ -762,7 +768,7 @@ export default function CreatePostScreen() {
                 style={[
                   styles.modeTabText,
                   mode === m && {
-                    color: BrandColors.primary,
+                    color: theme.brand,
                     fontWeight: "700",
                   },
                 ]}
@@ -773,7 +779,7 @@ export default function CreatePostScreen() {
                 <View
                   style={[
                     styles.modeTabLine,
-                    { backgroundColor: BrandColors.primary },
+                    { backgroundColor: theme.brand },
                   ]}
                 />
               )}
@@ -789,7 +795,7 @@ export default function CreatePostScreen() {
                 style={[
                   styles.modeTabText,
                   mode === "announcement" && {
-                    color: BrandColors.primary,
+                    color: theme.brand,
                     fontWeight: "700",
                   },
                 ]}
@@ -800,7 +806,7 @@ export default function CreatePostScreen() {
                 <View
                   style={[
                     styles.modeTabLine,
-                    { backgroundColor: BrandColors.primary },
+                    { backgroundColor: theme.brand },
                   ]}
                 />
               )}
@@ -821,11 +827,11 @@ export default function CreatePostScreen() {
               <View
                 style={[
                   styles.avatar,
-                  { backgroundColor: BrandColors.primarySurface },
+                  { backgroundColor: theme.brandSubtle },
                 ]}
               >
                 <ThemedText
-                  style={[styles.avatarText, { color: BrandColors.primary }]}
+                  style={[styles.avatarText, { color: theme.brand }]}
                 >
                   {(session?.profile?.displayName ?? "?")[0].toUpperCase()}
                 </ThemedText>
@@ -881,7 +887,7 @@ export default function CreatePostScreen() {
                   <ThemedText
                     style={[
                       styles.charCount,
-                      body.length >= 3950 && { color: BrandColors.error },
+                      body.length >= 3950 && { color: theme.danger },
                     ]}
                     themeColor="textSecondary"
                   >
@@ -915,13 +921,13 @@ export default function CreatePostScreen() {
                       <View
                         style={[
                           styles.audioIcon,
-                          { backgroundColor: BrandColors.primarySurface },
+                          { backgroundColor: theme.brandSubtle },
                         ]}
                       >
                         <Ionicons
                           name="mic"
                           size={18}
-                          color={BrandColors.primary}
+                          color={theme.brand}
                         />
                       </View>
                       <View style={styles.flex}>
@@ -996,7 +1002,7 @@ export default function CreatePostScreen() {
                                     : "document-text-outline"
                                 }
                                 size={36}
-                                color={BrandColors.primary}
+                                color={theme.brand}
                               />
                             </View>
                           )}
@@ -1069,36 +1075,12 @@ export default function CreatePostScreen() {
                   {TARGET_MODE_OPTIONS.map((opt) => {
                     const selected = targetMode === opt.value;
                     return (
-                      <Pressable
+                      <ChoiceChip
                         key={opt.value}
+                        label={opt.label}
+                        selected={selected}
                         onPress={() => setTargetMode(opt.value)}
-                        accessibilityRole="button"
-                        accessibilityLabel={opt.label}
-                        accessibilityState={{ selected }}
-                        style={[
-                          styles.helpKindBtn,
-                          {
-                            borderColor: selected
-                              ? BrandColors.primary
-                              : theme.border,
-                            backgroundColor: selected
-                              ? BrandColors.primarySurface
-                              : "transparent",
-                          },
-                        ]}
-                      >
-                        <ThemedText
-                          style={{
-                            color: selected
-                              ? BrandColors.primary
-                              : theme.textSecondary,
-                            fontSize: 13,
-                            fontWeight: "600",
-                          }}
-                        >
-                          {opt.label}
-                        </ThemedText>
-                      </Pressable>
+                      />
                     );
                   })}
                 </ScrollView>
@@ -1176,22 +1158,23 @@ export default function CreatePostScreen() {
                   themeColor="textSecondary"
                 >
                   Category{" "}
-                  <ThemedText style={{ color: BrandColors.error }}>
+                  <ThemedText style={{ color: theme.danger }}>
                     *
                   </ThemedText>
                 </ThemedText>
                 {categoriesLoading ? (
-                  <ActivityIndicator size="small" color={BrandColors.primary} />
+                  <ActivityIndicator size="small" color={theme.brand} />
                 ) : (
-                  <OptionPicker
-                    options={categories.map((c) => ({ id: c.id, label: c.name }))}
-                    selectedId={categoryId}
-                    onSelect={setCategoryId}
-                    placeholder="Choose a category"
-                    searchable={categories.length > 8}
-                    icon="grid-outline"
-                    variant="soft"
-                  />
+                  <View style={styles.chipWrap}>
+                    {categories.map((c) => (
+                      <ChoiceChip
+                        key={c.id}
+                        label={c.name}
+                        selected={categoryId === c.id}
+                        onPress={() => setCategoryId(c.id)}
+                      />
+                    ))}
+                  </View>
                 )}
               </View>
             )}
@@ -1239,7 +1222,7 @@ export default function CreatePostScreen() {
                     accessibilityState={{ disabled: !tagCanAdd }}
                   >
                     <ThemedText
-                      style={[styles.tagAddText, { color: BrandColors.white }]}
+                      style={[styles.tagAddText, { color: theme.textOnBrand }]}
                     >
                       Add
                     </ThemedText>
@@ -1315,7 +1298,7 @@ export default function CreatePostScreen() {
 
             {uploadProgress && (
               <View style={styles.uploadStatus}>
-                <ActivityIndicator size="small" color={BrandColors.primary} />
+                <ActivityIndicator size="small" color={theme.brand} />
                 <ThemedText
                   style={styles.uploadStatusText}
                   themeColor="textSecondary"
@@ -1350,7 +1333,7 @@ export default function CreatePostScreen() {
                   <Ionicons
                     name="image-outline"
                     size={28}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                 </Pressable>
                 <Pressable
@@ -1363,7 +1346,7 @@ export default function CreatePostScreen() {
                   <Ionicons
                     name="videocam-outline"
                     size={28}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                 </Pressable>
                 <Pressable
@@ -1376,7 +1359,7 @@ export default function CreatePostScreen() {
                   <Ionicons
                     name="document-text-outline"
                     size={28}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                 </Pressable>
                 <Pressable
@@ -1393,7 +1376,7 @@ export default function CreatePostScreen() {
                   <Ionicons
                     name="mic-outline"
                     size={28}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                 </Pressable>
                 <Pressable
@@ -1406,7 +1389,7 @@ export default function CreatePostScreen() {
                   <Ionicons
                     name="musical-notes-outline"
                     size={28}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                 </Pressable>
               </ScrollView>
@@ -1414,7 +1397,7 @@ export default function CreatePostScreen() {
                 style={[
                   styles.attachmentCount,
                   attachments.length >= MAX_ATTACHMENTS && {
-                    color: BrandColors.error,
+                    color: theme.danger,
                   },
                 ]}
                 themeColor="textSecondary"
@@ -1436,13 +1419,13 @@ export default function CreatePostScreen() {
                   styles.publishBtn,
                   {
                     backgroundColor: canPost
-                      ? BrandColors.primary
+                      ? theme.brand
                       : theme.border,
                   },
                 ]}
               >
                 {submitting ? (
-                  <ActivityIndicator size="small" color={BrandColors.white} />
+                  <ActivityIndicator size="small" color={theme.textOnBrand} />
                 ) : (
                   <ThemedText
                     style={[styles.postBtnText, !canPost && { opacity: 0.7 }]}
@@ -1455,11 +1438,23 @@ export default function CreatePostScreen() {
           )}
         </KeyboardAvoidingView>
       </SafeAreaView>
+      <PremiumRequiredSheet
+        visible={premiumSheet}
+        communityName={activeCommunityContext?.communityName}
+        onStart={() => {
+          setPremiumSheet(false);
+          router.push("/(app)/billing/plans" as never);
+        }}
+        onDismiss={() => {
+          setPremiumSheet(false);
+          setTargetMode("SINGLE_COMMUNITY");
+        }}
+      />
     </ThemedView>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   flex: { flex: 1 },
@@ -1476,7 +1471,7 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingHorizontal: Spacing.two,
   },
-  navTitle: { fontSize: 15, fontWeight: "600" },
+  navTitle: { fontSize: 17, fontWeight: "600" },
   cancelBtn: {
     flexDirection: "row",
     alignItems: "center",
@@ -1489,8 +1484,8 @@ const styles = StyleSheet.create({
   cancelBtnText: { fontSize: 13, fontWeight: "600" },
   navSubtitle: { fontSize: 11, marginTop: 1 },
   postBtnSpacer: { width: 84 },
-  postBtn: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 6 },
-  postBtnText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
+  postBtn: { borderRadius: BorderRadius.full, paddingHorizontal: 16, paddingVertical: 8 },
+  postBtnText: { color: StaticColors.white, fontSize: 15, fontWeight: "600" },
   publishBar: {
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: Spacing.four,
@@ -1523,7 +1518,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   avatarText: { fontSize: 17, fontWeight: "700" },
-  authorName: { fontSize: 14, fontWeight: "600" },
+  authorName: { fontSize: 15, lineHeight: 20, fontWeight: "600" },
   helpFieldWrap: { gap: 6 },
   helpTitleRow: {
     borderWidth: StyleSheet.hairlineWidth,
@@ -1533,10 +1528,13 @@ const styles = StyleSheet.create({
   helpTitleInput: { fontSize: 15, fontWeight: "600", paddingVertical: 10 },
   categoryWrap: { gap: 6 },
   categoryLabel: {
-    fontSize: 12,
+    fontSize: 13,
+    lineHeight: 18,
     fontWeight: "600",
+    letterSpacing: 0.4,
     textTransform: "uppercase",
   },
+  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
   categoryChips: { flexDirection: "row", gap: Spacing.two },
   targetHint: { fontSize: 12 },
   tagSection: { gap: Spacing.two },
@@ -1555,7 +1553,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 10,
-    backgroundColor: BrandColors.primary,
+    backgroundColor: theme.brand,
   },
   tagAddText: { fontSize: 13, fontWeight: "600" },
   tagChip: {
@@ -1579,7 +1577,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: 10,
   },
-  suggestText: { fontSize: 14, fontWeight: "600", color: BrandColors.primary },
+  suggestText: { fontSize: 14, fontWeight: "600", color: theme.brand },
   suggestCount: { fontSize: 12 },
   helpKindBtn: {
     flexDirection: "row",
@@ -1663,5 +1661,5 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   uploadStatusText: { fontSize: 13 },
-  error: { fontSize: 13, color: BrandColors.error, textAlign: "center" },
+  error: { fontSize: 13, color: theme.danger, textAlign: "center" },
 });

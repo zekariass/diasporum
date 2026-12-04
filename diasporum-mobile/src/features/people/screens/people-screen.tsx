@@ -32,7 +32,7 @@ import { createExploreApi } from '@/features/feed/services/explore-api';
 import type { ProfileSummary } from '@/features/feed/types/feed-types';
 import { useTheme } from '@/hooks/use-theme';
 import { RowSkeleton, StateView } from '@/shared/components/screen-states';
-import { BrandColors } from '@/shared/theme/colors';
+
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 import { displayNameOf, PersonRow } from '../components/person-row';
 import { useRelationships } from '../hooks/use-relationships';
@@ -67,6 +67,7 @@ function mutualLabel(s: PersonSuggestion): string | null {
 }
 
 export default function PeopleScreen() {
+  
   const theme = useTheme();
   const { apiClient, session } = useSession();
   const api = useMemo(() => createPeopleApi(apiClient), [apiClient]);
@@ -343,8 +344,8 @@ export default function PeopleScreen() {
               <RefreshControl
                 refreshing={refreshing}
                 onRefresh={refresh}
-                tintColor={BrandColors.primary}
-                colors={[BrandColors.primary]}
+                tintColor={theme.brand}
+                colors={[theme.brand]}
                 progressBackgroundColor={theme.background}
               />
             }
@@ -357,7 +358,7 @@ export default function PeopleScreen() {
               </View>
             ) : undefined}
             ListFooterComponent={
-              loadingMore ? <ActivityIndicator style={st.footer} color={BrandColors.primary} />
+              loadingMore ? <ActivityIndicator style={st.footer} color={theme.brand} />
                 : error ? (
                   <ThemedText style={st.footerText} themeColor="textSecondary">{error} Pull to retry.</ThemedText>
                 ) : undefined

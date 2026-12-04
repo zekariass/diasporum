@@ -11,7 +11,7 @@ import QRCode from "react-native-qrcode-svg";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { Fonts } from "@/constants/theme";
+import { Fonts, StaticColors, type ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { IssuedTicket } from "../types/ticket-types";
 import { deviceTimezone, formatEventDate } from "../utils/event-time";
@@ -21,6 +21,7 @@ import {
   ticketStatusTone,
   type StatusTone,
 } from "../utils/ticket-order-state";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
 
 export function useToneColors(tone: StatusTone): { fg: string; bg: string } {
   const theme = useTheme();
@@ -39,6 +40,7 @@ export function useToneColors(tone: StatusTone): { fg: string; bg: string } {
 }
 
 export function StatusChip({ label, tone }: { label: string; tone: StatusTone }) {
+  const s = useThemedStyles(createS);
   const c = useToneColors(tone);
   return (
     <View style={[s.chip, { backgroundColor: c.bg }]}>
@@ -58,6 +60,7 @@ export function SummaryRow({
   emphasis?: boolean;
   note?: string | null;
 }) {
+  const s = useThemedStyles(createS);
   return (
     <View style={s.summaryRow}>
       <View style={s.summaryLabelCol}>
@@ -80,6 +83,7 @@ export function SummaryRow({
 
 /** "Held for 12:34" pill; turns red in the final minute. */
 export function CountdownPill({ seconds, prefix }: { seconds: number; prefix: string }) {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   const urgent = seconds <= 60;
   return (
@@ -106,6 +110,7 @@ export function TicketCard({
   onPress?: () => void;
   qrSize?: number;
 }) {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   const usable = ticket.status === "VALID";
   return (
@@ -141,7 +146,7 @@ export function TicketCard({
 
       <View style={s.qrRow}>
         <View style={[s.qrBox, !usable && s.qrDimmed]}>
-          <QRCode value={ticket.qrPayload} size={qrSize} backgroundColor="#FFFFFF" color="#000000" />
+          <QRCode value={ticket.qrPayload} size={qrSize} backgroundColor={theme.surfaceRaised} color={StaticColors.black} />
         </View>
         <ThemedText style={[s.code, { fontFamily: Fonts.mono }]} selectable>
           {ticket.ticketCode}
@@ -156,7 +161,7 @@ export function TicketCard({
   );
 }
 
-const s = StyleSheet.create({
+const createS = (theme: ThemeTokens) => StyleSheet.create({
   chip: { borderRadius: BorderRadius.full, paddingHorizontal: 10, paddingVertical: 4, alignSelf: "flex-start" },
   chipText: { fontSize: 12, fontWeight: "800", lineHeight: 15 },
   summaryRow: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: Spacing.three, paddingVertical: 6 },
@@ -189,7 +194,7 @@ const s = StyleSheet.create({
   ticketWhen: { fontSize: 14, lineHeight: 19 },
   perforation: { borderTopWidth: 1, borderStyle: "dashed", marginVertical: Spacing.three },
   qrRow: { alignItems: "center", gap: Spacing.two },
-  qrBox: { padding: 10, backgroundColor: "#FFFFFF", borderRadius: BorderRadius.md },
+  qrBox: { padding: 10, backgroundColor: theme.surfaceRaised, borderRadius: BorderRadius.md },
   qrDimmed: { opacity: 0.35 },
   code: { fontSize: 16, fontWeight: "700", letterSpacing: 1.5 },
   tapHint: { fontSize: 12 },
