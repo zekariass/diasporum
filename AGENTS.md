@@ -17,7 +17,6 @@ Monorepo with three applications and shared infrastructure:
 | `diasporum-mobile/` | Mobile app (iOS/Android) | Expo ~58, React Native 0.88, Expo Router |
 | `diasporum-web/` | Web frontend | Next.js 16, React 19, Tailwind CSS 4 |
 | `Diasporum_v10.16/` | Generated fresh-install + full-schema SQL | pg_dump of Flyway V1–latest (see Database) |
-| `Diasporum_v10.13/`, `Diasporum_v10.14/` | Historical schema SQL | Superseded DDL (pre-V29); design docs were consolidated into `docs/HISTORY_AND_DECISIONS.md` |
 | `keycloak/` | Realm config (deprecated) | Keycloak removed per v10.12 — first-party auth |
 | `compose.yaml` | Local dev infrastructure | PostGIS only (no other services) |
 | `seed_*.sql` | Reference data seeds | communities, categories |
