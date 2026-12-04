@@ -346,6 +346,58 @@ class TicketingIntegrationTest {
     }
 
     @Test
+    void adminPublishesAFeeRuleThatReplacesTheMarketsActiveRule() throws Exception {
+        jdbc.update("DELETE FROM ticket_fee_configurations");
+        UUID paid = ticketType("25.00", 10);
+        assertEquals("TICKET_FEES_NOT_CONFIGURED", code(() -> buy(buyer, paid, 1, null)));
+
+        String rule = "{\"countryId\":\"" + dest + "\",\"commissionRateBps\":%d,\"fixedFeeMinor\":0,"
+                + "\"currencyCode\":\"eur\",\"feeModel\":\"BUYER_PAYS\",\"payoutDelayDays\":3}";
+        // Only platform admins manage fee rules.
+        mvc.perform(post("/api/v1/admin/ticketing/fee-rules").with(as(organizer))
+                .contentType(MediaType.APPLICATION_JSON).content(rule.formatted(500)))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/admin/ticketing/fee-rules").with(as(admin))
+                .contentType(MediaType.APPLICATION_JSON).content(rule.formatted(500)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.countryCode").value("DE"))
+                .andExpect(jsonPath("$.currencyCode").value("EUR"))
+                .andExpect(jsonPath("$.active").value(true));
+        OrderView first = buy(buyer, paid, 1, null);
+        assertEquals(0, new BigDecimal("1.25").compareTo(first.platformFeeAmount()));
+
+        // Publishing again for the same scope replaces the rule instead of failing on the unique index.
+        mvc.perform(post("/api/v1/admin/ticketing/fee-rules").with(as(admin))
+                .contentType(MediaType.APPLICATION_JSON).content(rule.formatted(1000)))
+                .andExpect(status().isCreated());
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM ticket_fee_configurations", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM ticket_fee_configurations WHERE is_active", Integer.class));
+        assertEquals(1000, jdbc.queryForObject(
+                "SELECT commission_rate_bps FROM ticket_fee_configurations WHERE is_active", Integer.class));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM audit_logs"
+                + " WHERE action_key='TICKET_FEE_RULE_PUBLISHED' AND actor_user_id=?", Integer.class, admin));
+        mvc.perform(get("/api/v1/admin/ticketing/fee-rules").with(as(admin)).param("includeInactive", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2));
+
+        // Invalid rules are refused with a reason.
+        mvc.perform(post("/api/v1/admin/ticketing/fee-rules").with(as(admin))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"commissionRateBps\":100,"
+                        + "\"fixedFeeMinor\":0,\"currencyCode\":\"EUR\",\"feeModel\":\"SPLIT\","
+                        + "\"payoutDelayDays\":3}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("TICKET_FEE_SPLIT_INVALID"));
+
+        // Deactivating the market's only rule stops paid sales there again.
+        UUID active = jdbc.queryForObject("SELECT id FROM ticket_fee_configurations WHERE is_active", UUID.class);
+        mvc.perform(post("/api/v1/admin/ticketing/fee-rules/{id}/deactivate", active).with(as(admin)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(false));
+        assertEquals("TICKET_FEES_NOT_CONFIGURED", code(() -> buy(buyer2, paid, 1, null)));
+    }
+
+    @Test
     void freeTicketsArePaidAndIssuedWithoutPayment() {
         UUID type = ticketType("0.00", 10);
         OrderView order = buy(buyer, type, 2, null);
