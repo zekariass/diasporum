@@ -6,6 +6,7 @@
  * friendly note instead of leading to a dead end.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
@@ -107,7 +108,7 @@ export default function DiscoverScreen() {
       <StatusBar style="auto" />
       <SafeAreaView style={styles.safeArea} edges={["top"]}>
         <View style={styles.header}>
-          <ThemedText type="title">Discover</ThemedText>
+          <ThemedText style={TextStyles.largeTitle}>Discover</ThemedText>
         </View>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={[styles.search, { backgroundColor: theme.backgroundElement }]}>
@@ -139,8 +140,8 @@ export default function DiscoverScreen() {
                       style={[
                         styles.pill,
                         {
-                          backgroundColor: isActive ? theme.brandSubtle : theme.backgroundElement,
-                          borderColor: isActive ? theme.brand : "transparent",
+                          backgroundColor: isActive ? theme.brandSubtle : theme.canvas,
+                          borderColor: isActive ? theme.brand : theme.borderDefault,
                         },
                       ]}
                     >
@@ -166,7 +167,7 @@ export default function DiscoverScreen() {
             <View style={styles.section}>
               <ThemedText style={styles.sectionTitle}>Communities to join</ThemedText>
               {toJoin.map((c) => (
-                <View key={c.id} style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
+                <View key={c.id} style={[styles.card, { backgroundColor: theme.canvas, borderColor: theme.borderDefault }]}>
                   <View style={styles.cardAvatar}>
                     <ThemedText style={styles.cardAvatarText}>{c.name[0]?.toUpperCase()}</ThemedText>
                   </View>
@@ -182,7 +183,7 @@ export default function DiscoverScreen() {
                     label={busyId === c.id ? "Joining…" : "Join"}
                     onPress={() => void act(c.id)}
                     disabled={busyId !== null}
-                    variant="secondary"
+                    variant="primary"
                     style={styles.joinBtn}
                   />
                 </View>
@@ -218,7 +219,7 @@ export default function DiscoverScreen() {
                     accessibilityState={{ disabled: !enabled }}
                     style={[
                       styles.exploreCard,
-                      { backgroundColor: theme.backgroundElement },
+                      { backgroundColor: theme.canvas, borderColor: theme.borderDefault },
                       !enabled && styles.disabled,
                     ]}
                   >
@@ -248,13 +249,13 @@ const createStyles = (theme: ThemeTokens) =>
       flexDirection: "row",
       alignItems: "center",
       gap: Spacing.two,
-      height: 40,
+      height: 44,
       paddingHorizontal: Spacing.three,
-      borderRadius: BorderRadius.lg,
+      borderRadius: BorderRadius.full,
     },
     searchInput: { flex: 1, fontSize: 15, paddingVertical: 0 },
     section: { gap: Spacing.two },
-    sectionTitle: { fontSize: 13, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.5, opacity: 0.6 },
+    sectionTitle: { ...TextStyles.headline },
     pills: { gap: Spacing.two },
     pill: {
       flexDirection: "row",
@@ -274,28 +275,29 @@ const createStyles = (theme: ThemeTokens) =>
       justifyContent: "center",
     },
     pillAvatarText: { fontSize: 14, fontWeight: "700", color: theme.brand },
-    pillName: { fontSize: 14, fontWeight: "600", maxWidth: 140 },
+    pillName: { ...TextStyles.labelSmall, maxWidth: 140 },
     tag: { fontSize: 11 },
     card: {
       flexDirection: "row",
       alignItems: "center",
       borderRadius: BorderRadius.lg,
+      borderWidth: 1,
       padding: Spacing.three,
       gap: Spacing.two,
       minHeight: 64,
     },
     cardAvatar: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
+      width: 48,
+      height: 48,
+      borderRadius: BorderRadius.md,
       backgroundColor: theme.brandSubtle,
       alignItems: "center",
       justifyContent: "center",
     },
     cardAvatarText: { fontSize: 20, fontWeight: "700", color: theme.brand },
     cardText: { flex: 1, gap: 2 },
-    cardName: { fontSize: 15, fontWeight: "600" },
-    cardDesc: { fontSize: 12 },
+    cardName: { ...TextStyles.headline },
+    cardDesc: { ...TextStyles.secondary },
     joinBtn: { minWidth: 72, minHeight: 36, paddingVertical: 6 },
     empty: { textAlign: "center", fontSize: 14 },
     error: { fontSize: 13, color: theme.danger, textAlign: "center" },
@@ -304,11 +306,12 @@ const createStyles = (theme: ThemeTokens) =>
       flexGrow: 1,
       flexBasis: "47%",
       borderRadius: BorderRadius.lg,
+      borderWidth: 1,
       padding: Spacing.three,
       gap: 4,
       minHeight: 96,
     },
     disabled: { opacity: 0.5 },
-    exploreLabel: { fontSize: 15, fontWeight: "700", marginTop: 4 },
-    exploreBlurb: { fontSize: 12 },
+    exploreLabel: { ...TextStyles.headline, marginTop: 4 },
+    exploreBlurb: { ...TextStyles.caption },
   });
