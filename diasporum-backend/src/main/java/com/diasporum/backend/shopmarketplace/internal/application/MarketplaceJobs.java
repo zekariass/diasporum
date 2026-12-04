@@ -162,6 +162,17 @@ public class MarketplaceJobs {
         });
     }
 
+    /** Settled payments' provider processing fees, once the provider has booked them (PAY-P2-9). */
+    @Scheduled(fixedDelayString = "${diasporum.shop.jobs.provider-fee-interval:PT30M}")
+    public void recordProviderFees() {
+        exclusive("provider-fees", () -> {
+            int recorded = lifecycle.recordProcessingFees();
+            if (recorded > 0) {
+                log.info("Recorded {} provider processing fees", recorded);
+            }
+        });
+    }
+
     @Scheduled(fixedDelayString = "${diasporum.shop.jobs.tracking-interval:PT15M}")
     public void trackingSync() {
         exclusive("tracking-sync", this::syncTracking);

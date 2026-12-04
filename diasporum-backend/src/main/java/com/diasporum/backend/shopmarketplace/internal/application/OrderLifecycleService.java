@@ -45,6 +45,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *  TRANSFER_REVERSAL    DR PLATFORM.CASH amount       CR SELLER.PAYABLE amount
  *  CHARGEBACK_HOLD      DR SELLER.PENDING|PAYABLE share   CR PLATFORM.CHARGEBACK_RECOVERY share
  *  CHARGEBACK_HOLD_RETURNED  exact reverse of the hold (chargeback won)
+ *  PROVIDER_FEE         DR PLATFORM.PROVIDER_FEES fee CR PLATFORM.CASH fee   (fee in the payment currency only)
  * </pre>
  * SELLER.PAYABLE per seller is therefore what the platform still owes that seller; a negative
  * balance is a receivable (e.g. a refund or lost chargeback whose transfer reversal failed). It
@@ -58,6 +59,7 @@ public class OrderLifecycleService {
     static final String CASH = "PLATFORM.CASH";
     static final String CLEARING = "PLATFORM.CLEARING";
     static final String COMMISSION = "PLATFORM.COMMISSION_REVENUE";
+    static final String PROVIDER_FEES = "PLATFORM.PROVIDER_FEES";
     /** Contra-account to PLATFORM.DISPUTE_LOSSES: the part of a chargeback the sellers bear. */
     static final String CHARGEBACK_RECOVERY = "PLATFORM.CHARGEBACK_RECOVERY";
     /** Seller share of a seller order's chargebacks that is held or charged (reduces what is paid out). */
@@ -741,6 +743,69 @@ public class OrderLifecycleService {
         }
         jdbc.update("UPDATE checkout_sessions SET status='EXPIRED',updated_at=now() WHERE id=? AND status IN "
                 + "('OPEN','QUOTED')", sessionId);
+    }
+
+    // ------------------------------------------------------------------ provider fees
+
+    /**
+     * Records the provider's processing fee for settled payments (PAY-P2-9). The provider is asked
+     * outside any transaction; each fee is written in its own. Every fee is kept as a
+     * PROCESSING_FEE payment transaction with its own currency and exchange rate; it is posted to
+     * the ledger (PROVIDER_FEE) only when it is in the payment's currency, because this ledger
+     * books no FX conversion. The platform bears processing fees, including on refunded payments:
+     * providers keep the original fee when a payment is refunded.
+     *
+     * @return number of fees recorded
+     */
+    public int recordProcessingFees() {
+        List<Object[]> due = jdbc.query("SELECT mp.id,mp.provider_key,mp.provider_charge_id,mp.currency_code::text,"
+                + "o.id FROM marketplace_payments mp JOIN orders o ON o.id=mp.order_id "
+                + "WHERE mp.status IN ('SUCCEEDED','PARTIALLY_REFUNDED','REFUNDED') AND mp.provider_charge_id IS NOT NULL "
+                + "AND mp.paid_at>now()-interval '30 days' AND NOT EXISTS (SELECT 1 FROM marketplace_payment_transactions t "
+                + "WHERE t.payment_id=mp.id AND t.transaction_type='PROCESSING_FEE') ORDER BY mp.paid_at LIMIT 100",
+                (rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                        rs.getString(4).trim(), rs.getObject(5, UUID.class)});
+        int recorded = 0;
+        for (Object[] p : due) {
+            UUID paymentId = (UUID) p[0];
+            PaymentProvider provider = providers.availableForPayment(paymentId);
+            if (provider == null) {
+                continue;
+            }
+            PaymentProvider.ProcessingFee fee;
+            try {
+                fee = provider.processingFee((String) p[2]).orElse(null);
+            } catch (RuntimeException e) {
+                log.warn("Processing fee lookup failed for marketplace payment {}: {}", paymentId, e.toString());
+                continue;
+            }
+            if (fee == null) {
+                continue; // not booked by the provider yet; asked again on the next run
+            }
+            Boolean inserted = requiresNew.execute(s -> {
+                Map<String, Object> meta = new java.util.LinkedHashMap<>();
+                meta.put("paymentCurrency", p[3]);
+                if (fee.exchangeRate() != null) {
+                    meta.put("exchangeRate", fee.exchangeRate().toPlainString());
+                }
+                int n = jdbc.update("INSERT INTO marketplace_payment_transactions(payment_id,transaction_type,"
+                        + "provider_key,provider_transaction_id,provider_balance_transaction_id,amount_minor,currency_code,"
+                        + "status,metadata) VALUES(?,'PROCESSING_FEE',?,?,?,?,?,'SUCCEEDED',?::jsonb) "
+                        + "ON CONFLICT (provider_key,provider_transaction_id) DO NOTHING", paymentId, p[1],
+                        "fee:" + fee.providerReference(), fee.providerReference(), fee.amountMinor(), fee.currency(),
+                        ShopSupport.json(meta));
+                if (n == 1 && fee.amountMinor() > 0 && fee.currency().equals(p[3])) {
+                    ledger.post("PROVIDER_FEE", "provider-fee-" + paymentId, (UUID) p[4], null, paymentId,
+                            fee.currency(), "Payment provider processing fee",
+                            List.of(Entry.debit(PROVIDER_FEES, fee.amountMinor()), Entry.credit(CASH, fee.amountMinor())));
+                }
+                return n == 1;
+            });
+            if (Boolean.TRUE.equals(inserted)) {
+                recorded++;
+            }
+        }
+        return recorded;
     }
 
     // ------------------------------------------------------------------ refunds

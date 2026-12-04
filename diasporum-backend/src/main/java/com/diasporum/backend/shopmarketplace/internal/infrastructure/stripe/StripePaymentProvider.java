@@ -118,6 +118,31 @@ public class StripePaymentProvider implements PaymentProvider {
         return new CheckoutStatus("OPEN", paymentIntent, null, null, null);
     }
 
+    /**
+     * Reads the fee from the charge's balance transaction (separate charges and transfers: the fee
+     * is charged to the platform). The balance transaction exists once Stripe has booked the
+     * charge; until then the fee is not known yet.
+     */
+    @Override
+    public java.util.Optional<ProcessingFee> processingFee(String chargeId) {
+        if (chargeId == null || !available()) {
+            return java.util.Optional.empty();
+        }
+        String balanceTransaction = str(call("GET", "/v1/charges/" + chargeId, null, null).get("balance_transaction"));
+        if (balanceTransaction == null) {
+            return java.util.Optional.empty();
+        }
+        Map<String, Object> txn = call("GET", "/v1/balance_transactions/" + balanceTransaction, null, null);
+        Long fee = lng(txn.get("fee"));
+        String currency = str(txn.get("currency"));
+        if (fee == null || currency == null) {
+            return java.util.Optional.empty();
+        }
+        Object rate = txn.get("exchange_rate");
+        return java.util.Optional.of(new ProcessingFee(balanceTransaction, fee, currency.toUpperCase(),
+                rate == null ? null : new java.math.BigDecimal(rate.toString())));
+    }
+
     @Override
     public void expireHostedCheckout(String providerCheckoutId) {
         try {

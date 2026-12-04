@@ -31,6 +31,7 @@ import com.diasporum.backend.shopmarketplace.internal.application.EarningsServic
 import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceFinanceAdminService;
 import com.diasporum.backend.shopmarketplace.internal.application.OrderLifecycleService;
 import com.diasporum.backend.shopmarketplace.internal.application.OrderService;
+import com.diasporum.backend.shopmarketplace.internal.application.PaymentProvider;
 import com.diasporum.backend.shopmarketplace.internal.application.PaymentService;
 import com.diasporum.backend.shopmarketplace.internal.application.ProductService;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerOrderService;
@@ -49,6 +50,7 @@ import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Shipping
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingRules;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingZoneView;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.VariantInput;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -539,6 +541,43 @@ class ShopPaymentLifecycleIntegrationTest {
                 "SELECT failure_code FROM marketplace_payments WHERE order_id=?", String.class, orderId));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM inventory_reservations WHERE checkout_session_id=? "
                 + "AND status='ACTIVE'", Integer.class, quote.checkoutSessionId()));
+    }
+
+    @Test
+    void theProvidersProcessingFeeIsBookedOnceAsAPlatformExpense() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        String charge = "ch_" + checkoutId(orderId);
+        long cashAfterPayment = balance("PLATFORM.CASH");
+
+        // Not booked by the provider yet: nothing recorded, asked again later.
+        assertEquals(0, lifecycle.recordProcessingFees());
+        provider.processingFees.put(charge, new PaymentProvider.ProcessingFee("txn_1", 160, "USD", null));
+        assertEquals(1, lifecycle.recordProcessingFees());
+        assertEquals(0, lifecycle.recordProcessingFees());
+        assertEquals(160, -balance("PLATFORM.PROVIDER_FEES"));
+        assertEquals(cashAfterPayment - 160, balance("PLATFORM.CASH"));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM marketplace_payment_transactions t JOIN "
+                + "marketplace_payments mp ON mp.id=t.payment_id WHERE mp.order_id=? "
+                + "AND t.transaction_type='PROCESSING_FEE'", Integer.class, orderId));
+        // The seller's money is untouched: the platform bears processing fees.
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_entries "
+                + "WHERE entity_type='SELLER' AND ledger_transaction_id IN (SELECT id FROM marketplace_ledger_transactions "
+                + "WHERE event_type='PROVIDER_FEE')", Integer.class));
+    }
+
+    @Test
+    void aProcessingFeeInAnotherCurrencyIsKeptButNotPostedToTheLedger() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        provider.processingFees.put("ch_" + checkoutId(orderId),
+                new PaymentProvider.ProcessingFee("txn_2", 130, "GBP", new BigDecimal("0.79")));
+        assertEquals(1, lifecycle.recordProcessingFees());
+        assertEquals(0, balance("PLATFORM.PROVIDER_FEES"));
+        assertEquals("GBP", jdbc.queryForObject("SELECT currency_code FROM marketplace_payment_transactions "
+                + "WHERE transaction_type='PROCESSING_FEE'", String.class));
+        assertEquals("0.79", jdbc.queryForObject("SELECT metadata->>'exchangeRate' FROM marketplace_payment_transactions "
+                + "WHERE transaction_type='PROCESSING_FEE'", String.class));
     }
 
     @Test

@@ -42,6 +42,8 @@ public class RecordingPaymentProvider implements PaymentProvider {
     /** Whether each hosted-checkout creation ran inside a database transaction (it must not). */
     public final List<Boolean> checkoutCreatedInTransaction = new ArrayList<>();
     public final List<String> checkoutKeys = new ArrayList<>();
+    /** Processing fee per charge id, as the provider would report it once booked. */
+    public final Map<String, ProcessingFee> processingFees = new ConcurrentHashMap<>();
     private volatile String lastSuccessUrl;
 
     /** The success URL of the most recent hosted checkout (provider redirect target). */
@@ -69,6 +71,12 @@ public class RecordingPaymentProvider implements PaymentProvider {
         checkoutCreateFailures.set(0);
         checkoutCreatedInTransaction.clear();
         checkoutKeys.clear();
+        processingFees.clear();
+    }
+
+    @Override
+    public java.util.Optional<ProcessingFee> processingFee(String chargeId) {
+        return java.util.Optional.ofNullable(processingFees.get(chargeId));
     }
 
     /** Reports the checkout as paid with an explicit collected amount/currency. */
