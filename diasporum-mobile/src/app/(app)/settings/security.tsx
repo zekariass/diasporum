@@ -12,6 +12,7 @@ import { ThemedView } from '@/components/themed-view';
 import { AdPreferencesSection } from '@/features/ads/components/ad-preferences-section';
 import { FormInput } from '@/shared/components/form-input';
 import { PrimaryButton } from '@/shared/components/primary-button';
+import { AppearanceSetting } from '@/shared/components/appearance-setting';
 import { useAuth } from '@/core/auth/auth-provider';
 import { createApiClient } from '@/core/api/api-client';
 import { createAuthApi } from '@/features/authentication/services/auth-api';
@@ -182,6 +183,8 @@ export default function SecurityScreen() {
           </NavLeading>
           {notice ? <ThemedText style={[styles.notice, { color: BrandColors.primary }]}>{notice}</ThemedText> : null}
           {error ? <ThemedText style={styles.error}>{error}</ThemedText> : null}
+
+          <AppearanceSetting />
 
           <ThemedText type="subtitle">Change password</ThemedText>
           <FormInput label="Current password" value={curPw} onChangeText={setCurPw} secureTextEntry />
