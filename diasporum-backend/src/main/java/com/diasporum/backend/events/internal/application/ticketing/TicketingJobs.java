@@ -38,18 +38,18 @@ public class TicketingJobs {
     private final TicketOrderService orders;
     private final TicketFulfilmentService fulfilment;
     private final TicketRefundService refunds;
-    private final TicketPaymentGateway gateway;
+    private final TicketPaymentGateways gateways;
 
     public TicketingJobs(JdbcTemplate jdbc, org.springframework.transaction.PlatformTransactionManager txManager, TicketOrderStore store,
             TicketOrderService orders, TicketFulfilmentService fulfilment,
-            TicketRefundService refunds, TicketPaymentGateway gateway) {
+            TicketRefundService refunds, TicketPaymentGateways gateways) {
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txManager);
         this.store = store;
         this.orders = orders;
         this.fulfilment = fulfilment;
         this.refunds = refunds;
-        this.gateway = gateway;
+        this.gateways = gateways;
     }
 
     public record RunResult(int reservationsReleased, int ordersExpired, int ordersConfirmed,
@@ -114,7 +114,7 @@ public class TicketingJobs {
 
     /** @return [expired, confirmed] */
     int[] expireOrders() {
-        List<Map<String, Object>> due = jdbc.queryForList("SELECT id,payment_provider_id"
+        List<Map<String, Object>> due = jdbc.queryForList("SELECT id,payment_provider_id,payment_provider"
                 + " FROM ticket_orders WHERE status IN ('RESERVED','PAYMENT_PENDING')"
                 + " AND expires_at < now() ORDER BY expires_at LIMIT " + BATCH);
         int expired = 0;
@@ -124,6 +124,7 @@ public class TicketingJobs {
             String intentId = (String) row.get("payment_provider_id");
             try {
                 if (intentId != null) {
+                    TicketPaymentGateway gateway = gateways.require((String) row.get("payment_provider"));
                     Intent intent = gateway.retrieve(intentId);
                     if (!intent.succeeded() && !intent.processing() && !intent.canceled()) {
                         intent = gateway.cancel(intentId);

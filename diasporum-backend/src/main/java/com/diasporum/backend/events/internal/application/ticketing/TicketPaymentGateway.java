@@ -10,7 +10,8 @@ import java.util.Map;
  */
 public interface TicketPaymentGateway {
 
-    String PROVIDER_KEY = "STRIPE";
+    /** Must match a {@code payment_providers.provider_key}; orders store it as their provider. */
+    String key();
 
     boolean available();
 

@@ -34,6 +34,11 @@ public class StripeTicketPaymentGateway implements TicketPaymentGateway {
     }
 
     @Override
+    public String key() {
+        return "STRIPE";
+    }
+
+    @Override
     public boolean available() {
         return config.configured();
     }

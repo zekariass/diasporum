@@ -78,10 +78,10 @@ public class TicketOrderStore {
                 rs -> rs.next() ? mapOrder(rs) : null, key);
     }
 
-    public OrderRow byPaymentIntent(String paymentIntentId) {
+    public OrderRow byPaymentIntent(String providerKey, String paymentIntentId) {
         return jdbc.query("SELECT " + ORDER_COLS + " FROM ticket_orders o WHERE o.payment_provider=?"
                 + " AND o.payment_provider_id=?", rs -> rs.next() ? mapOrder(rs) : null,
-                TicketPaymentGateway.PROVIDER_KEY, paymentIntentId);
+                providerKey, paymentIntentId);
     }
 
     /**

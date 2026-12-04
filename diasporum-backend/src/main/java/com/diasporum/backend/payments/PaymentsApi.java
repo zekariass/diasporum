@@ -32,6 +32,9 @@ public interface PaymentsApi {
      */
     boolean providerOperational(String providerKey);
 
+    /** Whether a provider was operationally suspended in the payments console (its kill switch). */
+    boolean providerSuspended(String providerKey);
+
     // ------------------------------------------------------------------ collection
 
     /**

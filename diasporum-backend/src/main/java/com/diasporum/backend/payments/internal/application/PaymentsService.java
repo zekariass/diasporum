@@ -76,6 +76,13 @@ public class PaymentsService implements PaymentsApi {
                 providerKey.trim().toUpperCase()));
     }
 
+    @Override
+    public boolean providerSuspended(String providerKey) {
+        return providerKey != null && Boolean.TRUE.equals(jdbc.query("SELECT operational_status='SUSPENDED' "
+                + "FROM payment_providers WHERE provider_key=?", rs -> rs.next() ? rs.getBoolean(1) : false,
+                providerKey.trim().toUpperCase()));
+    }
+
     // ------------------------------------------------------------------ collection
 
     @Override

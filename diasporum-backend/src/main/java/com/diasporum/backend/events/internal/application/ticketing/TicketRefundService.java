@@ -60,18 +60,18 @@ public class TicketRefundService {
     private final TicketOrderStore store;
     private final TicketFulfilmentService fulfilment;
     private final TicketLedger ledger;
-    private final TicketPaymentGateway gateway;
+    private final TicketPaymentGateways gateways;
 
     public TicketRefundService(JdbcTemplate jdbc, org.springframework.transaction.PlatformTransactionManager txManager, TicketingAccess access,
             TicketOrderStore store, TicketFulfilmentService fulfilment, TicketLedger ledger,
-            TicketPaymentGateway gateway) {
+            TicketPaymentGateways gateways) {
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txManager);
         this.access = access;
         this.store = store;
         this.fulfilment = fulfilment;
         this.ledger = ledger;
-        this.gateway = gateway;
+        this.gateways = gateways;
     }
 
     public record RefundView(UUID id, UUID orderId, UUID issuedTicketId, BigDecimal refundAmount,
@@ -285,7 +285,7 @@ public class TicketRefundService {
             jdbc.update("UPDATE ticket_refunds SET status='PROCESSING' WHERE id=?", refundId);
             OrderRow order = store.requireOrder(r.orderId());
             return new String[]{order.paymentProviderId(), r.currencyCode(),
-                r.refundAmount().toPlainString()};
+                r.refundAmount().toPlainString(), order.paymentProvider()};
         });
         if (target == null) {
             return view(refundId);
@@ -295,11 +295,17 @@ public class TicketRefundService {
             fail(refundId, "NO_PROVIDER_PAYMENT");
             return view(refundId);
         }
-        Refund result = gateway.refund("ticket-refund:" + refundId, target[0],
+        Refund result = gateways.require(target[3]).refund("ticket-refund:" + refundId, target[0],
                 TicketMoney.toMinor(new BigDecimal(target[2]), target[1]),
                 Map.of("ticket_refund_id", refundId.toString()));
         applyProviderResult(refundId, result);
         return view(refundId);
+    }
+
+    /** The provider that collected the refunded order. */
+    private TicketPaymentGateway gatewayOf(UUID refundId) {
+        return gateways.require(jdbc.queryForObject("SELECT o.payment_provider FROM ticket_refunds r"
+                + " JOIN ticket_orders o ON o.id=r.order_id WHERE r.id=?", String.class, refundId));
     }
 
     /** Webhook / reconciliation entry point keyed by the provider refund id. */
@@ -309,7 +315,7 @@ public class TicketRefundService {
         if (refundId == null) {
             return null;
         }
-        applyProviderResult(refundId, gateway.retrieveRefund(providerRefundId));
+        applyProviderResult(refundId, gatewayOf(refundId).retrieveRefund(providerRefundId));
         return refundId;
     }
 
@@ -442,7 +448,7 @@ public class TicketRefundService {
     void reconcile(UUID refundId) {
         RefundView r = view(refundId);
         if ("PROCESSING".equals(r.status()) && r.providerRefundId() != null) {
-            applyProviderResult(refundId, gateway.retrieveRefund(r.providerRefundId()));
+            applyProviderResult(refundId, gatewayOf(refundId).retrieveRefund(r.providerRefundId()));
         } else {
             process(refundId);
         }

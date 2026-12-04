@@ -12147,6 +12147,22 @@ CREATE TABLE public.ticket_payment_events (
 
 
 --
+-- Name: ticket_payment_routes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ticket_payment_routes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    country_id uuid,
+    provider_key text NOT NULL,
+    priority integer DEFAULT 100 NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    notes text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: ticket_refunds; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -16477,6 +16493,14 @@ ALTER TABLE ONLY public.ticket_payment_events
 
 ALTER TABLE ONLY public.ticket_payment_events
     ADD CONSTRAINT ticket_payment_events_provider_key_provider_event_id_key UNIQUE (provider_key, provider_event_id);
+
+
+--
+-- Name: ticket_payment_routes ticket_payment_routes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ticket_payment_routes
+    ADD CONSTRAINT ticket_payment_routes_pkey PRIMARY KEY (id);
 
 
 --
@@ -21518,6 +21542,13 @@ CREATE UNIQUE INDEX ux_ticket_orders_provider_payment ON public.ticket_orders US
 --
 
 CREATE UNIQUE INDEX ux_ticket_orders_reservation ON public.ticket_orders USING btree (reservation_id) WHERE (reservation_id IS NOT NULL);
+
+
+--
+-- Name: ux_ticket_payment_routes; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ux_ticket_payment_routes ON public.ticket_payment_routes USING btree (country_id, provider_key) NULLS NOT DISTINCT;
 
 
 --
@@ -28625,6 +28656,22 @@ ALTER TABLE ONLY public.ticket_payment_events
 
 ALTER TABLE ONLY public.ticket_payment_events
     ADD CONSTRAINT ticket_payment_events_refund_id_fkey FOREIGN KEY (refund_id) REFERENCES public.ticket_refunds(id) ON DELETE SET NULL;
+
+
+--
+-- Name: ticket_payment_routes ticket_payment_routes_country_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ticket_payment_routes
+    ADD CONSTRAINT ticket_payment_routes_country_id_fkey FOREIGN KEY (country_id) REFERENCES public.countries(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ticket_payment_routes ticket_payment_routes_provider_key_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ticket_payment_routes
+    ADD CONSTRAINT ticket_payment_routes_provider_key_fkey FOREIGN KEY (provider_key) REFERENCES public.payment_providers(provider_key) ON DELETE RESTRICT;
 
 
 --

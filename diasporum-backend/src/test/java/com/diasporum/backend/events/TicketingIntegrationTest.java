@@ -317,6 +317,25 @@ class TicketingIntegrationTest {
     }
 
     @Test
+    void paidOrdersAreRoutedByCountryAndASuspendedProviderSellsNothing() {
+        UUID paid = ticketType("25.00", 50);
+        UUID country = jdbc.queryForObject("SELECT country_id FROM events WHERE id=?", UUID.class, eventId);
+        // A country route to a provider without a ticket adapter is skipped; the global route applies.
+        jdbc.update("INSERT INTO ticket_payment_routes(country_id,provider_key,priority) VALUES(?,'ARIFPAY',1)",
+                country);
+        try {
+            OrderView order = buy(buyer, paid, 1, null);
+            assertEquals("STRIPE", order.paymentProvider());
+
+            jdbc.update("UPDATE payment_providers SET operational_status='SUSPENDED' WHERE provider_key='STRIPE'");
+            assertEquals("PAYMENT_PROVIDER_UNAVAILABLE", code(() -> buy(buyer2, paid, 1, null)));
+        } finally {
+            jdbc.update("UPDATE payment_providers SET operational_status='OPERATIONAL' WHERE provider_key='STRIPE'");
+            jdbc.update("DELETE FROM ticket_payment_routes WHERE provider_key='ARIFPAY'");
+        }
+    }
+
+    @Test
     void paidTicketsAreNotSoldInAMarketWithoutFeeConfiguration() {
         jdbc.update("DELETE FROM ticket_fee_configurations");
         UUID paid = ticketType("25.00", 10);
