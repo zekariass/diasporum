@@ -575,6 +575,26 @@ describe("Event detail ticketing", () => {
     expect(target).toContain("quantity=2");
   });
 
+  it("prices the idle bar from the tickets that can still be bought", async () => {
+    mockClient.get.mockImplementation((url: string) => {
+      if (url === "/api/v1/events/event-1/ticket-types") {
+        return Promise.resolve({
+          items: [
+            { ...TICKET_TYPE, id: "early", name: "Early bird", priceAmount: 12, quantityAvailable: 0 },
+            TICKET_TYPE,
+          ],
+        });
+      }
+      return url === "/api/v1/events/event-1" ? Promise.resolve(currentDetail) : Promise.resolve({ items: [] });
+    });
+
+    await renderScreen(<EventDetailScreen />);
+
+    expect(await screen.findByText("Choose your tickets")).toBeTruthy();
+    expect(screen.queryByText("From €12.00")).toBeNull();
+    expect(screen.getAllByText("€25.00").length).toBe(2);
+  });
+
   it("resumes an unpaid order instead of taking a second hold", async () => {
     withTickets({
       "/api/v1/events/event-1/tickets/resume": {

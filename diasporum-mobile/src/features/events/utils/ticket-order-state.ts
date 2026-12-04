@@ -156,6 +156,13 @@ export function availability(type: TicketType, now: number = Date.now()): Availa
   return { kind: "available", label, remaining: type.quantityAvailable };
 }
 
+/** Price line for what can be bought now, so a sold-out cheap type does not set
+ *  the "from" price; the full list when nothing can be bought. */
+export function buyablePriceSummary(types: TicketType[], now: number = Date.now()): string | null {
+  const open = types.filter((t) => availability(t, now).kind === "available");
+  return priceSummary(open.length ? open : types);
+}
+
 /** Why nothing can be bought: the shared reason, or a neutral line when the
  *  types differ. */
 export function unavailableLabel(types: TicketType[], now: number = Date.now()): string {

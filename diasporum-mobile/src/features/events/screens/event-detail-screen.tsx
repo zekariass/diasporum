@@ -51,8 +51,8 @@ import { useTicketApi } from "../hooks/use-ticket-api";
 import type { CheckoutResume, Reservation, TicketType } from "../types/ticket-types";
 import {
   allUnavailable,
+  buyablePriceSummary,
   formatPrice,
-  priceSummary,
   refundLine,
   unavailableLabel,
 } from "../utils/ticket-order-state";
@@ -541,7 +541,7 @@ export default function EventDetailScreen() {
     e.capacity !== null && e.capacity > 0
       ? Math.min(detail.counts.going / e.capacity, 1)
       : 0;
-  const priceText = priceSummary(ticketTypes) ?? "";
+  const priceText = buyablePriceSummary(ticketTypes) ?? "";
   const soldOut = ticketed && allUnavailable(ticketTypes);
   const idleLine = soldOut ? unavailableLabel(ticketTypes) : "Choose your tickets";
   const navFill = pastHero ? "transparent" : theme.mediaScrim;
@@ -584,6 +584,12 @@ export default function EventDetailScreen() {
   else if (resumable) {
     bar = { top: "Checkout open", bottom: `${plural(resumable.quantity)} held for you` };
   }
+
+  const urgencyPill = (
+    <View style={[s.badge, { backgroundColor: theme.warningSubtle }]}>
+      <ThemedText style={[TextStyles.tabLabel, { color: theme.warning }]}>{urgency}</ThemedText>
+    </View>
+  );
 
   const rsvpSection = !rsvpBlocked ? (
     <View style={s.section}>
@@ -690,11 +696,7 @@ export default function EventDetailScreen() {
             <ThemedText style={[TextStyles.caption, s.flexShrink]} themeColor="textSecondary" numberOfLines={1}>
               {host}
             </ThemedText>
-            {urgency ? (
-              <View style={[s.badge, { backgroundColor: theme.warningSubtle }]}>
-                <ThemedText style={[TextStyles.tabLabel, { color: theme.warning }]}>{urgency}</ThemedText>
-              </View>
-            ) : null}
+            {urgency && !ticketed ? urgencyPill : null}
           </View>
 
           <ThemedText style={TextStyles.largeTitle} accessibilityRole="header">{e.title}</ThemedText>
@@ -791,7 +793,10 @@ export default function EventDetailScreen() {
 
           {ticketed ? (
             <View style={s.section}>
-              <ThemedText style={s.overline} themeColor="textSecondary">TICKETS</ThemedText>
+              <View style={s.ticketsHeading}>
+                <ThemedText style={s.overline} themeColor="textSecondary">TICKETS</ThemedText>
+                {urgency ? urgencyPill : null}
+              </View>
               <TicketRows
                 types={ticketTypes}
                 selection={selection}
@@ -1184,6 +1189,7 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     justifyContent: "center",
   },
   overline: { ...TextStyles.overline },
+  ticketsHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   section: { gap: Spacing.two },
   capacityBlock: { gap: 6 },
   capacityTrack: { height: 6, borderRadius: 3, overflow: "hidden" },
