@@ -104,16 +104,36 @@ public class OrganiserPayoutService {
         FeeConfig config = feeConfigs.forEvent(e);
         BigDecimal balance = ledger.balance(e.id());
         BigDecimal pending = jdbc.queryForObject(PENDING_SUM, BigDecimal.class, e.id()).setScale(2);
-        BigDecimal available = balance.subtract(pending);
+        // Refunds already owed but not yet booked will debit the ledger; never pay them out.
+        BigDecimal owedRefunds = jdbc.queryForObject("SELECT coalesce(sum(r.refund_amount - r.platform_fee_refund),0)"
+                + " FROM ticket_refunds r JOIN ticket_orders o ON o.id=r.order_id WHERE o.event_id=?"
+                + " AND r.status IN ('PENDING','APPROVED','PROCESSING')", BigDecimal.class, e.id()).setScale(2);
+        BigDecimal available = balance.subtract(pending).subtract(owedRefunds);
         Instant eligibleAt = e.settlementAnchor().plus(Duration.ofDays(config.payoutDelayDays()));
         String blocked = null;
-        if (Instant.now().isBefore(eligibleAt)) {
+        if (cancelledWithUnsettledTickets(e)) {
+            blocked = "PAYOUT_BLOCKED_EVENT_CANCELLED";
+        } else if (Instant.now().isBefore(eligibleAt)) {
             blocked = "PAYOUT_NOT_YET_ELIGIBLE";
         } else if (available.signum() <= 0 || available.compareTo(config.minPayoutAmount()) < 0) {
             blocked = "PAYOUT_BELOW_MINIMUM";
         }
         return new Eligibility(balance, pending, available, config.minPayoutAmount(),
                 config.payoutDelayDays(), eligibleAt, config.configured(), blocked == null, blocked);
+    }
+
+    /**
+     * A cancelled event pays out nothing while buyers are still owed money: a valid ticket
+     * not yet refunded, or a refund still in progress.
+     */
+    boolean cancelledWithUnsettledTickets(TicketedEvent e) {
+        if (!e.cancelled()) {
+            return false;
+        }
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM issued_tickets"
+                + " WHERE event_id=? AND status='VALID') OR EXISTS (SELECT 1 FROM ticket_refunds r"
+                + " JOIN ticket_orders o ON o.id=r.order_id WHERE o.event_id=?"
+                + " AND r.status IN ('PENDING','APPROVED','PROCESSING'))", Boolean.class, e.id(), e.id()));
     }
 
     @Transactional(readOnly = true)
@@ -221,6 +241,9 @@ public class OrganiserPayoutService {
         if (!"VERIFIED".equals(accounts.facts(p.payoutAccountId()).verificationStatus())) {
             throw conflict("PAYOUT_ACCOUNT_NOT_VERIFIED");
         }
+        if (cancelledWithUnsettledTickets(access.requireEvent(p.eventId()))) {
+            throw conflict("PAYOUT_BLOCKED_EVENT_CANCELLED");
+        }
         return move(payoutId, "UPDATE ticket_organiser_payouts SET status='PROCESSING',"
                 + "approved_by_user_id=?,approved_at=now() WHERE id=? AND status IN ('PENDING','ON_HOLD')",
                 actor, payoutId);
@@ -249,6 +272,9 @@ public class OrganiserPayoutService {
         access.requirePlatformAdmin(actor);
         PayoutView p = lock(payoutId);
         TicketedEvent e = access.requireEvent(p.eventId());
+        if (cancelledWithUnsettledTickets(e)) {
+            throw conflict("PAYOUT_BLOCKED_EVENT_CANCELLED");
+        }
         if ("PROCESSING".equals(p.status())) {
             if (!"VERIFIED".equals(accounts.facts(p.payoutAccountId()).verificationStatus())) {
                 throw conflict("PAYOUT_ACCOUNT_NOT_VERIFIED");

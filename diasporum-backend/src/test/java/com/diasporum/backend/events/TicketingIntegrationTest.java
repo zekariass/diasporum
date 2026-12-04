@@ -2,6 +2,7 @@ package com.diasporum.backend.events;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -574,6 +575,46 @@ class TicketingIntegrationTest {
         assertMoney("2.50", r.get(0).platformFeeRefund());
         assertEquals("PLATFORM_ADMIN_REQUIRED",
                 code(() -> refunds.createByAdmin(organizer, order.id(), null, "x")));
+    }
+
+    @Test
+    void cancelledEventRefundsEveryBuyerAndHoldsPayoutsUntilSettled() throws Exception {
+        if ("DRAFT".equals(jdbc.queryForObject("SELECT status FROM events WHERE id=?", String.class, eventId))) {
+            events.publish(organizer, eventId);
+        }
+        UUID type = ticketType("20.00", 10);
+        OrderView first = payViaWebhook(buy(buyer, type, 2, null));
+        OrderView second = payViaWebhook(buy(buyer2, type, 1, null));
+        var account = payoutAccounts.create(organizer, new AccountCommand(null, "BANK_ACCOUNT",
+                dest, "EUR", "Gala Org", null, "DE89370400440532013000", null,
+                Map.of("swift_code", "COBADEFFXXX"), null, null, null, true));
+
+        // Sold tickets: the event can be cancelled, never deleted out from under buyers.
+        assertEquals("EVENT_HAS_TICKETS", code(() -> events.delete(organizer, eventId)));
+
+        events.cancel(organizer, eventId, "Venue flooded");
+        assertEquals("PAYOUT_BLOCKED_EVENT_CANCELLED",
+                code(() -> payouts.request(organizer, eventId, account.id(), "after-cancel")));
+
+        // A buyer asking on a cancelled event is refunded at once, booking fee included.
+        var own = refunds.requestByBuyer(buyer2, second.id(), null, null);
+        assertEquals(1, own.size());
+        assertEquals("EVENT_CANCELLED", own.get(0).refundType());
+        assertEquals("PROCESSED", own.get(0).status());
+        assertMoney("22.50", own.get(0).refundAmount());
+
+        // The worker refunds everyone else; running it again changes nothing.
+        jobs.run();
+        jobs.run();
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM issued_tickets WHERE event_id=?"
+                + " AND status='VALID'", Integer.class, eventId));
+        assertEquals(3, jdbc.queryForObject("SELECT count(*) FROM ticket_refunds"
+                + " WHERE refund_type='EVENT_CANCELLED' AND status='PROCESSED'", Integer.class));
+        assertEquals("REFUNDED", orders.order(buyer, first.id()).status());
+
+        // Nothing is owed any more, so the cancellation no longer blocks; the empty balance does.
+        String reason = code(() -> payouts.request(organizer, eventId, account.id(), "settled"));
+        assertNotEquals("PAYOUT_BLOCKED_EVENT_CANCELLED", reason);
     }
 
     // =================== payouts ===================
