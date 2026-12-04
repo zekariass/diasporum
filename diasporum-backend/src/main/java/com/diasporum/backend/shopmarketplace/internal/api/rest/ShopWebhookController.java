@@ -33,7 +33,7 @@ public class ShopWebhookController {
     @PostMapping("/stripe")
     public ResponseEntity<Map<String, String>> stripe(@RequestBody String payload,
             @RequestHeader(name = "Stripe-Signature", required = false) String signature) {
-        payments.handleWebhook(payload, signature);
+        payments.handleWebhook("STRIPE", payload, signature);
         return ResponseEntity.ok(Map.of("status", "received"));
     }
 

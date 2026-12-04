@@ -110,6 +110,12 @@ class ShopPaymentLifecycleIntegrationTest {
             return new RecordingPaymentProvider();
         }
 
+        /** A second shop payment provider, available only while a test switches it on. */
+        @Bean
+        OtherPaymentProvider otherPaymentProvider() {
+            return new OtherPaymentProvider();
+        }
+
         @Bean
         RecordingTaxProvider recordingTaxProvider() {
             return new RecordingTaxProvider();
@@ -124,6 +130,21 @@ class ShopPaymentLifecycleIntegrationTest {
     }
 
     @Autowired FakeShippoProvider fakeShippo;
+    @Autowired OtherPaymentProvider otherProvider;
+
+    static class OtherPaymentProvider extends RecordingPaymentProvider {
+        volatile boolean enabled;
+
+        @Override
+        public String key() {
+            return "OTHERPAY";
+        }
+
+        @Override
+        public boolean available() {
+            return enabled;
+        }
+    }
 
     @Autowired RecordingPaymentProvider provider;
     @Autowired SellerService sellers;
@@ -716,6 +737,39 @@ class ShopPaymentLifecycleIntegrationTest {
         assertEquals(0, balance("SELLER.PAYABLE"));
         assertEquals(0, (int) jdbc.queryForObject("SELECT count(*) FROM seller_transfers WHERE seller_order_id=?",
                 Integer.class, so2));
+    }
+
+    @Test
+    void downstreamOperationsGoToTheProviderThatCollectedThePayment() {
+        otherProvider.reset();
+        otherProvider.enabled = true;
+        try {
+            UUID orderId = placeOrder(1); // routed to TESTPAY by the collection route
+            pay(orderId);
+            UUID so = sellerOrder(orderId);
+            lifecycle.releaseSellerOrder(so);
+            lifecycle.processPendingTransfers();
+            sellerOrders.cancel(sellerUser, shopId, so, null); // refund + transfer reversal
+
+            assertEquals(1, provider.transferCalls.get());
+            assertEquals(1, provider.refundCalls.get());
+            assertEquals(1, provider.reversalAmountByKey.size());
+            assertEquals(0, otherProvider.transferCalls.get());
+            assertEquals(0, otherProvider.refundCalls.get());
+            assertTrue(otherProvider.reversalAmountByKey.isEmpty());
+
+            // Webhooks are verified by the provider the endpoint names; with two live providers the
+            // provider-less entry point refuses to guess.
+            provider.registerEvent("evt_routed", "charge.refund.updated", null, Map.of("id", "re_unknown",
+                    "status", "succeeded"));
+            payments.handleWebhook(RecordingPaymentProvider.KEY, "evt_routed", "valid");
+            assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM marketplace_webhook_events "
+                    + "WHERE provider_key=? AND external_event_id='evt_routed'", Integer.class,
+                    RecordingPaymentProvider.KEY));
+            assertThrows(ResponseStatusException.class, () -> payments.handleWebhook("evt_routed", "valid"));
+        } finally {
+            otherProvider.enabled = false;
+        }
     }
 
     @Test

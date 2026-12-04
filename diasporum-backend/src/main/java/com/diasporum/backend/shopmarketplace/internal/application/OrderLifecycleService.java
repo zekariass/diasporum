@@ -75,7 +75,7 @@ public class OrderLifecycleService {
     private final ShopSupport support;
     private final LedgerService ledger;
     private final SellerAccessPolicy policy;
-    private final PaymentProvider paymentProvider;
+    private final ShopPaymentProviders providers;
     private final InventoryService inventory;
     private final PaymentsApi payments;
     private final TransactionTemplate requiresNew;
@@ -96,14 +96,13 @@ public class OrderLifecycleService {
     static final String DELIVERY_CONFIRMABLE = "DISPATCHED";
 
     public OrderLifecycleService(ShopSupport support, LedgerService ledger, SellerAccessPolicy policy,
-            List<PaymentProvider> paymentProviders, InventoryService inventory, PaymentsApi payments,
+            ShopPaymentProviders providers, InventoryService inventory, PaymentsApi payments,
             PlatformTransactionManager transactionManager) {
         this.jdbc = support.jdbc();
         this.support = support;
         this.ledger = ledger;
         this.policy = policy;
-        this.paymentProvider = paymentProviders.stream().filter(PaymentProvider::available).findFirst()
-                .orElse(paymentProviders.isEmpty() ? null : paymentProviders.getFirst());
+        this.providers = providers;
         this.inventory = inventory;
         this.payments = payments;
         this.requiresNew = new TransactionTemplate(transactionManager);
@@ -622,6 +621,7 @@ public class OrderLifecycleService {
                 "LATE_PAYMENT_ON_" + orderStatus, key);
         String paymentIntent = jdbc.queryForObject("SELECT provider_payment_intent_id FROM marketplace_payments WHERE id=?",
                 String.class, paymentId);
+        PaymentProvider paymentProvider = providers.availableForPayment(paymentId);
         if (paymentProvider == null) {
             jdbc.update("UPDATE marketplace_refunds SET status='FAILED',failure_code='PROVIDER_UNAVAILABLE',updated_at=now() "
                     + "WHERE id=?", refundId);
@@ -715,8 +715,9 @@ public class OrderLifecycleService {
                     + "FROM marketplace_payments mp JOIN orders o ON o.id=mp.order_id "
                     + "WHERE o.checkout_session_id=? ORDER BY mp.created_at DESC LIMIT 1",
                     rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2)} : null, sessionId);
-            if (pay != null && paymentProvider != null && paymentProvider.available() && pay[1] != null) {
-                CheckoutStatus state = paymentProvider.retrieveHostedCheckout((String) pay[1]);
+            PaymentProvider collector = pay == null ? null : providers.availableForPayment((UUID) pay[0]);
+            if (collector != null && pay[1] != null) {
+                CheckoutStatus state = collector.retrieveHostedCheckout((String) pay[1]);
                 if ("PAID".equals(state.status())) {
                     requiresNew.executeWithoutResult(s -> finalizePaid((UUID) pay[0], state));
                 } else if ("EXPIRED".equals(state.status()) || "FAILED".equals(state.status())) {
@@ -794,7 +795,8 @@ public class OrderLifecycleService {
                 + "transfer_reversal_status,requested_by_user_id,idempotency_key,commission_reversal_minor,seller_share_minor) "
                 + "VALUES(?,?,?,?,?,?,'REQUESTED','PENDING',?,?,?,?)", refundId, paymentId, sellerOrderId, currency,
                 amountMinor, reason, requestedBy, logicalKey, commissionShare, sellerShare);
-        if (paymentProvider == null || !paymentProvider.available()) {
+        PaymentProvider paymentProvider = providers.availableForPayment(paymentId);
+        if (paymentProvider == null) {
             throw conflict("PAYMENT_PROVIDER_UNAVAILABLE"); // rolls back the REQUESTED row; nothing was sent
         }
         RefundResult result = paymentProvider.refund("refund-" + logicalKey, (String) payment[1], amountMinor,
@@ -886,8 +888,9 @@ public class OrderLifecycleService {
             } else if (providerTransferId != null && !"CANCELLED".equals(status)) {
                 long reversal = Math.min(sellerShare, transferAmount - reversed);
                 if (reversal > 0) {
-                    TransferResult r = paymentProvider.reverseTransfer("reversal-" + logicalKey, providerTransferId,
-                            reversal);
+                    PaymentProvider collector = providers.availableForPayment(paymentId);
+                    TransferResult r = collector == null ? new TransferResult(null, "FAILED", "PROVIDER_UNAVAILABLE")
+                            : collector.reverseTransfer("reversal-" + logicalKey, providerTransferId, reversal);
                     if ("SUCCEEDED".equals(r.status())) {
                         long newReversed = reversed + reversal;
                         jdbc.update("UPDATE seller_transfers SET reversed_amount_minor=?,status=?,updated_at=now() "
@@ -1059,9 +1062,6 @@ public class OrderLifecycleService {
      * (MarketplaceFinanceAdminService.failures lists it).
      */
     public int retryUncertainRefunds() {
-        if (paymentProvider == null || !paymentProvider.available()) {
-            return 0;
-        }
         int settled = 0;
         for (UUID refundId : jdbc.queryForList("SELECT id FROM marketplace_refunds WHERE status='PENDING' "
                 + "AND provider_refund_id IS NULL AND created_at>now()-interval '" + RETRY_WINDOW + "' "
@@ -1081,6 +1081,10 @@ public class OrderLifecycleService {
                         rs.getObject(3, UUID.class), rs.getString(4), rs.getObject(5, UUID.class),
                         rs.getString(6).trim()} : null, refundId);
         if (r == null) {
+            return false;
+        }
+        PaymentProvider paymentProvider = providers.availableForPayment((UUID) r[4]);
+        if (paymentProvider == null) {
             return false;
         }
         // Same key and same parameters as the first attempt, so the provider returns that refund.
@@ -1236,9 +1240,6 @@ public class OrderLifecycleService {
      * the provider's key-retention window, so it can never transfer twice.
      */
     public int processPendingTransfers() {
-        if (paymentProvider == null || !paymentProvider.available()) {
-            return 0;
-        }
         // A transfer waits while its seller order has a chargeback hold (decided on win/loss).
         String due = "(status='PENDING' OR (status='FAILED' AND failure_code='PROVIDER_UNCERTAIN' AND attempt_count<"
                 + MAX_TRANSFER_ATTEMPTS + " AND created_at>now()-interval '" + RETRY_WINDOW + "')) AND NOT EXISTS("
@@ -1313,13 +1314,18 @@ public class OrderLifecycleService {
             }
             amount = due;
         }
+        // The transfer funds come from the collecting provider's balance: only that provider can send it.
+        PaymentProvider collector = providers.availableForPayment(paymentId);
+        if (collector == null) {
+            return; // stays PENDING until that provider is available again
+        }
         jdbc.update("UPDATE seller_transfers SET attempt_count=attempt_count+1,last_attempt_at=now(),updated_at=now() "
                 + "WHERE id=?", transferId);
         int generation = (Integer) t[16];
         String key = generation == 0 ? "transfer-" + transferId : "transfer-" + transferId + "-g" + generation;
         TransferResult result;
         try {
-            result = paymentProvider.transfer(key, amount, currency, (String) t[2], (String) t[3], (String) t[4]);
+            result = collector.transfer(key, amount, currency, (String) t[2], (String) t[3], (String) t[4]);
         } catch (RuntimeException e) {
             log.warn("Transfer {} outcome uncertain: {}", transferId, e.toString());
             result = new TransferResult(null, "FAILED", "PROVIDER_UNCERTAIN");
