@@ -49,12 +49,8 @@ public class AdsRepository {
      * visibility_scope decides which one applies.
      */
     private static final Map<String, String> OWNED_SOURCE_SQL = Map.ofEntries(
-            Map.entry("PROPERTY_LISTING", "SELECT country_id,NULL::uuid FROM property_listings WHERE id=?" + OWNED_BY),
-            Map.entry("VEHICLE_LISTING", "SELECT country_id,NULL::uuid FROM vehicle_listings WHERE id=?" + OWNED_BY),
-            Map.entry("JOB_LISTING", "SELECT country_id,NULL::uuid FROM job_listings WHERE id=?" + OWNED_BY),
             Map.entry("BUSINESS_PROFILE", "SELECT country_id,NULL::uuid FROM business_listings WHERE id=?" + OWNED_BY),
             Map.entry("EVENT", "SELECT country_id,NULL::uuid FROM events WHERE id=?" + OWNED_BY),
-            Map.entry("SERVICE_LISTING", "SELECT NULL::uuid,NULL::uuid FROM service_providers WHERE id=?" + OWNED_BY),
             // A product is sold per market: prefer the shop's primary market, else any enabled one.
             Map.entry("SHOP_PRODUCT", "SELECT COALESCE((SELECT pma.country_id FROM product_market_availability pma"
                     + " WHERE pma.product_id=p.id AND pma.availability_status='ENABLED'"
@@ -63,14 +59,10 @@ public class AdsRepository {
                     + " s.primary_market_country_id),NULL::uuid FROM products p JOIN shops s ON s.id=p.shop_id"
                     + " JOIN marketplace_sellers ms ON ms.id=s.seller_id WHERE p.id=?"
                     + " AND (ms.owner_user_id=? OR ms.business_account_id=?)"),
-            // Feed and spare-bag posts belong to a person only; a business campaign can never own one.
+            // Feed posts belong to a person only; a business campaign can never own one.
+            // (Retired marketplace listings are no longer promotable — owner decision Q1.)
             Map.entry("FEED_POST", "SELECT country_id,community_id FROM feed_posts WHERE id=?"
-                    + " AND author_id=? AND ?::uuid IS NULL"),
-            Map.entry("SPARE_BAG_SENDER_REQUEST", "SELECT from_country_id,NULL::uuid FROM spare_bag_sender_requests WHERE id=?"
-                    + " AND owner_user_id=? AND ?::uuid IS NULL"),
-            Map.entry("SPARE_BAG_TRAVELLER_JOURNEY", "SELECT j.from_country_id,NULL::uuid FROM spare_bag_traveller_journeys j"
-                    + " JOIN spare_bag_traveller_profiles tp ON tp.id=j.traveller_profile_id WHERE j.id=?"
-                    + " AND tp.user_id=? AND ?::uuid IS NULL"));
+                    + " AND author_id=? AND ?::uuid IS NULL"));
 
     /** Source types an ad creative may promote (PROMOTED_CONTENT). */
     public static final java.util.Set<String> PROMOTABLE_SOURCE_TYPES = OWNED_SOURCE_SQL.keySet();
@@ -82,29 +74,16 @@ public class AdsRepository {
      * promoted creative carries no image or logo of its own. Fixed SQL, never user input.
      */
     private static final Map<String, String> SOURCE_MEDIA_SQL = Map.of(
-            "PROPERTY_LISTING", "SELECT (SELECT m.media_id FROM property_listing_media m" + READY_MEDIA
-                    + " WHERE m.property_listing_id=? ORDER BY m.is_cover DESC,m.sort_order LIMIT 1),NULL::uuid",
-            "VEHICLE_LISTING", "SELECT (SELECT m.media_id FROM vehicle_listing_media m" + READY_MEDIA
-                    + " WHERE m.vehicle_listing_id=? ORDER BY m.is_cover DESC,m.sort_order LIMIT 1),NULL::uuid",
-            "JOB_LISTING", "SELECT (SELECT m.media_id FROM job_media m" + READY_MEDIA
-                    + " WHERE m.job_id=? ORDER BY m.sort_order LIMIT 1),NULL::uuid",
             "BUSINESS_PROFILE", "SELECT (SELECT m.media_id FROM business_media m" + READY_MEDIA
                     + " WHERE m.business_id=? AND NOT m.is_logo ORDER BY m.is_cover DESC,m.sort_order LIMIT 1),"
                     + "(SELECT m.media_id FROM business_media m" + READY_MEDIA
                     + " WHERE m.business_id=? AND m.is_logo LIMIT 1)",
             "EVENT", "SELECT (SELECT m.media_id FROM event_media m" + READY_MEDIA
                     + " WHERE m.event_id=? ORDER BY m.is_cover DESC,m.sort_order LIMIT 1),NULL::uuid",
-            "SERVICE_LISTING", "SELECT (SELECT m.media_id FROM service_provider_media m" + READY_MEDIA
-                    + " WHERE m.service_provider_id=? AND m.media_role IN ('COVER_IMAGE','PORTFOLIO_IMAGE')"
-                    + " ORDER BY (m.media_role='COVER_IMAGE') DESC,m.display_order LIMIT 1),"
-                    + "(SELECT m.media_id FROM service_provider_media m" + READY_MEDIA
-                    + " WHERE m.service_provider_id=? AND m.media_role='PROFILE_IMAGE' ORDER BY m.display_order LIMIT 1)",
             "SHOP_PRODUCT", "SELECT (SELECT m.media_id FROM product_media m" + READY_MEDIA
                     + " WHERE m.product_id=? AND m.media_role='IMAGE' ORDER BY m.display_order LIMIT 1),"
                     + "(SELECT m.media_id FROM products p JOIN shop_media m ON m.shop_id=p.shop_id"
                     + " AND m.media_role='LOGO'" + READY_MEDIA + " WHERE p.id=? LIMIT 1)",
-            "SPARE_BAG_SENDER_REQUEST", "SELECT (SELECT m.media_id FROM spare_bag_sender_request_media m"
-                    + READY_MEDIA + " WHERE m.sender_request_id=? ORDER BY m.sort_order LIMIT 1),NULL::uuid",
             "FEED_POST", "SELECT (SELECT m.media_id FROM feed_post_media m" + READY_MEDIA
                     + " WHERE m.post_id=? ORDER BY m.sort_order LIMIT 1),NULL::uuid");
 

@@ -51,7 +51,6 @@ public class DevShortcutGuard implements InitializingBean {
         flagIfEquals(env, out, "diasporum.ads.moderation-mode", "AUTO_APPROVE");
         flagIfEquals(env, out, "diasporum.ads.funding-mode", "AUTO_FUND");
         flagIfEquals(env, out, "diasporum.shop.moderation-mode", "AUTO_APPROVE");
-        flagIfEquals(env, out, "diasporum.spare-bag.v2.moderation-mode", "AUTO_APPROVE");
         // Same literal as CandidateHandles.LOCAL_DEV_SECRET (no cross-module import).
         flagIfEquals(env, out, "diasporum.matchmaking.handle-secret",
                 "local-dev-matchmaking-handle-secret");

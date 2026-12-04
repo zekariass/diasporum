@@ -195,10 +195,9 @@ class MediaModuleIntegrationTest {
         var purposes = Map.of(
                 "MESSAGE_IMAGE", "image/webp",
                 "MESSAGE_DOCUMENT", "application/pdf",
-                "JOB", "image/jpeg",
+                "EVENT", "image/jpeg",
                 "BUSINESS", "image/png",
-                "PROPERTY", "image/webp",
-                "SPARE_BAG_LISTING", "image/webp");
+                "FEED_IMAGE", "image/webp");
 
         for (var entry : purposes.entrySet()) {
             String purpose = entry.getKey();

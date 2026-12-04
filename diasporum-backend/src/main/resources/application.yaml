@@ -185,14 +185,6 @@ diasporum:
       download-url-ttl: ${R2_DOWNLOAD_URL_TTL:PT2M}
       session-ttl: ${R2_UPLOAD_SESSION_TTL:PT15M}
       max-upload-bytes: ${R2_MAX_UPLOAD_BYTES:26214400}
-  service-marketplace:
-    # Distinct approved providers that may respond, quote or unlock a lead per job round.
-    # Reposting creates a new job round with a fresh capacity allowance.
-    max-providers-per-request: ${DIASPORUM_SERVICE_MAX_PROVIDERS_PER_REQUEST:5}
-    # Zero makes lead access free and skips SERVICE_LEAD_ACCESS consumption.
-    # Positive prices consume that entitlement exactly once per provider/job round.
-    lead-price: ${DIASPORUM_SERVICE_LEAD_PRICE:0}
-    lead-currency: ${DIASPORUM_SERVICE_LEAD_CURRENCY:USD}
   matchmaking:
     # Maximum photos per dating profile, enforced server-side. Administrators
     # can raise or lower this without a code change or migration; profiles
@@ -222,17 +214,6 @@ diasporum:
         secret-key: ${STRIPE_SECRET_KEY:}
         webhook-secret: ${STRIPE_TICKETS_WEBHOOK_SECRET:}
         api-base: ${STRIPE_API_BASE:https://api.stripe.com}
-  spare-bag:
-    # v10.15 model (/api/v1/spare-bag/v2). The legacy listing worker keeps its
-    # own code default (diasporum.spare-bag.expiry-interval, PT15M).
-    v2:
-      # MANUAL: publish -> PENDING_REVIEW until a moderator approves via
-      # /api/v1/admin/spare-bag. AUTO_APPROVE: publish goes straight to PUBLISHED.
-      moderation-mode: ${DIASPORUM_SPARE_BAG_MODERATION_MODE:MANUAL}
-      # closes_at applied to sender requests published without one.
-      request-default-ttl: ${DIASPORUM_SPARE_BAG_REQUEST_TTL:P30D}
-      # Idempotent expiry worker for journeys, requests and match requests.
-      expiry-interval: ${DIASPORUM_SPARE_BAG_V2_EXPIRY_INTERVAL:PT15M}
   shop:
     # MANUAL (default): seller, shop and product submissions wait in
     # PENDING_REVIEW for a moderator (/api/v1/admin/shop/{sellers,shops,products}).

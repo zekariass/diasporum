@@ -202,35 +202,6 @@ class AdsPromotedSourcesIntegrationTest {
     }
 
     @Test
-    void serviceProviderAndSpareBagPostsArePromotable() {
-        UUID provider = jdbc.queryForObject("INSERT INTO service_providers(owner_user_id,display_name,base_location,"
-                + "onboarding_status,onboarding_submitted_at,onboarding_reviewed_at) VALUES(?,'Abel Plumbing',"
-                + "ST_SetSRID(ST_MakePoint(-0.12,51.5),4326)::geography,'APPROVED',now(),now()) RETURNING id",
-                UUID.class, advertiser);
-        UUID request = jdbc.queryForObject("INSERT INTO spare_bag_sender_requests(owner_user_id,from_country_id,"
-                + "from_city,to_country_id,to_city,status,published_at) VALUES(?,?,'London',?,'Addis Ababa',"
-                + "'PUBLISHED',now()) RETURNING id", UUID.class, advertiser, gb, et);
-        UUID profile = jdbc.queryForObject("INSERT INTO spare_bag_traveller_profiles(user_id) VALUES(?) RETURNING id",
-                UUID.class, advertiser);
-        UUID journey = jdbc.queryForObject("INSERT INTO spare_bag_traveller_journeys(traveller_profile_id,"
-                + "from_country_id,from_city,to_country_id,to_city,travel_date,status,published_at)"
-                + " VALUES(?,?,'London',?,'Addis Ababa',CURRENT_DATE+10,'PUBLISHED',now()) RETURNING id",
-                UUID.class, profile, gb, et);
-
-        live(promoted("SERVICE_LISTING", provider));
-        live(promoted("SPARE_BAG_SENDER_REQUEST", request));
-        live(promoted("SPARE_BAG_TRAVELLER_JOURNEY", journey));
-        assertEquals(Set.of("SERVICE_LISTING", "SPARE_BAG_SENDER_REQUEST", "SPARE_BAG_TRAVELLER_JOURNEY"),
-                sourceTypes(serve(viewerEtGb, etGb)));
-        assertEquals(Set.of("SERVICE_LISTING"), sourceTypes(serve(viewerEtUs, etUs)),
-                "spare-bag posts only reach viewers in their origin or destination country");
-
-        jdbc.update("UPDATE service_providers SET status='SUSPENDED' WHERE id=?", provider);
-        jdbc.update("UPDATE spare_bag_sender_requests SET status='MATCHED' WHERE id=?", request);
-        assertEquals(Set.of("SPARE_BAG_TRAVELLER_JOURNEY"), sourceTypes(serve(viewerEtGb, etGb)));
-    }
-
-    @Test
     void feedPostBoostFollowsPostVisibilityAndBorrowsPostImage() {
         UUID communityPost = feedPost(advertiser, "COMMUNITY", etGb);
         UUID photo = media(advertiser, "FEED_IMAGE", "posts/photo");

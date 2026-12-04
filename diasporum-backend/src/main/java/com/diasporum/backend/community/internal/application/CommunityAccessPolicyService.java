@@ -30,8 +30,7 @@ public class CommunityAccessPolicyService {
 
     private static final List<String> MODULES = List.of(
             FEED, REELS, MATCHMAKING, COMMUNITY_HELP, "BUSINESS_DIRECTORY",
-            "EVENTS", "JOBS", "SERVICE_MARKETPLACE", "SPARE_BAG", "PROPERTY",
-            "VEHICLE", "SHOP_MARKETPLACE", "GENERAL_CHAT", "VOICE_ROOMS", "PEOPLE");
+            "EVENTS", "SHOP_MARKETPLACE", "GENERAL_CHAT", "VOICE_ROOMS", "PEOPLE");
     private static final Set<String> EXTENDED_MODULES = Set.of(
             FEED, REELS, MATCHMAKING, COMMUNITY_HELP);
     private static final Map<String, String> ACTION_MODULES = Map.of(

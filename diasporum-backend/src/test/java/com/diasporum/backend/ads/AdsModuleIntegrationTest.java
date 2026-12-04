@@ -431,35 +431,15 @@ class AdsModuleIntegrationTest {
     }
 
     @Test
-    void promotedListingMustBeOwnedLiveAndVisibleInTheViewersCountry() {
-        UUID own = vehicle(advertiser);
-        UUID foreign = vehicle(stranger);
+    void retiredMarketplaceListingsCannotBePromoted() {
         UUID id = ads.create(advertiser, campaign("CPM", 10_000, null, null,
                 List.of(include("DESTINATION_COUNTRY", gb)))).id();
-        assertEquals("AD_SOURCE_NOT_OWNED", code(() -> ads.addCreative(advertiser, id, promoted(foreign))));
-        ads.addCreative(advertiser, id, promoted(own));
-        ads.submit(advertiser, id);
-        review.approve(admin, id);
-        review.deposit(admin, id, 5_000, "BANK-REF-2", "dep-promoted");
-        AdsApi.AdSlot slot = serve(viewerEtGb, etGb).get(0);
-        assertEquals("VEHICLE_LISTING", slot.sourceType());
-        assertEquals(own, slot.sourceId());
-        jdbc.update("UPDATE vehicle_listings SET status='PAUSED' WHERE id=?", own);
-        assertTrue(serve(viewerEtGb, etGb).isEmpty(), "unpublished source stops serving");
-    }
-
-    private CreativeInput promoted(UUID vehicleId) {
-        return new CreativeInput("Promoted car", "PROMOTED_CONTENT", "NATIVE_CARD", null, null, null, null, null,
-                null, Map.of(), List.of(), new SourceInput("VEHICLE_LISTING", vehicleId));
-    }
-
-    private UUID vehicle(UUID owner) {
-        return jdbc.queryForObject("INSERT INTO vehicle_listings(country_id,owner_user_id,visibility_scope,"
-                + "listing_purpose,vehicle_category_id,make_id,model_id,title,description,price_amount,currency_code,"
-                + "status,published_at) SELECT ?,?,'COUNTRY','SALE',c.id,m.id,mo.id,'Corolla','Well kept',5000,'GBP',"
-                + "'PUBLISHED',now() FROM vehicle_categories c, vehicle_makes m JOIN vehicle_models mo"
-                + " ON mo.make_id=m.id WHERE c.category_key='CAR' AND m.make_key='TOYOTA' AND mo.model_key='COROLLA'"
-                + " RETURNING id", UUID.class, gb, owner);
+        for (String retired : List.of("PROPERTY_LISTING", "VEHICLE_LISTING", "JOB_LISTING", "SERVICE_LISTING",
+                "SPARE_BAG_SENDER_REQUEST", "SPARE_BAG_TRAVELLER_JOURNEY")) {
+            assertEquals("AD_SOURCE_TYPE_NOT_SUPPORTED", code(() -> ads.addCreative(advertiser, id,
+                    new CreativeInput("Promoted", "PROMOTED_CONTENT", "NATIVE_CARD", null, null, null, null, null,
+                            null, Map.of(), List.of(), new SourceInput(retired, UUID.randomUUID())))), retired);
+        }
     }
 
     @Test

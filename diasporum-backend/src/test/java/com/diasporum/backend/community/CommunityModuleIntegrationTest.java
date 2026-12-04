@@ -283,7 +283,7 @@ class CommunityModuleIntegrationTest {
     void defaultAndExtendedCapabilitiesUseCentralPolicyAndReversibleBilling() {
         service.completeOnboarding(u1);
         assertEquals("DEFAULT", api.activeContext(u1).accessType());
-        assertTrue(api.activeContext(u1).moduleEnabled("PROPERTY"));
+        assertTrue(api.activeContext(u1).moduleEnabled("BUSINESS_DIRECTORY"));
         assertEquals("DEFAULT_COMMUNITY",
                 api.actionEligibility(u1, "EXTENDED_FEED_POST_PUBLISH").source());
 
@@ -301,8 +301,8 @@ class CommunityModuleIntegrationTest {
         assertTrue(context.moduleEnabled("REELS"));
         assertTrue(context.moduleEnabled("MATCHMAKING"));
         assertTrue(context.moduleEnabled("COMMUNITY_HELP"));
-        assertFalse(context.moduleEnabled("PROPERTY"));
-        assertThrows(ResponseStatusException.class, () -> api.requireModule(u1, extended, "PROPERTY"));
+        assertFalse(context.moduleEnabled("BUSINESS_DIRECTORY"));
+        assertThrows(ResponseStatusException.class, () -> api.requireModule(u1, extended, "BUSINESS_DIRECTORY"));
         // Posting outside the default community is a premium right: denied on
         // the free plan, with no credit or per-post path.
         var denied = api.actionEligibility(u1, "EXTENDED_FEED_POST_PUBLISH");
@@ -548,7 +548,7 @@ class CommunityModuleIntegrationTest {
         mvc.perform(get("/api/v1/communities/my-access").with(asU1))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.communities[0].accessType").value("DEFAULT"))
-                .andExpect(jsonPath("$.communities[0].modules.PROPERTY").value(true));
+                .andExpect(jsonPath("$.communities[0].modules.BUSINESS_DIRECTORY").value(true));
         mvc.perform(get("/api/v1/me/community-actions/EXTENDED_FEED_POST_PUBLISH/eligibility")
                         .with(asU1))
                 .andExpect(status().isOk())
