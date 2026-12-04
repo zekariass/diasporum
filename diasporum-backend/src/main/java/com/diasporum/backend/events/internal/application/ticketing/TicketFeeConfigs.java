@@ -13,7 +13,8 @@ import org.springframework.stereotype.Component;
  * fee and settlement rule (payout_delay_days, min_payout_amount). Precedence:
  * (country, category) → (country, any category) → (global, any category). With
  * no row the fallback is zero fee and the column defaults (7 days, no minimum),
- * logged so an unconfigured market is visible.
+ * logged so an unconfigured market is visible; paid ticket checkout refuses an
+ * unconfigured market (TICKET_FEES_NOT_CONFIGURED), so only free tickets use it.
  */
 @Component
 public class TicketFeeConfigs {

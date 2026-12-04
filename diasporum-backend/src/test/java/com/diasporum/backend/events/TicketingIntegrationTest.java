@@ -305,6 +305,16 @@ class TicketingIntegrationTest {
     // =================== checkout ===================
 
     @Test
+    void paidTicketsAreNotSoldInAMarketWithoutFeeConfiguration() {
+        jdbc.update("DELETE FROM ticket_fee_configurations");
+        UUID paid = ticketType("25.00", 10);
+        assertEquals("TICKET_FEES_NOT_CONFIGURED", code(() -> buy(buyer, paid, 1, null)));
+        assertEquals(0, fake.createCalls.get());
+        // Free tickets do not depend on fee configuration.
+        assertEquals("PAID", buy(buyer, ticketType("0.00", 10), 1, null).status());
+    }
+
+    @Test
     void freeTicketsArePaidAndIssuedWithoutPayment() {
         UUID type = ticketType("0.00", 10);
         OrderView order = buy(buyer, type, 2, null);

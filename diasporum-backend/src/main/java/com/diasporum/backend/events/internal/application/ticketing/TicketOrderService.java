@@ -153,6 +153,11 @@ public class TicketOrderService {
             throw conflict("TICKET_FEE_SPLIT_UNCONFIGURED");
         }
         OrderTotals totals = TicketFeeCalculator.totals(unit, r.quantity());
+        if (totals.total().signum() > 0 && !config.configured()) {
+            // Fail closed (PAY-P2-9): without a fee row every paid sale would cost the platform
+            // the provider's processing fee. Free tickets still work.
+            throw conflict("TICKET_FEES_NOT_CONFIGURED");
+        }
         if (totals.total().signum() > 0 && !gateway.available()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "PAYMENT_PROVIDER_UNAVAILABLE");
