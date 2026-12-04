@@ -440,7 +440,7 @@ export function CommunityDrawer({ visible, onClose }: Props) {
           <Pressable
             onPress={() => {
               onClose();
-              router.navigate("/(app)/(tabs)/communities" as never);
+              router.navigate("/(app)/(tabs)/discover" as never);
             }}
             style={[
               styles.manage,

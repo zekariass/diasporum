@@ -10,6 +10,7 @@
 
 import {
   Redirect,
+  useRouter,
   Stack,
   useLocalSearchParams,
   usePathname,
@@ -18,9 +19,11 @@ import {
 import { useAuth } from "@/core/auth/auth-provider";
 import { useSession } from "@/core/session/session-provider";
 import { LoadingScreen } from "@/shared/components/loading-screen";
+import { UnavailableState } from "@/shared/components/unavailable-state";
 import { ErrorState } from "@/shared/components/error-state";
 import {
   communityModuleForPath,
+  moduleLabel,
   isCommunityModuleEnabled,
 } from "@/core/session/community-capabilities";
 import { NavigationDrawerProvider } from "@/core/navigation/drawer-context";
@@ -34,6 +37,7 @@ export default function AppLayout() {
   const { authState } = useAuth();
   const { session, isLoading, error, onboardingStep, refresh } = useSession();
   const pathname = usePathname();
+  const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string | string[] }>();
   const mode = Array.isArray(params.mode) ? params.mode[0] : params.mode;
   const requiredModule = communityModuleForPath(pathname, mode);
@@ -64,9 +68,12 @@ export default function AppLayout() {
     !isCommunityModuleEnabled(session?.access, requiredModule)
   ) {
     return (
-      <ErrorState
-        message="This feature isn't available in your active community. Switch communities or return to an enabled feature."
-        onRetry={refresh}
+      <UnavailableState
+        feature={moduleLabel(requiredModule)}
+        primaryLabel="Back to Home"
+        onPrimary={() => router.replace("/(app)/(tabs)" as never)}
+        secondaryLabel="Switch community"
+        onSecondary={() => router.replace("/(app)/(tabs)/discover" as never)}
       />
     );
   }

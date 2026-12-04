@@ -1,5 +1,5 @@
 /**
- * AppTabBar — the feed tab bar (Home / Market / Create / Messages / Profile)
+ * AppTabBar — the feed tab bar (Home / Discover / Create / Inbox / Profile)
  * rendered inside pushed screens that live outside `(tabs)`. Mirrors the
  * items, center Create action, Messages unread badge and styling of
  * `src/app/(app)/(tabs)/_layout.tsx`. Rendered in-flow at the bottom of the
@@ -13,21 +13,16 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { useTheme } from "@/hooks/use-theme";
 import { CreateSheet } from "@/shared/components/create-sheet";
-import { useSession } from "@/core/session/session-provider";
-import {
-  isCommunityModuleEnabled,
-  MARKET_MODULES,
-} from "@/core/session/community-capabilities";
 import { useActivity } from "@/features/notifications/hooks/use-activity";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import type { ThemeTokens } from '@/constants/theme';
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
-export type AppTab = "home" | "market" | "messages" | "profile";
+export type AppTab = "home" | "discover" | "messages" | "profile";
 
 /** Tab slots rendered left of the center Create action (order as in TABS). */
-const LEFT_OF_CREATE = new Set<AppTab>(["home", "market"]);
+const LEFT_OF_CREATE = new Set<AppTab>(["home", "discover"]);
 
 const TABS: {
   key: AppTab;
@@ -38,15 +33,15 @@ const TABS: {
 }[] = [
   { key: "home", label: "Home", icon: "home-outline", iconActive: "home", href: "/(app)/(tabs)" },
   {
-    key: "market",
-    label: "Market",
-    icon: "basket-outline",
-    iconActive: "basket",
-    href: "/(app)/(tabs)/market",
+    key: "discover",
+    label: "Discover",
+    icon: "compass-outline",
+    iconActive: "compass",
+    href: "/(app)/(tabs)/discover",
   },
   {
     key: "messages",
-    label: "Messages",
+    label: "Inbox",
     icon: "chatbubble-ellipses-outline",
     iconActive: "chatbubble-ellipses",
     href: "/(app)/(tabs)/messages",
@@ -66,16 +61,10 @@ export function AppTabBar({ active }: { active?: AppTab }) {
   const theme = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { session } = useSession();
   const [createOpen, setCreateOpen] = useState(false);
-  const marketEnabled = MARKET_MODULES.some((module) =>
-    isCommunityModuleEnabled(session?.access, module),
-  );
   const { messagesUnread } = useActivity();
 
-  const items = TABS.filter(
-    (tab) => tab.key !== "market" || marketEnabled,
-  );
+  const items = TABS;
 
   return (
     <View

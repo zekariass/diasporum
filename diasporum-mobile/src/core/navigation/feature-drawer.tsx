@@ -33,7 +33,6 @@ import { useSession } from "@/core/session/session-provider";
 import {
   activeCommunityContext,
   isCommunityModuleEnabled,
-  MARKET_MODULES,
 } from "@/core/session/community-capabilities";
 import type { CommunityModuleKey } from "@/features/communities/types/community-types";
 
@@ -117,7 +116,7 @@ const SECTIONS: { title: string | null; items: DrawerFeature[] }[] = [
       },
       {
         key: "chat",
-        label: "Community Chat",
+        label: "Inbox",
         icon: "chatbubble-ellipses-outline",
         activeIcon: "chatbubble-ellipses",
         route: "/(app)/(tabs)/messages",
@@ -125,31 +124,11 @@ const SECTIONS: { title: string | null; items: DrawerFeature[] }[] = [
         module: "GENERAL_CHAT",
         isActive: startsWith("/messages"),
       },
-      {
-        key: "rooms",
-        label: "Voice Rooms",
-        icon: "mic-outline",
-        activeIcon: "mic",
-        route: "/(app)/(tabs)/rooms",
-        tab: true,
-        module: "VOICE_ROOMS",
-        isActive: startsWith("/rooms"),
-      },
     ],
   },
   {
     title: "MARKETPLACE",
     items: [
-      {
-        key: "market",
-        label: "Market",
-        icon: "basket-outline",
-        activeIcon: "basket",
-        route: "/(app)/(tabs)/market",
-        tab: true,
-        anyModules: MARKET_MODULES,
-        isActive: startsWith("/market"),
-      },
       {
         key: "business",
         label: "Business Directory",
