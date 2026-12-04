@@ -18,6 +18,7 @@ const AUTH = { authenticated: true } as const;
 /** The reference the backend re-checks when counting an impression or click. */
 export function deliveryRef(slot: AdSlot): DeliveryRef {
   return {
+    serveToken: slot.serveToken,
     campaignId: slot.campaignId,
     creativeId: slot.creativeId,
     placementCode: slot.placementCode,

@@ -779,6 +779,49 @@ public class AdsRepository {
         return jdbc.update("DELETE FROM ad_viewer_counters WHERE bucket_start < now() - interval '8 days'");
     }
 
+    // ------------------------------------------------------------------ serve tokens
+
+    /** A served slot, locked for counting. */
+    public record ServeRow(UUID id, UUID campaignId, UUID creativeId, String placementCode,
+            UUID communityId, boolean selfTraffic, boolean expired, boolean impressionCounted,
+            boolean clickCounted) {
+    }
+
+    /** Records one served slot and returns its token. */
+    public UUID insertServe(UUID campaignId, UUID creativeId, UUID placementId, UUID communityId,
+            UUID viewerId, boolean selfTraffic, java.time.Duration ttl) {
+        return jdbc.queryForObject("INSERT INTO ad_serves(campaign_id,creative_id,placement_type_id,"
+                        + "community_id,viewer_user_id,self_traffic,expires_at)"
+                        + " VALUES(?,?,?,?,?,?,now() + make_interval(secs => ?)) RETURNING id",
+                UUID.class, campaignId, creativeId, placementId, communityId, viewerId, selfTraffic,
+                (double) ttl.toSeconds());
+    }
+
+    /** Locks the serve issued to this viewer, or empty when the token is unknown or someone else's. */
+    public Optional<ServeRow> lockServe(UUID token, UUID viewerId) {
+        return jdbc.query("SELECT s.id,s.campaign_id,s.creative_id,p.code,s.community_id,s.self_traffic,"
+                        + "s.expires_at <= now() AS expired,s.impression_counted_at IS NOT NULL,"
+                        + "s.click_counted_at IS NOT NULL FROM ad_serves s"
+                        + " JOIN ad_placement_types p ON p.id=s.placement_type_id"
+                        + " WHERE s.id=? AND s.viewer_user_id=? FOR UPDATE OF s",
+                (rs, i) -> new ServeRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getObject(3, UUID.class), rs.getString(4), rs.getObject(5, UUID.class),
+                        rs.getBoolean(6), rs.getBoolean(7), rs.getBoolean(8), rs.getBoolean(9)),
+                token, viewerId).stream().findFirst();
+    }
+
+    public void markServeImpression(UUID serveId) {
+        jdbc.update("UPDATE ad_serves SET impression_counted_at=now() WHERE id=?", serveId);
+    }
+
+    public void markServeClick(UUID serveId) {
+        jdbc.update("UPDATE ad_serves SET click_counted_at=now() WHERE id=?", serveId);
+    }
+
+    public int purgeServes() {
+        return jdbc.update("DELETE FROM ad_serves WHERE expires_at < now() - interval '1 day'");
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private Map<String, Object> map(String value) {

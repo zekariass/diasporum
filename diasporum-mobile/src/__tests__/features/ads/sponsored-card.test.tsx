@@ -36,6 +36,7 @@ jest.mock("@/features/feed/services/feed-api", () => ({
 
 function slot(over: Partial<AdSlot> = {}): AdSlot {
   return {
+    serveToken: "tok-1",
     campaignId: "c1",
     creativeId: "cr1",
     placementCode: "FEED_NATIVE",

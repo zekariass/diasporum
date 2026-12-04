@@ -15,7 +15,7 @@ jest.mock("@/core/config/env", () => ({
 
 const client = {
   get: jest.fn(() => Promise.resolve({ items: [] })),
-  post: jest.fn(() => Promise.resolve({ counted: true, billable: false })),
+  post: jest.fn(() => Promise.resolve({ counted: true })),
   put: jest.fn(() => Promise.resolve({ interestTargeting: true })),
   patch: jest.fn(),
   delete: jest.fn(),
@@ -25,6 +25,7 @@ const api = createAdsApi(client as never);
 const AUTH = expect.objectContaining({ authenticated: true });
 
 const slot: AdSlot = {
+  serveToken: "tok-1",
   campaignId: "camp-1",
   creativeId: "cr-1",
   placementCode: "FEED_NATIVE",
@@ -63,11 +64,12 @@ describe("adsApi", () => {
     );
   });
 
-  it("recordImpression posts only the delivery reference", async () => {
+  it("recordImpression posts only the delivery reference, with the serve token", async () => {
     await api.recordImpression(slot);
     expect(client.post).toHaveBeenCalledWith(
       "/api/v1/ads/impressions",
       {
+        serveToken: "tok-1",
         campaignId: "camp-1",
         creativeId: "cr-1",
         placementCode: "FEED_NATIVE",

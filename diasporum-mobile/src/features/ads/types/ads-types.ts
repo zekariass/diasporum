@@ -44,6 +44,11 @@ export interface AdAsset {
 }
 
 export interface AdSlot {
+  /**
+   * Single-use token issued by the server for this exact serve. Impressions
+   * and clicks are only counted when they present it.
+   */
+  serveToken: string;
   campaignId: string;
   creativeId: string;
   placementCode: string;
@@ -73,6 +78,7 @@ export interface AdServeResponse {
 }
 
 export interface DeliveryRef {
+  serveToken: string;
   campaignId: string;
   creativeId: string;
   placementCode: string;
@@ -81,7 +87,6 @@ export interface DeliveryRef {
 
 export interface DeliveryResult {
   counted: boolean;
-  billable: boolean;
 }
 
 export interface AdPreferences {

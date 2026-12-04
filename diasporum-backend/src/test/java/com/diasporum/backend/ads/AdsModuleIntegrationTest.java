@@ -187,9 +187,14 @@ class AdsModuleIntegrationTest {
         return delivery.eligibleAds(viewer, "FEED_NATIVE", communityId, 5);
     }
 
-    private AdsApi.DeliveryRef ref(UUID campaignId, UUID communityId) {
-        UUID creative = ads.get(advertiser, campaignId).creatives().get(0).id();
-        return new AdsApi.DeliveryRef(campaignId, creative, "FEED_NATIVE", communityId);
+    /** Serves the feed to {@code viewer} and returns the reference for that campaign's slot. */
+    private AdsApi.DeliveryRef served(UUID viewer, UUID communityId, UUID campaignId) {
+        AdsApi.AdSlot slot = serve(viewer, communityId).stream()
+                .filter(s -> s.campaignId().equals(campaignId)).findFirst()
+                .orElseThrow(() -> new AssertionError("campaign not served to viewer"));
+        assertNotNull(slot.serveToken());
+        return new AdsApi.DeliveryRef(slot.serveToken(), slot.campaignId(), slot.creativeId(),
+                slot.placementCode(), slot.communityId());
     }
 
     private String statusOf(UUID campaignId) {
@@ -280,14 +285,19 @@ class AdsModuleIntegrationTest {
                 + " WHERE campaign_id=? AND entry_type='DEPOSIT'", Long.class, id));
         assertEquals("IDEMPOTENCY_KEY_REUSED", code(() -> review.deposit(admin, id, 4, "BANK-REF-9", "dep-small")));
 
-        AdsApi.DeliveryRef ref = ref(id, etGb);
+        AdsApi.DeliveryRef ref = served(viewerEtGb, etGb, id);
+        AdsApi.DeliveryRef ref2 = served(viewer2EtGb, etGb, id);
+        AdsApi.DeliveryRef later = served(viewerEtGb, etGb, id);
         // £15.00 CPM = 1.5 minor units per impression: spend floor(1*1.5)=1, then floor(2*1.5)=3.
         assertTrue(delivery.recordImpression(viewerEtGb, ref).billable());
         assertEquals(1L, jdbc.queryForObject("SELECT total_spend_minor FROM ad_campaigns WHERE id=?", Long.class, id));
-        assertTrue(delivery.recordImpression(viewer2EtGb, ref).counted());
+        // A token counts once, and only for the viewer it was issued to.
+        assertFalse(delivery.recordImpression(viewerEtGb, ref).counted());
+        assertFalse(delivery.recordImpression(viewer2EtGb, ref).counted());
+        assertTrue(delivery.recordImpression(viewer2EtGb, ref2).counted());
         assertEquals("BUDGET_EXHAUSTED", statusOf(id));
         assertTrue(serve(viewerEtGb, etGb).isEmpty());
-        assertFalse(delivery.recordImpression(viewerEtGb, ref).counted());
+        assertFalse(delivery.recordImpression(viewerEtGb, later).counted());
         assertEquals(3L, jdbc.queryForObject("SELECT sum(delivery_cost_minor) FROM ad_campaign_metrics"
                 + " WHERE campaign_id=?", Long.class, id));
 
@@ -316,26 +326,25 @@ class AdsModuleIntegrationTest {
         rate(gb, "CPC", 25, "GBP");
         UUID id = live(campaign("CPC", 10_000, 1, 24, List.of(include("COMMUNITY", etGb))),
                 dedicated("Click me"), 1_000);
-        AdsApi.DeliveryRef ref = ref(id, etGb);
-        // Click with no counted impression: recorded as invalid, not billed.
-        AdsApi.DeliveryResult blind = delivery.recordClick(viewer2EtGb, ref);
+        // Click with no counted impression on that serve: recorded as invalid, not billed.
+        AdsApi.DeliveryResult blind = delivery.recordClick(viewer2EtGb, served(viewer2EtGb, etGb, id));
         assertTrue(blind.counted());
         assertFalse(blind.billable());
 
-        assertEquals(1, serve(viewerEtGb, etGb).size());
+        AdsApi.DeliveryRef ref = served(viewerEtGb, etGb, id);
         assertTrue(delivery.recordImpression(viewerEtGb, ref).counted());
         assertTrue(serve(viewerEtGb, etGb).isEmpty(), "frequency cap 1/24h reached");
         assertFalse(delivery.recordImpression(viewerEtGb, ref).counted());
         assertTrue(delivery.recordClick(viewerEtGb, ref).billable());
-        assertFalse(delivery.recordClick(viewerEtGb, ref).billable());
+        assertFalse(delivery.recordClick(viewerEtGb, ref).counted());   // one click per serve
 
         var totals = jdbc.queryForMap("SELECT billable_units,total_spend_minor,total_clicks,total_impressions"
                 + " FROM ad_campaigns WHERE id=?", id);
         assertEquals(1L, ((Number) totals.get("billable_units")).longValue());
         assertEquals(25L, ((Number) totals.get("total_spend_minor")).longValue());
-        assertEquals(3L, ((Number) totals.get("total_clicks")).longValue());
+        assertEquals(2L, ((Number) totals.get("total_clicks")).longValue());
         assertEquals(1L, ((Number) totals.get("total_impressions")).longValue());
-        assertEquals(2L, jdbc.queryForObject("SELECT sum(invalid_clicks_count) FROM ad_campaign_metrics"
+        assertEquals(1L, jdbc.queryForObject("SELECT sum(invalid_clicks_count) FROM ad_campaign_metrics"
                 + " WHERE campaign_id=?", Long.class, id));
     }
 
@@ -460,8 +469,17 @@ class AdsModuleIntegrationTest {
         assertEquals("AD_CAMPAIGN_NOT_FOUND", code(() -> ads.get(stranger, id)));
         assertEquals("AD_CAMPAIGN_NOT_FOUND", code(() -> ads.pause(stranger, id)));
         assertEquals("PLATFORM_ADMIN_REQUIRED", code(() -> review.reviewQueue(advertiser)));
-        // A viewer outside the audience cannot get an impression counted by replaying the ref.
-        assertFalse(delivery.recordImpression(viewerEtUs, ref(id, etUs)).counted());
+        // A viewer outside the audience cannot count an impression with someone else's token,
+        // a forged token, a reference without a token, or an expired token.
+        AdsApi.DeliveryRef stolen = served(viewerEtGb, etGb, id);
+        assertFalse(delivery.recordImpression(viewerEtUs, stolen).counted());
+        assertFalse(delivery.recordImpression(viewerEtGb, new AdsApi.DeliveryRef(UUID.randomUUID(),
+                stolen.campaignId(), stolen.creativeId(), stolen.placementCode(), stolen.communityId())).counted());
+        assertFalse(delivery.recordImpression(viewerEtGb, new AdsApi.DeliveryRef(null,
+                stolen.campaignId(), stolen.creativeId(), stolen.placementCode(), stolen.communityId())).counted());
+        jdbc.update("UPDATE ad_serves SET served_at=now() - interval '2 hours',"
+                + " expires_at=now() - interval '1 hour' WHERE id=?", stolen.serveToken());
+        assertFalse(delivery.recordImpression(viewerEtGb, stolen).counted());
         assertEquals(0L, jdbc.queryForObject("SELECT total_impressions FROM ad_campaigns WHERE id=?", Long.class, id));
         jdbc.update("INSERT INTO user_blocks(blocker_user_id,blocked_user_id) VALUES(?,?)", viewerEtGb, advertiser);
         assertTrue(serve(viewerEtGb, etGb).isEmpty());

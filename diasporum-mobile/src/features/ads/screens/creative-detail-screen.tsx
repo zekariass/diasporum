@@ -45,6 +45,8 @@ export default function CreativeDetailScreen() {
 
   const primaryImage = creative.assets.find((asset) => asset.role === "PRIMARY_IMAGE" || asset.role === "CAROUSEL_IMAGE" || asset.role === "THUMBNAIL");
   const preview: AdSlot = {
+    // Previews are never reported, so they carry no serve token.
+    serveToken: "",
     campaignId: campaign.id,
     creativeId: creative.id,
     placementCode: campaign.placements[0] ?? "FEED_NATIVE",
