@@ -35,6 +35,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -60,9 +62,30 @@ public class SellerOrderService {
     private final ShopProperties properties;
     private final CatalogQueryService catalog;
 
+    private final LedgerService ledger;
+    private final org.springframework.transaction.support.TransactionTemplate tx;
+    /** How long a rate shown to the seller can be used to buy a label. */
+    static final java.time.Duration LABEL_RATE_OFFER_TTL = java.time.Duration.ofHours(1);
+
+    /**
+     * Shipment status may only move forward (PAY-P2-17). Delivered and cancelled shipments are
+     * final; a failure state can follow any in-flight state but nothing can follow a failure.
+     * Binds the new status twice.
+     */
+    private static final String FORWARD_ONLY = " AND status NOT IN ('CANCELLED','DELIVERED')"
+            + " AND (?::text IN ('FAILED','RETURNED_TO_SENDER','LOST') OR " + rank("status") + " < " + rank("?::text") + ")";
+
+    private static String rank(String expr) {
+        return "(CASE " + expr + " WHEN 'LABEL_PENDING' THEN 0 WHEN 'LABEL_CREATED' THEN 1 WHEN 'READY_TO_DISPATCH'"
+                + " THEN 2 WHEN 'IN_TRANSIT' THEN 3 WHEN 'OUT_FOR_DELIVERY' THEN 4 WHEN 'DELIVERED' THEN 5 ELSE 6 END)";
+    }
+
     public SellerOrderService(ShopSupport support, SellerAccessPolicy policy, OrderService orders,
             OrderLifecycleService lifecycle, ShippingQuoteService quotes, List<ShippingProvider> providers,
-            ShopProperties properties, CatalogQueryService catalog) {
+            ShopProperties properties, CatalogQueryService catalog, LedgerService ledger,
+            org.springframework.transaction.PlatformTransactionManager transactionManager) {
+        this.ledger = ledger;
+        this.tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
         this.jdbc = support.jdbc();
         this.support = support;
         this.policy = policy;
@@ -343,7 +366,18 @@ public class SellerOrderService {
         List<Parcel> parcels = jdbc.query("SELECT weight_grams,length_mm,width_mm,height_mm FROM shipment_packages "
                 + "WHERE shipment_id=? ORDER BY package_number", (rs, i) -> new Parcel(rs.getInt(1), rs.getInt(2),
                         rs.getInt(3), rs.getInt(4)), shipmentId);
-        return shippo.rates(addresses[0], addresses[1], parcels).stream()
+        var rates = shippo.rates(addresses[0], addresses[1], parcels);
+        // Remember exactly what was offered: buyLabel accepts nothing else, and the
+        // offered amount is what the seller is charged.
+        jdbc.update("DELETE FROM shipment_label_rate_offers WHERE shipment_id=?", shipmentId);
+        for (var r : rates) {
+            jdbc.update("INSERT INTO shipment_label_rate_offers(shipment_id,provider_key,provider_rate_id,"
+                    + "carrier_name,service_name,amount_minor,currency_code,expires_at)"
+                    + " VALUES(?,'SHIPPO',?,?,?,?,?,now() + make_interval(secs => ?))"
+                    + " ON CONFLICT DO NOTHING", shipmentId, r.rateId(), r.carrier(), r.serviceName(),
+                    r.amountMinor(), r.currency().toUpperCase(), (double) LABEL_RATE_OFFER_TTL.toSeconds());
+        }
+        return rates.stream()
                 .map(r -> new RateView(r.rateId(), "SHIPPO", r.carrier(), r.serviceName(),
                         Money.of(r.amountMinor(), r.currency().toUpperCase()), r.estimatedDays())).toList();
     }
@@ -371,11 +405,52 @@ public class SellerOrderService {
                         to.countryCode(), to.phone())};
     }
 
-    /** Purchases the selected provider rate. Idempotent on the shipment — never two labels. */
-    @Transactional
+    /** What phase 1 of a label purchase decided. */
+    private record LabelIntent(String rateId, String unresolvedRateId) {
+    }
+
+    /**
+     * Purchases the selected provider rate; never two labels for one shipment (PAY-P2-4). Shippo
+     * has no idempotency keys, so the purchase runs in three steps: a committed intent, the
+     * provider call outside any transaction (with the deterministic key {@code label-<shipment>}),
+     * and a second transaction that records the label. An earlier attempt with an unknown
+     * outcome is first looked up at the provider by that key.
+     */
     public Shipment buyLabel(UUID actor, UUID shopId, UUID sellerOrderId, UUID shipmentId, String rateId) {
         policy.requireShop(actor, shopId, ORDERS);
         requireShipmentScope(shopId, sellerOrderId, shipmentId);
+        ShippingProvider shippo = quotes.provider("SHIPPO");
+        if (shippo == null || !shippo.available()) {
+            throw conflict("SHIPPING_PROVIDER_UNAVAILABLE");
+        }
+        String key = "label-" + shipmentId;
+        LabelIntent intent = tx.execute(s -> claimLabelPurchase(sellerOrderId, shipmentId, rateId, key));
+        PurchasedLabel label = null;
+        String boughtRate = intent.rateId();
+        if (intent.unresolvedRateId() != null) {
+            label = shippo.findPurchasedLabel(intent.unresolvedRateId(), key);
+            if (label != null) {
+                boughtRate = intent.unresolvedRateId(); // the earlier attempt did buy it
+            }
+        }
+        if (label == null) {
+            label = shippo.purchaseLabel(intent.rateId(), key);
+        }
+        PurchasedLabel result = label;
+        String rate = boughtRate;
+        tx.executeWithoutResult(s -> recordLabelOutcome(sellerOrderId, shipmentId, rate, result));
+        if ("UNCERTAIN".equals(label.status())) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "LABEL_PURCHASE_UNCERTAIN");
+        }
+        if (!"PURCHASED".equals(label.status())) {
+            throw conflict("LABEL_PURCHASE_FAILED:" + (label.failureMessage() == null ? "PROVIDER" : label.failureMessage()));
+        }
+        return orders.shipments(List.of(sellerOrderId)).getOrDefault(sellerOrderId, List.of()).stream()
+                .filter(sh -> sh.id().equals(shipmentId)).findFirst().orElseThrow();
+    }
+
+    /** Phase 1: validates the request and commits a REQUESTED purchase intent. */
+    private LabelIntent claimLabelPurchase(UUID sellerOrderId, UUID shipmentId, String rateId, String key) {
         Object[] shipment = jdbc.query("SELECT provider_key,status FROM shipments WHERE id=? AND seller_order_id=? "
                 + "FOR UPDATE", rs -> rs.next() ? new Object[] {rs.getString(1), rs.getString(2)} : null,
                 shipmentId, sellerOrderId);
@@ -385,26 +460,79 @@ public class SellerOrderService {
         if (!"LABEL_PENDING".equals(shipment[1])) {
             throw conflict("LABEL_ALREADY_PURCHASED");
         }
-        ShippingProvider shippo = quotes.provider("SHIPPO");
-        if (shippo == null || !shippo.available()) {
-            throw conflict("SHIPPING_PROVIDER_UNAVAILABLE");
+        // Only a rate the platform offered for this shipment, still valid, can be bought.
+        String currency = jdbc.query("SELECT currency_code FROM shipment_label_rate_offers"
+                + " WHERE shipment_id=? AND provider_key='SHIPPO' AND provider_rate_id=? AND expires_at>now()",
+                rs -> rs.next() ? rs.getString(1) : null, shipmentId, rateId);
+        if (currency == null) {
+            throw conflict("LABEL_RATE_NOT_OFFERED");
         }
-        UUID packageId = jdbc.queryForObject("SELECT id FROM shipment_packages WHERE shipment_id=? ORDER BY "
-                + "package_number LIMIT 1", UUID.class, shipmentId);
-        PurchasedLabel label = shippo.purchaseLabel(rateId, "label-" + shipmentId + "-" + UUID.randomUUID());
-        if (!"PURCHASED".equals(label.status())) {
-            throw conflict("LABEL_PURCHASE_FAILED:" + (label.failureMessage() == null ? "PROVIDER" : label.failureMessage()));
+        // The cost is recovered from the seller's balance in the order currency.
+        String orderCurrency = jdbc.queryForObject("SELECT currency_code FROM seller_orders WHERE id=?", String.class,
+                sellerOrderId);
+        if (!currency.trim().equals(orderCurrency.trim())) {
+            throw conflict("LABEL_CURRENCY_MISMATCH");
         }
-        jdbc.update("INSERT INTO shipping_labels(shipment_package_id,provider_key,provider_label_id,"
-                + "provider_transaction_id,carrier_name,service_name,label_cost_minor,currency_code,status,purchased_at) "
-                + "VALUES(?,'SHIPPO',?,?,?,?,?,?,?,'PURCHASED',now())", packageId, label.providerLabelId(),
-                label.providerTransactionId(), label.carrier(), label.serviceName(), label.costMinor(),
-                label.currency() == null ? null : label.currency().toUpperCase());
-        jdbc.update("UPDATE shipments SET status='LABEL_CREATED',carrier_name=?,service_name=?,tracking_number=?,"
-                + "tracking_url=?,updated_at=now() WHERE id=?", label.carrier(), label.serviceName(),
-                label.trackingNumber(), label.trackingUrl(), shipmentId);
-        return orders.shipments(List.of(sellerOrderId)).getOrDefault(sellerOrderId, List.of()).stream()
-                .filter(s -> s.id().equals(shipmentId)).findFirst().orElseThrow();
+        Object[] previous = jdbc.query("SELECT status,provider_rate_id,updated_at>now()-interval '2 minutes' "
+                + "FROM shipping_label_purchases WHERE shipment_id=? FOR UPDATE", rs -> rs.next()
+                ? new Object[] {rs.getString(1), rs.getString(2), rs.getBoolean(3)} : null, shipmentId);
+        String unresolved = null;
+        if (previous != null && "REQUESTED".equals(previous[0])) {
+            if ((Boolean) previous[2]) {
+                throw conflict("LABEL_PURCHASE_IN_PROGRESS");
+            }
+            unresolved = (String) previous[1]; // an attempt whose outcome is unknown
+        }
+        jdbc.update("INSERT INTO shipping_label_purchases(shipment_id,provider_key,provider_rate_id,purchase_key,status) "
+                + "VALUES(?,'SHIPPO',?,?,'REQUESTED') ON CONFLICT(shipment_id) DO UPDATE SET provider_rate_id=EXCLUDED."
+                + "provider_rate_id,status='REQUESTED',failure_message=NULL,attempt_count=shipping_label_purchases."
+                + "attempt_count+1,updated_at=now()", shipmentId, rateId, key);
+        return new LabelIntent(rateId, unresolved);
+    }
+
+    /** Phase 3: records what the provider did. Idempotent (a completed intent is left alone). */
+    private void recordLabelOutcome(UUID sellerOrderId, UUID shipmentId, String rateId, PurchasedLabel label) {
+        String status = jdbc.query("SELECT status FROM shipping_label_purchases WHERE shipment_id=? FOR UPDATE",
+                rs -> rs.next() ? rs.getString(1) : null, shipmentId);
+        if (!"REQUESTED".equals(status)) {
+            return;
+        }
+        switch (label.status()) {
+            case "PURCHASED" -> {
+                Object[] offer = jdbc.queryForObject("SELECT amount_minor,currency_code FROM shipment_label_rate_offers"
+                        + " WHERE shipment_id=? AND provider_key='SHIPPO' AND provider_rate_id=?",
+                        (rs, i) -> new Object[] {rs.getLong(1), rs.getString(2).trim()}, shipmentId, rateId);
+                long labelCost = (Long) offer[0];
+                String labelCurrency = (String) offer[1];
+                Object[] sellerOrder = jdbc.queryForObject("SELECT order_id,seller_id FROM seller_orders WHERE id=?",
+                        (rs, i) -> new Object[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)},
+                        sellerOrderId);
+                UUID packageId = jdbc.queryForObject("SELECT id FROM shipment_packages WHERE shipment_id=? ORDER BY "
+                        + "package_number LIMIT 1", UUID.class, shipmentId);
+                jdbc.update("INSERT INTO shipping_labels(shipment_package_id,provider_key,provider_label_id,"
+                        + "provider_transaction_id,carrier_name,service_name,label_cost_minor,currency_code,status,"
+                        + "purchased_at) VALUES(?,'SHIPPO',?,?,?,?,?,?,'PURCHASED',now())", packageId,
+                        label.providerLabelId(), label.providerTransactionId(), label.carrier(), label.serviceName(),
+                        labelCost, labelCurrency);
+                // The platform paid the carrier; the seller owes the platform the label cost.
+                ledger.post("SHIPPING_LABEL", "shipping-label-" + shipmentId, (UUID) sellerOrder[0], sellerOrderId,
+                        null, labelCurrency, "Shipping label " + label.carrier() + " " + label.serviceName(),
+                        List.of(LedgerService.Entry.seller(LedgerService.SELLER_PAYABLE, "DEBIT",
+                                        (UUID) sellerOrder[1], labelCost),
+                                LedgerService.Entry.credit("PLATFORM.CASH", labelCost)));
+                jdbc.update("UPDATE shipments SET status='LABEL_CREATED',carrier_name=COALESCE(?,carrier_name),"
+                        + "service_name=COALESCE(?,service_name),tracking_number=?,tracking_url=?,updated_at=now() "
+                        + "WHERE id=?", label.carrier(), label.serviceName(), label.trackingNumber(),
+                        label.trackingUrl(), shipmentId);
+                jdbc.update("UPDATE shipping_label_purchases SET status='COMPLETED',provider_rate_id=?,updated_at=now() "
+                        + "WHERE shipment_id=?", rateId, shipmentId);
+            }
+            case "FAILED" -> jdbc.update("UPDATE shipping_label_purchases SET status='FAILED',failure_message=?,"
+                    + "updated_at=now() WHERE shipment_id=?", label.failureMessage(), shipmentId);
+            default -> // Unknown: the next attempt looks the key up first, so it may retry at once.
+                jdbc.update("UPDATE shipping_label_purchases SET failure_message=?,updated_at=now()-interval "
+                        + "'3 minutes' WHERE shipment_id=?", label.failureMessage(), shipmentId);
+        }
     }
 
     /** Fresh label URL on demand; provider URLs are treated as non-permanent. */
@@ -529,7 +657,7 @@ public class SellerOrderService {
         };
         if (mapped != null) {
             jdbc.update("UPDATE shipments SET status=?,delivered_at=CASE WHEN 'DELIVERED'=? THEN now() ELSE delivered_at END,"
-                    + "updated_at=now() WHERE id=?", mapped, mapped, shipmentId);
+                    + "updated_at=now() WHERE id=?" + FORWARD_ONLY, mapped, mapped, shipmentId, mapped, mapped);
             refreshDispatchState(sellerOrderId);
             lifecycle.refreshParentStatus(jdbc.queryForObject("SELECT order_id FROM seller_orders WHERE id=?",
                     UUID.class, sellerOrderId));
@@ -573,9 +701,10 @@ public class SellerOrderService {
             case "UNKNOWN" -> null;
             default -> null;
         };
-        if (mapped != null) {
-            jdbc.update("UPDATE shipments SET status=?,delivered_at=CASE WHEN ?='DELIVERED' THEN COALESCE(delivered_at,now()) "
-                    + "ELSE delivered_at END,updated_at=now() WHERE id=? AND status<>'CANCELLED'", mapped, mapped, shipmentId);
+        // Carrier events arrive out of order; a late one must never move a shipment backwards.
+        if (mapped != null && jdbc.update("UPDATE shipments SET status=?,delivered_at=CASE WHEN ?='DELIVERED' "
+                + "THEN COALESCE(delivered_at,now()) ELSE delivered_at END,updated_at=now() WHERE id=?" + FORWARD_ONLY,
+                mapped, mapped, shipmentId, mapped, mapped) == 1) {
             UUID sellerOrderId = jdbc.queryForObject("SELECT seller_order_id FROM shipments WHERE id=?", UUID.class,
                     shipmentId);
             refreshDispatchState(sellerOrderId);

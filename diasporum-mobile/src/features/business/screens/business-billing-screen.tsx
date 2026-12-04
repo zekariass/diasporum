@@ -18,7 +18,7 @@ import { safeBack } from "@/core/navigation/safe-back";
 import { useSession } from "@/core/session/session-provider";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { timeAgo } from "@/features/feed/utils/time-ago";
@@ -34,6 +34,7 @@ function label(key: string) {
 }
 
 export default function BusinessBillingScreen() {
+  
   const theme = useTheme();
   const { accountId } = useLocalSearchParams<{ accountId: string }>();
   const { apiClient } = useSession();
@@ -138,7 +139,7 @@ export default function BusinessBillingScreen() {
                           backgroundColor:
                             subscription.status === "ACTIVE" ||
                             subscription.status === "TRIALING"
-                              ? BrandColors.primarySurface
+                              ? theme.brandSubtle
                               : theme.backgroundElement,
                         },
                       ]}
@@ -148,7 +149,7 @@ export default function BusinessBillingScreen() {
                           styles.statusText,
                           (subscription.status === "ACTIVE" ||
                             subscription.status === "TRIALING") && {
-                            color: BrandColors.primary,
+                            color: theme.brand,
                           },
                         ]}
                       >
@@ -251,7 +252,7 @@ export default function BusinessBillingScreen() {
                         size={18}
                         color={
                           entitlement.enabled
-                            ? BrandColors.primary
+                            ? theme.brand
                             : theme.textSecondary
                         }
                       />

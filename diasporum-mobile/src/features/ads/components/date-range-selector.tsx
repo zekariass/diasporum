@@ -79,13 +79,13 @@ export function DateRangeSelector({
               style={[
                 styles.chip,
                 {
-                  borderColor: selected ? theme.primary : theme.border,
-                  backgroundColor: selected ? theme.primarySurface : theme.background,
+                  borderColor: selected ? theme.inverseBackground : theme.borderDefault,
+                  backgroundColor: selected ? theme.inverseBackground : theme.surface,
                 },
               ]}
             >
               <ThemedText
-                style={[styles.chipText, { color: selected ? theme.primaryDark : theme.textSecondary }]}
+                style={[styles.chipText, { color: selected ? theme.inverseText : theme.textSecondary }]}
               >
                 {preset.label}
               </ThemedText>
@@ -100,20 +100,20 @@ export function DateRangeSelector({
           style={[
             styles.chip,
             {
-              borderColor: value.preset === "custom" ? theme.primary : theme.border,
-              backgroundColor: value.preset === "custom" ? theme.primarySurface : theme.background,
+              borderColor: value.preset === "custom" ? theme.inverseBackground : theme.borderDefault,
+              backgroundColor: value.preset === "custom" ? theme.inverseBackground : theme.surface,
             },
           ]}
         >
           <Ionicons
             name="calendar-outline"
             size={14}
-            color={value.preset === "custom" ? theme.primaryDark : theme.textSecondary}
+            color={value.preset === "custom" ? theme.inverseText : theme.textSecondary}
           />
           <ThemedText
             style={[
               styles.chipText,
-              { color: value.preset === "custom" ? theme.primaryDark : theme.textSecondary },
+              { color: value.preset === "custom" ? theme.inverseText : theme.textSecondary },
             ]}
             numberOfLines={1}
           >

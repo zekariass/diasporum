@@ -29,11 +29,13 @@ com.diasporum.backend.{module}/
       config/               ← @Configuration beans scoped to this module
 ```
 
-**26 modules:** administration, appconfiguration, billing, businessaccounts,
+**29 modules:** administration, ads, appconfiguration, billing, businessaccounts,
 businessdirectory, community, communitychat, events, feed, identity, jobs,
-matchmaking, media, messaging, moderation, notifications, platform,
+matchmaking, media, messaging, moderation, notifications, payments, platform,
 propertylistings, security, servicemarketplace, shopmarketplace, social,
-sparebag, taxonomy, vehiclelistings, voice.
+sparebag, taxonomy, translation, vehiclelistings, voice.
+`jobs`, `propertylistings`, `vehiclelistings`, `sparebag` and `servicemarketplace`
+are retired and scheduled for removal (review plan Q1).
 
 Some modules are shell packages (only `package-info.java`) — they're being
 implemented incrementally. Check `ModuleBoundaryTest.MODULES` for the
@@ -87,13 +89,13 @@ current list.
 - `DiasporumUserPrincipal` — `userId` (users.id) + `sessionId` (user_sessions.id)
 - `Argon2PasswordEncoder` for password hashing
 - Public endpoints: only auth endpoints + `/actuator/health` + `/.well-known/jwks.json`
-- Provider webhooks: signature-verified, not JWT (`/api/v1/shop/webhooks/**`)
+- Provider webhooks: signature-verified, not JWT (`/api/v1/shop/webhooks/**`, `POST /api/v1/webhooks/ticket-payments`); `GET /api/v1/shop/checkout/return` is also permitted
 
 ## Database & migrations
 
 - Flyway migrations: `src/main/resources/db/migration/V{n}__{description}.sql`
-- `flyway.baseline-on-migrate: true` + `baseline-version: 1` — dev DB was provisioned from V1 baseline
-- `flyway.out-of-order: true` — feature branches may merge migrations out of order
+- `flyway.baseline-on-migrate: true` + `baseline-version: 1` — **local profile only** (`application-local.yml`); dev DB was provisioned from V1 baseline
+- `flyway.out-of-order: true` — **local profile only** (`application-local.yml`); feature branches may merge migrations out of order
 - `db/migration-archive/` holds superseded drafts — do not add files there
 - `ddl-auto: validate` — safety check only; no entities to validate
 - `open-in-view: false` — no lazy-loading; design queries to be complete in one call

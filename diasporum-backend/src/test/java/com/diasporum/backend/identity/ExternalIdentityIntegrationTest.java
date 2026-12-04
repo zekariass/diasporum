@@ -243,6 +243,53 @@ class ExternalIdentityIntegrationTest {
     }
 
     @Test
+    void providerSignInOnUnverifiedAccountEvictsWhoeverCreatedIt() throws Exception {
+        // An attacker registers the victim's address with their own password
+        // (sign-up does not verify email), signs in, and links their own Google.
+        String e = "victim@diasporum.test";
+        UUID userId = registerPasswordUser(e);
+        assertNull(jdbc.queryForObject("SELECT email_verified_at FROM users WHERE id=?",
+                java.sql.Timestamp.class, userId));
+        // Accounts created before verification became mandatory are ACTIVE but unverified.
+        jdbc.update("UPDATE users SET account_status='ACTIVE' WHERE id=?", userId);
+        JsonNode attackerSession = passwordLogin(e);
+        jdbc.update("INSERT INTO external_identities(id,user_id,issuer,subject,email_verified) VALUES(?,?,?,?,?)",
+                UUID.randomUUID(), userId, GOOGLE_ISS, "g-attacker", true);
+
+        // The real owner later signs in with Google, which proves the address.
+        JsonNode owner = externalLogin("google", googleToken("g-owner", e, true));
+        assertEquals(userId.toString(), owner.get("userId").asString());
+
+        // Attacker's password, linked identity and sessions no longer work.
+        mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + e + "\",\"password\":\"" + PASSWORD + "\"}"))
+                .andExpect(status().is4xxClientError());
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT count(*) FROM user_credentials WHERE user_id=?", Integer.class, userId));
+        assertEquals(1, externalIdentitiesFor(userId));
+        assertEquals("g-owner", jdbc.queryForObject(
+                "SELECT subject FROM external_identities WHERE user_id=?", String.class, userId));
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT count(*) FROM user_sessions WHERE id=? AND revoked_at IS NULL",
+                Integer.class, UUID.fromString(attackerSession.get("sessionId").asString())));
+        assertNotNull(jdbc.queryForObject("SELECT email_verified_at FROM users WHERE id=?",
+                java.sql.Timestamp.class, userId));
+    }
+
+    @Test
+    void providerSignInOnVerifiedPasswordAccountKeepsPassword() throws Exception {
+        String e = "verified-owner@diasporum.test";
+        UUID userId = registerPasswordUser(e);
+        jdbc.update("UPDATE users SET email_verified_at=now(),account_status='ACTIVE' WHERE id=?", userId);
+
+        externalLogin("google", googleToken("g-verified-owner", e, true));
+
+        passwordLogin(e); // still works
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM user_credentials WHERE user_id=?", Integer.class, userId));
+    }
+
+    @Test
     void googleDifferentEmailCreatesSeparateAccount() throws Exception {
         String e1 = "first@diasporum.test";
         registerPasswordUser(e1);

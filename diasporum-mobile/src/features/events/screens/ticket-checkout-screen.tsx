@@ -16,6 +16,8 @@
  * 3. Free order (server returns PAID): tickets shown immediately, no payment.
  *    Paid order (PAYMENT_PENDING + clientSecret): Stripe PaymentSheet; after a
  *    "succeeded" result the order is re-fetched until the SERVER reports PAID.
+ *    Paid order with a paymentUrl (ArifPay, routed by the event's country): the
+ *    provider's page opens in the hosted payment screen, which confirms with the server.
  *    A paid order is never displayed as paid on the client's word alone.
  */
 
@@ -50,6 +52,7 @@ import { friendlyTicketMessage, ticketErrorCode } from "../utils/ticket-errors";
 import { feeNote, formatPrice } from "../utils/ticket-order-state";
 import { payWithPaymentSheet, stripeAvailability } from "../utils/stripe-payment";
 import { formatAmount } from "@/features/billing/utils/billing-format";
+import { safePaymentUrl } from "@/shared/payments/hosted-payment";
 
 const POLL_INTERVAL_MS = 2000;
 const POLL_ATTEMPTS = 15;
@@ -244,6 +247,14 @@ export default function TicketCheckoutScreen() {
     }
   };
 
+  const payOnHostedPage = () => {
+    const url = safePaymentUrl(order?.paymentUrl);
+    if (!order || !url) return;
+    const query = new URLSearchParams({ url, eventId });
+    if (order.paymentReturnUrlPrefix) query.set("returnUrlPrefix", order.paymentReturnUrlPrefix);
+    router.push(`/(app)/events/pay/${order.id}?${query.toString()}` as never);
+  };
+
   const cancelCheckout = async () => {
     if (busy) return;
     setBusy(true);
@@ -271,6 +282,7 @@ export default function TicketCheckoutScreen() {
 
   const quantity = Number(params.quantity) || order?.quantity || 1;
   const stripe = stripeAvailability();
+  const hostedUrl = safePaymentUrl(order?.paymentUrl);
   const needsPayment =
     phase === "order" && order != null && order.status === "PAYMENT_PENDING" && order.totalAmount > 0;
 
@@ -457,7 +469,14 @@ export default function TicketCheckoutScreen() {
           {phase === "review" && (
             <PrimaryButton label="Continue" onPress={() => void continueToOrder()} loading={busy} />
           )}
-          {needsPayment && (
+          {needsPayment && hostedUrl && (
+            <PrimaryButton
+              label={`Pay ${formatAmount(order.totalAmount, order.currencyCode)}`}
+              onPress={payOnHostedPage}
+              disabled={busy}
+            />
+          )}
+          {needsPayment && !hostedUrl && (
             <>
               <PrimaryButton
                 label={`Pay ${formatAmount(order.totalAmount, order.currencyCode)}`}

@@ -24,7 +24,7 @@ function context(
       REELS: true,
       MATCHMAKING: true,
       COMMUNITY_HELP: true,
-      PROPERTY: false,
+      BUSINESS_DIRECTORY: false,
       EVENTS: false,
       VOICE_ROOMS: false,
     },
@@ -51,7 +51,7 @@ describe("community capabilities", () => {
     expect(isCommunityModuleEnabled(snapshot, "FEED")).toBe(true);
     expect(isCommunityModuleEnabled(snapshot, "COMMUNITY_HELP")).toBe(true);
     expect(isCommunityModuleEnabled(snapshot, "REELS")).toBe(false);
-    expect(isCommunityModuleEnabled(snapshot, "PROPERTY")).toBe(false);
+    expect(isCommunityModuleEnabled(snapshot, "BUSINESS_DIRECTORY")).toBe(false);
     expect(isCommunityModuleEnabled(snapshot, "EVENTS")).toBe(false);
     expect(isCommunityModuleEnabled(snapshot, "VOICE_ROOMS")).toBe(false);
     expect(enabledModuleSummary(context())).toBe(
@@ -65,7 +65,7 @@ describe("community capabilities", () => {
   });
 
   it("preserves legacy behavior only when no capability snapshot exists", () => {
-    expect(isCommunityModuleEnabled(null, "PROPERTY")).toBe(true);
+    expect(isCommunityModuleEnabled(null, "BUSINESS_DIRECTORY")).toBe(true);
     expect(isCommunityModuleEnabled(undefined, "EVENTS")).toBe(true);
     expect(isCommunityModuleEnabled(null, "REELS")).toBe(false);
   });
@@ -77,12 +77,12 @@ describe("community capabilities", () => {
         context({
           communityId: "default-1",
           accessType: "DEFAULT",
-          modules: { FEED: true, PROPERTY: true },
+          modules: { FEED: true, BUSINESS_DIRECTORY: true },
         }),
       ],
     });
     expect(isExtendedCommunity(snapshot)).toBe(false);
-    expect(isCommunityModuleEnabled(snapshot, "PROPERTY")).toBe(true);
+    expect(isCommunityModuleEnabled(snapshot, "BUSINESS_DIRECTORY")).toBe(true);
     expect(enabledModuleSummary(activeCommunityContext(snapshot)!)).toBe(
       "Full community access",
     );

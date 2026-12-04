@@ -20,6 +20,7 @@ import type {
   CheckoutResult,
 } from "../types/billing-types";
 import { friendlyBillingMessage } from "../utils/billing-errors";
+import { hostedCheckoutUrl } from "../utils/hosted-checkout";
 import {
   arrangementLabel,
   formatAmount,
@@ -92,6 +93,20 @@ export default function CheckoutScreen() {
   const goToResult = (result: CheckoutResult) => {
     if (result.status === "SUCCEEDED") {
       router.replace("/(app)/billing" as never);
+      return;
+    }
+    const hostedUrl = hostedCheckoutUrl(result);
+    if (hostedUrl) {
+      const prefix = result.details?.returnUrlPrefix;
+      router.replace({
+        pathname: "/(app)/billing/hosted/[paymentId]",
+        params: {
+          paymentId: result.paymentId,
+          url: hostedUrl,
+          returnUrlPrefix: typeof prefix === "string" ? prefix : "",
+          provider: result.providerKey,
+        },
+      } as never);
       return;
     }
     router.replace({

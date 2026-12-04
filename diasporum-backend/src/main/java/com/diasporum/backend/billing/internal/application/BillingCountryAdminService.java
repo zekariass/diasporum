@@ -5,6 +5,7 @@ import com.diasporum.backend.billing.internal.domain.BillingModels.PaymentProofV
 import com.diasporum.backend.billing.internal.domain.BillingModels.ProviderCapability;
 import com.diasporum.backend.billing.internal.infrastructure.persistence.BillingPurchaseRepository;
 import com.diasporum.backend.billing.internal.infrastructure.persistence.CountryBillingRepository;
+import com.diasporum.backend.payments.PaymentsApi;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Locale;
@@ -32,14 +33,16 @@ public class BillingCountryAdminService {
     private final CountryBillingRepository config;
     private final BillingPurchaseRepository purchases;
     private final BillingSubscriptionService subscriptions;
+    private final PaymentsApi payments;
 
     public BillingCountryAdminService(BillingAdminService admin,
             CountryBillingRepository config, BillingPurchaseRepository purchases,
-            BillingSubscriptionService subscriptions) {
+            BillingSubscriptionService subscriptions, PaymentsApi payments) {
         this.admin = admin;
         this.config = config;
         this.purchases = purchases;
         this.subscriptions = subscriptions;
+        this.payments = payments;
     }
 
     // ---- country billing policy ----
@@ -114,23 +117,6 @@ public class BillingCountryAdminService {
                         "requiresManualVerification", String.valueOf(requiresManualVerification)));
         return config.capability(provider, countryId).orElseThrow(
                 () -> bad("PAYMENT_PROVIDER_NOT_AVAILABLE"));
-    }
-
-    /**
-     * Flips a provider's availability and config. This is the switch that
-     * reflects whether an adapter is actually in the build; capability rows
-     * alone never authorize a charge.
-     */
-    @Transactional
-    public void updateProvider(UUID actor, String providerKey, boolean active,
-            String configJson) {
-        admin.requireGlobalAdmin(actor);
-        String provider = requireProvider(providerKey);
-        config.updateProvider(provider, active, configJson);
-        purchases.audit(actor, "BILLING_PROVIDER_UPDATED", "PAYMENT_PROVIDER", null,
-                BillingSubscriptionService.json("providerKey", provider,
-                        "active", String.valueOf(active),
-                        "configUpdated", String.valueOf(configJson != null)));
     }
 
     // ---- plan price options ----
@@ -247,7 +233,7 @@ public class BillingCountryAdminService {
 
     private String requireProvider(String providerKey) {
         String provider = normalized(providerKey);
-        if (provider == null || !config.providerExists(provider)) {
+        if (provider == null || !payments.providerRegistered(provider)) {
             throw bad("PAYMENT_PROVIDER_NOT_FOUND");
         }
         return provider;

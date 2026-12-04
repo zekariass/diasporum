@@ -120,11 +120,37 @@ public class MatchService {
         return moderation.report(actor, "MATCHMAKING_PROFILE", target, null, null, normalized, details);
     }
 
-    /** Users the caller blocked — shared user_blocks, resolved to summaries. */
+    /** One dating block as the blocker sees it: never the real name. */
+    public record BlockedProfileView(UUID id, String username, String displayName) {
+    }
+
+    /**
+     * Users the caller blocked from Dating. Only the anonymous alias is returned and
+     * {@code id} is the viewer's candidate handle, so the list cannot unmask anyone.
+     */
     @Transactional(readOnly = true)
-    public List<IdentityApi.ProfileSummary> blockedUsers(UUID actor) {
+    public List<BlockedProfileView> blockedUsers(UUID actor, CandidateHandles handles) {
         access.requireAdult(actor);
-        return identity.profileSummaries(social.blockedIds(actor));
+        List<UUID> ids = social.matchmakingBlockedIds(actor);
+        var aliases = repository.aliases(ids);
+        return ids.stream().map(id -> new BlockedProfileView(handles.toHandle(actor, id), null,
+                aliases.getOrDefault(id, "Diasporum member"))).toList();
+    }
+
+    /** Blocks a dating candidate; enforced everywhere, hidden from the named social block list. */
+    @Transactional
+    public void block(UUID actor, UUID target) {
+        access.requireAdult(actor);
+        if (actor.equals(target) || repository.profile(target).isEmpty()) {
+            throw MatchmakingSupport.notFound("MATCHMAKING_PROFILE_NOT_FOUND");
+        }
+        social.blockFromMatchmaking(actor, target);
+    }
+
+    @Transactional
+    public void unblock(UUID actor, UUID target) {
+        access.requireAdult(actor);
+        social.unblock(actor, target);
     }
 
     private MatchView view(MatchRow match,

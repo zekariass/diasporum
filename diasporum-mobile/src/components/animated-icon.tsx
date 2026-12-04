@@ -38,6 +38,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { useAuth } from '@/core/auth/auth-provider';
 import { useSession } from '@/core/session/session-provider';
+import { BrandPalette, StaticColors, whiteAlpha } from '@/constants/theme';
 
 const HERO = require('@/assets/images/backgrounds/01_welcome_diaspora.png');
 
@@ -55,11 +56,11 @@ export function SplashMark({ size = 40 }: { size?: number }) {
     <Svg width={size} height={h} viewBox="0 0 30 34" accessibilityElementsHidden>
       <Defs>
         <SvgGradient id="splashMarkBody" x1="0" y1="0" x2="1" y2="1">
-          <Stop offset="0" stopColor="#A78BFA" />
-          <Stop offset="1" stopColor="#5B21B6" />
+          <Stop offset="0" stopColor={BrandPalette.violet400} />
+          <Stop offset="1" stopColor={BrandPalette.violet800} />
         </SvgGradient>
       </Defs>
-      <Circle cx="7.5" cy="6" r="5" fill="#8B5CF6" />
+      <Circle cx="7.5" cy="6" r="5" fill={BrandPalette.violet500} />
       <Path
         fillRule="evenodd"
         d="M2 13h11.5a10.5 10.5 0 0 1 0 21H2Z M8.5 19.5h5a4 4 0 0 1 0 8h-5Z"
@@ -78,7 +79,7 @@ const FEATURES: readonly {
   { icon: 'people-outline',          label: 'Community'   },
   { icon: 'calendar-outline',        label: 'Events'      },
   { icon: 'bag-handle-outline',      label: 'Marketplace' },
-  { icon: 'briefcase-outline',       label: 'Jobs'        },
+  { icon: 'storefront-outline',     label: 'Business'    },
   { icon: 'heart-circle-outline',    label: 'Connections' },
 ];
 
@@ -114,7 +115,7 @@ function SplashContent({ brandH, purpleH }: { brandH: number; purpleH: number })
 
   return (
     <LinearGradient
-      colors={['#F3E8FF', '#FAF8FF']}
+      colors={[BrandPalette.violet50, BrandPalette.violet25]}
       locations={[0, 0.9]}
       style={StyleSheet.absoluteFill}>
       {/* A · brand identity */}
@@ -143,7 +144,7 @@ function SplashContent({ brandH, purpleH }: { brandH: number; purpleH: number })
         {/* Curved cap: arches the purple section up into the photo */}
         <View style={styles.archWrap} pointerEvents="none">
           <Svg width={width} height={56} viewBox="0 0 400 56" preserveAspectRatio="none">
-            <Path d="M0 56 L0 38 C 70 18, 160 6, 200 6 C 240 6, 330 18, 400 38 L400 56 Z" fill="#4C1D95" />
+            <Path d="M0 56 L0 38 C 70 18, 160 6, 200 6 C 240 6, 330 18, 400 38 L400 56 Z" fill={BrandPalette.violet900} />
           </Svg>
         </View>
       </Animated.View>
@@ -156,14 +157,14 @@ function SplashContent({ brandH, purpleH }: { brandH: number; purpleH: number })
           { height: purpleH, paddingBottom: insets.bottom + 14 },
         ]}>
         <LinearGradient
-          colors={['#4C1D95', '#2D0B57']}
+          colors={[BrandPalette.violet900, BrandPalette.violetDeep]}
           locations={[0, 1]}
           style={StyleSheet.absoluteFill}
         />
         <View style={styles.featuresRow}>
           {FEATURES.map((f) => (
             <View key={f.label} style={styles.featureItem}>
-              <Ionicons name={f.icon} size={22} color="#FFFFFF" />
+              <Ionicons name={f.icon} size={22} color={StaticColors.white} />
               <Text style={styles.featureLabel} numberOfLines={1} adjustsFontSizeToFit>
                 {f.label}
               </Text>
@@ -256,7 +257,7 @@ export function AnimatedIcon() {
     <View style={styles.iconContainer}>
       <Animated.View entering={iconBgKeyframe.duration(600)} style={styles.iconBg}>
         <LinearGradient
-          colors={['#7C3AED', '#5B21B6']}
+          colors={[BrandPalette.violet600, BrandPalette.violet800]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={[StyleSheet.absoluteFill, { borderRadius: 32 }]}
@@ -266,11 +267,11 @@ export function AnimatedIcon() {
         <Svg width={52} height={h} viewBox="0 0 30 34">
           <Defs>
             <SvgGradient id="iconMarkBody" x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0" stopColor="#FFFFFF" />
-              <Stop offset="1" stopColor="#C4B5FD" />
+              <Stop offset="0" stopColor={StaticColors.white} />
+              <Stop offset="1" stopColor={BrandPalette.violet300} />
             </SvgGradient>
           </Defs>
-          <Circle cx="7.5" cy="6" r="5" fill="rgba(255,255,255,0.92)" />
+          <Circle cx="7.5" cy="6" r="5" fill={whiteAlpha(0.92)} />
           <Path
             fillRule="evenodd"
             d="M2 13h11.5a10.5 10.5 0 0 1 0 21H2Z M8.5 19.5h5a4 4 0 0 1 0 8h-5Z"
@@ -295,14 +296,14 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   wordmark: {
-    color: '#2E1065',
+    color: BrandPalette.violet950,
     fontFamily: 'Inter_700Bold',
     fontSize: 30,
     lineHeight: 36,
     letterSpacing: -0.8,
   },
   tagline: {
-    color: '#5B21B6',
+    color: BrandPalette.violet800,
     fontFamily: 'Inter_500Medium',
     fontSize: 13,
     lineHeight: 18,
@@ -337,13 +338,13 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   featureLabel: {
-    color: '#EDE9FE',
+    color: BrandPalette.violet100,
     fontFamily: 'Inter_500Medium',
     fontSize: 11.5,
     lineHeight: 14,
   },
   promise: {
-    color: '#FFFFFF',
+    color: StaticColors.white,
     fontFamily: 'Inter_600SemiBold',
     fontSize: 16,
     lineHeight: 22,

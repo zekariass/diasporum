@@ -49,6 +49,9 @@ public class AdsJobs {
     /** Frequency/click counters are only needed for the current window (max 7 days). */
     @Scheduled(fixedDelayString = "${diasporum.ads.jobs.counter-purge-interval:PT1H}")
     public void purgeCounters() {
-        tx.executeWithoutResult(s -> repository.purgeCounters());
+        tx.executeWithoutResult(s -> {
+            repository.purgeCounters();
+            repository.purgeServes();
+        });
     }
 }

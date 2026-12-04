@@ -26,7 +26,8 @@ import { useTheme } from '@/hooks/use-theme';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 import { MatchedBadge } from '@/shared/components/matched-badge';
 import { CountBadge, RowSkeleton, StateView } from '@/shared/components/screen-states';
-import { BrandColors } from '@/shared/theme/colors';
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { useConversations } from '../hooks/use-conversations';
 import { timeAgo } from '@/features/feed/utils/time-ago';
 import type {
@@ -42,6 +43,7 @@ import type {
  * fallback for business sides and an initial for personal sides.
  */
 function Avatar({ participant }: { participant: ParticipantView }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const { displayName, business, avatarUrl } = participant;
   const initial = (displayName || '?').trim().charAt(0).toUpperCase();
@@ -74,6 +76,7 @@ export function VerifiedBadge() {
 }
 
 function ConversationRow({ item }: { item: ConversationView }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const pending = item.status === 'REQUESTED';
   const label = pending
@@ -126,6 +129,7 @@ function RequestRow({ item, acting, onRespond }: {
   acting: boolean;
   onRespond: (accept: boolean) => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={[styles.requestRow, { borderBottomColor: theme.border }]}>
@@ -141,7 +145,7 @@ function RequestRow({ item, acting, onRespond }: {
         )}
         <View style={styles.requestActions}>
           <Pressable
-            style={({ pressed }) => [styles.requestBtn, { backgroundColor: BrandColors.primary }, (pressed || acting) && styles.pressed]}
+            style={({ pressed }) => [styles.requestBtn, { backgroundColor: theme.brand }, (pressed || acting) && styles.pressed]}
             onPress={() => onRespond(true)}
             disabled={acting}
             accessibilityRole="button"
@@ -192,6 +196,8 @@ export function InboxScreen({ businessAccountId, filter, title, subtitle,
     onAction?: () => void;
   };
 }) {
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   const {
     items, loading, refreshing, error, requests, actingOnRequest,
     refresh, loadMore, respondToRequest,
@@ -237,7 +243,7 @@ export function InboxScreen({ businessAccountId, filter, title, subtitle,
             renderItem={({ item }) => <ConversationRow item={item} />}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={refresh}
-                tintColor={BrandColors.primary} colors={[BrandColors.primary]} />
+                tintColor={theme.brand} colors={[theme.brand]} />
             }
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
@@ -327,7 +333,7 @@ export function BusinessInboxScreen({ accountId, accountName }: {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   header: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.three },
@@ -360,7 +366,7 @@ const styles = StyleSheet.create({
   rowPreview: { fontSize: 14, flexShrink: 1 },
   requestActions: { flexDirection: 'row', gap: Spacing.two, marginTop: Spacing.two },
   requestBtn: { paddingHorizontal: Spacing.four, paddingVertical: 8, borderRadius: BorderRadius.full },
-  requestBtnTextAccept: { color: BrandColors.white, fontWeight: '700', fontSize: 13 },
+  requestBtnTextAccept: { color: theme.textOnBrand, fontWeight: '700', fontSize: 13 },
   requestBtnText: { fontWeight: '700', fontSize: 13 },
   footerError: { textAlign: 'center', padding: Spacing.three, fontSize: 13 },
 });

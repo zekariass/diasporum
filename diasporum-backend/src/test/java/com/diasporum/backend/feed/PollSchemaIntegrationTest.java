@@ -64,7 +64,13 @@ class PollSchemaIntegrationTest {
         UUID author = IdentityTestSupport.provision(context, ISSUER, "schema-author");
         UUID voter = IdentityTestSupport.provision(context, ISSUER, "schema-voter");
         for (UUID user : List.of(author, voter)) {
+            // Posting is free only in one's default (PRIMARY) community, which must match the
+            // profile's origin and current country; elsewhere it needs premium.
+            jdbc.update("UPDATE profiles SET origin_country_id=?,current_country_id=? WHERE id=?",
+                    origin, destination, user);
             communityService.join(user, community);
+            jdbc.update("UPDATE community_memberships SET membership_type='PRIMARY' WHERE user_id=?"
+                    + " AND community_id=?", user, community);
         }
         var poll = service.createPoll(author, community, category, "Preserved",
                 List.of("A", "B"), null);

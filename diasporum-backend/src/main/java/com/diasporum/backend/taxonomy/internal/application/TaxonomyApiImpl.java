@@ -67,6 +67,11 @@ public class TaxonomyApiImpl implements TaxonomyApi {
     }
 
     @Override
+    public List<CommunityView> activeCommunities() {
+        return service.communities(true, null, null, 0, 1000);
+    }
+
+    @Override
     public List<CommunityView> communitiesForOriginCountry(UUID originCountryId) {
         return service.communities(true, originCountryId, null, 0, 500);
     }

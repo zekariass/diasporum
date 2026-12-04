@@ -99,9 +99,7 @@ class AuthFlowIntegrationTest {
 
     private void verify(String email) throws Exception {
         String token = emails.verifyTokens.get(email);
-        // Registration currently activates accounts directly without sending a
-        // verification token — nothing to verify in that case.
-        if (token == null) return;
+        assertNotNull(token, "registration must email a verification token");
         mvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"token\":\"" + token + "\"}"))
                 .andExpect(status().isNoContent());
@@ -130,9 +128,16 @@ class AuthFlowIntegrationTest {
     void registerVerifyLoginFullFlow() throws Exception {
         String e = email("flow");
         UUID userId = register(e);
-        // Email verification is deferred — registration activates directly and
-        // issues no token, so verify() is a no-op until it is re-enabled.
-        assertEquals("ACTIVE", accountStatus(userId));
+        // Email verification is mandatory: password login is refused until verified.
+        assertEquals("PENDING_VERIFICATION", accountStatus(userId));
+        mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + e + "\",\"password\":\"" + PASSWORD + "\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("EMAIL_NOT_VERIFIED"));
+        // A wrong password still answers 401, so the account state is not revealed.
+        mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + e + "\",\"password\":\"wrong-password-12345\"}"))
+                .andExpect(status().isUnauthorized());
 
         verify(e);
         assertEquals("ACTIVE", accountStatus(userId));

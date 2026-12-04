@@ -11,7 +11,8 @@ import {
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { PollCard } from "./poll-card";
 import { OptionPicker } from "@/shared/components/option-picker";
@@ -204,6 +205,7 @@ export function PollForm({
   disabled = false,
   allowDeadlineClear = true,
 }: PollFormProps) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [previewVisible, setPreviewVisible] = useState(false);
@@ -332,10 +334,10 @@ export function PollForm({
         <View
           style={[
             styles.questionBox,
-            { backgroundColor: theme.backgroundElement },
+            { backgroundColor: theme.surface },
             questionInvalid && {
               borderWidth: 1,
-              borderColor: BrandColors.error,
+              borderColor: theme.danger,
             },
           ]}
         >
@@ -382,8 +384,8 @@ export function PollForm({
               key={index}
               style={[
                 styles.optionRow,
-                { backgroundColor: theme.backgroundElement },
-                duplicate && { borderWidth: 1, borderColor: BrandColors.error },
+                { backgroundColor: theme.surface, borderColor: theme.borderDefault },
+                duplicate && { borderColor: theme.danger },
               ]}
             >
               <ThemedText
@@ -444,7 +446,7 @@ export function PollForm({
             onPress={addOption}
             accessibilityRole="button"
             accessibilityLabel="Add poll option"
-            style={[styles.addOption, { backgroundColor: theme.primarySurface }]}
+            style={styles.addOption}
           >
             <Ionicons name="add" size={18} color={theme.primary} />
             <ThemedText style={[styles.addOptionText, { color: theme.primary }]}>
@@ -586,7 +588,7 @@ export function PollForm({
                       style={[
                         styles.hint,
                         closingHint.includes("passed")
-                          ? { color: BrandColors.warning }
+                          ? { color: theme.warning }
                           : null,
                       ]}
                       themeColor="textSecondary"
@@ -717,9 +719,9 @@ export function PollForm({
         <Ionicons
           name={previewVisible ? "eye-off-outline" : "eye-outline"}
           size={17}
-          color={BrandColors.primary}
+          color={theme.brand}
         />
-        <ThemedText style={{ color: BrandColors.primary, fontWeight: "600" }}>
+        <ThemedText style={{ color: theme.brand, fontWeight: "600" }}>
           {previewVisible ? "Hide preview" : "Preview poll"}
         </ThemedText>
       </Pressable>
@@ -753,6 +755,7 @@ function PolicyToggle({
   disabled: boolean;
   onValueChange: (value: boolean) => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={styles.toggleRow}>
@@ -777,7 +780,7 @@ function PolicyToggle({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   container: { gap: Spacing.four },
   flex: { flex: 1 },
   section: { gap: Spacing.two },
@@ -787,10 +790,10 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   sectionTitle: { fontSize: 15, fontWeight: "700" },
-  label: { fontSize: 14, fontWeight: "600" },
+  label: { fontSize: 13, lineHeight: 18, fontWeight: "600" },
   hint: { fontSize: 12, lineHeight: 17 },
   notice: { fontSize: 13, lineHeight: 19 },
-  inlineError: { fontSize: 12, color: BrandColors.error },
+  inlineError: { fontSize: 12, color: theme.danger },
   counter: { fontSize: 11, textAlign: "right" },
   questionBox: {
     borderRadius: BorderRadius.md,
@@ -809,8 +812,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: Spacing.two,
     borderRadius: BorderRadius.md,
+    borderWidth: 1,
     paddingHorizontal: Spacing.three,
-    paddingVertical: 2,
+    paddingVertical: 4,
   },
   optionNumber: {
     fontSize: 12,
@@ -824,8 +828,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     alignSelf: "flex-start",
     gap: Spacing.one,
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
   },
   addOptionText: {
@@ -844,9 +846,9 @@ const styles = StyleSheet.create({
     minHeight: 32,
   },
   headerIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 36,
+    height: 36,
+    borderRadius: BorderRadius.md,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -861,9 +863,9 @@ const styles = StyleSheet.create({
     minHeight: 40,
   },
   toggleIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 36,
+    height: 36,
+    borderRadius: BorderRadius.md,
     alignItems: "center",
     justifyContent: "center",
   },

@@ -32,6 +32,9 @@ public interface TaxonomyApi {
 
     boolean isCommunityActive(UUID id);
 
+    /** All active communities (up to 1,000), for discovery across origins. */
+    List<CommunityView> activeCommunities();
+
     /** Active communities for an origin country — diaspora eligibility listing. */
     List<CommunityView> communitiesForOriginCountry(UUID originCountryId);
 

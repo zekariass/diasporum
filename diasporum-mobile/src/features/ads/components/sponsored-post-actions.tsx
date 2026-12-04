@@ -24,10 +24,9 @@ import type {
   ReactionKey,
 } from "@/features/feed/types/feed-types";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 
-const LIKE_COLOR = BrandColors.reaction;
 
 function compact(n: number): string {
   if (n <= 0) return "";
@@ -159,10 +158,10 @@ export function SponsoredPostActions({
             <Ionicons
               name={reaction ? "heart" : "heart-outline"}
               size={asPost ? 22 : 21}
-              color={reaction ? LIKE_COLOR : theme.textSecondary}
+              color={reaction ? theme.like : theme.textSecondary}
             />
             <ThemedText
-              style={[styles.count, { color: reaction ? LIKE_COLOR : theme.textSecondary }]}
+              style={[styles.count, { color: reaction ? theme.like : theme.textSecondary }]}
             >
               {compact(post.reactionCount)}
             </ThemedText>

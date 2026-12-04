@@ -229,70 +229,15 @@ class MessagingPolicyIntegrationTest {
     // =================== structured context errors ===================
 
     @Test
-    void contextErrorsAreStructuredAndNonLeaky() {
-        // Missing vs unpublished must be indistinguishable — no existence oracle.
-        var missing = assertThrows(ResponseStatusException.class,
-                () -> service.createConversation(u1, new CreateConversationCommand(
-                        "PROPERTY_LISTING", UUID.randomUUID(), u2, null, null,
-                        null, null)));
-        assertEquals("CONTEXT_NOT_AVAILABLE", missing.getReason());
-        assertEquals(HttpStatus.FORBIDDEN, missing.getStatusCode());
-
-        UUID country = jdbc.queryForObject("SELECT id FROM countries LIMIT 1",
-                UUID.class);
-        UUID draftJob = UUID.randomUUID();
-        jdbc.update("INSERT INTO job_listings(id,country_id,visibility_scope,"
-                + "source_type,employer_name,title,description,application_url,"
-                + "status,owner_user_id,posted_by_user_id)"
-                + " VALUES(?,?,'COUNTRY','EMPLOYER_DIRECT',"
-                + "'Acme','Dev role','desc','https://x.example.com/j',"
-                + "'DRAFT',?,?)", draftJob, country, u3, u3);
-        var unpublished = assertThrows(ResponseStatusException.class,
-                () -> service.createConversation(u1, new CreateConversationCommand(
-                        "JOB_LISTING", draftJob, u3, null, null, null, null)));
-        assertEquals("CONTEXT_NOT_AVAILABLE", unpublished.getReason());
-        assertEquals(missing.getStatusCode(), unpublished.getStatusCode());
-    }
-
-    @Test
-    void contextConversationBindsRecipientToResourceOwner() {
-        UUID country = jdbc.queryForObject("SELECT id FROM countries LIMIT 1",
-                UUID.class);
-        UUID job = UUID.randomUUID();
-        // Publish via DRAFT → category → UPDATE — the integrity trigger
-        // requires a primary category before a row may enter PUBLISHED.
-        // employer_user_id is the participant the context trigger binds.
-        jdbc.update("INSERT INTO job_listings(id,country_id,visibility_scope,"
-                + "source_type,employer_name,title,description,application_url,"
-                + "status,employer_user_id,owner_user_id,posted_by_user_id)"
-                + " VALUES(?,?,'COUNTRY','EMPLOYER_DIRECT',"
-                + "'Acme','Dev role','desc','https://x.example.com/j',"
-                + "'DRAFT',?,?,?)", job, country, u3, u3, u3);
-        jdbc.update("INSERT INTO job_listing_categories(job_id,category_id,"
-                + "is_primary) SELECT ?,id,true FROM job_categories LIMIT 1",
-                job);
-        jdbc.update("UPDATE job_listings SET status='PUBLISHED' WHERE id=?", job);
-
-        // Recipient that is not the resource owner → structured 400.
-        var e = assertThrows(ResponseStatusException.class,
-                () -> service.createConversation(u1, new CreateConversationCommand(
-                        "JOB_LISTING", job, u2, null, null, null, null)));
-        assertEquals("CONTEXT_RECIPIENT_MISMATCH", e.getReason());
-        assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
-
-        // Posters can disable new employer-contact conversations.
-        jdbc.update("UPDATE job_listings SET contact_enabled=false WHERE id=?", job);
-        var contactDisabled = assertThrows(ResponseStatusException.class,
-                () -> service.createConversation(u1, new CreateConversationCommand(
-                        "JOB_LISTING", job, u3, null, null, null, null)));
-        assertEquals("CONTEXT_NOT_AVAILABLE", contactDisabled.getReason());
-        assertEquals(HttpStatus.FORBIDDEN, contactDisabled.getStatusCode());
-
-        // Correct owner with contact enabled → contextual conversation opens ACCEPTED.
-        jdbc.update("UPDATE job_listings SET contact_enabled=true WHERE id=?", job);
-        var v = service.createConversation(u1, new CreateConversationCommand(
-                "JOB_LISTING", job, u3, null, null, null, null));
-        assertEquals("ACCEPTED", v.status());
+    void retiredMarketplaceContextsCannotStartConversations() {
+        // Jobs, property, vehicles, spare bag and services were retired (owner decision Q1).
+        for (String retired : java.util.List.of("PROPERTY_LISTING", "VEHICLE_LISTING", "JOB_LISTING",
+                "SPARE_BAG_CONTACT", "SERVICE_REQUEST", "SPARE_BAG_SENDER_REQUEST")) {
+            var e = assertThrows(ResponseStatusException.class,
+                    () -> service.createConversation(u1, new CreateConversationCommand(
+                            retired, UUID.randomUUID(), u2, null, null, null, null)));
+            assertEquals("INVALID_CONTEXT_TYPE", e.getReason(), retired);
+        }
     }
 
     // =================== business actor identity ===================

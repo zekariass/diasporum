@@ -431,8 +431,9 @@ public class OrderService {
         if (paymentId != null) {
             String providerId = jdbc.queryForObject("SELECT COALESCE(provider_checkout_id,provider_payment_intent_id) "
                     + "FROM marketplace_payments WHERE id=?", String.class, paymentId);
-            if (payments.provider() != null && providerId != null) {
-                payments.provider().expireHostedCheckout(providerId);
+            PaymentProvider collector = payments.providerFor(paymentId);
+            if (collector != null && collector.available() && providerId != null) {
+                collector.expireHostedCheckout(providerId);
             }
             lifecycle.finalizeFailed(paymentId, "CUSTOMER_CANCELLED", null);
         }

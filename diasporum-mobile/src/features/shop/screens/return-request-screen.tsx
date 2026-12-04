@@ -30,6 +30,7 @@ import {
   type ReturnItemDraft,
 } from "../utils/returns";
 import type { SellerOrderView } from "../types/shop-types";
+import { blackAlpha, StaticColors } from '@/constants/theme';
 
 interface PhotoDraft {
   uri: string;
@@ -240,9 +241,9 @@ export default function ReturnRequestScreen() {
                   <Image source={{ uri: p.uri }} style={{ width: 76, height: 76, opacity: p.mediaId ? 1 : 0.5 }} />
                   <Pressable accessibilityLabel="Remove photo"
                     onPress={() => setPhotos((c) => c.filter((x) => x.uri !== p.uri))}
-                    style={{ position: "absolute", top: 2, right: 2, backgroundColor: "#000a",
+                    style={{ position: "absolute", top: 2, right: 2, backgroundColor: blackAlpha(0.67),
                       borderRadius: 10, padding: 2 }}>
-                    <Ionicons name="close" size={14} color="#fff" />
+                    <Ionicons name="close" size={14} color={StaticColors.white} />
                   </Pressable>
                 </View>
               ))}

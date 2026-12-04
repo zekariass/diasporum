@@ -28,6 +28,21 @@ import tools.jackson.databind.ObjectMapper;
  */
 @Service
 public class TicketFulfilmentService {
+
+    /**
+     * Whether the provider collected exactly what the order is for. Every path that
+     * confirms a paid order from a provider status checks this first (PAY-P2-5).
+     */
+    public static boolean amountMatches(TicketOrderStore.OrderRow order, TicketPaymentGateway.Intent intent) {
+        if (intent.amountMinor() < 0) {
+            // Not reported by the provider (ArifPay may omit it): the payment page carried the
+            // order total our server set, which the buyer cannot change.
+            return true;
+        }
+        return intent.amountMinor() == TicketMoney.toMinor(order.totalAmount(), order.currencyCode())
+                && order.currencyCode().equalsIgnoreCase(intent.currency());
+    }
+
     private static final Logger log = LoggerFactory.getLogger(TicketFulfilmentService.class);
     private static final ObjectMapper JSON = new ObjectMapper();
 

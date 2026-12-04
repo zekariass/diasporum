@@ -55,6 +55,8 @@ import {
   CHILDREN_PREFERENCES,
   WANTS_CHILDREN_PREFERENCES,
 } from "../types/matchmaking-options";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import { AccentColors, StaticColors, type ThemeTokens } from '@/constants/theme';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -74,10 +76,10 @@ const MIN_AGE = 18;
 const MAX_AGE = 110;
 const MAX_DISTANCE_SLIDER = 500;
 const ACCENTS = {
-  pink: "#FF4FA3",
-  blue: "#2F80ED",
-  green: "#22C55E",
-  violet: "#A020F0",
+  pink: AccentColors.pink,
+  blue: AccentColors.blue,
+  green: AccentColors.green,
+  violet: AccentColors.violet,
 } as const;
 const CHILDREN_ICONS: Record<string, IconName> = {
   ANY: "remove",
@@ -116,6 +118,7 @@ function PrefSection({
   card: string;
   children: ReactNode;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={styles.section}>
@@ -145,6 +148,7 @@ function PrefSection({
 }
 
 function CardDivider() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View
@@ -170,11 +174,12 @@ function SheetToggleRow({
   value: boolean;
   onChange: (value: boolean) => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={styles.toggleRow}>
       <View style={[styles.toggleIcon, { backgroundColor: iconBg }]}>
-        <Ionicons name={icon} size={17} color="#FFFFFF" />
+        <Ionicons name={icon} size={17} color={StaticColors.white} />
       </View>
       <View style={styles.toggleCopy}>
         <ThemedText style={styles.toggleLabel}>{label}</ThemedText>
@@ -213,6 +218,7 @@ function SheetChip({
   onPress: () => void;
   accessibilityLabel?: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const color = selected ? accent : theme.textSecondary;
   return (
@@ -245,6 +251,7 @@ export default function PreferencesScreen({
   onboarding?: boolean;
   onBack?: () => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const scheme = useColorScheme();
   const canvas = scheme === "dark" ? theme.background : theme.backgroundElement;
@@ -760,7 +767,7 @@ export default function PreferencesScreen({
                       : "location-outline"
                   }
                   size={17}
-                  color="#FFFFFF"
+                  color={StaticColors.white}
                 />
               </View>
               <View style={styles.toggleCopy}>
@@ -920,7 +927,7 @@ export default function PreferencesScreen({
                     { backgroundColor: theme.success },
                   ]}
                 >
-                  <Ionicons name="checkmark" size={56} color="#FFFFFF" />
+                  <Ionicons name="checkmark" size={56} color={StaticColors.white} />
                 </View>
                 <View style={styles.previewHeading}>
                   <ThemedText style={styles.previewTitle}>
@@ -1043,7 +1050,7 @@ export default function PreferencesScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   header: {
     flexDirection: "row",
@@ -1064,8 +1071,9 @@ const styles = StyleSheet.create({
     left: 56,
     right: 56,
     textAlign: "center",
-    fontSize: 22,
-    fontWeight: "800",
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: "600",
   },
   savePill: {
     minWidth: 56,
@@ -1107,21 +1115,16 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   sectionLabel: {
-    fontSize: 12,
-    fontWeight: "700",
-    letterSpacing: 0.8,
+    fontSize: 13,
+    fontWeight: "600",
+    letterSpacing: 0.4,
     textTransform: "uppercase",
   },
   sectionCard: {
     borderWidth: 1,
-    borderRadius: BorderRadius.xl,
+    borderRadius: BorderRadius.lg,
     padding: Spacing.three,
     gap: Spacing.three - 2,
-    shadowColor: "#7C3AED",
-    shadowOpacity: 0.05,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 1,
   },
   cardHint: { fontSize: 13, lineHeight: 18 },
   cardDivider: {
@@ -1134,9 +1137,9 @@ const styles = StyleSheet.create({
     gap: Spacing.two + 2,
   },
   toggleIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
+    width: 36,
+    height: 36,
+    borderRadius: BorderRadius.md,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1155,7 +1158,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two,
     paddingHorizontal: 14,
     borderRadius: BorderRadius.full,
-    borderWidth: 1.5,
+    borderWidth: 1,
   },
   chipLabel: { fontSize: 13, fontWeight: "600" },
   subLabel: { fontSize: 13, fontWeight: "600" },
@@ -1236,7 +1239,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
     elevation: 8,
   },
-  footerSaveLabel: { fontSize: 17, fontWeight: "800" },
+  footerSaveLabel: { fontSize: 15, fontWeight: "600" },
   footerReset: {
     flexDirection: "row",
     alignItems: "center",

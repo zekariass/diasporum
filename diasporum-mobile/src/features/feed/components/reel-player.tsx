@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useVideoPlayer, VideoView } from "expo-video";
 import type { ReelPlayerProps } from "../utils/reel-playback";
+import { StaticColors, whiteAlpha } from '@/constants/colors';
 
 /** Mounted only for the selected reel and its next neighbor. No persistent private-media cache. */
 export function ReelPlayer({
@@ -100,13 +101,13 @@ export function ReelPlayer({
         accessibilityRole="button"
         accessibilityLabel={paused || !playing ? "Play reel" : "Pause reel"}
       >
-        {paused && <Ionicons name="play" size={64} color="white" />}
+        {paused && <Ionicons name="play" size={64} color={StaticColors.white} />}
       </Pressable>
       {active && !paused && (status === "loading" || status === "idle") && (
         <View pointerEvents="none" style={styles.tap}>
           <ActivityIndicator
             size="large"
-            color="white"
+            color={StaticColors.white}
             accessibilityLabel="Loading video"
           />
         </View>
@@ -137,7 +138,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: 2,
-    backgroundColor: "rgba(255,255,255,0.2)",
+    backgroundColor: whiteAlpha(0.2),
   },
-  fill: { height: "100%", backgroundColor: "white" },
+  fill: { height: "100%", backgroundColor: StaticColors.white },
 });

@@ -21,7 +21,7 @@ import { ErrorState } from "@/shared/components/error-state";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { Sheet } from "@/shared/components/sheet";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { formatAmount } from "@/features/billing/utils/billing-format";
 import { useTicketApi } from "../hooks/use-ticket-api";
@@ -42,6 +42,7 @@ import {
 const MAX_REASON = 2000;
 
 export default function TicketOrderDetailScreen() {
+  
   const { id } = useLocalSearchParams<{ id: string }>();
   const theme = useTheme();
   const router = useRouter();
@@ -145,7 +146,7 @@ export default function TicketOrderDetailScreen() {
                 setRefreshing(true);
                 void load();
               }}
-              tintColor={BrandColors.primary}
+              tintColor={theme.brand}
             />
           }
           showsVerticalScrollIndicator={false}

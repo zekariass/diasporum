@@ -157,7 +157,8 @@ describe("PostItem translation", () => {
     );
     expect(await screen.findByText("Bonjour le monde")).toBeTruthy();
     expect(
-      screen.getByText("Translated to French · Show original"),
+      // Source language "am" is not in the mocked list, so the badge falls back to the raw code.
+      screen.getByText("Posted in AM · Original"),
     ).toBeTruthy();
     expect(screen.queryByText("Selam world")).toBeNull();
   });

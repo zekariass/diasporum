@@ -60,18 +60,18 @@ public class TicketRefundService {
     private final TicketOrderStore store;
     private final TicketFulfilmentService fulfilment;
     private final TicketLedger ledger;
-    private final TicketPaymentGateway gateway;
+    private final TicketPaymentGateways gateways;
 
     public TicketRefundService(JdbcTemplate jdbc, org.springframework.transaction.PlatformTransactionManager txManager, TicketingAccess access,
             TicketOrderStore store, TicketFulfilmentService fulfilment, TicketLedger ledger,
-            TicketPaymentGateway gateway) {
+            TicketPaymentGateways gateways) {
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txManager);
         this.access = access;
         this.store = store;
         this.fulfilment = fulfilment;
         this.ledger = ledger;
-        this.gateway = gateway;
+        this.gateways = gateways;
     }
 
     public record RefundView(UUID id, UUID orderId, UUID issuedTicketId, BigDecimal refundAmount,
@@ -90,10 +90,37 @@ public class TicketRefundService {
             throw notFound("ORDER_NOT_FOUND");
         }
         TicketedEvent e = access.requireEvent(order.eventId());
-        if (!e.cancelled()) {
-            requirePolicyAllows(e);
+        if (e.cancelled()) {
+            // The event will not happen: the buyer is owed the full amount, fee included,
+            // without waiting for the organiser to approve.
+            String why = reason == null || reason.isBlank() ? "Event cancelled" : reason;
+            return create(order, ticketIds, "EVENT_CANCELLED", why, buyer).stream()
+                    .map(r -> process(r.id())).toList();
         }
+        requirePolicyAllows(e);
         return create(order, ticketIds, "BUYER_REQUESTED", reason, buyer);
+    }
+
+    /**
+     * Refunds every still-valid ticket of one order on a cancelled event (system initiated,
+     * fee included). Safe to repeat: tickets already refunded or with an open refund are
+     * skipped. Returns the refunds created.
+     */
+    public List<RefundView> refundCancelledOrder(UUID orderId) {
+        OrderRow order = store.requireOrder(orderId);
+        TicketedEvent e = access.requireEvent(order.eventId());
+        if (!e.cancelled()) {
+            throw conflict("EVENT_NOT_CANCELLED");
+        }
+        List<UUID> refundable = jdbc.queryForList("SELECT t.id FROM issued_tickets t"
+                + " JOIN ticket_order_items i ON i.id=t.order_item_id WHERE i.order_id=? AND t.status='VALID'"
+                + " AND NOT EXISTS (SELECT 1 FROM ticket_refunds r WHERE r.issued_ticket_id=t.id"
+                + " AND r.status IN ('PENDING','APPROVED','PROCESSING'))", UUID.class, orderId);
+        if (refundable.isEmpty()) {
+            return List.of();
+        }
+        return create(order, refundable, "EVENT_CANCELLED", "Event cancelled by the organiser", null)
+                .stream().map(r -> process(r.id())).toList();
     }
 
     /** Organiser-initiated or event-cancelled refunds; auto-approved and sent immediately. */
@@ -190,7 +217,7 @@ public class TicketRefundService {
                         "refund:" + ticketId + ":" + (attempts == null ? 0 : attempts), actor,
                         "APPROVED".equals(status) ? actor : null, status));
             }
-            recomputeOrder(order.id(), actor, sourceFor(type), why);
+            recomputeOrder(order.id(), actor, actor == null ? "SYSTEM" : sourceFor(type), why);
             return out;
         });
         return ids.stream().map(this::view).toList();
@@ -258,7 +285,7 @@ public class TicketRefundService {
             jdbc.update("UPDATE ticket_refunds SET status='PROCESSING' WHERE id=?", refundId);
             OrderRow order = store.requireOrder(r.orderId());
             return new String[]{order.paymentProviderId(), r.currencyCode(),
-                r.refundAmount().toPlainString()};
+                r.refundAmount().toPlainString(), order.paymentProvider()};
         });
         if (target == null) {
             return view(refundId);
@@ -268,11 +295,17 @@ public class TicketRefundService {
             fail(refundId, "NO_PROVIDER_PAYMENT");
             return view(refundId);
         }
-        Refund result = gateway.refund("ticket-refund:" + refundId, target[0],
+        Refund result = gateways.require(target[3]).refund("ticket-refund:" + refundId, target[0],
                 TicketMoney.toMinor(new BigDecimal(target[2]), target[1]),
                 Map.of("ticket_refund_id", refundId.toString()));
         applyProviderResult(refundId, result);
         return view(refundId);
+    }
+
+    /** The provider that collected the refunded order. */
+    private TicketPaymentGateway gatewayOf(UUID refundId) {
+        return gateways.require(jdbc.queryForObject("SELECT o.payment_provider FROM ticket_refunds r"
+                + " JOIN ticket_orders o ON o.id=r.order_id WHERE r.id=?", String.class, refundId));
     }
 
     /** Webhook / reconciliation entry point keyed by the provider refund id. */
@@ -282,7 +315,7 @@ public class TicketRefundService {
         if (refundId == null) {
             return null;
         }
-        applyProviderResult(refundId, gateway.retrieveRefund(providerRefundId));
+        applyProviderResult(refundId, gatewayOf(refundId).retrieveRefund(providerRefundId));
         return refundId;
     }
 
@@ -403,18 +436,69 @@ public class TicketRefundService {
     List<UUID> stuck(int limit) {
         return jdbc.queryForList("SELECT id FROM ticket_refunds WHERE (status='APPROVED'"
                 + " AND coalesce(approved_at,created_at) < now()-interval '1 minute')"
-                + " OR (status='PROCESSING' AND created_at < now()-interval '5 minutes')"
+                + " OR (status='PROCESSING' AND created_at < now()-interval '5 minutes'"
+                // An unsent refund (no provider id) is only resent while the provider still honours
+                // its idempotency key (~24 h); after that a resend could refund twice, so it waits
+                // for a person (it stays PROCESSING and visible).
+                + " AND (provider_refund_id IS NOT NULL OR created_at > now()-interval '20 hours'))"
                 + " ORDER BY created_at LIMIT ?", UUID.class, limit);
     }
 
     /** Worker: resend APPROVED/unsent refunds, poll ones pending at the provider. */
     void reconcile(UUID refundId) {
         RefundView r = view(refundId);
+        if ("PROCESSING".equals(r.status()) && r.providerRefundId() == null && !gatewayOf(refundId).refundsAtProvider()) {
+            return; // waits for an admin to pay it out by hand (completeManually)
+        }
         if ("PROCESSING".equals(r.status()) && r.providerRefundId() != null) {
-            applyProviderResult(refundId, gateway.retrieveRefund(r.providerRefundId()));
+            applyProviderResult(refundId, gatewayOf(refundId).retrieveRefund(r.providerRefundId()));
         } else {
             process(refundId);
         }
+    }
+
+    /** Refunds on providers without a refund API that an admin still has to pay out by hand. */
+    public List<RefundView> awaitingManualPayout(UUID actor) {
+        access.requirePlatformAdmin(actor);
+        List<String> providers = gateways.withManualRefunds();
+        if (providers.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.query("SELECT " + REFUND_COLS + " FROM ticket_refunds r WHERE r.status='PROCESSING'"
+                + " AND r.provider_refund_id IS NULL AND EXISTS (SELECT 1 FROM ticket_orders o WHERE o.id=r.order_id"
+                + " AND o.payment_provider = ANY(?::text[])) ORDER BY r.created_at LIMIT 500", (rs, i) -> map(rs),
+                "{" + String.join(",", providers) + "}");
+    }
+
+    /**
+     * An admin paid the buyer back outside the provider (bank transfer, telebirr) for a provider
+     * without a refund API: records the transfer reference and completes the refund (tickets
+     * voided, organiser ledger adjusted, exactly as a provider refund would).
+     */
+    public RefundView completeManually(UUID actor, UUID refundId, String reference) {
+        access.requirePlatformAdmin(actor);
+        String ref = reference == null ? "" : reference.trim();
+        if (ref.isEmpty() || ref.length() > 200) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "MANUAL_REFUND_REFERENCE_REQUIRED");
+        }
+        RefundView r = view(refundId);
+        if (!"PROCESSING".equals(r.status()) || r.providerRefundId() != null) {
+            throw conflict("REFUND_NOT_AWAITING_MANUAL_PAYOUT");
+        }
+        if (gatewayOf(refundId).refundsAtProvider()) {
+            throw conflict("REFUND_HANDLED_BY_PROVIDER");
+        }
+        tx.executeWithoutResult(s -> {
+            if (jdbc.update("UPDATE ticket_refunds SET provider_refund_id=? WHERE id=? AND status='PROCESSING'"
+                    + " AND provider_refund_id IS NULL", "manual:" + ref, refundId) == 1) {
+                finalizeProcessed(refundId);
+                jdbc.update("INSERT INTO audit_logs(actor_user_id,actor_type,action_key,target_type,target_id,"
+                        + "metadata) VALUES(?,'ADMIN','TICKET_REFUND_PAID_MANUALLY','TICKET_REFUND',?,"
+                        + "jsonb_build_object('reference',?::text))", actor, refundId, ref);
+            }
+        });
+        return view(refundId);
     }
 
     public RefundView view(UUID refundId) {

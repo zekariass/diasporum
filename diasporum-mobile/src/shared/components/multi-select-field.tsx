@@ -20,10 +20,11 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { SearchableList } from "./searchable-list";
 import type { SelectOption } from "./select-field";
+import { blackAlpha } from '@/constants/theme';
 
 export function MultiSelectField({
   label,
@@ -52,6 +53,7 @@ export function MultiSelectField({
   required?: boolean;
   error?: string;
 }) {
+  
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
@@ -237,11 +239,11 @@ export function MultiSelectField({
                 style={[
                   styles.sheetButton,
                   styles.sheetButtonGrow,
-                  { backgroundColor: BrandColors.primary },
+                  { backgroundColor: theme.brand },
                 ]}
               >
                 <ThemedText
-                  style={[styles.sheetButtonText, { color: BrandColors.white }]}
+                  style={[styles.sheetButtonText, { color: theme.textOnBrand }]}
                 >
                   Done
                 </ThemedText>
@@ -303,7 +305,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "rgba(15,14,23,0.6)",
+    backgroundColor: blackAlpha(0.6),
   },
   sheet: {
     position: "absolute",

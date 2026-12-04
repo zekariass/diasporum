@@ -8,6 +8,7 @@
 export type ConsoleIcon =
   | "overview"
   | "ads"
+  | "moderation"
   | "billing"
   | "shop"
   | "payments"
@@ -53,6 +54,14 @@ export const CONSOLE_SECTIONS: ConsoleSection[] = [
     ready: true,
     api: "/admin/billing",
     description: "Extended-community feature entitlements per plan (read-only).",
+  },
+  {
+    segment: "moderation",
+    label: "Moderation",
+    icon: "moderation",
+    ready: true,
+    api: "/moderation/reports",
+    description: "Reported posts, comments and members: dismiss, remove, mute or ban.",
   },
   { segment: "shop", label: "Shop", icon: "shop", ready: false, api: "/admin/shop" },
   { segment: "payments", label: "Payments", icon: "payments", ready: false, api: "/admin/payments" },

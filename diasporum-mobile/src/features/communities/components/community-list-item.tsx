@@ -10,7 +10,7 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { CommunityRef } from "../types/community-targeting.types";
 import {
@@ -34,6 +34,7 @@ export function CommunityListItem({
   /** Multiple mode shows a checkbox; single mode a radio. */
   multi?: boolean;
 }) {
+  
   const theme = useTheme();
   const flags = communityFlagPair(community.slug);
   const subLabel = communitySubLabel(community);
@@ -46,7 +47,7 @@ export function CommunityListItem({
           styles.badge,
           {
             backgroundColor: selected
-              ? BrandColors.primary
+              ? theme.brand
               : theme.primarySurface,
           },
         ]}
@@ -57,7 +58,7 @@ export function CommunityListItem({
           <ThemedText
             style={[
               styles.badgeText,
-              { color: selected ? BrandColors.white : theme.primary },
+              { color: selected ? theme.textOnBrand : theme.primary },
             ]}
           >
             {communityBadgeText(community.slug, community.name)}
@@ -88,7 +89,7 @@ export function CommunityListItem({
             {
               borderColor: selected ? theme.primary : theme.border,
               backgroundColor: selected
-                ? BrandColors.primary
+                ? theme.brand
                 : "transparent",
             },
           ]}
@@ -97,7 +98,7 @@ export function CommunityListItem({
             <Ionicons
               name="checkmark"
               size={13}
-              color={BrandColors.white}
+              color={theme.textOnBrand}
             />
           ) : null}
         </View>

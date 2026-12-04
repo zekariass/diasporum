@@ -13,7 +13,8 @@ import { safeBack } from "@/core/navigation/safe-back";
 import { useSession } from "@/core/session/session-provider";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { createBusinessApi } from "../services/business-api";
@@ -33,6 +34,7 @@ function roleLabel(role: string) {
 }
 
 export default function BusinessWorkspaceScreen() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const router = useRouter();
   const { accountId } = useLocalSearchParams<{ accountId: string }>();
@@ -206,14 +208,14 @@ export default function BusinessWorkspaceScreen() {
                   <Ionicons
                     name="briefcase"
                     size={29}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                 </View>
                 <View style={styles.roleBadge}>
                   <Ionicons
                     name="shield-checkmark"
                     size={14}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                   <ThemedText style={styles.roleText}>
                     {roleLabel(workspace.role)}
@@ -230,7 +232,7 @@ export default function BusinessWorkspaceScreen() {
                 <Ionicons
                   name="storefront-outline"
                   size={16}
-                  color={BrandColors.primarySurface}
+                  color={theme.brandSubtle}
                 />
                 <ThemedText style={styles.accountMeta}>
                   {workspace.profileCount}{" "}
@@ -252,7 +254,7 @@ export default function BusinessWorkspaceScreen() {
                   <Ionicons
                     name="swap-horizontal-outline"
                     size={18}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                   <ThemedText style={styles.switchText}>
                     Switch business account
@@ -261,7 +263,7 @@ export default function BusinessWorkspaceScreen() {
                 <Ionicons
                   name="chevron-forward"
                   size={17}
-                  color={BrandColors.primary}
+                  color={theme.brand}
                 />
               </Pressable>
               {workspace.status !== "ACTIVE" && (
@@ -269,7 +271,7 @@ export default function BusinessWorkspaceScreen() {
                   <Ionicons
                     name="alert-circle-outline"
                     size={18}
-                    color={BrandColors.warning}
+                    color={theme.warning}
                   />
                   <ThemedText style={styles.suspendedText}>
                     This account is {workspace.status.toLowerCase()}. Management
@@ -463,6 +465,7 @@ function QuickAction({
   featured?: boolean;
   onPress: () => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <Pressable
@@ -476,7 +479,7 @@ function QuickAction({
           styles.quickActionIcon,
           {
             backgroundColor: featured
-              ? BrandColors.primary
+              ? theme.brand
               : theme.primarySurface,
           },
         ]}
@@ -484,7 +487,7 @@ function QuickAction({
         <Ionicons
           name={icon}
           size={23}
-          color={featured ? BrandColors.white : theme.primary}
+          color={featured ? theme.textOnBrand : theme.primary}
         />
       </View>
       <ThemedText style={styles.quickActionLabel} numberOfLines={2}>
@@ -503,6 +506,7 @@ function MetricCard({
   value: string;
   label: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View
@@ -539,6 +543,7 @@ function ManagementCard({
   trailing?: string;
   onPress?: () => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   if (!visible) return null;
   return (
@@ -598,7 +603,7 @@ function ManagementCard({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   nav: {
@@ -645,7 +650,7 @@ const styles = StyleSheet.create({
   hero: {
     borderRadius: BorderRadius.xl,
     padding: Spacing.four,
-    backgroundColor: BrandColors.primary,
+    backgroundColor: theme.brand,
     overflow: "hidden",
   },
   heroOrbLarge: {
@@ -655,7 +660,7 @@ const styles = StyleSheet.create({
     borderRadius: 95,
     right: -64,
     top: -84,
-    backgroundColor: BrandColors.primaryLight,
+    backgroundColor: theme.primaryLight,
     opacity: 0.18,
   },
   heroOrbSmall: {
@@ -665,7 +670,7 @@ const styles = StyleSheet.create({
     borderRadius: 60,
     left: -54,
     bottom: 24,
-    backgroundColor: BrandColors.primaryDark,
+    backgroundColor: theme.textOnBrandSubtle,
     opacity: 0.2,
   },
   heroTop: {
@@ -680,25 +685,25 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: BrandColors.white,
+    backgroundColor: theme.surfaceRaised,
   },
   roleBadge: {
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.one,
     borderRadius: BorderRadius.full,
-    backgroundColor: BrandColors.white,
+    backgroundColor: theme.surfaceRaised,
     paddingHorizontal: 10,
     paddingVertical: 7,
   },
   roleText: {
-    color: BrandColors.primary,
+    color: theme.brand,
     fontSize: 11,
     lineHeight: 15,
     fontWeight: "800",
   },
   accountEyebrow: {
-    color: BrandColors.primarySurface,
+    color: theme.brandSubtle,
     fontSize: 10,
     lineHeight: 14,
     fontWeight: "800",
@@ -706,7 +711,7 @@ const styles = StyleSheet.create({
     marginTop: 20,
   },
   accountName: {
-    color: BrandColors.white,
+    color: theme.textOnBrand,
     fontSize: 28,
     lineHeight: 34,
     fontWeight: "800",
@@ -720,7 +725,7 @@ const styles = StyleSheet.create({
     marginTop: Spacing.two,
   },
   accountMeta: {
-    color: BrandColors.primarySurface,
+    color: theme.brandSubtle,
     fontSize: 13,
     lineHeight: 18,
   },
@@ -730,7 +735,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     borderRadius: 14,
-    backgroundColor: BrandColors.white,
+    backgroundColor: theme.surfaceRaised,
     paddingHorizontal: 14,
     paddingVertical: 12,
     marginTop: 20,
@@ -744,20 +749,20 @@ const styles = StyleSheet.create({
   switchText: {
     fontSize: 13,
     fontWeight: "700",
-    color: BrandColors.primary,
+    color: theme.brand,
   },
   suspendedNotice: {
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two,
     borderRadius: BorderRadius.md,
-    backgroundColor: BrandColors.white,
+    backgroundColor: theme.surfaceRaised,
     padding: Spacing.three,
     marginTop: Spacing.three,
   },
   suspendedText: {
     flex: 1,
-    color: BrandColors.black,
+    color: theme.staticBlack,
     fontSize: 12,
     lineHeight: 17,
   },

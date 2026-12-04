@@ -12,11 +12,13 @@ import com.diasporum.backend.billing.internal.application.BillingCountryAdminSer
 import com.diasporum.backend.billing.internal.application.BillingSubscriptionJobs;
 import com.diasporum.backend.billing.internal.application.BillingSubscriptionService;
 import com.diasporum.backend.identity.IdentityTestSupport;
+import com.diasporum.backend.payments.internal.application.PaymentsAdminService;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -58,6 +60,7 @@ class CountryBillingIntegrationTest {
 
     @Autowired BillingCheckoutService checkout;
     @Autowired BillingCountryAdminService admin;
+    @Autowired PaymentsAdminService paymentsAdmin;
     @Autowired BillingSubscriptionService subscriptions;
     @Autowired BillingSubscriptionJobs jobs;
     @Autowired BillingApi billing;
@@ -94,9 +97,10 @@ class CountryBillingIntegrationTest {
 
         // BANK_TRANSFER is the one provider with an adapter; give it the
         // account details it needs for Ethiopia.
-        admin.updateProvider(adminUser, "BANK_TRANSFER", true,
-                "{\"accounts\":{\"ET\":{\"bankName\":\"Test Bank\","
-                        + "\"accountNumber\":\"1000123456\",\"instructions\":\"Transfer and keep the receipt.\"}}}");
+        // Provider rows are owned by the payments console (DB-A-2).
+        paymentsAdmin.updateProvider(adminUser, "BANK_TRANSFER", true, null, null,
+                Map.of("accounts", Map.of("ET", Map.of("bankName", "Test Bank",
+                        "accountNumber", "1000123456", "instructions", "Transfer and keep the receipt."))));
     }
 
     private UUID country(String name, String iso2, String iso3) {
@@ -127,6 +131,40 @@ class CountryBillingIntegrationTest {
     private CheckoutRequest prepaidRequest(UUID priceId, String idempotencyKey) {
         return new CheckoutRequest(null, null, priceId, "PREPAID", null, null, null,
                 "BANK_TRANSFER", "BANK_TRANSFER", idempotencyKey);
+    }
+
+    @Test
+    void aProviderSuspendedInThePaymentsConsoleIsNotOfferedForSubscriptions() {
+        configureEthiopiaPrepaid();
+        UUID price = silverPrepaidPrice(ethiopia, "ETB", "MONTH", 1, "300.00");
+        assertFalse(checkout.options(buyer, null).options().isEmpty());
+
+        jdbc.update("UPDATE payment_providers SET operational_status='SUSPENDED' WHERE provider_key='BANK_TRANSFER'");
+        try {
+            assertTrue(checkout.options(buyer, null).options().isEmpty());
+            var e = assertThrows(ResponseStatusException.class,
+                    () -> checkout.checkout(buyer, prepaidRequest(price, "suspended-provider")));
+            assertEquals("PAYMENT_PROVIDER_NOT_AVAILABLE", e.getReason());
+        } finally {
+            jdbc.update("UPDATE payment_providers SET operational_status='OPERATIONAL' WHERE provider_key='BANK_TRANSFER'");
+        }
+    }
+
+    @Test
+    void bankDetailsSetInThePaymentsConsoleAreWhatBillingShowsAndAreNotAudited() {
+        configureEthiopiaPrepaid();
+        UUID price = silverPrepaidPrice(ethiopia, "ETB", "MONTH", 1, "300.00");
+        paymentsAdmin.updateProvider(adminUser, "BANK_TRANSFER", null, null, null,
+                Map.of("accounts", Map.of("ET", Map.of("bankName", "Second Bank",
+                        "accountNumber", "2000999888", "instructions", "Use the new account."))));
+        var result = checkout.checkout(buyer, prepaidRequest(price, "console-config"));
+        assertEquals("2000999888", result.details().get("accountNumber"));
+        assertEquals("Use the new account.", result.instructions());
+        assertFalse(jdbc.queryForObject("SELECT string_agg(metadata::text, ' ') FROM audit_logs"
+                + " WHERE action_key='PAYMENTS_PROVIDER_UPDATED'", String.class).contains("2000999888"));
+        // A non-admin cannot change provider configuration.
+        assertEquals("PLATFORM_ADMIN_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> paymentsAdmin.updateProvider(buyer, "BANK_TRANSFER", true, null, null)).getReason());
     }
 
     /** Runs the full manual flow: checkout, submit proof, admin verifies. */
@@ -163,7 +201,7 @@ class CountryBillingIntegrationTest {
         // only and must not be offered as purchasable.
         admin.upsertCapability(adminUser, "TELEBIRR", ethiopia, true, true, false, false,
                 true, List.of("ETB"), List.of("MOBILE_MONEY"), null);
-        admin.updateProvider(adminUser, "TELEBIRR", true, null);
+        paymentsAdmin.updateProvider(adminUser, "TELEBIRR", true, null, null);
         assertEquals(1, checkout.options(buyer, null).options().size());
     }
 
@@ -450,6 +488,37 @@ class CountryBillingIntegrationTest {
     }
 
     @Test
+    void switchingToADearerPlanConvertsRemainingTimeByValue() {
+        configureEthiopiaPrepaid();
+        // Silver: 1,200 ETB a year (~3.29/day). Gold: 1,000 ETB a month (~33.33/day).
+        UUID silverYear = silverPrepaidPrice(ethiopia, "ETB", "YEAR", 1, "1200.00");
+        UUID goldMonth = admin.addPriceOption(adminUser, "GOLD", ethiopia, "ETB",
+                new BigDecimal("1000.00"), "MONTH", 1, "PREPAID");
+        payManually(silverYear, "cheap-year");
+        var gold = payManually(goldMonth, "dear-month");
+
+        Instant end = periodEnd(gold.subscriptionId());
+        Instant oneMonth = Instant.now().plus(java.time.Duration.ofDays(31));
+        // ~365 remaining days of Silver are worth ~36 days of Gold, not 365.
+        assertTrue(end.isAfter(oneMonth.plus(java.time.Duration.ofDays(20))),
+                "remaining Silver value must still be credited, was " + end);
+        assertTrue(end.isBefore(oneMonth.plus(java.time.Duration.ofDays(60))),
+                "a cheap year must not become a year of Gold, was " + end);
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM billing_audit_events"
+                + " WHERE action_key='BILLING_PLAN_SWITCH_VALUE_CONVERTED'", Integer.class));
+    }
+
+    @Test
+    void billingCountryCannotBeChosenByTheClient() {
+        configureEthiopiaPrepaid();
+        silverPrepaidPrice(ethiopia, "ETB", "MONTH", 1, "400.00");
+        assertEquals("BILLING_COUNTRY_MISMATCH", assertThrows(ResponseStatusException.class,
+                () -> checkout.options(buyer, britain)).getReason());
+        // The buyer's own country is still accepted explicitly.
+        checkout.options(buyer, ethiopia);
+    }
+
+    @Test
     void checkoutIsIdempotentAndFailsClosedOnUnconfiguredCountryOrProvider() {
         // No country policy yet.
         assertEquals("BILLING_COUNTRY_NOT_CONFIGURED",
@@ -470,7 +539,7 @@ class CountryBillingIntegrationTest {
         // An unimplemented provider is refused even when configured as enabled.
         admin.upsertCapability(adminUser, "STRIPE", ethiopia, true, true, false, true, false,
                 List.of("ETB"), List.of("CARD"), null);
-        admin.updateProvider(adminUser, "STRIPE", true, null);
+        paymentsAdmin.updateProvider(adminUser, "STRIPE", true, null, null);
         assertEquals("PAYMENT_PROVIDER_NOT_IMPLEMENTED",
                 assertThrows(ResponseStatusException.class, () -> checkout.checkout(buyer,
                         new CheckoutRequest(null, null, priceId, "PREPAID", null, null, null,

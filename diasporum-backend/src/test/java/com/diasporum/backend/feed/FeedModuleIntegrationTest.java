@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import com.diasporum.backend.moderation.internal.application.ModerationQueueService;
+import com.diasporum.backend.moderation.internal.application.ModerationQueueService.ActionCommand;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import java.util.List;
@@ -86,6 +88,7 @@ class FeedModuleIntegrationTest {
         }
     }
 
+    @Autowired ModerationQueueService queue;
     @Autowired FeedService service;
     @Autowired FeedApi api;
     @Autowired CommunityService communityService;
@@ -107,7 +110,7 @@ class FeedModuleIntegrationTest {
         // would otherwise block direct vote deletes).
         for (String t : new String[]{"idempotency_keys", "user_follows", "user_blocks",
                 "feed_posts", "feed_tags", "media_objects", "user_content_views",
-                "billing_usage_records", "community_memberships", "external_identities",
+                "moderation_actions", "reports", "user_mutes", "billing_usage_records", "billing_subscriptions", "community_memberships", "external_identities",
                 "profiles", "communities", "country_categories", "airports", "countries"}) {
             jdbc.update("DELETE FROM " + t);
         }
@@ -841,12 +844,21 @@ class FeedModuleIntegrationTest {
 
     // ---- multi-community targeting (target_mode) ----
 
+    /** Enables a metered feature on the FREE and SILVER (premium) plans. */
     private void enableFreePlanEntitlement(String featureKey) {
         jdbc.update("INSERT INTO billing_plan_entitlements(plan_id,feature_id,enabled)"
                 + " SELECT p.id,f.id,true FROM billing_plans p,billing_features f"
-                + " WHERE p.plan_key='FREE' AND f.feature_key=?"
+                + " WHERE p.plan_key IN ('FREE','SILVER') AND f.feature_key=?"
                 + " ON CONFLICT(plan_id,feature_id) DO UPDATE SET enabled=true",
                 featureKey);
+    }
+
+    /** Gives the user an active paid personal subscription. */
+    private void grantPremium(UUID userId) {
+        jdbc.update("INSERT INTO billing_subscriptions(plan_id,user_id,status,"
+                + "current_period_start,current_period_end) SELECT id,?,'ACTIVE',now(),"
+                + "now() + interval '30 days' FROM billing_plans WHERE plan_key='SILVER'",
+                userId);
     }
 
     private UUID communityB, communityDiffOrigin;
@@ -904,18 +916,88 @@ class FeedModuleIntegrationTest {
     }
 
     @Test
-    void selectedCommunitiesChargesSecondaryTargetOnly() {
+    void selectedCommunitiesRequirePremiumOnlyForNonDefaultTargets() {
         setupMultiCommunityFixtures();
-        enableFreePlanEntitlement("POST_IN_SAME_ORIGIN_COMMUNITY");
+        // Default community alone: free.
+        service.createPost(u1, community, "GENERAL", "t0", "b0", null,
+                "COMMUNITY", category, null, null, "SELECTED_COMMUNITIES",
+                List.of(community), null, null);
+        // Adding a non-default target needs an active premium subscription.
+        assertEquals("PREMIUM_REQUIRED", reason(() -> service.createPost(u1, community,
+                "GENERAL", "t", "b", null, "COMMUNITY", category, null, null,
+                "SELECTED_COMMUNITIES", List.of(community, communityB), null, null)));
+        grantPremium(u1);
         var p = service.createPost(u1, community, "GENERAL", "t", "b", null,
                 "COMMUNITY", category, null, null, "SELECTED_COMMUNITIES",
                 List.of(community, communityB), null, null);
         assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM feed_post_communities"
                 + " WHERE post_id=?", Integer.class, p.id()));
+        // One allowance unit for the one non-default community; the default one is free.
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM billing_usage_records"
-                + " WHERE user_id=? AND feature_id=(SELECT id FROM billing_features"
-                + " WHERE feature_key='POST_IN_SAME_ORIGIN_COMMUNITY')",
-                Integer.class, u1));             // community (PRIMARY) stays free
+                + " WHERE user_id=? AND target_id=?", Integer.class, u1, communityB));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM billing_usage_records"
+                + " WHERE user_id=? AND target_id=?", Integer.class, u1, community));
+    }
+
+    @Test
+    void premiumPostingInANonDefaultCommunityIsLimitedByThePlanAllowance() {
+        setupMultiCommunityFixtures();
+        grantPremium(u1);
+        jdbc.update("UPDATE billing_plan_entitlements SET quantity_limit=1 WHERE plan_id=(SELECT id"
+                + " FROM billing_plans WHERE plan_key='SILVER') AND feature_id=(SELECT id FROM"
+                + " billing_features WHERE feature_key='EXTENDED_FEED_POST_PUBLISH')");
+        try {
+            service.createPost(u1, communityB, "GENERAL", "t", "b", null, "COMMUNITY", null,
+                    null, null, "SINGLE_COMMUNITY", null, null, null);
+            assertEquals("ENTITLEMENT_QUOTA_EXCEEDED", reason(() -> service.createPost(u1, communityB,
+                    "GENERAL", "t2", "b2", null, "COMMUNITY", null, null, null,
+                    "SINGLE_COMMUNITY", null, null, null)));
+            // The default community is never limited.
+            service.createPost(u1, community, "GENERAL", "t3", "b3", null, "COMMUNITY", category,
+                    null, null, "SINGLE_COMMUNITY", null, null, null);
+        } finally {
+            jdbc.update("UPDATE billing_plan_entitlements SET quantity_limit=30 WHERE plan_id=(SELECT id"
+                    + " FROM billing_plans WHERE plan_key='SILVER') AND feature_id=(SELECT id FROM"
+                    + " billing_features WHERE feature_key='EXTENDED_FEED_POST_PUBLISH')");
+        }
+    }
+
+    @Test
+    void everyPostTypeInNonDefaultCommunityRequiresPremium() {
+        setupMultiCommunityFixtures();
+        assertEquals("PREMIUM_REQUIRED", reason(() -> service.createPost(u1, communityB,
+                "GENERAL", "t", "b", null, "COMMUNITY", null, null, null,
+                "SINGLE_COMMUNITY", null, null, null)));
+        assertEquals("PREMIUM_REQUIRED", reason(() -> service.createPost(u1, communityB,
+                "RECOMMENDATION", "t", "b", null, "COMMUNITY", null, null, null,
+                "SINGLE_COMMUNITY", null, null, null)));
+        assertEquals("PREMIUM_REQUIRED", reason(() -> service.createPoll(u1, communityB,
+                null, "Which?", List.of("A", "B"), null)));
+        assertEquals("PREMIUM_REQUIRED", reason(() -> service.createHelpPost(u1, communityB,
+                null, "OFFER", "Help", "I can help", null)));
+        // Paused or past-due subscriptions are not premium.
+        grantPremium(u1);
+        jdbc.update("UPDATE billing_subscriptions SET status='PAUSED' WHERE user_id=?", u1);
+        assertEquals("PREMIUM_REQUIRED", reason(() -> service.createPost(u1, communityB,
+                "GENERAL", "t", "b", null, "COMMUNITY", null, null, null,
+                "SINGLE_COMMUNITY", null, null, null)));
+        jdbc.update("UPDATE billing_subscriptions SET status='ACTIVE' WHERE user_id=?", u1);
+        service.createPost(u1, communityB, "GENERAL", "t", "b", null, "COMMUNITY", null,
+                null, null, "SINGLE_COMMUNITY", null, null, null);
+        service.createPoll(u1, communityB, null, "Which?", List.of("A", "B"), null);
+        service.createHelpPost(u1, communityB, null, "OFFER", "Help", "I can help", null);
+    }
+
+    @Test
+    void retargetingRequiresTheAuthorAndPremium() {
+        setupMultiCommunityFixtures();
+        var p = service.createPost(u1, community, "GENERAL", "t", "b", null,
+                "COMMUNITY", category, null, null, "SINGLE_COMMUNITY", null, null, null);
+        assertEquals("PREMIUM_REQUIRED", reason(() -> service.updatePost(u1, p.id(), null,
+                null, null, null, null, "SELECTED_COMMUNITIES",
+                List.of(community, communityB), null, null)));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM feed_posts WHERE id=?"
+                + " AND target_mode='SINGLE_COMMUNITY'", Integer.class, p.id()));
     }
 
     @Test
@@ -935,7 +1017,7 @@ class FeedModuleIntegrationTest {
     @Test
     void communityFeedResolvesSelectedCommunities() {
         setupMultiCommunityFixtures();
-        enableFreePlanEntitlement("POST_IN_SAME_ORIGIN_COMMUNITY");
+        grantPremium(u1);
         var p = service.createPost(u1, community, "GENERAL", "t", "b", null,
                 "COMMUNITY", category, null, null, "SELECTED_COMMUNITIES",
                 List.of(community, communityB), null, null);
@@ -951,6 +1033,10 @@ class FeedModuleIntegrationTest {
     @Test
     void allSameOriginFailsClosedThenSucceedsOnceConfigured() {
         setupMultiCommunityFixtures();
+        assertEquals("PREMIUM_REQUIRED", reason(() -> service.createPost(u1, community,
+                "GENERAL", "t", "b", null, "COMMUNITY", category, null, null,
+                "ALL_SAME_ORIGIN", null, null, null)));
+        grantPremium(u1);
         var denied = assertThrows(ResponseStatusException.class,
                 () -> service.createPost(u1, community, "GENERAL", "t", "b", null,
                         "COMMUNITY", category, null, null, "ALL_SAME_ORIGIN", null,
@@ -975,6 +1061,7 @@ class FeedModuleIntegrationTest {
     @Test
     void allSameCurrentCountryResolvesByDestinationCountry() {
         setupMultiCommunityFixtures();
+        grantPremium(u1);
         enableFreePlanEntitlement("TARGET_ALL_SAME_CURRENT_COUNTRY_COMMUNITIES");
         service.createPost(u1, community, "GENERAL", "t", "b", null,
                 "COMMUNITY", category, null, null, "ALL_SAME_CURRENT_COUNTRY", null,
@@ -988,8 +1075,8 @@ class FeedModuleIntegrationTest {
     @Test
     void followingFeedShowsBroadcastAndSelectedPostsAcrossCommunities() {
         setupMultiCommunityFixtures();
+        grantPremium(u1);
         enableFreePlanEntitlement("TARGET_ALL_SAME_ORIGIN_COMMUNITIES");
-        enableFreePlanEntitlement("POST_IN_SAME_ORIGIN_COMMUNITY");
         // u4: same origin as u1 (ET), never joins u1's home community.
         UUID u4 = user("f4");
         var gb = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='GB'", UUID.class);
@@ -1016,9 +1103,19 @@ class FeedModuleIntegrationTest {
         service.communityFeed(u2, community, null, null, null, 10);
         service.communityFeed(u2, community, null, null, null, 10);
         service.communityFeed(u2, community, null, null, null, 10);
-        assertEquals(3L, jdbc.queryForObject("SELECT impressions_count"
-                + " FROM feed_post_community_stats WHERE post_id=? AND community_id=?"
-                + " AND metric_date=CURRENT_DATE", Long.class, id, community));
+        // Impressions are written asynchronously (off the request path): wait for them.
+        long deadline = System.currentTimeMillis() + 5000;
+        Long count = null;
+        while (System.currentTimeMillis() < deadline) {
+            count = jdbc.query("SELECT impressions_count FROM feed_post_community_stats WHERE post_id=?"
+                    + " AND community_id=? AND metric_date=CURRENT_DATE", rs -> rs.next() ? rs.getLong(1) : null,
+                    id, community);
+            if (count != null && count >= 3) {
+                break;
+            }
+            Thread.onSpinWait();
+        }
+        assertEquals(3L, count);
     }
 
     // ---- cross-module consistency (social review) ----
@@ -1030,8 +1127,8 @@ class FeedModuleIntegrationTest {
     @Test
     void targetedPostsAreInteractableByTheAudienceThatListsThem() {
         setupMultiCommunityFixtures();
+        grantPremium(u1);
         enableFreePlanEntitlement("TARGET_ALL_SAME_ORIGIN_COMMUNITIES");
-        enableFreePlanEntitlement("POST_IN_SAME_ORIGIN_COMMUNITY");
         // u4 is PRIMARY in communityB only — never a member of u1's home community.
         UUID u4 = user("f4");
         var gb = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='GB'", UUID.class);
@@ -1115,6 +1212,53 @@ class FeedModuleIntegrationTest {
         // A revoked restriction no longer applies.
         jdbc.update("UPDATE user_mutes SET revoked_at=now() WHERE user_id=?", u2);
         assertNotNull(makePost(u2, "GENERAL"));
+    }
+
+    @Test
+    void aReportedCommentIsRemovedByAModeratorAndItsAuthorMuted() {
+        UUID post = makePost(u1, "GENERAL");
+        UUID comment = service.comment(u2, post, null, "abusive").id();
+        UUID report = service.reportComment(u1, comment, "HARASSMENT", null);
+
+        assertEquals("MODERATOR_REQUIRED", reason(() -> queue.queue(u1, community, null)));
+        jdbc.update("UPDATE community_memberships SET role='MODERATOR' WHERE user_id=? AND community_id=?",
+                u1, community);
+        var items = queue.queue(u1, community, null);
+        assertEquals(1, items.size());
+        assertEquals(u2, items.get(0).authorId());
+        assertEquals("abusive", items.get(0).excerpt());
+        // Bans are platform-wide decisions.
+        assertEquals("PLATFORM_ADMIN_REQUIRED",
+                reason(() -> queue.act(u1, report, new ActionCommand("BAN", "abuse", null))));
+
+        queue.act(u1, report, new ActionCommand("REMOVE_CONTENT", "Harassment", null));
+        assertEquals("REMOVED", jdbc.queryForObject("SELECT status::text FROM feed_post_comments WHERE id=?",
+                String.class, comment));
+        assertEquals("ACTIONED", jdbc.queryForObject("SELECT status::text FROM reports WHERE id=?",
+                String.class, report));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM moderation_actions WHERE target_id=?",
+                Integer.class, comment));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM notifications WHERE recipient_user_id=?"
+                + " AND type='MODERATION'", Integer.class, u2));
+        assertEquals("REPORT_ALREADY_RESOLVED",
+                reason(() -> queue.act(u1, report, new ActionCommand("DISMISS", "again", null))));
+
+        UUID second = service.comment(u2, post, null, "abusive again").id();
+        queue.act(u1, service.reportComment(u1, second, "SPAM", null), new ActionCommand("MUTE", "Spam", 7));
+        assertEquals("POSTING_RESTRICTED", reason(() -> service.comment(u2, post, null, "muted")));
+    }
+
+    @Test
+    void aModeratorCannotRewriteAnotherMembersPostOrJudgeTheirOwn() {
+        UUID post = makePost(u1, "GENERAL");
+        jdbc.update("UPDATE community_memberships SET role='MODERATOR' WHERE user_id=? AND community_id=?",
+                u2, community);
+        assertEquals("NOT_AUTHOR", reason(() -> service.updatePost(u2, post, "x", "rewritten", null)));
+        jdbc.update("UPDATE community_memberships SET role='MODERATOR' WHERE user_id=? AND community_id=?",
+                u1, community);
+        UUID own = service.reportPost(u2, post, "SPAM", null);
+        assertEquals("CANNOT_MODERATE_OWN_CONTENT",
+                reason(() -> queue.act(u1, own, new ActionCommand("DISMISS", "fine", null))));
     }
 
     @Test

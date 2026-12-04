@@ -841,6 +841,15 @@ public class EventService {
         if (active > 0) {
             throw conflict("EVENT_HAS_PARTICIPANTS");
         }
+        // Ticket purchases create no RSVP: an event with sold or in-flight tickets must be
+        // cancelled (which refunds buyers), never deleted out from under them.
+        Boolean ticketsOutstanding = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM issued_tickets"
+                + " WHERE event_id=? AND status IN ('VALID','CHECKED_IN')) OR EXISTS (SELECT 1"
+                + " FROM ticket_orders WHERE event_id=? AND status IN ('RESERVED','PAYMENT_PENDING'))",
+                Boolean.class, eventId, eventId);
+        if (Boolean.TRUE.equals(ticketsOutstanding)) {
+            throw conflict("EVENT_HAS_TICKETS");
+        }
         jdbc.update("UPDATE events SET status='DELETED',updated_at=now()"
                 + " WHERE id=?", eventId);
     }

@@ -69,6 +69,35 @@ public class PaymentsService implements PaymentsApi {
         return digits;
     }
 
+    @Override
+    public boolean providerOperational(String providerKey) {
+        return providerKey != null && Boolean.TRUE.equals(jdbc.query("SELECT is_active AND operational_status<>"
+                + "'SUSPENDED' FROM payment_providers WHERE provider_key=?", rs -> rs.next() ? rs.getBoolean(1) : false,
+                providerKey.trim().toUpperCase()));
+    }
+
+    @Override
+    public boolean providerSuspended(String providerKey) {
+        return providerKey != null && Boolean.TRUE.equals(jdbc.query("SELECT operational_status='SUSPENDED' "
+                + "FROM payment_providers WHERE provider_key=?", rs -> rs.next() ? rs.getBoolean(1) : false,
+                providerKey.trim().toUpperCase()));
+    }
+
+    @Override
+    public boolean providerRegistered(String providerKey) {
+        return providerKey != null && !jdbc.queryForList("SELECT 1 FROM payment_providers WHERE provider_key=?",
+                Integer.class, providerKey.trim().toUpperCase()).isEmpty();
+    }
+
+    @Override
+    public java.util.Optional<String> providerConfig(String providerKey) {
+        if (providerKey == null) {
+            return java.util.Optional.empty();
+        }
+        return jdbc.queryForList("SELECT config::text FROM payment_providers WHERE provider_key=?",
+                String.class, providerKey.trim().toUpperCase()).stream().findFirst();
+    }
+
     // ------------------------------------------------------------------ collection
 
     @Override

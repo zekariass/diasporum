@@ -34,7 +34,8 @@ import { LoadingScreen } from "@/shared/components/loading-screen";
 import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
 import { createEventApi } from "../services/event-api";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import { type ThemeTokens, blackAlpha } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -66,6 +67,7 @@ const REPORT_REASONS = [
 ] as const;
 
 export default function EventDetailScreen() {
+  const s = useThemedStyles(createS);
   const { id } = useLocalSearchParams<{ id: string }>();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -505,7 +507,7 @@ export default function EventDetailScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={refresh}
-            tintColor={BrandColors.primary}
+            tintColor={theme.brand}
           />
         }
         showsVerticalScrollIndicator={false}
@@ -522,13 +524,13 @@ export default function EventDetailScreen() {
             style={s.cover}
           />
           <LinearGradient
-            colors={["rgba(0,0,0,0.45)", "transparent"]}
+            colors={[blackAlpha(0.45), "transparent"]}
             style={s.coverScrim}
             pointerEvents="none"
           />
           {fewSpotsLeft && (
             <View style={s.urgencyBadge}>
-              <Ionicons name="flame" size={11} color="#3F6212" />
+              <Ionicons name="flame" size={11} color={theme.success} />
               <ThemedText style={s.urgencyText}>Few spots left</ThemedText>
             </View>
           )}
@@ -537,7 +539,7 @@ export default function EventDetailScreen() {
               <Ionicons
                 name="globe-outline"
                 size={11}
-                color={BrandColors.white}
+                color={theme.staticWhite}
               />
               <ThemedText style={s.scopeBadgeText}>Country-wide</ThemedText>
             </View>
@@ -550,22 +552,22 @@ export default function EventDetailScreen() {
           {/* Status banners */}
           {cancelled && (
             <View
-              style={[s.banner, { backgroundColor: BrandColors.errorSurface }]}
+              style={[s.banner, { backgroundColor: theme.dangerSubtle }]}
             >
               <Ionicons
                 name="alert-circle"
                 size={18}
-                color={BrandColors.error}
+                color={theme.danger}
               />
               <View style={s.bannerText}>
                 <ThemedText
-                  style={[s.bannerTitle, { color: BrandColors.error }]}
+                  style={[s.bannerTitle, { color: theme.danger }]}
                 >
                   Cancelled
                 </ThemedText>
                 {e.cancelReason ? (
                   <ThemedText
-                    style={[s.bannerBody, { color: BrandColors.error }]}
+                    style={[s.bannerBody, { color: theme.danger }]}
                   >
                     {e.cancelReason}
                   </ThemedText>
@@ -577,16 +579,16 @@ export default function EventDetailScreen() {
             <View
               style={[
                 s.banner,
-                { backgroundColor: BrandColors.warningSurface },
+                { backgroundColor: theme.warningSubtle },
               ]}
             >
               <Ionicons
                 name="eye-off-outline"
                 size={18}
-                color={BrandColors.warning}
+                color={theme.warning}
               />
               <ThemedText
-                style={[s.bannerTitle, { color: BrandColors.warning }]}
+                style={[s.bannerTitle, { color: theme.warning }]}
               >
                 Draft — only you can see this event
               </ThemedText>
@@ -729,7 +731,7 @@ export default function EventDetailScreen() {
                   <Ionicons
                     name="open-outline"
                     size={14}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                 </Pressable>
               </InfoRow>
@@ -764,8 +766,8 @@ export default function EventDetailScreen() {
                         {
                           width: `${Math.round(capacityFill * 100)}%`,
                           backgroundColor: fewSpotsLeft
-                            ? BrandColors.warning
-                            : BrandColors.primary,
+                            ? theme.warning
+                            : theme.brand,
                         },
                       ]}
                     />
@@ -805,7 +807,7 @@ export default function EventDetailScreen() {
                   <Ionicons
                     name="chevron-forward"
                     size={14}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                 </Pressable>
               )}
@@ -834,22 +836,18 @@ export default function EventDetailScreen() {
           {ticketed && (
             <View style={s.section}>
               <ThemedText style={s.sectionTitle}>Tickets</ThemedText>
-              <View
-                style={[
-                  s.ticketList,
-                  { borderColor: theme.border, backgroundColor: theme.backgroundElement },
-                ]}
-              >
-                {ticketTypes.map((t, i) => {
+              <View style={s.ticketList}>
+                {ticketTypes.map((t) => {
                   const a = availability(t);
                   return (
                     <View
                       key={t.id}
                       style={[
                         s.ticketRow,
-                        i > 0 && {
-                          borderTopWidth: StyleSheet.hairlineWidth,
-                          borderTopColor: theme.border,
+                        {
+                          borderColor: theme.borderDefault,
+                          backgroundColor: theme.surface,
+                          opacity: a.kind === "available" ? 1 : 0.7,
                         },
                       ]}
                     >
@@ -891,7 +889,7 @@ export default function EventDetailScreen() {
               <ThemedText style={s.sectionTitle}>Are you going?</ThemedText>
               {actionError && (
                 <ThemedText
-                  style={[s.actionError, { color: BrandColors.error }]}
+                  style={[s.actionError, { color: theme.danger }]}
                 >
                   {actionError}
                 </ThemedText>
@@ -1008,7 +1006,7 @@ export default function EventDetailScreen() {
               </View>
               {actionError && rsvpBlocked && (
                 <ThemedText
-                  style={[s.actionError, { color: BrandColors.error }]}
+                  style={[s.actionError, { color: theme.danger }]}
                 >
                   {actionError}
                 </ThemedText>
@@ -1019,7 +1017,7 @@ export default function EventDetailScreen() {
           {/* Errors for non-manager actions (save, report, share, calendar)
               surface here — the RSVP box is hidden once RSVP is blocked. */}
           {!detail.canManage && rsvpBlocked && actionError && (
-            <ThemedText style={[s.actionError, { color: BrandColors.error }]}>
+            <ThemedText style={[s.actionError, { color: theme.danger }]}>
               {actionError}
             </ThemedText>
           )}
@@ -1084,18 +1082,18 @@ export default function EventDetailScreen() {
             style={({ pressed }) => [
               s.ticketBarBtn,
               {
-                backgroundColor: canBuy ? theme.primary : theme.backgroundSelected,
+                backgroundColor: canBuy ? theme.brand : theme.selected,
                 opacity: pressed ? 0.9 : 1,
               },
             ]}
           >
             {resumeBusy ? (
-              <ActivityIndicator size="small" color={BrandColors.white} />
+              <ActivityIndicator size="small" color={theme.textOnBrand} />
             ) : (
               <ThemedText
                 style={[
                   s.ticketBarBtnText,
-                  { color: canBuy ? BrandColors.white : theme.textSecondary },
+                  { color: canBuy ? theme.textOnBrand : theme.textSecondary },
                 ]}
               >
                 {soldOut ? "Sold out" : "Get tickets"}
@@ -1130,7 +1128,7 @@ export default function EventDetailScreen() {
           accessibilityLabel="Go back"
           style={s.navBtn}
         >
-          <Ionicons name="chevron-back" size={22} color={BrandColors.white} />
+          <Ionicons name="chevron-back" size={22} color={theme.staticWhite} />
         </Pressable>
         <View style={s.navActions}>
           {!isDraft && (
@@ -1144,7 +1142,7 @@ export default function EventDetailScreen() {
               <Ionicons
                 name="share-social-outline"
                 size={19}
-                color={BrandColors.white}
+                color={theme.staticWhite}
               />
             </Pressable>
           )}
@@ -1160,7 +1158,7 @@ export default function EventDetailScreen() {
             <Ionicons
               name={detail.saved ? "heart" : "heart-outline"}
               size={19}
-              color={detail.saved ? BrandColors.primary : BrandColors.white}
+              color={detail.saved ? theme.brand : theme.staticWhite}
             />
           </Pressable>
         </View>
@@ -1176,6 +1174,7 @@ function InfoRow({
   icon: React.ComponentProps<typeof Ionicons>["name"];
   children: React.ReactNode;
 }) {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   return (
     <View style={s.infoRow}>
@@ -1192,6 +1191,7 @@ function InfoRow({
 
 /** Raised card that straddles the cover's bottom edge — the "NOV 20" tile. */
 function DateBadge({ day, month }: { day: string; month: string }) {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   return (
     <View
@@ -1211,6 +1211,7 @@ function DateBadge({ day, month }: { day: string; month: string }) {
 }
 
 function RowDivider() {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   return <View style={[s.rowDivider, { backgroundColor: theme.border }]} />;
 }
@@ -1226,6 +1227,8 @@ function RsvpBtn({
   busy: boolean;
   onPress: () => void;
 }) {
+  const theme = useTheme();
+  const s = useThemedStyles(createS);
   return (
     <Pressable
       onPress={onPress}
@@ -1235,12 +1238,12 @@ function RsvpBtn({
       accessibilityState={{ selected: active, disabled: busy }}
       style={[
         s.segBtn,
-        active && { backgroundColor: BrandColors.primary },
+        active && { backgroundColor: theme.brand },
         busy && { opacity: 0.6 },
       ]}
     >
       <ThemedText
-        style={[s.segBtnText, active && { color: BrandColors.white }]}
+        style={[s.segBtnText, active && { color: theme.textOnBrand }]}
       >
         {busy ? "…" : label}
       </ThemedText>
@@ -1259,6 +1262,7 @@ function ManageBtn({
   onPress: () => void;
   danger?: boolean;
 }) {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   return (
     <Pressable
@@ -1269,7 +1273,7 @@ function ManageBtn({
         s.manageBtn,
         {
           backgroundColor: danger
-            ? BrandColors.errorSurface
+            ? theme.dangerSubtle
             : theme.backgroundElement,
         },
       ]}
@@ -1277,10 +1281,10 @@ function ManageBtn({
       <Ionicons
         name={icon}
         size={15}
-        color={danger ? BrandColors.error : theme.text}
+        color={danger ? theme.danger : theme.text}
       />
       <ThemedText
-        style={[s.manageBtnText, danger && { color: BrandColors.error }]}
+        style={[s.manageBtnText, danger && { color: theme.danger }]}
       >
         {label}
       </ThemedText>
@@ -1288,23 +1292,20 @@ function ManageBtn({
   );
 }
 
-const s = StyleSheet.create({
+const createS = (theme: ThemeTokens) => StyleSheet.create({
   flexOne: { flex: 1 },
-  ticketList: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: BorderRadius.lg,
-    overflow: "hidden",
-  },
+  ticketList: { gap: Spacing.two },
   ticketRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 14,
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.three,
   },
-  ticketName: { fontSize: 15, fontWeight: "800", lineHeight: 20 },
-  ticketAvail: { fontSize: 13, fontWeight: "600", lineHeight: 18 },
-  ticketPrice: { fontSize: 16, fontWeight: "800" },
+  ticketName: { fontSize: 15, fontWeight: "600", lineHeight: 20 },
+  ticketAvail: { fontSize: 13, fontWeight: "400", lineHeight: 18 },
+  ticketPrice: { fontSize: 15, fontWeight: "600" },
   ticketBar: {
     position: "absolute",
     left: 0,
@@ -1317,14 +1318,14 @@ const s = StyleSheet.create({
     paddingTop: Spacing.three,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  ticketBarPrice: { fontSize: 18, fontWeight: "800", lineHeight: 23 },
+  ticketBarPrice: { fontSize: 17, fontWeight: "700", lineHeight: 22 },
   ticketBarSub: { fontSize: 13, lineHeight: 18 },
   ticketBarBtn: {
     borderRadius: BorderRadius.full,
     paddingHorizontal: Spacing.four,
     paddingVertical: 14,
   },
-  ticketBarBtnText: { fontSize: 16, fontWeight: "800" },
+  ticketBarBtnText: { fontSize: 15, fontWeight: "600" },
   root: { flex: 1 },
   scroll: { flex: 1 },
   floatingHeader: {
@@ -1344,7 +1345,7 @@ const s = StyleSheet.create({
     borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(17,24,39,0.45)",
+    backgroundColor: blackAlpha(0.45),
   },
   coverWrap: { position: "relative" },
   cover: { width: "100%", aspectRatio: 4 / 3 },
@@ -1363,12 +1364,12 @@ const s = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     borderRadius: BorderRadius.sm,
-    backgroundColor: "#D9F99D",
+    backgroundColor: theme.successSubtle,
     paddingHorizontal: Spacing.two,
     paddingVertical: 4,
   },
   urgencyText: {
-    color: "#3F6212",
+    color: theme.success,
     fontSize: 11,
     fontWeight: "800",
     letterSpacing: 0.4,
@@ -1382,12 +1383,12 @@ const s = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     borderRadius: BorderRadius.sm,
-    backgroundColor: "rgba(17,24,39,0.72)",
+    backgroundColor: blackAlpha(0.72),
     paddingHorizontal: Spacing.two,
     paddingVertical: 4,
   },
   scopeBadgeText: {
-    color: BrandColors.white,
+    color: theme.textOnBrand,
     fontSize: 10,
     fontWeight: "700",
   },
@@ -1400,7 +1401,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
-    shadowColor: BrandColors.black,
+    shadowColor: theme.staticBlack,
     shadowOpacity: 0.12,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 3 },
@@ -1426,10 +1427,10 @@ const s = StyleSheet.create({
   bannerBody: { fontSize: 13, marginTop: 2 },
   titleBlock: { gap: 12 },
   title: {
-    fontSize: 24,
-    fontWeight: "800",
-    lineHeight: 30,
-    letterSpacing: -0.3,
+    fontSize: 28,
+    fontWeight: "700",
+    lineHeight: 34,
+    letterSpacing: -0.6,
   },
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   chip: {
@@ -1485,7 +1486,7 @@ const s = StyleSheet.create({
     gap: 4,
     marginTop: 2,
   },
-  link: { fontSize: 15, color: BrandColors.primary, flexShrink: 1 },
+  link: { fontSize: 15, color: theme.brand, flexShrink: 1 },
   rowDivider: { height: StyleSheet.hairlineWidth, marginLeft: 40 },
   capacityBlock: { marginTop: Spacing.two, gap: 6 },
   capacityTrack: { height: 6, borderRadius: 3, overflow: "hidden" },
@@ -1500,7 +1501,7 @@ const s = StyleSheet.create({
   seeAllText: {
     fontSize: 13,
     fontWeight: "600",
-    color: BrandColors.primary,
+    color: theme.brand,
   },
   section: { gap: Spacing.three },
   sectionTitle: { fontSize: 16, fontWeight: "700" },
@@ -1521,7 +1522,7 @@ const s = StyleSheet.create({
   waitlistNote: { fontSize: 13 },
   removeRsvp: {
     fontSize: 13,
-    color: BrandColors.primary,
+    color: theme.brand,
     fontWeight: "600",
     textAlign: "center",
     paddingVertical: Spacing.one,

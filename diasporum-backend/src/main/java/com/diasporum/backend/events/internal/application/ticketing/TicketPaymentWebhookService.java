@@ -38,25 +38,28 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class TicketPaymentWebhookService {
     private static final Logger log = LoggerFactory.getLogger(TicketPaymentWebhookService.class);
-    private static final String PROVIDER = TicketPaymentGateway.PROVIDER_KEY;
+    /** This endpoint receives Stripe events only (Stripe signatures, Stripe object shapes). */
+    static final String PROVIDER = "STRIPE";
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final StripeWebhookVerifier verifier;
-    private final TicketPaymentGateway gateway;
+    private final TicketPaymentGateways gateways;
     private final TicketOrderStore store;
     private final TicketOrderService orders;
     private final TicketFulfilmentService fulfilment;
     private final TicketRefundService refunds;
+    private final TicketDisputeService disputes;
 
     public TicketPaymentWebhookService(JdbcTemplate jdbc, org.springframework.transaction.PlatformTransactionManager txManager,
-            StripeWebhookVerifier verifier, TicketPaymentGateway gateway, TicketOrderStore store,
+            StripeWebhookVerifier verifier, TicketPaymentGateways gateways, TicketOrderStore store,
             TicketOrderService orders, TicketFulfilmentService fulfilment,
-            TicketRefundService refunds) {
+            TicketRefundService refunds, TicketDisputeService disputes) {
+        this.disputes = disputes;
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txManager);
         this.verifier = verifier;
-        this.gateway = gateway;
+        this.gateways = gateways;
         this.store = store;
         this.orders = orders;
         this.fulfilment = fulfilment;
@@ -114,21 +117,27 @@ public class TicketPaymentWebhookService {
             case "payment_intent.canceled" -> paymentCanceled(objectId);
             case "refund.created", "refund.updated", "refund.failed" -> refundUpdated(List.of(objectId));
             case "charge.refunded" -> refundUpdated(chargeRefundIds(object));
+            case "charge.dispute.created" -> fromDispute(disputes.opened(object));
+            case "charge.dispute.closed" -> fromDispute(disputes.closed(object));
             default -> Result.ignored("unhandled event type");
         };
     }
 
+    private static Result fromDispute(TicketDisputeService.Outcome o) {
+        return new Result(o.status(), o.orderId(), null, o.detail());
+    }
+
     private Result paymentSucceeded(String paymentIntentId) {
-        OrderRow order = paymentIntentId == null ? null : store.byPaymentIntent(paymentIntentId);
+        OrderRow order = paymentIntentId == null ? null : store.byPaymentIntent(PROVIDER, paymentIntentId);
         if (order == null) {
             return Result.ignored("no ticket order for payment intent");
         }
-        Intent intent = gateway.retrieve(paymentIntentId);
+        Intent intent = gateways.require(PROVIDER).retrieve(paymentIntentId);
         if (!intent.succeeded()) {
             return new Result("IGNORED", order.id(), null, "intent status " + intent.status());
         }
         long expected = TicketMoney.toMinor(order.totalAmount(), order.currencyCode());
-        if (intent.amountMinor() != expected || !order.currencyCode().equalsIgnoreCase(intent.currency())) {
+        if (!TicketFulfilmentService.amountMatches(order, intent)) {
             log.error("Ticket order {} amount mismatch: expected {} {}, provider {} {}", order.id(),
                     expected, order.currencyCode(), intent.amountMinor(), intent.currency());
             return new Result("FAILED", order.id(), null, "AMOUNT_MISMATCH");
@@ -138,11 +147,11 @@ public class TicketPaymentWebhookService {
     }
 
     private Result paymentFailed(String paymentIntentId) {
-        OrderRow order = paymentIntentId == null ? null : store.byPaymentIntent(paymentIntentId);
+        OrderRow order = paymentIntentId == null ? null : store.byPaymentIntent(PROVIDER, paymentIntentId);
         if (order == null) {
             return Result.ignored("no ticket order for payment intent");
         }
-        Intent intent = gateway.retrieve(paymentIntentId);
+        Intent intent = gateways.require(PROVIDER).retrieve(paymentIntentId);
         tx.executeWithoutResult(s -> jdbc.update("UPDATE ticket_orders SET payment_method_summary=?"
                 + " WHERE id=? AND status='PAYMENT_PENDING'", truncate60(intent.paymentMethodSummary()),
                 order.id()));
@@ -151,11 +160,11 @@ public class TicketPaymentWebhookService {
     }
 
     private Result paymentCanceled(String paymentIntentId) {
-        OrderRow order = paymentIntentId == null ? null : store.byPaymentIntent(paymentIntentId);
+        OrderRow order = paymentIntentId == null ? null : store.byPaymentIntent(PROVIDER, paymentIntentId);
         if (order == null) {
             return Result.ignored("no ticket order for payment intent");
         }
-        Intent intent = gateway.retrieve(paymentIntentId);
+        Intent intent = gateways.require(PROVIDER).retrieve(paymentIntentId);
         if (!intent.canceled()) {
             return new Result("IGNORED", order.id(), null, "intent status " + intent.status());
         }

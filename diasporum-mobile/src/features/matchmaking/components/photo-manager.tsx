@@ -19,6 +19,7 @@ import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { pickAndUploadMatchmakingPhotos } from "../services/matchmaking-media-api";
 import { matchmakingError } from "../services/matchmaking-errors";
 import { useSession } from "@/core/session/session-provider";
+import { StaticColors, blackAlpha } from '@/constants/theme';
 
 /**
  * Shared gallery manager used by onboarding and profile editing — photo
@@ -175,7 +176,7 @@ export function MatchmakingPhotoManager({
                       icon={photo.isPrimary ? "star" : "star-outline"}
                       label={photo.isPrimary ? "Primary photo" : "Make primary"}
                       disabled={disabled || busy || photo.isPrimary}
-                      color="#fff"
+                      color={StaticColors.white}
                       onPress={() =>
                         void run(() => api.setPrimaryPhoto(photo.id))
                       }
@@ -184,7 +185,7 @@ export function MatchmakingPhotoManager({
                       icon="chevron-back"
                       label="Move photo earlier"
                       disabled={disabled || busy || globalIndex === 0}
-                      color="#fff"
+                      color={StaticColors.white}
                       onPress={() => move(photo, -1)}
                     />
                     <IconAction
@@ -193,14 +194,14 @@ export function MatchmakingPhotoManager({
                       disabled={
                         disabled || busy || globalIndex === photos.length - 1
                       }
-                      color="#fff"
+                      color={StaticColors.white}
                       onPress={() => move(photo, 1)}
                     />
                     <IconAction
                       icon="trash-outline"
                       label="Remove photo"
                       disabled={disabled || busy}
-                      color="#fff"
+                      color={StaticColors.white}
                       onPress={() => remove(photo)}
                     />
                   </View>
@@ -322,7 +323,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
-  primaryBadgeText: { color: "#fff", fontSize: 10, fontWeight: "700" },
+  primaryBadgeText: { color: StaticColors.white, fontSize: 10, fontWeight: "700" },
   cellActions: {
     position: "absolute",
     left: 0,
@@ -331,7 +332,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-around",
     paddingVertical: 5,
-    backgroundColor: "rgba(0,0,0,0.45)",
+    backgroundColor: blackAlpha(0.45),
   },
   action: { padding: 4 },
   actionPressed: { opacity: 0.5 },

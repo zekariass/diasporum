@@ -76,7 +76,8 @@ public class BillingSubscriptionService {
 
         Term term = Term.of(price);
         if ("INCOMPLETE".equals(subscription.status())) {
-            return activateNewTerm(order.userId(), subscription, term, orderId, providerBillingId);
+            return activateNewTerm(order.userId(), subscription, term, price, orderId,
+                    providerBillingId);
         }
         if (isLive(subscription.status())) {
             return extendExistingTerm(subscription, term, orderId);
@@ -86,23 +87,25 @@ public class BillingSubscriptionService {
         // retired between checkout and payment (an expired hold, or an
         // arrangement switch that landed first). Starting a new term on it is
         // still correct — the customer paid for one.
-        return activateNewTerm(order.userId(), subscription, term, orderId, providerBillingId);
+        return activateNewTerm(order.userId(), subscription, term, price, orderId,
+                providerBillingId);
     }
 
     /**
      * Activates a subscription that is not yet live, superseding whatever was
-     * live for the same owner. Any unexpired time on the superseded row is
-     * carried into the new term, so a voluntary prepaid-to-recurring switch
-     * costs the subscriber nothing they already paid for.
+     * live for the same owner. Unexpired time on the superseded row is carried
+     * into the new term: one for one when the plan is the same (an arrangement
+     * switch costs the subscriber nothing), converted by value when the plan
+     * changes (PAY-P1-2: a cheap year must not turn into a year of a dearer plan).
      */
     private SubscriptionView activateNewTerm(UUID userId, SubscriptionView subscription,
-            Term term, UUID orderId, String providerBillingId) {
+            Term term, PriceOption newPrice, UUID orderId, String providerBillingId) {
         var superseded = purchases.liveSubscription(userId)
                 .filter(live -> !live.id().equals(subscription.id()));
         java.time.Instant anchor = null;
         if (superseded.isPresent()) {
             var previous = superseded.get();
-            anchor = previous.currentPeriodEnd();
+            anchor = carriedOverAnchor(userId, previous, subscription, newPrice);
             // Remove the previous row from the one-live-subscription index
             // before the new row enters it.
             purchases.supersede(previous.id());
@@ -117,6 +120,60 @@ public class BillingSubscriptionService {
                 subscription.id(), json("arrangement", subscription.billingArrangement(),
                         "orderId", orderId.toString(), "planKey", subscription.planKey()));
         return reload(subscription.id());
+    }
+
+    /**
+     * Where the new term starts counting from. Same plan: the old period end. Different
+     * plan: now plus the remaining time scaled by the ratio of the two plans' daily prices
+     * (an upgrade gets proportionally less time, a downgrade more). When the old price
+     * cannot be compared (missing, free, other currency) nothing is carried over and the
+     * case is audited so support can credit the customer.
+     */
+    private java.time.Instant carriedOverAnchor(UUID userId, SubscriptionView previous,
+            SubscriptionView next, PriceOption newPrice) {
+        java.time.Instant now = java.time.Instant.now();
+        java.time.Instant end = previous.currentPeriodEnd();
+        if (end == null || !end.isAfter(now)) {
+            return null;
+        }
+        if (previous.planId().equals(next.planId())) {
+            return end;
+        }
+        PriceOption oldPrice = previous.sourceOrderId() == null ? null
+                : purchases.order(previous.sourceOrderId())
+                        .map(BillingPurchaseRepository.PaidOrder::planPriceId)
+                        .flatMap(config::purchasedPriceById).orElse(null);
+        java.math.BigDecimal oldPerDay = perDay(oldPrice);
+        java.math.BigDecimal newPerDay = perDay(newPrice);
+        if (oldPerDay == null || newPerDay == null
+                || !oldPrice.currencyCode().equals(newPrice.currencyCode())) {
+            purchases.audit(userId, "BILLING_PLAN_SWITCH_VALUE_NOT_CONVERTED", "BILLING_SUBSCRIPTION",
+                    previous.id(), json("remainingUntil", end.toString(), "replacedBy", next.id().toString()));
+            return null;
+        }
+        long remaining = java.time.Duration.between(now, end).getSeconds();
+        long converted = java.math.BigDecimal.valueOf(remaining).multiply(oldPerDay)
+                .divide(newPerDay, 0, java.math.RoundingMode.DOWN).longValue();
+        purchases.audit(userId, "BILLING_PLAN_SWITCH_VALUE_CONVERTED", "BILLING_SUBSCRIPTION",
+                previous.id(), json("remainingSeconds", Long.toString(remaining),
+                        "convertedSeconds", Long.toString(converted), "replacedBy", next.id().toString()));
+        return now.plusSeconds(converted);
+    }
+
+    /** Price per day of a measurable paid term, or null when it cannot be compared. */
+    private static java.math.BigDecimal perDay(PriceOption price) {
+        if (price == null || price.amount() == null || price.amount().signum() <= 0) {
+            return null;
+        }
+        Term t;
+        try {
+            t = Term.of(price);
+        } catch (RuntimeException e) {
+            return null;
+        }
+        int days = t.years() * 365 + t.months() * 30;
+        return days <= 0 ? null
+                : price.amount().divide(java.math.BigDecimal.valueOf(days), 10, java.math.RoundingMode.HALF_UP);
     }
 
     /** A renewal of the same prepaid subscription: one row, many terms. */

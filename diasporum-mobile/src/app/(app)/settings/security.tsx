@@ -12,6 +12,7 @@ import { ThemedView } from '@/components/themed-view';
 import { AdPreferencesSection } from '@/features/ads/components/ad-preferences-section';
 import { FormInput } from '@/shared/components/form-input';
 import { PrimaryButton } from '@/shared/components/primary-button';
+import { AppearanceSetting } from '@/shared/components/appearance-setting';
 import { useAuth } from '@/core/auth/auth-provider';
 import { createApiClient } from '@/core/api/api-client';
 import { createAuthApi } from '@/features/authentication/services/auth-api';
@@ -22,11 +23,15 @@ import {
 } from '@/features/authentication/services/provider-signin';
 import { ApiError } from '@/core/api/api-error';
 import type { SessionView } from '@/core/auth/auth-types';
-import { BrandColors } from '@/shared/theme/colors';
+
 import { Spacing } from '@/shared/theme/spacing';
 import { useTheme } from '@/hooks/use-theme';
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 
 export default function SecurityScreen() {
+  const styles = useThemedStyles(createStyles);
+  
   const theme = useTheme();
   const auth = useAuth();
   const api = React.useMemo(() => createAuthApi(createApiClient({ authContext: auth })), [auth]);
@@ -144,6 +149,32 @@ export default function SecurityScreen() {
       },
     ]);
 
+  const deleteAccount = () =>
+    Alert.alert(
+      'Delete your account?',
+      'You will be signed out everywhere. Your profile, posts, dating profile and messages '
+        + 'will be permanently erased after 30 days. Sign in again before then to cancel. '
+        + 'Orders and tickets are kept anonymised where the law requires it.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete account', style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setBusy('delete'); setError(null); setNotice(null);
+              try {
+                await api.requestAccountDeletion();
+                // The server has already revoked every session, this one included.
+                void auth.logout();
+              } catch (e) {
+                setError(msg(e, 'Could not delete your account. Please try again.'));
+              } finally { setBusy(null); }
+            })();
+          },
+        },
+      ],
+    );
+
   const currentSid = auth.authState.status === 'authenticated'
     ? auth.authState.user.sessionId : null;
 
@@ -154,8 +185,10 @@ export default function SecurityScreen() {
           <NavLeading back>
             <ThemedText type="title">Account &amp; Security</ThemedText>
           </NavLeading>
-          {notice ? <ThemedText style={[styles.notice, { color: BrandColors.primary }]}>{notice}</ThemedText> : null}
+          {notice ? <ThemedText style={[styles.notice, { color: theme.brand }]}>{notice}</ThemedText> : null}
           {error ? <ThemedText style={styles.error}>{error}</ThemedText> : null}
+
+          <AppearanceSetting />
 
           <ThemedText type="subtitle">Change password</ThemedText>
           <FormInput label="Current password" value={curPw} onChangeText={setCurPw} secureTextEntry />
@@ -210,23 +243,32 @@ export default function SecurityScreen() {
             disabled={busy !== null} />
           <PrimaryButton label="Sign out of all sessions" variant="secondary"
             onPress={logoutAll} loading={busy === 'all'} disabled={busy !== null} />
+
+          <ThemedText type="subtitle">Delete account</ThemedText>
+          <ThemedText style={styles.note}>
+            Permanently delete your Diasporum account and personal data. You have 30 days to
+            change your mind by signing in again.
+          </ThemedText>
+          <PrimaryButton label="Delete my account" variant="danger" onPress={deleteAccount}
+            loading={busy === 'delete'} disabled={busy !== null}
+            accessibilityHint="Opens a confirmation before your account is scheduled for deletion" />
         </ScrollView>
       </SafeAreaView>
     </ThemedView>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   scroll: { padding: Spacing.four, gap: Spacing.three, paddingBottom: Spacing.six },
   row: { flexDirection: 'row', gap: Spacing.two },
   notice: { textAlign: 'center' },
-  error: { color: '#DC2626', textAlign: 'center' },
-  note: { fontSize: 12, color: '#8E8E93' },
+  error: { color: theme.danger, textAlign: 'center' },
+  note: { fontSize: 12, color: theme.textMuted },
   sessionRow: { flexDirection: 'row', alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, padding: Spacing.three, marginBottom: Spacing.two },
   sessionInfo: { flex: 1, gap: 2 },
   sessionTitle: { fontWeight: '600' },
   sessionMeta: { fontSize: 12 },
-  revoke: { color: '#DC2626', fontWeight: '600', paddingHorizontal: Spacing.two },
+  revoke: { color: theme.danger, fontWeight: '600', paddingHorizontal: Spacing.two },
 });

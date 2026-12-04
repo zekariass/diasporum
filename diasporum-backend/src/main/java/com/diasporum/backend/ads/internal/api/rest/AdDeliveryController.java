@@ -37,15 +37,16 @@ public class AdDeliveryController {
     }
 
     @PostMapping("/api/v1/ads/impressions")
-    public AdsApi.DeliveryResult impression(@AuthenticationPrincipal DiasporumUserPrincipal p,
+    public Map<String, Boolean> impression(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @RequestBody AdsApi.DeliveryRef body) {
-        return delivery.recordImpression(p.userId(), body);
+        // Whether the event was billed is not disclosed to clients.
+        return Map.of("counted", delivery.recordImpression(p.userId(), body).counted());
     }
 
     @PostMapping("/api/v1/ads/clicks")
-    public AdsApi.DeliveryResult click(@AuthenticationPrincipal DiasporumUserPrincipal p,
+    public Map<String, Boolean> click(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @RequestBody AdsApi.DeliveryRef body) {
-        return delivery.recordClick(p.userId(), body);
+        return Map.of("counted", delivery.recordClick(p.userId(), body).counted());
     }
 
     @GetMapping("/api/v1/me/ad-preferences")

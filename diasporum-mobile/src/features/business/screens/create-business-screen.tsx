@@ -20,12 +20,14 @@ import { safeBack } from "@/core/navigation/safe-back";
 import { useSession } from "@/core/session/session-provider";
 import { FormInput } from "@/shared/components/form-input";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { createBusinessApi } from "../services/business-api";
 
 export default function CreateBusinessScreen() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const router = useRouter();
   const { apiClient } = useSession();
@@ -88,7 +90,7 @@ export default function CreateBusinessScreen() {
               <Ionicons
                 name="briefcase-outline"
                 size={34}
-                color={BrandColors.primary}
+                color={theme.brand}
               />
             </View>
             <ThemedText style={styles.title}>
@@ -132,7 +134,7 @@ export default function CreateBusinessScreen() {
               <Ionicons
                 name="shield-checkmark-outline"
                 size={22}
-                color={BrandColors.primary}
+                color={theme.brand}
               />
               <ThemedText
                 style={styles.identityText}
@@ -149,7 +151,7 @@ export default function CreateBusinessScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   flex: { flex: 1 },
@@ -170,7 +172,7 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: BrandColors.primarySurface,
+    backgroundColor: theme.brandSubtle,
     marginBottom: Spacing.four,
   },
   title: { fontSize: 27, lineHeight: 34, fontWeight: "800" },

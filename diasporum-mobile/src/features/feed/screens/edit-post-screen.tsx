@@ -21,7 +21,8 @@ import { LoadingScreen } from '@/shared/components/loading-screen';
 import { ErrorState } from '@/shared/components/error-state';
 import { useSession } from '@/core/session/session-provider';
 import { createFeedApi } from '../services/feed-api';
-import { BrandColors } from '@/shared/theme/colors';
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { Spacing, BorderRadius } from '@/shared/theme/spacing';
 import { useTheme } from '@/hooks/use-theme';
 import { ApiError } from '@/core/api/api-error';
@@ -45,6 +46,7 @@ const TARGET_MODE_OPTIONS: { value: TargetMode; label: string }[] = [
 ];
 
 export default function EditPostScreen() {
+  const styles = useThemedStyles(createStyles);
   const { id } = useLocalSearchParams<{ id: string }>();
   const theme = useTheme();
 
@@ -292,13 +294,13 @@ export default function EditPostScreen() {
                         style={[
                           styles.targetChip,
                           {
-                            borderColor: selected ? BrandColors.primary : theme.border,
-                            backgroundColor: selected ? BrandColors.primarySurface : 'transparent',
+                            borderColor: selected ? theme.brand : theme.border,
+                            backgroundColor: selected ? theme.brandSubtle : 'transparent',
                           },
                         ]}
                       >
                         <ThemedText style={{
-                          color: selected ? BrandColors.primary : theme.textSecondary,
+                          color: selected ? theme.brand : theme.textSecondary,
                           fontSize: 13, fontWeight: '600',
                         }}>
                           {opt.label}
@@ -354,7 +356,7 @@ export default function EditPostScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   flex: { flex: 1 },
   safeArea: { flex: 1 },
@@ -374,7 +376,7 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderRadius: BorderRadius.full,
     paddingHorizontal: Spacing.three, paddingVertical: 6,
   },
-  error: { fontSize: 13, color: BrandColors.error, textAlign: 'center' },
-  savedText: { fontSize: 13, color: BrandColors.success, textAlign: 'center', fontWeight: '600' },
+  error: { fontSize: 13, color: theme.danger, textAlign: 'center' },
+  savedText: { fontSize: 13, color: theme.success, textAlign: 'center', fontWeight: '600' },
   footer: { paddingHorizontal: Spacing.four, paddingBottom: Spacing.five, paddingTop: Spacing.two },
 });

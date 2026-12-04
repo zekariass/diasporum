@@ -63,10 +63,8 @@ public class BusinessDirectoryService extends DirectorySupport {
             + " WHERE bm.business_id=b.id AND bm.is_logo LIMIT 1) AS logo_media_id,"
             + "(SELECT bm.media_id FROM business_media bm"
             + " WHERE bm.business_id=b.id AND bm.is_cover LIMIT 1) AS cover_media_id,"
-            + "((SELECT count(*) FROM property_listings p"
-            + " WHERE p.business_listing_id=b.id AND p.status<>'REMOVED')"
-            + " +(SELECT count(*) FROM vehicle_listings v"
-            + " WHERE v.business_listing_id=b.id AND v.status<>'REMOVED')) AS listing_count,"
+            // Property and vehicle listings were retired (Q1); kept for API compatibility.
+            + "0 AS listing_count,"
             + "(SELECT count(*) FROM business_locations bl"
             + " WHERE bl.business_id=b.id AND bl.is_active) AS location_count,"
             // City of the public storefront shown on cards; primary branch first.

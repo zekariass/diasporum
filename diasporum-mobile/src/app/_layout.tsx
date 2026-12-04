@@ -1,7 +1,7 @@
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
-import { Stack } from 'expo-router';
-import { useColorScheme } from 'react-native';
+import { Stack, ThemeProvider as NavigationThemeProvider } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   Inter_400Regular,
@@ -13,11 +13,35 @@ import {
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { AuthProvider } from '@/core/auth/auth-provider';
 import { SessionProvider } from '@/core/session/session-provider';
+import { buildNavigationTheme } from '@/core/navigation/navigation-theme';
+import { ThemeProvider, useThemePreference } from '@/shared/theme/theme-provider';
 
 SplashScreen.preventAutoHideAsync();
 
+function ThemedNavigation() {
+  const { scheme, tokens } = useThemePreference();
+  return (
+    <NavigationThemeProvider value={buildNavigationTheme(scheme, tokens)}>
+      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+      <AuthProvider>
+        <SessionProvider>
+          <AnimatedSplashOverlay />
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              animation: 'fade',
+              contentStyle: { backgroundColor: tokens.canvas },
+              headerStyle: { backgroundColor: tokens.surfaceRaised },
+              headerTintColor: tokens.textPrimary,
+            }}
+          />
+        </SessionProvider>
+      </AuthProvider>
+    </NavigationThemeProvider>
+  );
+}
+
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
   const [fontsLoaded] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
@@ -30,18 +54,10 @@ export default function RootLayout() {
   if (!fontsLoaded) return null;
 
   return (
-    <SafeAreaProvider>
-      <AuthProvider>
-        <SessionProvider>
-          <AnimatedSplashOverlay />
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              animation: colorScheme === 'dark' ? 'fade' : 'fade',
-            }}
-          />
-        </SessionProvider>
-      </AuthProvider>
-    </SafeAreaProvider>
+    <ThemeProvider>
+      <SafeAreaProvider>
+        <ThemedNavigation />
+      </SafeAreaProvider>
+    </ThemeProvider>
   );
 }

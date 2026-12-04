@@ -1,7 +1,7 @@
 import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, ViewStyle } from 'react-native';
 
-import { BrandColors } from '@/shared/theme/colors';
+import { useTheme } from '@/hooks/use-theme';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 
 interface PrimaryButtonProps {
@@ -11,6 +11,8 @@ interface PrimaryButtonProps {
   disabled?: boolean;
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
   style?: ViewStyle;
+  /** Extra screen-reader context when the label alone is not enough. */
+  accessibilityHint?: string;
 }
 
 export function PrimaryButton({
@@ -20,14 +22,16 @@ export function PrimaryButton({
   disabled = false,
   variant = 'primary',
   style,
+  accessibilityHint,
 }: PrimaryButtonProps) {
+  const theme = useTheme();
   const isDisabled = disabled || loading;
 
   const colors: Record<string, { bg: string; text: string; border?: string }> = {
-    primary: { bg: BrandColors.primary, text: BrandColors.white },
-    secondary: { bg: BrandColors.primarySurface, text: BrandColors.primaryDark, border: BrandColors.primary },
-    danger: { bg: BrandColors.errorSurface, text: BrandColors.error },
-    ghost: { bg: 'transparent', text: BrandColors.primary },
+    primary: { bg: theme.brand, text: theme.textOnBrand },
+    secondary: { bg: theme.brandSubtle, text: theme.textOnBrandSubtle, border: theme.brand },
+    danger: { bg: theme.dangerSubtle, text: theme.danger },
+    ghost: { bg: 'transparent', text: theme.brand },
   };
   const c = colors[variant];
 
@@ -37,6 +41,7 @@ export function PrimaryButton({
       disabled={isDisabled}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={accessibilityHint}
       accessibilityState={{ busy: loading, disabled: isDisabled }}
       style={({ pressed }) => [
         styles.button,

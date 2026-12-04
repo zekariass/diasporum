@@ -13,7 +13,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { Spacing } from "@/shared/theme/spacing";
 import { Avatar } from "@/features/feed/components/avatar";
 
@@ -37,6 +38,7 @@ function CoverAction({
   label: string;
   onPress: () => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <Pressable
@@ -62,6 +64,7 @@ export function ProfileCover({
   onSettingsPress,
   onAvatarPress,
 }: Props) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const insets = useSafeAreaInsets();
 
@@ -85,13 +88,13 @@ export function ProfileCover({
           <View
             style={[
               styles.logoBadge,
-              { backgroundColor: BrandColors.primary + "59" },
+              { backgroundColor: theme.brand + "59" },
             ]}
           >
             <ThemedText style={styles.logoLetter}>D</ThemedText>
           </View>
           <ThemedText
-            style={[styles.wordmark, { color: BrandColors.primary + "59" }]}
+            style={[styles.wordmark, { color: theme.brand + "59" }]}
           >
             diasporum
           </ThemedText>
@@ -134,7 +137,7 @@ export function ProfileCover({
               pressed && styles.pressed,
             ]}
           >
-            <Ionicons name="camera" size={14} color={BrandColors.white} />
+            <Ionicons name="camera" size={14} color={theme.textOnBrand} />
           </Pressable>
         </View>
       </View>
@@ -142,7 +145,7 @@ export function ProfileCover({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   wrap: { marginBottom: Spacing.two },
   cover: {
     height: COVER_HEIGHT,
@@ -171,7 +174,7 @@ const styles = StyleSheet.create({
   logoLetter: {
     fontSize: 17,
     fontWeight: "800",
-    color: BrandColors.white,
+    color: theme.staticWhite,
     lineHeight: 20,
   },
   wordmark: {

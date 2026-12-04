@@ -5,6 +5,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { AccentColors, whiteAlpha, blackAlpha, StaticColors, type ThemeTokens } from '@/constants/theme';
 import {
   FlatList,
   Modal,
@@ -46,6 +47,7 @@ import {
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { Choice } from "../types/matchmaking-options";
 import type { ReferenceOption } from "../types/matchmaking-types";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
 
 export function ScreenHeader({
   title,
@@ -61,6 +63,7 @@ export function ScreenHeader({
   navMenu?: boolean;
   action?: React.ReactNode;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={[styles.header, { borderBottomColor: theme.border }]}>
@@ -102,6 +105,7 @@ export function Section({
   compact?: boolean;
   framed?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View
@@ -143,6 +147,7 @@ export function PillTabBar({
   onChange: (key: string) => void;
   variant?: "pills" | "stacked";
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
   const layouts = useRef(new Map<string, { x: number; width: number }>());
@@ -222,6 +227,7 @@ export function ListCard({
     value: string;
   }[];
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   if (!items.length) return null;
   return (
@@ -278,6 +284,7 @@ export function ChoiceChips({
   multi?: boolean;
   required?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const selected = Array.isArray(value) ? value : value ? [value] : [];
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -423,6 +430,7 @@ export function SelectField({
   required?: boolean;
   searchable?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -735,6 +743,7 @@ export function SafetySheet({
   onReport: (reason: string, details: string) => Promise<unknown>;
   onBlock: () => Promise<unknown>;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <Modal
@@ -808,6 +817,7 @@ export function ToggleRow({
   onChange: (value: boolean) => void;
   disabled?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={styles.toggleRow}>
@@ -839,6 +849,7 @@ export function ProfilePhoto({
   name: string;
   size?: number;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const style = { width: size, height: size, borderRadius: size / 2 };
   if (uri) {
@@ -887,6 +898,7 @@ export function SwipeGlyph({
   inactiveColor: string;
   inactiveFill: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   const stroke = active ? activeColor : inactiveColor;
   return (
     <View
@@ -927,6 +939,7 @@ export function MatchesGlyph({
   inactiveColor: string;
   inactiveFill: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <View
       style={styles.matchesGlyph}
@@ -951,6 +964,7 @@ export function MatchesGlyph({
 
 /** Purple count pill pinned to a tab icon; hidden at 0, capped at 99+. */
 function CountBadge({ count }: { count: number }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   if (count <= 0) return null;
   return (
@@ -964,6 +978,7 @@ function CountBadge({ count }: { count: number }) {
 
 /** Red unread pill pinned to the raised center button. */
 function UnreadBadge({ count }: { count: number }) {
+  const styles = useThemedStyles(createStyles);
   if (count <= 0) return null;
   return (
     <View style={styles.unreadBadge}>
@@ -1022,6 +1037,7 @@ export function DatingBottomNavigation({
   /** Live discovery view mode; falls back to the persisted mode snapshot. */
   mode?: DiscoveryMode;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const scheme = useColorScheme();
   const insets = useSafeAreaInsets();
@@ -1034,10 +1050,10 @@ export function DatingBottomNavigation({
     void loadDiscoveryMode().then(setStoredMode);
   }, [mode]);
   const discoverMode = mode ?? storedMode;
-  const inactive = scheme === "dark" ? "#64748B" : "#111827";
-  const inactiveFill = scheme === "dark" ? "#E5E7EB" : "#0B0B0B";
+  const inactive = scheme === "dark" ? theme.categoryGeneral : theme.text;
+  const inactiveFill = scheme === "dark" ? theme.borderDefault : AccentColors.mediaBlack;
   const separator =
-    scheme === "dark" ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.30)";
+    scheme === "dark" ? whiteAlpha(0.15) : blackAlpha(0.30);
 
   const glyph = (key: DatingSection, selected: boolean) => {
     const color = selected ? theme.primary : inactive;
@@ -1169,7 +1185,7 @@ export function DatingBottomNavigation({
                         },
                       ]}
                     >
-                      <Ionicons name="chatbubbles" size={22} color="#FFFFFF" />
+                      <Ionicons name="chatbubbles" size={22} color={StaticColors.white} />
                       <UnreadBadge count={counts.unread} />
                     </View>
                   </View>
@@ -1222,6 +1238,7 @@ export function DatingBottomNavigation({
 
 /** Static placeholder cards shown while discovery loads. */
 export function DiscoverySkeleton({ mode }: { mode: DiscoveryMode }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const placeholder = [
     styles.skeleton,
@@ -1258,6 +1275,7 @@ export function EmptyState({
   icon?: keyof typeof Ionicons.glyphMap;
   action?: React.ReactNode;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={styles.empty}>
@@ -1277,7 +1295,7 @@ export function EmptyState({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   header: {
     minHeight: 68,
     flexDirection: "row",
@@ -1321,7 +1339,7 @@ const styles = StyleSheet.create({
   modalRoot: { flex: 1 },
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.45)",
+    backgroundColor: blackAlpha(0.45),
     alignItems: "center",
     justifyContent: "center",
     padding: Spacing.four,
@@ -1350,7 +1368,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.three,
   },
   optionText: { fontSize: 15 },
-  selectedChipText: { color: "#fff", fontWeight: "700" },
+  selectedChipText: { color: StaticColors.white, fontWeight: "700" },
   toggleRow: { flexDirection: "row", alignItems: "center", gap: Spacing.three },
   toggleCopy: { flex: 1, gap: 3 },
   toggleLabel: { fontSize: 15, fontWeight: "600" },
@@ -1416,7 +1434,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  badgeText: { color: "#FFFFFF", fontSize: 10, fontWeight: "800" },
+  badgeText: { color: StaticColors.white, fontSize: 10, fontWeight: "800" },
   unreadBadge: {
     position: "absolute",
     top: -2,
@@ -1427,9 +1445,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#EF4444",
+    backgroundColor: theme.danger,
     borderWidth: 1.5,
-    borderColor: "#FFFFFF",
+    borderColor: StaticColors.white,
   },
   swipeGlyph: { width: 28, height: 24 },
   glyphCard: {
@@ -1455,7 +1473,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: blackAlpha(0.55),
   },
   safetySheet: {
     maxHeight: "88%",

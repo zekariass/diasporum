@@ -38,18 +38,18 @@ public class TicketingJobs {
     private final TicketOrderService orders;
     private final TicketFulfilmentService fulfilment;
     private final TicketRefundService refunds;
-    private final TicketPaymentGateway gateway;
+    private final TicketPaymentGateways gateways;
 
     public TicketingJobs(JdbcTemplate jdbc, org.springframework.transaction.PlatformTransactionManager txManager, TicketOrderStore store,
             TicketOrderService orders, TicketFulfilmentService fulfilment,
-            TicketRefundService refunds, TicketPaymentGateway gateway) {
+            TicketRefundService refunds, TicketPaymentGateways gateways) {
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txManager);
         this.store = store;
         this.orders = orders;
         this.fulfilment = fulfilment;
         this.refunds = refunds;
-        this.gateway = gateway;
+        this.gateways = gateways;
     }
 
     public record RunResult(int reservationsReleased, int ordersExpired, int ordersConfirmed,
@@ -69,7 +69,67 @@ public class TicketingJobs {
         int released = expireReservations();
         int[] orderCounts = expireOrders();
         int reconciled = reconcileRefunds();
-        return new RunResult(released, orderCounts[0], orderCounts[1], reconciled);
+        int cancelled = refundCancelledEvents();
+        int late = sweepLateHostedPayments();
+        return new RunResult(released, orderCounts[0], orderCounts[1] + late, reconciled + cancelled);
+    }
+
+    /**
+     * Providers without a cancel API (ArifPay): a cancelled or expired order's payment page stays
+     * payable until it expires, which is the order's expiry. Closed orders are checked for a few
+     * hours after that; a payment found on a closed order queues a full refund (paid out by hand
+     * for providers without a refund API).
+     */
+    int sweepLateHostedPayments() {
+        List<String> providers = gateways.withoutProviderCancel();
+        if (providers.isEmpty()) {
+            return 0;
+        }
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT o.id,o.payment_provider,o.payment_provider_id"
+                + " FROM ticket_orders o WHERE o.status IN ('CANCELLED','EXPIRED')"
+                + " AND o.payment_provider = ANY(?::text[]) AND o.payment_provider_id IS NOT NULL"
+                + " AND o.expires_at > now()-interval '3 hours'"
+                + " AND NOT EXISTS (SELECT 1 FROM ticket_refunds r WHERE r.order_id=o.id)"
+                + " ORDER BY o.expires_at LIMIT " + BATCH, "{" + String.join(",", providers) + "}");
+        int found = 0;
+        for (Map<String, Object> row : rows) {
+            UUID orderId = (UUID) row.get("id");
+            try {
+                Intent intent = gateways.require((String) row.get("payment_provider"))
+                        .retrieve((String) row.get("payment_provider_id"));
+                if (intent.succeeded()) {
+                    log.warn("Payment found on closed ticket order {}; confirming it", orderId);
+                    fulfilment.confirmPaid(orderId, "SYSTEM", null);
+                    found++;
+                }
+            } catch (RuntimeException ex) {
+                log.warn("Late payment check for ticket order {} deferred: {}", orderId, ex.toString());
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Cancelled events owe every buyer a refund (PAY-P1-3). Finds paid orders that still hold
+     * valid tickets without an open refund and refunds them, fee included. Idempotent per ticket.
+     */
+    int refundCancelledEvents() {
+        List<UUID> orderIds = jdbc.queryForList("SELECT DISTINCT i.order_id FROM issued_tickets t"
+                + " JOIN ticket_order_items i ON i.id=t.order_item_id"
+                + " JOIN events e ON e.id=t.event_id"
+                + " WHERE e.cancelled_at IS NOT NULL AND t.status='VALID'"
+                + " AND NOT EXISTS (SELECT 1 FROM ticket_refunds r WHERE r.issued_ticket_id=t.id"
+                + " AND r.status IN ('PENDING','APPROVED','PROCESSING'))"
+                + " LIMIT " + BATCH, UUID.class);
+        int created = 0;
+        for (UUID orderId : orderIds) {
+            try {
+                created += refunds.refundCancelledOrder(orderId).size();
+            } catch (RuntimeException ex) {
+                log.warn("Cancelled-event refund failed for order {}: {}", orderId, ex.getMessage());
+            }
+        }
+        return created;
     }
 
     int expireReservations() {
@@ -90,7 +150,7 @@ public class TicketingJobs {
 
     /** @return [expired, confirmed] */
     int[] expireOrders() {
-        List<Map<String, Object>> due = jdbc.queryForList("SELECT id,payment_provider_id"
+        List<Map<String, Object>> due = jdbc.queryForList("SELECT id,payment_provider_id,payment_provider"
                 + " FROM ticket_orders WHERE status IN ('RESERVED','PAYMENT_PENDING')"
                 + " AND expires_at < now() ORDER BY expires_at LIMIT " + BATCH);
         int expired = 0;
@@ -100,11 +160,18 @@ public class TicketingJobs {
             String intentId = (String) row.get("payment_provider_id");
             try {
                 if (intentId != null) {
+                    TicketPaymentGateway gateway = gateways.require((String) row.get("payment_provider"));
                     Intent intent = gateway.retrieve(intentId);
                     if (!intent.succeeded() && !intent.processing() && !intent.canceled()) {
                         intent = gateway.cancel(intentId);
                     }
                     if (intent.succeeded()) {
+                        TicketOrderStore.OrderRow order = store.requireOrder(orderId);
+                        if (!TicketFulfilmentService.amountMatches(order, intent)) {
+                            log.error("Ticket order {} amount mismatch on expiry: provider {} {}", orderId,
+                                    intent.amountMinor(), intent.currency());
+                            continue; // never fulfil a mismatched payment; left for manual review
+                        }
                         fulfilment.confirmPaid(orderId, "SYSTEM", null);
                         confirmed++;
                         continue;

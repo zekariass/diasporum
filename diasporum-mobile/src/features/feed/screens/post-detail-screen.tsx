@@ -39,7 +39,8 @@ import type {
   ReactionKey,
 } from "../types/feed-types";
 import { timeAgo } from "../utils/time-ago";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -53,7 +54,6 @@ import { usePostTranslation } from "../hooks/use-post-translation";
 import { consumePostDetailSeed } from "../utils/post-detail-seed";
 import { publishFeedUpdate } from "../utils/feed-updates";
 
-const LIKE_COLOR = BrandColors.reaction;
 
 export default function PostDetailScreen({
   postId,
@@ -66,6 +66,7 @@ export default function PostDetailScreen({
   onClose?: () => void;
   onCommentCountChange?: (id: string, count: number) => void;
 } = {}) {
+  const styles = useThemedStyles(createStyles);
   const params = useLocalSearchParams<{ id: string }>();
   const id = postId ?? params.id;
   const theme = useTheme();
@@ -494,7 +495,7 @@ export default function PostDetailScreen({
                   setRefreshing(true);
                   void load();
                 }}
-                tintColor={BrandColors.primary}
+                tintColor={theme.brand}
               />
             }
             ListHeaderComponent={
@@ -641,14 +642,14 @@ export default function PostDetailScreen({
                         name={viewerReaction ? "heart" : "heart-outline"}
                         size={23}
                         color={
-                          viewerReaction ? LIKE_COLOR : theme.textSecondary
+                          viewerReaction ? theme.like : theme.textSecondary
                         }
                       />
                       {reactionCount > 0 ? (
                         <ThemedText
                           style={[
                             styles.count,
-                            viewerReaction && { color: LIKE_COLOR },
+                            viewerReaction && { color: theme.like },
                           ]}
                         >
                           {reactionCount}
@@ -708,7 +709,7 @@ export default function PostDetailScreen({
                         name={saved ? "bookmark" : "bookmark-outline"}
                         size={21}
                         color={
-                          saved ? BrandColors.primary : theme.textSecondary
+                          saved ? theme.brand : theme.textSecondary
                         }
                       />
                     </Pressable>
@@ -866,7 +867,7 @@ export default function PostDetailScreen({
                   {
                     backgroundColor:
                       body.trim() && !submitting
-                        ? BrandColors.primary
+                        ? theme.brand
                         : theme.border,
                   },
                 ]}
@@ -877,10 +878,10 @@ export default function PostDetailScreen({
                   <Ionicons
                     name="ellipsis-horizontal"
                     size={18}
-                    color={BrandColors.white}
+                    color={theme.textOnBrand}
                   />
                 ) : (
-                  <Ionicons name="arrow-up" size={19} color={BrandColors.white} />
+                  <Ionicons name="arrow-up" size={19} color={theme.textOnBrand} />
                 )}
               </Pressable>
             </View>
@@ -922,12 +923,12 @@ export default function PostDetailScreen({
                 <Ionicons
                   name={saved ? "bookmark" : "bookmark-outline"}
                   size={18}
-                  color={saved ? BrandColors.primary : theme.text}
+                  color={saved ? theme.brand : theme.text}
                 />
                 <ThemedText
                   style={[
                     styles.menuText,
-                    saved ? { color: BrandColors.primary } : undefined,
+                    saved ? { color: theme.brand } : undefined,
                   ]}
                 >
                   {saved ? "Unsave" : "Save"}
@@ -976,6 +977,7 @@ function CommentItem({
   onOpenAuthor: () => void;
   theme: ReturnType<typeof useTheme>;
 }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <View
       style={[
@@ -1028,7 +1030,7 @@ function CommentItem({
               accessibilityLabel="Reply to comment"
             >
               <ThemedText
-                style={[styles.replyAction, { color: BrandColors.primary }]}
+                style={[styles.replyAction, { color: theme.brand }]}
               >
                 Reply
               </ThemedText>
@@ -1054,7 +1056,7 @@ function CommentItem({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   flex: { flex: 1 },
@@ -1106,7 +1108,7 @@ const styles = StyleSheet.create({
   postTitle: { fontSize: 16, fontWeight: "700", marginBottom: 4, marginTop: 4 },
   postBody: { fontSize: 15, lineHeight: 22 },
   tagRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
-  tag: { fontSize: 14, fontWeight: "600", color: BrandColors.primary },
+  tag: { fontSize: 14, fontWeight: "600", color: theme.brand },
   actions: {
     flexDirection: "row",
     alignItems: "center",
@@ -1202,7 +1204,7 @@ const styles = StyleSheet.create({
   replyName: { fontWeight: "700" },
   submitError: {
     fontSize: 12,
-    color: BrandColors.error,
+    color: theme.danger,
     paddingHorizontal: Spacing.four,
     paddingTop: 4,
   },

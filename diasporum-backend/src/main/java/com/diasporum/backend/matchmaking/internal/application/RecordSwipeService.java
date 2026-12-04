@@ -25,9 +25,12 @@ public class RecordSwipeService {
     private final NotificationsApi notifications;
     private final CommunityApi community;
 
+    private final CandidateHandles handles;
+
     public RecordSwipeService(MatchmakingRepository repository, MatchmakingAccess access,
             MessagingApi messaging, BillingApi billing,
-            NotificationsApi notifications, CommunityApi community) {
+            NotificationsApi notifications, CommunityApi community, CandidateHandles handles) {
+        this.handles = handles;
         this.repository = repository;
         this.access = access;
         this.messaging = messaging;
@@ -106,9 +109,10 @@ public class RecordSwipeService {
     }
 
     private void notifyLike(UUID actor, UUID target) {
-        notifications.create(new NotificationCommand(target, "MATCHMAKING_LIKE",
+        // The recipient gets the liker as their own candidate handle, never the user id.
+        notifications.notifyMatchmakingLike(target, actor, handles.toHandle(target, actor),
                 "New matchmaking like", "Someone liked your matchmaking profile",
-                "MATCHMAKING_PROFILE", actor, "matchmaking-like:" + actor + ":" + target));
+                "matchmaking-like:" + actor + ":" + target);
     }
 
     private void notifyMatch(UUID recipient, UUID matchId) {

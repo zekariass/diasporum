@@ -30,6 +30,7 @@ import type { CommunityPreviewResponse, CountryView } from '@/features/communiti
 import { useSession } from '@/core/session/session-provider';
 import { ApiError } from '@/core/api/api-error';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
+import { BrandPalette } from '@/constants/theme';
 
 function CountryPill({ country }: { country: CountryView | null | undefined }) {
   const theme = useTheme();
@@ -217,7 +218,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: BorderRadius.lg,
     overflow: 'hidden',
-    shadowColor: '#1E1446',
+    shadowColor: BrandPalette.violet950,
     shadowOpacity: 0.08,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 6 },

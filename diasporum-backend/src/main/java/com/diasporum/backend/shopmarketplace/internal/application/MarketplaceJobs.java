@@ -127,6 +127,7 @@ public class MarketplaceJobs {
     @Scheduled(fixedDelayString = "${diasporum.shop.jobs.transfer-interval:PT5M}")
     public void transfers() {
         exclusive("transfers", lifecycle::processPendingTransfers);
+        exclusive("uncertain-refunds", lifecycle::retryUncertainRefunds);
     }
 
     /** Held earnings → available after delivery + hold, then payout resolution. */
@@ -157,6 +158,17 @@ public class MarketplaceJobs {
             int reversed = taxes.recordRefundReversals();
             if (recorded > 0 || reversed > 0) {
                 log.info("Recorded {} provider tax transactions and {} refund reversals", recorded, reversed);
+            }
+        });
+    }
+
+    /** Settled payments' provider processing fees, once the provider has booked them (PAY-P2-9). */
+    @Scheduled(fixedDelayString = "${diasporum.shop.jobs.provider-fee-interval:PT30M}")
+    public void recordProviderFees() {
+        exclusive("provider-fees", () -> {
+            int recorded = lifecycle.recordProcessingFees();
+            if (recorded > 0) {
+                log.info("Recorded {} provider processing fees", recorded);
             }
         });
     }

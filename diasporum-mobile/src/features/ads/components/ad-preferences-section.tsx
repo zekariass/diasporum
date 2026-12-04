@@ -12,8 +12,11 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
 import { createAdsApi } from "../services/ads-api";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 
 export function AdPreferencesSection() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const { apiClient } = useSession();
   const api = useMemo(() => createAdsApi(apiClient), [apiClient]);
@@ -76,7 +79,7 @@ export function AdPreferencesSection() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   section: { gap: Spacing.two },
   row: {
     flexDirection: "row",
@@ -89,5 +92,5 @@ const styles = StyleSheet.create({
   text: { flex: 1, gap: 2 },
   title: { fontWeight: "600" },
   note: { fontSize: 12, lineHeight: 16 },
-  error: { color: "#DC2626", fontSize: 13, lineHeight: 18 },
+  error: { color: theme.danger, fontSize: 13, lineHeight: 18 },
 });

@@ -13,7 +13,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { DateField, Field, FormInput } from "@/shared/components/form-controls";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { Sheet } from "@/shared/components/sheet";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { Spacing } from "@/shared/theme/spacing";
 import type { TicketType, TicketTypeInput } from "../types/ticket-types";
 import {
@@ -159,6 +159,7 @@ export function ToggleRow({
   onChange: (value: boolean) => void;
   disabled?: boolean;
 }) {
+  
   const theme = useTheme();
   return (
     <Field label={label} hint={hint}>
@@ -172,7 +173,7 @@ export function ToggleRow({
           disabled={disabled}
           accessibilityLabel={label}
           trackColor={{ true: theme.primary, false: theme.border }}
-          thumbColor={BrandColors.white}
+          thumbColor={theme.staticWhite}
         />
       </View>
     </Field>

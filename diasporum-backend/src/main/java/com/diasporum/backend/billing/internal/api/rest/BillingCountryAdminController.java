@@ -78,13 +78,6 @@ public class BillingCountryAdminController {
                 string(body.get("notes")));
     }
 
-    @PutMapping("/providers/{providerKey}")
-    public void updateProvider(@AuthenticationPrincipal DiasporumUserPrincipal principal,
-            @PathVariable String providerKey, @RequestBody Map<String, Object> body) {
-        service.updateProvider(principal.userId(), providerKey,
-                flag(body.get("active")), string(body.get("config")));
-    }
-
     // ---- plan price options ----
 
     @PostMapping("/plan-prices")

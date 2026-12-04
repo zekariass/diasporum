@@ -1,6 +1,7 @@
 package com.diasporum.backend.billing.internal.api.rest;
 
 import com.diasporum.backend.billing.internal.application.BillingCheckoutService;
+import com.diasporum.backend.billing.internal.application.BillingPaymentConfirmationService;
 import com.diasporum.backend.billing.internal.application.BillingCheckoutService.CheckoutRequest;
 import com.diasporum.backend.billing.internal.application.BillingCheckoutService.CheckoutResult;
 import com.diasporum.backend.billing.internal.application.BillingSubscriptionService;
@@ -30,11 +31,13 @@ public class BillingCheckoutController {
 
     private final BillingCheckoutService checkout;
     private final BillingSubscriptionService subscriptions;
+    private final BillingPaymentConfirmationService confirmations;
 
     public BillingCheckoutController(BillingCheckoutService checkout,
-            BillingSubscriptionService subscriptions) {
+            BillingSubscriptionService subscriptions, BillingPaymentConfirmationService confirmations) {
         this.checkout = checkout;
         this.subscriptions = subscriptions;
+        this.confirmations = confirmations;
     }
 
     /** Plans, terms and providers purchasable in the caller's billing country. */
@@ -69,6 +72,17 @@ public class BillingCheckoutController {
         return checkout.renew(principal.userId(), request(body));
     }
 
+    /**
+     * The app is back from a provider-hosted checkout. The backend asks the provider for the
+     * payment's state (the client's word is not taken) and returns it: SUCCEEDED, FAILED or
+     * still PENDING.
+     */
+    @PostMapping("/payments/{paymentId}/confirm")
+    public BillingPaymentConfirmationService.PaymentState confirm(
+            @AuthenticationPrincipal DiasporumUserPrincipal principal, @PathVariable UUID paymentId) {
+        return confirmations.confirmForUser(principal.userId(), paymentId);
+    }
+
     /** Submits a transfer reference and optional receipt for staff verification. */
     @PostMapping("/payments/{paymentId}/proofs")
     public Map<String, Object> submitProof(
@@ -85,7 +99,8 @@ public class BillingCheckoutController {
                 uuid(body.get("priceId")), string(body.get("billingArrangement")),
                 string(body.get("billingInterval")), integer(body.get("intervalCount")),
                 string(body.get("currencyCode")), string(body.get("providerKey")),
-                string(body.get("method")), requireIdempotencyKey(body.get("idempotencyKey")));
+                string(body.get("method")), requireIdempotencyKey(body.get("idempotencyKey")),
+                string(body.get("payerPhone")));
     }
 
     private static String requireIdempotencyKey(Object value) {

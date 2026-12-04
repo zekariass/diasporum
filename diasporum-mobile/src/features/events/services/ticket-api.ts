@@ -62,7 +62,8 @@ export function createTicketApi(client: ApiClient) {
 
     /**
      * Re-opens an unfinished order — unlike GET /ticket-orders/{id} this
-     * returns a fresh clientSecret so the PaymentSheet can be presented.
+     * returns a fresh clientSecret (Stripe) or the hosted payment page (ArifPay),
+     * and confirms the order server-side when the provider reports it paid.
      */
     resumeOrder: (orderId: string) =>
       client.post<TicketOrder>(`/api/v1/ticket-orders/${orderId}/resume`, undefined, AUTH),

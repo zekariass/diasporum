@@ -17,30 +17,23 @@ export const FEATURE_MODULE_KEYS: Readonly<Record<string, CommunityModuleKey>> =
     help: "COMMUNITY_HELP",
   };
 
-/** Community modules grouped under the Market hub tab. */
-export const MARKET_MODULES: readonly CommunityModuleKey[] = [
-  "SHOP_MARKETPLACE",
-  "EVENTS",
-  "BUSINESS_DIRECTORY",
-];
-
 const MODULE_LABELS: Readonly<Partial<Record<CommunityModuleKey, string>>> = {
   FEED: "Feed",
   REELS: "Reels",
   MATCHMAKING: "Matchmaking",
   COMMUNITY_HELP: "Community Help & Offers",
   PEOPLE: "People",
-  PROPERTY: "Property",
-  VEHICLE: "Vehicles",
   EVENTS: "Events",
-  SPARE_BAG: "Spare Bag",
   BUSINESS_DIRECTORY: "Business",
-  JOBS: "Jobs",
-  SERVICE_MARKETPLACE: "Services",
   SHOP_MARKETPLACE: "Shops",
   GENERAL_CHAT: "General Chat",
   VOICE_ROOMS: "Voice Rooms",
 };
+
+/** Human label for a module, for friendly "unavailable" copy. */
+export function moduleLabel(moduleKey: CommunityModuleKey): string | undefined {
+  return MODULE_LABELS[moduleKey];
+}
 
 export function activeCommunityContext(
   access: MyCommunityAccess | null | undefined,
@@ -102,7 +95,7 @@ export function communityModuleForPath(
   if (hasSegment("events")) return "EVENTS";
   if (hasSegment("business") || hasSegment("businesses"))
     return "BUSINESS_DIRECTORY";
-  if (hasSegment("shops")) return "SHOP_MARKETPLACE";
+  if (hasSegment("shops?")) return "SHOP_MARKETPLACE";
   if (hasSegment("rooms")) return "VOICE_ROOMS";
   return null;
 }

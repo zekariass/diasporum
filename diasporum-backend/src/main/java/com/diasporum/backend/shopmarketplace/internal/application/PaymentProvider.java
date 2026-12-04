@@ -20,6 +20,20 @@ public interface PaymentProvider {
 
     CheckoutStatus retrieveHostedCheckout(String providerCheckoutId);
 
+    /**
+     * The provider's processing fee for a settled charge, once the provider has booked it (empty
+     * until then, or when the provider does not report fees). {@code amountMinor} is in
+     * {@code currency}, the provider balance's settlement currency, which can differ from the
+     * charge currency.
+     */
+    default java.util.Optional<ProcessingFee> processingFee(String chargeId) {
+        return java.util.Optional.empty();
+    }
+
+    record ProcessingFee(String providerReference, long amountMinor, String currency,
+            java.math.BigDecimal exchangeRate) {
+    }
+
     void expireHostedCheckout(String providerCheckoutId);
 
     /**
@@ -57,8 +71,18 @@ public interface PaymentProvider {
     }
 
     /** status: OPEN, PAID, EXPIRED, FAILED. */
+    /**
+     * {@code amountMinor}/{@code currency} are what the provider says it collected, when it
+     * reports them (null = not reported). Finalisation refuses a paid status whose amount or
+     * currency differs from the payment record (PAY-P2-5).
+     */
     record CheckoutStatus(String status, String paymentIntentId, String chargeId, String failureCode,
-            String failureMessage) {
+            String failureMessage, Long amountMinor, String currency) {
+
+        public CheckoutStatus(String status, String paymentIntentId, String chargeId, String failureCode,
+                String failureMessage) {
+            this(status, paymentIntentId, chargeId, failureCode, failureMessage, null, null);
+        }
     }
 
     record OnboardingLinkResult(String url, Instant expiresAt) {

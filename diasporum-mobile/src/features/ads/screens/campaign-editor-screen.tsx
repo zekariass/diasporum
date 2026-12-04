@@ -81,13 +81,13 @@ const OBJECTIVE_HINTS: Record<string, string> = {
 function SelectCard({
   title,
   text,
-  icon,
   selected,
   onPress,
 }: {
   title: string;
   text: string;
-  icon: React.ComponentProps<typeof Ionicons>["name"];
+  /** Kept for call-site compatibility; the Figma pricing card shows a radio instead. */
+  icon?: React.ComponentProps<typeof Ionicons>["name"];
   selected: boolean;
   onPress: () => void;
 }) {
@@ -101,27 +101,23 @@ function SelectCard({
       style={({ pressed }) => [
         styles.selectCard,
         {
-          borderColor: selected ? theme.primary : theme.border,
-          backgroundColor: selected ? theme.primarySurface : theme.background,
+          borderColor: selected ? theme.brand : theme.borderDefault,
+          backgroundColor: selected ? theme.brandSubtle : theme.surface,
         },
         pressed && styles.pressed,
       ]}
     >
-      <View style={[styles.selectIcon, { backgroundColor: selected ? theme.primary : theme.backgroundElement }]}
-      >
-        <Ionicons name={icon} size={19} color={selected ? theme.onPrimary : theme.primary} />
-      </View>
+      <Ionicons
+        name={selected ? "radio-button-on" : "radio-button-off"}
+        size={22}
+        color={selected ? theme.brand : theme.textMuted}
+      />
       <View style={styles.flex}>
         <ThemedText style={styles.selectTitle}>{title}</ThemedText>
         <ThemedText style={styles.selectText} themeColor="textSecondary">
           {text}
         </ThemedText>
       </View>
-      <Ionicons
-        name={selected ? "radio-button-on" : "radio-button-off"}
-        size={21}
-        color={selected ? theme.primary : theme.textMuted}
-      />
     </Pressable>
   );
 }
@@ -942,8 +938,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.three - 4,
-    borderWidth: 1.5,
-    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
     paddingHorizontal: Spacing.three - 4,
     paddingVertical: Spacing.two + 2,
   },

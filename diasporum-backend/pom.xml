@@ -175,6 +175,16 @@
 					     Hikari pool waits on adder threads racing dead Testcontainer
 					     databases, which can exceed the 30s default. -->
 					<forkedProcessExitTimeoutInSeconds>180</forkedProcessExitTimeoutInSeconds>
+					<!-- Tests run with the local profile's defaults (ephemeral JWT keys,
+					     log-only mail). application.yaml deliberately has no default
+					     profile, so an unconfigured deployment fails closed instead of
+					     inheriting these dev shortcuts. -->
+					<systemPropertyVariables>
+						<spring.profiles.default>local</spring.profiles.default>
+						<!-- Many tests sign in repeatedly from one address; RateLimitIntegrationTest
+						     turns limiting back on for itself. -->
+						<diasporum.rate-limit.enabled>false</diasporum.rate-limit.enabled>
+					</systemPropertyVariables>
 				</configuration>
 			</plugin>
 		</plugins>

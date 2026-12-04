@@ -23,6 +23,7 @@ import React, {
 import { appConfig } from '@/core/config/env';
 import { authStorage } from './auth-storage';
 import * as authService from './auth-service';
+import { AuthError } from './auth-errors';
 import type { AuthState, AuthTokens, UserInfo } from './auth-types';
 
 export interface AuthContextValue {
@@ -107,9 +108,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthState({ status: 'authenticated', tokens: newTokens, user });
       return newTokens;
     } catch (err) {
-      // Refresh failed permanently — clear auth state
-      tokensRef.current = null;
-      setAuthState({ status: 'unauthenticated' });
+      // Only a rejected refresh token ends the session. A network error,
+      // timeout or 5xx keeps the user signed in; the next request retries.
+      if (err instanceof AuthError && err.code === 'SESSION_EXPIRED') {
+        tokensRef.current = null;
+        setAuthState({ status: 'unauthenticated' });
+      }
       throw err;
     }
   }, []);

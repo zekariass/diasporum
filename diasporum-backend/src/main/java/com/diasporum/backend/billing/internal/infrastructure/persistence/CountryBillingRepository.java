@@ -84,26 +84,6 @@ public class CountryBillingRepository {
                 prepaidTermsEnabled, active, notes);
     }
 
-    // ---- provider registry ----
-
-    public boolean providerExists(String providerKey) {
-        Integer count = jdbc.queryForObject("SELECT count(*) FROM payment_providers"
-                + " WHERE provider_key=?", Integer.class, providerKey);
-        return count != null && count > 0;
-    }
-
-    /** Provider config JSON, used by adapters for account details and credentials. */
-    public Optional<String> providerConfig(String providerKey) {
-        return jdbc.query("SELECT config::text FROM payment_providers WHERE provider_key=?",
-                (rs, i) -> rs.getString(1), providerKey).stream().findFirst();
-    }
-
-    public void updateProvider(String providerKey, boolean active, String configJson) {
-        jdbc.update("UPDATE payment_providers SET is_active=?,"
-                        + "config=COALESCE(?::jsonb,config),updated_at=now()"
-                        + " WHERE provider_key=?", active, configJson, providerKey);
-    }
-
     // ---- capability matrix ----
 
     public List<ProviderCapability> capabilities(UUID countryId) {

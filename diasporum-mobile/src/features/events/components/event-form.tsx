@@ -52,6 +52,7 @@ import {
   toTimeInput,
   zonedToUtc,
 } from "../utils/event-time";
+import { StaticColors } from '@/constants/theme';
 
 export interface CoverSelection {
   uri: string;
@@ -1052,7 +1053,7 @@ const s = StyleSheet.create({
     gap: 6,
     paddingHorizontal: 12,
     borderRadius: BorderRadius.full,
-    shadowColor: "#000000",
+    shadowColor: StaticColors.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.16,
     shadowRadius: 6,

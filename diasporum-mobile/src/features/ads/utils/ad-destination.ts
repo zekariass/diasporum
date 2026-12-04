@@ -13,8 +13,6 @@ export type AdDestination =
   | { kind: "external"; url: string }
   | { kind: "none" };
 
-// Spare-bag trips and requests have no in-app screen yet, so those ads fall
-// back to the creative's call-to-action URL.
 const SOURCE_ROUTES: Record<string, (id: string) => string> = {
   FEED_POST: (id) => `/(app)/posts/${id}`,
   BUSINESS_PROFILE: (id) => `/(app)/businesses/${id}`,

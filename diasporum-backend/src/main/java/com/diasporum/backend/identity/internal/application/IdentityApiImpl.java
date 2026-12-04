@@ -72,6 +72,14 @@ public class IdentityApiImpl implements IdentityApi {
     }
 
     @Override
+    public Optional<String> verifiedEmail(UUID userId) {
+        return jdbc.query("SELECT email FROM users WHERE id=? AND email_verified_at IS NOT NULL"
+                        + " AND deleted_at IS NULL AND account_status='ACTIVE'",
+                        (rs, i) -> rs.getString(1), userId)
+                .stream().filter(java.util.Objects::nonNull).findFirst();
+    }
+
+    @Override
     public void setActiveCommunity(UUID profileId, UUID communityId) {
         jdbc.update("UPDATE user_settings SET active_community_id=?, updated_at=now()"
                 + " WHERE user_id=?", communityId, profileId);

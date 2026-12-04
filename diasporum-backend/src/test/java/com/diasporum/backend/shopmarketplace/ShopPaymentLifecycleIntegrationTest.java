@@ -2,6 +2,7 @@ package com.diasporum.backend.shopmarketplace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -30,6 +31,7 @@ import com.diasporum.backend.shopmarketplace.internal.application.EarningsServic
 import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceFinanceAdminService;
 import com.diasporum.backend.shopmarketplace.internal.application.OrderLifecycleService;
 import com.diasporum.backend.shopmarketplace.internal.application.OrderService;
+import com.diasporum.backend.shopmarketplace.internal.application.PaymentProvider;
 import com.diasporum.backend.shopmarketplace.internal.application.PaymentService;
 import com.diasporum.backend.shopmarketplace.internal.application.ProductService;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerOrderService;
@@ -48,6 +50,7 @@ import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Shipping
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingRules;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingZoneView;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.VariantInput;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -110,9 +113,39 @@ class ShopPaymentLifecycleIntegrationTest {
             return new RecordingPaymentProvider();
         }
 
+        /** A second shop payment provider, available only while a test switches it on. */
+        @Bean
+        OtherPaymentProvider otherPaymentProvider() {
+            return new OtherPaymentProvider();
+        }
+
         @Bean
         RecordingTaxProvider recordingTaxProvider() {
             return new RecordingTaxProvider();
+        }
+
+        /** Ordered first so it wins the SHIPPO key lookup; disabled unless a test enables it. */
+        @Bean
+        @org.springframework.core.annotation.Order(org.springframework.core.Ordered.HIGHEST_PRECEDENCE)
+        FakeShippoProvider fakeShippoProvider() {
+            return new FakeShippoProvider();
+        }
+    }
+
+    @Autowired FakeShippoProvider fakeShippo;
+    @Autowired OtherPaymentProvider otherProvider;
+
+    static class OtherPaymentProvider extends RecordingPaymentProvider {
+        volatile boolean enabled;
+
+        @Override
+        public String key() {
+            return "OTHERPAY";
+        }
+
+        @Override
+        public boolean available() {
+            return enabled;
         }
     }
 
@@ -165,7 +198,7 @@ class ShopPaymentLifecycleIntegrationTest {
                 + "payment_provider_capabilities,"
                 + "marketplace_ledger_entries,marketplace_ledger_transactions,seller_payout_records,"
                 + "seller_transfers,marketplace_refunds,marketplace_payment_transactions,marketplace_payments,"
-                + "marketplace_disputes,seller_payment_accounts,order_items,seller_orders,orders,checkout_items,"
+                + "marketplace_chargeback_allocations,marketplace_disputes,seller_payment_accounts,order_items,seller_orders,orders,checkout_items,"
                 + "checkout_sessions,inventory_reservations,inventory_movements,inventory_items,product_variant_prices,"
                 + "product_variant_attribute_values,product_variants,product_market_availability,"
                 + "product_media,products,shipping_method_rules,shipping_methods,"
@@ -461,6 +494,93 @@ class ShopPaymentLifecycleIntegrationTest {
     }
 
     @Test
+    void theHostedCheckoutIsCreatedAfterTheOrderCommitsNotWhileItHoldsLocks() {
+        UUID orderId = placeOrder(1);
+        assertEquals(List.of(false), provider.checkoutCreatedInTransaction);
+        assertEquals(List.of("checkout-" + orderId), provider.checkoutKeys);
+        assertNotNull(checkoutId(orderId));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM marketplace_payment_transactions t JOIN "
+                + "marketplace_payments mp ON mp.id=t.payment_id WHERE mp.order_id=? AND t.transaction_type='AUTHORIZATION'",
+                Integer.class, orderId));
+    }
+
+    @Test
+    void aFailedCheckoutCreationKeepsTheOrderAndPlacingAgainOpensTheCheckout() {
+        CheckoutQuote quote = quote(2);
+        String option = quote.paymentMethods().getFirst().optionKey();
+        provider.checkoutCreateFailures.set(1);
+        assertThrows(IllegalStateException.class, () -> checkout.place(buyerUser, quote.checkoutSessionId(), option));
+        UUID orderId = jdbc.queryForObject("SELECT id FROM orders WHERE checkout_session_id=?", UUID.class,
+                quote.checkoutSessionId());
+        assertEquals("PAYMENT_PENDING", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, orderId));
+        assertNull(checkoutId(orderId));
+        assertEquals(2, jdbc.queryForObject("SELECT COALESCE(sum(quantity),0)::int FROM inventory_reservations "
+                + "WHERE checkout_session_id=? AND status='ACTIVE'", Integer.class, quote.checkoutSessionId()));
+
+        var placed = checkout.place(buyerUser, quote.checkoutSessionId(), option);
+        assertEquals(orderId, placed.orderId());
+        assertNotNull(placed.paymentUrl());
+        assertEquals(List.of("checkout-" + orderId, "checkout-" + orderId + "-2"), provider.checkoutKeys);
+        pay(orderId);
+        assertEquals("PLACED", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, orderId));
+    }
+
+    @Test
+    void anOrderWhoseCheckoutWasNeverCreatedFailsWhenItsHoldLapses() {
+        CheckoutQuote quote = quote(2);
+        provider.checkoutCreateFailures.set(1);
+        assertThrows(IllegalStateException.class, () -> checkout.place(buyerUser, quote.checkoutSessionId(),
+                quote.paymentMethods().getFirst().optionKey()));
+        UUID orderId = jdbc.queryForObject("SELECT id FROM orders WHERE checkout_session_id=?", UUID.class,
+                quote.checkoutSessionId());
+        jdbc.update("UPDATE inventory_reservations SET expires_at=now()-interval '1 minute',"
+                + "created_at=now()-interval '2 hours'");
+        lifecycle.expireStaleSessions();
+        assertEquals("PAYMENT_FAILED", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, orderId));
+        assertEquals("CHECKOUT_NOT_CREATED", jdbc.queryForObject(
+                "SELECT failure_code FROM marketplace_payments WHERE order_id=?", String.class, orderId));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM inventory_reservations WHERE checkout_session_id=? "
+                + "AND status='ACTIVE'", Integer.class, quote.checkoutSessionId()));
+    }
+
+    @Test
+    void theProvidersProcessingFeeIsBookedOnceAsAPlatformExpense() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        String charge = "ch_" + checkoutId(orderId);
+        long cashAfterPayment = balance("PLATFORM.CASH");
+
+        // Not booked by the provider yet: nothing recorded, asked again later.
+        assertEquals(0, lifecycle.recordProcessingFees());
+        provider.processingFees.put(charge, new PaymentProvider.ProcessingFee("txn_1", 160, "USD", null));
+        assertEquals(1, lifecycle.recordProcessingFees());
+        assertEquals(0, lifecycle.recordProcessingFees());
+        assertEquals(160, -balance("PLATFORM.PROVIDER_FEES"));
+        assertEquals(cashAfterPayment - 160, balance("PLATFORM.CASH"));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM marketplace_payment_transactions t JOIN "
+                + "marketplace_payments mp ON mp.id=t.payment_id WHERE mp.order_id=? "
+                + "AND t.transaction_type='PROCESSING_FEE'", Integer.class, orderId));
+        // The seller's money is untouched: the platform bears processing fees.
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_entries "
+                + "WHERE entity_type='SELLER' AND ledger_transaction_id IN (SELECT id FROM marketplace_ledger_transactions "
+                + "WHERE event_type='PROVIDER_FEE')", Integer.class));
+    }
+
+    @Test
+    void aProcessingFeeInAnotherCurrencyIsKeptButNotPostedToTheLedger() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        provider.processingFees.put("ch_" + checkoutId(orderId),
+                new PaymentProvider.ProcessingFee("txn_2", 130, "GBP", new BigDecimal("0.79")));
+        assertEquals(1, lifecycle.recordProcessingFees());
+        assertEquals(0, balance("PLATFORM.PROVIDER_FEES"));
+        assertEquals("GBP", jdbc.queryForObject("SELECT currency_code FROM marketplace_payment_transactions "
+                + "WHERE transaction_type='PROCESSING_FEE'", String.class));
+        assertEquals("0.79", jdbc.queryForObject("SELECT metadata->>'exchangeRate' FROM marketplace_payment_transactions "
+                + "WHERE transaction_type='PROCESSING_FEE'", String.class));
+    }
+
+    @Test
     void paymentAfterReservationExpiredStillDecrementsStock() {
         UUID orderId = placeOrder(2);
         jdbc.update("UPDATE inventory_reservations SET expires_at=now()-interval '1 minute',"
@@ -549,6 +669,259 @@ class ShopPaymentLifecycleIntegrationTest {
         payments.handleWebhook("evt_dp_won", "valid");
         assertEquals(0, balance("PLATFORM.DISPUTE_LOSSES"));
         assertEquals("WON", jdbc.queryForObject("SELECT status FROM marketplace_disputes", String.class));
+    }
+
+    @Test
+    void chargebackDuringTheHoldKeepsSellerEarningsHeld() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        String charge = jdbc.queryForObject("SELECT provider_charge_id FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId);
+        provider.registerEvent("evt_hold", "charge.dispute.created", null, Map.of("id", "dp_hold", "charge", charge,
+                "amount", 4500, "currency", "usd"));
+        payments.handleWebhook("evt_hold", "valid");
+        payments.handleWebhook("evt_hold", "valid"); // redelivery holds nothing twice
+        assertEquals(0, balance("SELLER.PENDING")); // the seller's share is held
+        assertEquals(4500, balance(CHARGEBACK_RECOVERY));
+
+        deliveredDaysAgo(so, 8); // past the 7-day hold
+        assertEquals(0, lifecycle.releaseDueEarnings());
+
+        provider.registerEvent("evt_hold_won", "charge.dispute.closed", null, Map.of("id", "dp_hold", "status", "won"));
+        payments.handleWebhook("evt_hold_won", "valid");
+        assertEquals(4500, balance("SELLER.PENDING")); // returned
+        assertEquals(0, balance(CHARGEBACK_RECOVERY));
+        assertEquals("RETURNED", jdbc.queryForObject("SELECT status FROM marketplace_chargeback_allocations",
+                String.class));
+        assertEquals(1, lifecycle.releaseDueEarnings());
+        assertEquals(4500, balance("SELLER.RESERVED"));
+    }
+
+    // ------------------------------------------------------------------ chargebacks: the seller is liable
+
+    private static final String CHARGEBACK_RECOVERY = "PLATFORM.CHARGEBACK_RECOVERY";
+
+    private void openChargeback(UUID orderId, String disputeId, long amount) {
+        String charge = jdbc.queryForObject("SELECT provider_charge_id FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId);
+        provider.registerEvent("evt_open_" + disputeId, "charge.dispute.created", null, Map.of("id", disputeId,
+                "charge", charge, "amount", amount, "currency", "usd"));
+        payments.handleWebhook("evt_open_" + disputeId, "valid");
+    }
+
+    private void closeChargeback(String disputeId, String status) {
+        provider.registerEvent("evt_close_" + disputeId, "charge.dispute.closed", null, Map.of("id", disputeId,
+                "status", status));
+        payments.handleWebhook("evt_close_" + disputeId, "valid");
+    }
+
+    private UUID allocation() {
+        return jdbc.queryForObject("SELECT id FROM marketplace_chargeback_allocations", UUID.class);
+    }
+
+    @Test
+    void lostChargebackAfterTransferReversesTheSellerShare() {
+        tenPercentCommission();
+        UUID orderId = placeOrder(1); // gross 4500, commission 450, net 4050
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        lifecycle.releaseSellerOrder(so);
+        lifecycle.processPendingTransfers();
+        assertEquals(1, provider.transferCalls.get());
+
+        openChargeback(orderId, "dp_lost", 4500);
+        assertEquals(-4050, balance("SELLER.PAYABLE")); // held from the available balance
+        assertEquals(4050, balance(CHARGEBACK_RECOVERY));
+
+        closeChargeback("dp_lost", "lost");
+        closeChargeback("dp_lost", "lost"); // redelivery is a no-op
+        UUID allocation = allocation();
+        assertEquals(4050L, provider.reversalAmountByKey.get("reversal-chargeback-" + allocation));
+        assertEquals(1, provider.reversalAmountByKey.size());
+        assertEquals("REVERSED", jdbc.queryForObject("SELECT status FROM seller_transfers", String.class));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertEquals("CHARGED", jdbc.queryForObject("SELECT status FROM marketplace_chargeback_allocations",
+                String.class));
+        // The platform bears only its commission share.
+        assertEquals(4500 - 4050, balance("PLATFORM.DISPUTE_LOSSES") - balance(CHARGEBACK_RECOVERY));
+        assertEquals("LOST", jdbc.queryForObject("SELECT status FROM marketplace_disputes", String.class));
+    }
+
+    @Test
+    void chargebackHoldPausesAnUnsentTransferAndALossCancelsIt() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        lifecycle.releaseSellerOrder(so); // transfer queued, not yet sent
+        openChargeback(orderId, "dp_paused", 4500);
+
+        lifecycle.processPendingTransfers();
+        assertEquals(0, provider.transferCalls.get());
+
+        closeChargeback("dp_paused", "lost");
+        lifecycle.processPendingTransfers();
+        assertEquals(0, provider.transferCalls.get());
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM seller_transfers", String.class));
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+    }
+
+    @Test
+    void wonChargebackLetsAPausedTransferGoOut() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        lifecycle.releaseSellerOrder(sellerOrder(orderId));
+        openChargeback(orderId, "dp_won", 4500);
+        lifecycle.processPendingTransfers();
+        assertEquals(0, provider.transferCalls.get());
+
+        closeChargeback("dp_won", "won");
+        lifecycle.processPendingTransfers();
+        assertEquals(1, provider.transferCalls.get());
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance(CHARGEBACK_RECOVERY));
+        assertEquals(0, balance("PLATFORM.DISPUTE_LOSSES"));
+    }
+
+    @Test
+    void chargebackLostDuringTheHoldIsNeverPaidOut() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        openChargeback(orderId, "dp_held", 4500);
+        closeChargeback("dp_held", "lost");
+
+        deliveredDaysAgo(so, 8);
+        assertEquals(1, lifecycle.releaseDueEarnings());
+        lifecycle.processPendingTransfers();
+        assertEquals(0, provider.transferCalls.get());
+        assertEquals(0, (int) jdbc.queryForObject("SELECT count(*) FROM seller_transfers", Integer.class));
+        assertEquals(0, balance("SELLER.PENDING"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+    }
+
+    @Test
+    void failedChargebackRecoveryIsAReceivableNettedFromTheNextPayout() {
+        UUID first = placeOrder(1);
+        pay(first);
+        lifecycle.releaseSellerOrder(sellerOrder(first));
+        lifecycle.processPendingTransfers();
+        openChargeback(first, "dp_recv", 4500);
+        provider.reversalFailures.set(1);
+        closeChargeback("dp_recv", "lost");
+        assertEquals("FAILED", jdbc.queryForObject("SELECT transfer_reversal_status FROM "
+                + "marketplace_chargeback_allocations", String.class));
+        assertEquals(-4500, balance("SELLER.PAYABLE"));
+        UUID admin = admin();
+        assertEquals(1, ((List<?>) finance.failures(admin).get("failedChargebackRecoveries")).size());
+
+        // The next order's earnings clear the debt before anything is transferred.
+        UUID second = placeOrder(1);
+        pay(second);
+        UUID so2 = sellerOrder(second);
+        lifecycle.releaseSellerOrder(so2);
+        lifecycle.processPendingTransfers();
+        assertEquals(1, provider.transferCalls.get()); // only the first order's transfer ever went out
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertEquals(0, (int) jdbc.queryForObject("SELECT count(*) FROM seller_transfers WHERE seller_order_id=?",
+                Integer.class, so2));
+    }
+
+    @Test
+    void downstreamOperationsGoToTheProviderThatCollectedThePayment() {
+        otherProvider.reset();
+        otherProvider.enabled = true;
+        try {
+            UUID orderId = placeOrder(1); // routed to TESTPAY by the collection route
+            pay(orderId);
+            UUID so = sellerOrder(orderId);
+            lifecycle.releaseSellerOrder(so);
+            lifecycle.processPendingTransfers();
+            sellerOrders.cancel(sellerUser, shopId, so, null); // refund + transfer reversal
+
+            assertEquals(1, provider.transferCalls.get());
+            assertEquals(1, provider.refundCalls.get());
+            assertEquals(1, provider.reversalAmountByKey.size());
+            assertEquals(0, otherProvider.transferCalls.get());
+            assertEquals(0, otherProvider.refundCalls.get());
+            assertTrue(otherProvider.reversalAmountByKey.isEmpty());
+
+            // Webhooks are verified by the provider the endpoint names; with two live providers the
+            // provider-less entry point refuses to guess.
+            provider.registerEvent("evt_routed", "charge.refund.updated", null, Map.of("id", "re_unknown",
+                    "status", "succeeded"));
+            payments.handleWebhook(RecordingPaymentProvider.KEY, "evt_routed", "valid");
+            assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM marketplace_webhook_events "
+                    + "WHERE provider_key=? AND external_event_id='evt_routed'", Integer.class,
+                    RecordingPaymentProvider.KEY));
+            assertThrows(ResponseStatusException.class, () -> payments.handleWebhook("evt_routed", "valid"));
+        } finally {
+            otherProvider.enabled = false;
+        }
+    }
+
+    @Test
+    void oneBuyerCannotHoardStockWithUnpaidOrders() {
+        jdbc.update("UPDATE inventory_items SET quantity_on_hand=50 WHERE variant_id=?", variantId);
+        placeOrder(1);
+        placeOrder(1);
+        placeOrder(1);
+        ResponseStatusException e = assertThrows(ResponseStatusException.class, () -> placeOrder(1));
+        assertEquals("TOO_MANY_UNPAID_ORDERS", e.getReason());
+    }
+
+    @Test
+    void anUncertainRefundIsBookedAndResentWithTheSameKey() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        provider.refundUncertain.set(1);
+        sellerOrders.cancel(sellerUser, shopId, so, "out of stock");
+
+        assertEquals("PENDING", jdbc.queryForObject("SELECT status FROM marketplace_refunds", String.class));
+        assertNull(jdbc.queryForObject("SELECT provider_refund_id FROM marketplace_refunds", String.class));
+        assertEquals("PROVIDER_UNCERTAIN", jdbc.queryForObject("SELECT failure_code FROM marketplace_refunds",
+                String.class));
+        assertEquals(0, balance("SELLER.PENDING")); // booked as in flight, never paid out
+
+        assertEquals(1, lifecycle.retryUncertainRefunds());
+        assertEquals(0, lifecycle.retryUncertainRefunds()); // settled: nothing left to resend
+        assertEquals(2, provider.refundCalls.get());
+        assertEquals(1, provider.refundAmountByKey.size()); // one key, so one refund at the provider
+        assertEquals("SUCCEEDED", jdbc.queryForObject("SELECT status FROM marketplace_refunds", String.class));
+        assertEquals("re_refund-so-cancel:" + so, jdbc.queryForObject(
+                "SELECT provider_refund_id FROM marketplace_refunds", String.class));
+    }
+
+    @Test
+    void anUncertainRefundTheProviderThenRejectsIsUndone() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        provider.refundUncertain.set(1);
+        sellerOrders.cancel(sellerUser, shopId, so, "out of stock");
+        // The first attempt never reached the provider after all; the resend is rejected.
+        provider.refundsByKey.clear();
+        provider.refundRejections.set(1);
+
+        assertEquals(1, lifecycle.retryUncertainRefunds());
+        assertEquals("FAILED", jdbc.queryForObject("SELECT status FROM marketplace_refunds", String.class));
+        assertEquals(4500, balance("SELLER.PENDING")); // the seller's earnings are back
+        assertEquals(0, balance("PLATFORM.CLEARING"));
+    }
+
+    @Test
+    void aDisputedPaymentCannotAlsoBeRefunded() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        openChargeback(orderId, "dp_norefund", 4500);
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> sellerOrders.cancel(sellerUser, shopId, so, "changed my mind"));
+        assertEquals("PAYMENT_DISPUTED", e.getReason());
+        assertEquals(0, provider.refundCalls.get());
     }
 
     @Test
@@ -793,12 +1166,43 @@ class ShopPaymentLifecycleIntegrationTest {
     void dispatchedOrdersAreAutoConfirmedAfterTheMarketWindow() {
         UUID orderId = dispatchedOrder();
         UUID so = sellerOrder(orderId);
+        // A carrier integration tracks this parcel: the market's 30-day window applies.
+        jdbc.update("UPDATE shipments SET provider_key='SHIPPO' WHERE seller_order_id=?", so);
         assertEquals(0, lifecycle.autoConfirmDeliveries());
         jdbc.update("UPDATE seller_orders SET dispatched_at=now()-interval '31 days' WHERE id=?", so);
         assertEquals(1, lifecycle.autoConfirmDeliveries());
         assertEquals("DELIVERED", jdbc.queryForObject("SELECT status FROM seller_orders WHERE id=?", String.class, so));
         assertEquals(1, notifications(buyerUser, "MARKETPLACE_SHIPMENT_UPDATE", "Order marked delivered"));
         assertEquals(0, lifecycle.autoConfirmDeliveries());
+    }
+
+    @Test
+    void untrackedDispatchesWaitTheLongerWindowBeforeFundsAreReleased() {
+        UUID orderId = dispatchedOrder(); // manual carrier, free-text tracking number
+        UUID so = sellerOrder(orderId);
+        jdbc.update("UPDATE seller_orders SET dispatched_at=now()-interval '31 days' WHERE id=?", so);
+        assertEquals(0, lifecycle.autoConfirmDeliveries());
+        assertEquals(0, lifecycle.releaseDueEarnings());
+        assertEquals(4500, balance("SELLER.PENDING"));
+
+        // Past the untracked window (45 days) plus the payout hold (7 days).
+        jdbc.update("UPDATE seller_orders SET dispatched_at=now()-interval '53 days',funds_release_eligible_at=NULL "
+                + "WHERE id=?", so);
+        assertEquals(1, lifecycle.autoConfirmDeliveries());
+        jdbc.update("UPDATE seller_orders SET delivered_at=now()-interval '8 days',funds_release_eligible_at=NULL "
+                + "WHERE id=?", so);
+        assertEquals(1, lifecycle.releaseDueEarnings());
+    }
+
+    @Test
+    void lateTrackingEventsNeverMoveAShipmentBackwards() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        UUID shipmentId = jdbc.queryForObject("SELECT id FROM shipments WHERE seller_order_id=?", UUID.class, so);
+        sellerOrders.addTrackingEvent(sellerUser, shopId, so, shipmentId, "DELIVERED", null);
+        sellerOrders.addTrackingEvent(sellerUser, shopId, so, shipmentId, "IN_TRANSIT", null);
+        assertEquals("DELIVERED", jdbc.queryForObject("SELECT status FROM shipments WHERE id=?", String.class,
+                shipmentId));
     }
 
     @Test
@@ -826,6 +1230,123 @@ class ShopPaymentLifecycleIntegrationTest {
         pay(secondOrder);
         assertEquals(404, assertThrows(ResponseStatusException.class, () -> sellerOrders.addTrackingEvent(sellerUser,
                 shopId, sellerOrder(secondOrder), shipmentId, "DELIVERED", null)).getStatusCode().value());
+    }
+
+    @Test
+    void paymentWithAMismatchedCollectedAmountIsFlaggedNotFulfilled() {
+        UUID orderId = placeOrder(1);
+        String checkoutId = checkoutId(orderId);
+        long expected = jdbc.queryForObject("SELECT amount_minor FROM marketplace_payments WHERE order_id=?",
+                Long.class, orderId);
+        String currency = jdbc.queryForObject("SELECT currency_code::text FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId).trim();
+        provider.markPaidWithAmount(checkoutId, expected - 1, currency);
+        payments.reconcilePayment(orderId);
+
+        assertEquals("AMOUNT_MISMATCH", jdbc.queryForObject("SELECT failure_code FROM marketplace_payments"
+                + " WHERE order_id=?", String.class, orderId));
+        assertEquals("PAYMENT_PENDING", jdbc.queryForObject("SELECT status FROM orders WHERE id=?",
+                String.class, orderId));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions"
+                + " WHERE order_id=?", Integer.class, orderId));
+
+        // The exact amount still settles normally.
+        provider.markPaidWithAmount(checkoutId, expected, currency);
+        payments.reconcilePayment(orderId);
+        assertEquals("SUCCEEDED", jdbc.queryForObject("SELECT status FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId));
+    }
+
+    @Test
+    void shippoLabelsOnlyUseOfferedRatesAndChargeTheSeller() {
+        fakeShippo.enabled = true;
+        fakeShippo.purchasedRateIds.clear();
+        try {
+            UUID orderId = placeOrder(1);
+            pay(orderId);
+            UUID so = sellerOrder(orderId);
+            sellerOrders.accept(sellerUser, shopId, so);
+            UUID itemId = jdbc.queryForObject("SELECT id FROM order_items WHERE seller_order_id=?", UUID.class, so);
+            Shipment shipment = sellerOrders.createShipment(sellerUser, shopId, so, new ShipmentInput("SHIPPO",
+                    List.of(new ShipmentLineInput(itemId, 1)), List.of(), null, null, null, null, null));
+            String currency = jdbc.queryForObject("SELECT currency_code FROM seller_orders WHERE id=?",
+                    String.class, so);
+
+            // A rate the platform never offered for this shipment is refused before Shippo is called.
+            assertEquals("LABEL_RATE_NOT_OFFERED", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-chosen-by-client"))
+                    .getReason());
+            // So is an offer that has expired, and one in another currency than the order.
+            offer(shipment.id(), "rate-expired", 300, currency, "-1 hour");
+            assertEquals("LABEL_RATE_NOT_OFFERED", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-expired")).getReason());
+            offer(shipment.id(), "rate-foreign", 300, "GBP".equals(currency) ? "USD" : "GBP", "+1 hour");
+            assertEquals("LABEL_CURRENCY_MISMATCH", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-foreign")).getReason());
+            assertTrue(fakeShippo.purchasedRateIds.isEmpty());
+
+            long payableBefore = balance("SELLER.PAYABLE") + balance("SELLER.PENDING");
+            offer(shipment.id(), "rate-offered", 450, currency, "+1 hour");
+            sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-offered");
+            assertEquals(List.of("rate-offered"), fakeShippo.purchasedRateIds);
+            assertEquals(450L, jdbc.queryForObject("SELECT l.label_cost_minor FROM shipping_labels l JOIN"
+                    + " shipment_packages p ON p.id=l.shipment_package_id WHERE p.shipment_id=?", Long.class,
+                    shipment.id()));
+            // The seller owes the label cost: their balance drops by exactly that amount.
+            assertEquals(payableBefore - 450, balance("SELLER.PAYABLE") + balance("SELLER.PENDING"));
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions"
+                    + " WHERE event_type='SHIPPING_LABEL' AND seller_order_id=?", Integer.class, so));
+            // A second purchase for the same shipment is refused.
+            assertEquals("LABEL_ALREADY_PURCHASED", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-offered")).getReason());
+        } finally {
+            fakeShippo.enabled = false;
+        }
+    }
+
+    @Test
+    void aLabelPurchaseWithALostAnswerIsFoundAtShippoNotBoughtAgain() {
+        fakeShippo.enabled = true;
+        fakeShippo.reset();
+        try {
+            UUID orderId = placeOrder(1);
+            pay(orderId);
+            UUID so = sellerOrder(orderId);
+            sellerOrders.accept(sellerUser, shopId, so);
+            UUID itemId = jdbc.queryForObject("SELECT id FROM order_items WHERE seller_order_id=?", UUID.class, so);
+            Shipment shipment = sellerOrders.createShipment(sellerUser, shopId, so, new ShipmentInput("SHIPPO",
+                    List.of(new ShipmentLineInput(itemId, 1)), List.of(), null, null, null, null, null));
+            String currency = jdbc.queryForObject("SELECT currency_code FROM seller_orders WHERE id=?",
+                    String.class, so);
+            offer(shipment.id(), "rate-a", 450, currency, "+1 hour");
+
+            fakeShippo.lostAnswers.set(1);
+            assertEquals("LABEL_PURCHASE_UNCERTAIN", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-a")).getReason());
+            assertEquals("LABEL_PENDING", jdbc.queryForObject("SELECT status FROM shipments WHERE id=?",
+                    String.class, shipment.id()));
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions"
+                    + " WHERE event_type='SHIPPING_LABEL'", Integer.class));
+
+            // The retry finds the label Shippo did buy instead of buying a second one.
+            sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-a");
+            assertEquals(List.of("rate-a"), fakeShippo.purchasedRateIds);
+            assertEquals("LABEL_CREATED", jdbc.queryForObject("SELECT status FROM shipments WHERE id=?",
+                    String.class, shipment.id()));
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions"
+                    + " WHERE event_type='SHIPPING_LABEL'", Integer.class));
+            assertEquals("COMPLETED", jdbc.queryForObject("SELECT status FROM shipping_label_purchases"
+                    + " WHERE shipment_id=?", String.class, shipment.id()));
+        } finally {
+            fakeShippo.enabled = false;
+        }
+    }
+
+    private void offer(UUID shipmentId, String rateId, long amount, String currency, String expiresIn) {
+        jdbc.update("INSERT INTO shipment_label_rate_offers(shipment_id,provider_key,provider_rate_id,"
+                + "carrier_name,service_name,amount_minor,currency_code,offered_at,expires_at)"
+                + " VALUES(?,'SHIPPO',?,'USPS','Priority',?,?,now() - interval '2 hours',"
+                + " now() + ?::interval)", shipmentId, rateId, amount, currency, expiresIn);
     }
 
     @Test

@@ -13,7 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { safeBack } from '@/core/navigation/safe-back';
 import { Avatar } from '@/features/feed/components/avatar';
-import { BrandColors } from '@/shared/theme/colors';
+
 import { StateView } from '@/shared/components/screen-states';
 
 import { ThemedText } from '@/components/themed-text';
@@ -96,6 +96,7 @@ interface BubbleProps {
 }
 
 function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps) {
+  
   const theme = useTheme();
 
   if (item.kind === 'pending') {
@@ -104,13 +105,13 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
     return (
       <View style={[styles.bubbleRow, styles.rowMine]}>
         <View style={[styles.bubble, { backgroundColor: failed ? theme.errorSurface : theme.primary, opacity: failed ? 1 : 0.65 }]}>
-          {p.body ? <ThemedText style={[styles.bubbleText, { color: failed ? theme.error : BrandColors.white }]}>{p.body}</ThemedText> : null}
+          {p.body ? <ThemedText style={[styles.bubbleText, { color: failed ? theme.error : theme.textOnBrand }]}>{p.body}</ThemedText> : null}
           {p.attachmentIds.length > 0 && (
-            <ThemedText style={[styles.bubbleMeta, { color: failed ? theme.error : BrandColors.white }]}>
+            <ThemedText style={[styles.bubbleMeta, { color: failed ? theme.error : theme.textOnBrand }]}>
               {p.attachmentIds.length} attachment{p.attachmentIds.length > 1 ? 's' : ''}
             </ThemedText>
           )}
-          <ThemedText style={[styles.bubbleMeta, { color: failed ? theme.error : BrandColors.white }]}>
+          <ThemedText style={[styles.bubbleMeta, { color: failed ? theme.error : theme.textOnBrand }]}>
             {failed ? 'Failed — tap to retry' : 'Sending…'}
           </ThemedText>
         </View>
@@ -139,7 +140,7 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
           </ThemedText>
         ) : null}
         {m.body ? (
-          <ThemedText style={[styles.bubbleText, { color: mine ? BrandColors.white : theme.text }]}>
+          <ThemedText style={[styles.bubbleText, { color: mine ? theme.textOnBrand : theme.text }]}>
             {m.body}
           </ThemedText>
         ) : null}
@@ -160,15 +161,15 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
         )}
         <View style={styles.metaRow}>
           {attribution ? (
-            <ThemedText style={[styles.attribution, { color: mine ? BrandColors.white : theme.textSecondary }]}>
+            <ThemedText style={[styles.attribution, { color: mine ? theme.textOnBrand : theme.textSecondary }]}>
               {attribution}
             </ThemedText>
           ) : null}
-          <ThemedText style={[styles.bubbleMeta, { color: mine ? BrandColors.white : theme.textSecondary }]}>
+          <ThemedText style={[styles.bubbleMeta, { color: mine ? theme.textOnBrand : theme.textSecondary }]}>
             {timeAgo(m.createdAt)}
           </ThemedText>
           {mine && (
-            <ThemedText style={[styles.readTick, { color: BrandColors.white, opacity: isRead ? 1 : 0.5 }]}
+            <ThemedText style={[styles.readTick, { color: theme.textOnBrand, opacity: isRead ? 1 : 0.5 }]}
               accessibilityLabel={isRead ? 'Read' : 'Sent'}>
               {isRead ? '✓✓' : '✓'}
             </ThemedText>
@@ -180,6 +181,7 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
 }
 
 export default function ConversationScreen() {
+  
   const theme = useTheme();
   const { session, apiClient } = useSession();
   const params = useLocalSearchParams<{ id: string }>();
@@ -418,8 +420,8 @@ export default function ConversationScreen() {
                 accessibilityLabel="Send message"
               >
                 {sending || atts.isUploading
-                  ? <ActivityIndicator size="small" color={BrandColors.white} />
-                  : <Ionicons name="send" size={18} color={BrandColors.white} />}
+                  ? <ActivityIndicator size="small" color={theme.textOnBrand} />
+                  : <Ionicons name="send" size={18} color={theme.textOnBrand} />}
               </Pressable>
             </View>
           ) : conversation ? (

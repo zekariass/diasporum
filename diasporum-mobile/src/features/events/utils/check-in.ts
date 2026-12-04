@@ -43,6 +43,8 @@ export function scanView(r: TicketScanResult): ScanView {
       return { tone: "error", icon: "close-circle", title: "Ticket cancelled", body: `${who(r)} — don't admit.` };
     case "EXPIRED":
       return { tone: "error", icon: "close-circle", title: "Ticket expired", body: `${who(r)} — don't admit.` };
+    case "REFUND_PENDING":
+      return { tone: "error", icon: "close-circle", title: "Refund in progress", body: `${who(r)} — don't admit.` };
     case "TRANSFERRED":
       return { tone: "error", icon: "close-circle", title: "Ticket transferred", body: "This ticket was moved to someone else. Ask for the new one." };
     default:

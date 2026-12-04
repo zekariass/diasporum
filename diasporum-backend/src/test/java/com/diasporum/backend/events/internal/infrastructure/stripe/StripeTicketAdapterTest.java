@@ -45,6 +45,14 @@ class StripeTicketAdapterTest {
                 response = "{\"error\":{\"code\":\"payment_intent_unexpected_state\"}}";
             } else if (path.equals("/v1/payment_intents/pi_1")) {
                 response = "{\"id\":\"pi_1\",\"status\":\"succeeded\",\"amount\":4500,\"currency\":\"eur\"}";
+            } else if (path.equals("/v1/refunds") && "ticket-refund:busy".equals(
+                    exchange.getRequestHeaders().getFirst("Idempotency-Key"))) {
+                status = 503;
+                response = "{\"error\":{\"code\":\"api_error\"}}";
+            } else if (path.equals("/v1/refunds") && "ticket-refund:bad".equals(
+                    exchange.getRequestHeaders().getFirst("Idempotency-Key"))) {
+                status = 400;
+                response = "{\"error\":{\"code\":\"charge_already_refunded\"}}";
             } else if (path.equals("/v1/refunds")) {
                 response = "{\"id\":\"re_1\",\"status\":\"pending\"}";
             } else {
@@ -107,6 +115,18 @@ class StripeTicketAdapterTest {
         String[] req = requests.stream().filter(r -> r[1].equals("/v1/refunds")).findFirst().get();
         assertEquals("ticket-refund:r1", req[2]);
         assertEquals("2000", form(req[3]).get("amount"));
+    }
+
+    @Test
+    void aRefundStripeMayStillExecuteStaysPendingAndADefiniteRejectionFails() {
+        var g = gateway("sk_test_x");
+        var busy = g.refund("ticket-refund:busy", "pi_1", 2000, Map.of());
+        assertEquals("PENDING", busy.status());
+        assertEquals(null, busy.id());
+        assertEquals("PROVIDER_UNCERTAIN", busy.failureCode());
+        var bad = g.refund("ticket-refund:bad", "pi_1", 2000, Map.of());
+        assertEquals("FAILED", bad.status());
+        assertEquals("charge_already_refunded", bad.failureCode());
     }
 
     @Test

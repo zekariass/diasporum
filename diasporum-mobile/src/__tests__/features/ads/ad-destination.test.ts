@@ -38,8 +38,8 @@ describe("adDestination", () => {
     });
   });
 
-  it.each(["SPARE_BAG_TRAVELLER_JOURNEY", "SPARE_BAG_SENDER_REQUEST"])(
-    "falls back to the CTA URL for %s (no in-app screen yet)",
+  it.each(["SPARE_BAG_SENDER_REQUEST", "JOB_LISTING"])(
+    "falls back to the CTA URL for %s (retired or unrouted source)",
     (sourceType) => {
       expect(
         adDestination(

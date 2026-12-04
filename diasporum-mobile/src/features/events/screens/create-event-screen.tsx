@@ -40,7 +40,8 @@ import {
   needsOptionSheet,
   OptionSheetField,
 } from "@/shared/components/option-sheet";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -88,6 +89,7 @@ const STEP_CONTENT = [
 }[];
 
 export default function CreateEventScreen() {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   const router = useRouter();
   const { apiClient, session } = useSession();
@@ -774,7 +776,7 @@ export default function CreateEventScreen() {
               <Ionicons
                 name="arrow-forward"
                 size={19}
-                color={BrandColors.white}
+                color={theme.textOnBrand}
               />
             </Pressable>
           ) : (
@@ -810,12 +812,12 @@ export default function CreateEventScreen() {
                 ]}
               >
                 {submitting ? (
-                  <ActivityIndicator size="small" color={BrandColors.white} />
+                  <ActivityIndicator size="small" color={theme.textOnBrand} />
                 ) : (
                   <Ionicons
                     name="calendar"
                     size={18}
-                    color={BrandColors.white}
+                    color={theme.textOnBrand}
                   />
                 )}
                 <ThemedText style={s.primaryText}>{publishLabel}</ThemedText>
@@ -830,6 +832,7 @@ export default function CreateEventScreen() {
 }
 
 function StepProgress({ current }: { current: Step }) {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   return (
     <View style={s.stepRow} accessibilityLabel={`Step ${current + 1} of 3`}>
@@ -842,10 +845,10 @@ function StepProgress({ current }: { current: Step }) {
                 {
                   backgroundColor:
                     index <= current
-                      ? BrandColors.primary
+                      ? theme.brand
                       : theme.backgroundElement,
                   borderColor:
-                    index <= current ? BrandColors.primary : theme.border,
+                    index <= current ? theme.brand : theme.border,
                 },
               ]}
             >
@@ -853,7 +856,7 @@ function StepProgress({ current }: { current: Step }) {
                 <Ionicons
                   name="checkmark"
                   size={14}
-                  color={BrandColors.white}
+                  color={theme.textOnBrand}
                 />
               ) : (
                 <ThemedText
@@ -862,7 +865,7 @@ function StepProgress({ current }: { current: Step }) {
                     {
                       color:
                         index === current
-                          ? BrandColors.white
+                          ? theme.textOnBrand
                           : theme.textSecondary,
                     },
                   ]}
@@ -909,6 +912,7 @@ function PickerSection({
   subtitle: string;
   children: React.ReactNode;
 }) {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   return (
     <View
@@ -948,6 +952,7 @@ function OptionRow({
   selected: boolean;
   onPress: () => void;
 }) {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   return (
     <Pressable
@@ -969,7 +974,7 @@ function OptionRow({
           s.optionIcon,
           {
             backgroundColor: selected
-              ? BrandColors.primary
+              ? theme.brand
               : theme.backgroundElement,
           },
         ]}
@@ -977,7 +982,7 @@ function OptionRow({
         <Ionicons
           name={icon}
           size={19}
-          color={selected ? BrandColors.white : theme.textSecondary}
+          color={selected ? theme.textOnBrand : theme.textSecondary}
         />
       </View>
       <View style={s.optionTexts}>
@@ -998,19 +1003,19 @@ function OptionRow({
           s.optionRadio,
           {
             borderColor: selected ? theme.primary : theme.border,
-            backgroundColor: selected ? BrandColors.primary : "transparent",
+            backgroundColor: selected ? theme.brand : "transparent",
           },
         ]}
       >
         {selected && (
-          <Ionicons name="checkmark" size={13} color={BrandColors.white} />
+          <Ionicons name="checkmark" size={13} color={theme.textOnBrand} />
         )}
       </View>
     </Pressable>
   );
 }
 
-const s = StyleSheet.create({
+const createS = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   flex: { flex: 1 },
@@ -1228,17 +1233,17 @@ const s = StyleSheet.create({
   primaryBtn: {
     flex: 1.45,
     height: 54,
-    backgroundColor: BrandColors.primary,
+    backgroundColor: theme.brand,
     borderRadius: BorderRadius.lg,
     flexDirection: "row",
     gap: Spacing.two,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: BrandColors.primary,
+    shadowColor: theme.brand,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.22,
     shadowRadius: 10,
     elevation: 3,
   },
-  primaryText: { fontSize: 15, fontWeight: "800", color: BrandColors.white },
+  primaryText: { fontSize: 15, fontWeight: "800", color: theme.textOnBrand },
 });

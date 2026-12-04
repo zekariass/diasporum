@@ -282,6 +282,8 @@ export function CreativeEditorForm({
   const uriOf = (a: { mediaId: string; previewUri?: string }) =>
     a.previewUri ?? resolved[a.mediaId] ?? null;
   const preview: AdSlot = {
+    // Previews are never reported, so they carry no serve token.
+    serveToken: "",
     campaignId: campaign.id,
     creativeId: creativeId ?? "preview",
     placementCode: campaign.placements[0] ?? "FEED_NATIVE",

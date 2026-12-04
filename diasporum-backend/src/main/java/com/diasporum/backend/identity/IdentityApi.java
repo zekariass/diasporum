@@ -45,6 +45,12 @@ public interface IdentityApi {
     Optional<UUID> defaultCommunityId(UUID profileId);
 
     /**
+     * The account's verified email address, for receipts a payment provider sends on the
+     * platform's behalf. Empty when the address is not verified or the account is not active.
+     */
+    Optional<String> verifiedEmail(UUID userId);
+
+    /**
      * Stores the user's active community selection in {@code user_settings}.
      * Callers must validate membership/eligibility first — this only persists.
      * {@code null} clears the selection.
@@ -59,6 +65,15 @@ public interface IdentityApi {
     void setDefaultCommunity(UUID profileId, UUID communityId);
 
     /** Synchronous domain event; community reconciliation participates in the profile transaction. */
+    /**
+     * Published when a deleted account's grace period has ended and its personal data is
+     * being erased. Each module erases or anonymises what it owns for {@code userId}
+     * synchronously, inside the erasure transaction. Records that must be kept (orders,
+     * tickets, ledgers) stay, linked to the anonymised account.
+     */
+    record AccountErasedEvent(UUID userId) {
+    }
+
     record CountriesChangedEvent(UUID profileId, UUID previousOriginCountryId,
             UUID previousCurrentCountryId, UUID originCountryId, UUID currentCountryId) {
     }

@@ -24,8 +24,7 @@ class ModuleBoundaryTest {
     private static final List<String> MODULES = List.of(
             "identity", "social", "community", "taxonomy", "media", "feed",
             "communitychat", "messaging", "voice", "businessaccounts",
-            "businessdirectory", "events", "jobs", "propertylistings",
-            "vehiclelistings", "sparebag", "matchmaking", "servicemarketplace",
+            "businessdirectory", "events", "matchmaking",
             "shopmarketplace", "payments", "ads", "billing", "notifications", "moderation", "administration",
             "appconfiguration", "security", "platform", "translation");
 

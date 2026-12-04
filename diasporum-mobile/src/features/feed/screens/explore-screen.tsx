@@ -23,7 +23,7 @@ import { useSession } from '@/core/session/session-provider';
 import { ApiError } from '@/core/api/api-error';
 import { useTheme } from '@/hooks/use-theme';
 import { RowSkeleton, StateView } from '@/shared/components/screen-states';
-import { BrandColors } from '@/shared/theme/colors';
+
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 import { displayNameOf, PersonRow } from '@/features/people/components/person-row';
 import { useRelationships } from '@/features/people/hooks/use-relationships';
@@ -36,6 +36,7 @@ import { openPostDetail } from '../utils/post-detail-seed';
 import { subscribeFeedUpdates } from '../utils/feed-updates';
 import { MediaImage } from '../components/media-image';
 import { timeAgo } from '../utils/time-ago';
+import { blackAlpha } from '@/constants/theme';
 
 type Cat = 'people' | 'communities' | 'posts' | 'reels';
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -49,6 +50,7 @@ const CATS: { key: Cat; label: string; icon: IconName; empty: string; emptyBody:
 const VISIBLE_CATS = CATS.filter((c) => c.key !== 'reels' || FEATURE_FLAGS.clips);
 
 export default function ExploreScreen() {
+  
   const theme = useTheme();
   const router = useRouter();
   const { apiClient, session, joinCommunity, setActiveCommunity } = useSession();
@@ -240,14 +242,14 @@ export default function ExploreScreen() {
               s.pill,
               isJoined
                 ? { borderColor: theme.border }
-                : { backgroundColor: BrandColors.primary, borderColor: BrandColors.primary },
+                : { backgroundColor: theme.brand, borderColor: theme.brand },
               (pressed || isBusy) && s.dim,
             ]}
             accessibilityRole="button"
             accessibilityState={{ busy: isBusy }}
             accessibilityLabel={isJoined ? `Switch to ${item.name}` : `Join ${item.name}`}
           >
-            <ThemedText style={[s.pillText, { color: isJoined ? theme.text : BrandColors.white }]}>
+            <ThemedText style={[s.pillText, { color: isJoined ? theme.text : theme.textOnBrand }]}>
               {isBusy ? '…' : isJoined ? 'Switch' : 'Join'}
             </ThemedText>
           </Pressable>
@@ -274,7 +276,7 @@ export default function ExploreScreen() {
           <View style={[s.reelThumb, { backgroundColor: theme.backgroundElement }]}>
             {item.mediaIds[0] ? <MediaImage mediaId={item.mediaIds[0]} style={s.fill} /> : null}
             <View style={s.playBadge}>
-              <Ionicons name="play" size={14} color={BrandColors.white} />
+              <Ionicons name="play" size={14} color={theme.textOnBrand} />
             </View>
           </View>
           <View style={s.info}>
@@ -346,7 +348,7 @@ export default function ExploreScreen() {
         keyExtractor={keyExtractor}
         keyboardShouldPersistTaps="handled"
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={BrandColors.primary} />
+          <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.brand} />
         }
         ListEmptyComponent={
           searching ? (
@@ -525,7 +527,7 @@ const s = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: blackAlpha(0.55),
   },
   emptyContent: { flexGrow: 1 },
 });

@@ -59,6 +59,7 @@ import {
   mapsUrl,
   plural,
 } from "../utils/directory-format";
+import { StaticColors } from '@/constants/theme';
 
 type Tab = "overview" | "branches" | "reviews" | "photos" | "about";
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
@@ -561,7 +562,7 @@ export default function BusinessDetailScreen() {
                       pressed && styles.pressed,
                     ]}
                   >
-                    <Ionicons name="create-outline" size={17} color="#FFFFFF" />
+                    <Ionicons name="create-outline" size={17} color={StaticColors.white} />
                     <ThemedText style={styles.reviewButtonText}>Write a Review</ThemedText>
                   </Pressable>
                 ) : null}
@@ -889,7 +890,7 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.md,
     paddingVertical: 14,
   },
-  reviewButtonText: { color: "#FFFFFF", fontSize: 15, fontWeight: "800" },
+  reviewButtonText: { color: StaticColors.white, fontSize: 15, fontWeight: "800" },
   infoLine: { flexDirection: "row", gap: Spacing.three, paddingVertical: 3 },
   infoLineLabel: { width: 92 },
   infoLineValue: { flex: 1, fontSize: 13, lineHeight: 19, fontWeight: "600" },

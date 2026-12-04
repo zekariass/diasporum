@@ -9,6 +9,7 @@ import type { Business } from "../types/directory-types";
 import { cardOpenStatus, formatDistance } from "../utils/directory-format";
 import { BusinessImage } from "./business-image";
 import { cardShadow, StatusBadge } from "./directory-ui";
+import { blackAlpha, StaticColors } from '@/constants/theme';
 
 const IMAGE_WIDTH = 112;
 
@@ -67,14 +68,14 @@ export function BusinessCard({
             }}
             style={({ pressed }) => [
               styles.heart,
-              { backgroundColor: "rgba(0,0,0,0.42)" },
+              { backgroundColor: blackAlpha(0.42) },
               pressed && styles.heartPressed,
             ]}
           >
             <Ionicons
               name={business.saved ? "heart" : "heart-outline"}
               size={17}
-              color={business.saved ? theme.error : "#FFFFFF"}
+              color={business.saved ? theme.error : StaticColors.white}
             />
           </Pressable>
         ) : null}

@@ -32,6 +32,7 @@ let mockSession = defaultSession();
 
 const mockFeedApi = {
   communityDetail: jest.fn(),
+  communityContext: jest.fn(),
   feedCategories: jest.fn(),
   createPoll: jest.fn(),
   getPost: jest.fn(),
@@ -299,6 +300,11 @@ beforeEach(() => {
   mockSession = defaultSession();
   mockFeedState.items = [makeFeedItem()];
   mockFeedApi.communityDetail.mockResolvedValue({
+    destinationCountryId: "country-1",
+  });
+  mockFeedApi.communityContext.mockResolvedValue({
+    communityId: "community-1",
+    name: "Community",
     destinationCountryId: "country-1",
   });
   mockFeedApi.feedCategories.mockResolvedValue({
@@ -583,10 +589,8 @@ describe("Feed Poll workflows", () => {
     expect(screen.queryByLabelText("Like")).toBeNull();
     expect(screen.queryByLabelText("0 replies")).toBeNull();
     expect(screen.getByLabelText("Share post")).toBeTruthy();
-    // Save moved out of the action row — it lives in the ⋯ dropdown only.
-    expect(screen.queryByLabelText("Save post")).toBeNull();
-    await fireEvent.press(screen.getByLabelText("Post options"));
-    expect(await screen.findByLabelText("Save post")).toBeTruthy();
+    // Save sits inline next to Share in the action row.
+    expect(screen.getByLabelText("Save post")).toBeTruthy();
     expect(mockFeedState.react).not.toHaveBeenCalled();
   });
 
@@ -782,14 +786,12 @@ describe("Post detail engagement", () => {
     );
     await mount(<PostDetailScreen />);
 
-    // Save lives in the ⋯ dropdown, not the action row.
-    await fireEvent.press(await screen.findByLabelText("Post options"));
+    // Save sits inline in the action row (the ⋯ menu stays closed here).
     await fireEvent.press(await screen.findByLabelText("Save post"));
     await waitFor(() =>
       expect(mockFeedApi.save).toHaveBeenCalledWith("post-1"),
     );
 
-    await fireEvent.press(await screen.findByLabelText("Post options"));
     await fireEvent.press(await screen.findByLabelText("Unsave post"));
     await waitFor(() =>
       expect(mockFeedApi.unsave).toHaveBeenCalledWith("post-1"),

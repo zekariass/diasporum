@@ -99,13 +99,15 @@ public class CommunityService {
         if (p.originCountryId() == null) {
             return List.of();
         }
-        var all = taxonomy.communitiesForOriginCountry(p.originCountryId());
-        if (p.currentCountryId() == null) {
-            return all;
-        }
-        return all.stream()
-                .filter(c -> !(c.destinationCountryId().equals(p.currentCountryId())
+        // Any active community can be discovered and joined (CF-F-3); the user's own
+        // origin comes first because those are usually the most relevant.
+        return taxonomy.activeCommunities().stream()
+                .filter(c -> !(c.originCountryId().equals(p.originCountryId())
+                        && p.currentCountryId() != null
+                        && c.destinationCountryId().equals(p.currentCountryId())
                         && isActiveMember(userId, c.id())))
+                .sorted(java.util.Comparator.comparing(
+                        (CommunityView c) -> !c.originCountryId().equals(p.originCountryId())))
                 .toList();
     }
 
@@ -168,11 +170,11 @@ public class CommunityService {
                     "ACCOUNT_NOT_ACTIVE");
         }
         var community = requireCommunity(communityId);
-        if (p.originCountryId() == null
-                || !p.originCountryId().equals(community.originCountryId())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "COMMUNITY_ORIGIN_MISMATCH");
+        if (p.originCountryId() == null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "PROFILE_INCOMPLETE");
         }
+        // Any active community may be joined as a secondary membership (CF-F-3, owner
+        // decision Q4); posting there still needs premium and an allowance.
         // PRIMARY = matches the user's origin+current-country pair exactly
         // (mirrors validate_membership_v10_15()); anything else is SECONDARY.
         boolean isPrimary = community.originCountryId().equals(p.originCountryId())
@@ -255,11 +257,7 @@ public class CommunityService {
             return;
         }
         var community = requireCommunity(communityId);
-        var profile = requireUser(userId);
-        if (!community.originCountryId().equals(profile.originCountryId())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "COMMUNITY_ORIGIN_MISMATCH");
-        }
+        requireUser(userId);
         if (!isActiveMember(userId, community.id())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "NOT_A_MEMBER");

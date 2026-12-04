@@ -8,6 +8,8 @@ export type ApiErrorCode =
   | 'UNAUTHENTICATED'
   | 'FORBIDDEN'
   | 'NOT_FOUND'
+  | 'CONFLICT'
+  | 'RATE_LIMITED'
   | 'VALIDATION_ERROR'
   | 'SERVER_ERROR'
   | 'NETWORK_ERROR'
@@ -18,6 +20,9 @@ export type ApiErrorCode =
 export interface BackendErrorBody {
   code?: string;
   message?: string;
+  /** Backend `ApiError.fieldErrors`: field name → message. */
+  fieldErrors?: Record<string, string> | null;
+  /** Legacy list shape, still accepted. */
   errors?: { field?: string; message?: string }[];
   timestamp?: string;
   path?: string;
@@ -72,10 +77,18 @@ export class ApiError extends Error {
 
   static fromHttpResponse(status: number, body: BackendErrorBody): ApiError {
     const code = httpStatusToCode(status);
-    const validationErrors = body.errors?.map((e) => ({
+    const fromMap = body.fieldErrors
+      ? Object.entries(body.fieldErrors).map(([field, message]) => ({
+          field,
+          message: message || 'Invalid value',
+        }))
+      : [];
+    const fromList = (body.errors ?? []).map((e) => ({
       field: e.field,
       message: e.message ?? 'Invalid value',
     }));
+    const merged = [...fromMap, ...fromList];
+    const validationErrors = merged.length > 0 ? merged : undefined;
     return new ApiError({
       code,
       httpStatus: status,
@@ -101,6 +114,8 @@ function httpStatusToCode(status: number): ApiErrorCode {
   if (status === 401) return 'UNAUTHENTICATED';
   if (status === 403) return 'FORBIDDEN';
   if (status === 404) return 'NOT_FOUND';
+  if (status === 409) return 'CONFLICT';
+  if (status === 429) return 'RATE_LIMITED';
   if (status === 422 || status === 400) return 'VALIDATION_ERROR';
   if (status >= 500) return 'SERVER_ERROR';
   return 'UNKNOWN';
@@ -111,6 +126,8 @@ function defaultMessage(code: ApiErrorCode): string {
     UNAUTHENTICATED: 'You are not signed in.',
     FORBIDDEN: 'You do not have permission to perform this action.',
     NOT_FOUND: 'The requested resource was not found.',
+    CONFLICT: 'This was changed by someone else or is no longer possible. Refresh and try again.',
+    RATE_LIMITED: 'Too many attempts. Please wait a moment and try again.',
     VALIDATION_ERROR: 'Please check your input and try again.',
     SERVER_ERROR: 'A server error occurred. Please try again later.',
     NETWORK_ERROR: 'A network error occurred. Please check your connection.',

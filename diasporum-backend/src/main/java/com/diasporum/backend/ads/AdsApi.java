@@ -22,23 +22,33 @@ public interface AdsApi {
      */
     List<AdSlot> eligibleAds(UUID viewerId, String placementCode, UUID communityId, int limit);
 
-    /** Counts an impression if the ad is still eligible and the viewer's cap allows it. */
+    /**
+     * Counts an impression only for an unexpired serve token issued to this viewer,
+     * at most once per token, when the ad is still eligible and the viewer's cap allows
+     * it. The advertiser's own traffic is never counted.
+     */
     DeliveryResult recordImpression(UUID viewerId, DeliveryRef ref);
 
     /**
-     * Counts a click. It is billable (CPC) only for the viewer's first click in the
-     * current window and only after a counted impression; other clicks are recorded
-     * as invalid.
+     * Counts a click for a serve token issued to this viewer, at most once per token.
+     * It is billable (CPC) only for the viewer's first click in the current window and
+     * only after the same serve's impression was counted; other clicks are recorded as
+     * invalid.
      */
     DeliveryResult recordClick(UUID viewerId, DeliveryRef ref);
 
-    record DeliveryRef(UUID campaignId, UUID creativeId, String placementCode, UUID communityId) {
+    /**
+     * What the client reports back. Only {@code serveToken} is trusted; the other
+     * fields are informational and must match the serve.
+     */
+    record DeliveryRef(UUID serveToken, UUID campaignId, UUID creativeId, String placementCode,
+            UUID communityId) {
     }
 
     record DeliveryResult(boolean counted, boolean billable) {
     }
 
-    record AdSlot(UUID campaignId, UUID creativeId, String placementCode, UUID communityId,
+    record AdSlot(UUID serveToken, UUID campaignId, UUID creativeId, String placementCode, UUID communityId,
             String format, String advertiserName, String headline, String primaryText,
             String description, String callToActionCode, String callToActionLabel,
             String callToActionUrl, String sourceType, UUID sourceId, List<AdAsset> assets,

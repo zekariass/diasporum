@@ -84,21 +84,31 @@ jest.mock("expo-router", () => ({
     jest.requireActual("react").useEffect(callback, [callback]),
   usePreventRemove: jest.fn(),
 }));
-jest.mock("@/core/session/session-provider", () => ({
-  useSession: () => ({
-    apiClient: mockClient,
-    updateProfile: mockUpdateProfile,
-    session: {
-      me: { id: "u1", email: "u1@test.com" },
-      profile: {
-        dateOfBirth: mockDateOfBirth,
-        bio: "Existing story",
-        city: "Lisbon",
-        currentCountryId: "c1",
-      },
+// The real SessionProvider hands out a referentially stable session. Screens
+// (e.g. PreferencesScreen) list `session` in effect/callback dependencies, so a
+// fresh object per render would re-trigger their loads forever.
+const mockSessionValue = {
+  me: { id: "u1", email: "u1@test.com" },
+  profile: {
+    get dateOfBirth() {
+      return mockDateOfBirth;
     },
-  }),
-}));
+    bio: "Existing story",
+    city: "Lisbon",
+    currentCountryId: "c1",
+  },
+};
+jest.mock("@/core/session/session-provider", () => {
+  let value: unknown;
+  return {
+    useSession: () =>
+      (value ??= {
+        apiClient: mockClient,
+        updateProfile: mockUpdateProfile,
+        session: mockSessionValue,
+      }),
+  };
+});
 jest.mock("@/features/matchmaking/hooks/use-matchmaking-realtime", () => ({
   useMatchmakingRealtime: () => {},
 }));
@@ -1128,10 +1138,8 @@ describe("Setup wizard — step-by-step profile creation", () => {
     expect(
       await screen.findByLabelText("Profile question 8 of 14"),
     ).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("Nationality: choose"));
-    await fireEvent.press(
-      await screen.findByLabelText("Nationality: Ethiopia"),
-    );
+    await fireEvent.press(screen.getByRole("button", { name: "Nationality" }));
+    await fireEvent.press(await screen.findByRole("radio", { name: "Ethiopia" }));
     await continueWizard();
 
     // Back navigation preserves earlier answers.
@@ -1143,7 +1151,10 @@ describe("Setup wizard — step-by-step profile creation", () => {
       await screen.findByLabelText("Profile question 8 of 14"),
     ).toBeTruthy();
     // The closed picker still shows the selected nationality.
-    expect(screen.getByLabelText("Nationality: Ethiopia")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Nationality" }).props
+        .accessibilityValue.text,
+    ).toBe("Ethiopia");
     await continueWizard();
 
     // Faith, work, body and habits lead into the shared-profile questions.
@@ -1319,6 +1330,7 @@ describe("Profile preview and activation", () => {
           wantsChildrenPreference: "ANY",
           religionIds: [],
           languageIds: [],
+          communityIds: [],
         });
       }
       if (path.endsWith("/reference-data"))
@@ -1381,6 +1393,7 @@ describe("Discovery preferences sheet", () => {
           wantsChildrenPreference: "YES",
           religionIds: [],
           languageIds: [],
+          communityIds: [],
         });
       if (path.endsWith("/reference-data"))
         return Promise.resolve(wizardReferences);
@@ -1930,7 +1943,7 @@ describe("Rewind, safety actions, blocked members and photo gallery", () => {
 
     await waitFor(() =>
       expect(mockClient.post).toHaveBeenCalledWith(
-        "/api/v1/social/blocks/u2",
+        "/api/v1/matchmaking/blocks/u2",
         {},
         AUTH,
       ),
@@ -1962,7 +1975,7 @@ describe("Rewind, safety actions, blocked members and photo gallery", () => {
     await fireEvent.press(screen.getByLabelText("Confirm block"));
     await waitFor(() =>
       expect(mockClient.post).toHaveBeenCalledWith(
-        "/api/v1/social/blocks/u2",
+        "/api/v1/matchmaking/blocks/u2",
         {},
         AUTH,
       ),
@@ -1991,7 +2004,7 @@ describe("Rewind, safety actions, blocked members and photo gallery", () => {
 
     await waitFor(() => expect(screen.queryByText("Sam")).toBeNull());
     expect(mockClient.delete).toHaveBeenCalledWith(
-      "/api/v1/social/blocks/u3",
+      "/api/v1/matchmaking/blocks/u3",
       AUTH,
     );
     expect(screen.getByText("Lia")).toBeTruthy();

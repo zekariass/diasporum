@@ -30,8 +30,7 @@ public class CommunityAccessPolicyService {
 
     private static final List<String> MODULES = List.of(
             FEED, REELS, MATCHMAKING, COMMUNITY_HELP, "BUSINESS_DIRECTORY",
-            "EVENTS", "JOBS", "SERVICE_MARKETPLACE", "SPARE_BAG", "PROPERTY",
-            "VEHICLE", "SHOP_MARKETPLACE", "GENERAL_CHAT", "VOICE_ROOMS", "PEOPLE");
+            "EVENTS", "SHOP_MARKETPLACE", "GENERAL_CHAT", "VOICE_ROOMS", "PEOPLE");
     private static final Set<String> EXTENDED_MODULES = Set.of(
             FEED, REELS, MATCHMAKING, COMMUNITY_HELP);
     private static final Map<String, String> ACTION_MODULES = Map.of(
@@ -39,6 +38,14 @@ public class CommunityAccessPolicyService {
             "EXTENDED_REEL_PUBLISH", REELS,
             "EXTENDED_MATCHMAKING_LIKE", MATCHMAKING,
             "EXTENDED_COMMUNITY_HELP_REQUEST_PUBLISH", COMMUNITY_HELP);
+    /**
+     * Publishing into a non-default community requires an active premium
+     * subscription (no per-post purchase, no "unconfigured means free"), and is
+     * then limited by the plan's configurable allowance for the feature.
+     */
+    private static final Set<String> POSTING_ACTIONS = Set.of(
+            "EXTENDED_FEED_POST_PUBLISH", "EXTENDED_REEL_PUBLISH",
+            "EXTENDED_COMMUNITY_HELP_REQUEST_PUBLISH");
 
     private final JdbcTemplate jdbc;
     private final IdentityApi identity;
@@ -81,9 +88,8 @@ public class CommunityAccessPolicyService {
         var membership = communities.membershipOf(userId, communityId)
                 .filter(m -> "ACTIVE".equals(m.status()))
                 .orElseThrow(() -> failure(HttpStatus.FORBIDDEN, "NOT_A_MEMBER"));
-        if (profile.originCountryId() == null
-                || !profile.originCountryId().equals(community.originCountryId())) {
-            throw failure(HttpStatus.FORBIDDEN, "COMMUNITY_ORIGIN_MISMATCH");
+        if (profile.originCountryId() == null) {
+            throw failure(HttpStatus.FORBIDDEN, "PROFILE_INCOMPLETE");
         }
         // Sourced from the stored membership_type column (authoritative,
         // trigger-enforced) rather than recomputed from country matching.
@@ -154,6 +160,14 @@ public class CommunityAccessPolicyService {
             return new ActionEligibility(true, false, false, 1,
                     null, null, "DEFAULT_COMMUNITY", "OK");
         }
+        if (POSTING_ACTIONS.contains(featureKey) && !billing.hasActivePremium(userId)) {
+            return ActionEligibility.denied("PREMIUM_REQUIRED");
+        }
+        if (POSTING_ACTIONS.contains(featureKey)) {
+            // Premium: report the remaining plan allowance for this community.
+            return billing.previewPersonalFeature(userId, featureKey, "COMMUNITY",
+                    context.communityId());
+        }
         var decision = billing.previewPersonalFeature(userId, featureKey,
                 "COMMUNITY", context.communityId());
         if (!decision.allowed() && "ENTITLEMENT_NOT_CONFIGURED".equals(decision.reason())
@@ -191,6 +205,12 @@ public class CommunityAccessPolicyService {
         if (context.isDefault()) {
             return;
         }
+        if (POSTING_ACTIONS.contains(featureKey)) {
+            requirePremium(userId);
+            billing.consume(new ConsumptionCommand(userId, null, featureKey, 1,
+                    "COMMUNITY", communityId, idempotencyKey));
+            return;
+        }
         try {
             billing.consume(new ConsumptionCommand(userId, null, featureKey, 1,
                     "COMMUNITY", communityId, idempotencyKey));
@@ -201,6 +221,13 @@ public class CommunityAccessPolicyService {
                 return;
             }
             throw e;
+        }
+    }
+
+    /** Throws 403 PREMIUM_REQUIRED unless the user has an active paid personal subscription. */
+    public void requirePremium(UUID userId) {
+        if (!billing.hasActivePremium(userId)) {
+            throw failure(HttpStatus.FORBIDDEN, "PREMIUM_REQUIRED");
         }
     }
 

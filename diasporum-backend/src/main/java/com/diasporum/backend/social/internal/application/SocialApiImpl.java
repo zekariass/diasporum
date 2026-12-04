@@ -95,6 +95,21 @@ public class SocialApiImpl implements SocialApi {
     }
 
     @Override
+    public void blockFromMatchmaking(UUID actor, UUID target) {
+        service.blockFromMatchmaking(actor, target);
+    }
+
+    @Override
+    public List<UUID> matchmakingBlockedIds(UUID actor) {
+        return service.matchmakingBlocked(actor, MAX_ID_LIST);
+    }
+
+    @Override
+    public void unblock(UUID actor, UUID target) {
+        service.unblock(actor, target);
+    }
+
+    @Override
     public void establishMatchmakingFriendship(UUID a, UUID b) {
         service.establishMatchmakingFriendship(a, b);
     }

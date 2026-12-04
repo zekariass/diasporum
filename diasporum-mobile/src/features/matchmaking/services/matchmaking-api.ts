@@ -132,15 +132,17 @@ export function createMatchmakingApi(client: ApiClient) {
         { allowMatchmakingDiscovery },
         AUTH,
       ),
-    block: (targetUserId: string) =>
+    // Dating ids are per-viewer handles, so blocking goes through the dating API,
+    // which decodes the handle and keeps the block out of the named social list.
+    block: (candidateId: string) =>
       client.post<{ blocked: boolean }>(
-        `/api/v1/social/blocks/${encodeURIComponent(targetUserId)}`,
+        `${ROOT}/blocks/${encodeURIComponent(candidateId)}`,
         {},
         AUTH,
       ),
-    unblock: (targetUserId: string) =>
+    unblock: (candidateId: string) =>
       client.delete<void>(
-        `/api/v1/social/blocks/${encodeURIComponent(targetUserId)}`,
+        `${ROOT}/blocks/${encodeURIComponent(candidateId)}`,
         AUTH,
       ),
     blockedUsers: () =>

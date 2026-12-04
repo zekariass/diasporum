@@ -517,8 +517,8 @@ export default function DiscoveryScreen() {
             <DecisionButton
               icon="arrow-undo"
               label="Rewind latest swipe"
-              color="#D97706"
-              backgroundColor={theme.elevated}
+              color={theme.textSecondary}
+              backgroundColor={theme.surfaceRaised}
               size={48}
               disabled={acting !== null}
               loading={acting === "rewind"}
@@ -529,8 +529,8 @@ export default function DiscoveryScreen() {
               label={
                 activeProfile ? `Pass on ${activeProfile.displayName}` : "Pass"
               }
-              color="#E11D48"
-              backgroundColor={theme.elevated}
+              color={theme.textPrimary}
+              backgroundColor={theme.surfaceRaised}
               size={60}
               disabled={acting !== null || !activeProfile}
               onPress={() => decide("PASS")}
@@ -542,8 +542,8 @@ export default function DiscoveryScreen() {
                   ? `${likeLabel} ${activeProfile.displayName}`
                   : likeLabel
               }
-              color={theme.primary}
-              backgroundColor={theme.elevated}
+              color={theme.textOnBrand}
+              backgroundColor={theme.brand}
               size={60}
               disabled={acting !== null || !activeProfile}
               loading={acting !== null && acting === activeProfile?.userId}
@@ -592,7 +592,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingBottom: Spacing.two,
   },
-  browseTitle: { fontSize: 24, lineHeight: 30, fontWeight: "800" },
+  browseTitle: { fontSize: 22, lineHeight: 28, fontWeight: "700" },
   content: { flex: 1 },
   profileList: { flex: 1 },
   sentList: { padding: Spacing.three, gap: Spacing.three, flexGrow: 1 },
@@ -623,10 +623,5 @@ const styles = StyleSheet.create({
   decisionButton: {
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#000",
-    shadowOpacity: 0.12,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 3,
   },
 });

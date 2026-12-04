@@ -62,6 +62,9 @@ public class TicketReservationService {
     public record ResumeView(ReservationView reservation, UUID orderId) {
     }
 
+    /** Unpaid (RESERVED / PAYMENT_PENDING) orders one buyer may hold on one event at a time. */
+    static final int MAX_UNPAID_ORDERS_PER_EVENT = 2;
+
     @Transactional
     public ReservationView reserve(UUID buyer, UUID eventId, UUID ticketTypeId, int quantity) {
         events.requireViewer(buyer, eventId);
@@ -91,6 +94,20 @@ public class TicketReservationService {
                 + " AND NOT EXISTS (SELECT 1 FROM ticket_orders o WHERE o.reservation_id=r.id"
                 + " AND o.status IN ('RESERVED','PAYMENT_PENDING'))", UUID.class, ticketTypeId, buyer);
         previous.forEach(store::releaseReservation);
+        // Holds that are already in checkout stay; together with the new one they may not exceed
+        // what one order may buy, and a buyer has at most MAX_UNPAID_ORDERS_PER_EVENT unpaid orders
+        // on an event, so one account cannot lock up the inventory (PAY-P2-7).
+        Integer inCheckout = jdbc.queryForObject("SELECT COALESCE(sum(r.quantity),0) FROM ticket_reservations r"
+                + " WHERE r.ticket_type_id=? AND r.buyer_user_id=? AND r.status='ACTIVE'", Integer.class,
+                ticketTypeId, buyer);
+        if (inCheckout + quantity > (Integer) type[1]) {
+            throw conflict("TICKET_HOLD_LIMIT_REACHED");
+        }
+        Integer unpaid = jdbc.queryForObject("SELECT count(*) FROM ticket_orders WHERE buyer_user_id=? AND event_id=?"
+                + " AND status IN ('RESERVED','PAYMENT_PENDING')", Integer.class, buyer, eventId);
+        if (unpaid >= MAX_UNPAID_ORDERS_PER_EVENT) {
+            throw conflict("TOO_MANY_UNPAID_ORDERS");
+        }
         if (jdbc.update(HOLD, quantity, ticketTypeId, quantity) == 0) {
             throw conflict("TICKETS_SOLD_OUT");
         }

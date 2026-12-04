@@ -10,10 +10,11 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { MediaImage } from "@/features/feed/components/media-image";
 import type { FeedItem } from "@/features/feed/types/feed-types";
+import { blackAlpha } from '@/constants/theme';
 
 /** "My X" section title + optional count + optional See all link. */
 export function SectionHeader({
@@ -70,6 +71,7 @@ export function MediaTile({
   mediaId: string;
   onPress: () => void;
 }) {
+  
   const theme = useTheme();
   const multi = post.mediaIds.length > 1;
   const isVideo = post.contentType === "REEL";
@@ -90,7 +92,7 @@ export function MediaTile({
           <Ionicons
             name={isVideo ? "play" : "copy-outline"}
             size={13}
-            color={BrandColors.white}
+            color={theme.textOnBrand}
           />
         </View>
       ) : null}
@@ -133,7 +135,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: 6,
     right: 6,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: blackAlpha(0.55),
     borderRadius: 10,
     padding: 3,
   },

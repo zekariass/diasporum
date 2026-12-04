@@ -36,7 +36,7 @@ import { ChoiceChip, Field, FormInput } from "@/shared/components/form-controls"
 import { OptionSheetField } from "@/shared/components/option-sheet";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { PromoCodeEditor } from "../components/promo-code-editor";
 import { StatusChip } from "../components/ticket-ui";
@@ -91,6 +91,7 @@ type Editor =
   | null;
 
 export default function EventTicketingScreen() {
+  
   const theme = useTheme();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -347,7 +348,7 @@ export default function EventTicketingScreen() {
               setRefreshing(true);
               void load();
             }}
-            tintColor={BrandColors.primary}
+            tintColor={theme.brand}
           />
         }
       >

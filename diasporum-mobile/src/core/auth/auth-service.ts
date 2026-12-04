@@ -49,6 +49,8 @@ export function extractUserInfo(accessToken: string): UserInfo {
   };
 }
 
+const AUTH_REQUEST_TIMEOUT_MS = 15_000;
+
 async function post<T>(
   config: AppConfig,
   path: string,
@@ -56,8 +58,12 @@ async function post<T>(
   accessToken?: string
 ): Promise<{ status: number; data: T | null }> {
   let response: Response;
+  // Auth calls must not hang forever on a stalled connection.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), AUTH_REQUEST_TIMEOUT_MS);
   try {
     response = await fetch(`${config.apiBaseUrl}${path}`, {
+      signal: controller.signal,
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -68,6 +74,8 @@ async function post<T>(
     });
   } catch {
     throw new AuthError('NETWORK_ERROR', 'Request failed');
+  } finally {
+    clearTimeout(timer);
   }
   const data = response.status === 204 ? null : ((await response.json().catch(() => null)) as T | null);
   return { status: response.status, data };
@@ -85,7 +93,11 @@ export async function loginWithPassword(
     password,
   });
   if (status === 401) throw new AuthError('INVALID_CREDENTIALS');
-  if (status === 403) throw new AuthError('ACCOUNT_RESTRICTED');
+  if (status === 403) {
+    // Mandatory email verification: the backend answers 403 EMAIL_NOT_VERIFIED.
+    const code = (data as unknown as { code?: string } | null)?.code;
+    throw new AuthError(code === 'EMAIL_NOT_VERIFIED' ? 'EMAIL_NOT_VERIFIED' : 'ACCOUNT_RESTRICTED');
+  }
   if (status !== 200 || !data) throw new AuthError('AUTH_FAILED', `HTTP ${status}`);
   const tokens = authResponseToTokens(data);
   await storage.saveTokens(tokens);

@@ -52,7 +52,9 @@ import { useSession } from "@/core/session/session-provider";
 import { createFeedApi } from "../services/feed-api";
 import { createSocialApi } from "@/features/profile/services/social-api";
 import type { ApiClient } from "@/core/api/api-client";
-import { BrandColors } from "@/shared/theme/colors";
+import { useTheme } from '@/hooks/use-theme';
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import { type ThemeTokens, blackAlpha, whiteAlpha } from '@/constants/theme';
 import { Spacing } from "@/shared/theme/spacing";
 import type { FeedItem } from "../types/feed-types";
 import { timeAgo } from "../utils/time-ago";
@@ -61,13 +63,14 @@ import { getFeedMediaUrl, refreshFeedMediaUrl } from "../utils/media-cache";
 
 const DOUBLE_TAP_MS = 260;
 const TEXT_SHADOW = {
-  textShadowColor: "rgba(0,0,0,0.75)",
+  textShadowColor: blackAlpha(0.75),
   textShadowRadius: 6,
   textShadowOffset: { width: 0, height: 1 },
 } as const;
 
 /** Cheap scrim: stacked translucent bands that read as a gradient. */
 function Scrim({ steps, style }: { steps: number[]; style?: object }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={style} pointerEvents="none">
       {steps.map((o) => (
@@ -110,6 +113,8 @@ export function ReelItem({
   onExpand: (expanded: boolean) => void;
   onViewed: (id: string) => void;
 }) {
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   const router = useRouter();
   const { session } = useSession();
   const [uri, setUri] = useState<string | null>(null);
@@ -459,7 +464,7 @@ export function ReelItem({
           <Ionicons
             name="videocam-off-outline"
             size={52}
-            color="rgba(255,255,255,0.5)"
+            color={whiteAlpha(0.5)}
           />
           <ThemedText style={styles.errorText}>
             Video unavailable or still processing
@@ -478,7 +483,7 @@ export function ReelItem({
         </View>
       ) : loading || !uri || !shouldLoad ? (
         <View style={styles.videoPlaceholder}>
-          <ActivityIndicator size="large" color="rgba(255,255,255,0.7)" />
+          <ActivityIndicator size="large" color={whiteAlpha(0.7)} />
         </View>
       ) : (
         <ReelPlayer
@@ -514,7 +519,7 @@ export function ReelItem({
           },
         ]}
       >
-        <Ionicons name="heart" size={110} color={BrandColors.white} />
+        <Ionicons name="heart" size={110} color={theme.staticWhite} />
       </Animated.View>
 
       {/* Bottom scrim for overlay legibility */}
@@ -530,7 +535,7 @@ export function ReelItem({
         <RailAction
           icon={liked ? "heart" : "heart-outline"}
           count={item.reactionCount}
-          iconColor={liked ? BrandColors.reaction : BrandColors.white}
+          iconColor={liked ? theme.like : theme.staticWhite}
           onPress={toggleLike}
           label={liked ? "Unlike" : "Like"}
           selected={liked}
@@ -551,7 +556,7 @@ export function ReelItem({
         />
         <RailAction
           icon={saved ? "bookmark" : "bookmark-outline"}
-          iconColor={saved ? BrandColors.primaryLight : BrandColors.white}
+          iconColor={saved ? theme.primaryLight : theme.staticWhite}
           onPress={toggleSave}
           label={saved ? "Unsave" : "Save"}
           selected={saved}
@@ -710,6 +715,8 @@ function RailAction({
   selected?: boolean;
   disabled?: boolean;
 }) {
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   return (
     <Pressable
       onPress={onPress}
@@ -722,7 +729,7 @@ function RailAction({
       <Ionicons
         name={icon}
         size={30}
-        color={iconColor ?? BrandColors.white}
+        color={iconColor ?? theme.staticWhite}
         style={TEXT_SHADOW}
       />
       {count !== undefined && (
@@ -749,9 +756,10 @@ function StatePage({
   actionLabel?: string;
   onAction?: () => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={[styles.statePage, { height }]}>
-      <Ionicons name={icon} size={56} color="rgba(255,255,255,0.4)" />
+      <Ionicons name={icon} size={56} color={whiteAlpha(0.4)} />
       <ThemedText style={styles.stateTitle}>{title}</ThemedText>
       {body ? <ThemedText style={styles.stateBody}>{body}</ThemedText> : null}
       {actionLabel && onAction ? (
@@ -770,6 +778,8 @@ function StatePage({
 // ---- Main screen ----
 
 export default function ReelsScreen() {
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   const router = useRouter();
   const { apiClient } = useSession();
   const reels = useReels();
@@ -1021,13 +1031,13 @@ export default function ReelsScreen() {
           <RefreshControl
             refreshing={reels.refreshing}
             onRefresh={reels.refresh}
-            tintColor={BrandColors.white}
+            tintColor={theme.staticWhite}
           />
         }
         ListEmptyComponent={
           reels.loading ? (
             <View style={[styles.statePage, { height: screenH }]}>
-              <ActivityIndicator size="large" color="rgba(255,255,255,0.7)" />
+              <ActivityIndicator size="large" color={whiteAlpha(0.7)} />
             </View>
           ) : reels.error ? (
             <StatePage
@@ -1077,7 +1087,7 @@ export default function ReelsScreen() {
         pointerEvents="box-none"
       >
         <View style={styles.headerRow} pointerEvents="box-none">
-          <NavBackCluster color={BrandColors.white} background="rgba(0,0,0,0.25)" size={22} />
+          <NavBackCluster color={theme.staticWhite} background={blackAlpha(0.25)} size={22} />
           <View style={styles.modeBar}>
             {(["community", "following"] as const).map((m) => (
               <Pressable
@@ -1111,7 +1121,7 @@ export default function ReelsScreen() {
             accessibilityRole="button"
             accessibilityLabel="Create reel"
           >
-            <Ionicons name="add" size={26} color={BrandColors.white} />
+            <Ionicons name="add" size={26} color={theme.staticWhite} />
           </Pressable>
         </View>
       </SafeAreaView>
@@ -1120,7 +1130,7 @@ export default function ReelsScreen() {
       {reels.loadingMore && (
         <ActivityIndicator
           style={styles.moreSpinner}
-          color="rgba(255,255,255,0.7)"
+          color={whiteAlpha(0.7)}
         />
       )}
 
@@ -1183,8 +1193,8 @@ export default function ReelsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: BrandColors.black },
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
+  root: { flex: 1, backgroundColor: theme.staticBlack },
   header: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 10 },
   headerRow: {
     flexDirection: "row",
@@ -1198,7 +1208,7 @@ const styles = StyleSheet.create({
     marginVertical: Spacing.two,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.35)",
+    backgroundColor: blackAlpha(0.35),
   },
   modeBar: { flex: 1, flexDirection: "row", justifyContent: "center" },
   modeBtn: {
@@ -1212,31 +1222,31 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: 100,
     alignSelf: "center",
-    backgroundColor: BrandColors.primary,
+    backgroundColor: theme.brand,
     padding: 12,
     borderRadius: 20,
   },
   modeLabel: {
-    color: "rgba(255,255,255,0.7)",
+    color: whiteAlpha(0.7),
     fontSize: 15,
     fontWeight: "500",
   },
-  modeLabelActive: { color: BrandColors.white, fontWeight: "700" },
+  modeLabelActive: { color: theme.staticWhite, fontWeight: "700" },
   modeLine: {
     height: 2,
     width: 32,
     borderRadius: 1,
-    backgroundColor: BrandColors.white,
+    backgroundColor: theme.surfaceRaised,
     marginTop: 2,
   },
-  reel: { backgroundColor: BrandColors.black, overflow: "hidden" },
+  reel: { backgroundColor: theme.staticBlack, overflow: "hidden" },
   videoPlaceholder: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
     gap: Spacing.two,
   },
-  errorText: { color: "rgba(255,255,255,0.6)", fontSize: 14 },
+  errorText: { color: whiteAlpha(0.6), fontSize: 14 },
   heartBurst: {
     position: "absolute",
     top: 0,
@@ -1246,7 +1256,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  scrimStep: { height: 34, backgroundColor: BrandColors.black },
+  scrimStep: { height: 34, backgroundColor: theme.staticBlack },
   scrimTop: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 5 },
   scrimBottom: { position: "absolute", bottom: 0, left: 0, right: 0 },
   actionRail: {
@@ -1263,7 +1273,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   expandedOverlay: {
-    backgroundColor: "rgba(0,0,0,0.78)",
+    backgroundColor: blackAlpha(0.78),
     borderTopRightRadius: 20,
   },
   captionMeasure: {
@@ -1279,22 +1289,22 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingRight: 24,
   },
-  descriptionToggleText: { color: BrandColors.white, fontSize: 14, fontWeight: "700" },
+  descriptionToggleText: { color: theme.staticWhite, fontSize: 14, fontWeight: "700" },
   actionError: {
-    color: BrandColors.white,
-    backgroundColor: "rgba(100,0,20,0.85)",
+    color: theme.staticWhite,
+    backgroundColor: blackAlpha(0.85),
     padding: 8,
     borderRadius: 8,
   },
   modalRoot: { flex: 1 },
-  sheetBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.3)" },
+  sheetBackdrop: { flex: 1, backgroundColor: blackAlpha(0.3) },
   sheetContent: {
     height: "74%",
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     overflow: "hidden",
   },
-  railCount: { fontSize: 11, color: BrandColors.white, marginTop: 2, fontWeight: "600" },
+  railCount: { fontSize: 11, color: theme.staticWhite, marginTop: 2, fontWeight: "600" },
   bottomOverlay: {
     position: "absolute",
     bottom: 0,
@@ -1319,14 +1329,14 @@ const styles = StyleSheet.create({
   authorName: {
     fontSize: 14,
     fontWeight: "700",
-    color: BrandColors.white,
+    color: theme.staticWhite,
     ...TEXT_SHADOW,
   },
-  authorMeta: { fontSize: 11, color: "rgba(255,255,255,0.8)", ...TEXT_SHADOW },
+  authorMeta: { fontSize: 11, color: whiteAlpha(0.8), ...TEXT_SHADOW },
   followBtn: {
     marginLeft: Spacing.two,
     borderWidth: 1,
-    borderColor: BrandColors.white,
+    borderColor: theme.canvas,
     borderRadius: 8,
     paddingHorizontal: Spacing.three,
     paddingVertical: 5,
@@ -1334,33 +1344,33 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   followingBtn: {
-    borderColor: "rgba(255,255,255,0.4)",
-    backgroundColor: "rgba(255,255,255,0.15)",
+    borderColor: whiteAlpha(0.4),
+    backgroundColor: whiteAlpha(0.15),
   },
-  followBtnText: { fontSize: 12, fontWeight: "700", color: BrandColors.white },
-  followingBtnText: { color: "rgba(255,255,255,0.85)" },
-  caption: { fontSize: 14, color: BrandColors.white, lineHeight: 20, ...TEXT_SHADOW },
+  followBtnText: { fontSize: 12, fontWeight: "700", color: theme.staticWhite },
+  followingBtnText: { color: whiteAlpha(0.85) },
+  caption: { fontSize: 14, color: theme.staticWhite, lineHeight: 20, ...TEXT_SHADOW },
   statePage: {
     alignItems: "center",
     justifyContent: "center",
     gap: Spacing.two,
     paddingHorizontal: Spacing.five,
   },
-  stateTitle: { fontSize: 18, fontWeight: "700", color: BrandColors.white },
+  stateTitle: { fontSize: 18, fontWeight: "700", color: theme.staticWhite },
   stateBody: {
     fontSize: 14,
-    color: "rgba(255,255,255,0.6)",
+    color: whiteAlpha(0.6),
     textAlign: "center",
   },
   stateBtn: {
     marginTop: Spacing.three,
-    backgroundColor: BrandColors.primary,
+    backgroundColor: theme.brand,
     paddingHorizontal: Spacing.five,
     paddingVertical: Spacing.two,
     borderRadius: 20,
     minHeight: 44,
     justifyContent: "center",
   },
-  stateBtnText: { color: BrandColors.white, fontWeight: "700", fontSize: 14 },
+  stateBtnText: { color: theme.staticWhite, fontWeight: "700", fontSize: 14 },
   moreSpinner: { position: "absolute", bottom: 110, alignSelf: "center" },
 });

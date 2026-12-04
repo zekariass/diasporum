@@ -130,6 +130,14 @@ public class EventTicketingSetupService {
         if (!"REFUND_UNTIL_CUTOFF".equals(policy)) {
             cutoff = null;
         }
+        // Buyers keep the refund terms they bought under (PAY-P2-8): once a ticket is sold the
+        // policy and cutoff are fixed.
+        boolean policyChanged = !policy.equals(e.refundPolicy())
+                || !java.util.Objects.equals(cutoff, e.refundCutoffHours());
+        if (policyChanged && Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM ticket_orders"
+                + " WHERE event_id=? AND paid_at IS NOT NULL)", Boolean.class, eventId))) {
+            throw conflict("REFUND_POLICY_LOCKED");
+        }
         if (currency != null && e.currencyCode() != null && !currency.equals(e.currencyCode())) {
             Integer types = jdbc.queryForObject("SELECT count(*) FROM event_ticket_types"
                     + " WHERE event_id=?", Integer.class, eventId);

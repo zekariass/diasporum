@@ -7,8 +7,6 @@ import com.diasporum.backend.identity.IdentityApi;
 import com.diasporum.backend.media.MediaApi;
 import com.diasporum.backend.moderation.ModerationApi;
 import com.diasporum.backend.notifications.NotificationsApi;
-import com.diasporum.backend.servicemarketplace.ServiceMarketplaceApi;
-import com.diasporum.backend.servicemarketplace.ServiceMarketplaceApi.ServiceConversationContext;
 import com.diasporum.backend.shopmarketplace.ShopMarketplaceApi;
 import com.diasporum.backend.social.SocialApi;
 import java.time.Instant;
@@ -43,10 +41,13 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class MessagingService {
 
-    static final Set<String> CONTEXT_TYPES = Set.of("GENERAL", "PROPERTY_LISTING",
-            "VEHICLE_LISTING", "BUSINESS_PROFILE", "EVENT", "JOB_LISTING",
-            "SPARE_BAG_CONTACT", "SERVICE_REQUEST", "COMMUNITY_HELP_POST",
-            "SHOP", "SHOP_PRODUCT", "SHOP_ORDER");
+    /**
+     * Context types a new conversation may use. Retired marketplace contexts (property,
+     * vehicle, job, spare bag, service request — owner decision Q1) are gone for new
+     * threads; existing threads with those contexts remain readable by their participants.
+     */
+    static final Set<String> CONTEXT_TYPES = Set.of("GENERAL", "BUSINESS_PROFILE", "EVENT",
+            "COMMUNITY_HELP_POST", "SHOP", "SHOP_PRODUCT", "SHOP_ORDER");
 
     /**
      * Context types the schema allows but whose DB trigger performs no
@@ -55,7 +56,7 @@ public class MessagingService {
      * has already authorised the pair; REST callers get INVALID_CONTEXT_TYPE so
      * an invented context id can never open an ACCEPTED thread.
      */
-    static final Set<String> MODULE_CONTEXT_TYPES = Set.of("SPARE_BAG_SENDER_REQUEST");
+    static final Set<String> MODULE_CONTEXT_TYPES = Set.of();
 
     /** M4: purposes valid for direct-message attachments. */
     private static final Set<String> ATTACHMENT_PURPOSES =
@@ -72,7 +73,6 @@ public class MessagingService {
     private final BusinessAccountsApi businesses;
     private final FeedApi feed;
     private final MediaApi media;
-    private final ServiceMarketplaceApi serviceMarketplace;
     private final ShopMarketplaceApi shopMarketplace;
     private final MessagingProperties props;
     private final ModerationApi moderation;
@@ -82,7 +82,7 @@ public class MessagingService {
     public MessagingService(JdbcTemplate jdbc, IdentityApi identity,
             SocialApi social, CommunityApi community,
             BusinessAccountsApi businesses, FeedApi feed, MediaApi media,
-            ServiceMarketplaceApi serviceMarketplace, ShopMarketplaceApi shopMarketplace,
+            ShopMarketplaceApi shopMarketplace,
             MessagingProperties props, ModerationApi moderation,
             NotificationsApi notifications,
             ConversationIdentityResolver identityResolver) {
@@ -95,7 +95,6 @@ public class MessagingService {
         this.businesses = businesses;
         this.feed = feed;
         this.media = media;
-        this.serviceMarketplace = serviceMarketplace;
         this.shopMarketplace = shopMarketplace;
         this.props = props;
         this.identityResolver = identityResolver;
@@ -559,11 +558,9 @@ public class MessagingService {
                         + " FROM direct_conversations WHERE id=?", Boolean.class, c.id()));
     }
 
+    /** The service marketplace is retired: existing service threads stay with their participants. */
     private boolean serviceConversationAccessible(UUID actor, ConversationRow c) {
-        return !"SERVICE_REQUEST".equals(c.contextType())
-                || serviceMarketplace.canAccessServiceConversation(actor,
-                        new ServiceConversationContext(c.id(), c.contextId(), c.participantAId(),
-                                c.participantABizId(), c.participantBId(), c.participantBBizId()));
+        return true;
     }
 
     private boolean shopConversationAccessible(UUID actor, ConversationRow c) {
@@ -574,16 +571,6 @@ public class MessagingService {
     private static boolean isShopContext(String contextType) {
         return "SHOP".equals(contextType) || "SHOP_PRODUCT".equals(contextType)
                 || "SHOP_ORDER".equals(contextType);
-    }
-
-    private void requireServiceContext(UUID actor, String contextType, UUID contextId,
-            Endpoint a, Endpoint b) {
-        if ("SERVICE_REQUEST".equals(contextType)
-                && !serviceMarketplace.canAccessServiceConversation(actor,
-                        new ServiceConversationContext(null, contextId, a.userId(),
-                                a.businessAccountId(), b.userId(), b.businessAccountId()))) {
-            throw forbidden("SERVICE_LEAD_ACCESS_REQUIRED");
-        }
     }
 
     private void requireShopContext(UUID actor, String contextType, UUID contextId) {
@@ -747,7 +734,6 @@ public class MessagingService {
         boolean swap = self.key().compareTo(other.key()) > 0;
         Endpoint a = swap ? other : self;
         Endpoint b = swap ? self : other;
-        requireServiceContext(actor, contextType, cmd.contextId(), a, b);
         requireShopContext(actor, contextType, cmd.contextId());
 
         var existing = findConversation(a, b, contextType, cmd.contextId());

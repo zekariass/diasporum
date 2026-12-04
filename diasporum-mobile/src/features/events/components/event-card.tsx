@@ -17,10 +17,12 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import { type ThemeTokens, blackAlpha, whiteAlpha } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { EventItem, RsvpStatus } from "../types/event-types";
-import { countsSummary, formatEventDate } from "../utils/event-time";
+import { countsSummary, eventDayBadge, formatEventDate } from "../utils/event-time";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { EventCover } from "./event-cover";
 
 const RSVP_LABEL: Record<RsvpStatus, string> = {
@@ -72,6 +74,7 @@ function Actions({
   onToggleSave?: Props["onToggleSave"];
   size: number;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const e = item.event;
   return (
@@ -96,7 +99,7 @@ function Actions({
           <Ionicons
             name={item.saved ? "heart" : "heart-outline"}
             size={size}
-            color={item.saved ? BrandColors.primary : theme.text}
+            color={item.saved ? theme.brand : theme.text}
           />
         </Pressable>
       )}
@@ -111,6 +114,7 @@ function Tags({
   item: EventItem;
   soldOutTag?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const cancelled = item.event.cancelledAt !== null;
   const isDraft = item.event.status === "DRAFT";
@@ -161,6 +165,7 @@ function Tags({
  * precedence over the urgency badge, so a sold-out card never also says
  * "Few spots left". */
 function SoldOutStamp() {
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.stamp} pointerEvents="none">
       <ThemedText style={styles.stampText}>Sold out</ThemedText>
@@ -169,10 +174,12 @@ function SoldOutStamp() {
 }
 
 function CoverBadge({ item }: { item: EventItem }) {
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   if (!item.soldOut && hasFewSpotsLeft(item)) {
     return (
       <View style={[styles.badge, styles.urgencyBadge]}>
-        <Ionicons name="flame" size={12} color="#3F6212" />
+        <Ionicons name="flame" size={12} color={theme.success} />
         <ThemedText style={styles.urgencyText}>Few spots left</ThemedText>
       </View>
     );
@@ -180,7 +187,7 @@ function CoverBadge({ item }: { item: EventItem }) {
   if (item.event.visibilityScope === "COUNTRY") {
     return (
       <View style={[styles.badge, styles.scopeBadge]}>
-        <Ionicons name="globe-outline" size={11} color={BrandColors.white} />
+        <Ionicons name="globe-outline" size={11} color={theme.staticWhite} />
         <ThemedText style={styles.scopeBadgeText}>Country-wide</ThemedText>
       </View>
     );
@@ -189,10 +196,12 @@ function CoverBadge({ item }: { item: EventItem }) {
 }
 
 export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Props) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const e = item.event;
   const when = formatEventDate(e.startsAt, e.timezone);
   const counts = countsSummary(item.counts.going, item.counts.interested, item.counts.waitlisted);
+  const tile = eventDayBadge(e.startsAt, e.timezone);
   const capacity = e.capacity !== null ? ` · ${e.capacity} spots` : "";
 
   if (variant === "compact") {
@@ -240,52 +249,68 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
       style={({ pressed }) => [
         styles.heroCard,
         {
-          borderBottomWidth: 1,
-          borderBottomColor: theme.border,
+          backgroundColor: theme.surface,
+          borderColor: theme.borderDefault,
           opacity: pressed ? 0.94 : 1,
         },
       ]}
     >
       <View style={styles.heroCoverWrap}>
         <EventCover eventId={e.id} coverMediaId={e.coverMediaId} style={styles.heroCover} />
+        <View style={[styles.dateTile, { backgroundColor: theme.surface }]} testID="event-date-tile">
+          <ThemedText style={[TextStyles.badge, { color: theme.categoryEvents }]}>
+            {tile.month}
+          </ThemedText>
+          <ThemedText style={TextStyles.headline}>{tile.day}</ThemedText>
+        </View>
         <CoverBadge item={item} />
         {item.soldOut && !e.cancelledAt && <SoldOutStamp />}
       </View>
-      <View style={styles.titleRow}>
-        <ThemedText style={styles.heroTitle} numberOfLines={2}>
-          {e.title}
+      <View style={styles.heroBody}>
+        <View style={styles.titleRow}>
+          <ThemedText style={styles.heroTitle} numberOfLines={2}>
+            {e.title}
+          </ThemedText>
+          <Actions item={item} onToggleSave={onToggleSave} size={22} />
+        </View>
+        <ThemedText style={styles.heroMeta} themeColor="textSecondary" numberOfLines={1}>
+          {when} · {placeLabel(e)}
         </ThemedText>
-        <Actions item={item} onToggleSave={onToggleSave} size={23} />
+        <ThemedText style={styles.heroCounts} numberOfLines={1}>
+          {counts}
+          {capacity}
+        </ThemedText>
+        <Tags item={item} />
       </View>
-      <ThemedText style={styles.heroMeta} themeColor="textSecondary" numberOfLines={1}>
-        {when} · {placeLabel(e)}
-      </ThemedText>
-      <ThemedText style={styles.heroCounts} numberOfLines={1}>
-        {counts}
-        {capacity}
-      </ThemedText>
-      <Tags item={item} />
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   // hero
   heroCard: {
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.three,
-    paddingBottom: Spacing.two,
-    gap: 6,
+    marginHorizontal: Spacing.three,
+    marginTop: Spacing.three,
+    borderWidth: 1,
+    borderRadius: BorderRadius.lg,
+    overflow: "hidden",
   },
-  heroCoverWrap: {
-    position: "relative",
-    marginBottom: Spacing.two,
-    marginHorizontal: -Spacing.two,
+  heroCoverWrap: { position: "relative" },
+  heroCover: { width: "100%", aspectRatio: 2 / 1, borderRadius: 0 },
+  heroBody: { padding: Spacing.three, gap: 6 },
+  dateTile: {
+    position: "absolute",
+    top: Spacing.three,
+    left: Spacing.three,
+    minWidth: 44,
+    alignItems: "center",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: BorderRadius.sm,
   },
-  heroCover: { width: "100%", aspectRatio: 16 / 9, borderRadius: BorderRadius.lg },
-  heroTitle: { flex: 1, fontSize: 20, fontWeight: "800", lineHeight: 26 },
-  heroMeta: { fontSize: 15, lineHeight: 21 },
-  heroCounts: { fontSize: 15, fontWeight: "700", lineHeight: 21 },
+  heroTitle: { flex: 1, ...TextStyles.headline },
+  heroMeta: { ...TextStyles.secondary },
+  heroCounts: { ...TextStyles.labelSmall },
   badge: {
     position: "absolute",
     top: Spacing.two,
@@ -297,16 +322,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
   },
-  urgencyBadge: { backgroundColor: "#D9F99D" },
+  urgencyBadge: { backgroundColor: theme.successSubtle },
   urgencyText: {
-    color: "#3F6212",
+    color: theme.success,
     fontSize: 11,
     fontWeight: "800",
     letterSpacing: 0.4,
     textTransform: "uppercase",
   },
-  scopeBadge: { backgroundColor: "rgba(17,24,39,0.72)" },
-  scopeBadgeText: { color: BrandColors.white, fontSize: 11, fontWeight: "700" },
+  scopeBadge: { backgroundColor: blackAlpha(0.72) },
+  scopeBadgeText: { color: theme.staticWhite, fontSize: 11, fontWeight: "700" },
   stamp: {
     position: "absolute",
     bottom: Spacing.two,
@@ -315,13 +340,13 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     alignItems: "center",
     borderWidth: 2.5,
-    borderColor: "#DC2626",
+    borderColor: theme.danger,
     borderRadius: BorderRadius.sm,
-    backgroundColor: "rgba(255,255,255,0.88)",
+    backgroundColor: whiteAlpha(0.88),
     transform: [{ rotate: "-12deg" }],
   },
   stampText: {
-    color: "#DC2626",
+    color: theme.danger,
     fontSize: 15,
     fontWeight: "900",
     letterSpacing: 2,

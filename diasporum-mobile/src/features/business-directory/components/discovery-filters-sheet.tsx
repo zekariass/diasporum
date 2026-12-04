@@ -25,6 +25,7 @@ import {
 import { categoryIcon } from "../utils/directory-category-icons";
 import { LocationSheet } from "./location-sheet";
 import { DirectoryButton } from "./directory-ui";
+import { StaticColors } from '@/constants/theme';
 
 type Picker = "category" | "location" | null;
 
@@ -393,7 +394,7 @@ function CheckRow({
           },
         ]}
       >
-        {checked ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
+        {checked ? <Ionicons name="checkmark" size={14} color={StaticColors.white} /> : null}
       </View>
       <Ionicons name={icon} size={16} color={theme.warning} />
       <ThemedText style={styles.checkLabel}>{label}</ThemedText>

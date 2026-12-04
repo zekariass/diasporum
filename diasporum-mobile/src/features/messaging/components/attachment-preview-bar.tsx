@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
 import type { PendingAttachment } from '../types/messaging-types';
+import { StaticColors, blackAlpha } from '@/constants/theme';
 
 interface Props {
   attachments: PendingAttachment[];
@@ -28,13 +29,13 @@ export function AttachmentPreviewBar({ attachments, onRemove, onRetry }: Props) 
 
           {att.status === 'uploading' && (
             <View style={styles.overlay}>
-              <ActivityIndicator size="small" color="#fff" />
+              <ActivityIndicator size="small" color={StaticColors.white} />
               <ThemedText style={styles.pct}>{Math.round(att.progress * 100)}%</ThemedText>
             </View>
           )}
           {att.status === 'failed' && (
             <Pressable style={styles.overlay} onPress={() => onRetry(att.localId)}>
-              <Ionicons name="refresh" size={18} color="#fff" />
+              <Ionicons name="refresh" size={18} color={StaticColors.white} />
             </Pressable>
           )}
 
@@ -48,13 +49,13 @@ export function AttachmentPreviewBar({ attachments, onRemove, onRetry }: Props) 
 }
 
 const styles = StyleSheet.create({
-  bar: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#ccc' },
+  bar: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: blackAlpha(0.2) },
   content: { padding: 8, gap: 8 },
   item: { width: 72, height: 72, borderRadius: 8, overflow: 'hidden', position: 'relative' },
   thumb: { width: '100%', height: '100%' },
   docThumb: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
   docLabel: { fontSize: 9, marginTop: 2 },
-  overlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.5)', alignItems: 'center', justifyContent: 'center' },
-  pct: { color: '#fff', fontSize: 10, marginTop: 2 },
+  overlay: { ...StyleSheet.absoluteFill, backgroundColor: blackAlpha(0.5), alignItems: 'center', justifyContent: 'center' },
+  pct: { color: StaticColors.white, fontSize: 10, marginTop: 2 },
   removeBtn: { position: 'absolute', top: 2, right: 2, zIndex: 10 },
 });

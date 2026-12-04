@@ -9,10 +9,6 @@ export type AdPlacementCode =
   | "FEED_BANNER"
   | "MARKETPLACE_NATIVE"
   | "EVENTS_NATIVE"
-  | "JOBS_NATIVE"
-  | "PROPERTY_NATIVE"
-  | "VEHICLE_NATIVE"
-  | "SPARE_BAG_NATIVE"
   | "SERVICE_NATIVE";
 
 export type AdFormat =
@@ -25,15 +21,9 @@ export type AdFormat =
 /** Promotable sources the backend accepts today. */
 export type AdSourceType =
   | "FEED_POST"
-  | "PROPERTY_LISTING"
-  | "VEHICLE_LISTING"
-  | "JOB_LISTING"
   | "BUSINESS_PROFILE"
   | "SHOP_PRODUCT"
-  | "SERVICE_LISTING"
-  | "EVENT"
-  | "SPARE_BAG_TRAVELLER_JOURNEY"
-  | "SPARE_BAG_SENDER_REQUEST";
+  | "EVENT";
 
 export interface AdAsset {
   mediaId: string;
@@ -44,6 +34,11 @@ export interface AdAsset {
 }
 
 export interface AdSlot {
+  /**
+   * Single-use token issued by the server for this exact serve. Impressions
+   * and clicks are only counted when they present it.
+   */
+  serveToken: string;
   campaignId: string;
   creativeId: string;
   placementCode: string;
@@ -73,6 +68,7 @@ export interface AdServeResponse {
 }
 
 export interface DeliveryRef {
+  serveToken: string;
   campaignId: string;
   creativeId: string;
   placementCode: string;
@@ -81,7 +77,6 @@ export interface DeliveryRef {
 
 export interface DeliveryResult {
   counted: boolean;
-  billable: boolean;
 }
 
 export interface AdPreferences {

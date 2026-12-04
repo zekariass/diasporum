@@ -158,6 +158,24 @@ describe('refreshTokens', () => {
     expect(storage.clearTokens).toHaveBeenCalled();
   });
 
+  it('keeps stored tokens and reports TOKEN_REFRESH_FAILED on a 5xx', async () => {
+    (globalThis.fetch as jest.Mock).mockResolvedValue({ ok: false, status: 503, json: () => Promise.resolve(null) });
+    const storage = makeStorage();
+    await expect(refreshTokens(makeTokens(), CONFIG, storage)).rejects.toMatchObject({
+      code: 'TOKEN_REFRESH_FAILED',
+    });
+    expect(storage.clearTokens).not.toHaveBeenCalled();
+  });
+
+  it('passes an abort signal so a stalled refresh times out', async () => {
+    (globalThis.fetch as jest.Mock).mockRejectedValue(new Error('aborted'));
+    await expect(refreshTokens(makeTokens(), CONFIG, makeStorage())).rejects.toMatchObject({
+      code: 'NETWORK_ERROR',
+    });
+    const init = (globalThis.fetch as jest.Mock).mock.calls[0][1];
+    expect(init.signal).toBeDefined();
+  });
+
   it('throws NETWORK_ERROR when fetch rejects', async () => {
     (globalThis.fetch as jest.Mock).mockRejectedValue(new Error('network down'));
     const storage = makeStorage();

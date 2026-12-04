@@ -40,6 +40,12 @@ class CorsConfigurationTest {
     @MockitoBean
     private IdentityApi identityApi;
 
+    @MockitoBean
+    private com.diasporum.backend.identity.internal.application.AccountDeletionService accountDeletion;
+
+    @MockitoBean
+    private com.diasporum.backend.security.internal.ratelimit.RateLimiter rateLimiter;
+
     @Test
     void allowedOriginReceivesPreflightApproval() throws Exception {
         mockMvc.perform(options("/api/v1/me")

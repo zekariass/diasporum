@@ -21,6 +21,7 @@ import { ShopPolicyEditor } from "../components/shop-policy-editor";
 import { ShopCommunitiesEditor } from "../components/shop-communities-editor";
 import { buildShopMediaPayload, MAX_SHOP_GALLERY, type ShopMediaPayload } from "../utils/shop-media-payload";
 import type { SellerShopDetail } from "../types/shop-types";
+import { blackAlpha, StaticColors } from '@/constants/theme';
 
 /**
  * Edit the shop identity — name, description, logo, cover, gallery, target
@@ -244,9 +245,9 @@ export default function SellerShopSettingsScreen() {
                     )}
                     <Pressable accessibilityLabel="Remove gallery photo" disabled={uploading != null}
                       onPress={() => removeGalleryImage(item.mediaId)}
-                      style={{ position: "absolute", top: 2, right: 2, backgroundColor: "#000a",
+                      style={{ position: "absolute", top: 2, right: 2, backgroundColor: blackAlpha(0.67),
                         borderRadius: 10, padding: 2 }}>
-                      <Ionicons name="close" size={14} color="#fff" />
+                      <Ionicons name="close" size={14} color={StaticColors.white} />
                     </Pressable>
                   </View>
                 ))}
