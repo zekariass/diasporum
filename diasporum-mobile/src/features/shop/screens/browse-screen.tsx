@@ -10,7 +10,7 @@ import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
 import { ShopEmpty, ShopProductCard } from "../components/shop-ui";
@@ -244,6 +244,7 @@ function DrawerButton({
   activeCount: number;
   onPress: () => void;
 }) {
+  
   const theme = useTheme();
   return (
     <Pressable
@@ -261,9 +262,9 @@ function DrawerButton({
       {activeCount > 0 && (
         <View style={{
           minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5,
-          backgroundColor: BrandColors.primary, alignItems: "center", justifyContent: "center",
+          backgroundColor: theme.brand, alignItems: "center", justifyContent: "center",
         }}>
-          <ThemedText style={{ fontSize: 11, fontWeight: "800", color: BrandColors.white }}>
+          <ThemedText style={{ fontSize: 11, fontWeight: "800", color: theme.textOnBrand }}>
             {activeCount}
           </ThemedText>
         </View>

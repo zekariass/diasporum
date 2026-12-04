@@ -20,12 +20,13 @@ import { createFeedApi } from "@/features/feed/services/feed-api";
 import { PostItem } from "@/features/feed/components/post-item";
 import { openPostDetail } from "@/features/feed/utils/post-detail-seed";
 import type { FeedItem } from "@/features/feed/types/feed-types";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 
 export default function TagFeedScreen() {
+  
   const { tag } = useLocalSearchParams<{ tag: string }>();
   const theme = useTheme();
   const { apiClient, session } = useSession();
@@ -85,7 +86,7 @@ export default function TagFeedScreen() {
       <SafeAreaView style={styles.safeArea}>
         <View style={[styles.navBar, { borderBottomColor: theme.border }]}>
           <Pressable onPress={() => safeBack()} hitSlop={8} accessibilityLabel="Back">
-            <ThemedText style={[styles.backBtn, { color: BrandColors.primary }]}>
+            <ThemedText style={[styles.backBtn, { color: theme.brand }]}>
               ←
             </ThemedText>
           </Pressable>

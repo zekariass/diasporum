@@ -10,7 +10,7 @@ import { ActivityIndicator, Image, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { useSession } from "@/core/session/session-provider";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { useTheme } from "@/hooks/use-theme";
 import { createEventApi } from "../services/event-api";
 
@@ -22,6 +22,7 @@ interface Props {
 }
 
 export function EventCover({ eventId, coverMediaId, style }: Props) {
+  
   const theme = useTheme();
   const { apiClient } = useSession();
   const [uri, setUri] = useState<string | null>(null);
@@ -102,7 +103,7 @@ export function EventCover({ eventId, coverMediaId, style }: Props) {
         ]}
         accessibilityLabel="Loading event cover"
       >
-        <ActivityIndicator size="small" color={BrandColors.primary} />
+        <ActivityIndicator size="small" color={theme.brand} />
       </View>
     );
   }

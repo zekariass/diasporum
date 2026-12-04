@@ -20,11 +20,13 @@ import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { Spacing } from "@/shared/theme/spacing";
 import type { MatchView } from "../types/matchmaking-types";
 
 function MatchCard({ match }: { match: MatchView }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const [failedPhoto, setFailedPhoto] = React.useState<string | null>(null);
   const { other } = match;
@@ -77,7 +79,7 @@ function MatchCard({ match }: { match: MatchView }) {
           </View>
         )}
         <View style={styles.matchBadge} pointerEvents="none">
-          <Ionicons name="heart" size={11} color={BrandColors.primary} />
+          <Ionicons name="heart" size={11} color={theme.brand} />
           <ThemedText style={styles.matchBadgeText}>Match</ThemedText>
         </View>
         <LinearGradient
@@ -134,6 +136,7 @@ export function MatchGrid({
   onLoadMore: () => void;
   empty?: React.ReactElement;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <FlatList
@@ -175,7 +178,7 @@ export function MatchGrid({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   listSurface: { flex: 1 },
   list: {
     paddingHorizontal: Spacing.three,
@@ -225,7 +228,7 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.94)",
   },
   matchBadgeText: {
-    color: BrandColors.primary,
+    color: theme.brand,
     fontSize: 11,
     lineHeight: 14,
     fontWeight: "800",

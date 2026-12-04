@@ -1,5 +1,3 @@
-jest.mock('@/global.css', () => ({}));
-
 import React from 'react';
 import { Text } from 'react-native';
 import { act, render, screen, waitFor } from '@testing-library/react-native';
@@ -8,6 +6,8 @@ import * as SecureStore from 'expo-secure-store';
 import { Colors } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { ThemeProvider, useThemePreference, resolveScheme } from '@/shared/theme/theme-provider';
+
+jest.mock('@/global.css', () => ({}));
 
 jest.mock('expo-secure-store');
 
@@ -19,9 +19,12 @@ jest.mock('react-native/Libraries/Utilities/useColorScheme', () => ({
 
 const store = SecureStore as jest.Mocked<typeof SecureStore>;
 
-let api: ReturnType<typeof useThemePreference>;
+const holder: { api: ReturnType<typeof useThemePreference> } = {} as never;
 function Probe() {
-  api = useThemePreference();
+  const value = useThemePreference();
+  React.useEffect(() => {
+    holder.api = value;
+  });
   const t = useTheme();
   return <Text testID="bg">{t.canvas}</Text>;
 }
@@ -47,14 +50,14 @@ describe('ThemeProvider', () => {
     mockSystem = 'dark';
     await render(<ThemeProvider><Probe /></ThemeProvider>);
     await waitFor(() => expect(store.getItemAsync).toHaveBeenCalled());
-    expect(api.preference).toBe('system');
+    expect(holder.api.preference).toBe('system');
     expect(screen.getByTestId('bg').props.children).toBe(Colors.dark.canvas);
   });
 
   it('restores a persisted preference', async () => {
     store.getItemAsync.mockResolvedValue('dark');
     await render(<ThemeProvider><Probe /></ThemeProvider>);
-    await waitFor(() => expect(api.preference).toBe('dark'));
+    await waitFor(() => expect(holder.api.preference).toBe('dark'));
     expect(screen.getByTestId('bg').props.children).toBe(Colors.dark.canvas);
   });
 
@@ -62,14 +65,14 @@ describe('ThemeProvider', () => {
     store.getItemAsync.mockResolvedValue('purple');
     render(<ThemeProvider><Probe /></ThemeProvider>);
     await waitFor(() => expect(store.getItemAsync).toHaveBeenCalled());
-    expect(api.preference).toBe('system');
+    expect(holder.api.preference).toBe('system');
   });
 
   it('persists a changed preference and applies it over the system scheme', async () => {
     mockSystem = 'dark';
     await render(<ThemeProvider><Probe /></ThemeProvider>);
     await waitFor(() => expect(store.getItemAsync).toHaveBeenCalled());
-    await act(async () => api.setPreference('light'));
+    await act(async () => holder.api.setPreference('light'));
     expect(store.setItemAsync).toHaveBeenCalledWith('dsp_theme_pref', 'light');
     expect(screen.getByTestId('bg').props.children).toBe(Colors.light.canvas);
   });

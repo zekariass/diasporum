@@ -14,7 +14,8 @@ import { ThemedView } from "@/components/themed-view";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { ErrorState } from "@/shared/components/error-state";
 import { LoadingScreen } from "@/shared/components/loading-screen";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { Spacing, BorderRadius } from "@/shared/theme/spacing";
 import { useSession } from "@/core/session/session-provider";
 import { createCommunityApi } from "@/features/communities/services/community-api";
@@ -25,6 +26,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { enabledModuleSummary } from "@/core/session/community-capabilities";
 
 export default function CommunitiesTabScreen() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const { apiClient, session, setActiveCommunity, joinCommunity } =
     useSession();
@@ -124,10 +126,10 @@ export default function CommunitiesTabScreen() {
                       styles.card,
                       {
                         backgroundColor: isActive
-                          ? BrandColors.primarySurface
+                          ? theme.brandSubtle
                           : theme.backgroundElement,
                         borderColor: isActive
-                          ? BrandColors.primary
+                          ? theme.brand
                           : "transparent",
                       },
                     ]}
@@ -163,7 +165,7 @@ export default function CommunitiesTabScreen() {
                       <ThemedText
                         style={[
                           styles.activeBadge,
-                          { color: BrandColors.primary },
+                          { color: theme.brand },
                         ]}
                       >
                         Active ✓
@@ -182,7 +184,7 @@ export default function CommunitiesTabScreen() {
                         <ThemedText
                           style={[
                             styles.setActiveBtnText,
-                            { color: BrandColors.primary },
+                            { color: theme.brand },
                           ]}
                         >
                           {switchingId === m.communityId
@@ -266,7 +268,7 @@ export default function CommunitiesTabScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   header: {
@@ -300,14 +302,14 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: BrandColors.primarySurface,
+    backgroundColor: theme.brandSubtle,
     alignItems: "center",
     justifyContent: "center",
   },
   cardAvatarText: {
     fontSize: 20,
     fontWeight: "700",
-    color: BrandColors.primary,
+    color: theme.brand,
   },
   cardText: { flex: 1, gap: 2 },
   cardName: { fontSize: 15, fontWeight: "600" },
@@ -320,5 +322,5 @@ const styles = StyleSheet.create({
   joinBtn: { minWidth: 72, minHeight: 36, paddingVertical: 6 },
   empty: { alignItems: "center", paddingTop: Spacing.six },
   emptyText: { textAlign: "center", fontSize: 14 },
-  switchError: { fontSize: 13, color: BrandColors.error, textAlign: "center" },
+  switchError: { fontSize: 13, color: theme.danger, textAlign: "center" },
 });

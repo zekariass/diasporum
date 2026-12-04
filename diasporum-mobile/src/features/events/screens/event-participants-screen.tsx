@@ -26,7 +26,8 @@ import { LoadingScreen } from "@/shared/components/loading-screen";
 import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
 import { createEventApi } from "../services/event-api";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -44,6 +45,7 @@ const FILTERS: { key: StatusFilter; label: string }[] = [
 const PAGE_SIZE = 20;
 
 export default function EventParticipantsScreen() {
+  const s = useThemedStyles(createS);
   const { id } = useLocalSearchParams<{ id: string }>();
   const theme = useTheme();
   const { apiClient } = useSession();
@@ -212,6 +214,7 @@ export default function EventParticipantsScreen() {
 }
 
 function ParticipantRow({ participant }: { participant: EventParticipant }) {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   const name =
     participant.profile.displayName ?? `@${participant.profile.username}`;
@@ -226,7 +229,7 @@ function ParticipantRow({ participant }: { participant: EventParticipant }) {
           },
         ]}
       >
-        <Ionicons name="person" size={18} color={BrandColors.primary} />
+        <Ionicons name="person" size={18} color={theme.brand} />
       </View>
       <View style={s.rowText}>
         <ThemedText style={s.rowName} numberOfLines={1}>
@@ -248,6 +251,7 @@ function ParticipantRow({ participant }: { participant: EventParticipant }) {
 }
 
 function StatusBadge({ status }: { status: RsvpStatus }) {
+  const s = useThemedStyles(createS);
   const label =
     status === "GOING"
       ? "Going"
@@ -268,6 +272,7 @@ function FilterChip({
   active: boolean;
   onPress: () => void;
 }) {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   return (
     <Pressable
@@ -279,20 +284,20 @@ function FilterChip({
         s.chip,
         {
           backgroundColor: active
-            ? BrandColors.primary
+            ? theme.brand
             : theme.backgroundElement,
-          borderColor: active ? BrandColors.primary : theme.border,
+          borderColor: active ? theme.brand : theme.border,
         },
       ]}
     >
-      <ThemedText style={[s.chipText, active && { color: BrandColors.white }]}>
+      <ThemedText style={[s.chipText, active && { color: theme.textOnBrand }]}>
         {label}
       </ThemedText>
     </Pressable>
   );
 }
 
-const s = StyleSheet.create({
+const createS = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   header: {
@@ -343,7 +348,7 @@ const s = StyleSheet.create({
   rowText: { flex: 1, gap: 1 },
   rowName: { fontSize: 15, fontWeight: "600" },
   rowHandle: { fontSize: 12 },
-  statusText: { fontSize: 13, fontWeight: "600", color: BrandColors.primary },
+  statusText: { fontSize: 13, fontWeight: "600", color: theme.brand },
   moreBtn: {
     borderWidth: 1,
     borderRadius: BorderRadius.md,

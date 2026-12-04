@@ -33,7 +33,7 @@ import type { ThemeTokens } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useTheme } from "@/hooks/use-theme";
 import { StateView, usePulse } from "@/shared/components/screen-states";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import {
   statusLabel,
@@ -107,6 +107,7 @@ export function IconButton({
   badge?: number;
   disabled?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const fill = useBrandFill();
   return (
@@ -156,6 +157,7 @@ export function DirectoryHeader({
   /** Replaces the back button (e.g. the navigation-drawer button). */
   leading?: React.ReactNode;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const router = useRouter();
   const goBack =
@@ -198,6 +200,7 @@ export function SectionTitle({
   actionLabel?: string;
   onAction?: () => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={styles.sectionTitleRow}>
@@ -238,6 +241,7 @@ export function Card({
   onPress?: () => void;
   accessibilityLabel?: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const surface =
     tone === "muted"
@@ -275,6 +279,7 @@ export function CardHeader({
   detail?: string | null;
   right?: React.ReactNode;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={styles.cardHeader}>
@@ -299,6 +304,7 @@ export function CardHeader({
 }
 
 export function Divider() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return <View style={[styles.divider, { backgroundColor: theme.border }]} />;
 }
@@ -314,6 +320,7 @@ export function StatusBadge({
   tone?: DirectoryTone;
   icon?: DirectoryIconName;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const { fg, bg } = toneColors(tone ?? statusTone(status), theme);
   const text = label ?? statusLabel(status);
@@ -337,6 +344,7 @@ export function MetaItem({
   label: string;
   color?: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={styles.metaItem}>
@@ -371,9 +379,10 @@ export function DirectoryChip({
   disabled?: boolean;
   accessibilityLabel?: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const fill = useBrandFill();
-  const fg = active ? BrandColors.white : theme.text;
+  const fg = active ? theme.textOnBrand : theme.text;
   return (
     <Pressable
       onPress={onPress}
@@ -401,10 +410,10 @@ export function DirectoryChip({
         <View
           style={[
             styles.chipCount,
-            { backgroundColor: active ? BrandColors.white : fill },
+            { backgroundColor: active ? theme.textOnBrand : fill },
           ]}
         >
-          <ThemedText style={[styles.chipCountText, { color: active ? fill : BrandColors.white }]}>
+          <ThemedText style={[styles.chipCountText, { color: active ? fill : theme.textOnBrand }]}>
             {count}
           </ThemedText>
         </View>
@@ -415,6 +424,7 @@ export function DirectoryChip({
 
 /** Horizontally scrolling chip row with screen gutters. */
 export function ChipRow({ children }: { children: React.ReactNode }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <ScrollView
       horizontal
@@ -429,6 +439,7 @@ export function ChipRow({ children }: { children: React.ReactNode }) {
 
 /** Wrapping group of chips inside padded content. */
 export function ChipWrap({ children }: { children: React.ReactNode }) {
+  const styles = useThemedStyles(createStyles);
   return <View style={styles.chipWrap}>{children}</View>;
 }
 
@@ -460,10 +471,11 @@ export function DirectoryButton({
   accessibilityLabel?: string;
   accessibilityHint?: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const fill = useBrandFill();
   const palette: Record<DirectoryButtonVariant, { bg: string; fg: string; border: string }> = {
-    primary: { bg: fill, fg: BrandColors.white, border: fill },
+    primary: { bg: fill, fg: theme.textOnBrand, border: fill },
     secondary: { bg: theme.primarySurface, fg: theme.primary, border: theme.primarySurface },
     outline: { bg: "transparent", fg: theme.text, border: theme.border },
     ghost: { bg: "transparent", fg: theme.primary, border: "transparent" },
@@ -507,6 +519,7 @@ export function DirectoryButton({
 
 /** Buttons side by side, each taking equal width; wraps on narrow screens. */
 export function ButtonRow({ children }: { children: React.ReactNode }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.buttonRow}>
       {React.Children.map(children, (child) =>
@@ -518,6 +531,7 @@ export function ButtonRow({ children }: { children: React.ReactNode }) {
 
 /** Sticky bottom bar for a screen's primary action (adds the bottom inset). */
 export function BottomActionBar({ children }: { children: React.ReactNode }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   return (
@@ -554,6 +568,7 @@ export function DirectoryField({
   /** e.g. "120 / 180" */
   counter?: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={styles.field}>
@@ -615,6 +630,7 @@ export function DirectoryInput({
   onSubmitEditing?: () => void;
   autoComplete?: ComponentProps<typeof TextInput>["autoComplete"];
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <TextInput
@@ -693,6 +709,7 @@ export function SearchBar({
   accessibilityLabel?: string;
   onSubmit?: () => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={[styles.searchBar, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
@@ -732,6 +749,7 @@ export function SwitchRow({
   onValueChange: (value: boolean) => void;
   disabled?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const fill = useBrandFill();
   return (
@@ -750,7 +768,7 @@ export function SwitchRow({
         onValueChange={onValueChange}
         disabled={disabled}
         trackColor={{ false: theme.backgroundSelected, true: fill }}
-        thumbColor={BrandColors.white}
+        thumbColor={theme.staticWhite}
         ios_backgroundColor={theme.backgroundSelected}
       />
     </View>
@@ -778,6 +796,7 @@ export function ActionRow({
   loading?: boolean;
   trailingIcon?: DirectoryIconName | null;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const color = danger ? theme.error : theme.text;
   const isDisabled = disabled || loading;
@@ -818,6 +837,7 @@ export function ActionRow({
 }
 
 export function RatingStars({ rating, size = 14 }: { rating: number; size?: number }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={styles.stars} accessible accessibilityLabel={`${rating.toFixed(1)} out of 5 stars`}>
@@ -837,6 +857,7 @@ export function RatingStars({ rating, size = 14 }: { rating: number; size?: numb
 
 /** Tappable 1–5 star input. */
 export function StarPicker({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={styles.starPicker} accessibilityLabel={`Rating ${value} of 5`}>
@@ -879,6 +900,7 @@ export function Notice({
   onDismiss?: () => void;
   children?: React.ReactNode;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const colors =
     tone === "neutral" ? { fg: theme.textSecondary, bg: theme.backgroundElement } : toneColors(tone, theme);
@@ -942,6 +964,7 @@ export function FeedbackBanner({
   feedback: Feedback | null;
   onDismiss: () => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   if (!feedback) return null;
   return (
     <View style={styles.banner}>
@@ -952,6 +975,7 @@ export function FeedbackBanner({
 
 /** Plain status line (kept for existing callers). */
 export function DirectoryMessage({ children, error = false }: { children: string; error?: boolean }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <ThemedText
@@ -987,6 +1011,7 @@ export function EmptyState({
   onSecondary?: () => void;
   compact?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={[styles.empty, compact && styles.emptyCompact]}>
@@ -1055,6 +1080,7 @@ export function SkeletonCards({
   count?: number;
   label?: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const pulse = usePulse();
   const bg = { backgroundColor: theme.backgroundElement };
@@ -1076,6 +1102,7 @@ export function SkeletonCards({
 
 /** Footer spinner for cursor pagination. */
 export function ListFooterLoader({ visible }: { visible: boolean }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   if (!visible) return null;
   return <ActivityIndicator accessibilityLabel="Loading more" color={theme.primary} style={styles.footerLoader} />;
@@ -1095,7 +1122,7 @@ export const directoryStyles = StyleSheet.create({
   rowField: { flex: 1 },
 });
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   flex: { flex: 1 },
   flexGap: { flex: 1, gap: 2 },
   flexGapLarge: { flex: 1, gap: Spacing.two },
@@ -1115,7 +1142,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  iconBadgeText: { color: BrandColors.white, fontSize: 10, lineHeight: 12, fontWeight: "800" },
+  iconBadgeText: { color: theme.textOnBrand, fontSize: 10, lineHeight: 12, fontWeight: "800" },
   header: {
     minHeight: 60,
     flexDirection: "row",

@@ -17,7 +17,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { Sheet } from "./sheet";
 
@@ -75,6 +75,7 @@ export function OptionSheet({
   searchPlaceholder?: string;
   emptyLabel?: string;
 } & (OptionSheetSingleProps | OptionSheetMultiProps)) {
+  
   const theme = useTheme();
   const [query, setQuery] = useState("");
   const multi = selection.multi === true;
@@ -153,11 +154,11 @@ export function OptionSheet({
               style={[
                 styles.actionButton,
                 styles.actionGrow,
-                { backgroundColor: BrandColors.primary },
+                { backgroundColor: theme.brand },
               ]}
             >
               <ThemedText
-                style={[styles.actionLabel, { color: BrandColors.white }]}
+                style={[styles.actionLabel, { color: theme.textOnBrand }]}
               >
                 Done
               </ThemedText>

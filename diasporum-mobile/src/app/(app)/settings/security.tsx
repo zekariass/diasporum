@@ -23,11 +23,12 @@ import {
 } from '@/features/authentication/services/provider-signin';
 import { ApiError } from '@/core/api/api-error';
 import type { SessionView } from '@/core/auth/auth-types';
-import { BrandColors } from '@/shared/theme/colors';
+
 import { Spacing } from '@/shared/theme/spacing';
 import { useTheme } from '@/hooks/use-theme';
 
 export default function SecurityScreen() {
+  
   const theme = useTheme();
   const auth = useAuth();
   const api = React.useMemo(() => createAuthApi(createApiClient({ authContext: auth })), [auth]);
@@ -181,7 +182,7 @@ export default function SecurityScreen() {
           <NavLeading back>
             <ThemedText type="title">Account &amp; Security</ThemedText>
           </NavLeading>
-          {notice ? <ThemedText style={[styles.notice, { color: BrandColors.primary }]}>{notice}</ThemedText> : null}
+          {notice ? <ThemedText style={[styles.notice, { color: theme.brand }]}>{notice}</ThemedText> : null}
           {error ? <ThemedText style={styles.error}>{error}</ThemedText> : null}
 
           <AppearanceSetting />

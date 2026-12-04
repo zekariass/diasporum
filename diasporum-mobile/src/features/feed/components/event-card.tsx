@@ -16,7 +16,7 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { EventCover } from "@/features/events/components/event-cover";
 import { timeAgo } from "../utils/time-ago";
@@ -96,6 +96,7 @@ export const EventCard = React.memo(function EventCard({
   publishedAt: string;
   onPress: () => void;
 }) {
+  
   const theme = useTheme();
   const online = isOnline(eventSummary.eventMode);
   const participation = participationLabel(eventSummary);
@@ -145,10 +146,10 @@ export const EventCard = React.memo(function EventCard({
             <Ionicons
               name="calendar-outline"
               size={12}
-              color={BrandColors.primary}
+              color={theme.brand}
             />
             <ThemedText
-              style={[styles.badgeText, { color: BrandColors.primary }]}
+              style={[styles.badgeText, { color: theme.brand }]}
             >
               Event
               {eventSummary.categoryDisplayName
@@ -161,7 +162,7 @@ export const EventCard = React.memo(function EventCard({
               style={[styles.badge, { backgroundColor: theme.errorSurface }]}
             >
               <ThemedText
-                style={[styles.badgeText, { color: BrandColors.error }]}
+                style={[styles.badgeText, { color: theme.danger }]}
               >
                 Cancelled
               </ThemedText>
@@ -251,13 +252,13 @@ export const EventCard = React.memo(function EventCard({
             ) : null}
 
             <View style={[styles.ctaRow, { borderTopColor: theme.border }]}>
-              <ThemedText style={[styles.cta, { color: BrandColors.primary }]}>
+              <ThemedText style={[styles.cta, { color: theme.brand }]}>
                 View Event
               </ThemedText>
               <Ionicons
                 name="chevron-forward"
                 size={14}
-                color={BrandColors.primary}
+                color={theme.brand}
               />
             </View>
           </View>

@@ -25,7 +25,7 @@ import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { ApiError } from "@/core/api/api-error";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
-import { BrandColors } from "@/shared/theme/colors";
+import { useTheme } from '@/hooks/use-theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 
 import { PostItem } from "@/features/feed/components/post-item";
@@ -87,6 +87,7 @@ function restoreAt(items: FeedItem[], item: FeedItem, index: number) {
 }
 
 export default function ProfileScreen() {
+  const theme = useTheme();
   const router = useRouter();
   const { session, apiClient } = useSession();
   const profile = session?.profile;
@@ -415,8 +416,8 @@ export default function ProfileScreen() {
           <RefreshControl
             refreshing={activeCollection.refreshing}
             onRefresh={onRefresh}
-            tintColor={BrandColors.primary}
-            colors={[BrandColors.primary]}
+            tintColor={theme.brand}
+            colors={[theme.brand]}
           />
         }
         ListEmptyComponent={
@@ -456,7 +457,7 @@ export default function ProfileScreen() {
           activeCollection.loadingMore ? (
             <ActivityIndicator
               style={styles.footer}
-              color={BrandColors.primary}
+              color={theme.brand}
             />
           ) : activeCollection.error && rows.length > 0 ? (
             <StateView

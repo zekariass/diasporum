@@ -24,7 +24,8 @@ import { useSession } from "@/core/session/session-provider";
 import { createFeedApi } from "../services/feed-api";
 import { createSocialApi } from "@/features/profile/services/social-api";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type {
   FeedItem,
@@ -68,7 +69,6 @@ const TARGET_MODE_BADGE: Partial<Record<string, string>> = {
   ALL_SAME_CURRENT_COUNTRY: "Posted to all communities here",
 };
 
-const LIKE_COLOR = BrandColors.reaction;
 const MEDIA_RADIUS = 12;
 const MEDIA_MAX_HEIGHT = 320;
 const MIN_RATIO = 0.56; // 9:16 portrait
@@ -149,6 +149,7 @@ function VideoAttachment({
   active?: boolean;
   onPress?: () => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const { apiClient } = useSession();
   const [uri, setUri] = useState<string | null>(() =>
     peekFeedMediaUrl(mediaId),
@@ -257,6 +258,7 @@ function VideoAttachment({
 }
 
 function DocumentChip({ attachment }: { attachment: MediaAttachment }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View
@@ -266,7 +268,7 @@ function DocumentChip({ attachment }: { attachment: MediaAttachment }) {
       <Ionicons
         name="document-text-outline"
         size={22}
-        color={BrandColors.primary}
+        color={theme.brand}
       />
       <ThemedText style={styles.docText} themeColor="textSecondary">
         {fmtSize(attachment.sizeBytes)}
@@ -302,6 +304,7 @@ export function PostMedia({
   /** Autoplay gate for embedded videos — feed rows pass their viewability. */
   videoActive?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const { apiClient } = useSession();
   const images = media.filter((m) => mediaKind(m) === "image");
   const others = media.filter((m) => mediaKind(m) !== "image");
@@ -426,6 +429,7 @@ export const PostItem = React.memo(function PostItem({
   onClosePoll,
   onReport,
 }: Props) {
+  const styles = useThemedStyles(createStyles);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPos, setMenuPos] = useState({ top: 0, left: 0 });
   const moreRef = useRef<React.ComponentRef<typeof Pressable>>(null);
@@ -634,7 +638,7 @@ export const PostItem = React.memo(function PostItem({
               styles.typeBadge,
               {
                 backgroundColor: isPoll
-                  ? BrandColors.primary
+                  ? theme.brand
                   : theme.primarySurface,
               },
             ]}
@@ -643,13 +647,13 @@ export const PostItem = React.memo(function PostItem({
               <Ionicons
                 name={typeIcon}
                 size={13}
-                color={isPoll ? BrandColors.white : theme.primary}
+                color={isPoll ? theme.textOnBrand : theme.primary}
               />
             ) : null}
             <ThemedText
               style={[
                 styles.typeLabel,
-                { color: isPoll ? BrandColors.white : theme.primary },
+                { color: isPoll ? theme.textOnBrand : theme.primary },
               ]}
             >
               {typeLabel}
@@ -955,12 +959,12 @@ export const PostItem = React.memo(function PostItem({
                 <Ionicons
                   name={reacted ? "heart" : "heart-outline"}
                   size={20}
-                  color={reacted ? LIKE_COLOR : theme.textSecondary}
+                  color={reacted ? theme.like : theme.textSecondary}
                 />
                 <ThemedText
                   style={[
                     styles.count,
-                    { color: reacted ? LIKE_COLOR : theme.textSecondary },
+                    { color: reacted ? theme.like : theme.textSecondary },
                   ]}
                 >
                   {compact(item.reactionCount)}
@@ -1082,7 +1086,7 @@ export const PostItem = React.memo(function PostItem({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   row: {
     flexDirection: "row",
     gap: 9,
@@ -1193,7 +1197,7 @@ const styles = StyleSheet.create({
   },
   docText: { fontSize: 13, fontWeight: "500" },
   tagRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 },
-  tag: { fontSize: 14, fontWeight: "600", color: BrandColors.primary },
+  tag: { fontSize: 14, fontWeight: "600", color: theme.brand },
   gallery: { marginTop: 10, marginRight: -Spacing.three },
   galleryContent: { gap: 8, paddingRight: Spacing.three },
   galleryItem: {
@@ -1263,6 +1267,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     borderRadius: BorderRadius.sm,
   },
-  deleteBtn: { backgroundColor: BrandColors.error },
-  deleteBtnText: { color: BrandColors.white, fontWeight: "600" },
+  deleteBtn: { backgroundColor: theme.danger },
+  deleteBtnText: { color: theme.textOnBrand, fontWeight: "600" },
 });

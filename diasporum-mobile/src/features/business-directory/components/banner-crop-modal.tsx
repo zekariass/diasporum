@@ -25,7 +25,9 @@ import Animated, {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
-import { BrandColors } from "@/shared/theme/colors";
+import { useTheme } from '@/hooks/use-theme';
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { SelectedImage } from "../types/directory-types";
 import { COVER_ASPECT } from "../utils/directory-format";
@@ -90,6 +92,7 @@ export function BannerCropModal({
   onCancel: () => void;
   onConfirm: (image: SelectedImage) => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <Modal visible={Boolean(source)} animationType="slide" onRequestClose={onCancel} statusBarTranslucent>
       <GestureHandlerRootView style={styles.root}>
@@ -108,6 +111,8 @@ function Cropper({
   onCancel: () => void;
   onConfirm: (image: SelectedImage) => void;
 }) {
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   const { width: frameW } = useWindowDimensions();
   const frameH = Math.round(frameW / COVER_ASPECT);
   const baseScale = Math.max(frameW / source.width, frameH / source.height);
@@ -209,7 +214,7 @@ function Cropper({
           disabled={saving}
         >
           {saving ? (
-            <ActivityIndicator color={BrandColors.white} />
+            <ActivityIndicator color={theme.staticWhite} />
           ) : (
             <ThemedText style={[styles.headerAction, styles.headerPrimary]}>Done</ThemedText>
           )}
@@ -277,6 +282,8 @@ function ToolButton({
   label: string;
   onPress: () => void;
 }) {
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   return (
     <Pressable
       onPress={onPress}
@@ -284,13 +291,13 @@ function ToolButton({
       accessibilityLabel={label}
       style={({ pressed }) => [styles.tool, pressed && styles.toolPressed]}
     >
-      <Ionicons name={icon} size={20} color={BrandColors.white} />
+      <Ionicons name={icon} size={20} color={theme.staticWhite} />
       <ThemedText style={styles.toolLabel}>{label}</ThemedText>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1, backgroundColor: "#0E0D12" },
   fill: { width: "100%", height: "100%" },
   header: {
@@ -300,9 +307,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.three,
   },
-  headerTitle: { color: BrandColors.white, fontSize: 16, fontWeight: "700" },
+  headerTitle: { color: theme.staticWhite, fontSize: 16, fontWeight: "700" },
   headerAction: { color: "rgba(255,255,255,0.8)", fontSize: 15, minWidth: 56 },
-  headerPrimary: { color: BrandColors.primaryLight, fontWeight: "700", textAlign: "right" },
+  headerPrimary: { color: theme.primaryLight, fontWeight: "700", textAlign: "right" },
   stage: { flex: 1, justifyContent: "center", gap: Spacing.three },
   frameArea: { width: "100%", overflow: "hidden" },
   imageWrap: { position: "absolute" },
@@ -319,7 +326,7 @@ const styles = StyleSheet.create({
   gridH: { position: "absolute", left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: "rgba(255,255,255,0.35)" },
   help: { color: "rgba(255,255,255,0.65)", fontSize: 13, textAlign: "center", paddingHorizontal: Spacing.four },
   helpBox: { alignItems: "center", gap: Spacing.two },
-  helpAction: { color: BrandColors.primaryLight, fontSize: 14, fontWeight: "700" },
+  helpAction: { color: theme.primaryLight, fontSize: 14, fontWeight: "700" },
   toolbar: {
     flexDirection: "row",
     justifyContent: "center",
@@ -337,5 +344,5 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.1)",
   },
   toolPressed: { backgroundColor: "rgba(255,255,255,0.18)" },
-  toolLabel: { color: BrandColors.white, fontSize: 13, fontWeight: "600" },
+  toolLabel: { color: theme.staticWhite, fontSize: 13, fontWeight: "600" },
 });

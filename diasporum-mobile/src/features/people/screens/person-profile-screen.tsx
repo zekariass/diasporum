@@ -32,7 +32,7 @@ import type { FeedItem } from "@/features/feed/types/feed-types";
 import { openPostDetail } from "@/features/feed/utils/post-detail-seed";
 import { useTheme } from "@/hooks/use-theme";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { displayNameOf, FollowButton } from "../components/person-row";
 import { useAuthorPosts } from "../hooks/use-author-posts";
@@ -51,6 +51,7 @@ function Stat({ value, label }: { value: number; label: string }) {
 }
 
 export default function PersonProfileScreen() {
+  
   const theme = useTheme();
   const params = useLocalSearchParams<{ userId: string }>();
   const userId = String(params.userId ?? "");
@@ -294,13 +295,13 @@ export default function PersonProfileScreen() {
               <RefreshControl
                 refreshing={refreshing}
                 onRefresh={refresh}
-                tintColor={BrandColors.primary}
-                colors={[BrandColors.primary]}
+                tintColor={theme.brand}
+                colors={[theme.brand]}
               />
             }
             ListEmptyComponent={
               blocked ? undefined : posts.loading ? (
-                <ActivityIndicator style={styles.footer} color={BrandColors.primary} />
+                <ActivityIndicator style={styles.footer} color={theme.brand} />
               ) : posts.error ? (
                 <StateView
                   icon="cloud-offline-outline"
@@ -320,7 +321,7 @@ export default function PersonProfileScreen() {
             }
             ListFooterComponent={
               posts.loading && posts.items.length > 0 ? (
-                <ActivityIndicator style={styles.footer} color={BrandColors.primary} />
+                <ActivityIndicator style={styles.footer} color={theme.brand} />
               ) : <View style={styles.footer} />
             }
           />

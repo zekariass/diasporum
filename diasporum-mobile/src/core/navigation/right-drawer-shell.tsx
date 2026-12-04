@@ -23,7 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useNavigationDrawers, useRegisteredRightDrawer } from "./drawer-context";
 
@@ -112,13 +112,14 @@ export function RightDrawerHost() {
 
 /** Drawer title row with an optional brand icon and the close button. */
 export function DrawerHeader({ title, icon }: { title: string; icon?: IconName }) {
+  
   const theme = useTheme();
   const { close } = useNavigationDrawers();
   return (
     <View style={[styles.head, { borderBottomColor: theme.border }]}>
       {icon ? (
         <View style={[styles.headIcon, { backgroundColor: theme.primarySurface }]}>
-          <Ionicons name={icon} size={18} color={BrandColors.primary} />
+          <Ionicons name={icon} size={18} color={theme.brand} />
         </View>
       ) : null}
       <ThemedText style={styles.headTitle} accessibilityRole="header" numberOfLines={1}>
@@ -175,6 +176,7 @@ export function DrawerItem({
   active?: boolean;
   onPress: () => void;
 }) {
+  
   const theme = useTheme();
   return (
     <Pressable
@@ -188,11 +190,11 @@ export function DrawerItem({
         pressed && !active && styles.pressed,
       ]}
     >
-      <View style={[styles.itemIcon, active && { backgroundColor: BrandColors.primary }]}>
-        <Ionicons name={icon} size={19} color={active ? BrandColors.white : theme.textSecondary} />
+      <View style={[styles.itemIcon, active && { backgroundColor: theme.brand }]}>
+        <Ionicons name={icon} size={19} color={active ? theme.textOnBrand : theme.textSecondary} />
       </View>
       <ThemedText
-        style={[styles.itemLabel, active && { color: BrandColors.primary, fontWeight: "800" }]}
+        style={[styles.itemLabel, active && { color: theme.brand, fontWeight: "800" }]}
         numberOfLines={1}
       >
         {label}
@@ -211,6 +213,7 @@ export function DrawerOption({
   selected: boolean;
   onPress: () => void;
 }) {
+  
   const theme = useTheme();
   return (
     <Pressable
@@ -226,7 +229,7 @@ export function DrawerOption({
       <Ionicons
         name={selected ? "radio-button-on" : "radio-button-off"}
         size={20}
-        color={selected ? BrandColors.primary : theme.textSecondary}
+        color={selected ? theme.brand : theme.textSecondary}
       />
     </Pressable>
   );
@@ -249,6 +252,7 @@ export function DrawerButton({
   variant?: "primary" | "secondary";
   accessibilityLabel?: string;
 }) {
+  
   const theme = useTheme();
   const primary = variant === "primary";
   return (
@@ -259,12 +263,12 @@ export function DrawerButton({
       style={({ pressed }) => [
         styles.button,
         primary
-          ? { backgroundColor: BrandColors.primary }
+          ? { backgroundColor: theme.brand }
           : { borderWidth: 1, borderColor: theme.border },
         pressed && styles.pressed,
       ]}
     >
-      <ThemedText style={[styles.buttonText, { color: primary ? BrandColors.white : theme.text }]}>
+      <ThemedText style={[styles.buttonText, { color: primary ? theme.textOnBrand : theme.text }]}>
         {label}
       </ThemedText>
     </Pressable>

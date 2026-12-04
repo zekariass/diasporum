@@ -29,7 +29,8 @@ import { ThemedView } from "@/components/themed-view";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { useSession } from "@/core/session/session-provider";
 import { createFeedApi } from "../services/feed-api";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { Spacing, BorderRadius } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -40,6 +41,7 @@ import { confirmCommunityAction } from "@/core/session/community-actions";
 const MAX_SIZE_BYTES = 25 * 1024 * 1024; // 25 MiB backend limit
 
 export default function CreateReelScreen() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
 
   const { apiClient, session } = useSession();
@@ -339,7 +341,7 @@ export default function CreateReelScreen() {
                   <Pressable onPress={pickVideo}>
                     <ThemedText
                       style={{
-                        color: BrandColors.primary,
+                        color: theme.brand,
                         fontSize: 13,
                         fontWeight: "600",
                       }}
@@ -360,7 +362,7 @@ export default function CreateReelScreen() {
                     styles.progressFill,
                     {
                       width: `${uploadPct}%`,
-                      backgroundColor: BrandColors.primary,
+                      backgroundColor: theme.brand,
                     },
                   ]}
                 />
@@ -417,7 +419,7 @@ export default function CreateReelScreen() {
                   accessibilityState={{ disabled: !tagCanAdd }}
                 >
                   <ThemedText
-                    style={[styles.tagAddText, { color: BrandColors.white }]}
+                    style={[styles.tagAddText, { color: theme.textOnBrand }]}
                   >
                     Add
                   </ThemedText>
@@ -506,7 +508,7 @@ export default function CreateReelScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   flex: { flex: 1 },
@@ -595,7 +597,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: 6,
     borderRadius: BorderRadius.sm,
-    backgroundColor: BrandColors.primary,
+    backgroundColor: theme.brand,
   },
   tagAddText: { fontSize: 13, fontWeight: "600" },
   tagChip: {
@@ -607,7 +609,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
-  tagChipText: { fontSize: 13, color: BrandColors.primary },
+  tagChipText: { fontSize: 13, color: theme.brand },
   tagChipRemove: { fontSize: 14, fontWeight: "600" },
   suggestBox: {
     borderWidth: StyleSheet.hairlineWidth,
@@ -620,9 +622,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: 10,
   },
-  suggestText: { fontSize: 14, fontWeight: "600", color: BrandColors.primary },
+  suggestText: { fontSize: 14, fontWeight: "600", color: theme.brand },
   suggestCount: { fontSize: 12 },
-  error: { fontSize: 13, color: BrandColors.error, textAlign: "center" },
+  error: { fontSize: 13, color: theme.danger, textAlign: "center" },
   footer: {
     paddingHorizontal: Spacing.four,
     paddingBottom: Spacing.five,

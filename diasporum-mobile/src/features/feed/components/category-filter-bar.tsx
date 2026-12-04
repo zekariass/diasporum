@@ -19,8 +19,9 @@ import { Ionicons } from "@expo/vector-icons";
 import type { ComponentProps } from "react";
 
 import { ThemedText } from "@/components/themed-text";
+import type { ThemeColor, ThemeTokens } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { Spacing } from "@/shared/theme/spacing";
 import { useSession } from "@/core/session/session-provider";
 import {
@@ -32,20 +33,20 @@ import type { CategoryView } from "../types/feed-types";
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
 /** Named colorToken values seeded by V62 — fallback keeps chips readable. */
-const TOKEN_COLORS: Record<string, string> = {
-  slate: "#64748B",
-  blue: "#2563EB",
-  teal: "#0F766E",
-  amber: "#D97706",
-  indigo: "#4F46E5",
-  violet: "#7C3AED",
-  cyan: "#0891B2",
-  orange: "#EA580C",
-  green: "#16A34A",
+const TOKEN_COLORS: Record<string, ThemeColor> = {
+  slate: "categoryGeneral",
+  blue: "categoryQuestions",
+  teal: "categoryJobs",
+  amber: "categoryProperty",
+  indigo: "categoryVehicles",
+  violet: "categoryPolls",
+  cyan: "categoryServices",
+  orange: "categorySpareBag",
+  green: "categoryShop",
 };
 
-function tokenColor(token: string | null): string {
-  return (token && TOKEN_COLORS[token]) || BrandColors.primary;
+function tokenColor(token: string | null, theme: ThemeTokens): string {
+  return theme[(token && TOKEN_COLORS[token]) || "brand"];
 }
 
 interface RouteChip {
@@ -75,6 +76,7 @@ export function CategoryFilterBar({
   onSelect: (categoryId: string | null) => void;
   onSelectRoute: (route: string) => void;
 }) {
+  
   const theme = useTheme();
   const { session } = useSession();
   const routes = CATEGORY_BAR_ROUTES.filter((chip) => {
@@ -125,7 +127,7 @@ export function CategoryFilterBar({
         contentContainerStyle={styles.strip}
       >
         {renderChip("all", "All", "apps-outline",
-          selectedCategoryId == null ? BrandColors.primary : theme.textSecondary,
+          selectedCategoryId == null ? theme.brand : theme.textSecondary,
           selectedCategoryId == null, () => onSelect(null))}
 
         {loading
@@ -142,7 +144,7 @@ export function CategoryFilterBar({
                 c.id,
                 c.name,
                 ((c.iconKey ?? "pricetag-outline") as IconName),
-                tokenColor(c.colorToken),
+                tokenColor(c.colorToken, theme),
                 selectedCategoryId === c.id,
                 () => onSelect(selectedCategoryId === c.id ? null : c.id),
               ),

@@ -39,7 +39,8 @@ import { safeBack } from "@/core/navigation/safe-back";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { StateView } from "@/shared/components/screen-states";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useToneColors } from "../components/ticket-ui";
 import { createCheckInApi } from "../services/check-in-api";
@@ -69,6 +70,7 @@ function isOffline(err: unknown): boolean {
 }
 
 export default function EventCheckInScreen() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { apiClient, session } = useSession();
@@ -253,13 +255,13 @@ export default function EventCheckInScreen() {
     );
   } else if (!scanning) {
     camera = (
-      <View style={[styles.camera, styles.cameraState, { backgroundColor: BrandColors.black }]}>
+      <View style={[styles.camera, styles.cameraState, { backgroundColor: theme.staticBlack }]}>
         {current ? (
           <View style={styles.pausedCard}>
             <ResultCard view={current} />
           </View>
         ) : (
-          <ActivityIndicator size="large" color={BrandColors.white} accessibilityLabel="Checking ticket" />
+          <ActivityIndicator size="large" color={theme.staticWhite} accessibilityLabel="Checking ticket" />
         )}
         <Pressable
           onPress={scanNext}
@@ -267,7 +269,7 @@ export default function EventCheckInScreen() {
           accessibilityRole="button"
           accessibilityLabel="Scan next ticket"
         >
-          <Ionicons name="qr-code-outline" size={18} color={BrandColors.white} />
+          <Ionicons name="qr-code-outline" size={18} color={theme.textOnBrand} />
           <ThemedText style={styles.nextBtnText}>Scan next ticket</ThemedText>
         </Pressable>
       </View>
@@ -286,7 +288,7 @@ export default function EventCheckInScreen() {
           />
         ) : null}
         <View style={styles.frame} pointerEvents="none">
-          <View style={[styles.frameBox, { borderColor: BrandColors.white }]} />
+          <View style={[styles.frameBox, { borderColor: theme.canvas }]} />
         </View>
         <Pressable
           onPress={() => setTorch((t) => !t)}
@@ -295,7 +297,7 @@ export default function EventCheckInScreen() {
           accessibilityLabel={torch ? "Turn torch off" : "Turn torch on"}
           accessibilityState={{ selected: torch }}
         >
-          <Ionicons name={torch ? "flash" : "flash-outline"} size={20} color={BrandColors.white} />
+          <Ionicons name={torch ? "flash" : "flash-outline"} size={20} color={theme.staticWhite} />
         </Pressable>
       </View>
     );
@@ -375,11 +377,11 @@ export default function EventCheckInScreen() {
             <Pressable
               onPress={() => void submit(code, "manual")}
               disabled={!code.trim()}
-              style={[styles.manualBtn, { backgroundColor: code.trim() ? BrandColors.primary : theme.backgroundSelected }]}
+              style={[styles.manualBtn, { backgroundColor: code.trim() ? theme.brand : theme.backgroundSelected }]}
               accessibilityRole="button"
               accessibilityLabel="Check in code"
             >
-              <ThemedText style={[styles.manualBtnText, { color: code.trim() ? BrandColors.white : theme.textSecondary }]}>
+              <ThemedText style={[styles.manualBtnText, { color: code.trim() ? theme.textOnBrand : theme.textSecondary }]}>
                 Check in
               </ThemedText>
             </Pressable>
@@ -402,6 +404,7 @@ export default function EventCheckInScreen() {
 }
 
 function ResultCard({ view }: { view: ScanView }) {
+  const styles = useThemedStyles(createStyles);
   const c = useToneColors(view.tone);
   return (
     <View style={[styles.result, { backgroundColor: c.bg }]} accessibilityRole="alert" accessibilityLiveRegion="assertive">
@@ -415,6 +418,7 @@ function ResultCard({ view }: { view: ScanView }) {
 }
 
 function RecentRow({ scan }: { scan: RecentScan }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const c = useToneColors(scan.view.tone);
   return (
@@ -433,7 +437,7 @@ function RecentRow({ scan }: { scan: RecentScan }) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   header: {
     flexDirection: "row",
@@ -456,7 +460,7 @@ const styles = StyleSheet.create({
     maxHeight: 420,
     borderRadius: BorderRadius.lg,
     overflow: "hidden",
-    backgroundColor: BrandColors.black,
+    backgroundColor: theme.staticBlack,
   },
   cameraState: { alignItems: "center", justifyContent: "center" },
   permission: { paddingTop: 0 },
@@ -468,9 +472,9 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: Spacing.four,
     borderRadius: BorderRadius.full,
-    backgroundColor: BrandColors.primary,
+    backgroundColor: theme.brand,
   },
-  nextBtnText: { color: BrandColors.white, fontSize: 15, fontWeight: "700" },
+  nextBtnText: { color: theme.textOnBrand, fontSize: 15, fontWeight: "700" },
   frame: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center" },
   frameBox: { width: "62%", aspectRatio: 1, borderWidth: 3, borderRadius: 20, opacity: 0.85 },
   torch: {

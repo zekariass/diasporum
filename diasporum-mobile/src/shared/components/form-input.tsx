@@ -8,7 +8,7 @@ import {
 
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
-import { BrandColors } from '@/shared/theme/colors';
+
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 
 export interface FormInputProps extends TextInputProps {
@@ -20,6 +20,7 @@ export interface FormInputProps extends TextInputProps {
 }
 
 export function FormInput({ label, error, hint, required, endAdornment, ...props }: FormInputProps) {
+  
   const theme = useTheme();
   const hasError = Boolean(error);
 
@@ -28,7 +29,7 @@ export function FormInput({ label, error, hint, required, endAdornment, ...props
       <View style={styles.labelRow}>
         <ThemedText style={styles.label}>
           {label}
-          {required ? <ThemedText style={{ color: BrandColors.error }}> *</ThemedText> : null}
+          {required ? <ThemedText style={{ color: theme.danger }}> *</ThemedText> : null}
         </ThemedText>
       </View>
       <View style={styles.inputWrap}>
@@ -38,7 +39,7 @@ export function FormInput({ label, error, hint, required, endAdornment, ...props
             styles.input,
             {
               backgroundColor: theme.backgroundElement,
-              borderColor: hasError ? BrandColors.error : theme.border,
+              borderColor: hasError ? theme.danger : theme.border,
               color: theme.text,
             },
             props.multiline ? styles.multiline : null,
@@ -55,7 +56,7 @@ export function FormInput({ label, error, hint, required, endAdornment, ...props
         ) : null}
       </View>
       {error ? (
-        <ThemedText style={[styles.hint, { color: BrandColors.error }]}
+        <ThemedText style={[styles.hint, { color: theme.danger }]}
           accessibilityRole="alert" accessibilityLiveRegion="polite">
           {error}
         </ThemedText>

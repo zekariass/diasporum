@@ -26,7 +26,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useSession } from "@/core/session/session-provider";
 import {
@@ -181,6 +182,7 @@ interface Props {
 const PANEL_WIDTH = 320;
 
 export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const router = useRouter();
   const pathname = usePathname();
@@ -278,7 +280,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
               <View
                 style={[
                   styles.logoBadge,
-                  { backgroundColor: BrandColors.primary },
+                  { backgroundColor: theme.brand },
                 ]}
               >
                 <ThemedText style={styles.logoLetter}>D</ThemedText>
@@ -311,7 +313,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
               ]}
             >
               <ThemedText
-                style={[styles.avatarText, { color: BrandColors.primary }]}
+                style={[styles.avatarText, { color: theme.brand }]}
               >
                 {initial}
               </ThemedText>
@@ -393,7 +395,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
                           style={[
                             styles.itemIcon,
                             active && {
-                              backgroundColor: BrandColors.primary,
+                              backgroundColor: theme.brand,
                             },
                           ]}
                         >
@@ -401,7 +403,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
                             name={active ? item.activeIcon : item.icon}
                             size={20}
                             color={
-                              active ? BrandColors.white : theme.textSecondary
+                              active ? theme.textOnBrand : theme.textSecondary
                             }
                           />
                         </View>
@@ -409,7 +411,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
                           style={[
                             styles.itemLabel,
                             active && {
-                              color: BrandColors.primary,
+                              color: theme.brand,
                               fontWeight: "800",
                             },
                           ]}
@@ -421,7 +423,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
                           <Ionicons
                             name="chevron-forward"
                             size={16}
-                            color={BrandColors.primary}
+                            color={theme.brand}
                           />
                         ) : null}
                       </Pressable>
@@ -454,7 +456,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
               <Ionicons
                 name="people"
                 size={18}
-                color={BrandColors.primary}
+                color={theme.brand}
               />
             </View>
             <View style={styles.communityText}>
@@ -473,7 +475,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
             <Ionicons
               name="swap-horizontal"
               size={22}
-              color={BrandColors.primary}
+              color={theme.brand}
             />
           </Pressable>
         </Animated.View>
@@ -482,7 +484,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   backdrop: { flex: 1, flexDirection: "row", justifyContent: "flex-start" },
   backdropTouch: {
     position: "absolute",
@@ -523,7 +525,7 @@ const styles = StyleSheet.create({
   logoLetter: {
     fontSize: 16,
     fontWeight: "800",
-    color: BrandColors.white,
+    color: theme.textOnBrand,
     lineHeight: 20,
   },
   wordmark: {

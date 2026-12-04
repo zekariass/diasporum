@@ -33,7 +33,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
-import { BrandColors } from '@/shared/theme/colors';
+import { useTheme } from '@/hooks/use-theme';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const DISMISS_DY = 120;
@@ -162,6 +162,7 @@ function ViewerImage({ mediaId, resolve, refresh }: {
   resolve: (mediaId: string) => Promise<string>;
   refresh?: (mediaId: string) => Promise<string>;
 }) {
+  const theme = useTheme();
   const [uri, setUri] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const retried = useRef(false);
@@ -191,7 +192,7 @@ function ViewerImage({ mediaId, resolve, refresh }: {
   if (!uri) {
     return (
       <View style={styles.state}>
-        <ActivityIndicator size="large" color={BrandColors.primary} />
+        <ActivityIndicator size="large" color={theme.brand} />
       </View>
     );
   }

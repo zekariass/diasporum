@@ -11,7 +11,8 @@ import {
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { PollCard } from "./poll-card";
 import { OptionPicker } from "@/shared/components/option-picker";
@@ -204,6 +205,7 @@ export function PollForm({
   disabled = false,
   allowDeadlineClear = true,
 }: PollFormProps) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [previewVisible, setPreviewVisible] = useState(false);
@@ -335,7 +337,7 @@ export function PollForm({
             { backgroundColor: theme.backgroundElement },
             questionInvalid && {
               borderWidth: 1,
-              borderColor: BrandColors.error,
+              borderColor: theme.danger,
             },
           ]}
         >
@@ -383,7 +385,7 @@ export function PollForm({
               style={[
                 styles.optionRow,
                 { backgroundColor: theme.backgroundElement },
-                duplicate && { borderWidth: 1, borderColor: BrandColors.error },
+                duplicate && { borderWidth: 1, borderColor: theme.danger },
               ]}
             >
               <ThemedText
@@ -586,7 +588,7 @@ export function PollForm({
                       style={[
                         styles.hint,
                         closingHint.includes("passed")
-                          ? { color: BrandColors.warning }
+                          ? { color: theme.warning }
                           : null,
                       ]}
                       themeColor="textSecondary"
@@ -717,9 +719,9 @@ export function PollForm({
         <Ionicons
           name={previewVisible ? "eye-off-outline" : "eye-outline"}
           size={17}
-          color={BrandColors.primary}
+          color={theme.brand}
         />
-        <ThemedText style={{ color: BrandColors.primary, fontWeight: "600" }}>
+        <ThemedText style={{ color: theme.brand, fontWeight: "600" }}>
           {previewVisible ? "Hide preview" : "Preview poll"}
         </ThemedText>
       </Pressable>
@@ -753,6 +755,7 @@ function PolicyToggle({
   disabled: boolean;
   onValueChange: (value: boolean) => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={styles.toggleRow}>
@@ -777,7 +780,7 @@ function PolicyToggle({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   container: { gap: Spacing.four },
   flex: { flex: 1 },
   section: { gap: Spacing.two },
@@ -790,7 +793,7 @@ const styles = StyleSheet.create({
   label: { fontSize: 14, fontWeight: "600" },
   hint: { fontSize: 12, lineHeight: 17 },
   notice: { fontSize: 13, lineHeight: 19 },
-  inlineError: { fontSize: 12, color: BrandColors.error },
+  inlineError: { fontSize: 12, color: theme.danger },
   counter: { fontSize: 11, textAlign: "right" },
   questionBox: {
     borderRadius: BorderRadius.md,

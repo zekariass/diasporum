@@ -9,7 +9,8 @@ import { ThemedText } from "@/components/themed-text";
 import { NavLeading } from "@/core/navigation/nav-drawer-button";
 import { ThemedView } from "@/components/themed-view";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeColor, ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
@@ -19,7 +20,8 @@ const ROOM_TYPES: {
   title: string;
   description: string;
   icon: IconName;
-  color: string;
+  color: ThemeColor;
+  tint: ThemeColor;
 }[] = [
   {
     key: "text",
@@ -27,7 +29,8 @@ const ROOM_TYPES: {
     description:
       "Community conversations, announcements, and topic-based chats will appear here.",
     icon: "chatbubbles-outline",
-    color: BrandColors.primary,
+    color: "brand",
+    tint: "brandSubtle",
   },
   {
     key: "voice",
@@ -35,11 +38,13 @@ const ROOM_TYPES: {
     description:
       "Live audio spaces will let you listen and speak with other community members.",
     icon: "mic-outline",
-    color: "#DB2777",
+    color: "categoryEvents",
+    tint: "categoryEventsSubtle",
   },
 ];
 
 export default function RoomsScreen() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
 
   return (
@@ -63,7 +68,7 @@ export default function RoomsScreen() {
             ]}
           >
             <View style={styles.communityIcon}>
-              <Ionicons name="people" size={22} color={BrandColors.white} />
+              <Ionicons name="people" size={22} color={theme.textOnBrand} />
             </View>
             <View style={styles.communityCopy}>
               <ThemedText style={styles.communityTitle}>
@@ -94,10 +99,10 @@ export default function RoomsScreen() {
                 <View
                   style={[
                     styles.roomIcon,
-                    { backgroundColor: `${room.color}18` },
+                    { backgroundColor: theme[room.tint] },
                   ]}
                 >
-                  <Ionicons name={room.icon} size={28} color={room.color} />
+                  <Ionicons name={room.icon} size={28} color={theme[room.color]} />
                 </View>
                 <View style={styles.roomCopy}>
                   <View style={styles.roomHeading}>
@@ -146,7 +151,7 @@ export default function RoomsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   content: { padding: Spacing.four, paddingBottom: Spacing.six },
@@ -166,7 +171,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: BrandColors.primary,
+    backgroundColor: theme.brand,
   },
   communityCopy: { flex: 1, marginLeft: Spacing.three },
   communityTitle: { fontSize: 15, lineHeight: 20, fontWeight: "700" },

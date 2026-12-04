@@ -33,7 +33,8 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { createFeedApi } from "../services/feed-api";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { Spacing, BorderRadius } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -151,6 +152,7 @@ function formatFileSize(size?: number) {
 }
 
 export default function CreatePostScreen() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const params = useLocalSearchParams<{ mode?: string; categoryCode?: string }>();
 
@@ -737,12 +739,12 @@ export default function CreatePostScreen() {
               style={[
                 styles.postBtn,
                 {
-                  backgroundColor: canPost ? BrandColors.primary : theme.border,
+                  backgroundColor: canPost ? theme.brand : theme.border,
                 },
               ]}
             >
               {submitting ? (
-                <ActivityIndicator size="small" color={BrandColors.white} />
+                <ActivityIndicator size="small" color={theme.textOnBrand} />
               ) : (
                 <ThemedText style={styles.postBtnText}>Post</ThemedText>
               )}
@@ -762,7 +764,7 @@ export default function CreatePostScreen() {
                 style={[
                   styles.modeTabText,
                   mode === m && {
-                    color: BrandColors.primary,
+                    color: theme.brand,
                     fontWeight: "700",
                   },
                 ]}
@@ -773,7 +775,7 @@ export default function CreatePostScreen() {
                 <View
                   style={[
                     styles.modeTabLine,
-                    { backgroundColor: BrandColors.primary },
+                    { backgroundColor: theme.brand },
                   ]}
                 />
               )}
@@ -789,7 +791,7 @@ export default function CreatePostScreen() {
                 style={[
                   styles.modeTabText,
                   mode === "announcement" && {
-                    color: BrandColors.primary,
+                    color: theme.brand,
                     fontWeight: "700",
                   },
                 ]}
@@ -800,7 +802,7 @@ export default function CreatePostScreen() {
                 <View
                   style={[
                     styles.modeTabLine,
-                    { backgroundColor: BrandColors.primary },
+                    { backgroundColor: theme.brand },
                   ]}
                 />
               )}
@@ -821,11 +823,11 @@ export default function CreatePostScreen() {
               <View
                 style={[
                   styles.avatar,
-                  { backgroundColor: BrandColors.primarySurface },
+                  { backgroundColor: theme.brandSubtle },
                 ]}
               >
                 <ThemedText
-                  style={[styles.avatarText, { color: BrandColors.primary }]}
+                  style={[styles.avatarText, { color: theme.brand }]}
                 >
                   {(session?.profile?.displayName ?? "?")[0].toUpperCase()}
                 </ThemedText>
@@ -881,7 +883,7 @@ export default function CreatePostScreen() {
                   <ThemedText
                     style={[
                       styles.charCount,
-                      body.length >= 3950 && { color: BrandColors.error },
+                      body.length >= 3950 && { color: theme.danger },
                     ]}
                     themeColor="textSecondary"
                   >
@@ -915,13 +917,13 @@ export default function CreatePostScreen() {
                       <View
                         style={[
                           styles.audioIcon,
-                          { backgroundColor: BrandColors.primarySurface },
+                          { backgroundColor: theme.brandSubtle },
                         ]}
                       >
                         <Ionicons
                           name="mic"
                           size={18}
-                          color={BrandColors.primary}
+                          color={theme.brand}
                         />
                       </View>
                       <View style={styles.flex}>
@@ -996,7 +998,7 @@ export default function CreatePostScreen() {
                                     : "document-text-outline"
                                 }
                                 size={36}
-                                color={BrandColors.primary}
+                                color={theme.brand}
                               />
                             </View>
                           )}
@@ -1079,10 +1081,10 @@ export default function CreatePostScreen() {
                           styles.helpKindBtn,
                           {
                             borderColor: selected
-                              ? BrandColors.primary
+                              ? theme.brand
                               : theme.border,
                             backgroundColor: selected
-                              ? BrandColors.primarySurface
+                              ? theme.brandSubtle
                               : "transparent",
                           },
                         ]}
@@ -1090,7 +1092,7 @@ export default function CreatePostScreen() {
                         <ThemedText
                           style={{
                             color: selected
-                              ? BrandColors.primary
+                              ? theme.brand
                               : theme.textSecondary,
                             fontSize: 13,
                             fontWeight: "600",
@@ -1176,12 +1178,12 @@ export default function CreatePostScreen() {
                   themeColor="textSecondary"
                 >
                   Category{" "}
-                  <ThemedText style={{ color: BrandColors.error }}>
+                  <ThemedText style={{ color: theme.danger }}>
                     *
                   </ThemedText>
                 </ThemedText>
                 {categoriesLoading ? (
-                  <ActivityIndicator size="small" color={BrandColors.primary} />
+                  <ActivityIndicator size="small" color={theme.brand} />
                 ) : (
                   <OptionPicker
                     options={categories.map((c) => ({ id: c.id, label: c.name }))}
@@ -1239,7 +1241,7 @@ export default function CreatePostScreen() {
                     accessibilityState={{ disabled: !tagCanAdd }}
                   >
                     <ThemedText
-                      style={[styles.tagAddText, { color: BrandColors.white }]}
+                      style={[styles.tagAddText, { color: theme.textOnBrand }]}
                     >
                       Add
                     </ThemedText>
@@ -1315,7 +1317,7 @@ export default function CreatePostScreen() {
 
             {uploadProgress && (
               <View style={styles.uploadStatus}>
-                <ActivityIndicator size="small" color={BrandColors.primary} />
+                <ActivityIndicator size="small" color={theme.brand} />
                 <ThemedText
                   style={styles.uploadStatusText}
                   themeColor="textSecondary"
@@ -1350,7 +1352,7 @@ export default function CreatePostScreen() {
                   <Ionicons
                     name="image-outline"
                     size={28}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                 </Pressable>
                 <Pressable
@@ -1363,7 +1365,7 @@ export default function CreatePostScreen() {
                   <Ionicons
                     name="videocam-outline"
                     size={28}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                 </Pressable>
                 <Pressable
@@ -1376,7 +1378,7 @@ export default function CreatePostScreen() {
                   <Ionicons
                     name="document-text-outline"
                     size={28}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                 </Pressable>
                 <Pressable
@@ -1393,7 +1395,7 @@ export default function CreatePostScreen() {
                   <Ionicons
                     name="mic-outline"
                     size={28}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                 </Pressable>
                 <Pressable
@@ -1406,7 +1408,7 @@ export default function CreatePostScreen() {
                   <Ionicons
                     name="musical-notes-outline"
                     size={28}
-                    color={BrandColors.primary}
+                    color={theme.brand}
                   />
                 </Pressable>
               </ScrollView>
@@ -1414,7 +1416,7 @@ export default function CreatePostScreen() {
                 style={[
                   styles.attachmentCount,
                   attachments.length >= MAX_ATTACHMENTS && {
-                    color: BrandColors.error,
+                    color: theme.danger,
                   },
                 ]}
                 themeColor="textSecondary"
@@ -1436,13 +1438,13 @@ export default function CreatePostScreen() {
                   styles.publishBtn,
                   {
                     backgroundColor: canPost
-                      ? BrandColors.primary
+                      ? theme.brand
                       : theme.border,
                   },
                 ]}
               >
                 {submitting ? (
-                  <ActivityIndicator size="small" color={BrandColors.white} />
+                  <ActivityIndicator size="small" color={theme.textOnBrand} />
                 ) : (
                   <ThemedText
                     style={[styles.postBtnText, !canPost && { opacity: 0.7 }]}
@@ -1459,7 +1461,7 @@ export default function CreatePostScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   flex: { flex: 1 },
@@ -1555,7 +1557,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 10,
-    backgroundColor: BrandColors.primary,
+    backgroundColor: theme.brand,
   },
   tagAddText: { fontSize: 13, fontWeight: "600" },
   tagChip: {
@@ -1579,7 +1581,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: 10,
   },
-  suggestText: { fontSize: 14, fontWeight: "600", color: BrandColors.primary },
+  suggestText: { fontSize: 14, fontWeight: "600", color: theme.brand },
   suggestCount: { fontSize: 12 },
   helpKindBtn: {
     flexDirection: "row",
@@ -1663,5 +1665,5 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   uploadStatusText: { fontSize: 13 },
-  error: { fontSize: 13, color: BrandColors.error, textAlign: "center" },
+  error: { fontSize: 13, color: theme.danger, textAlign: "center" },
 });

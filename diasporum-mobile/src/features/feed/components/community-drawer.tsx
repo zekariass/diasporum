@@ -21,7 +21,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { Spacing } from "@/shared/theme/spacing";
 import { createFeedApi } from "../services/feed-api";
 import { useSession } from "@/core/session/session-provider";
@@ -36,6 +36,7 @@ interface Props {
 const PANEL_WIDTH = 320;
 
 export function CommunityDrawer({ visible, onClose }: Props) {
+  
   const theme = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -216,8 +217,8 @@ export function CommunityDrawer({ visible, onClose }: Props) {
                   style={[
                     styles.card,
                     {
-                      backgroundColor: BrandColors.primary,
-                      borderColor: BrandColors.primary,
+                      backgroundColor: theme.brand,
+                      borderColor: theme.brand,
                     },
                   ]}
                 >
@@ -338,13 +339,13 @@ export function CommunityDrawer({ visible, onClose }: Props) {
                     {joiningId === c.id ? (
                       <ActivityIndicator
                         size="small"
-                        color={BrandColors.primary}
+                        color={theme.brand}
                       />
                     ) : (
                       <Ionicons
                         name="swap-horizontal"
                         size={22}
-                        color={BrandColors.primary}
+                        color={theme.brand}
                       />
                     )}
                   </Pressable>
@@ -410,13 +411,13 @@ export function CommunityDrawer({ visible, onClose }: Props) {
                     {joiningId === c.id ? (
                       <ActivityIndicator
                         size="small"
-                        color={BrandColors.primary}
+                        color={theme.brand}
                       />
                     ) : (
                       <Ionicons
                         name="add-circle-outline"
                         size={22}
-                        color={BrandColors.primary}
+                        color={theme.brand}
                       />
                     )}
                   </Pressable>

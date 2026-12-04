@@ -13,7 +13,7 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { Spacing } from "@/shared/theme/spacing";
 
 export type EventsTab =
@@ -61,6 +61,7 @@ const TABS: {
 
 /** `active` is omitted on screens reached from a header link (e.g. My events). */
 export function EventsBottomNav({ active }: { active?: EventsTab }) {
+  
   const theme = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -123,13 +124,13 @@ export function EventsBottomNav({ active }: { active?: EventsTab }) {
         <Ionicons
           name={isActive ? tab.iconActive : tab.icon}
           size={22}
-          color={isActive ? BrandColors.primary : theme.textSecondary}
+          color={isActive ? theme.brand : theme.textSecondary}
         />
         <ThemedText
           style={[
             s.tabLabel,
             {
-              color: isActive ? BrandColors.primary : theme.textSecondary,
+              color: isActive ? theme.brand : theme.textSecondary,
               fontWeight: isActive ? "700" : "500",
             },
           ]}

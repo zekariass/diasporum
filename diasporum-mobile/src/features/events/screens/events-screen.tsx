@@ -31,7 +31,8 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { createEventApi } from "../services/event-api";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -157,6 +158,7 @@ function dateRange(f: DateFilter): { from?: string; to?: string } {
 }
 
 export default function EventsScreen() {
+  const s = useThemedStyles(createS);
   const theme = useTheme();
   const router = useRouter();
   const { apiClient, session } = useSession();
@@ -501,10 +503,10 @@ export default function EventsScreen() {
                   s.tabBtn,
                   {
                     backgroundColor: active
-                      ? BrandColors.primary
+                      ? theme.brand
                       : theme.background,
                     borderColor: active
-                      ? BrandColors.primary
+                      ? theme.brand
                       : theme.backgroundSelected,
                   },
                 ]}
@@ -512,13 +514,13 @@ export default function EventsScreen() {
                 <Ionicons
                   name={tab.icon}
                   size={15}
-                  color={active ? BrandColors.white : theme.textSecondary}
+                  color={active ? theme.textOnBrand : theme.textSecondary}
                 />
                 <ThemedText
                   style={[
                     s.tabLabel,
                     {
-                      color: active ? BrandColors.white : theme.text,
+                      color: active ? theme.textOnBrand : theme.text,
                       fontWeight: active ? "700" : "500",
                     },
                   ]}
@@ -592,12 +594,12 @@ export default function EventsScreen() {
                 onPress={chip.clear}
                 accessibilityRole="button"
                 accessibilityLabel={`Remove ${chip.label} filter`}
-                style={[s.chip, { backgroundColor: BrandColors.primarySurface }]}
+                style={[s.chip, { backgroundColor: theme.brandSubtle }]}
               >
-                <ThemedText style={[s.chipText, { color: BrandColors.primary }]}>
+                <ThemedText style={[s.chipText, { color: theme.brand }]}>
                   {chip.label}
                 </ThemedText>
-                <Ionicons name="close" size={13} color={BrandColors.primary} />
+                <Ionicons name="close" size={13} color={theme.brand} />
               </Pressable>
             ))}
             {chips.length > 1 && (
@@ -638,7 +640,7 @@ export default function EventsScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={refresh}
-              tintColor={BrandColors.primary}
+              tintColor={theme.brand}
             />
           }
           ListHeaderComponent={
@@ -734,6 +736,7 @@ function CategoryTile({
   theme: ReturnType<typeof useTheme>;
   onPress: () => void;
 }) {
+  const s = useThemedStyles(createS);
   return (
     <Pressable
       onPress={onPress}
@@ -746,14 +749,14 @@ function CategoryTile({
         style={[
           s.catCircle,
           {
-            backgroundColor: selected ? BrandColors.primary : pastel.bg,
+            backgroundColor: selected ? theme.brand : pastel.bg,
           },
         ]}
       >
         <Ionicons
           name={icon}
           size={20}
-          color={selected ? BrandColors.white : pastel.fg}
+          color={selected ? theme.textOnBrand : pastel.fg}
         />
       </View>
       <ThemedText
@@ -772,7 +775,7 @@ function CategoryTile({
   );
 }
 
-const s = StyleSheet.create({
+const createS = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
 
@@ -810,9 +813,9 @@ const s = StyleSheet.create({
     width: 9,
     height: 9,
     borderRadius: 5,
-    backgroundColor: BrandColors.error,
+    backgroundColor: theme.danger,
     borderWidth: 1.5,
-    borderColor: BrandColors.white,
+    borderColor: theme.textOnBrand,
   },
 
   // 2. collapsible search
@@ -894,7 +897,7 @@ const s = StyleSheet.create({
     paddingHorizontal: Spacing.four,
   },
   errorText: { fontSize: 14, textAlign: "center" },
-  retryText: { color: BrandColors.primary, fontWeight: "700", fontSize: 14 },
+  retryText: { color: theme.brand, fontWeight: "700", fontSize: 14 },
   footer: { alignItems: "center", paddingVertical: Spacing.three },
   footerText: { fontSize: 13 },
 });

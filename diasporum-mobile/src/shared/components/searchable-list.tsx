@@ -17,7 +17,7 @@ import {
 
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
-import { BrandColors } from '@/shared/theme/colors';
+
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 import { LoadingScreen } from './loading-screen';
 import { ErrorState } from './error-state';
@@ -135,6 +135,7 @@ function DefaultRow({
   selected: boolean;
   onPress: () => void;
 }) {
+  
   const theme = useTheme();
   return (
     <Pressable
@@ -145,14 +146,14 @@ function DefaultRow({
       style={({ pressed }) => [
         styles.row,
         { borderColor: theme.border },
-        selected && { backgroundColor: BrandColors.primarySurface, borderColor: BrandColors.primary },
+        selected && { backgroundColor: theme.brandSubtle, borderColor: theme.brand },
         pressed && styles.rowPressed,
       ]}>
       {item.emoji ? (
         <ThemedText style={styles.emoji}>{item.emoji}</ThemedText>
       ) : null}
       <View style={styles.rowText}>
-        <ThemedText style={[styles.rowLabel, selected && { color: BrandColors.primary }]}>
+        <ThemedText style={[styles.rowLabel, selected && { color: theme.brand }]}>
           {item.label}
         </ThemedText>
         {item.sublabel ? (
@@ -162,7 +163,7 @@ function DefaultRow({
         ) : null}
       </View>
       {selected ? (
-        <ThemedText style={[styles.check, { color: BrandColors.primary }]}>✓</ThemedText>
+        <ThemedText style={[styles.check, { color: theme.brand }]}>✓</ThemedText>
       ) : null}
     </Pressable>
   );

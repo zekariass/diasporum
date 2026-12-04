@@ -26,7 +26,8 @@ import {
   communityRefFromView,
 } from "@/features/communities/utils/community-targeting.utils";
 import type { CommunityRef } from "@/features/communities/types/community-targeting.types";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -41,6 +42,7 @@ import type { EventDetail } from "../types/event-types";
 import { zonedToUtc } from "../utils/event-time";
 
 export default function EditEventScreen() {
+  const s = useThemedStyles(createS);
   const { id } = useLocalSearchParams<{ id: string }>();
   const theme = useTheme();
   const router = useRouter();
@@ -236,24 +238,24 @@ export default function EditEventScreen() {
 
         {cancelled && (
           <View
-            style={[s.banner, { backgroundColor: BrandColors.errorSurface }]}
+            style={[s.banner, { backgroundColor: theme.dangerSubtle }]}
           >
-            <Ionicons name="alert-circle" size={16} color={BrandColors.error} />
-            <ThemedText style={[s.bannerText, { color: BrandColors.error }]}>
+            <Ionicons name="alert-circle" size={16} color={theme.danger} />
+            <ThemedText style={[s.bannerText, { color: theme.danger }]}>
               This event is cancelled and can no longer be edited.
             </ThemedText>
           </View>
         )}
         {started && !cancelled && (
           <View
-            style={[s.banner, { backgroundColor: BrandColors.warningSurface }]}
+            style={[s.banner, { backgroundColor: theme.warningSubtle }]}
           >
             <Ionicons
               name="time-outline"
               size={16}
-              color={BrandColors.warning}
+              color={theme.warning}
             />
-            <ThemedText style={[s.bannerText, { color: BrandColors.warning }]}>
+            <ThemedText style={[s.bannerText, { color: theme.warning }]}>
               This event already started — only the title, description, cover
               and capacity increases can change.
             </ThemedText>
@@ -261,7 +263,7 @@ export default function EditEventScreen() {
         )}
         {e.coverMediaId && !form.cover && (
           <View style={s.existingCoverRow}>
-            <Ionicons name="image" size={14} color={BrandColors.primary} />
+            <Ionicons name="image" size={14} color={theme.brand} />
             <ThemedText style={s.existingCoverText} themeColor="textSecondary">
               A cover image is set — selecting a new one replaces it.
             </ThemedText>
@@ -285,9 +287,9 @@ export default function EditEventScreen() {
             <Ionicons
               name="alert-circle-outline"
               size={15}
-              color={BrandColors.error}
+              color={theme.danger}
             />
-            <ThemedText style={[s.errorText, { color: BrandColors.error }]}>
+            <ThemedText style={[s.errorText, { color: theme.danger }]}>
               {error}
             </ThemedText>
           </View>
@@ -315,7 +317,7 @@ export default function EditEventScreen() {
   );
 }
 
-const s = StyleSheet.create({
+const createS = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   flex: { flex: 1 },
@@ -352,11 +354,11 @@ const s = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   primaryBtn: {
-    backgroundColor: BrandColors.primary,
+    backgroundColor: theme.brand,
     borderRadius: BorderRadius.md,
     paddingVertical: 12,
     alignItems: "center",
     justifyContent: "center",
   },
-  primaryText: { fontSize: 15, fontWeight: "700", color: BrandColors.white },
+  primaryText: { fontSize: 15, fontWeight: "700", color: theme.textOnBrand },
 });

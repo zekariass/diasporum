@@ -10,7 +10,7 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { MediaImage } from "@/features/feed/components/media-image";
 import type { FeedItem } from "@/features/feed/types/feed-types";
@@ -70,6 +70,7 @@ export function MediaTile({
   mediaId: string;
   onPress: () => void;
 }) {
+  
   const theme = useTheme();
   const multi = post.mediaIds.length > 1;
   const isVideo = post.contentType === "REEL";
@@ -90,7 +91,7 @@ export function MediaTile({
           <Ionicons
             name={isVideo ? "play" : "copy-outline"}
             size={13}
-            color={BrandColors.white}
+            color={theme.textOnBrand}
           />
         </View>
       ) : null}

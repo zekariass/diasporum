@@ -17,7 +17,8 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { EventItem, RsvpStatus } from "../types/event-types";
 import { countsSummary, formatEventDate } from "../utils/event-time";
@@ -72,6 +73,7 @@ function Actions({
   onToggleSave?: Props["onToggleSave"];
   size: number;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const e = item.event;
   return (
@@ -96,7 +98,7 @@ function Actions({
           <Ionicons
             name={item.saved ? "heart" : "heart-outline"}
             size={size}
-            color={item.saved ? BrandColors.primary : theme.text}
+            color={item.saved ? theme.brand : theme.text}
           />
         </Pressable>
       )}
@@ -111,6 +113,7 @@ function Tags({
   item: EventItem;
   soldOutTag?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const cancelled = item.event.cancelledAt !== null;
   const isDraft = item.event.status === "DRAFT";
@@ -161,6 +164,7 @@ function Tags({
  * precedence over the urgency badge, so a sold-out card never also says
  * "Few spots left". */
 function SoldOutStamp() {
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.stamp} pointerEvents="none">
       <ThemedText style={styles.stampText}>Sold out</ThemedText>
@@ -169,6 +173,8 @@ function SoldOutStamp() {
 }
 
 function CoverBadge({ item }: { item: EventItem }) {
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   if (!item.soldOut && hasFewSpotsLeft(item)) {
     return (
       <View style={[styles.badge, styles.urgencyBadge]}>
@@ -180,7 +186,7 @@ function CoverBadge({ item }: { item: EventItem }) {
   if (item.event.visibilityScope === "COUNTRY") {
     return (
       <View style={[styles.badge, styles.scopeBadge]}>
-        <Ionicons name="globe-outline" size={11} color={BrandColors.white} />
+        <Ionicons name="globe-outline" size={11} color={theme.staticWhite} />
         <ThemedText style={styles.scopeBadgeText}>Country-wide</ThemedText>
       </View>
     );
@@ -189,6 +195,7 @@ function CoverBadge({ item }: { item: EventItem }) {
 }
 
 export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Props) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const e = item.event;
   const when = formatEventDate(e.startsAt, e.timezone);
@@ -269,7 +276,7 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   // hero
   heroCard: {
     paddingHorizontal: Spacing.three,
@@ -306,7 +313,7 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
   },
   scopeBadge: { backgroundColor: "rgba(17,24,39,0.72)" },
-  scopeBadgeText: { color: BrandColors.white, fontSize: 11, fontWeight: "700" },
+  scopeBadgeText: { color: theme.staticWhite, fontSize: 11, fontWeight: "700" },
   stamp: {
     position: "absolute",
     bottom: Spacing.two,

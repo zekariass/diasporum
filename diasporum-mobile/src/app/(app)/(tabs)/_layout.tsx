@@ -26,7 +26,8 @@ import {
   MARKET_MODULES,
 } from "@/core/session/community-capabilities";
 import { useActivity } from "@/features/notifications/hooks/use-activity";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -60,6 +61,7 @@ function tabIcon(route: keyof typeof TAB_ICONS) {
 }
 
 export default function TabsLayout() {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { session } = useSession();
@@ -161,11 +163,11 @@ export default function TabsLayout() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   tabItem: { paddingVertical: 0 },
   badge: {
-    backgroundColor: BrandColors.primary,
-    color: BrandColors.white,
+    backgroundColor: theme.brand,
+    color: theme.textOnBrand,
     fontSize: 10,
     fontWeight: "800",
   },

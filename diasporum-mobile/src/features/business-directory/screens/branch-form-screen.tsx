@@ -10,7 +10,7 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
 import { SelectField } from "@/shared/components/select-field";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import {
   BottomActionBar,
@@ -593,6 +593,7 @@ function HourRow({
   onChange: (value: Partial<HourState>) => void;
   onBlur: () => void;
 }) {
+  
   const theme = useTheme();
   const fill = useBrandFill();
   const day = WEEKDAYS[hour.dayOfWeek - 1];
@@ -644,7 +645,7 @@ function HourRow({
           value={!hour.closed}
           onValueChange={(open) => onChange({ closed: !open })}
           trackColor={{ false: theme.backgroundSelected, true: fill }}
-          thumbColor={BrandColors.white}
+          thumbColor={theme.staticWhite}
           ios_backgroundColor={theme.backgroundSelected}
         />
       </View>

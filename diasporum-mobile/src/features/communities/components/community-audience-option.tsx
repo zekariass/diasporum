@@ -10,7 +10,7 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius } from "@/shared/theme/spacing";
 
 export function CommunityAudienceOption({
@@ -30,6 +30,7 @@ export function CommunityAudienceOption({
   disabled?: boolean;
   disabledReason?: string;
 }) {
+  
   const theme = useTheme();
   return (
     <Pressable
@@ -55,7 +56,7 @@ export function CommunityAudienceOption({
           styles.icon,
           {
             backgroundColor: selected
-              ? BrandColors.primary
+              ? theme.brand
               : theme.backgroundElement,
           },
         ]}
@@ -63,7 +64,7 @@ export function CommunityAudienceOption({
         <Ionicons
           name={icon}
           size={19}
-          color={selected ? BrandColors.white : theme.textSecondary}
+          color={selected ? theme.textOnBrand : theme.textSecondary}
         />
       </View>
       <View style={styles.texts}>
@@ -95,12 +96,12 @@ export function CommunityAudienceOption({
           styles.radio,
           {
             borderColor: selected ? theme.primary : theme.border,
-            backgroundColor: selected ? BrandColors.primary : "transparent",
+            backgroundColor: selected ? theme.brand : "transparent",
           },
         ]}
       >
         {selected ? (
-          <Ionicons name="checkmark" size={13} color={BrandColors.white} />
+          <Ionicons name="checkmark" size={13} color={theme.textOnBrand} />
         ) : null}
       </View>
     </Pressable>

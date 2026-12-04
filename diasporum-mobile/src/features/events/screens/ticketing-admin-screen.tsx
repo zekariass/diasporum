@@ -34,7 +34,7 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ChoiceChip } from "@/shared/components/form-controls";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { ReasonSheet, type ReasonPrompt } from "../components/reason-sheet";
 import { StatusChip } from "../components/ticket-ui";
@@ -63,6 +63,7 @@ function date(iso: string | null | undefined): string {
 }
 
 export default function TicketingAdminScreen() {
+  
   const theme = useTheme();
   const router = useRouter();
   const { apiClient } = useSession();
@@ -247,7 +248,7 @@ export default function TicketingAdminScreen() {
         setRefreshing(true);
         void load();
       }}
-      tintColor={BrandColors.primary}
+      tintColor={theme.brand}
     />
   );
 
@@ -495,6 +496,7 @@ function ActionButton({
   primary?: boolean;
   danger?: boolean;
 }) {
+  
   const theme = useTheme();
   return (
     <Pressable
@@ -502,7 +504,7 @@ function ActionButton({
       style={({ pressed }) => [
         styles.actionBtn,
         primary
-          ? { backgroundColor: BrandColors.primary, borderColor: BrandColors.primary }
+          ? { backgroundColor: theme.brand, borderColor: theme.brand }
           : { borderColor: theme.border },
         pressed && styles.pressed,
       ]}
@@ -512,7 +514,7 @@ function ActionButton({
       <ThemedText
         style={[
           styles.actionText,
-          { color: primary ? BrandColors.white : danger ? theme.error : theme.text },
+          { color: primary ? theme.textOnBrand : danger ? theme.error : theme.text },
         ]}
       >
         {label}

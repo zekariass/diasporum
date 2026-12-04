@@ -19,7 +19,8 @@ import {
   MARKET_MODULES,
 } from "@/core/session/community-capabilities";
 import { useActivity } from "@/features/notifications/hooks/use-activity";
-import { BrandColors } from "@/shared/theme/colors";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -61,6 +62,7 @@ const TABS: {
 
 /** `active` is optional — pushed screens highlight nothing when they are not a tab. */
 export function AppTabBar({ active }: { active?: AppTab }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -151,7 +153,7 @@ export function AppTabBar({ active }: { active?: AppTab }) {
   }
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   bar: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -179,7 +181,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: BrandColors.primary,
+    backgroundColor: theme.brand,
   },
-  badgeText: { color: BrandColors.white, fontSize: 9, fontWeight: "800", lineHeight: 12 },
+  badgeText: { color: theme.textOnBrand, fontSize: 9, fontWeight: "800", lineHeight: 12 },
 });

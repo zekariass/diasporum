@@ -19,7 +19,7 @@ import {
 } from "expo-audio";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius } from "@/shared/theme/spacing";
 
 export interface RecordedVoice {
@@ -43,6 +43,7 @@ function fmt(ms: number): string {
 }
 
 export function VoiceRecorder({ visible, disabled, onRecorded, onCancel, onError }: Props) {
+  
   const theme = useTheme();
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recState = useAudioRecorderState(recorder);
@@ -135,7 +136,7 @@ export function VoiceRecorder({ visible, disabled, onRecorded, onCancel, onError
             onPress={() =>
               previewStatus.playing ? previewPlayer.pause() : previewPlayer.play()
             }
-            style={[styles.btn, { backgroundColor: BrandColors.primary }]}
+            style={[styles.btn, { backgroundColor: theme.brand }]}
             accessibilityRole="button"
             accessibilityLabel={previewStatus.playing ? "Pause preview" : "Play preview"}
           >
@@ -161,7 +162,7 @@ export function VoiceRecorder({ visible, disabled, onRecorded, onCancel, onError
                 reset();
               }}
               disabled={disabled || busy}
-              style={[styles.attach, { backgroundColor: BrandColors.primary }]}
+              style={[styles.attach, { backgroundColor: theme.brand }]}
               accessibilityRole="button"
               accessibilityLabel="Attach voice message"
             >
@@ -185,7 +186,7 @@ export function VoiceRecorder({ visible, disabled, onRecorded, onCancel, onError
               <Ionicons name="close" size={20} color={theme.textSecondary} />
             </Pressable>
             {busy ? (
-              <ActivityIndicator size="small" color={BrandColors.primary} />
+              <ActivityIndicator size="small" color={theme.brand} />
             ) : (
               <Pressable
                 onPress={stop}

@@ -19,7 +19,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { BrandColors } from "@/shared/theme/colors";
+
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 
 const DATE_MONTH_LABELS = [
@@ -78,6 +78,7 @@ export function DatePickerField({
   maximumDate?: Date;
   placeholder?: string;
 }) {
+  
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
@@ -242,13 +243,13 @@ export function DatePickerField({
                 accessibilityLabel={`Done ${label}`}
                 style={[
                   styles.sheetButton,
-                  { backgroundColor: BrandColors.primary },
+                  { backgroundColor: theme.brand },
                 ]}
               >
                 <ThemedText
                   style={[
                     styles.sheetButtonText,
-                    { color: BrandColors.white },
+                    { color: theme.textOnBrand },
                   ]}
                 >
                   Done
