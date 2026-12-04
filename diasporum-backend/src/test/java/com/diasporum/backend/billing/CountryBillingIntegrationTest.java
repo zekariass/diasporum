@@ -450,6 +450,37 @@ class CountryBillingIntegrationTest {
     }
 
     @Test
+    void switchingToADearerPlanConvertsRemainingTimeByValue() {
+        configureEthiopiaPrepaid();
+        // Silver: 1,200 ETB a year (~3.29/day). Gold: 1,000 ETB a month (~33.33/day).
+        UUID silverYear = silverPrepaidPrice(ethiopia, "ETB", "YEAR", 1, "1200.00");
+        UUID goldMonth = admin.addPriceOption(adminUser, "GOLD", ethiopia, "ETB",
+                new BigDecimal("1000.00"), "MONTH", 1, "PREPAID");
+        payManually(silverYear, "cheap-year");
+        var gold = payManually(goldMonth, "dear-month");
+
+        Instant end = periodEnd(gold.subscriptionId());
+        Instant oneMonth = Instant.now().plus(java.time.Duration.ofDays(31));
+        // ~365 remaining days of Silver are worth ~36 days of Gold, not 365.
+        assertTrue(end.isAfter(oneMonth.plus(java.time.Duration.ofDays(20))),
+                "remaining Silver value must still be credited, was " + end);
+        assertTrue(end.isBefore(oneMonth.plus(java.time.Duration.ofDays(60))),
+                "a cheap year must not become a year of Gold, was " + end);
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM billing_audit_events"
+                + " WHERE action_key='BILLING_PLAN_SWITCH_VALUE_CONVERTED'", Integer.class));
+    }
+
+    @Test
+    void billingCountryCannotBeChosenByTheClient() {
+        configureEthiopiaPrepaid();
+        silverPrepaidPrice(ethiopia, "ETB", "MONTH", 1, "400.00");
+        assertEquals("BILLING_COUNTRY_MISMATCH", assertThrows(ResponseStatusException.class,
+                () -> checkout.options(buyer, britain)).getReason());
+        // The buyer's own country is still accepted explicitly.
+        checkout.options(buyer, ethiopia);
+    }
+
+    @Test
     void checkoutIsIdempotentAndFailsClosedOnUnconfiguredCountryOrProvider() {
         // No country policy yet.
         assertEquals("BILLING_COUNTRY_NOT_CONFIGURED",

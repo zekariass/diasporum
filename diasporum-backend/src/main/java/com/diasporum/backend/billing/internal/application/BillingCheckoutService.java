@@ -239,15 +239,19 @@ public class BillingCheckoutService {
     // ---- resolution and validation ----
 
     /**
-     * The caller's billing country: an explicit request value, else the
-     * current country on their profile. Never derived from IP.
+     * The caller's billing country: the current country on their profile. A
+     * requested country is accepted only when it is that same country, so a
+     * client cannot pick another country's prices and payment rails
+     * (PAY-P1-1). Never derived from IP.
      */
     private UUID resolveBillingCountry(UUID userId, UUID requestedCountryId) {
-        UUID countryId = requestedCountryId != null ? requestedCountryId
-                : identity.profileSummary(userId).map(ProfileSummary::currentCountryId)
-                        .orElse(null);
+        UUID countryId = identity.profileSummary(userId).map(ProfileSummary::currentCountryId)
+                .orElse(null);
         if (countryId == null) {
             throw error(HttpStatus.UNPROCESSABLE_ENTITY, "BILLING_COUNTRY_REQUIRED");
+        }
+        if (requestedCountryId != null && !requestedCountryId.equals(countryId)) {
+            throw error(HttpStatus.FORBIDDEN, "BILLING_COUNTRY_MISMATCH");
         }
         if (!taxonomy.isCountryActive(countryId)) {
             throw error(HttpStatus.UNPROCESSABLE_ENTITY, "BILLING_COUNTRY_INACTIVE");
