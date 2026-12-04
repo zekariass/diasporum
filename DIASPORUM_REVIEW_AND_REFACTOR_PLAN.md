@@ -593,16 +593,14 @@ REMOVE. The full per-file list with inbound references is Appendix E §C. Summar
 | **S9** | Performance (feed query, access context, retention jobs, indexes); SQL boundary test | P2 | — |
 | **S10** | Docs clean-up (after approval), Keycloak/stray files, duplicated helpers | P3 | Q2 |
 
-**Open questions for the owner**
-- **Q1** Retired marketplaces (jobs, property, vehicles, spare bag, services): lock writes now and
-  delete the backends later, or delete now? Ads still let advertisers promote these listing types.
-- **Q2** Approve the documentation removal list in §19 / Appendix E §C?
-- **Q3** Ethiopian subscriptions: which provider first (ArifPay or Chapa), and will the Ethiopian
-  subscription flow be web-only to stay within store rules?
-- **Q4** Should a user have more than one default community (e.g. origin-only and origin+residence)?
-  The brief says "community or communities"; the code supports one.
-- **Q5** Re-enable mandatory email verification at sign-up (recommended)? It changes the sign-up flow.
-- **Q6** Adopt the Figma tab structure (Home · Discover · Create · Inbox · Profile)? See §18.
+**Owner decisions (2026-12-04)**
+- **Q1** Delete the retired marketplace backends (jobs, property, vehicles, spare bag, services). Tables are kept for history; code, endpoints, workers and client references go.
+- **Q2** Remove unnecessary old documents (Appendix E §C classification).
+- **Q3** Ethiopia uses **ArifPay**, presented as ArifPay's hosted checkout inside a WebView. Store-policy risk for in-app digital subscriptions is noted (Apple 3.1.1); a per-platform switch can hide in-app subscription purchase without a release.
+- **Q4** One default community per user. Other joined communities can be browsed; posting to them requires premium **and** is limited by a configurable per-plan quota.
+- **Q5** Re-enable mandatory email verification; deliver email through **ZeptoMail**.
+- **Q6** Adopt the Figma tab bar: Home · Discover · Create · Inbox · Profile.
+- **Shop chargebacks** Follow common marketplace practice: the seller is liable for the disputed amount; if earnings were already released it becomes a seller receivable netted from future payouts (with a transfer reversal where possible); a won dispute returns it.
 
 ---
 
