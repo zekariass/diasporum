@@ -23,22 +23,28 @@ jest.mock("@/features/onboarding/services/taxonomy-api", () => ({
     communities: async () => ({ items: [{ id: "c1", name: "Ethiopians in the UK" }] }),
   }),
 }));
-jest.mock("@/core/session/session-provider", () => ({
-  useSession: () => ({
-    apiClient: {},
-    joinCommunity: jest.fn(),
-    setActiveCommunity: jest.fn(),
-    session: {
-      activeCommunityId: "c1",
-      memberships: [{ communityId: "c1", role: "MEMBER" }],
-      access: {
-        defaultCommunityId: "c1",
+jest.mock("@/core/session/session-provider", () => {
+  const apiClient = {};
+  const joinCommunity = jest.fn();
+  const setActiveCommunity = jest.fn();
+  const memberships = [{ communityId: "c1", role: "MEMBER" }];
+  return {
+    useSession: () => ({
+      apiClient,
+      joinCommunity,
+      setActiveCommunity,
+      session: {
         activeCommunityId: "c1",
-        communities: [{ communityId: "c1", modules: mockModules }],
+        memberships,
+        access: {
+          defaultCommunityId: "c1",
+          activeCommunityId: "c1",
+          communities: [{ communityId: "c1", modules: mockModules }],
+        },
       },
-    },
-  }),
-}));
+    }),
+  };
+});
 
 function mount() {
   return render(
