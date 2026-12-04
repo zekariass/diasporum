@@ -16,6 +16,7 @@ import type {
   ReserveRequest,
   TicketOrder,
   TicketOrderPage,
+  TicketQuote,
   TicketRefund,
   TicketType,
 } from "../types/ticket-types";
@@ -35,6 +36,16 @@ export function createTicketApi(client: ApiClient) {
     ticketTypes: (eventId: string) =>
       client.get<{ items: TicketType[] }>(
         `/api/v1/events/${eventId}/ticket-types`,
+        AUTH,
+      ),
+
+    /** Server-side total for a selection; holds nothing. */
+    quote: (eventId: string, ticketTypeId: string, quantity: number) =>
+      client.get<TicketQuote>(
+        `/api/v1/events/${eventId}/tickets/quote${query([
+          ["ticketTypeId", ticketTypeId],
+          ["quantity", quantity],
+        ])}`,
         AUTH,
       ),
 

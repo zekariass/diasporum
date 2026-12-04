@@ -154,6 +154,64 @@ export function formatEventDate(instant: string, timeZone: string): string {
   return `${WEEKDAYS[p.weekday]}, ${MONTHS[p.month - 1]} ${p.day} · ${pad(p.hour)}:${pad(p.minute)}`;
 }
 
+const WEEKDAYS_LONG = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
+/** "Sat 14 Dec · 19:00" in the event's own timezone (list cards). */
+export function formatEventShort(instant: string, timeZone: string): string {
+  const p = partsInZone(instant, timeZone);
+  if (!p) return "";
+  return `${WEEKDAYS[p.weekday]} ${p.day} ${MONTHS[p.month - 1]} · ${pad(p.hour)}:${pad(p.minute)}`;
+}
+
+/** "14 Dec" in the event's own timezone. */
+export function formatDayMonth(instant: string, timeZone: string): string {
+  const p = partsInZone(instant, timeZone);
+  return p ? `${p.day} ${MONTHS[p.month - 1]}` : "";
+}
+
+/** "Saturday 14 Dec · 19:00 – 01:00". An end more than a day after the start
+ *  carries its own date. */
+export function formatEventRange(
+  startsAt: string,
+  endsAt: string | null,
+  timeZone: string,
+): string {
+  const p = partsInZone(startsAt, timeZone);
+  if (!p) return "";
+  const start = `${WEEKDAYS_LONG[p.weekday]} ${p.day} ${MONTHS[p.month - 1]} · ${pad(p.hour)}:${pad(p.minute)}`;
+  const end = endsAt ? partsInZone(endsAt, timeZone) : null;
+  if (!endsAt || !end) return start;
+  const overnight = Date.parse(endsAt) - Date.parse(startsAt) < 24 * 60 * 60 * 1000;
+  const time = `${pad(end.hour)}:${pad(end.minute)}`;
+  return overnight
+    ? `${start} – ${time}`
+    : `${start} – ${end.day} ${MONTHS[end.month - 1]} · ${time}`;
+}
+
+export type WeekendSlot = "before" | "weekend" | "later";
+
+/** Where a start falls relative to the coming Saturday and Sunday (today's
+ *  weekend when it already is one), in the viewer's local time. */
+export function weekendSlot(startsAt: string, now: Date = new Date()): WeekendSlot {
+  const saturday = new Date(now);
+  saturday.setHours(0, 0, 0, 0);
+  const day = saturday.getDay();
+  saturday.setDate(saturday.getDate() + (day === 0 ? -1 : 6 - day));
+  const monday = new Date(saturday);
+  monday.setDate(monday.getDate() + 2);
+  const at = Date.parse(startsAt);
+  if (at < saturday.getTime()) return "before";
+  return at < monday.getTime() ? "weekend" : "later";
+}
+
 /** "Sat · 18:30" — weekday + time; pair with eventDayBadge for the date. */
 export function formatEventTime(instant: string, timeZone: string): string {
   const p = partsInZone(instant, timeZone);

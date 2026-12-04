@@ -97,6 +97,52 @@ public class TicketOrderService {
             String status, Instant checkedInAt, String holderName, UUID orderId) {
     }
 
+    // =================== quote ===================
+
+    public record QuoteView(String currencyCode, int quantity, BigDecimal subtotalAmount,
+            BigDecimal platformFeeAmount, BigDecimal totalAmount, String feePaidBy) {
+    }
+
+    /** Prices a selection with the same fee rules as {@link #create}, holding
+     * nothing. The caller must have passed the event visibility check. */
+    @Transactional(readOnly = true)
+    public QuoteView quote(UUID eventId, UUID ticketTypeId, int quantity) {
+        TicketedEvent e = access.requireEvent(eventId);
+        TicketReservationService.requireOnSale(e);
+        var type = jdbc.query("SELECT price_amount,max_per_order FROM event_ticket_types"
+                        + " WHERE id=? AND event_id=? AND is_active",
+                rs -> rs.next() ? new Object[]{rs.getBigDecimal(1), rs.getInt(2)} : null,
+                ticketTypeId, eventId);
+        if (type == null) {
+            throw notFound("TICKET_TYPE_NOT_FOUND");
+        }
+        if (quantity < 1) {
+            throw bad("TICKET_QUANTITY_INVALID");
+        }
+        if (quantity > (Integer) type[1]) {
+            throw bad("MAX_PER_ORDER_EXCEEDED");
+        }
+        var config = feeConfigs.forEvent(e);
+        UnitPricing unit = TicketFeeCalculator.unit((BigDecimal) type[0], e.currencyCode(), null,
+                config, e.feeModel());
+        OrderTotals totals = TicketFeeCalculator.totals(unit, quantity);
+        requireChargeable(unit, totals, config);
+        return new QuoteView(e.currencyCode(), quantity, totals.subtotal(), totals.platformFee(),
+                totals.total(), unit.feePaidBy());
+    }
+
+    private static void requireChargeable(UnitPricing unit, OrderTotals totals,
+            TicketFeeCalculator.FeeConfig config) {
+        if ("SPLIT".equals(unit.feePaidBy()) && config.organiserSplitBps() == null) {
+            throw conflict("TICKET_FEE_SPLIT_UNCONFIGURED");
+        }
+        if (totals.total().signum() > 0 && !config.configured()) {
+            // Fail closed (PAY-P2-9): without a fee row every paid sale would cost the platform
+            // the provider's processing fee. Free tickets still work.
+            throw conflict("TICKET_FEES_NOT_CONFIGURED");
+        }
+    }
+
     // =================== create ===================
 
     public OrderView create(UUID buyer, UUID reservationId, String promoCode, String idempotencyKey) {
@@ -151,15 +197,8 @@ public class TicketOrderService {
         var config = feeConfigs.forEvent(e);
         UnitPricing unit = TicketFeeCalculator.unit((BigDecimal) type[1], e.currencyCode(), discount,
                 config, e.feeModel());
-        if ("SPLIT".equals(unit.feePaidBy()) && config.organiserSplitBps() == null) {
-            throw conflict("TICKET_FEE_SPLIT_UNCONFIGURED");
-        }
         OrderTotals totals = TicketFeeCalculator.totals(unit, r.quantity());
-        if (totals.total().signum() > 0 && !config.configured()) {
-            // Fail closed (PAY-P2-9): without a fee row every paid sale would cost the platform
-            // the provider's processing fee. Free tickets still work.
-            throw conflict("TICKET_FEES_NOT_CONFIGURED");
-        }
+        requireChargeable(unit, totals, config);
         TicketPaymentGateway gateway = totals.total().signum() > 0 ? gateways.route(e) : null;
         if (totals.total().signum() > 0 && gateway == null) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,

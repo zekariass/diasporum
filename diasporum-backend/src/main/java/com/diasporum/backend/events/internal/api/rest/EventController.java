@@ -206,11 +206,13 @@ public class EventController {
             @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to,
             @RequestParam(required = false) String search,
+            @RequestParam(defaultValue = "false") boolean free,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int size) {
         var viewer = principal.userId();
         var page = service.discover(viewer, communityId, scope, categoryId,
-                topicCategoryId, mode, location, from, to, search, cursor, size);
+                topicCategoryId, mode, location, from, to, search, free, cursor,
+                size);
         return new EventPage(page.items().stream()
                 .map(i -> withManage(viewer, i)).toList(), page.nextCursor());
     }
@@ -228,9 +230,7 @@ public class EventController {
     }
 
     private EventItem withManage(UUID viewer, EventItem item) {
-        return new EventItem(item.event(), item.category(), item.counts(),
-                item.myRsvp(), item.saved(), service.canManage(viewer,
-                        item.event()), item.soldOut());
+        return item.withCanManage(service.canManage(viewer, item.event()));
     }
 
     // =================== RSVP ===================
@@ -321,19 +321,23 @@ public class EventController {
      *  plus the explicit audience for SELECTED_COMMUNITIES events. */
     public record EventDetail(EventService.EventRow event, CategoryRow category,
             ParticipantCounts counts, String myRsvp, boolean saved,
-            boolean canManage, boolean soldOut, ProfileSummary organizer,
+            boolean canManage, boolean soldOut, String communityName,
+            EventService.TicketSummary tickets, ProfileSummary organizer,
             String businessAccountName,
-            List<TargetCommunity> targetCommunities) {
+            List<TargetCommunity> targetCommunities,
+            EventService.OrganiserStats organizerStats) {
     }
 
     private EventDetail toDetail(UUID viewer, EventItem item) {
         ProfileSummary organizer = null;
         String businessName = null;
         List<TargetCommunity> targets = List.of();
+        EventService.OrganiserStats stats = null;
         try {
             organizer = service.organizer(item.event().id()).orElse(null);
             businessName = service.businessAccountName(item.event().id())
                     .orElse(null);
+            stats = service.organiserStats(viewer, item.event());
             if ("SELECTED_COMMUNITIES".equals(item.event().visibilityScope())) {
                 targets = service.targetCommunities(item.event().id()).stream()
                         .map(c -> new TargetCommunity(c.id(), c.name()))
@@ -344,6 +348,7 @@ public class EventController {
         }
         return new EventDetail(item.event(), item.category(), item.counts(),
                 item.myRsvp(), item.saved(), item.canManage(), item.soldOut(),
-                organizer, businessName, targets);
+                item.communityName(), item.tickets(), organizer, businessName,
+                targets, stats);
     }
 }

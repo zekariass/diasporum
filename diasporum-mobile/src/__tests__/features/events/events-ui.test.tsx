@@ -286,9 +286,72 @@ describe("Events discovery screen", () => {
 
     expect(await screen.findByText("Coffee night")).toBeTruthy();
     expect(screen.getAllByText("Social").length).toBeGreaterThan(0);
-    expect(screen.getByText("3 going · 5 interested · 30 spots")).toBeTruthy();
-    // The list API carries no price data — the card must not invent one.
-    expect(screen.queryByText("Free")).toBeNull();
+    expect(screen.getByText("Next up")).toBeTruthy();
+    expect(screen.getByText("3 going · 5 interested")).toBeTruthy();
+    // No ticket summary — the card must not invent a price.
+    expect(screen.queryByText(/^From /)).toBeNull();
+  });
+
+  it("shows the host community and the server's ticket price on cards", async () => {
+    const priced = makeItem({
+      item: {
+        communityName: "Ethiopians in Berlin",
+        tickets: {
+          priceFrom: 15,
+          currencyCode: "EUR",
+          fewLeft: true,
+          refundPolicy: "NO_REFUNDS",
+          refundUntil: null,
+        },
+      },
+    });
+    const free = makeItem({
+      event: { id: "event-2", title: "Free bazaar", startsAt: "2027-11-28T10:00:00Z" },
+      item: {
+        tickets: {
+          priceFrom: 0,
+          currencyCode: "EUR",
+          fewLeft: false,
+          refundPolicy: "NO_REFUNDS",
+          refundUntil: null,
+        },
+      },
+    });
+    mockClient.get.mockImplementation((url: string) =>
+      url.startsWith("/api/v1/events?")
+        ? Promise.resolve({ items: [priced, free], nextCursor: null })
+        : Promise.resolve({ items: [] }),
+    );
+
+    await renderScreen(<EventsScreen />);
+
+    expect(await screen.findByText("From €15.00")).toBeTruthy();
+    expect(screen.getByText("Ethiopians in Berlin")).toBeTruthy();
+    expect(screen.getByText("Selling fast")).toBeTruthy();
+    expect(screen.getByText("Later")).toBeTruthy();
+    expect(screen.getByText("Free · 3 going")).toBeTruthy();
+  });
+
+  it("filters by free tickets and by a chosen community", async () => {
+    await renderScreen(<EventsScreen />);
+    await screen.findByText("Coffee night");
+
+    await fireEvent.press(screen.getByLabelText("Free"));
+    await waitFor(() =>
+      expect(mockClient.get).toHaveBeenCalledWith(
+        expect.stringContaining("free=true"),
+        { authenticated: true },
+      ),
+    );
+
+    await fireEvent.press(screen.getByLabelText("Community: All communities"));
+    await fireEvent.press(await screen.findByLabelText("Ethiopians in Berlin"));
+    await waitFor(() =>
+      expect(mockClient.get).toHaveBeenCalledWith(
+        expect.stringContaining("communityId=community-1"),
+        { authenticated: true },
+      ),
+    );
   });
 
   it("opens the event detail when a card is pressed", async () => {
@@ -337,7 +400,7 @@ describe("Event detail screen", () => {
     await renderScreen(<EventDetailScreen />);
 
     expect(await screen.findByText("Coffee night")).toBeTruthy();
-    expect(screen.getByText("Sat, Nov 20 · 18:30")).toBeTruthy();
+    expect(screen.getByText("Saturday 20 Nov · 18:30")).toBeTruthy();
     expect(screen.getByText("Community hall")).toBeTruthy();
     expect(screen.getByText("3 going of 30 · 5 interested")).toBeTruthy();
     expect(screen.getByText("Sara T.")).toBeTruthy();
@@ -433,25 +496,42 @@ describe("Event detail ticketing", () => {
     mockParams = { id: "event-1" };
   });
 
-  it("shows no price and no Get tickets bar for a non-ticketed event", async () => {
+  const QUOTE = {
+    currencyCode: "EUR",
+    quantity: 2,
+    subtotalAmount: 50,
+    platformFeeAmount: 3.5,
+    totalAmount: 53.5,
+    feePaidBy: "BUYER_PAYS",
+  };
+
+  function withTickets(extra: Record<string, unknown> = {}) {
+    const baseGet = mockClient.get.getMockImplementation() as (u: string) => Promise<unknown>;
+    mockClient.get.mockImplementation((url: string) => {
+      if (url === "/api/v1/events/event-1/ticket-types") {
+        return Promise.resolve({ items: [TICKET_TYPE] });
+      }
+      if (url.startsWith("/api/v1/events/event-1/tickets/quote?")) {
+        return Promise.resolve(QUOTE);
+      }
+      return url in extra ? Promise.resolve(extra[url]) : baseGet(url);
+    });
+  }
+
+  it("shows no price and no checkout bar for a non-ticketed event", async () => {
     await renderScreen(<EventDetailScreen />);
 
     expect(await screen.findByText("Coffee night")).toBeTruthy();
     expect(screen.queryByText("Free")).toBeNull();
-    expect(screen.queryByLabelText("Get tickets")).toBeNull();
+    expect(screen.queryByLabelText("Checkout")).toBeNull();
     expect(mockClient.get).toHaveBeenCalledWith(
       "/api/v1/events/event-1/ticket-types",
       { authenticated: true },
     );
   });
 
-  it("shows real prices and reserves the chosen tickets, then opens checkout", async () => {
-    const baseGet = mockClient.get.getMockImplementation();
-    mockClient.get.mockImplementation((url: string) =>
-      url === "/api/v1/events/event-1/ticket-types"
-        ? Promise.resolve({ items: [TICKET_TYPE] })
-        : (baseGet as (u: string) => Promise<unknown>)(url),
-    );
+  it("totals the selection from the server, reserves it and opens checkout", async () => {
+    withTickets();
     mockClient.post.mockImplementation((url: string) =>
       url === "/api/v1/events/event-1/tickets/reserve"
         ? Promise.resolve({
@@ -468,12 +548,20 @@ describe("Event detail ticketing", () => {
     await renderScreen(<EventDetailScreen />);
     expect(await screen.findByText("General admission")).toBeTruthy();
     expect(screen.getAllByText("€25.00").length).toBeGreaterThan(0);
+    expect(screen.getByLabelText("Checkout").props.accessibilityState).toEqual(
+      expect.objectContaining({ disabled: true }),
+    );
 
-    await fireEvent.press(screen.getByLabelText("Get tickets"));
-    await fireEvent.press(await screen.findByLabelText("More tickets"));
-    await fireEvent.changeText(screen.getByLabelText("Promo code"), "early");
-    await fireEvent.press(await screen.findByText("Reserve 2 × General admission"));
+    await fireEvent.press(screen.getByLabelText("More General admission tickets"));
+    await fireEvent.press(screen.getByLabelText("More General admission tickets"));
+    expect(await screen.findByText("€53.50")).toBeTruthy();
+    expect(screen.getByText("2 tickets · fees included")).toBeTruthy();
+    expect(mockClient.get).toHaveBeenCalledWith(
+      "/api/v1/events/event-1/tickets/quote?ticketTypeId=type-1&quantity=2",
+      { authenticated: true },
+    );
 
+    await fireEvent.press(screen.getByLabelText("Checkout"));
     await waitFor(() =>
       expect(mockClient.post).toHaveBeenCalledWith(
         "/api/v1/events/event-1/tickets/reserve",
@@ -484,17 +572,54 @@ describe("Event detail ticketing", () => {
     await waitFor(() => expect(mockRouter.push).toHaveBeenCalled());
     const target = String(mockRouter.push.mock.calls.at(-1)?.[0]);
     expect(target.startsWith("/(app)/events/checkout/res-1?")).toBe(true);
-    expect(target).toContain("promo=EARLY");
     expect(target).toContain("quantity=2");
   });
 
-  it("maps a sold-out reservation to friendly copy", async () => {
-    const baseGet = mockClient.get.getMockImplementation();
-    mockClient.get.mockImplementation((url: string) =>
-      url === "/api/v1/events/event-1/ticket-types"
-        ? Promise.resolve({ items: [TICKET_TYPE] })
-        : (baseGet as (u: string) => Promise<unknown>)(url),
+  it("resumes an unpaid order instead of taking a second hold", async () => {
+    withTickets({
+      "/api/v1/events/event-1/tickets/resume": {
+        reservation: {
+          id: "res-0",
+          eventId: "event-1",
+          ticketTypeId: "type-1",
+          quantity: 1,
+          status: "ACTIVE",
+          expiresAt: "2030-01-01T00:15:00Z",
+        },
+        orderId: "order-0",
+      },
+    });
+
+    await renderScreen(<EventDetailScreen />);
+    await fireEvent.press(await screen.findByLabelText("Resume checkout"));
+
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalled());
+    expect(String(mockRouter.push.mock.calls.at(-1)?.[0])).toContain("orderId=order-0");
+    expect(mockClient.post).not.toHaveBeenCalled();
+  });
+
+  it("follows a personal organiser from the detail screen", async () => {
+    currentDetail = {
+      ...currentDetail,
+      organizerStats: { publishedEvents: 4, followed: false },
+    };
+
+    await renderScreen(<EventDetailScreen />);
+    expect(await screen.findByText("Organiser · 4 events")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Follow Sara T."));
+
+    await waitFor(() =>
+      expect(mockClient.post).toHaveBeenCalledWith(
+        "/api/v1/social/follows/profile-1",
+        {},
+        { authenticated: true },
+      ),
     );
+    expect(screen.getByLabelText("Unfollow Sara T.")).toBeTruthy();
+  });
+
+  it("maps a sold-out reservation to friendly copy", async () => {
+    withTickets();
     mockClient.post.mockImplementation((url: string) =>
       url === "/api/v1/events/event-1/tickets/reserve"
         ? Promise.reject(
@@ -509,8 +634,8 @@ describe("Event detail ticketing", () => {
     );
 
     await renderScreen(<EventDetailScreen />);
-    await fireEvent.press(await screen.findByLabelText("Get tickets"));
-    await fireEvent.press(await screen.findByText("Reserve 1 × General admission"));
+    await fireEvent.press(await screen.findByLabelText("More General admission tickets"));
+    await fireEvent.press(screen.getByLabelText("Checkout"));
     expect(
       await screen.findByText(/there aren't enough tickets left/),
     ).toBeTruthy();

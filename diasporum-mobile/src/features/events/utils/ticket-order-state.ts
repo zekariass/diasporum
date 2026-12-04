@@ -4,6 +4,8 @@
  */
 
 import { formatAmount } from "@/features/billing/utils/billing-format";
+import type { TicketSummary } from "../types/event-types";
+import { formatDayMonth } from "./event-time";
 import type {
   IssuedTicket,
   IssuedTicketStatus,
@@ -154,6 +156,13 @@ export function availability(type: TicketType, now: number = Date.now()): Availa
   return { kind: "available", label, remaining: type.quantityAvailable };
 }
 
+/** Why nothing can be bought: the shared reason, or a neutral line when the
+ *  types differ. */
+export function unavailableLabel(types: TicketType[], now: number = Date.now()): string {
+  const labels = new Set(types.map((t) => availability(t, now).label));
+  return labels.size === 1 ? [...labels][0] : "No tickets on sale";
+}
+
 /** Upper bound for the quantity stepper. */
 export function maxSelectable(type: TicketType): number {
   return Math.max(0, Math.min(type.maxPerOrder, type.quantityAvailable));
@@ -193,4 +202,17 @@ const FEE_NOTES: Record<string, string> = {
 
 export function feeNote(feePaidBy: string | null): string | null {
   return feePaidBy ? (FEE_NOTES[feePaidBy] ?? null) : null;
+}
+
+/** The refund terms in a few words, from the event's policy. */
+export function refundLine(
+  tickets: TicketSummary,
+  timeZone: string,
+  now: number = Date.now(),
+): string {
+  if (tickets.refundPolicy === "NO_REFUNDS") return "No refunds";
+  if (!tickets.refundUntil) return "Refunds at the organiser's discretion";
+  return Date.parse(tickets.refundUntil) > now
+    ? `Refundable until ${formatDayMonth(tickets.refundUntil, timeZone)}`
+    : "Refund window closed";
 }

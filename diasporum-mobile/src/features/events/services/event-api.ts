@@ -93,6 +93,7 @@ export function createEventApi(client: ApiClient) {
           ["from", filters.from],
           ["to", filters.to],
           ["search", filters.search],
+          ["free", filters.free ? "true" : undefined],
           ["cursor", cursor],
           ["size", String(size)],
         ])}`,

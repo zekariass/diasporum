@@ -14,9 +14,11 @@ interface Props {
   disabled?: boolean;
   accessibilityLabel?: string;
   icon?: ComponentProps<typeof Ionicons>['name'];
+  /** Icon after the label, e.g. a chevron on chips that open a menu. */
+  trailingIcon?: ComponentProps<typeof Ionicons>['name'];
 }
 
-export function ChoiceChip({ label, selected, onPress, disabled, accessibilityLabel, icon }: Props) {
+export function ChoiceChip({ label, selected, onPress, disabled, accessibilityLabel, icon, trailingIcon }: Props) {
   const theme = useTheme();
   return (
     <Pressable
@@ -42,6 +44,9 @@ export function ChoiceChip({ label, selected, onPress, disabled, accessibilityLa
       >
         {label}
       </ThemedText>
+      {trailingIcon ? (
+        <Ionicons name={trailingIcon} size={14} color={selected ? theme.inverseText : theme.textPrimary} />
+      ) : null}
     </Pressable>
   );
 }
