@@ -50,6 +50,14 @@ public interface BillingApi {
     ActionEligibility preview(UUID userId, UUID businessAccountId, String featureKey,
             String targetType, UUID targetId, long quantity);
 
+    /**
+     * True when the user currently holds a paid personal subscription in good
+     * standing: status ACTIVE or TRIALING, on a non-free PERSONAL plan, and not
+     * past its current period end. PAST_DUE, PAUSED, CANCELED, EXPIRED and
+     * INCOMPLETE subscriptions are not premium. Credit grants never count.
+     */
+    boolean hasActivePremium(UUID userId);
+
     /** Marks successful usage reversed and restores any associated finite grant. */
     void reverseUsage(UUID usageRecordId, UUID actorUserId, String reason);
 

@@ -75,7 +75,7 @@ class CommunityModuleIntegrationTest {
         jdbc.update("UPDATE user_settings SET active_community_id=NULL,"
                 + " default_community_id=NULL");
         for (String t : new String[]{"idempotency_keys", "feed_posts",
-                "events", "billing_usage_records",
+                "events", "billing_usage_records", "billing_subscriptions",
                 "community_memberships", "user_follows", "user_blocks",
                 "external_identities", "profiles", "communities", "airports", "countries"}) {
             jdbc.update("DELETE FROM " + t);
@@ -303,28 +303,43 @@ class CommunityModuleIntegrationTest {
         assertTrue(context.moduleEnabled("COMMUNITY_HELP"));
         assertFalse(context.moduleEnabled("PROPERTY"));
         assertThrows(ResponseStatusException.class, () -> api.requireModule(u1, extended, "PROPERTY"));
-        assertEquals("UNCONFIGURED_FREE",
+        // Posting outside the default community is a premium right: denied on
+        // the free plan, with no credit or per-post path.
+        var denied = api.actionEligibility(u1, "EXTENDED_FEED_POST_PUBLISH");
+        assertFalse(denied.allowed());
+        assertEquals("PREMIUM_REQUIRED", denied.reason());
+        var noPremium = assertThrows(ResponseStatusException.class, () -> api.consumeExtendedAction(
+                u1, extended, "EXTENDED_FEED_POST_PUBLISH", "community-test-0"));
+        assertEquals("PREMIUM_REQUIRED", noPremium.getReason());
+        grantPremium(u1, "PAST_DUE");
+        assertFalse(api.actionEligibility(u1, "EXTENDED_FEED_POST_PUBLISH").allowed());
+        jdbc.update("UPDATE billing_subscriptions SET status='ACTIVE' WHERE user_id=?", u1);
+        assertEquals("PREMIUM_SUBSCRIPTION",
                 api.actionEligibility(u1, "EXTENDED_FEED_POST_PUBLISH").source());
+        api.consumeExtendedAction(u1, extended, "EXTENDED_FEED_POST_PUBLISH", "community-test-1");
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM billing_usage_records"
+                + " WHERE target_id=?", Integer.class, extended));
 
+        // Metered Extended actions (matchmaking likes) keep reversible quota billing.
         jdbc.update("INSERT INTO billing_plan_entitlements(plan_id,feature_id,enabled,"
                 + "quantity_limit,reset_period) SELECT p.id,f.id,true,2,'MONTH'"
-                + " FROM billing_plans p,billing_features f WHERE p.plan_key='FREE'"
-                + " AND f.feature_key='EXTENDED_FEED_POST_PUBLISH'"
+                + " FROM billing_plans p,billing_features f WHERE p.plan_key='SILVER'"
+                + " AND f.feature_key='EXTENDED_MATCHMAKING_LIKE'"
                 + " ON CONFLICT(plan_id,feature_id) DO UPDATE SET enabled=true,"
                 + "quantity_limit=2,reset_period='MONTH'");
-        assertEquals(2, api.actionEligibility(u1, "EXTENDED_FEED_POST_PUBLISH")
+        assertEquals(2, api.actionEligibility(u1, "EXTENDED_MATCHMAKING_LIKE")
                 .remainingFreeQuota());
-        api.consumeExtendedAction(u1, extended, "EXTENDED_FEED_POST_PUBLISH", "community-test-1");
-        api.consumeExtendedAction(u1, extended, "EXTENDED_FEED_POST_PUBLISH", "community-test-1");
+        api.consumeExtendedAction(u1, extended, "EXTENDED_MATCHMAKING_LIKE", "community-test-2");
+        api.consumeExtendedAction(u1, extended, "EXTENDED_MATCHMAKING_LIKE", "community-test-2");
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM billing_usage_records"
                 + " WHERE target_id=?", Integer.class, extended));
-        assertEquals(1, api.actionEligibility(u1, "EXTENDED_FEED_POST_PUBLISH")
+        assertEquals(1, api.actionEligibility(u1, "EXTENDED_MATCHMAKING_LIKE")
                 .remainingFreeQuota());
 
         UUID usage = jdbc.queryForObject("SELECT id FROM billing_usage_records WHERE target_id=?",
                 UUID.class, extended);
         billing.reverseUsage(usage, u1, "Integration test reversal");
-        assertEquals(2, api.actionEligibility(u1, "EXTENDED_FEED_POST_PUBLISH")
+        assertEquals(2, api.actionEligibility(u1, "EXTENDED_MATCHMAKING_LIKE")
                 .remainingFreeQuota());
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM billing_usage_records"
                 + " WHERE target_id=? AND reversed_at IS NOT NULL", Integer.class, extended));
@@ -334,8 +349,15 @@ class CommunityModuleIntegrationTest {
         assertEquals("ACTIVE", service.join(u1, extended).status());
     }
 
+    private void grantPremium(UUID userId, String status) {
+        jdbc.update("INSERT INTO billing_subscriptions(plan_id,user_id,status,"
+                + "current_period_start,current_period_end) SELECT id,?,?,now(),"
+                + "now() + interval '30 days' FROM billing_plans WHERE plan_key='SILVER'",
+                userId, status);
+    }
+
     @Test
-    void extendedPublicationReplayCreatesOnePostAndConsumesOneAllowance() throws Exception {
+    void extendedPublicationRequiresPremiumAndReplayCreatesOnePost() throws Exception {
         service.completeOnboarding(u1);
         jdbc.update("INSERT INTO countries(name,iso2,iso3) VALUES('France','FR','FRA')");
         UUID france = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='FR'", UUID.class);
@@ -345,12 +367,6 @@ class CommunityModuleIntegrationTest {
                 UUID.class);
         service.join(u1, extended);
         service.setActiveCommunity(u1, extended);
-        jdbc.update("INSERT INTO billing_plan_entitlements(plan_id,feature_id,enabled,"
-                + "quantity_limit,reset_period) SELECT p.id,f.id,true,2,'MONTH'"
-                + " FROM billing_plans p,billing_features f WHERE p.plan_key='FREE'"
-                + " AND f.feature_key='EXTENDED_FEED_POST_PUBLISH'"
-                + " ON CONFLICT(plan_id,feature_id) DO UPDATE SET enabled=true,"
-                + "quantity_limit=2,reset_period='MONTH'");
 
         var asU1 = authentication(new UsernamePasswordAuthenticationToken(
                 new DiasporumUserPrincipal(u1, UUID.randomUUID(), "c1@test.com", List.of()),
@@ -358,6 +374,13 @@ class CommunityModuleIntegrationTest {
         String request = "{\"communityId\":\"" + extended
                 + "\",\"postType\":\"GENERAL\",\"body\":\"one allowance\","
                 + "\"idempotencyKey\":\"extended-publication-replay\"}";
+        mvc.perform(post("/api/v1/feed/posts").with(asU1)
+                        .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("PREMIUM_REQUIRED"));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM feed_posts WHERE community_id=?",
+                Integer.class, extended));
+        grantPremium(u1, "ACTIVE");
         var first = mvc.perform(post("/api/v1/feed/posts").with(asU1)
                         .contentType(MediaType.APPLICATION_JSON).content(request))
                 .andExpect(status().isOk()).andReturn();
@@ -369,10 +392,8 @@ class CommunityModuleIntegrationTest {
 
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM feed_posts WHERE community_id=?",
                 Integer.class, extended));
-        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM billing_usage_records"
-                + " WHERE target_id=? AND reversed_at IS NULL", Integer.class, extended));
-        assertEquals(1, api.actionEligibility(u1, "EXTENDED_FEED_POST_PUBLISH")
-                .remainingFreeQuota());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM billing_usage_records"
+                + " WHERE target_id=?", Integer.class, extended));
     }
 
     @Test

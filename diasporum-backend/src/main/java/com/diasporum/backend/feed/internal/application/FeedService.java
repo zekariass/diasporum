@@ -269,6 +269,7 @@ public class FeedService {
                 : "REEL".equals(type) ? "REELS" : "FEED";
         community.requireModule(authorId, communityId, module);
         requireNotPostingRestricted(authorId, communityId);
+        requirePostingRight(authorId, communityId, mode, targetCommunityIds);
         var c = taxonomy.findCommunityById(communityId).orElseThrow(
                 () -> bad("COMMUNITY_NOT_FOUND"));
         if (categoryId != null && !taxonomy.isCategoryActiveInCountry(categoryId,
@@ -307,13 +308,6 @@ public class FeedService {
         if ("REEL".equals(type)) {
             publish(id);    // DRAFT -> PUBLISHED; the integrity trigger now
                             // sees the attached READY FEED_VIDEO asset
-            community.consumeExtendedAction(authorId, communityId,
-                    "EXTENDED_REEL_PUBLISH", "extended-reel-publish:" + id);
-            return requirePost(id);
-        }
-        if ("GENERAL".equals(type)) {
-            community.consumeExtendedAction(authorId, communityId,
-                    "EXTENDED_FEED_POST_PUBLISH", "extended-feed-publish:" + id);
         }
         return requirePost(id);
     }
@@ -440,6 +434,38 @@ public class FeedService {
      * one broadcast charge against the posting community, no stored rows —
      * the audience is resolved dynamically at read time.
      */
+    /**
+     * The single posting-rights check for every feed write path (posts, polls,
+     * help posts, reels, audience edits). Publishing anywhere other than the
+     * author's default community requires an active premium subscription; so do
+     * the broadcast modes, which reach communities beyond the default one.
+     * There is no per-post purchase.
+     */
+    private void requirePostingRight(UUID authorId, UUID homeCommunityId,
+            String mode, List<UUID> targetCommunityIds) {
+        boolean premiumNeeded = !isDefaultMembership(authorId, homeCommunityId);
+        if ("ALL_SAME_ORIGIN".equals(mode) || "ALL_SAME_CURRENT_COUNTRY".equals(mode)) {
+            premiumNeeded = true;
+        } else if ("SELECTED_COMMUNITIES".equals(mode) && targetCommunityIds != null) {
+            for (UUID targetId : targetCommunityIds) {
+                if (!isDefaultMembership(authorId, targetId)) {
+                    premiumNeeded = true;
+                    break;
+                }
+            }
+        }
+        if (premiumNeeded && !billing.hasActivePremium(authorId)) {
+            throw forbidden("PREMIUM_REQUIRED");
+        }
+    }
+
+    private boolean isDefaultMembership(UUID userId, UUID communityId) {
+        return community.membershipOf(userId, communityId)
+                .map(m -> "PRIMARY".equals(m.membershipType())
+                        && "ACTIVE".equals(m.status()))
+                .orElse(false);
+    }
+
     private void applyTargeting(UUID authorId, UUID postId, UUID homeCommunityId,
             String mode, List<UUID> targetCommunityIds,
             IdentityApi.ProfileSummary authorProfile) {
@@ -450,21 +476,8 @@ public class FeedService {
                     if (!community.isActiveMember(authorId, targetId)) {
                         throw forbidden("NOT_A_MEMBER");
                     }
-                    var membership = community.membershipOf(authorId, targetId)
-                            .orElseThrow(() -> forbidden("NOT_A_MEMBER"));
-                    if (!"PRIMARY".equals(membership.membershipType())) {
-                        var targetCommunity = taxonomy.findCommunityById(targetId)
-                                .orElseThrow(() -> bad("COMMUNITY_NOT_FOUND"));
-                        boolean sameOrigin = targetCommunity.originCountryId()
-                                .equals(authorProfile.originCountryId());
-                        String featureKey = sameOrigin
-                                ? "POST_IN_SAME_ORIGIN_COMMUNITY"
-                                : "POST_IN_DIFF_ORIGIN_COMMUNITY";
-                        String prefix = sameOrigin ? "post-in-origin:" : "post-in-diff:";
-                        billing.consume(new BillingApi.ConsumptionCommand(authorId, null,
-                                featureKey, 1, "COMMUNITY", targetId,
-                                prefix + postId + ":" + targetId));
-                    }
+                    // Premium for non-default targets is enforced up front by
+                    // requirePostingRight; there is no per-target charge.
                     jdbc.update("INSERT INTO feed_post_communities(post_id,community_id)"
                             + " VALUES(?,?) ON CONFLICT DO NOTHING", postId, targetId);
                 }
@@ -576,6 +589,13 @@ public class FeedService {
                     && (targetCommunityIds == null || targetCommunityIds.isEmpty())) {
                 throw bad("SELECTED_COMMUNITIES_REQUIRES_TARGETS");
             }
+            // Audience changes spend the author's posting rights, so only the
+            // author may make them (moderators can edit content, not reach).
+            if (!p.authorId().equals(actor)) {
+                throw forbidden("NOT_AUTHOR");
+            }
+            requirePostingRight(p.authorId(), p.communityId(), targetMode,
+                    targetCommunityIds);
             var authorProfile = identity.profileSummary(p.authorId()).orElseThrow(
                     () -> bad("AUTHOR_PROFILE_NOT_FOUND"));
             // Atomic replace: clear any prior SELECTED_COMMUNITIES rows before
@@ -1813,11 +1833,6 @@ public class FeedService {
                         + "expires_at) VALUES(?,?,?)", p.id(), kind,
                 expiresAt == null ? null : java.sql.Timestamp.from(expiresAt));
         publish(p.id());
-        if ("REQUEST".equals(kind)) {
-            community.consumeExtendedAction(author, communityId,
-                    "EXTENDED_COMMUNITY_HELP_REQUEST_PUBLISH",
-                    "extended-help-request-publish:" + p.id());
-        }
         return Map.of("post", requirePost(p.id()), "helpKind", kind,
                 "helpStatus", "OPEN");
     }

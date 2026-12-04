@@ -28,6 +28,18 @@ public class BillingService implements BillingApi {
     }
 
     @Override
+    public boolean hasActivePremium(UUID userId) {
+        if (userId == null) {
+            return false;
+        }
+        return exists("SELECT 1 FROM billing_subscriptions s"
+                + " JOIN billing_plans p ON p.id=s.plan_id"
+                + " WHERE s.user_id=? AND s.status IN ('ACTIVE','TRIALING')"
+                + " AND p.account_type='PERSONAL' AND p.is_free=false"
+                + " AND (s.current_period_end IS NULL OR s.current_period_end > now())", userId);
+    }
+
+    @Override
     @Transactional
     public void consumePersonalFeature(UUID userId, String featureKey, String idempotencyKey) {
         if (userId == null || featureKey == null || idempotencyKey == null) {

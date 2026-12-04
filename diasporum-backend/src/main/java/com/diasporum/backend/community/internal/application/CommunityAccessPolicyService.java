@@ -39,6 +39,14 @@ public class CommunityAccessPolicyService {
             "EXTENDED_REEL_PUBLISH", REELS,
             "EXTENDED_MATCHMAKING_LIKE", MATCHMAKING,
             "EXTENDED_COMMUNITY_HELP_REQUEST_PUBLISH", COMMUNITY_HELP);
+    /**
+     * Publishing into a non-default community is a premium-subscription right,
+     * not a metered or purchasable action: no credits, no per-post charge and
+     * no "unconfigured means free" fallback.
+     */
+    private static final Set<String> POSTING_ACTIONS = Set.of(
+            "EXTENDED_FEED_POST_PUBLISH", "EXTENDED_REEL_PUBLISH",
+            "EXTENDED_COMMUNITY_HELP_REQUEST_PUBLISH");
 
     private final JdbcTemplate jdbc;
     private final IdentityApi identity;
@@ -154,6 +162,12 @@ public class CommunityAccessPolicyService {
             return new ActionEligibility(true, false, false, 1,
                     null, null, "DEFAULT_COMMUNITY", "OK");
         }
+        if (POSTING_ACTIONS.contains(featureKey)) {
+            return billing.hasActivePremium(userId)
+                    ? new ActionEligibility(true, false, false, 1, null, null,
+                            "PREMIUM_SUBSCRIPTION", "OK")
+                    : ActionEligibility.denied("PREMIUM_REQUIRED");
+        }
         var decision = billing.previewPersonalFeature(userId, featureKey,
                 "COMMUNITY", context.communityId());
         if (!decision.allowed() && "ENTITLEMENT_NOT_CONFIGURED".equals(decision.reason())
@@ -191,6 +205,10 @@ public class CommunityAccessPolicyService {
         if (context.isDefault()) {
             return;
         }
+        if (POSTING_ACTIONS.contains(featureKey)) {
+            requirePremium(userId);
+            return;
+        }
         try {
             billing.consume(new ConsumptionCommand(userId, null, featureKey, 1,
                     "COMMUNITY", communityId, idempotencyKey));
@@ -201,6 +219,13 @@ public class CommunityAccessPolicyService {
                 return;
             }
             throw e;
+        }
+    }
+
+    /** Throws 403 PREMIUM_REQUIRED unless the user has an active paid personal subscription. */
+    public void requirePremium(UUID userId) {
+        if (!billing.hasActivePremium(userId)) {
+            throw failure(HttpStatus.FORBIDDEN, "PREMIUM_REQUIRED");
         }
     }
 
