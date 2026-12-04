@@ -211,19 +211,21 @@ public class PaymentService {
         }
         long amount = ((Number) object.getOrDefault("amount", 0)).longValue();
         String currency = String.valueOf(object.getOrDefault("currency", "usd")).toUpperCase();
-        int inserted = jdbc.update("INSERT INTO marketplace_disputes(payment_id,provider_dispute_id,dispute_type,reason_code,"
-                + "amount_minor,currency_code,evidence_due_at,status) VALUES(?,?,'CHARGEBACK',?,?,?,?, 'OPEN') "
-                + "ON CONFLICT(provider_dispute_id) DO NOTHING", paymentId, object.get("id"),
+        UUID disputeId = jdbc.query("INSERT INTO marketplace_disputes(payment_id,provider_dispute_id,dispute_type,"
+                + "reason_code,amount_minor,currency_code,evidence_due_at,status) VALUES(?,?,'CHARGEBACK',?,?,?,?, 'OPEN') "
+                + "ON CONFLICT(provider_dispute_id) DO NOTHING RETURNING id",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, paymentId, object.get("id"),
                 object.get("reason") == null ? null : String.valueOf(object.get("reason")), amount, currency,
                 object.get("evidence_details") instanceof Map<?, ?> ev && ev.get("due_by") instanceof Number n
                         ? java.sql.Timestamp.from(Instant.ofEpochSecond(n.longValue())) : null);
-        if (inserted > 0 && amount > 0) {
+        if (disputeId != null && amount > 0) {
             // Separate charges and transfers: the provider debits the disputed amount from the platform
-            // balance. Recovery from the seller is a policy decision (transfer reversal / adjustment), never automatic.
+            // balance. The seller is liable: their share is held now and charged if the dispute is lost.
             UUID orderId = jdbc.queryForObject("SELECT order_id FROM marketplace_payments WHERE id=?", UUID.class, paymentId);
             ledger.post("DISPUTE_OPENED", "dispute-opened-" + object.get("id"), orderId, null, paymentId, currency,
                     "Chargeback opened", List.of(LedgerService.Entry.debit("PLATFORM.DISPUTE_LOSSES", amount),
                             LedgerService.Entry.credit(OrderLifecycleService.CASH, amount)));
+            lifecycle.holdForChargeback(disputeId);
         }
     }
 
@@ -238,8 +240,17 @@ public class PaymentService {
         if (dispute == null) {
             return;
         }
-        boolean won = "won".equals(status);
-        jdbc.update("UPDATE marketplace_disputes SET status=?,updated_at=now() WHERE id=?", won ? "WON" : "LOST", dispute[0]);
+        if (!java.util.Set.of("won", "lost", "warning_closed").contains(status)) {
+            return; // not a final outcome
+        }
+        // An inquiry closed without a chargeback ("warning_closed") never took the money for good.
+        boolean won = !"lost".equals(status);
+        int closed = jdbc.update("UPDATE marketplace_disputes SET status=?,resolved_at=now(),updated_at=now() "
+                + "WHERE id=? AND status IN ('OPEN','NEEDS_RESPONSE','UNDER_REVIEW')", won ? "WON" : "LOST", dispute[0]);
+        if (closed == 0) {
+            return; // already settled (redelivery)
+        }
+        lifecycle.settleChargeback((UUID) dispute[0], won);
         if (won && (Long) dispute[2] > 0) {
             ledger.post("DISPUTE_WON", "dispute-won-" + disputeId, (UUID) dispute[4], null, (UUID) dispute[1],
                     (String) dispute[3], "Chargeback won; funds returned",

@@ -7919,6 +7919,34 @@ CREATE TABLE public.languages (
 
 
 --
+-- Name: marketplace_chargeback_allocations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.marketplace_chargeback_allocations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    dispute_id uuid NOT NULL,
+    seller_order_id uuid NOT NULL,
+    marketplace_seller_id uuid NOT NULL,
+    currency_code character(3) NOT NULL,
+    allocated_amount_minor bigint NOT NULL,
+    seller_share_minor bigint NOT NULL,
+    held_from text NOT NULL,
+    status text DEFAULT 'HELD'::text NOT NULL,
+    transfer_reversal_status text DEFAULT 'NOT_REQUIRED'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    resolved_at timestamp with time zone,
+    CONSTRAINT ck_marketplace_chargeback_allocations_resolved CHECK (((status = 'HELD'::text) = (resolved_at IS NULL))),
+    CONSTRAINT marketplace_chargeback_allocatio_transfer_reversal_status_check CHECK ((transfer_reversal_status = ANY (ARRAY['NOT_REQUIRED'::text, 'SUCCEEDED'::text, 'FAILED'::text]))),
+    CONSTRAINT marketplace_chargeback_allocations_allocated_amount_minor_check CHECK ((allocated_amount_minor >= 0)),
+    CONSTRAINT marketplace_chargeback_allocations_check CHECK (((seller_share_minor >= 0) AND (seller_share_minor <= allocated_amount_minor))),
+    CONSTRAINT marketplace_chargeback_allocations_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
+    CONSTRAINT marketplace_chargeback_allocations_held_from_check CHECK ((held_from = ANY (ARRAY['SELLER.PENDING'::text, 'SELLER.PAYABLE'::text]))),
+    CONSTRAINT marketplace_chargeback_allocations_status_check CHECK ((status = ANY (ARRAY['HELD'::text, 'CHARGED'::text, 'RETURNED'::text])))
+);
+
+
+--
 -- Name: marketplace_collection_routes; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -8155,7 +8183,7 @@ CREATE TABLE public.marketplace_ledger_transactions (
     adjustment_reason text,
     seller_id uuid,
     marketplace_payout_id uuid,
-    CONSTRAINT ck_marketplace_ledger_event_type CHECK ((event_type = ANY (ARRAY['ORDER_PAYMENT'::text, 'SELLER_ORDER_SPLIT'::text, 'REFUND'::text, 'REFUND_FAILED'::text, 'LATE_PAYMENT_REFUND'::text, 'EARNINGS_RELEASE'::text, 'PAYOUT_RESERVATION'::text, 'PAYOUT_RESERVATION_RELEASE'::text, 'SELLER_TRANSFER'::text, 'PAYOUT_COMPLETED'::text, 'TRANSFER_REVERSAL'::text, 'DISPUTE_OPENED'::text, 'DISPUTE_WON'::text, 'DISPUTE_LOST'::text, 'PROVIDER_FEE'::text, 'FX_CONVERSION'::text, 'MANUAL_ADJUSTMENT'::text, 'SHIPPING_LABEL'::text]))),
+    CONSTRAINT ck_marketplace_ledger_event_type CHECK ((event_type = ANY (ARRAY['ORDER_PAYMENT'::text, 'SELLER_ORDER_SPLIT'::text, 'REFUND'::text, 'REFUND_FAILED'::text, 'LATE_PAYMENT_REFUND'::text, 'EARNINGS_RELEASE'::text, 'PAYOUT_RESERVATION'::text, 'PAYOUT_RESERVATION_RELEASE'::text, 'SELLER_TRANSFER'::text, 'PAYOUT_COMPLETED'::text, 'TRANSFER_REVERSAL'::text, 'DISPUTE_OPENED'::text, 'DISPUTE_WON'::text, 'DISPUTE_LOST'::text, 'PROVIDER_FEE'::text, 'FX_CONVERSION'::text, 'MANUAL_ADJUSTMENT'::text, 'SHIPPING_LABEL'::text, 'CHARGEBACK_HOLD'::text, 'CHARGEBACK_HOLD_RETURNED'::text]))),
     CONSTRAINT ck_marketplace_ledger_manual_adjustment CHECK (((event_type <> 'MANUAL_ADJUSTMENT'::text) OR ((actor_user_id IS NOT NULL) AND (length(TRIM(BOTH FROM adjustment_reason)) >= 10)))),
     CONSTRAINT ck_marketplace_ledger_tx_reference CHECK ((num_nonnulls(order_id, seller_order_id, payment_id, seller_id, marketplace_payout_id) >= 1)),
     CONSTRAINT marketplace_ledger_transactions_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
@@ -14381,6 +14409,14 @@ ALTER TABLE ONLY public.languages
 
 
 --
+-- Name: marketplace_chargeback_allocations marketplace_chargeback_allocations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.marketplace_chargeback_allocations
+    ADD CONSTRAINT marketplace_chargeback_allocations_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: marketplace_collection_routes marketplace_collection_routes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -16437,6 +16473,14 @@ ALTER TABLE ONLY public.direct_conversations
 
 
 --
+-- Name: marketplace_chargeback_allocations uq_marketplace_chargeback_allocations; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.marketplace_chargeback_allocations
+    ADD CONSTRAINT uq_marketplace_chargeback_allocations UNIQUE (dispute_id, seller_order_id);
+
+
+--
 -- Name: matchmaking_profile_photos uq_matchmaking_profile_photos_media; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -18200,6 +18244,20 @@ CREATE INDEX ix_jobs_source_type_status ON public.job_listings USING btree (sour
 --
 
 CREATE INDEX ix_jobs_workplace_address ON public.job_listings USING btree (workplace_address_id, status) WHERE ((workplace_address_id IS NOT NULL) AND (status = 'PUBLISHED'::public.job_status));
+
+
+--
+-- Name: ix_marketplace_chargeback_allocations_seller; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_marketplace_chargeback_allocations_seller ON public.marketplace_chargeback_allocations USING btree (marketplace_seller_id, status);
+
+
+--
+-- Name: ix_marketplace_chargeback_allocations_seller_order; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_marketplace_chargeback_allocations_seller_order ON public.marketplace_chargeback_allocations USING btree (seller_order_id, status);
 
 
 --
@@ -25281,6 +25339,30 @@ ALTER TABLE ONLY public.job_saves
 
 ALTER TABLE ONLY public.job_saves
     ADD CONSTRAINT job_saves_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: marketplace_chargeback_allocations marketplace_chargeback_allocations_dispute_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.marketplace_chargeback_allocations
+    ADD CONSTRAINT marketplace_chargeback_allocations_dispute_id_fkey FOREIGN KEY (dispute_id) REFERENCES public.marketplace_disputes(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: marketplace_chargeback_allocations marketplace_chargeback_allocations_marketplace_seller_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.marketplace_chargeback_allocations
+    ADD CONSTRAINT marketplace_chargeback_allocations_marketplace_seller_id_fkey FOREIGN KEY (marketplace_seller_id) REFERENCES public.marketplace_sellers(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: marketplace_chargeback_allocations marketplace_chargeback_allocations_seller_order_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.marketplace_chargeback_allocations
+    ADD CONSTRAINT marketplace_chargeback_allocations_seller_order_id_fkey FOREIGN KEY (seller_order_id) REFERENCES public.seller_orders(id) ON DELETE RESTRICT;
 
 
 --

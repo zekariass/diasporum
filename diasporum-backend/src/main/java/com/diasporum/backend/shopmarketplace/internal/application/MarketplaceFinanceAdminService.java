@@ -83,7 +83,11 @@ public class MarketplaceFinanceAdminService {
         out.put("failedRefunds", jdbc.queryForList("SELECT id,payment_id,seller_order_id,currency_code::text AS currency,"
                 + "amount_minor,failure_code,updated_at FROM marketplace_refunds WHERE status='FAILED' "
                 + "OR transfer_reversal_status='FAILED' ORDER BY updated_at DESC LIMIT 200"));
-        out.put("sellerReceivables", jdbc.queryForList("SELECT e.seller_id,e.currency_code::text AS currency,"
+        out.put("failedChargebackRecoveries", jdbc.queryForList("SELECT ca.id,ca.dispute_id,ca.seller_order_id,"
+                + "ca.marketplace_seller_id AS seller_id,ca.currency_code::text AS currency,ca.seller_share_minor,"
+                + "ca.updated_at FROM marketplace_chargeback_allocations ca WHERE ca.transfer_reversal_status='FAILED' "
+                + "ORDER BY ca.updated_at DESC LIMIT 200"));
+        out.put("sellerReceivables",jdbc.queryForList("SELECT e.seller_id,e.currency_code::text AS currency,"
                 + "sum(CASE e.entry_side WHEN 'CREDIT' THEN e.amount_minor ELSE -e.amount_minor END) AS available_minor "
                 + "FROM marketplace_ledger_entries e WHERE e.ledger_account_code='SELLER.PAYABLE' "
                 + "GROUP BY e.seller_id,e.currency_code HAVING sum(CASE e.entry_side WHEN 'CREDIT' THEN e.amount_minor "

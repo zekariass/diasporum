@@ -174,7 +174,7 @@ class ShopPaymentLifecycleIntegrationTest {
                 + "payment_provider_capabilities,"
                 + "marketplace_ledger_entries,marketplace_ledger_transactions,seller_payout_records,"
                 + "seller_transfers,marketplace_refunds,marketplace_payment_transactions,marketplace_payments,"
-                + "marketplace_disputes,seller_payment_accounts,order_items,seller_orders,orders,checkout_items,"
+                + "marketplace_chargeback_allocations,marketplace_disputes,seller_payment_accounts,order_items,seller_orders,orders,checkout_items,"
                 + "checkout_sessions,inventory_reservations,inventory_movements,inventory_items,product_variant_prices,"
                 + "product_variant_attribute_values,product_variants,product_market_availability,"
                 + "product_media,products,shipping_method_rules,shipping_methods,"
@@ -570,14 +570,164 @@ class ShopPaymentLifecycleIntegrationTest {
         provider.registerEvent("evt_hold", "charge.dispute.created", null, Map.of("id", "dp_hold", "charge", charge,
                 "amount", 4500, "currency", "usd"));
         payments.handleWebhook("evt_hold", "valid");
+        payments.handleWebhook("evt_hold", "valid"); // redelivery holds nothing twice
+        assertEquals(0, balance("SELLER.PENDING")); // the seller's share is held
+        assertEquals(4500, balance(CHARGEBACK_RECOVERY));
 
         deliveredDaysAgo(so, 8); // past the 7-day hold
         assertEquals(0, lifecycle.releaseDueEarnings());
-        assertEquals(4500, balance("SELLER.PENDING"));
 
         provider.registerEvent("evt_hold_won", "charge.dispute.closed", null, Map.of("id", "dp_hold", "status", "won"));
         payments.handleWebhook("evt_hold_won", "valid");
+        assertEquals(4500, balance("SELLER.PENDING")); // returned
+        assertEquals(0, balance(CHARGEBACK_RECOVERY));
+        assertEquals("RETURNED", jdbc.queryForObject("SELECT status FROM marketplace_chargeback_allocations",
+                String.class));
         assertEquals(1, lifecycle.releaseDueEarnings());
+        assertEquals(4500, balance("SELLER.RESERVED"));
+    }
+
+    // ------------------------------------------------------------------ chargebacks: the seller is liable
+
+    private static final String CHARGEBACK_RECOVERY = "PLATFORM.CHARGEBACK_RECOVERY";
+
+    private void openChargeback(UUID orderId, String disputeId, long amount) {
+        String charge = jdbc.queryForObject("SELECT provider_charge_id FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId);
+        provider.registerEvent("evt_open_" + disputeId, "charge.dispute.created", null, Map.of("id", disputeId,
+                "charge", charge, "amount", amount, "currency", "usd"));
+        payments.handleWebhook("evt_open_" + disputeId, "valid");
+    }
+
+    private void closeChargeback(String disputeId, String status) {
+        provider.registerEvent("evt_close_" + disputeId, "charge.dispute.closed", null, Map.of("id", disputeId,
+                "status", status));
+        payments.handleWebhook("evt_close_" + disputeId, "valid");
+    }
+
+    private UUID allocation() {
+        return jdbc.queryForObject("SELECT id FROM marketplace_chargeback_allocations", UUID.class);
+    }
+
+    @Test
+    void lostChargebackAfterTransferReversesTheSellerShare() {
+        tenPercentCommission();
+        UUID orderId = placeOrder(1); // gross 4500, commission 450, net 4050
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        lifecycle.releaseSellerOrder(so);
+        lifecycle.processPendingTransfers();
+        assertEquals(1, provider.transferCalls.get());
+
+        openChargeback(orderId, "dp_lost", 4500);
+        assertEquals(-4050, balance("SELLER.PAYABLE")); // held from the available balance
+        assertEquals(4050, balance(CHARGEBACK_RECOVERY));
+
+        closeChargeback("dp_lost", "lost");
+        closeChargeback("dp_lost", "lost"); // redelivery is a no-op
+        UUID allocation = allocation();
+        assertEquals(4050L, provider.reversalAmountByKey.get("reversal-chargeback-" + allocation));
+        assertEquals(1, provider.reversalAmountByKey.size());
+        assertEquals("REVERSED", jdbc.queryForObject("SELECT status FROM seller_transfers", String.class));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertEquals("CHARGED", jdbc.queryForObject("SELECT status FROM marketplace_chargeback_allocations",
+                String.class));
+        // The platform bears only its commission share.
+        assertEquals(4500 - 4050, balance("PLATFORM.DISPUTE_LOSSES") - balance(CHARGEBACK_RECOVERY));
+        assertEquals("LOST", jdbc.queryForObject("SELECT status FROM marketplace_disputes", String.class));
+    }
+
+    @Test
+    void chargebackHoldPausesAnUnsentTransferAndALossCancelsIt() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        lifecycle.releaseSellerOrder(so); // transfer queued, not yet sent
+        openChargeback(orderId, "dp_paused", 4500);
+
+        lifecycle.processPendingTransfers();
+        assertEquals(0, provider.transferCalls.get());
+
+        closeChargeback("dp_paused", "lost");
+        lifecycle.processPendingTransfers();
+        assertEquals(0, provider.transferCalls.get());
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM seller_transfers", String.class));
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+    }
+
+    @Test
+    void wonChargebackLetsAPausedTransferGoOut() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        lifecycle.releaseSellerOrder(sellerOrder(orderId));
+        openChargeback(orderId, "dp_won", 4500);
+        lifecycle.processPendingTransfers();
+        assertEquals(0, provider.transferCalls.get());
+
+        closeChargeback("dp_won", "won");
+        lifecycle.processPendingTransfers();
+        assertEquals(1, provider.transferCalls.get());
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance(CHARGEBACK_RECOVERY));
+        assertEquals(0, balance("PLATFORM.DISPUTE_LOSSES"));
+    }
+
+    @Test
+    void chargebackLostDuringTheHoldIsNeverPaidOut() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        openChargeback(orderId, "dp_held", 4500);
+        closeChargeback("dp_held", "lost");
+
+        deliveredDaysAgo(so, 8);
+        assertEquals(1, lifecycle.releaseDueEarnings());
+        lifecycle.processPendingTransfers();
+        assertEquals(0, provider.transferCalls.get());
+        assertEquals(0, (int) jdbc.queryForObject("SELECT count(*) FROM seller_transfers", Integer.class));
+        assertEquals(0, balance("SELLER.PENDING"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+    }
+
+    @Test
+    void failedChargebackRecoveryIsAReceivableNettedFromTheNextPayout() {
+        UUID first = placeOrder(1);
+        pay(first);
+        lifecycle.releaseSellerOrder(sellerOrder(first));
+        lifecycle.processPendingTransfers();
+        openChargeback(first, "dp_recv", 4500);
+        provider.reversalFailures.set(1);
+        closeChargeback("dp_recv", "lost");
+        assertEquals("FAILED", jdbc.queryForObject("SELECT transfer_reversal_status FROM "
+                + "marketplace_chargeback_allocations", String.class));
+        assertEquals(-4500, balance("SELLER.PAYABLE"));
+        UUID admin = admin();
+        assertEquals(1, ((List<?>) finance.failures(admin).get("failedChargebackRecoveries")).size());
+
+        // The next order's earnings clear the debt before anything is transferred.
+        UUID second = placeOrder(1);
+        pay(second);
+        UUID so2 = sellerOrder(second);
+        lifecycle.releaseSellerOrder(so2);
+        lifecycle.processPendingTransfers();
+        assertEquals(1, provider.transferCalls.get()); // only the first order's transfer ever went out
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertEquals(0, (int) jdbc.queryForObject("SELECT count(*) FROM seller_transfers WHERE seller_order_id=?",
+                Integer.class, so2));
+    }
+
+    @Test
+    void aDisputedPaymentCannotAlsoBeRefunded() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        openChargeback(orderId, "dp_norefund", 4500);
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> sellerOrders.cancel(sellerUser, shopId, so, "changed my mind"));
+        assertEquals("PAYMENT_DISPUTED", e.getReason());
+        assertEquals(0, provider.refundCalls.get());
     }
 
     @Test

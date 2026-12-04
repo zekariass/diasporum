@@ -42,10 +42,13 @@ import org.springframework.transaction.support.TransactionTemplate;
  *  REFUND_FAILED        exact reverse of the REFUND it undoes
  *  SELLER_TRANSFER      DR SELLER.PAYABLE amount      CR PLATFORM.CASH amount
  *  TRANSFER_REVERSAL    DR PLATFORM.CASH amount       CR SELLER.PAYABLE amount
+ *  CHARGEBACK_HOLD      DR SELLER.PENDING|PAYABLE share   CR PLATFORM.CHARGEBACK_RECOVERY share
+ *  CHARGEBACK_HOLD_RETURNED  exact reverse of the hold (chargeback won)
  * </pre>
  * SELLER.PAYABLE per seller is therefore what the platform still owes that seller; a negative
- * balance is a receivable (e.g. a refund whose transfer reversal failed) and is surfaced to
- * admins, never silently netted.
+ * balance is a receivable (e.g. a refund or lost chargeback whose transfer reversal failed). It
+ * is surfaced to admins and netted from the seller's next transfer (recorded as that transfer's
+ * adjustment), the usual marketplace practice.
  */
 @Service
 public class OrderLifecycleService {
@@ -54,6 +57,11 @@ public class OrderLifecycleService {
     static final String CASH = "PLATFORM.CASH";
     static final String CLEARING = "PLATFORM.CLEARING";
     static final String COMMISSION = "PLATFORM.COMMISSION_REVENUE";
+    /** Contra-account to PLATFORM.DISPUTE_LOSSES: the part of a chargeback the sellers bear. */
+    static final String CHARGEBACK_RECOVERY = "PLATFORM.CHARGEBACK_RECOVERY";
+    /** Seller share of a seller order's chargebacks that is held or charged (reduces what is paid out). */
+    private static final String CHARGEBACK_SHARE_SQL = "COALESCE((SELECT sum(ca.seller_share_minor) FROM "
+            + "marketplace_chargeback_allocations ca WHERE ca.seller_order_id=so.id AND ca.status IN ('HELD','CHARGED')),0)";
     private static final Set<String> SETTLED = Set.of("SUCCEEDED", "PARTIALLY_REFUNDED", "REFUNDED");
     /** Seller-order fulfilment states a refund must not overwrite (the return flow owns them). */
     private static final Set<String> KEEP_STATUS_ON_REFUND = Set.of("DELIVERED", "RETURN_REQUESTED",
@@ -481,11 +489,12 @@ public class OrderLifecycleService {
                 + "so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor+so.tax_amount_minor,"
                 + "so.commission_amount_minor,COALESCE((SELECT sum(r.seller_share_minor) FROM marketplace_refunds r "
                 + "WHERE r.seller_order_id=so.id AND r.status IN ('REQUESTED','PENDING','SUCCEEDED')),0),"
-                + "ms.legal_country_id,so.status,so.refund_status FROM seller_orders so "
+                + "ms.legal_country_id,so.status,so.refund_status," + CHARGEBACK_SHARE_SQL + " FROM seller_orders so "
                 + "JOIN marketplace_sellers ms ON ms.id=so.seller_id WHERE so.id=? AND so.funds_released_at IS NOT NULL",
                 rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getString(3).trim(), rs.getLong(4), rs.getLong(5), rs.getLong(6), rs.getLong(7),
-                        rs.getObject(8, UUID.class), rs.getString(9), rs.getString(10)} : null, sellerOrderId);
+                        rs.getObject(8, UUID.class), rs.getString(9), rs.getString(10), rs.getLong(11)} : null,
+                sellerOrderId);
         if (so == null || "CANCELLED".equals(so[8]) || "REFUNDED".equals(so[9])) {
             return;
         }
@@ -506,7 +515,8 @@ public class OrderLifecycleService {
         UUID sellerId = (UUID) so[1];
         String currency = (String) so[2];
         long refundedShare = (Long) so[6];
-        long due = (Long) so[3] - refundedShare;
+        long chargebackShare = (Long) so[10];
+        long due = (Long) so[3] - refundedShare - chargebackShare;
         if (due <= 0) {
             return;
         }
@@ -515,18 +525,27 @@ public class OrderLifecycleService {
                 : payments.resolvePayout(new PayeeRef(PaymentsApi.PAYEE_MARKETPLACE_SELLER, sellerId, (UUID) so[7]),
                         (UUID) payment[2], currency, due);
         if (route.isConnectedAccountTransfer() && route.providerKey().equals(payment[1])) {
+            // A receivable (negative available balance once this order's earnings are in) is netted
+            // from this transfer first; what is netted stays in SELLER.PAYABLE and clears the debt.
+            long available = ledger.sellerBalance(sellerId, LedgerService.SELLER_PAYABLE, currency);
+            long netted = Math.min(due, Math.max(0, due - available));
+            long transferAmount = due - netted;
+            if (transferAmount <= 0) {
+                log.info("Seller order {} earnings fully netted against seller {} receivable", sellerOrderId, sellerId);
+                return;
+            }
             UUID transferId = jdbc.query("INSERT INTO seller_transfers(seller_order_id,payment_id,seller_payment_account_id,"
                     + "payee_payout_account_id,transfer_group,source_charge_id,currency_code,gross_amount_minor,"
                     + "commission_amount_minor,adjustment_amount_minor,transfer_amount_minor,status,ledger_reserved) "
                     + "VALUES(?,?,?,?,?,?,?,?,?,?,?,'PENDING',true) ON CONFLICT(seller_order_id,payment_id) DO NOTHING "
                     + "RETURNING id", rs -> rs.next() ? rs.getObject(1, UUID.class) : null, sellerOrderId, payment[0],
                     route.sellerPaymentAccountId(), route.payeePayoutAccountId(), "order-" + so[0], payment[3], currency,
-                    so[4], so[5], refundedShare, due);
+                    so[4], so[5], refundedShare + chargebackShare + netted, transferAmount);
             if (transferId != null) {
                 ledger.post("PAYOUT_RESERVATION", "reserve-" + transferId, (UUID) so[0], sellerOrderId,
                         (UUID) payment[0], currency, "Reserved for seller transfer",
-                        List.of(Entry.seller(LedgerService.SELLER_PAYABLE, "DEBIT", sellerId, due),
-                                Entry.seller(LedgerService.SELLER_RESERVED, "CREDIT", sellerId, due)));
+                        List.of(Entry.seller(LedgerService.SELLER_PAYABLE, "DEBIT", sellerId, transferAmount),
+                                Entry.seller(LedgerService.SELLER_RESERVED, "CREDIT", sellerId, transferAmount)));
                 jdbc.update("UPDATE marketplace_payouts SET status='CANCELLED',updated_at=now() WHERE status='BLOCKED' "
                         + "AND idempotency_key=?", "seller-order:" + sellerOrderId);
             }
@@ -747,6 +766,12 @@ public class OrderLifecycleService {
             throw conflict("ORDER_NOT_PAID");
         }
         UUID paymentId = (UUID) payment[0];
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM marketplace_disputes WHERE payment_id=? "
+                + "AND dispute_type='CHARGEBACK' AND status IN ('OPEN','NEEDS_RESPONSE','UNDER_REVIEW','LOST'))",
+                Boolean.class, paymentId))) {
+            // The card network already returns (or decides on) this money; a refund would pay it twice.
+            throw conflict("PAYMENT_DISPUTED");
+        }
         long commissionShare = commissionShare(commission, gross, alreadyRefunded, amountMinor);
         long sellerShare = amountMinor - commissionShare;
 
@@ -774,8 +799,10 @@ public class OrderLifecycleService {
                 List.of(Entry.seller(sellerAccount, "DEBIT", sellerId, sellerShare), Entry.debit(COMMISSION, commissionShare),
                         Entry.credit(CASH, amountMinor)));
 
-        applySellerShareToTransfer(refundId, logicalKey, sellerOrderId, paymentId, sellerId, orderId, currency,
-                sellerShare);
+        String reversalStatus = applySellerShareToTransfer(refundId.toString(), "refund-" + refundId,
+                "refund " + refundId, logicalKey, sellerOrderId, paymentId, sellerId, orderId, currency, sellerShare);
+        jdbc.update("UPDATE marketplace_refunds SET transfer_reversal_status=?,updated_at=now() WHERE id=?",
+                reversalStatus, refundId);
 
         long totalRefunded = alreadyRefunded + amountMinor;
         String refundStatus = totalRefunded >= gross ? "REFUNDED" : "PARTIALLY_REFUNDED";
@@ -805,9 +832,16 @@ public class OrderLifecycleService {
         return Math.min(amount, after - before);
     }
 
-    /** Reduces/cancels an unsent transfer, or reverses the seller share from a sent one. */
-    private void applySellerShareToTransfer(UUID refundId, String logicalKey, UUID sellerOrderId, UUID paymentId,
-            UUID sellerId, UUID orderId, String currency, long sellerShare) {
+    /**
+     * Reduces/cancels an unsent transfer, or reverses the seller share from a sent one.
+     *
+     * @param ref ledger key suffix of the reversal ({@code reversal-<ref>})
+     * @param cause reservation-release cause for a reduced unsent transfer
+     * @param label human description ("refund …", "chargeback …")
+     * @return NOT_REQUIRED, SUCCEEDED or FAILED (the seller then has a receivable)
+     */
+    private String applySellerShareToTransfer(String ref, String cause, String label, String logicalKey,
+            UUID sellerOrderId, UUID paymentId, UUID sellerId, UUID orderId, String currency, long sellerShare) {
         Object[] transfer = jdbc.query("SELECT id,transfer_amount_minor,reversed_amount_minor,provider_transfer_id,status,"
                 + "adjustment_amount_minor,ledger_reserved FROM seller_transfers WHERE seller_order_id=? AND payment_id=? "
                 + "FOR UPDATE", rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getLong(2), rs.getLong(3),
@@ -827,7 +861,7 @@ public class OrderLifecycleService {
                         + "cancelled_at=CASE WHEN ?=0 THEN now() END,updated_at=now() WHERE id=?",
                         newAmount, adjustment, newAmount, newAmount, transferId);
                 if ((Boolean) transfer[6]) {
-                    releaseReservation(transferId, "refund-" + refundId, orderId, sellerOrderId, paymentId, sellerId,
+                    releaseReservation(transferId, cause, orderId, sellerOrderId, paymentId, sellerId,
                             currency, transferAmount - newAmount);
                 }
             } else if (providerTransferId != null && !"CANCELLED".equals(status)) {
@@ -840,21 +874,150 @@ public class OrderLifecycleService {
                         jdbc.update("UPDATE seller_transfers SET reversed_amount_minor=?,status=?,updated_at=now() "
                                 + "WHERE id=?", newReversed, newReversed >= transferAmount ? "REVERSED"
                                 : "PARTIALLY_REVERSED", transferId);
-                        ledger.post("TRANSFER_REVERSAL", "reversal-" + refundId, orderId, sellerOrderId, paymentId,
-                                currency, "Transfer reversal for refund " + refundId,
+                        ledger.post("TRANSFER_REVERSAL", "reversal-" + ref, orderId, sellerOrderId, paymentId,
+                                currency, "Transfer reversal for " + label,
                                 List.of(Entry.debit(CASH, reversal), Entry.seller("CREDIT", sellerId, reversal)));
                         reversalStatus = "SUCCEEDED";
                     } else {
                         // Seller now owes the platform (negative SELLER.PAYABLE); surfaced to admins.
-                        log.warn("Transfer reversal failed for refund {} ({}); seller {} has a receivable",
-                                refundId, r.failureCode(), sellerId);
+                        log.warn("Transfer reversal failed for {} ({}); seller {} has a receivable",
+                                label, r.failureCode(), sellerId);
                         reversalStatus = "FAILED";
                     }
                 }
             }
         }
-        jdbc.update("UPDATE marketplace_refunds SET transfer_reversal_status=?,updated_at=now() WHERE id=?",
-                reversalStatus, refundId);
+        return reversalStatus;
+    }
+
+    // ------------------------------------------------------------------ chargebacks (seller liable)
+
+    /**
+     * Holds the sellers' share of a newly opened chargeback (marketplace practice: hold on open,
+     * charge on loss, return on win). The disputed amount is split across the seller orders the
+     * payment funded in proportion to what is left of each; each seller bears its part minus the
+     * pro-rata commission, taken from held earnings before release or from the available balance
+     * after it (which may go negative: a receivable netted from later payouts). Unsent transfers
+     * for those seller orders wait while the hold exists. Idempotent per dispute.
+     */
+    @Transactional
+    public void holdForChargeback(UUID disputeId) {
+        Object[] d = jdbc.query("SELECT d.amount_minor,d.currency_code::text,mp.order_id,d.payment_id FROM "
+                + "marketplace_disputes d JOIN marketplace_payments mp ON mp.id=d.payment_id WHERE d.id=? "
+                + "AND d.dispute_type='CHARGEBACK' FOR UPDATE OF d", rs -> rs.next() ? new Object[] {rs.getLong(1),
+                        rs.getString(2).trim(), rs.getObject(3, UUID.class), rs.getObject(4, UUID.class)} : null,
+                disputeId);
+        if (d == null || (Long) d[0] <= 0 || Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM "
+                + "marketplace_chargeback_allocations WHERE dispute_id=?)", Boolean.class, disputeId))) {
+            return;
+        }
+        long disputed = (Long) d[0];
+        UUID orderId = (UUID) d[2];
+        UUID paymentId = (UUID) d[3];
+        record Part(UUID id, UUID sellerId, String currency, long gross, long commission, long net, long remaining,
+                long sellerExposure, boolean released) {
+        }
+        List<Part> parts = jdbc.query("SELECT so.id,so.seller_id,so.currency_code::text,"
+                + "so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor+so.tax_amount_minor,"
+                + "so.commission_amount_minor,so.seller_net_amount_minor,so.refunded_amount_minor,"
+                + "COALESCE((SELECT sum(r.seller_share_minor) FROM marketplace_refunds r WHERE r.seller_order_id=so.id "
+                + "AND r.status IN ('REQUESTED','PENDING','SUCCEEDED')),0)+COALESCE((SELECT sum(ca.seller_share_minor) "
+                + "FROM marketplace_chargeback_allocations ca WHERE ca.seller_order_id=so.id AND ca.status IN "
+                + "('HELD','CHARGED')),0),so.funds_released_at IS NOT NULL FROM seller_orders so WHERE so.order_id=? "
+                + "AND so.status<>'CANCELLED' ORDER BY so.id FOR UPDATE OF so", (rs, i) -> {
+                    long gross = rs.getLong(4);
+                    long net = rs.getLong(6);
+                    return new Part(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3).trim(),
+                            gross, rs.getLong(5), net, Math.max(0, gross - rs.getLong(7)),
+                            Math.max(0, net - rs.getLong(8)), rs.getBoolean(9));
+                }, orderId);
+        long totalRemaining = parts.stream().mapToLong(Part::remaining).sum();
+        if (totalRemaining <= 0) {
+            return;
+        }
+        long toAllocate = Math.min(disputed, totalRemaining);
+        long allocatedSoFar = 0;
+        long remainingSoFar = 0;
+        for (Part p : parts) {
+            if (p.remaining() <= 0) {
+                continue;
+            }
+            // Cumulative rounding: the parts add up to exactly toAllocate.
+            remainingSoFar += p.remaining();
+            long cumulative = Math.multiplyExact(toAllocate, remainingSoFar) / totalRemaining;
+            long allocated = cumulative - allocatedSoFar;
+            allocatedSoFar = cumulative;
+            long commissionPart = p.gross() <= 0 ? 0 : Math.multiplyExact(p.commission(), allocated) / p.gross();
+            long sellerShare = Math.max(0, Math.min(allocated - commissionPart, p.sellerExposure()));
+            String heldFrom = p.released() ? LedgerService.SELLER_PAYABLE : LedgerService.SELLER_PENDING;
+            UUID allocationId = jdbc.queryForObject("INSERT INTO marketplace_chargeback_allocations(dispute_id,"
+                    + "seller_order_id,marketplace_seller_id,currency_code,allocated_amount_minor,seller_share_minor,"
+                    + "held_from) VALUES(?,?,?,?,?,?,?) RETURNING id", UUID.class, disputeId, p.id(), p.sellerId(),
+                    p.currency(), allocated, sellerShare, heldFrom);
+            if (sellerShare > 0) {
+                ledger.post("CHARGEBACK_HOLD", "chargeback-hold-" + allocationId, orderId, p.id(), paymentId,
+                        p.currency(), "Seller share of chargeback held",
+                        List.of(Entry.seller(heldFrom, "DEBIT", p.sellerId(), sellerShare),
+                                Entry.credit(CHARGEBACK_RECOVERY, sellerShare)));
+            }
+            for (UUID recipient : policy.sellerRecipients(p.sellerId())) {
+                support.notify(recipient, "MARKETPLACE_ORDER_UPDATE", "Payment disputed",
+                        "The buyer's bank disputed a payment for this order. The disputed amount is on hold until "
+                                + "the dispute is decided.", "SHOP_ORDER", p.id(),
+                        "chargeback-open:" + allocationId + ":" + recipient);
+            }
+        }
+    }
+
+    /**
+     * Settles a closed chargeback's holds. Won: each hold goes back to the account it came from.
+     * Lost: each hold becomes a charge, and the money is recovered from the seller's transfer
+     * (an unsent one is reduced, a sent one reversed); a failed reversal leaves a receivable
+     * that later payouts net off.
+     */
+    @Transactional
+    public void settleChargeback(UUID disputeId, boolean won) {
+        List<Object[]> holds = jdbc.query("SELECT ca.id,ca.seller_order_id,ca.marketplace_seller_id,"
+                + "ca.currency_code::text,ca.seller_share_minor,ca.held_from,d.payment_id,so.order_id "
+                + "FROM marketplace_chargeback_allocations ca JOIN marketplace_disputes d ON d.id=ca.dispute_id "
+                + "JOIN seller_orders so ON so.id=ca.seller_order_id WHERE ca.dispute_id=? AND ca.status='HELD' "
+                + "ORDER BY ca.id FOR UPDATE OF ca", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
+                        rs.getObject(2, UUID.class), rs.getObject(3, UUID.class), rs.getString(4).trim(), rs.getLong(5),
+                        rs.getString(6), rs.getObject(7, UUID.class), rs.getObject(8, UUID.class)}, disputeId);
+        for (Object[] h : holds) {
+            UUID allocationId = (UUID) h[0];
+            UUID sellerOrderId = (UUID) h[1];
+            UUID sellerId = (UUID) h[2];
+            String currency = (String) h[3];
+            long share = (Long) h[4];
+            String heldFrom = (String) h[5];
+            UUID paymentId = (UUID) h[6];
+            UUID orderId = (UUID) h[7];
+            String reversalStatus = "NOT_REQUIRED";
+            if (won) {
+                if (share > 0) {
+                    // An open chargeback blocks release, so a PENDING hold is still unreleased here.
+                    ledger.post("CHARGEBACK_HOLD_RETURNED", "chargeback-return-" + allocationId, orderId,
+                            sellerOrderId, paymentId, currency, "Chargeback won; hold returned to the seller",
+                            List.of(Entry.debit(CHARGEBACK_RECOVERY, share),
+                                    Entry.seller(heldFrom, "CREDIT", sellerId, share)));
+                }
+            } else if (share > 0 && LedgerService.SELLER_PAYABLE.equals(heldFrom)) {
+                reversalStatus = applySellerShareToTransfer("chargeback-" + allocationId, "chargeback-" + allocationId,
+                        "chargeback " + disputeId, "chargeback-" + allocationId, sellerOrderId, paymentId, sellerId,
+                        orderId, currency, share);
+            }
+            jdbc.update("UPDATE marketplace_chargeback_allocations SET status=?,transfer_reversal_status=?,"
+                    + "resolved_at=now(),updated_at=now() WHERE id=?", won ? "RETURNED" : "CHARGED", reversalStatus,
+                    allocationId);
+            for (UUID recipient : policy.sellerRecipients(sellerId)) {
+                support.notify(recipient, "MARKETPLACE_ORDER_UPDATE", won ? "Dispute won" : "Dispute lost",
+                        won ? "The payment dispute was decided in your favour; the held amount is yours again."
+                                : "The buyer's bank decided the dispute for the buyer. The disputed amount was deducted "
+                                        + "from your earnings.", "SHOP_ORDER", sellerOrderId,
+                        "chargeback-" + (won ? "won:" : "lost:") + allocationId + ":" + recipient);
+            }
+        }
     }
 
     /** Returns reserved money to the seller's available balance (transfer reduced, cancelled or definitively failed). */
@@ -996,8 +1159,11 @@ public class OrderLifecycleService {
         if (paymentProvider == null || !paymentProvider.available()) {
             return 0;
         }
+        // A transfer waits while its seller order has a chargeback hold (decided on win/loss).
         String due = "(status='PENDING' OR (status='FAILED' AND failure_code='PROVIDER_UNCERTAIN' AND attempt_count<"
-                + MAX_TRANSFER_ATTEMPTS + " AND created_at>now()-interval '" + RETRY_WINDOW + "'))";
+                + MAX_TRANSFER_ATTEMPTS + " AND created_at>now()-interval '" + RETRY_WINDOW + "')) AND NOT EXISTS("
+                + "SELECT 1 FROM marketplace_chargeback_allocations ca WHERE ca.seller_order_id=seller_transfers.seller_order_id "
+                + "AND ca.status='HELD')";
         int processed = 0;
         for (UUID transferId : jdbc.queryForList("SELECT id FROM seller_transfers WHERE " + due
                 + " ORDER BY created_at LIMIT 25", UUID.class)) {
@@ -1022,8 +1188,8 @@ public class OrderLifecycleService {
                 + "st.transfer_group,st.source_charge_id,st.seller_order_id,st.payment_id,st.attempt_count,"
                 + "so.status,so.refund_status,so.seller_net_amount_minor,so.seller_id,so.order_id,"
                 + "COALESCE((SELECT sum(r.seller_share_minor) FROM marketplace_refunds r WHERE r.seller_order_id=so.id "
-                + "AND r.status IN ('REQUESTED','PENDING','SUCCEEDED')),0),st.adjustment_amount_minor,"
-                + "st.ledger_reserved,st.idempotency_generation "
+                + "AND r.status IN ('REQUESTED','PENDING','SUCCEEDED')),0)+" + CHARGEBACK_SHARE_SQL
+                + ",st.adjustment_amount_minor,st.ledger_reserved,st.idempotency_generation "
                 + "FROM seller_transfers st JOIN seller_payment_accounts pa ON pa.id=st.seller_payment_account_id "
                 + "JOIN seller_orders so ON so.id=st.seller_order_id WHERE st.id=?",
                 rs -> rs.next() ? new Object[] {rs.getLong(1), rs.getString(2).trim(), rs.getString(3), rs.getString(4),

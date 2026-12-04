@@ -31,6 +31,8 @@ public class RecordingPaymentProvider implements PaymentProvider {
     public final AtomicInteger transferTimeouts = new AtomicInteger();
     /** Number of upcoming checkout lookups that throw (simulated provider outage). */
     public final AtomicInteger checkoutLookupFailures = new AtomicInteger();
+    /** Number of upcoming transfer reversals the provider declines (e.g. connected balance empty). */
+    public final AtomicInteger reversalFailures = new AtomicInteger();
     private volatile String lastSuccessUrl;
 
     /** The success URL of the most recent hosted checkout (provider redirect target). */
@@ -52,6 +54,7 @@ public class RecordingPaymentProvider implements PaymentProvider {
         refundCalls.set(0);
         transferTimeouts.set(0);
         checkoutLookupFailures.set(0);
+        reversalFailures.set(0);
     }
 
     /** Reports the checkout as paid with an explicit collected amount/currency. */
@@ -134,6 +137,9 @@ public class RecordingPaymentProvider implements PaymentProvider {
 
     @Override
     public TransferResult reverseTransfer(String idempotencyKey, String transferId, long amountMinor) {
+        if (reversalFailures.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            return new TransferResult(null, "FAILED", "balance_insufficient");
+        }
         reversalAmountByKey.putIfAbsent(idempotencyKey, amountMinor);
         return new TransferResult("trr_" + idempotencyKey, "SUCCEEDED", null);
     }
