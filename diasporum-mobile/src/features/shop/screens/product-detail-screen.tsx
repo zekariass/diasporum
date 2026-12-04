@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { Alert, Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -119,16 +120,16 @@ export default function ProductDetailScreen() {
             <View style={{ position: "absolute", top: 12, left: 12, right: 12,
               flexDirection: "row", justifyContent: "space-between" }}>
               <Pressable onPress={() => router.back()} accessibilityLabel="Back"
-                style={{ backgroundColor: theme.background, borderRadius: 18, padding: 8 }}>
+                style={{ backgroundColor: theme.surfaceRaised, borderRadius: 18, padding: 8 }}>
                 <Ionicons name="arrow-back" size={20} color={theme.text} />
               </Pressable>
               <View style={{ flexDirection: "row", gap: 8 }}>
                 <Pressable onPress={() => setReporting(true)} accessibilityLabel="Report item"
-                  style={{ backgroundColor: theme.background, borderRadius: 18, padding: 8 }}>
+                  style={{ backgroundColor: theme.surfaceRaised, borderRadius: 18, padding: 8 }}>
                   <Ionicons name="flag-outline" size={20} color={theme.text} />
                 </Pressable>
                 <Pressable onPress={() => void toggleFavourite()} accessibilityLabel="Favourite"
-                  style={{ backgroundColor: theme.background, borderRadius: 18, padding: 8 }}>
+                  style={{ backgroundColor: theme.surfaceRaised, borderRadius: 18, padding: 8 }}>
                   <Ionicons name={favourited ? "heart" : "heart-outline"} size={20}
                     color={favourited ? theme.error : theme.text} />
                 </Pressable>
@@ -139,10 +140,10 @@ export default function ProductDetailScreen() {
           <View style={{ padding: 16, gap: 14 }}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 10 }}>
               <View style={{ flex: 1, gap: 4 }}>
-                <ThemedText style={{ color: theme.text, fontSize: 20, fontWeight: "700" }}>
+                <ThemedText style={[TextStyles.title, { color: theme.text }]}>{product.name}</ThemedText>
+                <ThemedText style={[TextStyles.headline, { color: theme.text }]}>
                   {formatMoney(variant?.price)}
                 </ThemedText>
-                <ThemedText type="subtitle" style={{ color: theme.text }}>{product.name}</ThemedText>
                 <ThemedText type="small" style={{ color: theme.textSecondary }}>
                   {[product.brand, conditionLabel(product.condition)]
                     .filter(Boolean).join(" · ")}
@@ -171,12 +172,12 @@ export default function ProductDetailScreen() {
                     {product.variants.map((v) => (
                       <Pressable key={v.id} onPress={() => setSelectedVariant(v.id)}
                         style={{
-                          borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 12, paddingVertical: 8,
-                          borderColor: v.id === variant?.id ? theme.primary : theme.border,
-                          backgroundColor: v.id === variant?.id ? theme.primarySurface : "transparent",
+                          borderRadius: 999, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 8,
+                          borderColor: v.id === variant?.id ? theme.inverseBackground : theme.borderDefault,
+                          backgroundColor: v.id === variant?.id ? theme.inverseBackground : theme.surface,
                           opacity: v.available ? 1 : 0.4,
                         }}>
-                        <ThemedText type="small" style={{ color: theme.text }}>
+                        <ThemedText type="small" style={{ color: v.id === variant?.id ? theme.inverseText : theme.text }}>
                           {v.label}{v.available ? "" : " (sold out)"}
                         </ThemedText>
                       </Pressable>
@@ -199,7 +200,7 @@ export default function ProductDetailScreen() {
               onPress={() => router.push(`/(app)/shop/shop/${product.shop.shopId}?market=${market}` as never)}
               accessibilityRole="button"
               style={{ flexDirection: "row", alignItems: "center", gap: 12,
-                backgroundColor: theme.backgroundElement, borderRadius: 14, padding: 14 }}>
+                backgroundColor: theme.surface, borderRadius: 12, padding: 12 }}>
               <Ionicons name="storefront" size={28} color={theme.primary} />
               <View style={{ flex: 1, gap: 2 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -234,7 +235,7 @@ export default function ProductDetailScreen() {
 
         <View style={{ position: "absolute", bottom: 0, left: 0, right: 0,
           padding: 16, paddingBottom: 28, backgroundColor: theme.background,
-          borderTopWidth: 1, borderTopColor: theme.border }}>
+          borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }}>
           <PrimaryButton
             label={soldOut ? "Sold out" : `Add to cart · ${formatMoney(variant?.price)}`}
             onPress={() => void addToCart()}
