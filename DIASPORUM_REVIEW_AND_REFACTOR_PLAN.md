@@ -623,11 +623,18 @@ REMOVE. The full per-file list with inbound references is Appendix E §C. Summar
 | 2026-12-04 | Mobile: token refresh signs out only on a rejected refresh token (not offline/5xx); auth calls time out after 15 s; error parser reads backend `fieldErrors`; 409/429 get their own codes and messages. | Done | `auth-service.test.ts` +2, new `api-error.test.ts` (4) |
 | 2026-12-04 | Mobile test baseline | 5 failing tests in `matchmaking-ui.test.tsx` (setup wizard, preview, preferences sheet) predate this work (UI-P2-5) | ads/core/matchmaking: 234/239 pass |
 
+| 2026-12-04 | P0 work committed on `feat/social-layer` (`a202911`…`85d91f0`, 9 commits). Re-runs found and fixed: dating like notifications were dropped (notification gate used the handle as the liker; new `NotificationsApi.notifyMatchmakingLike`), and the Shippo label insert had 8 placeholders for 7 values, so label purchase had never worked. | Done | 261 backend tests across affected suites, then failing suites re-run green |
+| 2026-12-04 | **S2** Rate limiting: Postgres fixed-window limiter (V68 `rate_limit_counters`, unlogged) applied in the security chain after JWT auth — per IP on login/register/recovery/provider/refresh, per user on dating discovery/profiles/swipes, reports, ad events, profile lookups and account deletion; 429 with `Retry-After` and the standard error envelope; fails open on DB errors. `server.forward-headers-strategy` must be `framework` behind a trusted proxy. | Done | `AccountSafetyIntegrationTest.loginIsRateLimitedPerClientAddress` |
+| 2026-12-04 | **S2** Account status on every request: `SessionService.isActive` also requires a non-deleted account in ACTIVE/PENDING_VERIFICATION (the users trigger already revoked sessions on suspension; SEC-P2-1 is now defence in depth). | Done | `suspendedAccountLosesAccessEvenIfItsSessionWasNotRevoked` |
+| 2026-12-04 | **S2** Account deletion: `POST /api/v1/me/account-deletion` (`{"confirmation":"DELETE"}`) → DELETION_PENDING + DELETE_ACCOUNT privacy request, all sessions revoked; signing in (password, Google, Apple) during the 30-day grace period cancels; hourly job anonymises identity data and publishes `AccountErasedEvent`, handled by feed (posts, comments, saves), dating (profile, photos, matches), social (follows, friendships, own blocks) and community (memberships). Mobile: "Delete my account" in Account & Security. **Not yet erased by other modules:** messages, media objects, shop/events/business records (kept anonymised where retention is required) — follow-up. | Done | `deletionSignsOutEverywhereAndSigningInAgainCancelsIt`, `accountIsErasedWhenTheGracePeriodEnds` |
+| 2026-12-04 | **S2** Mobile session stability: the API client and session load are keyed on the session (user + session id), not the access token, so a refresh no longer reloads five endpoints or resets the feed (UI-P1-1). | Done | Full mobile suite 913/928; the 15 failures are the pre-existing UI-P2-5 suites |
+
 **Deployment notes for the P0 changes**
 - Set `SPRING_PROFILES_ACTIVE` explicitly in every environment; without it the app no longer starts with local settings (it fails on missing datasource/JWT/mail configuration instead).
 - Set `DIASPORUM_MATCHMAKING_HANDLE_SECRET` (e.g. `openssl rand -base64 32`). Rotating it only invalidates handles cached by clients.
 - Mobile builds older than this change report ad events without a serve token; those events are no longer counted.
 - Users who posted to non-default communities on the free plan will now see `PREMIUM_REQUIRED`.
+- Behind a load balancer set `DIASPORUM_FORWARD_HEADERS_STRATEGY=framework`, otherwise every client shares the proxy's rate-limit budget.
 
 ---
 

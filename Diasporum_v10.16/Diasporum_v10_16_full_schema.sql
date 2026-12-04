@@ -10100,6 +10100,26 @@ CREATE TABLE public.property_types (
 
 
 --
+-- Name: rate_limit_counters; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE UNLOGGED TABLE public.rate_limit_counters (
+    bucket text NOT NULL,
+    subject text NOT NULL,
+    window_start timestamp with time zone NOT NULL,
+    hits integer NOT NULL,
+    CONSTRAINT rate_limit_counters_hits_check CHECK ((hits > 0))
+);
+
+
+--
+-- Name: TABLE rate_limit_counters; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.rate_limit_counters IS 'Per-bucket, per-subject (user id or client IP) hit counts for fixed rate-limit windows.';
+
+
+--
 -- Name: reports; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -15335,6 +15355,14 @@ ALTER TABLE ONLY public.property_types
 
 
 --
+-- Name: rate_limit_counters rate_limit_counters_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rate_limit_counters
+    ADD CONSTRAINT rate_limit_counters_pkey PRIMARY KEY (bucket, subject, window_start);
+
+
+--
 -- Name: reports reports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -19278,6 +19306,13 @@ CREATE INDEX ix_property_owner_user_management ON public.property_listings USING
 --
 
 CREATE INDEX ix_property_type ON public.property_listings USING btree (country_id, property_type_id, status) WHERE (status = 'PUBLISHED'::text);
+
+
+--
+-- Name: ix_rate_limit_counters_window; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_rate_limit_counters_window ON public.rate_limit_counters USING btree (window_start);
 
 
 --
