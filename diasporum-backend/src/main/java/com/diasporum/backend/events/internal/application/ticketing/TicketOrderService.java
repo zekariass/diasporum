@@ -41,6 +41,7 @@ import org.springframework.web.server.ResponseStatusException;
  */
 @Service
 public class TicketOrderService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(TicketOrderService.class);
 
     private static final String INSERT_ORDER = "INSERT INTO ticket_orders(event_id,buyer_user_id,"
             + "order_number,currency_code,subtotal_amount,platform_fee_amount,discount_amount,"
@@ -84,7 +85,8 @@ public class TicketOrderService {
             String currencyCode, BigDecimal subtotalAmount, BigDecimal discountAmount,
             BigDecimal platformFeeAmount, BigDecimal totalAmount, String feePaidBy,
             Integer quantity, UUID ticketTypeId, String paymentProvider, Instant createdAt,
-            Instant paidAt, Instant expiresAt, String clientSecret, List<TicketView> tickets) {
+            Instant paidAt, Instant expiresAt, String clientSecret, List<TicketView> tickets,
+            String paymentUrl, String paymentReturnUrlPrefix) {
     }
 
     public record OrderPage(List<OrderView> items, String nextCursor) {
@@ -246,15 +248,21 @@ public class TicketOrderService {
     private OrderView resumePayment(OrderRow order) {
         if ("RESERVED".equals(order.status()) && order.totalAmount().signum() > 0) {
             TicketPaymentGateway gateway = gateways.forOrder(order);
+            Map<String, String> metadata = new java.util.LinkedHashMap<>();
+            metadata.put("ticket_order_id", order.id().toString());
+            metadata.put("event_id", order.eventId().toString());
+            metadata.put("order_number", order.orderNumber());
+            if (order.expiresAt() != null) {
+                // Hosted pages (ArifPay) expire with the order; they cannot be cancelled later.
+                metadata.put("expires_at", order.expiresAt().toString());
+            }
             Intent intent = gateway.createPaymentIntent("ticket-order:" + order.id(),
                     TicketMoney.toMinor(order.totalAmount(), order.currencyCode()),
-                    order.currencyCode(), Map.of("ticket_order_id", order.id().toString(),
-                            "event_id", order.eventId().toString(),
-                            "order_number", order.orderNumber()));
+                    order.currencyCode(), metadata);
             Boolean attached = tx.execute(s -> {
                 int n = jdbc.update("UPDATE ticket_orders SET payment_provider=?,"
-                        + "payment_provider_id=? WHERE id=? AND status='RESERVED'",
-                        gateway.key(), intent.id(), order.id());
+                        + "payment_provider_id=?,payment_redirect_url=? WHERE id=? AND status='RESERVED'",
+                        gateway.key(), intent.id(), intent.redirectUrl(), order.id());
                 return n == 1 && store.transition(order.id(), List.of("RESERVED"),
                         "PAYMENT_PENDING", order.buyerUserId(), "BUYER", null);
             });
@@ -267,9 +275,61 @@ public class TicketOrderService {
         }
         if ("PAYMENT_PENDING".equals(order.status()) && order.paymentProviderId() != null) {
             Intent intent = gateways.forOrder(order).retrieve(order.paymentProviderId());
-            return view(order, intent.clientSecret(), false);
+            OrderView settled = settleFromProvider(order, intent);
+            return settled != null ? settled : view(order, intent.clientSecret(), false);
         }
         return view(order, null, true);
+    }
+
+    /**
+     * Applies a final provider state found while re-opening an order: the buyer is back from a
+     * hosted page (ArifPay has no signed webhook) or a webhook was missed. Returns null while the
+     * payment is still open.
+     */
+    private OrderView settleFromProvider(OrderRow order, Intent intent) {
+        if (intent.succeeded()) {
+            if (!TicketFulfilmentService.amountMatches(order, intent)) {
+                log.error("Ticket order {} amount mismatch on resume: provider {} {}", order.id(),
+                        intent.amountMinor(), intent.currency());
+                throw conflict("PAYMENT_AMOUNT_MISMATCH");
+            }
+            fulfilment.confirmPaid(order.id(), "SYSTEM", null);
+            return view(store.order(order.id()), null, true);
+        }
+        if (intent.canceled() && !gateways.forOrder(order).cancelsAtProvider()) {
+            // A failed or cancelled hosted session cannot be paid again: free the tickets now.
+            tx.executeWithoutResult(s -> closeUnpaid(order.id(), "EXPIRED", null, "SYSTEM",
+                    "Payment page closed at the provider"));
+            return view(store.order(order.id()), null, true);
+        }
+        return null;
+    }
+
+    /**
+     * An unsigned provider callback (ArifPay notifyUrl): it only names a session; the order is
+     * settled from what the provider's API says. Unknown references are ignored.
+     */
+    public void onProviderCallback(String providerKey, String sessionId, String nonce) {
+        OrderRow order = sessionId == null ? null : store.byPaymentIntent(providerKey, sessionId);
+        if (order == null && nonce != null && nonce.length() >= 36) {
+            try {
+                OrderRow candidate = store.order(UUID.fromString(nonce.substring(0, 36)));
+                if (candidate != null && providerKey.equals(candidate.paymentProvider())) {
+                    order = candidate;
+                }
+            } catch (IllegalArgumentException ignored) {
+                // not one of our nonces
+            }
+        }
+        if (order == null || order.paymentProviderId() == null) {
+            return;
+        }
+        Intent intent = gateways.forOrder(order).retrieve(order.paymentProviderId());
+        if (TicketFulfilmentService.UNPAID.contains(order.status())) {
+            settleFromProvider(order, intent);
+        } else if (intent.succeeded()) {
+            fulfilment.confirmPaid(order.id(), "PAYMENT_WEBHOOK", null); // late payment: refund queued
+        }
     }
 
     /**
@@ -409,10 +469,19 @@ public class TicketOrderService {
                 + " JOIN event_ticket_types tt ON tt.id=t.ticket_type_id"
                 + " JOIN ticket_order_items i ON i.id=t.order_item_id WHERE i.order_id=?"
                 + " ORDER BY t.created_at", (rs, i) -> mapTicket(rs), o.id()) : null;
+        String paymentUrl = null;
+        String returnPrefix = null;
+        if ("PAYMENT_PENDING".equals(o.status()) && o.paymentProvider() != null) {
+            paymentUrl = jdbc.query("SELECT payment_redirect_url FROM ticket_orders WHERE id=?",
+                    rs -> rs.next() ? rs.getString(1) : null, o.id());
+            if (paymentUrl != null) {
+                returnPrefix = gateways.require(o.paymentProvider()).returnUrlPrefix();
+            }
+        }
         return new OrderView(o.id(), o.eventId(), o.orderNumber(), o.status(), o.currencyCode(),
                 o.subtotalAmount(), o.discountAmount(), o.platformFeeAmount(), o.totalAmount(),
                 o.feePaidBy(), quantity, typeId, o.paymentProvider(), o.createdAt(), o.paidAt(),
-                o.expiresAt(), clientSecret, tickets);
+                o.expiresAt(), clientSecret, tickets, paymentUrl, returnPrefix);
     }
 
     private static TicketView mapTicket(ResultSet rs) throws SQLException {

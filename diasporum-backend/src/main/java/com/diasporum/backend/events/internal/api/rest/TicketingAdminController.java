@@ -169,6 +169,18 @@ public class TicketingAdminController {
     }
 
     // refunds
+    @GetMapping("/ticket-refunds/manual")
+    public Map<String, List<RefundView>> manualRefunds(@AuthenticationPrincipal DiasporumUserPrincipal p) {
+        return Map.of("items", refunds.awaitingManualPayout(p.userId()));
+    }
+
+    /** The buyer was paid back outside the provider (no refund API, e.g. ArifPay); records the reference. */
+    @PostMapping("/ticket-refunds/{refundId}/complete-manually")
+    public RefundView completeManualRefund(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID refundId, @Valid @RequestBody CompleteRequest body) {
+        return refunds.completeManually(p.userId(), refundId, body.transferReference());
+    }
+
     @PostMapping("/ticket-refunds")
     public ResponseEntity<Map<String, List<RefundView>>> overrideRefund(
             @AuthenticationPrincipal DiasporumUserPrincipal p,
