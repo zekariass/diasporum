@@ -836,22 +836,18 @@ export default function EventDetailScreen() {
           {ticketed && (
             <View style={s.section}>
               <ThemedText style={s.sectionTitle}>Tickets</ThemedText>
-              <View
-                style={[
-                  s.ticketList,
-                  { borderColor: theme.border, backgroundColor: theme.backgroundElement },
-                ]}
-              >
-                {ticketTypes.map((t, i) => {
+              <View style={s.ticketList}>
+                {ticketTypes.map((t) => {
                   const a = availability(t);
                   return (
                     <View
                       key={t.id}
                       style={[
                         s.ticketRow,
-                        i > 0 && {
-                          borderTopWidth: StyleSheet.hairlineWidth,
-                          borderTopColor: theme.border,
+                        {
+                          borderColor: theme.borderDefault,
+                          backgroundColor: theme.surface,
+                          opacity: a.kind === "available" ? 1 : 0.7,
                         },
                       ]}
                     >
@@ -1086,7 +1082,7 @@ export default function EventDetailScreen() {
             style={({ pressed }) => [
               s.ticketBarBtn,
               {
-                backgroundColor: canBuy ? theme.primary : theme.backgroundSelected,
+                backgroundColor: canBuy ? theme.brand : theme.selected,
                 opacity: pressed ? 0.9 : 1,
               },
             ]}
@@ -1298,21 +1294,18 @@ function ManageBtn({
 
 const createS = (theme: ThemeTokens) => StyleSheet.create({
   flexOne: { flex: 1 },
-  ticketList: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: BorderRadius.lg,
-    overflow: "hidden",
-  },
+  ticketList: { gap: Spacing.two },
   ticketRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 14,
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.three,
   },
-  ticketName: { fontSize: 15, fontWeight: "800", lineHeight: 20 },
-  ticketAvail: { fontSize: 13, fontWeight: "600", lineHeight: 18 },
-  ticketPrice: { fontSize: 16, fontWeight: "800" },
+  ticketName: { fontSize: 15, fontWeight: "600", lineHeight: 20 },
+  ticketAvail: { fontSize: 13, fontWeight: "400", lineHeight: 18 },
+  ticketPrice: { fontSize: 15, fontWeight: "600" },
   ticketBar: {
     position: "absolute",
     left: 0,
@@ -1325,14 +1318,14 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     paddingTop: Spacing.three,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  ticketBarPrice: { fontSize: 18, fontWeight: "800", lineHeight: 23 },
+  ticketBarPrice: { fontSize: 17, fontWeight: "700", lineHeight: 22 },
   ticketBarSub: { fontSize: 13, lineHeight: 18 },
   ticketBarBtn: {
     borderRadius: BorderRadius.full,
     paddingHorizontal: Spacing.four,
     paddingVertical: 14,
   },
-  ticketBarBtnText: { fontSize: 16, fontWeight: "800" },
+  ticketBarBtnText: { fontSize: 15, fontWeight: "600" },
   root: { flex: 1 },
   scroll: { flex: 1 },
   floatingHeader: {
@@ -1434,10 +1427,10 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
   bannerBody: { fontSize: 13, marginTop: 2 },
   titleBlock: { gap: 12 },
   title: {
-    fontSize: 24,
-    fontWeight: "800",
-    lineHeight: 30,
-    letterSpacing: -0.3,
+    fontSize: 28,
+    fontWeight: "700",
+    lineHeight: 34,
+    letterSpacing: -0.6,
   },
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   chip: {

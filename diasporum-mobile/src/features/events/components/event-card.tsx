@@ -21,7 +21,8 @@ import { useThemedStyles } from '@/hooks/use-themed-styles';
 import { type ThemeTokens, blackAlpha, whiteAlpha } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { EventItem, RsvpStatus } from "../types/event-types";
-import { countsSummary, formatEventDate } from "../utils/event-time";
+import { countsSummary, eventDayBadge, formatEventDate } from "../utils/event-time";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { EventCover } from "./event-cover";
 
 const RSVP_LABEL: Record<RsvpStatus, string> = {
@@ -200,6 +201,7 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
   const e = item.event;
   const when = formatEventDate(e.startsAt, e.timezone);
   const counts = countsSummary(item.counts.going, item.counts.interested, item.counts.waitlisted);
+  const tile = eventDayBadge(e.startsAt, e.timezone);
   const capacity = e.capacity !== null ? ` · ${e.capacity} spots` : "";
 
   if (variant === "compact") {
@@ -247,31 +249,39 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
       style={({ pressed }) => [
         styles.heroCard,
         {
-          borderBottomWidth: 1,
-          borderBottomColor: theme.border,
+          backgroundColor: theme.surface,
+          borderColor: theme.borderDefault,
           opacity: pressed ? 0.94 : 1,
         },
       ]}
     >
       <View style={styles.heroCoverWrap}>
         <EventCover eventId={e.id} coverMediaId={e.coverMediaId} style={styles.heroCover} />
+        <View style={[styles.dateTile, { backgroundColor: theme.surface }]} testID="event-date-tile">
+          <ThemedText style={[TextStyles.badge, { color: theme.categoryEvents }]}>
+            {tile.month}
+          </ThemedText>
+          <ThemedText style={TextStyles.headline}>{tile.day}</ThemedText>
+        </View>
         <CoverBadge item={item} />
         {item.soldOut && !e.cancelledAt && <SoldOutStamp />}
       </View>
-      <View style={styles.titleRow}>
-        <ThemedText style={styles.heroTitle} numberOfLines={2}>
-          {e.title}
+      <View style={styles.heroBody}>
+        <View style={styles.titleRow}>
+          <ThemedText style={styles.heroTitle} numberOfLines={2}>
+            {e.title}
+          </ThemedText>
+          <Actions item={item} onToggleSave={onToggleSave} size={22} />
+        </View>
+        <ThemedText style={styles.heroMeta} themeColor="textSecondary" numberOfLines={1}>
+          {when} · {placeLabel(e)}
         </ThemedText>
-        <Actions item={item} onToggleSave={onToggleSave} size={23} />
+        <ThemedText style={styles.heroCounts} numberOfLines={1}>
+          {counts}
+          {capacity}
+        </ThemedText>
+        <Tags item={item} />
       </View>
-      <ThemedText style={styles.heroMeta} themeColor="textSecondary" numberOfLines={1}>
-        {when} · {placeLabel(e)}
-      </ThemedText>
-      <ThemedText style={styles.heroCounts} numberOfLines={1}>
-        {counts}
-        {capacity}
-      </ThemedText>
-      <Tags item={item} />
     </Pressable>
   );
 }
@@ -279,20 +289,28 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
 const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   // hero
   heroCard: {
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.three,
-    paddingBottom: Spacing.two,
-    gap: 6,
+    marginHorizontal: Spacing.three,
+    marginTop: Spacing.three,
+    borderWidth: 1,
+    borderRadius: BorderRadius.lg,
+    overflow: "hidden",
   },
-  heroCoverWrap: {
-    position: "relative",
-    marginBottom: Spacing.two,
-    marginHorizontal: -Spacing.two,
+  heroCoverWrap: { position: "relative" },
+  heroCover: { width: "100%", aspectRatio: 2 / 1, borderRadius: 0 },
+  heroBody: { padding: Spacing.three, gap: 6 },
+  dateTile: {
+    position: "absolute",
+    top: Spacing.three,
+    left: Spacing.three,
+    minWidth: 44,
+    alignItems: "center",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: BorderRadius.sm,
   },
-  heroCover: { width: "100%", aspectRatio: 16 / 9, borderRadius: BorderRadius.lg },
-  heroTitle: { flex: 1, fontSize: 20, fontWeight: "800", lineHeight: 26 },
-  heroMeta: { fontSize: 15, lineHeight: 21 },
-  heroCounts: { fontSize: 15, fontWeight: "700", lineHeight: 21 },
+  heroTitle: { flex: 1, ...TextStyles.headline },
+  heroMeta: { ...TextStyles.secondary },
+  heroCounts: { ...TextStyles.labelSmall },
   badge: {
     position: "absolute",
     top: Spacing.two,

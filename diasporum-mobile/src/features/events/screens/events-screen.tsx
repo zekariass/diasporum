@@ -378,7 +378,7 @@ export default function EventsScreen() {
   );
 
   return (
-    <ThemedView style={[s.root, { backgroundColor: theme.backgroundElement }]}>
+    <ThemedView style={[s.root, { backgroundColor: theme.canvas }]}>
       <StatusBar style="auto" />
       <SafeAreaView style={s.safeArea} edges={["top", "left", "right"]}>
         {/* ── 1. Top nav row: menu + wordmark left, bell + search right ── */}
@@ -436,8 +436,8 @@ export default function EventsScreen() {
             style={[
               s.searchBar,
               {
-                backgroundColor: theme.background,
-                borderColor: theme.border,
+                backgroundColor: theme.surface,
+                borderColor: theme.borderDefault,
               },
             ]}
           >
@@ -492,25 +492,25 @@ export default function EventsScreen() {
                   s.tabBtn,
                   {
                     backgroundColor: active
-                      ? theme.brand
-                      : theme.background,
+                      ? theme.inverseBackground
+                      : theme.surface,
                     borderColor: active
-                      ? theme.brand
-                      : theme.backgroundSelected,
+                      ? theme.inverseBackground
+                      : theme.borderDefault,
                   },
                 ]}
               >
                 <Ionicons
                   name={tab.icon}
                   size={15}
-                  color={active ? theme.textOnBrand : theme.textSecondary}
+                  color={active ? theme.inverseText : theme.textSecondary}
                 />
                 <ThemedText
                   style={[
                     s.tabLabel,
                     {
-                      color: active ? theme.textOnBrand : theme.text,
-                      fontWeight: active ? "700" : "500",
+                      color: active ? theme.inverseText : theme.text,
+                      fontWeight: "600",
                     },
                   ]}
                 >
@@ -738,21 +738,21 @@ function CategoryTile({
         style={[
           s.catCircle,
           {
-            backgroundColor: selected ? theme.brand : pastel.bg,
+            backgroundColor: selected ? theme.inverseBackground : pastel.bg,
           },
         ]}
       >
         <Ionicons
           name={icon}
           size={20}
-          color={selected ? theme.textOnBrand : pastel.fg}
+          color={selected ? theme.inverseText : pastel.fg}
         />
       </View>
       <ThemedText
         style={[
           s.catLabel,
           {
-            color: selected ? theme.primary : theme.textSecondary,
+            color: selected ? theme.textPrimary : theme.textSecondary,
             fontWeight: selected ? "700" : "500",
           },
         ]}
@@ -779,9 +779,10 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
   },
   logoRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   wordmark: {
-    fontSize: 20,
-    fontWeight: "800",
-    letterSpacing: -0.3,
+    fontSize: 28,
+    lineHeight: 34,
+    fontWeight: "700",
+    letterSpacing: -0.6,
   },
   topActions: {
     flexDirection: "row",
