@@ -305,6 +305,18 @@ class TicketingIntegrationTest {
     // =================== checkout ===================
 
     @Test
+    void oneBuyerCannotHoardTicketsWithUnpaidCheckouts() {
+        UUID type = ticketType("25.00", 50); // max 5 per order
+        buy(buyer, type, 3, null); // unpaid order holding 3
+        assertEquals("TICKET_HOLD_LIMIT_REACHED", code(() -> reservations.reserve(buyer, eventId, type, 3)));
+        buy(buyer, type, 2, null); // still within one order's worth
+        UUID other = ticketType("30.00", 50);
+        assertEquals("TOO_MANY_UNPAID_ORDERS", code(() -> reservations.reserve(buyer, eventId, other, 1)));
+        // Another buyer is unaffected.
+        assertEquals("PAYMENT_PENDING", buy(buyer2, type, 5, null).status());
+    }
+
+    @Test
     void paidTicketsAreNotSoldInAMarketWithoutFeeConfiguration() {
         jdbc.update("DELETE FROM ticket_fee_configurations");
         UUID paid = ticketType("25.00", 10);

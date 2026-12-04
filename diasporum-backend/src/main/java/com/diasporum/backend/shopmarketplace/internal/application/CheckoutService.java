@@ -448,6 +448,9 @@ public class CheckoutService {
      *     when exactly one method is eligible. Eligibility is re-resolved here — a route suspended
      *     between quote and place is never used.
      */
+    /** Unpaid (PAYMENT_PENDING) orders one buyer may have at a time. */
+    static final int MAX_UNPAID_ORDERS = 3;
+
     @Transactional
     public PlacedOrder place(UUID actor, UUID sessionId, String paymentOptionKey) {
         support.requireActive(actor);
@@ -474,6 +477,13 @@ public class CheckoutService {
         }
         if (executableProviders().isEmpty()) {
             throw conflict("PAYMENT_PROVIDER_UNAVAILABLE");
+        }
+        // Each unpaid order holds stock until its payment window ends; one account may not hoard
+        // inventory by placing order after order without paying (PAY-P2-7).
+        Integer unpaid = jdbc.queryForObject("SELECT count(*) FROM orders WHERE customer_user_id=? "
+                + "AND status='PAYMENT_PENDING'", Integer.class, actor);
+        if (unpaid >= MAX_UNPAID_ORDERS) {
+            throw conflict("TOO_MANY_UNPAID_ORDERS");
         }
         if (properties.paymentReturnUrlFor(sessionId) == null || properties.paymentCancelUrlFor(sessionId) == null) {
             // Without them the buyer is stranded on the provider page after paying.

@@ -719,6 +719,16 @@ class ShopPaymentLifecycleIntegrationTest {
     }
 
     @Test
+    void oneBuyerCannotHoardStockWithUnpaidOrders() {
+        jdbc.update("UPDATE inventory_items SET quantity_on_hand=50 WHERE variant_id=?", variantId);
+        placeOrder(1);
+        placeOrder(1);
+        placeOrder(1);
+        ResponseStatusException e = assertThrows(ResponseStatusException.class, () -> placeOrder(1));
+        assertEquals("TOO_MANY_UNPAID_ORDERS", e.getReason());
+    }
+
+    @Test
     void anUncertainRefundIsBookedAndResentWithTheSameKey() {
         UUID orderId = placeOrder(1);
         pay(orderId);
