@@ -64,17 +64,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const loadingRef = useRef(false);
 
-  // Recreate the API client whenever the access token changes.
-  // authContext is captured at creation time; getCurrentTokens() always reads
-  // the live ref so token freshness is guaranteed regardless of authState age.
+  // Identity of the signed-in session. It stays the same across access-token
+  // refreshes (the backend rotates tokens inside one session), so the client,
+  // the session load and everything keyed on them survive a refresh. The client
+  // reads tokens through getCurrentTokens(), which always returns the live ref.
+  const sessionKey =
+    authState.status === "authenticated"
+      ? `${authState.user.userId}:${authState.user.sessionId}`
+      : null;
   const apiClient = React.useMemo(
     () => createApiClient({ authContext: auth }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      authState.status === "authenticated"
-        ? authState.tokens.accessToken
-        : null,
-    ],
+    [sessionKey],
   );
   const profileApi = React.useMemo(
     () => createProfileApi(apiClient),
@@ -125,11 +126,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       loadingRef.current = false;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    authState.status === "authenticated" ? authState.tokens.accessToken : null,
-  ]);
+  }, [sessionKey]);
 
-  // Load session whenever the access token changes (new login or refresh).
+  // Load the session once per signed-in session (not on every token refresh,
+  // which used to reload five endpoints and reset the home feed every 15 min).
   // Guard: skip when unauthenticated — prevents unnecessary API calls that
   // would fire without a bearer token and 401.
   useEffect(() => {
