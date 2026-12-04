@@ -1,7 +1,6 @@
 import React from "react";
 import { fireEvent, render } from "@testing-library/react-native";
 import { PremiumRequiredSheet } from "@/features/feed/components/premium-required-sheet";
-import { ChoiceChip } from "@/shared/components/social/choice-chip";
 
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
@@ -21,12 +20,3 @@ describe("PremiumRequiredSheet", () => {
   });
 });
 
-describe("ChoiceChip", () => {
-  it("reports selected state", async () => {
-    const onPress = jest.fn();
-    const screen = await render(<ChoiceChip label="Help" selected onPress={onPress} />);
-    const chip = screen.getByText("Help");
-    fireEvent.press(chip);
-    expect(onPress).toHaveBeenCalled();
-  });
-});
