@@ -40,7 +40,7 @@ function HeaderIconButton({
       hitSlop={6}
       style={({ pressed }) => [
         styles.iconButton,
-        { backgroundColor: theme.backgroundElement },
+        { backgroundColor: "transparent" },
         pressed && { opacity: 0.65 },
       ]}
     >
@@ -95,7 +95,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     paddingVertical: Spacing.two,
   },
   brand: { flexDirection: "row", alignItems: "center", gap: 9 },
-  title: { fontSize: 22, lineHeight: 28, fontWeight: "800", letterSpacing: -0.4 },
+  title: { fontSize: 17, lineHeight: 22, fontWeight: "600", letterSpacing: -0.2 },
   actions: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
   iconButton: {
     width: 42,

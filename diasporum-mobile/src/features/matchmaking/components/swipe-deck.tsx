@@ -113,6 +113,14 @@ function DeckCardContent({
           </ThemedText>
         </View>
       ) : null}
+      {profile.photos?.some((photo) => photo.rendition === "BLURRED") ? (
+        <View style={styles.lockSlot} pointerEvents="none" testID="photos-locked-pill">
+          <View style={styles.lockPill}>
+            <Ionicons name="lock-closed-outline" size={14} color={StaticColors.white} />
+            <ThemedText style={styles.lockText}>Photos unlock when you both match</ThemedText>
+          </View>
+        </View>
+      ) : null}
       <LinearGradient
         colors={[StaticColors.transparent, blackAlpha(0.48), blackAlpha(0.94)]}
         locations={[0, 0.5, 1]}
@@ -513,10 +521,30 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   cardPressable: { flex: 1 },
   cardInner: {
     flex: 1,
-    borderRadius: 28,
+    borderRadius: BorderRadius.xl,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
   },
+  lockSlot: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 2,
+  },
+  lockPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: theme.mediaScrimStrong,
+  },
+  lockText: { color: StaticColors.white, fontSize: 13, lineHeight: 18, fontWeight: "600" },
   cardPhoto: { flex: 1, width: "100%" },
   photoFallback: {
     alignItems: "center",
@@ -566,9 +594,9 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   nameRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   cardName: {
     color: StaticColors.white,
-    fontSize: 29,
-    lineHeight: 35,
-    fontWeight: "800",
+    fontSize: 28,
+    lineHeight: 34,
+    fontWeight: "700",
     flexShrink: 1,
   },
   locationRow: { flexDirection: "row", alignItems: "center", gap: 4 },
