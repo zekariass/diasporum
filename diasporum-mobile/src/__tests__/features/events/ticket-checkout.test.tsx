@@ -282,4 +282,25 @@ describe("Ticket checkout", () => {
     );
     await waitFor(() => expect(mockRouter.back).toHaveBeenCalled());
   });
+  it("sends an ArifPay order to the hosted payment page instead of the PaymentSheet", async () => {
+    mockStripe = "no-key"; // card payments are not needed for a hosted page
+    mockClient.post.mockResolvedValue(
+      order({
+        currencyCode: "ETB",
+        paymentProvider: "ARIFPAY",
+        clientSecret: null,
+        paymentUrl: "https://checkout.arifpay.net/S-1",
+        paymentReturnUrlPrefix: "https://api.diasporum.test/api/v1/webhooks/ticket-payments/arifpay/return",
+      }),
+    );
+    await renderCheckout();
+    await fireEvent.press(await screen.findByLabelText("Continue"));
+    const pay = await screen.findByLabelText("Pay ETB 50.50");
+    await fireEvent.press(pay);
+    expect(mockPay).not.toHaveBeenCalled();
+    expect(mockRouter.push).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/\(app\)\/events\/pay\/order-1\?url=https%3A%2F%2Fcheckout\.arifpay\.net%2FS-1/),
+    );
+    expect(screen.queryByText(/Card payments aren't configured/)).toBeNull();
+  });
 });

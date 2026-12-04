@@ -112,6 +112,10 @@ export interface TicketOrder {
   paidAt: string | null;
   expiresAt: string | null;
   clientSecret: string | null;
+  /** Provider-hosted payment page (ArifPay) while the order awaits payment; https only. */
+  paymentUrl?: string | null;
+  /** Start of the backend return page the hosted page sends the buyer back to. */
+  paymentReturnUrlPrefix?: string | null;
   tickets: IssuedTicket[] | null;
 }
 
