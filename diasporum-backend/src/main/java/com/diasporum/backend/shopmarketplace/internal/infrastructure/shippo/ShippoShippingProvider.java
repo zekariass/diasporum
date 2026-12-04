@@ -133,9 +133,31 @@ public class ShippoShippingProvider implements ShippingProvider {
                     str(tx.get("tracking_number")), str(tx.get("tracking_url_provider")), str(rate.get("provider")),
                     str(obj(rate.get("servicelevel")).get("name")), null, null, null);
         } catch (ProviderException e) {
-            return new PurchasedLabel("FAILED", null, null, null, null, null, null, null, null,
-                    "Shippo rejected the label purchase (" + e.status() + ")");
+            boolean unknown = e.status() == 409 || e.status() == 429 || e.status() >= 500;
+            return new PurchasedLabel(unknown ? "UNCERTAIN" : "FAILED", null, null, null, null, null, null, null,
+                    null, "Shippo answered " + e.status() + " to the label purchase");
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            return new PurchasedLabel("UNCERTAIN", null, null, null, null, null, null, null, null,
+                    "Shippo did not answer the label purchase");
         }
+    }
+
+    /** Recent transactions carry the purchase key in {@code metadata}; Shippo cannot filter by it. */
+    @Override
+    public PurchasedLabel findPurchasedLabel(String rateId, String idempotencyKey) {
+        Map<String, Object> page = call("GET", "/transactions/?results=100", null);
+        for (Object item : arr(page.get("results"))) {
+            Map<String, Object> tx = obj(item);
+            boolean sameKey = idempotencyKey.equals(str(tx.get("metadata")));
+            boolean sameRate = rateId.equals(str(tx.get("rate"))) || rateId.equals(str(obj(tx.get("rate")).get("object_id")));
+            if (sameKey && sameRate && "SUCCESS".equals(tx.get("status"))) {
+                Map<String, Object> rate = obj(tx.get("rate"));
+                return new PurchasedLabel("PURCHASED", str(tx.get("object_id")), str(tx.get("object_id")),
+                        str(tx.get("tracking_number")), str(tx.get("tracking_url_provider")), str(rate.get("provider")),
+                        str(obj(rate.get("servicelevel")).get("name")), null, null, null);
+            }
+        }
+        return null;
     }
 
     @Override

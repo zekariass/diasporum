@@ -17,7 +17,22 @@ public interface ShippingProvider {
 
     List<ProviderRate> rates(ShipAddress from, ShipAddress to, List<Parcel> parcels);
 
+    /**
+     * Buys the label for an offered rate. {@code status} is PURCHASED, FAILED (the provider
+     * refused; nothing was bought) or UNCERTAIN (no answer: it may have been bought; resolve with
+     * {@link #findPurchasedLabel} before buying again).
+     *
+     * @param idempotencyKey stored with the provider transaction so it can be found again
+     */
     PurchasedLabel purchaseLabel(String rateId, String idempotencyKey);
+
+    /**
+     * The label an earlier {@link #purchaseLabel} call with this key bought, or null when the
+     * provider has none. Default: the provider cannot be searched (null).
+     */
+    default PurchasedLabel findPurchasedLabel(String rateId, String idempotencyKey) {
+        return null;
+    }
 
     /** Fresh label URL; provider URLs are not assumed to be permanent. */
     String labelUrl(String providerTransactionId);

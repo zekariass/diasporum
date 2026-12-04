@@ -10987,6 +10987,25 @@ COMMENT ON TABLE public.shipments IS 'Outbound or RETURN shipments. One seller o
 
 
 --
+-- Name: shipping_label_purchases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.shipping_label_purchases (
+    shipment_id uuid NOT NULL,
+    provider_key text NOT NULL,
+    provider_rate_id text NOT NULL,
+    purchase_key text NOT NULL,
+    status text NOT NULL,
+    attempt_count integer DEFAULT 1 NOT NULL,
+    failure_message text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT shipping_label_purchases_attempt_count_check CHECK ((attempt_count > 0)),
+    CONSTRAINT shipping_label_purchases_status_check CHECK ((status = ANY (ARRAY['REQUESTED'::text, 'COMPLETED'::text, 'FAILED'::text])))
+);
+
+
+--
 -- Name: shipping_labels; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -15890,6 +15909,22 @@ ALTER TABLE ONLY public.shipment_packages
 
 ALTER TABLE ONLY public.shipments
     ADD CONSTRAINT shipments_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: shipping_label_purchases shipping_label_purchases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.shipping_label_purchases
+    ADD CONSTRAINT shipping_label_purchases_pkey PRIMARY KEY (shipment_id);
+
+
+--
+-- Name: shipping_label_purchases shipping_label_purchases_purchase_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.shipping_label_purchases
+    ADD CONSTRAINT shipping_label_purchases_purchase_key_key UNIQUE (purchase_key);
 
 
 --
@@ -27670,6 +27705,14 @@ ALTER TABLE ONLY public.shipments
 
 ALTER TABLE ONLY public.shipments
     ADD CONSTRAINT shipments_seller_order_id_fkey FOREIGN KEY (seller_order_id) REFERENCES public.seller_orders(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: shipping_label_purchases shipping_label_purchases_shipment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.shipping_label_purchases
+    ADD CONSTRAINT shipping_label_purchases_shipment_id_fkey FOREIGN KEY (shipment_id) REFERENCES public.shipments(id) ON DELETE RESTRICT;
 
 
 --

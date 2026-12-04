@@ -1160,6 +1160,44 @@ class ShopPaymentLifecycleIntegrationTest {
         }
     }
 
+    @Test
+    void aLabelPurchaseWithALostAnswerIsFoundAtShippoNotBoughtAgain() {
+        fakeShippo.enabled = true;
+        fakeShippo.reset();
+        try {
+            UUID orderId = placeOrder(1);
+            pay(orderId);
+            UUID so = sellerOrder(orderId);
+            sellerOrders.accept(sellerUser, shopId, so);
+            UUID itemId = jdbc.queryForObject("SELECT id FROM order_items WHERE seller_order_id=?", UUID.class, so);
+            Shipment shipment = sellerOrders.createShipment(sellerUser, shopId, so, new ShipmentInput("SHIPPO",
+                    List.of(new ShipmentLineInput(itemId, 1)), List.of(), null, null, null, null, null));
+            String currency = jdbc.queryForObject("SELECT currency_code FROM seller_orders WHERE id=?",
+                    String.class, so);
+            offer(shipment.id(), "rate-a", 450, currency, "+1 hour");
+
+            fakeShippo.lostAnswers.set(1);
+            assertEquals("LABEL_PURCHASE_UNCERTAIN", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-a")).getReason());
+            assertEquals("LABEL_PENDING", jdbc.queryForObject("SELECT status FROM shipments WHERE id=?",
+                    String.class, shipment.id()));
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions"
+                    + " WHERE event_type='SHIPPING_LABEL'", Integer.class));
+
+            // The retry finds the label Shippo did buy instead of buying a second one.
+            sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-a");
+            assertEquals(List.of("rate-a"), fakeShippo.purchasedRateIds);
+            assertEquals("LABEL_CREATED", jdbc.queryForObject("SELECT status FROM shipments WHERE id=?",
+                    String.class, shipment.id()));
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions"
+                    + " WHERE event_type='SHIPPING_LABEL'", Integer.class));
+            assertEquals("COMPLETED", jdbc.queryForObject("SELECT status FROM shipping_label_purchases"
+                    + " WHERE shipment_id=?", String.class, shipment.id()));
+        } finally {
+            fakeShippo.enabled = false;
+        }
+    }
+
     private void offer(UUID shipmentId, String rateId, long amount, String currency, String expiresIn) {
         jdbc.update("INSERT INTO shipment_label_rate_offers(shipment_id,provider_key,provider_rate_id,"
                 + "carrier_name,service_name,amount_minor,currency_code,offered_at,expires_at)"
