@@ -558,16 +558,16 @@ class TicketingIntegrationTest {
 
     @Test
     void refundPolicyIsEnforcedForBuyers() throws Exception {
-        UUID type = ticketType("20.00", 10);
-        OrderView order = payViaWebhook(buy(buyer, type, 1, null));
-        setup.updateSettings(organizer, eventId, new SettingsCommand(true, "EUR", null,
-                "NO_REFUNDS", null));
-        assertEquals("REFUND_NOT_ALLOWED",
-                code(() -> refunds.requestByBuyer(buyer, order.id(), null, "please")));
+        // The event starts in 72h; a 96h cutoff has already passed.
         setup.updateSettings(organizer, eventId, new SettingsCommand(true, "EUR", null,
                 "REFUND_UNTIL_CUTOFF", 96));
+        UUID type = ticketType("20.00", 10);
+        OrderView order = payViaWebhook(buy(buyer, type, 1, null));
         assertEquals("REFUND_WINDOW_CLOSED",
                 code(() -> refunds.requestByBuyer(buyer, order.id(), null, "please")));
+        // Buyers keep the terms they bought under: the policy cannot change after a sale.
+        assertEquals("REFUND_POLICY_LOCKED", code(() -> setup.updateSettings(organizer, eventId,
+                new SettingsCommand(true, "EUR", null, "NO_REFUNDS", null))));
         // admin override bypasses the policy and also returns the buyer's booking fee
         var r = refunds.createByAdmin(admin, order.id(), null, "Goodwill");
         assertEquals("PROCESSED", r.get(0).status());

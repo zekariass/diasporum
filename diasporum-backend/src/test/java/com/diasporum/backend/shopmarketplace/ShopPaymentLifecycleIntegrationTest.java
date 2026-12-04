@@ -831,6 +831,17 @@ class ShopPaymentLifecycleIntegrationTest {
     }
 
     @Test
+    void lateTrackingEventsNeverMoveAShipmentBackwards() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        UUID shipmentId = jdbc.queryForObject("SELECT id FROM shipments WHERE seller_order_id=?", UUID.class, so);
+        sellerOrders.addTrackingEvent(sellerUser, shopId, so, shipmentId, "DELIVERED", null);
+        sellerOrders.addTrackingEvent(sellerUser, shopId, so, shipmentId, "IN_TRANSIT", null);
+        assertEquals("DELIVERED", jdbc.queryForObject("SELECT status FROM shipments WHERE id=?", String.class,
+                shipmentId));
+    }
+
+    @Test
     void shipmentActionsAreScopedToTheOwningShop() {
         UUID orderId = dispatchedOrder();
         UUID so = sellerOrder(orderId);

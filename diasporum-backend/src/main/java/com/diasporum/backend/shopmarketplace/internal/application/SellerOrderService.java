@@ -64,6 +64,19 @@ public class SellerOrderService {
     /** How long a rate shown to the seller can be used to buy a label. */
     static final java.time.Duration LABEL_RATE_OFFER_TTL = java.time.Duration.ofHours(1);
 
+    /**
+     * Shipment status may only move forward (PAY-P2-17). Delivered and cancelled shipments are
+     * final; a failure state can follow any in-flight state but nothing can follow a failure.
+     * Binds the new status twice.
+     */
+    private static final String FORWARD_ONLY = " AND status NOT IN ('CANCELLED','DELIVERED')"
+            + " AND (?::text IN ('FAILED','RETURNED_TO_SENDER','LOST') OR " + rank("status") + " < " + rank("?::text") + ")";
+
+    private static String rank(String expr) {
+        return "(CASE " + expr + " WHEN 'LABEL_PENDING' THEN 0 WHEN 'LABEL_CREATED' THEN 1 WHEN 'READY_TO_DISPATCH'"
+                + " THEN 2 WHEN 'IN_TRANSIT' THEN 3 WHEN 'OUT_FOR_DELIVERY' THEN 4 WHEN 'DELIVERED' THEN 5 ELSE 6 END)";
+    }
+
     public SellerOrderService(ShopSupport support, SellerAccessPolicy policy, OrderService orders,
             OrderLifecycleService lifecycle, ShippingQuoteService quotes, List<ShippingProvider> providers,
             ShopProperties properties, CatalogQueryService catalog, LedgerService ledger) {
@@ -567,7 +580,7 @@ public class SellerOrderService {
         };
         if (mapped != null) {
             jdbc.update("UPDATE shipments SET status=?,delivered_at=CASE WHEN 'DELIVERED'=? THEN now() ELSE delivered_at END,"
-                    + "updated_at=now() WHERE id=?", mapped, mapped, shipmentId);
+                    + "updated_at=now() WHERE id=?" + FORWARD_ONLY, mapped, mapped, shipmentId, mapped, mapped);
             refreshDispatchState(sellerOrderId);
             lifecycle.refreshParentStatus(jdbc.queryForObject("SELECT order_id FROM seller_orders WHERE id=?",
                     UUID.class, sellerOrderId));
@@ -611,9 +624,10 @@ public class SellerOrderService {
             case "UNKNOWN" -> null;
             default -> null;
         };
-        if (mapped != null) {
-            jdbc.update("UPDATE shipments SET status=?,delivered_at=CASE WHEN ?='DELIVERED' THEN COALESCE(delivered_at,now()) "
-                    + "ELSE delivered_at END,updated_at=now() WHERE id=? AND status<>'CANCELLED'", mapped, mapped, shipmentId);
+        // Carrier events arrive out of order; a late one must never move a shipment backwards.
+        if (mapped != null && jdbc.update("UPDATE shipments SET status=?,delivered_at=CASE WHEN ?='DELIVERED' "
+                + "THEN COALESCE(delivered_at,now()) ELSE delivered_at END,updated_at=now() WHERE id=?" + FORWARD_ONLY,
+                mapped, mapped, shipmentId, mapped, mapped) == 1) {
             UUID sellerOrderId = jdbc.queryForObject("SELECT seller_order_id FROM shipments WHERE id=?", UUID.class,
                     shipmentId);
             refreshDispatchState(sellerOrderId);
