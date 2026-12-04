@@ -288,6 +288,9 @@ public class TicketOrderService {
         if (order.paymentProviderId() != null) {
             Intent intent = gateway.cancel(order.paymentProviderId());
             if (intent.succeeded()) {
+                if (!TicketFulfilmentService.amountMatches(order, intent)) {
+                    throw conflict("PAYMENT_AMOUNT_MISMATCH");
+                }
                 fulfilment.confirmPaid(orderId, "SYSTEM", null);
                 throw conflict("ORDER_ALREADY_PAID");
             }

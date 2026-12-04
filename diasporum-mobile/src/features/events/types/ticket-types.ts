@@ -357,7 +357,8 @@ export type ScanOutcome =
   | "REFUNDED"
   | "CANCELLED"
   | "EXPIRED"
-  | "TRANSFERRED";
+  | "TRANSFERRED"
+  | "REFUND_PENDING";
 
 /** POST /api/v1/tickets/check-in body (and batch items). */
 export interface TicketScan {

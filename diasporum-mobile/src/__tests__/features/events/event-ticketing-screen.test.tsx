@@ -130,7 +130,9 @@ describe("EventTicketingScreen", () => {
     expect(screen.getByText(/Choose the currency/)).toBeTruthy();
     expect(mockClient.put).not.toHaveBeenCalled();
 
-    await fireEvent.press(screen.getByLabelText("GBP"));
+    // Currency is picked from an option sheet opened by the "Currency" field.
+    await fireEvent.press(screen.getByRole("button", { name: "Currency" }));
+    await fireEvent.press(await screen.findByRole("radio", { name: "GBP" }));
     await fireEvent.press(screen.getByLabelText("Save settings"));
     expect(mockClient.put).toHaveBeenCalledWith(
       "/api/v1/events/e1/ticketing",

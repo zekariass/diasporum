@@ -29,7 +29,10 @@ public class TicketCheckInService {
     private static final String FIND = "SELECT id,event_id,status FROM issued_tickets"
             + " WHERE qr_payload=? OR ticket_code=? LIMIT 1";
     private static final String CHECK_IN = "UPDATE issued_tickets SET status='CHECKED_IN',"
-            + "checked_in_at=?,checked_in_by_user_id=?,updated_at=now() WHERE id=? AND status='VALID'";
+            + "checked_in_at=?,checked_in_by_user_id=?,updated_at=now() WHERE id=? AND status='VALID'"
+            // A ticket being refunded must not also get its holder in (PAY-P2-2).
+            + " AND NOT EXISTS (SELECT 1 FROM ticket_refunds r WHERE r.issued_ticket_id=issued_tickets.id"
+            + " AND r.status IN ('PENDING','APPROVED','PROCESSING'))";
     private static final String LOG = "INSERT INTO ticket_check_ins(issued_ticket_id,"
             + "scanned_by_user_id,scan_result,scanned_at,device_id,latitude,longitude,"
             + "is_offline_scan,synced_at,notes) VALUES(?,?,?,?,?,?,?,?,?,?)";
@@ -100,6 +103,7 @@ public class TicketCheckInService {
             String status = jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
                     String.class, ticketId);
             result = switch (status) {
+                case "VALID" -> "REFUND_PENDING";
                 case "CHECKED_IN" -> "ALREADY_CHECKED_IN";
                 case "REFUNDED", "CANCELLED", "EXPIRED", "TRANSFERRED" -> status;
                 default -> "INVALID";

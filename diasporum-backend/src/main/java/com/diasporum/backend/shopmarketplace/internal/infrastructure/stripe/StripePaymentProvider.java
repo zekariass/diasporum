@@ -103,7 +103,11 @@ public class StripePaymentProvider implements PaymentProvider {
             if (paymentIntent != null) {
                 charge = str(call("GET", "/v1/payment_intents/" + paymentIntent, null, null).get("latest_charge"));
             }
-            return new CheckoutStatus("PAID", paymentIntent, charge, null, null);
+            Object total = session.get("amount_total");
+            Long amount = total instanceof Number n ? n.longValue() : null;
+            String currency = str(session.get("currency"));
+            return new CheckoutStatus("PAID", paymentIntent, charge, null, null, amount,
+                    currency == null ? null : currency.toUpperCase());
         }
         if ("expired".equals(status)) {
             return new CheckoutStatus("EXPIRED", paymentIntent, null, "checkout_expired", "Payment window expired");
@@ -183,7 +187,7 @@ public class StripePaymentProvider implements PaymentProvider {
             Map<String, Object> transfer = call("POST", "/v1/transfers", form, idempotencyKey);
             return new TransferResult(str(transfer.get("id")), "SUCCEEDED", null);
         } catch (ProviderException e) {
-            return new TransferResult(null, "FAILED", errorCode(e));
+            return new TransferResult(null, "FAILED", transferFailureCode(e));
         }
     }
 
@@ -211,8 +215,23 @@ public class StripePaymentProvider implements PaymentProvider {
             Map<String, Object> reversal = call("POST", "/v1/transfers/" + transferId + "/reversals", form, idempotencyKey);
             return new TransferResult(str(reversal.get("id")), "SUCCEEDED", null);
         } catch (ProviderException e) {
-            return new TransferResult(null, "FAILED", errorCode(e));
+            return new TransferResult(null, "FAILED", transferFailureCode(e));
         }
+    }
+
+    /**
+     * Money-moving calls must not be declared failed when Stripe may still complete them.
+     * 409 (idempotency key in use: the same request is executing), 429 (rate limited) and
+     * any 5xx, with or without an error code, leave the outcome unknown; they are reported
+     * as PROVIDER_UNCERTAIN so the caller retries with the same idempotency key instead of
+     * releasing the reservation and paying again under a new key (PAY-P2-1).
+     */
+    public static String transferFailureCode(ProviderException e) {
+        int status = e.status();
+        if (status == 409 || status == 429 || status >= 500 || status <= 0) {
+            return "PROVIDER_UNCERTAIN";
+        }
+        return errorCode(e);
     }
 
     private static String errorCode(ProviderException e) {

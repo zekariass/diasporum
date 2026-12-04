@@ -561,6 +561,26 @@ class ShopPaymentLifecycleIntegrationTest {
     }
 
     @Test
+    void chargebackDuringTheHoldKeepsSellerEarningsHeld() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        String charge = jdbc.queryForObject("SELECT provider_charge_id FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId);
+        provider.registerEvent("evt_hold", "charge.dispute.created", null, Map.of("id", "dp_hold", "charge", charge,
+                "amount", 4500, "currency", "usd"));
+        payments.handleWebhook("evt_hold", "valid");
+
+        deliveredDaysAgo(so, 8); // past the 7-day hold
+        assertEquals(0, lifecycle.releaseDueEarnings());
+        assertEquals(4500, balance("SELLER.PENDING"));
+
+        provider.registerEvent("evt_hold_won", "charge.dispute.closed", null, Map.of("id", "dp_hold", "status", "won"));
+        payments.handleWebhook("evt_hold_won", "valid");
+        assertEquals(1, lifecycle.releaseDueEarnings());
+    }
+
+    @Test
     void categoryCommissionRuleOnlyAppliesToItsOwnCategory() {
         UUID otherCategory = UUID.randomUUID();
         jdbc.update("INSERT INTO product_categories(id,category_key,is_active) VALUES(?,?,true)", otherCategory,
@@ -835,6 +855,31 @@ class ShopPaymentLifecycleIntegrationTest {
         pay(secondOrder);
         assertEquals(404, assertThrows(ResponseStatusException.class, () -> sellerOrders.addTrackingEvent(sellerUser,
                 shopId, sellerOrder(secondOrder), shipmentId, "DELIVERED", null)).getStatusCode().value());
+    }
+
+    @Test
+    void paymentWithAMismatchedCollectedAmountIsFlaggedNotFulfilled() {
+        UUID orderId = placeOrder(1);
+        String checkoutId = checkoutId(orderId);
+        long expected = jdbc.queryForObject("SELECT amount_minor FROM marketplace_payments WHERE order_id=?",
+                Long.class, orderId);
+        String currency = jdbc.queryForObject("SELECT currency_code::text FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId).trim();
+        provider.markPaidWithAmount(checkoutId, expected - 1, currency);
+        payments.reconcilePayment(orderId);
+
+        assertEquals("AMOUNT_MISMATCH", jdbc.queryForObject("SELECT failure_code FROM marketplace_payments"
+                + " WHERE order_id=?", String.class, orderId));
+        assertEquals("PAYMENT_PENDING", jdbc.queryForObject("SELECT status FROM orders WHERE id=?",
+                String.class, orderId));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions"
+                + " WHERE order_id=?", Integer.class, orderId));
+
+        // The exact amount still settles normally.
+        provider.markPaidWithAmount(checkoutId, expected, currency);
+        payments.reconcilePayment(orderId);
+        assertEquals("SUCCEEDED", jdbc.queryForObject("SELECT status FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId));
     }
 
     @Test

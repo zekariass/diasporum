@@ -90,10 +90,37 @@ public class TicketRefundService {
             throw notFound("ORDER_NOT_FOUND");
         }
         TicketedEvent e = access.requireEvent(order.eventId());
-        if (!e.cancelled()) {
-            requirePolicyAllows(e);
+        if (e.cancelled()) {
+            // The event will not happen: the buyer is owed the full amount, fee included,
+            // without waiting for the organiser to approve.
+            String why = reason == null || reason.isBlank() ? "Event cancelled" : reason;
+            return create(order, ticketIds, "EVENT_CANCELLED", why, buyer).stream()
+                    .map(r -> process(r.id())).toList();
         }
+        requirePolicyAllows(e);
         return create(order, ticketIds, "BUYER_REQUESTED", reason, buyer);
+    }
+
+    /**
+     * Refunds every still-valid ticket of one order on a cancelled event (system initiated,
+     * fee included). Safe to repeat: tickets already refunded or with an open refund are
+     * skipped. Returns the refunds created.
+     */
+    public List<RefundView> refundCancelledOrder(UUID orderId) {
+        OrderRow order = store.requireOrder(orderId);
+        TicketedEvent e = access.requireEvent(order.eventId());
+        if (!e.cancelled()) {
+            throw conflict("EVENT_NOT_CANCELLED");
+        }
+        List<UUID> refundable = jdbc.queryForList("SELECT t.id FROM issued_tickets t"
+                + " JOIN ticket_order_items i ON i.id=t.order_item_id WHERE i.order_id=? AND t.status='VALID'"
+                + " AND NOT EXISTS (SELECT 1 FROM ticket_refunds r WHERE r.issued_ticket_id=t.id"
+                + " AND r.status IN ('PENDING','APPROVED','PROCESSING'))", UUID.class, orderId);
+        if (refundable.isEmpty()) {
+            return List.of();
+        }
+        return create(order, refundable, "EVENT_CANCELLED", "Event cancelled by the organiser", null)
+                .stream().map(r -> process(r.id())).toList();
     }
 
     /** Organiser-initiated or event-cancelled refunds; auto-approved and sent immediately. */
@@ -190,7 +217,7 @@ public class TicketRefundService {
                         "refund:" + ticketId + ":" + (attempts == null ? 0 : attempts), actor,
                         "APPROVED".equals(status) ? actor : null, status));
             }
-            recomputeOrder(order.id(), actor, sourceFor(type), why);
+            recomputeOrder(order.id(), actor, actor == null ? "SYSTEM" : sourceFor(type), why);
             return out;
         });
         return ids.stream().map(this::view).toList();

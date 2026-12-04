@@ -48,11 +48,13 @@ public class TicketPaymentWebhookService {
     private final TicketOrderService orders;
     private final TicketFulfilmentService fulfilment;
     private final TicketRefundService refunds;
+    private final TicketDisputeService disputes;
 
     public TicketPaymentWebhookService(JdbcTemplate jdbc, org.springframework.transaction.PlatformTransactionManager txManager,
             StripeWebhookVerifier verifier, TicketPaymentGateway gateway, TicketOrderStore store,
             TicketOrderService orders, TicketFulfilmentService fulfilment,
-            TicketRefundService refunds) {
+            TicketRefundService refunds, TicketDisputeService disputes) {
+        this.disputes = disputes;
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txManager);
         this.verifier = verifier;
@@ -114,8 +116,14 @@ public class TicketPaymentWebhookService {
             case "payment_intent.canceled" -> paymentCanceled(objectId);
             case "refund.created", "refund.updated", "refund.failed" -> refundUpdated(List.of(objectId));
             case "charge.refunded" -> refundUpdated(chargeRefundIds(object));
+            case "charge.dispute.created" -> fromDispute(disputes.opened(object));
+            case "charge.dispute.closed" -> fromDispute(disputes.closed(object));
             default -> Result.ignored("unhandled event type");
         };
+    }
+
+    private static Result fromDispute(TicketDisputeService.Outcome o) {
+        return new Result(o.status(), o.orderId(), null, o.detail());
     }
 
     private Result paymentSucceeded(String paymentIntentId) {
@@ -128,7 +136,7 @@ public class TicketPaymentWebhookService {
             return new Result("IGNORED", order.id(), null, "intent status " + intent.status());
         }
         long expected = TicketMoney.toMinor(order.totalAmount(), order.currencyCode());
-        if (intent.amountMinor() != expected || !order.currencyCode().equalsIgnoreCase(intent.currency())) {
+        if (!TicketFulfilmentService.amountMatches(order, intent)) {
             log.error("Ticket order {} amount mismatch: expected {} {}, provider {} {}", order.id(),
                     expected, order.currencyCode(), intent.amountMinor(), intent.currency());
             return new Result("FAILED", order.id(), null, "AMOUNT_MISMATCH");

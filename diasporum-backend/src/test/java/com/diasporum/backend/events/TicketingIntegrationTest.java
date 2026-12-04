@@ -2,6 +2,7 @@ package com.diasporum.backend.events;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -576,6 +577,87 @@ class TicketingIntegrationTest {
                 code(() -> refunds.createByAdmin(organizer, order.id(), null, "x")));
     }
 
+    @Test
+    void cancelledEventRefundsEveryBuyerAndHoldsPayoutsUntilSettled() throws Exception {
+        if ("DRAFT".equals(jdbc.queryForObject("SELECT status FROM events WHERE id=?", String.class, eventId))) {
+            events.publish(organizer, eventId);
+        }
+        UUID type = ticketType("20.00", 10);
+        OrderView first = payViaWebhook(buy(buyer, type, 2, null));
+        OrderView second = payViaWebhook(buy(buyer2, type, 1, null));
+        var account = payoutAccounts.create(organizer, new AccountCommand(null, "BANK_ACCOUNT",
+                dest, "EUR", "Gala Org", null, "DE89370400440532013000", null,
+                Map.of("swift_code", "COBADEFFXXX"), null, null, null, true));
+
+        // Sold tickets: the event can be cancelled, never deleted out from under buyers.
+        assertEquals("EVENT_HAS_TICKETS", code(() -> events.delete(organizer, eventId)));
+
+        events.cancel(organizer, eventId, "Venue flooded");
+        assertEquals("PAYOUT_BLOCKED_EVENT_CANCELLED",
+                code(() -> payouts.request(organizer, eventId, account.id(), "after-cancel")));
+
+        // A buyer asking on a cancelled event is refunded at once, booking fee included.
+        var own = refunds.requestByBuyer(buyer2, second.id(), null, null);
+        assertEquals(1, own.size());
+        assertEquals("EVENT_CANCELLED", own.get(0).refundType());
+        assertEquals("PROCESSED", own.get(0).status());
+        assertMoney("22.50", own.get(0).refundAmount());
+
+        // The worker refunds everyone else; running it again changes nothing.
+        jobs.run();
+        jobs.run();
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM issued_tickets WHERE event_id=?"
+                + " AND status='VALID'", Integer.class, eventId));
+        assertEquals(3, jdbc.queryForObject("SELECT count(*) FROM ticket_refunds"
+                + " WHERE refund_type='EVENT_CANCELLED' AND status='PROCESSED'", Integer.class));
+        assertEquals("REFUNDED", orders.order(buyer, first.id()).status());
+
+        // Nothing is owed any more, so the cancellation no longer blocks; the empty balance does.
+        String reason = code(() -> payouts.request(organizer, eventId, account.id(), "settled"));
+        assertNotEquals("PAYOUT_BLOCKED_EVENT_CANCELLED", reason);
+    }
+
+    private void disputeWebhook(String type, String disputeId, String paymentIntent, String status)
+            throws Exception {
+        deliver("{\"id\":\"evt_" + UUID.randomUUID() + "\",\"type\":\"" + type + "\",\"data\":"
+                + "{\"object\":{\"id\":\"" + disputeId + "\",\"payment_intent\":\"" + paymentIntent
+                + "\",\"amount\":2250,\"currency\":\"eur\",\"reason\":\"fraudulent\","
+                + "\"status\":\"" + status + "\"}}}", true);
+    }
+
+    @Test
+    void chargebackCancelsTicketsDebitsTheOrganiserAndHoldsPayouts() throws Exception {
+        UUID type = ticketType("20.00", 10);
+        OrderView order = payViaWebhook(buy(buyer, type, 1, null));
+        String pi = jdbc.queryForObject("SELECT payment_provider_id FROM ticket_orders WHERE id=?",
+                String.class, order.id());
+        var account = payoutAccounts.create(organizer, new AccountCommand(null, "BANK_ACCOUNT",
+                dest, "EUR", "Gala Org", null, "DE89370400440532013000", null,
+                Map.of("swift_code", "COBADEFFXXX"), null, null, null, true));
+        moveEventEnd(4);
+        BigDecimal before = balance();
+
+        disputeWebhook("charge.dispute.created", "dp_test_1", pi, "needs_response");
+        disputeWebhook("charge.dispute.created", "dp_test_1", pi, "needs_response"); // replay
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
+                String.class, order.tickets().get(0).id()));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM ticket_organiser_ledger"
+                + " WHERE entry_type='DISPUTE'", Integer.class));
+        assertMoney("0", balance());
+        assertEquals("PAYOUT_BLOCKED_OPEN_DISPUTE",
+                code(() -> payouts.request(organizer, eventId, account.id(), "during-dispute")));
+
+        disputeWebhook("charge.dispute.closed", "dp_test_1", pi, "won");
+        assertEquals("VALID", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
+                String.class, order.tickets().get(0).id()));
+        assertMoney(before.toPlainString(), balance());
+        assertEquals("WON", jdbc.queryForObject("SELECT status FROM ticket_disputes"
+                + " WHERE provider_dispute_id='dp_test_1'", String.class));
+        jdbc.update("UPDATE ticket_fee_configurations SET min_payout_amount=100");
+        assertEquals("PAYOUT_BELOW_MINIMUM",
+                code(() -> payouts.request(organizer, eventId, account.id(), "after-dispute-min")));
+    }
+
     // =================== payouts ===================
 
     @Test
@@ -741,6 +823,25 @@ class TicketingIntegrationTest {
     }
 
     // =================== check-in ===================
+
+    @Test
+    void ticketWithARefundInProgressCannotBeCheckedIn() throws Exception {
+        UUID type = ticketType("20.00", 10);
+        OrderView order = payViaWebhook(buy(buyer, type, 1, null));
+        var ticket = order.tickets().get(0);
+        var requested = refunds.requestByBuyer(buyer, order.id(), null, "Can't attend");
+        assertEquals("PENDING", requested.get(0).status());
+
+        var blocked = checkIns.checkIn(organizer, new Scan(ticket.qrPayload(), null, eventId, "door-1",
+                null, null, null, null));
+        assertEquals("REFUND_PENDING", blocked.scanResult());
+        assertEquals("VALID", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
+                String.class, ticket.id()));
+
+        refunds.reject(organizer, requested.get(0).id(), "Policy");
+        assertEquals("VALID", checkIns.checkIn(organizer, new Scan(ticket.qrPayload(), null, eventId,
+                "door-1", null, null, null, null)).scanResult());
+    }
 
     @Test
     void checkInIsIdempotentAndEveryScanIsLogged() {

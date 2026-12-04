@@ -237,17 +237,17 @@ describe("PollCard results and lifecycle", () => {
 
     expect(screen.getByText("0 voters · 0 votes")).toBeTruthy();
     expect(screen.getByText("No votes yet.")).toBeTruthy();
-    expect(screen.getAllByText("0 · 0.0%")).toHaveLength(3);
+    expect(screen.getAllByText("0%")).toHaveLength(3);
 
     await rerender(
       <PollCard poll={makePoll({ totalVoters: 2, totalVotes: 4 })} />,
     );
     expect(screen.getByText("2 voters · 4 votes")).toBeTruthy();
-    expect(screen.getAllByText("1 · 50.0%")).toHaveLength(2);
+    expect(screen.getAllByText("50%")).toHaveLength(2);
     expect(
       screen
         .getAllByLabelText(/Hall|Park|Library/)
-        .filter((el) => el.props.accessibilityValue?.text === "50.0 percent"),
+        .filter((el) => el.props.accessibilityValue?.text === "50 percent"),
     ).toHaveLength(2);
   });
 
