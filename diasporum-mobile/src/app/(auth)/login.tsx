@@ -41,6 +41,14 @@ export default function LoginScreen() {
     void isAppleSignInAvailable().then(setAppleAvailable);
   }, []);
 
+  // An unverified account is sent to the verification screen, where the link can be resent.
+  useEffect(() => {
+    if (state.errorCode === 'EMAIL_NOT_VERIFIED') {
+      router.push({ pathname: '/(auth)/verify-email', params: { email: email.trim() } } as never);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.errorCode]);
+
   const valid = isValidEmail(email) && password.length > 0;
   const submit = () => {
     if (valid && !state.isLoading) void loginWithPassword(email, password);

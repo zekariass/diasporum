@@ -10,6 +10,7 @@ export type AuthErrorCode =
   | 'AUTH_FAILED'
   | 'INVALID_CREDENTIALS'
   | 'ACCOUNT_RESTRICTED'
+  | 'EMAIL_NOT_VERIFIED'
   | 'PROVIDER_TOKEN_INVALID'
   | 'EMAIL_TAKEN'
   | 'TOKEN_EXCHANGE_FAILED'
@@ -27,6 +28,7 @@ const USER_MESSAGES: Record<AuthErrorCode, string> = {
   AUTH_FAILED: 'Sign-in failed. Please try again.',
   INVALID_CREDENTIALS: 'Incorrect email or password.',
   ACCOUNT_RESTRICTED: 'This account is restricted. Please contact support.',
+  EMAIL_NOT_VERIFIED: 'Confirm your email address first — we sent you a link.',
   PROVIDER_TOKEN_INVALID: 'Provider sign-in could not be verified. Please try again.',
   EMAIL_TAKEN: 'An account with this email already exists.',
   TOKEN_EXCHANGE_FAILED: 'Could not complete sign-in. Please try again.',

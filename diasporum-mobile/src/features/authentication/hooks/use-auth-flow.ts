@@ -22,6 +22,8 @@ import * as authService from '@/core/auth/auth-service';
 export interface FlowState {
   isLoading: boolean;
   error: string | null;
+  /** Machine code of the last failure, e.g. EMAIL_NOT_VERIFIED. */
+  errorCode: string | null;
 }
 
 function toMessage(e: unknown): string {
@@ -39,22 +41,22 @@ function toMessage(e: unknown): string {
 export function useAuthFlow() {
   const auth = useAuth();
   const api = useMemo(() => createAuthApi(createApiClient({ authContext: auth })), [auth]);
-  const [state, setState] = useState<FlowState>({ isLoading: false, error: null });
+  const [state, setState] = useState<FlowState>({ isLoading: false, error: null, errorCode: null });
 
   const run = useCallback(
     async (fn: () => Promise<void>) => {
-      setState((s) => (s.isLoading ? s : { isLoading: true, error: null }));
+      setState((s) => (s.isLoading ? s : { isLoading: true, error: null, errorCode: null }));
       try {
         await fn();
-        setState({ isLoading: false, error: null });
+        setState({ isLoading: false, error: null, errorCode: null });
         return true;
       } catch (e) {
         if (AuthError.isAuthError(e) && e.code === 'AUTH_CANCELLED') {
-          setState({ isLoading: false, error: null });
+          setState({ isLoading: false, error: null, errorCode: null });
         } else {
           // Surface the real error in Metro — the UI only gets a safe message.
           console.warn('[auth] flow failed', e);
-          setState({ isLoading: false, error: toMessage(e) });
+          setState({ isLoading: false, error: toMessage(e), errorCode: AuthError.isAuthError(e) ? e.code : null });
         }
         return false;
       }
@@ -108,7 +110,7 @@ export function useAuthFlow() {
     [api, run]
   );
 
-  const clearError = useCallback(() => setState((s) => ({ ...s, error: null })), []);
+  const clearError = useCallback(() => setState((s) => ({ ...s, error: null, errorCode: null })), []);
 
   return {
     state,

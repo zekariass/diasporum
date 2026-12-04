@@ -119,28 +119,27 @@ describe("Register", () => {
     expect(screen.getByLabelText("A letter: met")).toBeTruthy();
   });
 
-  it("registers, remembers the name and signs straight in", async () => {
+  it("registers, remembers the name and asks the user to verify their email", async () => {
     mockFlow.register.mockResolvedValue(true);
-    mockFlow.loginWithPassword.mockResolvedValue(true);
     await wrap(<RegisterScreen />);
-    await fill("Abel Tesfaye", "abel@example.com", "secret123");
+    await fill("Abel Tesfaye", " abel@example.com ", "secret123");
     await fireEvent.press(screen.getByLabelText("Create account"));
-    expect(mockFlow.register).toHaveBeenCalledWith("abel@example.com", "secret123");
-    expect(mockFlow.loginWithPassword).toHaveBeenCalledWith("abel@example.com", "secret123");
+    expect(mockFlow.register).toHaveBeenCalledWith(" abel@example.com ", "secret123");
     expect(pendingRegistrationName()).toBe("Abel Tesfaye");
-    expect(mockRouter.replace).not.toHaveBeenCalled();
-  });
-
-  it("falls back to Log in with the email filled when auto sign-in fails", async () => {
-    mockFlow.register.mockResolvedValue(true);
-    mockFlow.loginWithPassword.mockResolvedValue(false);
-    await wrap(<RegisterScreen />);
-    await fill("Abel", " abel@example.com ", "secret123");
-    await fireEvent.press(screen.getByLabelText("Create account"));
+    // Email verification is mandatory: no automatic sign-in.
+    expect(mockFlow.loginWithPassword).not.toHaveBeenCalled();
     expect(mockRouter.replace).toHaveBeenCalledWith({
-      pathname: "/(auth)/login",
+      pathname: "/(auth)/verify-email",
       params: { email: "abel@example.com" },
     });
+  });
+
+  it("stays on the form when registration fails", async () => {
+    mockFlow.register.mockResolvedValue(false);
+    await wrap(<RegisterScreen />);
+    await fill("Abel", "abel@example.com", "secret123");
+    await fireEvent.press(screen.getByLabelText("Create account"));
+    expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 });
 
@@ -152,6 +151,16 @@ describe("Login", () => {
     await fireEvent.changeText(screen.getByLabelText("Password"), "secret123");
     await fireEvent.press(screen.getByLabelText("Log in"));
     expect(mockFlow.loginWithPassword).toHaveBeenCalledWith("abel@example.com", "secret123");
+  });
+
+  it("sends an unverified account to the verification screen", async () => {
+    mockParams = { email: "abel@example.com" };
+    mockFlow.state = { isLoading: false, error: "Confirm your email address first.", errorCode: "EMAIL_NOT_VERIFIED" };
+    await wrap(<LoginScreen />);
+    expect(mockRouter.push).toHaveBeenCalledWith({
+      pathname: "/(auth)/verify-email",
+      params: { email: "abel@example.com" },
+    });
   });
 
   it("shows the flow error in a dismissible banner", async () => {

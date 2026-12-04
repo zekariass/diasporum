@@ -93,7 +93,11 @@ export async function loginWithPassword(
     password,
   });
   if (status === 401) throw new AuthError('INVALID_CREDENTIALS');
-  if (status === 403) throw new AuthError('ACCOUNT_RESTRICTED');
+  if (status === 403) {
+    // Mandatory email verification: the backend answers 403 EMAIL_NOT_VERIFIED.
+    const code = (data as unknown as { code?: string } | null)?.code;
+    throw new AuthError(code === 'EMAIL_NOT_VERIFIED' ? 'EMAIL_NOT_VERIFIED' : 'ACCOUNT_RESTRICTED');
+  }
   if (status !== 200 || !data) throw new AuthError('AUTH_FAILED', `HTTP ${status}`);
   const tokens = authResponseToTokens(data);
   await storage.saveTokens(tokens);

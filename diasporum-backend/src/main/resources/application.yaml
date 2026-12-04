@@ -74,11 +74,19 @@ diasporum:
     apple:
       client-id: ${DIASPORUM_APPLE_CLIENT_ID:}
   mail:
-    # Delivery provider: "local" (log-only, dev/tests) or "smtp". Empty → no
+    # Delivery provider: "local" (log-only, dev/tests), "smtp" or "zeptomail". Empty → no
     # EmailService bean exists → startup fails rather than silently logging
     # verification/reset links in production.
     provider: ${DIASPORUM_MAIL_PROVIDER:}
     from: ${DIASPORUM_MAIL_FROM:no-reply@diasporum.local}
+    from-name: ${DIASPORUM_MAIL_FROM_NAME:Diasporum}
+    # Provider "zeptomail": Zoho ZeptoMail HTTP send API. The token is the mail agent's
+    # Send Mail token (without the "Zoho-enczapikey" prefix). The bounce address must be
+    # a verified Return-Path address of the agent's domain (optional).
+    zeptomail:
+      api-url: ${DIASPORUM_ZEPTOMAIL_API_URL:https://cpaas.zoho.com/v1.1/email}
+      token: ${DIASPORUM_ZEPTOMAIL_TOKEN:}
+      bounce-address: ${DIASPORUM_ZEPTOMAIL_BOUNCE_ADDRESS:}
     # Public base URL used to build verification/reset links in emails.
     app-base-url: ${DIASPORUM_APP_BASE_URL:https://app.diasporum.local}
   cors:
