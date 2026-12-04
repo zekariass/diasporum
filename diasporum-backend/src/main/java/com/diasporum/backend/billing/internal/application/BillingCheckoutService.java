@@ -71,7 +71,15 @@ public class BillingCheckoutService {
      * option from {@link #options}. */
     public record CheckoutRequest(UUID countryId, String planKey, UUID priceId,
             String billingArrangement, String billingInterval, Integer intervalCount,
-            String currencyCode, String providerKey, String method, String idempotencyKey) {
+            String currencyCode, String providerKey, String method, String idempotencyKey,
+            String payerPhone) {
+
+        public CheckoutRequest(UUID countryId, String planKey, UUID priceId,
+                String billingArrangement, String billingInterval, Integer intervalCount,
+                String currencyCode, String providerKey, String method, String idempotencyKey) {
+            this(countryId, planKey, priceId, billingArrangement, billingInterval, intervalCount,
+                    currencyCode, providerKey, method, idempotencyKey, null);
+        }
     }
 
     /** What the client must do to complete payment. */
@@ -145,7 +153,7 @@ public class BillingCheckoutService {
         Optional<UUID> replayed = purchases.orderByIdempotencyKey(userId,
                 request.idempotencyKey());
         if (replayed.isPresent()) {
-            return reinitiate(userId, countryId, replayed.get(), price, capability);
+            return reinitiate(userId, countryId, replayed.get(), price, capability, request);
         }
 
         var live = purchases.liveSubscription(userId);
@@ -167,7 +175,7 @@ public class BillingCheckoutService {
                         "subscriptionId", subscriptionId.toString()));
 
         PaymentInitiation initiation = initiate(userId, countryId, price, capability, orderId,
-                paymentId);
+                paymentId, request);
         return new CheckoutResult(orderId, paymentId, subscriptionId, capability.providerKey(),
                 initiation.status(), initiation.instructions(), initiation.details());
     }
@@ -191,7 +199,7 @@ public class BillingCheckoutService {
             }
             effective = new CheckoutRequest(request.countryId(), null, previousPrice,
                     BillingModels.PREPAID, null, null, null, request.providerKey(),
-                    request.method(), request.idempotencyKey());
+                    request.method(), request.idempotencyKey(), request.payerPhone());
         }
         if (!BillingModels.PREPAID.equals(effective.billingArrangement())) {
             throw error(HttpStatus.BAD_REQUEST, "BILLING_RENEWAL_MUST_BE_PREPAID");
@@ -372,7 +380,7 @@ public class BillingCheckoutService {
 
     /** Re-hands an existing unpaid order back to its provider, creating nothing. */
     private CheckoutResult reinitiate(UUID userId, UUID countryId, UUID orderId,
-            PriceOption price, ProviderCapability capability) {
+            PriceOption price, ProviderCapability capability, CheckoutRequest request) {
         var order = purchases.order(orderId).orElseThrow(
                 () -> error(HttpStatus.NOT_FOUND, "BILLING_ORDER_NOT_FOUND"));
         UUID paymentId = purchases.paymentOfOrder(orderId).orElseThrow(
@@ -381,21 +389,37 @@ public class BillingCheckoutService {
             return new CheckoutResult(orderId, paymentId, order.subscriptionId(),
                     capability.providerKey(), "SUCCEEDED", null, Map.of());
         }
+        // A hosted checkout page that is still valid is handed back as is: opening a second
+        // payable session for the same payment could collect twice.
+        var hosted = purchases.liveHostedCheckout(paymentId);
+        if (hosted.isPresent()) {
+            return new CheckoutResult(orderId, paymentId, order.subscriptionId(),
+                    capability.providerKey(), "REQUIRES_ACTION", null, hosted.get());
+        }
         PaymentInitiation initiation = initiate(userId, countryId, price, capability, orderId,
-                paymentId);
+                paymentId, request);
         return new CheckoutResult(orderId, paymentId, order.subscriptionId(),
                 capability.providerKey(), initiation.status(), initiation.instructions(),
                 initiation.details());
     }
 
     private PaymentInitiation initiate(UUID userId, UUID countryId, PriceOption price,
-            ProviderCapability capability, UUID orderId, UUID paymentId) {
+            ProviderCapability capability, UUID orderId, UUID paymentId, CheckoutRequest request) {
         Map<String, Object> providerConfig = providerConfig(capability.providerKey());
         PaymentProvider provider = registry.require(capability.providerKey(), providerConfig);
         var command = new CheckoutCommand(userId, countryId, countryIso2(countryId), price,
-                capability.providerKey(), null, orderId, paymentId, price.amount(),
-                price.currencyCode(), providerConfig);
-        return provider.initiate(command);
+                capability.providerKey(), request.method(), orderId, paymentId, price.amount(),
+                price.currencyCode(), providerConfig, identity.verifiedEmail(userId).orElse(null),
+                request.payerPhone());
+        PaymentInitiation initiation = provider.initiate(command);
+        Map<String, Object> details = initiation.details() == null ? Map.of() : initiation.details();
+        if (details.get(PaymentProvider.HOSTED_CHECKOUT_URL) instanceof String url) {
+            purchases.recordHostedCheckout(paymentId,
+                    (String) details.get(PaymentProvider.PROVIDER_PAYMENT_ID), url,
+                    details.get(PaymentProvider.HOSTED_CHECKOUT_EXPIRES_AT) instanceof String at
+                            ? java.time.Instant.parse(at) : null);
+        }
+        return initiation;
     }
 
     private boolean adapterUsable(ProviderCapability capability) {

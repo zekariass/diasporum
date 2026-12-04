@@ -103,7 +103,7 @@ public final class BillingModels {
     public record CheckoutCommand(UUID userId, UUID countryId, String countryIso2,
             PriceOption price, String providerKey, String method, UUID orderId,
             UUID paymentId, BigDecimal amount, String currencyCode,
-            Map<String, Object> providerConfig) {
+            Map<String, Object> providerConfig, String payerEmail, String payerPhone) {
     }
 
     /** One plan/term/provider combination offered to a specific caller. */

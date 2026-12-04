@@ -127,6 +127,68 @@ public class BillingPurchaseRepository {
                 + " WHERE id=? AND status='PENDING'", providerPaymentId, paymentId);
     }
 
+    /** Locks a payment for settlement (concurrent confirm calls, callbacks and the reconcile job). */
+    public Optional<BillingPaymentView> paymentForUpdate(UUID paymentId) {
+        return jdbc.query(PAYMENT_SELECT + " WHERE id=? FOR UPDATE",
+                BillingPurchaseRepository::paymentRow, paymentId).stream().findFirst();
+    }
+
+    public Optional<UUID> paymentByProviderPaymentId(String providerKey, String providerPaymentId) {
+        return jdbc.query("SELECT id FROM billing_payments WHERE provider_key=? AND provider_payment_id=?",
+                (rs, i) -> rs.getObject(1, UUID.class), providerKey, providerPaymentId).stream().findFirst();
+    }
+
+    /** Remembers the hosted checkout page a provider opened for a still-pending payment. */
+    public int recordHostedCheckout(UUID paymentId, String providerPaymentId, String url,
+            Instant expiresAt) {
+        return jdbc.update("UPDATE billing_payments SET provider_payment_id=COALESCE(?,provider_payment_id),"
+                + "provider_checkout_url=?,provider_checkout_expires_at=? WHERE id=? AND status='PENDING'",
+                providerPaymentId, url, expiresAt == null ? null : java.sql.Timestamp.from(expiresAt),
+                paymentId);
+    }
+
+    /** The pending payment's hosted checkout page, while it is still valid for a few minutes more. */
+    public Optional<java.util.Map<String, Object>> liveHostedCheckout(UUID paymentId) {
+        return jdbc.query("SELECT provider_checkout_url,provider_checkout_expires_at,provider_payment_id "
+                + "FROM billing_payments WHERE id=? AND status='PENDING' AND provider_checkout_url IS NOT NULL "
+                + "AND (provider_checkout_expires_at IS NULL OR provider_checkout_expires_at>now()+interval '5 minutes')",
+                (rs, i) -> {
+                    var out = new java.util.LinkedHashMap<String, Object>();
+                    out.put("paymentUrl", rs.getString(1));
+                    if (rs.getTimestamp(2) != null) {
+                        out.put("expiresAt", rs.getTimestamp(2).toInstant().toString());
+                    }
+                    if (rs.getString(3) != null) {
+                        out.put("providerPaymentId", rs.getString(3));
+                    }
+                    return (java.util.Map<String, Object>) out;
+                }, paymentId).stream().findFirst();
+    }
+
+    /** Pending payments of a provider worth asking about: old enough to have been paid, young enough to matter. */
+    public List<UUID> pendingPaymentsToReconcile(String providerKey, int limit) {
+        return jdbc.queryForList("SELECT id FROM billing_payments WHERE provider_key=? AND status='PENDING' "
+                + "AND provider_payment_id IS NOT NULL AND created_at<now()-interval '2 minutes' "
+                + "AND created_at>now()-interval '3 days' ORDER BY created_at LIMIT ?", UUID.class,
+                providerKey, limit);
+    }
+
+    /** Records a provider callback; false when the same event was already recorded. */
+    public boolean recordWebhookEvent(String providerKey, String providerEventId, String eventType,
+            String payloadJson) {
+        return jdbc.update("INSERT INTO billing_webhook_events(provider_key,provider_event_id,event_type,payload,"
+                + "attempt_count) VALUES(?,?,?,?::jsonb,1) ON CONFLICT(provider_key,provider_event_id) DO UPDATE "
+                + "SET attempt_count=billing_webhook_events.attempt_count+1 "
+                + "WHERE billing_webhook_events.status<>'PROCESSED'", providerKey, providerEventId, eventType,
+                payloadJson) > 0;
+    }
+
+    public void markWebhookEvent(String providerKey, String providerEventId, String status, String error) {
+        jdbc.update("UPDATE billing_webhook_events SET status=?,last_error=?,processed_at=CASE WHEN ?='PROCESSED' "
+                + "THEN now() END WHERE provider_key=? AND provider_event_id=?", status, error, status, providerKey,
+                providerEventId);
+    }
+
     public int markPaymentFailed(UUID paymentId, String failureCode, String failureMessage) {
         return jdbc.update("UPDATE billing_payments SET status='FAILED',failure_code=?,"
                 + "failure_message=? WHERE id=? AND status='PENDING'",

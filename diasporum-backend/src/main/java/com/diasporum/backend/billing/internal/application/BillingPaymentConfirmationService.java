@@ -1,0 +1,227 @@
+package com.diasporum.backend.billing.internal.application;
+
+import com.diasporum.backend.billing.internal.domain.BillingModels.BillingPaymentView;
+import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProvider;
+import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProvider.PaymentConfirmation;
+import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProviderRegistry;
+import com.diasporum.backend.billing.internal.infrastructure.persistence.BillingPurchaseRepository;
+import com.diasporum.backend.billing.internal.infrastructure.persistence.CountryBillingRepository;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * Settles provider-collected payments from what the provider's API says, never from the client
+ * or an unsigned callback: the app's "I'm back from checkout" call, the provider's notify
+ * callback and a reconcile job all end in {@link #confirm}, which asks the provider and then
+ * marks the payment, the order and the subscription. Idempotent and safe to run concurrently
+ * (the payment row is locked and only a PENDING payment is settled).
+ */
+@Service
+public class BillingPaymentConfirmationService {
+    private static final Logger log = LoggerFactory.getLogger(BillingPaymentConfirmationService.class);
+    private static final Pattern UUID_PREFIX = Pattern.compile(
+            "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})");
+    /** Providers whose payments are settled by asking the provider (unsigned callbacks). */
+    static final String[] PULL_PROVIDERS = {"ARIFPAY"};
+
+    private final BillingPurchaseRepository purchases;
+    private final CountryBillingRepository config;
+    private final PaymentProviderRegistry registry;
+    private final BillingSubscriptionService subscriptions;
+    private final ObjectMapper mapper;
+    private final TransactionTemplate tx;
+
+    public BillingPaymentConfirmationService(BillingPurchaseRepository purchases,
+            CountryBillingRepository config, PaymentProviderRegistry registry,
+            BillingSubscriptionService subscriptions, ObjectMapper mapper, TransactionTemplate tx) {
+        this.purchases = purchases;
+        this.config = config;
+        this.registry = registry;
+        this.subscriptions = subscriptions;
+        this.mapper = mapper;
+        this.tx = tx;
+    }
+
+    /** What the client sees after asking for a confirmation. */
+    public record PaymentState(UUID paymentId, String status, UUID subscriptionId) {
+    }
+
+    /** The app is back from the hosted checkout: confirm the caller's own payment. */
+    public PaymentState confirmForUser(UUID userId, UUID paymentId) {
+        BillingPaymentView payment = purchases.payment(paymentId).orElseThrow(
+                () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "BILLING_PAYMENT_NOT_FOUND"));
+        boolean owned = payment.orderId() != null && purchases.order(payment.orderId())
+                .map(o -> userId.equals(o.userId())).orElse(false);
+        if (!owned) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "BILLING_PAYMENT_NOT_FOUND");
+        }
+        return confirm(paymentId);
+    }
+
+    /**
+     * Asks the payment's provider for its state and settles it. A provider outage leaves the
+     * payment PENDING (the reconcile job retries).
+     */
+    public PaymentState confirm(UUID paymentId) {
+        return tx.execute(status -> {
+            BillingPaymentView payment = purchases.paymentForUpdate(paymentId).orElseThrow(
+                    () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "BILLING_PAYMENT_NOT_FOUND"));
+            if (!"PENDING".equals(payment.status())) {
+                return state(payment);
+            }
+            Optional<PaymentProvider> provider = registry.find(payment.providerKey());
+            if (provider.isEmpty()) {
+                return state(payment);
+            }
+            Optional<PaymentConfirmation> answer;
+            try {
+                answer = provider.get().retrieve(payment, providerConfig(payment.providerKey()));
+            } catch (ResponseStatusException e) {
+                log.warn("Could not confirm payment {} with {}: {}", paymentId, payment.providerKey(),
+                        e.getReason());
+                return state(payment);
+            }
+            if (answer.isEmpty()) {
+                return state(payment);
+            }
+            settle(payment, answer.get());
+            return state(purchases.payment(paymentId).orElseThrow());
+        });
+    }
+
+    private void settle(BillingPaymentView payment, PaymentConfirmation answer) {
+        switch (answer.status()) {
+            case "SUCCEEDED" -> {
+                if (answer.amount() != null && answer.amount().compareTo(payment.amount()) != 0) {
+                    // Money moved but not the amount we asked for: never activate on it; staff decide.
+                    log.error("Payment {} collected {} but {} was due; left PENDING for review",
+                            payment.id(), answer.amount(), payment.amount());
+                    purchases.audit(null, "BILLING_PAYMENT_AMOUNT_MISMATCH", "BILLING_PAYMENT", payment.id(),
+                            BillingSubscriptionService.json("collected", answer.amount().toPlainString(),
+                                    "due", payment.amount().toPlainString()));
+                    return;
+                }
+                if (purchases.markPaymentSucceeded(payment.id(), null) == 0) {
+                    return;
+                }
+                if (payment.orderId() != null) {
+                    purchases.markOrderPaid(payment.orderId());
+                    subscriptions.activateFromPaidOrder(payment.orderId(), null);
+                }
+                purchases.audit(null, "BILLING_PAYMENT_CONFIRMED", "BILLING_PAYMENT", payment.id(),
+                        BillingSubscriptionService.json("providerKey", payment.providerKey(),
+                                "providerTransactionId", answer.providerPaymentId()));
+            }
+            case "FAILED", "CANCELED" -> {
+                purchases.markPaymentFailed(payment.id(),
+                        answer.failureCode() == null ? "PROVIDER_FAILED" : answer.failureCode(),
+                        answer.failureMessage());
+                purchases.audit(null, "BILLING_PAYMENT_FAILED", "BILLING_PAYMENT", payment.id(),
+                        BillingSubscriptionService.json("providerKey", payment.providerKey(),
+                                "failureCode", answer.failureCode()));
+            }
+            default -> {
+                // Still open on the provider's side.
+            }
+        }
+    }
+
+    /**
+     * A provider callback. Its body is only used to find the payment (session id, or the payment
+     * id the nonce starts with); the outcome comes from {@link #confirm}.
+     */
+    public void onProviderCallback(String providerKey, Map<String, Object> payload) {
+        Object data = payload.get("data") instanceof Map<?, ?> m ? m : payload;
+        Map<?, ?> fields = (Map<?, ?>) data;
+        String sessionId = firstString(fields, "sessionId", "SessionId", "uuid");
+        String nonce = firstString(fields, "nonce");
+        Optional<UUID> paymentId = sessionId == null ? Optional.empty()
+                : purchases.paymentByProviderPaymentId(providerKey, sessionId);
+        if (paymentId.isEmpty() && nonce != null) {
+            Matcher m = UUID_PREFIX.matcher(nonce);
+            if (m.find()) {
+                UUID candidate = UUID.fromString(m.group(1));
+                paymentId = purchases.payment(candidate).filter(p -> providerKey.equals(p.providerKey()))
+                        .map(BillingPaymentView::id);
+            }
+        }
+        String eventId = (sessionId != null ? sessionId : String.valueOf(nonce)) + ":"
+                + Integer.toHexString(String.valueOf(payload).hashCode());
+        if (!purchases.recordWebhookEvent(providerKey, eventId, "notify", toJson(payload))) {
+            return; // already processed
+        }
+        if (paymentId.isEmpty()) {
+            purchases.markWebhookEvent(providerKey, eventId, "IGNORED", "No matching payment");
+            return;
+        }
+        PaymentState state = confirm(paymentId.get());
+        purchases.markWebhookEvent(providerKey, eventId, "PENDING".equals(state.status()) ? "RECEIVED"
+                : "PROCESSED", null);
+    }
+
+    /** Catches payments whose customer never came back to the app and whose callback was lost. */
+    @Scheduled(fixedDelayString = "${diasporum.billing.provider-reconcile-interval:PT5M}",
+            initialDelayString = "${diasporum.billing.provider-reconcile-interval:PT5M}")
+    public int reconcilePending() {
+        int settled = 0;
+        for (String providerKey : PULL_PROVIDERS) {
+            for (UUID paymentId : purchases.pendingPaymentsToReconcile(providerKey, 100)) {
+                try {
+                    if (!"PENDING".equals(confirm(paymentId).status())) {
+                        settled++;
+                    }
+                } catch (RuntimeException e) {
+                    log.warn("Reconciling payment {} failed: {}", paymentId, e.toString());
+                }
+            }
+        }
+        return settled;
+    }
+
+    private PaymentState state(BillingPaymentView payment) {
+        return new PaymentState(payment.id(), payment.status(), payment.subscriptionId());
+    }
+
+    private Map<String, Object> providerConfig(String providerKey) {
+        String json = config.providerConfig(providerKey).orElse(null);
+        if (json == null || json.isBlank()) {
+            return Map.of();
+        }
+        try {
+            return mapper.readValue(json, new TypeReference<Map<String, Object>>() { });
+        } catch (JacksonException e) {
+            return Map.of();
+        }
+    }
+
+    private String toJson(Map<String, Object> payload) {
+        try {
+            return mapper.writeValueAsString(payload);
+        } catch (JacksonException e) {
+            return "{}";
+        }
+    }
+
+    private static String firstString(Map<?, ?> fields, String... names) {
+        for (String name : names) {
+            Object v = fields.get(name);
+            if (v != null && !v.toString().isBlank()) {
+                return v.toString().trim();
+            }
+        }
+        return null;
+    }
+}

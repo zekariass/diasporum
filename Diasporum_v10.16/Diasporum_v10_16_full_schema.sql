@@ -5729,9 +5729,12 @@ CREATE TABLE public.billing_payments (
     failure_message text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     settled_at timestamp with time zone,
+    provider_checkout_url text,
+    provider_checkout_expires_at timestamp with time zone,
     CONSTRAINT billing_payments_amount_check CHECK ((amount >= (0)::numeric)),
     CONSTRAINT billing_payments_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
-    CONSTRAINT billing_payments_status_check CHECK ((status = ANY (ARRAY['PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'CANCELED'::text, 'PARTIALLY_REFUNDED'::text, 'REFUNDED'::text])))
+    CONSTRAINT billing_payments_status_check CHECK ((status = ANY (ARRAY['PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'CANCELED'::text, 'PARTIALLY_REFUNDED'::text, 'REFUNDED'::text]))),
+    CONSTRAINT ck_billing_payments_checkout_url CHECK (((provider_checkout_url IS NULL) OR (provider_checkout_url ~ '^https://'::text)))
 );
 
 
@@ -17271,6 +17274,13 @@ CREATE INDEX ix_billing_payment_proofs_submitted_by ON public.billing_payment_pr
 --
 
 CREATE INDEX ix_billing_payment_proofs_verified_by ON public.billing_payment_proofs USING btree (verified_by_user_id) WHERE (verified_by_user_id IS NOT NULL);
+
+
+--
+-- Name: ix_billing_payments_pending_provider; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_billing_payments_pending_provider ON public.billing_payments USING btree (provider_key, created_at) WHERE (status = 'PENDING'::text);
 
 
 --

@@ -261,6 +261,23 @@ diasporum:
     # How long before a term ends the one renewal reminder is sent. A new
     # purchased term re-arms the reminder.
     renewal-reminder-lead: ${DIASPORUM_BILLING_RENEWAL_REMINDER_LEAD:P7D}
+    # Pending provider-collected payments (ArifPay) are re-checked with the provider this often.
+    provider-reconcile-interval: ${DIASPORUM_BILLING_PROVIDER_RECONCILE_INTERVAL:PT5M}
+    # Where the hosted-checkout return page sends the customer back to.
+    app-return-url: ${DIASPORUM_BILLING_APP_RETURN_URL:diasporummobile://billing}
+    # ArifPay hosted checkout (Ethiopia). The adapter stays unavailable until the API key and
+    # both HTTPS URLs are set, and the provider is activated by an admin
+    # (PUT /api/v1/admin/billing/providers/ARIFPAY). Sandbox: https://gateway.arifpay.org.
+    arifpay:
+      api-key: ${DIASPORUM_ARIFPAY_API_KEY:}
+      base-url: ${DIASPORUM_ARIFPAY_BASE_URL:https://gateway.arifpay.net}
+      session-path: ${DIASPORUM_ARIFPAY_SESSION_PATH:/api/checkout/session}
+      # Public URL of GET /api/v1/billing/checkout/return
+      return-url: ${DIASPORUM_ARIFPAY_RETURN_URL:}
+      # Public URL of POST /api/v1/billing/webhooks/arifpay
+      notify-url: ${DIASPORUM_ARIFPAY_NOTIFY_URL:}
+      session-ttl: ${DIASPORUM_ARIFPAY_SESSION_TTL:PT1H}
+      lang: ${DIASPORUM_ARIFPAY_LANG:EN}
   ads:
     # MANUAL (default): submit -> PENDING_REVIEW until a platform admin approves
     # via /api/v1/admin/ads, and an admin-recorded deposit is required before
