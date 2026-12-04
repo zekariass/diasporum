@@ -16,6 +16,8 @@ import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { PollCard } from "./poll-card";
 import { OptionPicker } from "@/shared/components/option-picker";
+import { ActionSheet } from "@/shared/components/social/action-sheet";
+import { TextStyles } from "@/shared/theme/text-styles";
 import type {
   CategoryView,
   CreatePollRequest,
@@ -194,6 +196,36 @@ export function updatePollRequest(
   };
 }
 
+const POLL_LENGTHS = [
+  { label: "1 day", hours: 24 },
+  { label: "3 days", hours: 72 },
+  { label: "1 week", hours: 168 },
+];
+
+/** "No end date", "3 days", "5 hours" — time left until the closing time. */
+function lengthLabelFor(deadline: Date | null): string {
+  if (!deadline) return "No end date";
+  const ms = deadline.getTime() - Date.now();
+  if (ms <= 0) return "Ended";
+  const hours = Math.round(ms / 3_600_000);
+  if (hours < 24) return `${Math.max(1, hours)} ${hours <= 1 ? "hour" : "hours"}`;
+  const days = Math.round(hours / 24);
+  return `${days} ${days === 1 ? "day" : "days"}`;
+}
+
+function RowIcon({ name }: { name: keyof typeof Ionicons.glyphMap }) {
+  const theme = useTheme();
+  return (
+    <View style={[rowStyles.icon, { backgroundColor: theme.surface }]}>
+      <Ionicons name={name} size={18} color={theme.text} />
+    </View>
+  );
+}
+
+const rowStyles = StyleSheet.create({
+  icon: { width: 36, height: 36, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+});
+
 export function PollForm({
   value,
   onChange,
@@ -209,6 +241,8 @@ export function PollForm({
   const theme = useTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [previewVisible, setPreviewVisible] = useState(false);
+  const [lengthOpen, setLengthOpen] = useState(false);
+  const [focused, setFocused] = useState<number | null>(null);
   const [picker, setPicker] = useState<"date" | "time" | null>(null);
   const [questionTouched, setQuestionTouched] = useState(false);
   const optionRefs = useRef<(React.ComponentRef<typeof TextInput> | null)[]>(
@@ -240,16 +274,12 @@ export function PollForm({
     validDeadline
       ? `Ends ${validDeadline.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
       : "No end date",
-    value.allowMultiple ? "Multi-select" : "Single choice",
-    value.anonymousVoting ? "Anonymous" : null,
-    RESULT_VISIBILITY.find((item) => item.value === value.resultsVisibility)
-      ?.label ?? null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+    `Results: ${RESULT_VISIBILITY.find((item) => item.value === value.resultsVisibility)?.label.toLowerCase()}`,
+  ].join(" · ");
 
   /** Friendly relative hint for the chosen closing time. */
   const closingHint = validDeadline ? closingHintText(validDeadline) : null;
+  const lengthLabel = lengthLabelFor(validDeadline);
 
   const questionInvalid = questionTouched && !value.question.trim();
   const normalizedOptions = value.options.map((option) =>
@@ -303,9 +333,104 @@ export function PollForm({
         </ThemedText>
       ) : null}
 
+      {/* Question — the primary focus */}
+      <View style={styles.section}>
+        <TextInput
+          style={[styles.questionInput, { color: theme.text }]}
+          value={value.question}
+          onChangeText={(question) => update({ question })}
+          onBlur={() => setQuestionTouched(true)}
+          placeholder="Ask your community a question"
+          placeholderTextColor={theme.textMuted}
+          multiline
+          maxLength={POLL_MAX_QUESTION_LENGTH}
+          editable={!controlsDisabled}
+          accessibilityLabel="Question (required)"
+        />
+        {questionInvalid ? (
+          <ThemedText style={styles.inlineError} accessibilityRole="alert">
+            A question is required.
+          </ThemedText>
+        ) : null}
+      </View>
+
+      {/* Answer options */}
+      <View style={styles.section}>
+        {value.options.map((option, index) => {
+          const duplicate = duplicateIndexes.has(index);
+          const removable =
+            value.options.length > POLL_MIN_OPTIONS && !configurationDisabled;
+          return (
+            <View key={index} style={styles.optionBlock}>
+              <ThemedText style={TextStyles.labelSmall} themeColor="textSecondary">
+                {`Option ${index + 1}`}
+              </ThemedText>
+              <View
+                style={[
+                  styles.optionRow,
+                  { backgroundColor: theme.surface, borderColor: focused === index ? theme.brand : theme.border },
+                  duplicate && { borderColor: theme.danger },
+                ]}
+              >
+                <TextInput
+                  ref={(input) => {
+                    optionRefs.current[index] = input;
+                  }}
+                  style={[styles.optionInput, { color: theme.text }]}
+                  value={option}
+                  onChangeText={(text) =>
+                    update({
+                      options: value.options.map((current, optionIndex) =>
+                        optionIndex === index ? text : current,
+                      ),
+                    })
+                  }
+                  onFocus={() => setFocused(index)}
+                  onBlur={() => setFocused((current) => (current === index ? null : current))}
+                  placeholderTextColor={theme.textMuted}
+                  maxLength={POLL_MAX_OPTION_LENGTH}
+                  editable={!configurationDisabled}
+                  accessibilityLabel={`Option ${index + 1} (required)`}
+                />
+                {removable ? (
+                  <Pressable
+                    onPress={() =>
+                      update({
+                        options: value.options.filter((_, optionIndex) => optionIndex !== index),
+                      })
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove option ${index + 1}`}
+                    hitSlop={8}
+                  >
+                    <Ionicons name="close-circle" size={20} color={theme.textSecondary} />
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          );
+        })}
+        {duplicateIndexes.size > 0 ? (
+          <ThemedText style={styles.inlineError} accessibilityRole="alert">
+            Options must be unique.
+          </ThemedText>
+        ) : null}
+        {value.options.length < value.maxOptions && !configurationDisabled ? (
+          <Pressable
+            onPress={addOption}
+            accessibilityRole="button"
+            accessibilityLabel="Add poll option"
+            style={styles.addOption}
+          >
+            <Ionicons name="add" size={18} color={theme.brand} />
+            <ThemedText style={[TextStyles.labelSmall, { color: theme.brand }]}>Add option</ThemedText>
+          </Pressable>
+        ) : null}
+      </View>
+
       {showCategory ? (
         <View style={styles.section}>
-          <ThemedText style={styles.label}>FEED category *</ThemedText>
+          <ThemedText style={TextStyles.overline} themeColor="textSecondary">CATEGORY</ThemedText>
           <OptionPicker
             options={categories.map((c) => ({ id: c.id, label: c.name }))}
             selectedId={value.categoryId || null}
@@ -328,135 +453,65 @@ export function PollForm({
         </View>
       ) : null}
 
-      {/* Question — the primary focus */}
-      <View style={styles.section}>
-        <ThemedText style={styles.sectionTitle}>Your question</ThemedText>
-        <View
-          style={[
-            styles.questionBox,
-            { backgroundColor: theme.surface },
-            questionInvalid && {
-              borderWidth: 1,
-              borderColor: theme.danger,
-            },
-          ]}
+      {/* The three settings the design keeps in view */}
+      <View>
+        <Pressable
+          onPress={() => setLengthOpen(true)}
+          disabled={controlsDisabled}
+          accessibilityRole="button"
+          accessibilityLabel="Poll length"
+          accessibilityValue={{ text: lengthLabel }}
+          style={styles.row}
         >
-          <TextInput
-            style={[styles.questionInput, { color: theme.text }]}
-            value={value.question}
-            onChangeText={(question) => update({ question })}
-            onBlur={() => setQuestionTouched(true)}
-            placeholder="What would you like to ask?"
-            placeholderTextColor={theme.textMuted}
-            multiline
-            maxLength={POLL_MAX_QUESTION_LENGTH}
-            editable={!controlsDisabled}
-            accessibilityLabel="Question (required)"
+          <RowIcon name="time-outline" />
+          <ThemedText style={[TextStyles.name, styles.flex]}>Poll length</ThemedText>
+          <ThemedText style={TextStyles.secondary} themeColor="textSecondary">{lengthLabel}</ThemedText>
+          <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
+        </Pressable>
+        <View style={styles.row}>
+          <RowIcon name="checkmark-circle-outline" />
+          <ThemedText style={[TextStyles.name, styles.flex]}>Allow multiple answers</ThemedText>
+          <Switch
+            value={value.allowMultiple}
+            onValueChange={(allowMultiple) => update({ allowMultiple })}
+            disabled={configurationDisabled}
+            trackColor={{ true: theme.brand, false: theme.border }}
+            accessibilityLabel="Multiple selections"
           />
-          <ThemedText style={styles.counter} themeColor="textSecondary">
-            {value.question.length.toLocaleString()}/{POLL_MAX_QUESTION_LENGTH.toLocaleString()}
-          </ThemedText>
         </View>
-        {questionInvalid ? (
-          <ThemedText style={styles.inlineError} accessibilityRole="alert">
-            A question is required.
-          </ThemedText>
-        ) : null}
+        <View style={styles.row}>
+          <RowIcon name="eye-off-outline" />
+          <ThemedText style={[TextStyles.name, styles.flex]}>Anonymous voting</ThemedText>
+          <Switch
+            value={value.anonymousVoting}
+            onValueChange={(anonymousVoting) => update({ anonymousVoting })}
+            disabled={configurationDisabled}
+            trackColor={{ true: theme.brand, false: theme.border }}
+            accessibilityLabel="Anonymous voting"
+          />
+        </View>
       </View>
 
-      {/* Answer options */}
-      <View style={styles.section}>
-        <View style={styles.labelRow}>
-          <ThemedText style={styles.sectionTitle}>Answer options</ThemedText>
-          <ThemedText style={styles.hint} themeColor="textSecondary">
-            {value.options.length} of {value.maxOptions}
-          </ThemedText>
-        </View>
-        <ThemedText style={styles.hint} themeColor="textSecondary">
-          Add the choices people can vote for.
-        </ThemedText>
-        {value.options.map((option, index) => {
-          const duplicate = duplicateIndexes.has(index);
-          const removable =
-            value.options.length > POLL_MIN_OPTIONS && !configurationDisabled;
-          return (
-            <View
-              key={index}
-              style={[
-                styles.optionRow,
-                { backgroundColor: theme.surface, borderColor: theme.borderDefault },
-                duplicate && { borderColor: theme.danger },
-              ]}
-            >
-              <ThemedText
-                style={styles.optionNumber}
-                themeColor="textSecondary"
-              >
-                {String(index + 1).padStart(2, "0")}
-              </ThemedText>
-              <TextInput
-                ref={(input) => {
-                  optionRefs.current[index] = input;
-                }}
-                style={[styles.optionInput, { color: theme.text }]}
-                value={option}
-                onChangeText={(text) =>
-                  update({
-                    options: value.options.map((current, optionIndex) =>
-                      optionIndex === index ? text : current,
-                    ),
-                  })
-                }
-                placeholder={`Option ${index + 1}`}
-                placeholderTextColor={theme.textMuted}
-                maxLength={POLL_MAX_OPTION_LENGTH}
-                editable={!configurationDisabled}
-                accessibilityLabel={`Option ${index + 1} (required)`}
-              />
-              {removable ? (
-                <Pressable
-                  onPress={() =>
-                    update({
-                      options: value.options.filter(
-                        (_, optionIndex) => optionIndex !== index,
-                      ),
-                    })
-                  }
-                  accessibilityRole="button"
-                  accessibilityLabel={`Remove option ${index + 1}`}
-                  hitSlop={8}
-                >
-                  <Ionicons
-                    name="close-circle"
-                    size={20}
-                    color={theme.textSecondary}
-                  />
-                </Pressable>
-              ) : null}
-            </View>
-          );
-        })}
-        {duplicateIndexes.size > 0 ? (
-          <ThemedText style={styles.inlineError} accessibilityRole="alert">
-            Options must be unique.
-          </ThemedText>
-        ) : null}
-        {value.options.length < value.maxOptions && !configurationDisabled ? (
-          <Pressable
-            onPress={addOption}
-            accessibilityRole="button"
-            accessibilityLabel="Add poll option"
-            style={styles.addOption}
-          >
-            <Ionicons name="add" size={18} color={theme.primary} />
-            <ThemedText style={[styles.addOptionText, { color: theme.primary }]}>
-              Add option
-            </ThemedText>
-          </Pressable>
-        ) : null}
-      </View>
+      <ActionSheet
+        visible={lengthOpen}
+        onClose={() => setLengthOpen(false)}
+        title="Poll length"
+        groups={[
+          [
+            ...POLL_LENGTHS.map((l) => ({
+              key: l.label,
+              label: l.label,
+              onPress: () => update({ closesAt: new Date(Date.now() + l.hours * 3_600_000).toISOString() }),
+            })),
+            ...(allowDeadlineClear
+              ? [{ key: "none", label: "No end date", onPress: () => update({ closesAt: null }) }]
+              : []),
+            { key: "custom", label: "Pick date and time", onPress: () => setSettingsOpen(true) },
+          ],
+        ]}
+      />
 
-      {/* Poll settings — collapsible grouped card */}
+      {/* Closing time and results — collapsed until needed */}
       <View
         style={[styles.settingsBox, { backgroundColor: theme.backgroundElement }]}
       >
@@ -473,7 +528,7 @@ export function PollForm({
             <Ionicons name="options-outline" size={15} color={theme.primary} />
           </View>
           <View style={styles.flex}>
-            <ThemedText style={styles.sectionTitle}>Poll settings</ThemedText>
+            <ThemedText style={styles.sectionTitle}>More settings</ThemedText>
             {!settingsOpen ? (
               <ThemedText
                 style={styles.headerSummary}
@@ -605,31 +660,6 @@ export function PollForm({
               ) : null}
             </View>
 
-            {/* Voting rules */}
-            <View style={styles.subSection}>
-              <ThemedText style={styles.groupLabel} themeColor="textSecondary">
-                VOTING
-              </ThemedText>
-              <PolicyToggle
-                icon="checkmark-done-outline"
-                label="Multiple selections"
-                hint="Voters can choose more than one option."
-                value={value.allowMultiple}
-                disabled={configurationDisabled}
-                onValueChange={(allowMultiple) => update({ allowMultiple })}
-              />
-              <PolicyToggle
-                icon="eye-off-outline"
-                label="Anonymous voting"
-                hint="Voters can't see who voted for what."
-                value={value.anonymousVoting}
-                disabled={configurationDisabled}
-                onValueChange={(anonymousVoting) =>
-                  update({ anonymousVoting })
-                }
-              />
-            </View>
-
             {/* Results visibility */}
             <View style={styles.subSection}>
               <ThemedText style={styles.groupLabel} themeColor="textSecondary">
@@ -740,50 +770,12 @@ export function PollForm({
   );
 }
 
-function PolicyToggle({
-  icon,
-  label,
-  hint,
-  value,
-  disabled,
-  onValueChange,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  label: string;
-  hint: string;
-  value: boolean;
-  disabled: boolean;
-  onValueChange: (value: boolean) => void;
-}) {
-  const styles = useThemedStyles(createStyles);
-  const theme = useTheme();
-  return (
-    <View style={styles.toggleRow}>
-      <View
-        style={[styles.toggleIcon, { backgroundColor: theme.background }]}
-      >
-        <Ionicons name={icon} size={15} color={theme.primary} />
-      </View>
-      <View style={styles.flex}>
-        <ThemedText style={styles.toggleLabel}>{label}</ThemedText>
-        <ThemedText style={styles.toggleHint} themeColor="textSecondary">
-          {hint}
-        </ThemedText>
-      </View>
-      <Switch
-        value={value}
-        onValueChange={onValueChange}
-        disabled={disabled}
-        accessibilityLabel={label}
-      />
-    </View>
-  );
-}
-
 const createStyles = (theme: ThemeTokens) => StyleSheet.create({
-  container: { gap: Spacing.four },
+  row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 60 },
+  optionBlock: { gap: 4 },
+  container: { gap: 16 },
   flex: { flex: 1 },
-  section: { gap: Spacing.two },
+  section: { gap: 8 },
   labelRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -801,35 +793,16 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     paddingTop: Spacing.two,
     paddingBottom: 6,
   },
-  questionInput: {
-    fontSize: 16,
-    lineHeight: 24,
-    minHeight: 96,
-    textAlignVertical: "top",
-  },
-  optionRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
-    borderRadius: BorderRadius.md,
-    borderWidth: 1,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 4,
-  },
+  questionInput: { fontFamily: TextStyles.postBodyFocus.fontFamily, fontSize: 17, lineHeight: 25, minHeight: 56, textAlignVertical: "top", paddingVertical: 4 },
+  optionRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 48, paddingHorizontal: 16, borderWidth: 1, borderRadius: 12 },
   optionNumber: {
     fontSize: 12,
     fontWeight: "600",
     fontVariant: ["tabular-nums"],
     width: 20,
   },
-  optionInput: { flex: 1, fontSize: 15, paddingVertical: 9 },
-  addOption: {
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "flex-start",
-    gap: Spacing.one,
-    paddingVertical: Spacing.two,
-  },
+  optionInput: { flex: 1, fontFamily: TextStyles.body.fontFamily, fontSize: 15, paddingVertical: 10 },
+  addOption: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8, paddingHorizontal: 12 },
   addOptionText: {
     fontSize: 13,
     fontWeight: "600",
