@@ -15,9 +15,11 @@ import { Avatar } from "./avatar";
 interface Props {
   displayName?: string | null;
   avatarMediaId?: string | null;
+  /** Replaces the default "open the composer" (a community page switches community first). */
+  onPress?: () => void;
 }
 
-export function ComposerBar({ displayName, avatarMediaId }: Props) {
+export function ComposerBar({ displayName, avatarMediaId, onPress }: Props) {
   const theme = useTheme();
   const router = useRouter();
   const first = displayName?.trim().split(/\s+/)[0];
@@ -25,7 +27,7 @@ export function ComposerBar({ displayName, avatarMediaId }: Props) {
 
   return (
     <Pressable
-      onPress={() => router.push("/(app)/posts/create" as never)}
+      onPress={onPress ?? (() => router.push("/(app)/posts/create" as never))}
       style={({ pressed }) => [styles.row, { borderBottomColor: theme.divider }, pressed && styles.pressed]}
       accessibilityRole="button"
       accessibilityLabel="Create a post"

@@ -1,13 +1,11 @@
 /**
- * DiscoverScreen — the Discover tab: community search, joined communities,
- * communities to join (Join / Joined / Default states) and an Explore section
- * linking to Events, Shop, Dating and the Business Directory. Explore cards
- * for modules that are off in the active community render disabled with a
- * friendly note instead of leading to a dead end.
+ * DiscoverScreen — Figma "Community Discovery": search, a quick filter, the
+ * viewer's communities as pills and suggested communities as cards. Below them,
+ * "Explore" links to the rest of the app; cards for modules that are off in the
+ * active community render disabled with a friendly note.
  */
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { TextStyles } from "@/shared/theme/text-styles";
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useRouter } from "expo-router";
@@ -15,27 +13,39 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { PrimaryButton } from "@/shared/components/primary-button";
 import { ErrorState } from "@/shared/components/error-state";
 import { LoadingScreen } from "@/shared/components/loading-screen";
-import { useThemedStyles } from "@/hooks/use-themed-styles";
+import { Avatar } from "@/shared/components/social/avatar";
 import { useTheme } from "@/hooks/use-theme";
-import type { ThemeTokens } from "@/constants/theme";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { BorderRadius, Space } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { useSession } from "@/core/session/session-provider";
+import { useNavigationDrawers } from "@/core/navigation/drawer-context";
 import { ApiError } from "@/core/api/api-error";
 import { isCommunityModuleEnabled } from "@/core/session/community-capabilities";
-import { createCommunityApi } from "../services/community-api";
-import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
-import type { CommunityView } from "../types/community-types";
-import { EXPLORE_ENTRIES } from "../utils/explore-entries";
 import { FEATURE_FLAGS } from "@/core/config/feature-flags";
+import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
+import { createCommunityApi } from "../services/community-api";
+import { FollowedFacepile } from "../components/followed-facepile";
+import { useCommunityOverviews } from "../hooks/use-community-overviews";
+import type { CommunityView } from "../types/community-types";
+import { summaryLine } from "../utils/community-format";
+import { EXPLORE_ENTRIES } from "../utils/explore-entries";
+
+const SUGGESTION_PREVIEW = 4;
+
+type Filter = "ALL" | "NEAR" | "ORIGIN";
+const FILTERS: { key: Filter; label: string; icon: "location-outline" | "globe-outline" | null }[] = [
+  { key: "ALL", label: "For you", icon: null },
+  { key: "NEAR", label: "Near you", icon: "location-outline" },
+  { key: "ORIGIN", label: "By origin", icon: "globe-outline" },
+];
 
 export default function DiscoverScreen() {
-  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const router = useRouter();
-  const { apiClient, session, setActiveCommunity, joinCommunity } = useSession();
+  const { apiClient, session, joinCommunity } = useSession();
+  const { openCommunity } = useNavigationDrawers();
   const [available, setAvailable] = useState<CommunityView[]>([]);
   const [details, setDetails] = useState<Map<string, CommunityView>>(new Map());
   const [loading, setLoading] = useState(true);
@@ -43,6 +53,9 @@ export default function DiscoverScreen() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("ALL");
+  const [showAll, setShowAll] = useState(false);
+  const searchRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const load = useCallback(async () => {
     try {
@@ -66,25 +79,36 @@ export default function DiscoverScreen() {
 
   const memberships = useMemo(() => session?.memberships ?? [], [session?.memberships]);
   const activeId = session?.activeCommunityId;
-  const defaultId = session?.access?.defaultCommunityId ?? null;
   const joinedIds = useMemo(() => new Set(memberships.map((m) => m.communityId)), [memberships]);
+  const origin = session?.profile?.originCountryId;
+  const current = session?.profile?.currentCountryId;
   const q = query.trim().toLowerCase();
-  const matches = (name: string) => q === "" || name.toLowerCase().includes(q);
+  const matches = (c: { name: string }) => q === "" || c.name.toLowerCase().includes(q);
 
   const joined = memberships
     .map((m) => ({ id: m.communityId, name: details.get(m.communityId)?.name ?? m.communityId }))
-    .filter((c) => matches(c.name));
-  const toJoin = available.filter((c) => !joinedIds.has(c.id) && matches(c.name));
+    .filter(matches);
+  const suggested = available.filter((c) => {
+    if (joinedIds.has(c.id) || !matches(c)) return false;
+    const detail = details.get(c.id) ?? c;
+    if (filter === "NEAR") return detail.destinationCountryId === current;
+    if (filter === "ORIGIN") return detail.originCountryId === origin;
+    return true;
+  });
+  const shown = showAll || q !== "" ? suggested : suggested.slice(0, SUGGESTION_PREVIEW);
+  const { byId } = useCommunityOverviews(shown.slice(0, 50).map((c) => c.id), !loading);
 
-  async function act(communityId: string) {
+  const open = (id: string) => router.push(`/(app)/community/${id}` as never);
+
+  async function join(id: string) {
     if (busyId) return;
-    setBusyId(communityId);
+    setBusyId(id);
     setActionError(null);
     try {
-      if (!joinedIds.has(communityId)) await joinCommunity(communityId);
-      await setActiveCommunity(communityId);
+      await joinCommunity(id);
+      open(id);
     } catch (err) {
-      setActionError(ApiError.isApiError(err) ? err.userMessage : "Failed to update community.");
+      setActionError(ApiError.isApiError(err) ? err.userMessage : "Couldn't join the community.");
     } finally {
       setBusyId(null);
     }
@@ -104,59 +128,90 @@ export default function DiscoverScreen() {
     );
   }
 
+  const section = (title: string, action?: { label: string; onPress: () => void }) => (
+    <View style={styles.sectionHead}>
+      <ThemedText style={TextStyles.headline}>{title}</ThemedText>
+      {action ? (
+        <Pressable onPress={action.onPress} hitSlop={10} accessibilityRole="button">
+          <ThemedText style={[TextStyles.labelSmall, { color: theme.brand }]}>{action.label}</ThemedText>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+
   return (
     <ThemedView style={styles.root}>
       <StatusBar style="auto" />
-      <SafeAreaView style={styles.safeArea} edges={["top"]}>
+      <SafeAreaView style={styles.root} edges={["top"]}>
         <View style={styles.header}>
-          <ThemedText style={TextStyles.largeTitle}>Discover</ThemedText>
+          <ThemedText style={TextStyles.largeTitle}>Communities</ThemedText>
+          <Pressable
+            onPress={() => searchRef.current?.focus()}
+            style={styles.headerAction}
+            accessibilityRole="button"
+            accessibilityLabel="Search"
+          >
+            <Ionicons name="search-outline" size={22} color={theme.text} />
+          </Pressable>
         </View>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          <View style={[styles.search, { backgroundColor: theme.backgroundElement }]}>
-            <Ionicons name="search-outline" size={18} color={theme.textSecondary} />
+          <View style={[styles.search, { backgroundColor: theme.surface }]}>
+            <Ionicons name="search-outline" size={18} color={theme.textMuted} />
             <TextInput
+              ref={searchRef}
               value={query}
               onChangeText={setQuery}
               placeholder="Search communities"
-              placeholderTextColor={theme.textSecondary}
+              placeholderTextColor={theme.textMuted}
               accessibilityLabel="Search communities"
               style={[styles.searchInput, { color: theme.text }]}
               returnKeyType="search"
             />
           </View>
 
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+            {FILTERS.map((f) => {
+              const active = filter === f.key;
+              const color = active ? theme.inverseText : theme.text;
+              return (
+                <Pressable
+                  key={f.key}
+                  onPress={() => setFilter(f.key)}
+                  accessibilityRole="button"
+                  accessibilityLabel={f.label}
+                  accessibilityState={{ selected: active }}
+                  style={[
+                    styles.chip,
+                    active
+                      ? { backgroundColor: theme.inverseBackground, borderColor: theme.inverseBackground }
+                      : { borderColor: theme.border },
+                  ]}
+                >
+                  {f.icon ? <Ionicons name={f.icon} size={16} color={color} /> : null}
+                  <ThemedText style={[TextStyles.labelSmall, { color }]}>{f.label}</ThemedText>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
           {joined.length > 0 ? (
-            <View style={styles.section}>
-              <ThemedText style={styles.sectionTitle}>Your communities</ThemedText>
+            <View>
+              {section("Your communities", { label: "Manage", onPress: openCommunity })}
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pills}>
                 {joined.map((c) => {
                   const isActive = c.id === activeId;
                   return (
                     <Pressable
                       key={c.id}
-                      onPress={() => void act(c.id)}
-                      disabled={isActive || busyId !== null}
+                      onPress={() => open(c.id)}
                       accessibilityRole="button"
-                      accessibilityLabel={isActive ? `${c.name}, active` : `Switch to ${c.name}`}
-                      style={[
-                        styles.pill,
-                        {
-                          backgroundColor: isActive ? theme.brandSubtle : theme.canvas,
-                          borderColor: isActive ? theme.brand : theme.borderDefault,
-                        },
-                      ]}
+                      accessibilityLabel={isActive ? `${c.name}, browsing` : c.name}
+                      style={[styles.pill, { borderColor: isActive ? theme.brand : theme.border }]}
                     >
-                      <View style={styles.pillAvatar}>
-                        <ThemedText style={styles.pillAvatarText}>{c.name[0]?.toUpperCase()}</ThemedText>
-                      </View>
-                      <ThemedText style={styles.pillName} numberOfLines={1}>
+                      <Avatar name={c.name} userId={c.id} size={32} />
+                      <ThemedText style={[TextStyles.labelSmall, styles.pillName]} numberOfLines={1}>
                         {c.name}
                       </ThemedText>
-                      {c.id === defaultId ? (
-                        <ThemedText style={styles.tag} themeColor="textSecondary">
-                          Default
-                        </ThemedText>
-                      ) : null}
                     </Pressable>
                   );
                 })}
@@ -164,48 +219,78 @@ export default function DiscoverScreen() {
             </View>
           ) : null}
 
-          {toJoin.length > 0 ? (
-            <View style={styles.section}>
-              <ThemedText style={styles.sectionTitle}>Communities to join</ThemedText>
-              {toJoin.map((c) => (
-                <View key={c.id} style={[styles.card, { backgroundColor: theme.canvas, borderColor: theme.borderDefault }]}>
-                  <View style={styles.cardAvatar}>
-                    <ThemedText style={styles.cardAvatarText}>{c.name[0]?.toUpperCase()}</ThemedText>
-                  </View>
-                  <View style={styles.cardText}>
-                    <ThemedText style={styles.cardName}>{c.name}</ThemedText>
-                    {c.description ? (
-                      <ThemedText style={styles.cardDesc} numberOfLines={2} themeColor="textSecondary">
-                        {c.description}
-                      </ThemedText>
-                    ) : null}
-                  </View>
-                  <PrimaryButton
-                    label={busyId === c.id ? "Joining…" : "Join"}
-                    onPress={() => void act(c.id)}
-                    disabled={busyId !== null}
-                    variant="primary"
-                    style={styles.joinBtn}
-                  />
-                </View>
-              ))}
+          {shown.length > 0 ? (
+            <View>
+              {section(
+                "Suggested for you",
+                suggested.length > SUGGESTION_PREVIEW && q === ""
+                  ? { label: showAll ? "Show less" : "See all", onPress: () => setShowAll((v) => !v) }
+                  : undefined,
+              )}
+              <View style={styles.cards}>
+                {shown.map((c) => {
+                  const overview = byId.get(c.id);
+                  return (
+                    <Pressable
+                      key={c.id}
+                      onPress={() => open(c.id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open ${c.name}`}
+                      style={({ pressed }) => [styles.card, { borderColor: theme.border }, pressed && styles.pressed]}
+                    >
+                      <View style={styles.cardTop}>
+                        <Avatar name={c.name} userId={c.id} size={48} shape="rounded" />
+                        <View style={styles.cardText}>
+                          <ThemedText style={TextStyles.name} numberOfLines={2}>
+                            {c.name}
+                          </ThemedText>
+                          {overview ? (
+                            <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={2}>
+                              {summaryLine(overview)}
+                            </ThemedText>
+                          ) : null}
+                        </View>
+                        <Pressable
+                          onPress={() => void join(c.id)}
+                          disabled={busyId !== null}
+                          accessibilityRole="button"
+                          accessibilityLabel="Join"
+                          style={[styles.join, { backgroundColor: theme.brand }, busyId !== null && styles.disabled]}
+                        >
+                          {busyId === c.id ? (
+                            <ActivityIndicator size="small" color={theme.textOnBrand} />
+                          ) : (
+                            <ThemedText style={[TextStyles.labelSmall, { color: theme.textOnBrand }]}>Join</ThemedText>
+                          )}
+                        </Pressable>
+                      </View>
+                      {c.description ? (
+                        <ThemedText style={TextStyles.secondary} themeColor="textSecondary" numberOfLines={2}>
+                          {c.description}
+                        </ThemedText>
+                      ) : null}
+                      {overview ? <FollowedFacepile overview={overview} /> : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
           ) : null}
 
-          {joined.length === 0 && toJoin.length === 0 ? (
+          {joined.length === 0 && suggested.length === 0 ? (
             <ThemedText style={styles.empty} themeColor="textSecondary">
-              {q ? "No communities match your search." : "No communities found for your origin country yet."}
+              {q || filter !== "ALL" ? "No communities match your search." : "No communities found for your origin country yet."}
             </ThemedText>
           ) : null}
 
           {actionError ? (
-            <ThemedText style={styles.error} accessibilityRole="alert">
+            <ThemedText style={[styles.empty, { color: theme.danger }]} accessibilityRole="alert">
               {actionError}
             </ThemedText>
           ) : null}
 
-          <View style={styles.section}>
-            <ThemedText style={styles.sectionTitle}>Explore</ThemedText>
+          <View>
+            {section("Explore")}
             <View style={styles.grid}>
               {EXPLORE_ENTRIES.filter((e) => e.module !== "REELS" || FEATURE_FLAGS.clips).map((entry) => {
                 const enabled = isCommunityModuleEnabled(session?.access, entry.module);
@@ -218,15 +303,11 @@ export default function DiscoverScreen() {
                     accessibilityLabel={entry.label}
                     accessibilityHint={enabled ? undefined : "Not available in your active community"}
                     accessibilityState={{ disabled: !enabled }}
-                    style={[
-                      styles.exploreCard,
-                      { backgroundColor: theme.canvas, borderColor: theme.borderDefault },
-                      !enabled && styles.disabled,
-                    ]}
+                    style={[styles.exploreCard, { borderColor: theme.border }, !enabled && styles.disabled]}
                   >
                     <Ionicons name={entry.icon} size={24} color={enabled ? theme.brand : theme.textSecondary} />
-                    <ThemedText style={styles.exploreLabel}>{entry.label}</ThemedText>
-                    <ThemedText style={styles.exploreBlurb} themeColor="textSecondary" numberOfLines={2}>
+                    <ThemedText style={TextStyles.name}>{entry.label}</ThemedText>
+                    <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={2}>
                       {enabled ? entry.blurb : "Not available in this community"}
                     </ThemedText>
                   </Pressable>
@@ -240,79 +321,79 @@ export default function DiscoverScreen() {
   );
 }
 
-const createStyles = (theme: ThemeTokens) =>
-  StyleSheet.create({
-    root: { flex: 1 },
-    safeArea: { flex: 1 },
-    header: { paddingHorizontal: Spacing.three, paddingTop: Spacing.three, paddingBottom: Spacing.two },
-    scroll: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.five, gap: Spacing.four },
-    search: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: Spacing.two,
-      height: 44,
-      paddingHorizontal: Spacing.three,
-      borderRadius: BorderRadius.full,
-    },
-    searchInput: { flex: 1, fontSize: 15, paddingVertical: 0 },
-    section: { gap: Spacing.two },
-    sectionTitle: { ...TextStyles.headline },
-    pills: { gap: Spacing.two },
-    pill: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: Spacing.two,
-      padding: 5,
-      paddingRight: Spacing.three,
-      borderRadius: 999,
-      borderWidth: 1,
-    },
-    pillAvatar: {
-      width: 32,
-      height: 32,
-      borderRadius: 16,
-      backgroundColor: theme.brandSubtle,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    pillAvatarText: { fontSize: 14, fontWeight: "700", color: theme.brand },
-    pillName: { ...TextStyles.labelSmall, maxWidth: 140 },
-    tag: { fontSize: 11 },
-    card: {
-      flexDirection: "row",
-      alignItems: "center",
-      borderRadius: BorderRadius.lg,
-      borderWidth: 1,
-      padding: Spacing.three,
-      gap: Spacing.two,
-      minHeight: 64,
-    },
-    cardAvatar: {
-      width: 48,
-      height: 48,
-      borderRadius: BorderRadius.md,
-      backgroundColor: theme.brandSubtle,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    cardAvatarText: { fontSize: 20, fontWeight: "700", color: theme.brand },
-    cardText: { flex: 1, gap: 2 },
-    cardName: { ...TextStyles.headline },
-    cardDesc: { ...TextStyles.secondary },
-    joinBtn: { minWidth: 72, minHeight: 36, paddingVertical: 6 },
-    empty: { textAlign: "center", fontSize: 14 },
-    error: { fontSize: 13, color: theme.danger, textAlign: "center" },
-    grid: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
-    exploreCard: {
-      flexGrow: 1,
-      flexBasis: "47%",
-      borderRadius: BorderRadius.lg,
-      borderWidth: 1,
-      padding: Spacing.three,
-      gap: 4,
-      minHeight: 96,
-    },
-    disabled: { opacity: 0.5 },
-    exploreLabel: { ...TextStyles.headline, marginTop: 4 },
-    exploreBlurb: { ...TextStyles.caption },
-  });
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingLeft: Space.lg,
+    paddingRight: Space.sm,
+    paddingVertical: Space.sm,
+  },
+  headerAction: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
+  scroll: { paddingBottom: Space.xxxl, gap: Space.lg },
+  search: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.sm,
+    height: 40,
+    marginHorizontal: Space.lg,
+    paddingHorizontal: Space.md,
+    borderRadius: BorderRadius.full,
+  },
+  searchInput: { flex: 1, ...TextStyles.body, paddingVertical: 0 },
+  chips: { gap: Space.sm, paddingHorizontal: Space.lg },
+  chip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.xs,
+    height: 32,
+    paddingHorizontal: Space.md,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+  },
+  sectionHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: Space.lg,
+    paddingBottom: Space.sm,
+  },
+  pills: { gap: Space.sm, paddingHorizontal: Space.lg },
+  pill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.sm,
+    padding: 4,
+    paddingRight: Space.md,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+  },
+  pillName: { maxWidth: 180 },
+  cards: { gap: Space.md, paddingHorizontal: Space.lg },
+  card: { gap: Space.md, padding: Space.lg, borderWidth: 1, borderRadius: BorderRadius.lg },
+  cardTop: { flexDirection: "row", alignItems: "center", gap: Space.md },
+  cardText: { flex: 1, minWidth: 0, gap: 2 },
+  join: {
+    minWidth: 64,
+    height: 34,
+    paddingHorizontal: Space.md,
+    borderRadius: BorderRadius.full,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  empty: { textAlign: "center", paddingHorizontal: Space.lg, ...TextStyles.secondary },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm, paddingHorizontal: Space.lg },
+  exploreCard: {
+    flexGrow: 1,
+    flexBasis: "47%",
+    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+    padding: Space.lg,
+    gap: Space.xs,
+    minHeight: 96,
+  },
+  disabled: { opacity: 0.5 },
+  pressed: { opacity: 0.7 },
+});

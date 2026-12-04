@@ -55,6 +55,7 @@ class CommunityModuleIntegrationTest {
     @Autowired CommunityApi api;
     @Autowired CommunityService service;
     @Autowired CommunityPulseService pulseService;
+    @Autowired com.diasporum.backend.community.internal.application.CommunityOverviewService overviews;
     @Autowired FeedService feedService;
     @Autowired CommunityCountryChangeListener countryChanges;
     @Autowired BillingApi billing;
@@ -101,6 +102,32 @@ class CommunityModuleIntegrationTest {
             jdbc.update("UPDATE profiles SET origin_country_id=?,"
                     + " current_country_id=? WHERE id=?", origin, dest, u);
         }
+    }
+
+    @Test
+    void overviewShowsSizeForAllButFollowedMembersOnlyWhereTheViewerBelongs() {
+        service.join(u2, community);
+        jdbc.update("INSERT INTO user_follows(follower_user_id,followed_user_id) VALUES(?,?)", u1, u2);
+
+        var outside = overviews.overviews(u1, List.of(community, UUID.randomUUID()));
+        assertEquals(1, outside.size());                       // unknown ids are dropped
+        assertEquals(1, outside.get(0).memberCount());
+        assertEquals("DE", outside.get(0).destination().iso2());
+        assertEquals(false, outside.get(0).joined());
+        assertEquals(0, outside.get(0).followedCount());       // not a member: no names
+        assertTrue(outside.get(0).followedPreview().isEmpty());
+
+        service.join(u1, community);
+        var inside = overviews.overviews(u1, List.of(community)).get(0);
+        assertEquals(2, inside.memberCount());
+        assertEquals(1, inside.followedCount());
+        assertEquals(u2, inside.followedPreview().get(0).userId());
+
+        jdbc.update("INSERT INTO user_blocks(blocker_user_id,blocked_user_id) VALUES(?,?)", u2, u1);
+        assertEquals(0, overviews.overviews(u1, List.of(community)).get(0).followedCount());
+
+        assertThrows(ResponseStatusException.class, () -> overviews.overviews(u1,
+                java.util.stream.Stream.generate(UUID::randomUUID).limit(51).toList()));
     }
 
     @Test

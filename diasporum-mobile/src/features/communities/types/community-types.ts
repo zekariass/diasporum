@@ -149,3 +149,28 @@ export interface CommunityActionEligibility {
   readonly source: string;
   readonly reason: string;
 }
+
+export interface CommunityCountry {
+  readonly id: string;
+  readonly name: string;
+  readonly iso2: string | null;
+  readonly flagEmoji: string | null;
+}
+
+/** GET /api/v1/communities/overview — followed members are filled only for joined communities. */
+export interface CommunityOverview {
+  readonly communityId: string;
+  readonly name: string;
+  readonly description: string | null;
+  readonly origin: CommunityCountry | null;
+  readonly destination: CommunityCountry | null;
+  readonly memberCount: number;
+  readonly joined: boolean;
+  readonly followedCount: number;
+  readonly followedPreview: {
+    readonly userId: string;
+    readonly username: string | null;
+    readonly displayName: string | null;
+    readonly avatarMediaId: string | null;
+  }[];
+}

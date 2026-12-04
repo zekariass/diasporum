@@ -7,6 +7,7 @@ import DiscoverScreen from "@/features/communities/screens/discover-screen";
 import { EXPLORE_ENTRIES } from "@/features/communities/utils/explore-entries";
 
 const mockPush = jest.fn();
+const mockJoin = jest.fn(async (_id: string) => undefined);
 let mockModules: Record<string, boolean> = {};
 
 jest.mock("@/global.css", () => ({}));
@@ -15,7 +16,25 @@ jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock("@/features/communities/services/community-api", () => ({
   createCommunityApi: () => ({
-    availableCommunities: async () => ({ items: [{ id: "c2", name: "Habesha in London", description: null }] }),
+    availableCommunities: async () => ({
+      items: [
+        { id: "c2", name: "Habesha in London", description: "Events and food spots.", originCountryId: "et", destinationCountryId: "gb" },
+        { id: "c3", name: "Eritreans in Germany", description: null, originCountryId: "er", destinationCountryId: "de" },
+      ],
+    }),
+    overview: async (ids: string[]) => ({
+      items: ids.map((id) => ({
+        communityId: id,
+        name: id,
+        description: null,
+        origin: { id: "o", name: "Ethiopia", iso2: "ET", flagEmoji: null },
+        destination: { id: "d", name: "United Kingdom", iso2: "GB", flagEmoji: null },
+        memberCount: id === "c2" ? 8200 : 1,
+        joined: false,
+        followedCount: 0,
+        followedPreview: [],
+      })),
+    }),
   }),
 }));
 jest.mock("@/features/onboarding/services/taxonomy-api", () => ({
@@ -25,7 +44,7 @@ jest.mock("@/features/onboarding/services/taxonomy-api", () => ({
 }));
 jest.mock("@/core/session/session-provider", () => {
   const apiClient = {};
-  const joinCommunity = jest.fn();
+  const joinCommunity = (id: string) => mockJoin(id);
   const setActiveCommunity = jest.fn();
   const memberships = [{ communityId: "c1", role: "MEMBER" }];
   return {
@@ -35,6 +54,7 @@ jest.mock("@/core/session/session-provider", () => {
       setActiveCommunity,
       session: {
         activeCommunityId: "c1",
+        profile: { originCountryId: "et", currentCountryId: "gb" },
         memberships,
         access: {
           defaultCommunityId: "c1",
@@ -62,13 +82,31 @@ function mount() {
 beforeEach(() => mockPush.mockClear());
 
 describe("Discover", () => {
-  it("lists joined and joinable communities", async () => {
+  it("shows my communities as pills and suggestions as cards with size and route", async () => {
     mockModules = {};
     await mount();
-    expect(await screen.findByText("Ethiopians in the UK")).toBeTruthy();
-    expect(screen.getByText("Default")).toBeTruthy();
+    expect(await screen.findByLabelText("Ethiopians in the UK, browsing")).toBeTruthy();
+    expect(await screen.findByText(/8\.2K members · Ethiopia → United Kingdom/i)).toBeTruthy();
+    expect(screen.getByText("Events and food spots.")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Ethiopians in the UK, browsing"));
+    expect(mockPush).toHaveBeenCalledWith("/(app)/community/c1");
+  });
+
+  it("filters suggestions by where I live and where I come from, and joins", async () => {
+    mockModules = {};
+    await mount();
+    await screen.findByText("Habesha in London");
+    expect(screen.getByText("Eritreans in Germany")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Near you"));
+    expect(screen.queryByText("Eritreans in Germany")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("By origin"));
     expect(screen.getByText("Habesha in London")).toBeTruthy();
-    expect(screen.getByLabelText("Join")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Join"));
+    expect(mockJoin).toHaveBeenCalledWith("c2");
+    expect(mockPush).toHaveBeenCalledWith("/(app)/community/c2");
   });
 
   it("navigates to enabled explore entries and disables gated ones", async () => {
