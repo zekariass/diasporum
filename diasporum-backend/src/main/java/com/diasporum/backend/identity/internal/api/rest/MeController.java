@@ -17,8 +17,27 @@ import org.springframework.web.bind.annotation.RestController;
 public class MeController {
 
     private final IdentityApi identity;
+    private final com.diasporum.backend.identity.internal.application.AccountDeletionService deletion;
 
-    public MeController(IdentityApi identity) { this.identity = identity; }
+    public MeController(IdentityApi identity,
+            com.diasporum.backend.identity.internal.application.AccountDeletionService deletion) {
+        this.identity = identity;
+        this.deletion = deletion;
+    }
+
+    public record AccountDeletionRequest(String confirmation) {}
+
+    /**
+     * Requests permanent deletion. Every session is signed out immediately; the account is
+     * erased after the grace period unless its owner signs in again before then.
+     */
+    @org.springframework.web.bind.annotation.PostMapping("/me/account-deletion")
+    public ResponseEntity<com.diasporum.backend.identity.internal.application.AccountDeletionService.DeletionRequested>
+            requestDeletion(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @org.springframework.web.bind.annotation.RequestBody AccountDeletionRequest body) {
+        return ResponseEntity.accepted().body(deletion.request(principal.userId(),
+                body == null ? null : body.confirmation()));
+    }
 
     @GetMapping("/me")
     public ResponseEntity<MeResponse> me(@AuthenticationPrincipal DiasporumUserPrincipal principal) {

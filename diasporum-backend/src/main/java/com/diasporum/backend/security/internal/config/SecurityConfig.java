@@ -34,10 +34,16 @@ public class SecurityConfig {
     private final JwtAuthenticationFilter jwtFilter;
     private final JwtService jwtService;
     private final String allowedOrigins;
+    private final com.diasporum.backend.security.internal.ratelimit.RateLimitFilter rateLimitFilter;
 
     public SecurityConfig(JwtAuthenticationFilter jwtFilter, JwtService jwtService,
             @org.springframework.beans.factory.annotation.Value(
-                "${diasporum.cors.allowed-origins:}") String allowedOrigins) {
+                "${diasporum.cors.allowed-origins:}") String allowedOrigins,
+            com.diasporum.backend.security.internal.ratelimit.RateLimiter rateLimiter,
+            @org.springframework.beans.factory.annotation.Value(
+                "${diasporum.rate-limit.enabled:true}") boolean rateLimitEnabled) {
+        this.rateLimitFilter = new com.diasporum.backend.security.internal.ratelimit.RateLimitFilter(
+                rateLimiter, rateLimitEnabled);
         this.jwtFilter = jwtFilter;
         this.jwtService = jwtService;
         this.allowedOrigins = allowedOrigins;
@@ -66,6 +72,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/ticket-payments").permitAll()
                 .anyRequest().authenticated())
             .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
+            // After authentication so authenticated routes are limited per user.
+            .addFilterAfter(rateLimitFilter, JwtAuthenticationFilter.class)
             .exceptionHandling(e -> e
                 .authenticationEntryPoint(apiAuthenticationEntryPoint())
                 .accessDeniedHandler(apiAccessDeniedHandler()));

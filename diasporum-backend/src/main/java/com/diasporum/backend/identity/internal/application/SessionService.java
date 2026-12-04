@@ -50,10 +50,17 @@ public class SessionService implements SessionValidator {
         return id;
     }
 
+    /**
+     * A session is usable only while it is unrevoked, unexpired and its account is in good
+     * standing. The users trigger already revokes sessions on suspension or deletion; checking
+     * the account here as well means a missed or reverted trigger can never leave access open.
+     */
     public boolean isActive(UUID sessionId) {
         Integer count = db.queryForObject("""
-            SELECT count(*) FROM user_sessions
-            WHERE id=? AND revoked_at IS NULL AND absolute_expires_at > now()""",
+            SELECT count(*) FROM user_sessions s JOIN users u ON u.id=s.user_id
+            WHERE s.id=? AND s.revoked_at IS NULL AND s.absolute_expires_at > now()
+              AND u.deleted_at IS NULL
+              AND u.account_status IN ('ACTIVE','PENDING_VERIFICATION')""",
             Integer.class, sessionId);
         return count != null && count > 0;
     }

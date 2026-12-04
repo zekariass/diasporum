@@ -181,6 +181,9 @@
 					     inheriting these dev shortcuts. -->
 					<systemPropertyVariables>
 						<spring.profiles.default>local</spring.profiles.default>
+						<!-- Many tests sign in repeatedly from one address; RateLimitIntegrationTest
+						     turns limiting back on for itself. -->
+						<diasporum.rate-limit.enabled>false</diasporum.rate-limit.enabled>
 					</systemPropertyVariables>
 				</configuration>
 			</plugin>

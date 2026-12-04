@@ -47,6 +47,12 @@ class MeControllerSecurityTest {
     @MockitoBean
     private IdentityApi identityApi;
 
+    @MockitoBean
+    private com.diasporum.backend.identity.internal.application.AccountDeletionService accountDeletion;
+
+    @MockitoBean
+    private com.diasporum.backend.security.internal.ratelimit.RateLimiter rateLimiter;
+
     @Test
     void rejectsRequestWithoutToken() throws Exception {
         mockMvc.perform(get("/api/v1/me")).andExpect(status().isUnauthorized())

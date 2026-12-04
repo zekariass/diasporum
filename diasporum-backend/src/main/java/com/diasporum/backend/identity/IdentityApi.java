@@ -59,6 +59,15 @@ public interface IdentityApi {
     void setDefaultCommunity(UUID profileId, UUID communityId);
 
     /** Synchronous domain event; community reconciliation participates in the profile transaction. */
+    /**
+     * Published when a deleted account's grace period has ended and its personal data is
+     * being erased. Each module erases or anonymises what it owns for {@code userId}
+     * synchronously, inside the erasure transaction. Records that must be kept (orders,
+     * tickets, ledgers) stay, linked to the anonymised account.
+     */
+    record AccountErasedEvent(UUID userId) {
+    }
+
     record CountriesChangedEvent(UUID profileId, UUID previousOriginCountryId,
             UUID previousCurrentCountryId, UUID originCountryId, UUID currentCountryId) {
     }

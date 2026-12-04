@@ -40,7 +40,20 @@ spring:
           ssl:
             enable: ${DIASPORUM_SMTP_SSL:false}
 
+server:
+  # Behind a load balancer or reverse proxy set this to "framework" so the client IP
+  # used for rate limiting comes from the trusted proxy's X-Forwarded-For header.
+  # Leave "none" when the app is reachable directly (the header could be forged).
+  forward-headers-strategy: ${DIASPORUM_FORWARD_HEADERS_STRATEGY:none}
+
 diasporum:
+  rate-limit:
+    # Per-IP limits on public auth endpoints, per-user limits on dating, reports,
+    # ad events and profile lookups (security.internal.ratelimit.RateLimitFilter).
+    enabled: ${DIASPORUM_RATE_LIMIT_ENABLED:true}
+  account-deletion:
+    # Time between a deletion request and erasure; signing in before then cancels it.
+    grace-period: ${DIASPORUM_ACCOUNT_DELETION_GRACE_PERIOD:P30D}
   auth:
     jwt:
       issuer: ${DIASPORUM_JWT_ISSUER:https://api.diasporum.local}

@@ -24,9 +24,11 @@ public class AuthService {
     private final long refreshTtlSeconds;
     private final long sessionTtlSeconds;
 
+    private final AccountDeletionService accountDeletion;
+
     public AuthService(JdbcTemplate db, PasswordEncoder passwordEncoder,
             SessionService sessionService, TokenService tokenService,
-            EmailService emailService,
+            EmailService emailService, AccountDeletionService accountDeletion,
             @org.springframework.beans.factory.annotation.Value("${diasporum.auth.jwt.refresh-token-ttl:P30D}") java.time.Duration refreshTtl,
             @org.springframework.beans.factory.annotation.Value("${diasporum.auth.jwt.absolute-session-ttl:P90D}") java.time.Duration sessionTtl) {
         this.db = db;
@@ -34,6 +36,7 @@ public class AuthService {
         this.sessionService = sessionService;
         this.tokenService = tokenService;
         this.emailService = emailService;
+        this.accountDeletion = accountDeletion;
         this.refreshTtlSeconds = refreshTtl.getSeconds();
         this.sessionTtlSeconds = sessionTtl.getSeconds();
     }
@@ -70,13 +73,18 @@ public class AuthService {
             (rs, n) -> new UserRow(rs.getObject("id", UUID.class), rs.getString("email"), rs.getString("account_status")),
             normalized).stream().findFirst();
         if (user.isEmpty()) throw new IllegalArgumentException("INVALID_CREDENTIALS");
-        if (!"ACTIVE".equals(user.get().accountStatus()) && !"PENDING_VERIFICATION".equals(user.get().accountStatus()))
+        String status = user.get().accountStatus();
+        boolean deletionPending = "DELETION_PENDING".equals(status);
+        if (!"ACTIVE".equals(status) && !"PENDING_VERIFICATION".equals(status) && !deletionPending)
             throw new IllegalArgumentException("ACCOUNT_RESTRICTED");
 
         Optional<String> hash = db.query("SELECT password_hash FROM user_credentials WHERE user_id=?",
             (rs, n) -> rs.getString(1), user.get().id()).stream().findFirst();
         if (hash.isEmpty() || !passwordEncoder.matches(password, hash.get()))
             throw new IllegalArgumentException("INVALID_CREDENTIALS");
+        // Signing in during the deletion grace period cancels the deletion.
+        if (deletionPending && !accountDeletion.cancelIfPending(user.get().id()))
+            throw new IllegalArgumentException("ACCOUNT_RESTRICTED");
 
         return createSession(user.get().id(), "PASSWORD", clientType, deviceId, deviceName, ip, userAgent);
     }
