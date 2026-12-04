@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import com.diasporum.backend.feed.FeedApi;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,11 +29,13 @@ public class AdReviewService {
     private final AdsRepository repository;
     private final AdAccess access;
     private final AdAssetUrls urls;
+    private final FeedApi feed;
 
-    public AdReviewService(AdsRepository repository, AdAccess access, AdAssetUrls urls) {
+    public AdReviewService(AdsRepository repository, AdAccess access, AdAssetUrls urls, FeedApi feed) {
         this.repository = repository;
         this.access = access;
         this.urls = urls;
+        this.feed = feed;
     }
 
     public List<CampaignView> reviewQueue(UUID admin) {
@@ -59,6 +62,7 @@ public class AdReviewService {
         repository.context(admin, "ADMIN", "APPROVED");
         repository.markReviewed(id, admin, null);
         repository.reviewPendingCreatives(id, "APPROVED", admin, null);
+        repository.approvedCreativeFeedPostIds(id).forEach(feed::publishSponsoredPost);
         String status = access.activateOrAwaitPayment(row);
         access.audit(admin, "AD_CAMPAIGN_APPROVED", id, Map.of("status", status));
         return urls.withUrls(repository.campaignView(id).orElseThrow());
@@ -89,6 +93,9 @@ public class AdReviewService {
         if ("PENDING_REVIEW".equals(row.status())) throw conflict("AD_REVIEW_WITH_CAMPAIGN");
         String why = approve ? null : reason(reason);
         repository.reviewCreative(creativeId, approve ? "APPROVED" : "REJECTED", admin, why);
+        if (approve && creative.feedPostId() != null) {
+            feed.publishSponsoredPost(creative.feedPostId());
+        }
         access.audit(admin, approve ? "AD_CREATIVE_APPROVED" : "AD_CREATIVE_REJECTED", row.id(),
                 why == null ? Map.of("creativeId", creativeId) : Map.of("creativeId", creativeId, "reason", why));
     }

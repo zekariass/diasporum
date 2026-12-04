@@ -64,6 +64,11 @@ public class FeedApiImpl implements FeedApi {
     }
 
     @Override
+    public void publishSponsoredPost(UUID postId) {
+        service.publishSponsoredPost(postId);
+    }
+
+    @Override
     public void deleteSponsoredPost(UUID postId) {
         service.deleteSponsoredPost(postId);
     }

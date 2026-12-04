@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import com.diasporum.backend.moderation.internal.application.ModerationQueueService;
+import com.diasporum.backend.moderation.internal.application.ModerationQueueService.ActionCommand;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import java.util.List;
@@ -86,6 +88,7 @@ class FeedModuleIntegrationTest {
         }
     }
 
+    @Autowired ModerationQueueService queue;
     @Autowired FeedService service;
     @Autowired FeedApi api;
     @Autowired CommunityService communityService;
@@ -107,7 +110,7 @@ class FeedModuleIntegrationTest {
         // would otherwise block direct vote deletes).
         for (String t : new String[]{"idempotency_keys", "user_follows", "user_blocks",
                 "feed_posts", "feed_tags", "media_objects", "user_content_views",
-                "billing_usage_records", "billing_subscriptions", "community_memberships", "external_identities",
+                "moderation_actions", "reports", "user_mutes", "billing_usage_records", "billing_subscriptions", "community_memberships", "external_identities",
                 "profiles", "communities", "country_categories", "airports", "countries"}) {
             jdbc.update("DELETE FROM " + t);
         }
@@ -1209,6 +1212,53 @@ class FeedModuleIntegrationTest {
         // A revoked restriction no longer applies.
         jdbc.update("UPDATE user_mutes SET revoked_at=now() WHERE user_id=?", u2);
         assertNotNull(makePost(u2, "GENERAL"));
+    }
+
+    @Test
+    void aReportedCommentIsRemovedByAModeratorAndItsAuthorMuted() {
+        UUID post = makePost(u1, "GENERAL");
+        UUID comment = service.comment(u2, post, null, "abusive").id();
+        UUID report = service.reportComment(u1, comment, "HARASSMENT", null);
+
+        assertEquals("MODERATOR_REQUIRED", reason(() -> queue.queue(u1, community, null)));
+        jdbc.update("UPDATE community_memberships SET role='MODERATOR' WHERE user_id=? AND community_id=?",
+                u1, community);
+        var items = queue.queue(u1, community, null);
+        assertEquals(1, items.size());
+        assertEquals(u2, items.get(0).authorId());
+        assertEquals("abusive", items.get(0).excerpt());
+        // Bans are platform-wide decisions.
+        assertEquals("PLATFORM_ADMIN_REQUIRED",
+                reason(() -> queue.act(u1, report, new ActionCommand("BAN", "abuse", null))));
+
+        queue.act(u1, report, new ActionCommand("REMOVE_CONTENT", "Harassment", null));
+        assertEquals("REMOVED", jdbc.queryForObject("SELECT status::text FROM feed_post_comments WHERE id=?",
+                String.class, comment));
+        assertEquals("ACTIONED", jdbc.queryForObject("SELECT status::text FROM reports WHERE id=?",
+                String.class, report));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM moderation_actions WHERE target_id=?",
+                Integer.class, comment));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM notifications WHERE recipient_user_id=?"
+                + " AND type='MODERATION'", Integer.class, u2));
+        assertEquals("REPORT_ALREADY_RESOLVED",
+                reason(() -> queue.act(u1, report, new ActionCommand("DISMISS", "again", null))));
+
+        UUID second = service.comment(u2, post, null, "abusive again").id();
+        queue.act(u1, service.reportComment(u1, second, "SPAM", null), new ActionCommand("MUTE", "Spam", 7));
+        assertEquals("POSTING_RESTRICTED", reason(() -> service.comment(u2, post, null, "muted")));
+    }
+
+    @Test
+    void aModeratorCannotRewriteAnotherMembersPostOrJudgeTheirOwn() {
+        UUID post = makePost(u1, "GENERAL");
+        jdbc.update("UPDATE community_memberships SET role='MODERATOR' WHERE user_id=? AND community_id=?",
+                u2, community);
+        assertEquals("NOT_AUTHOR", reason(() -> service.updatePost(u2, post, "x", "rewritten", null)));
+        jdbc.update("UPDATE community_memberships SET role='MODERATOR' WHERE user_id=? AND community_id=?",
+                u1, community);
+        UUID own = service.reportPost(u2, post, "SPAM", null);
+        assertEquals("CANNOT_MODERATE_OWN_CONTENT",
+                reason(() -> queue.act(u1, own, new ActionCommand("DISMISS", "fine", null))));
     }
 
     @Test

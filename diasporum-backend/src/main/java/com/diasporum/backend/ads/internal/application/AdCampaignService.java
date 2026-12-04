@@ -198,6 +198,7 @@ public class AdCampaignService {
     private void autoApprove(UUID actor, UUID id) {
         repository.markReviewed(id, actor, null);
         repository.reviewPendingCreatives(id, "APPROVED", actor, null);
+        repository.approvedCreativeFeedPostIds(id).forEach(feed::publishSponsoredPost);
         CampaignRow fresh = repository.campaign(id, false)
                 .orElseThrow(() -> notFound("AD_CAMPAIGN_NOT_FOUND"));
         if (properties.autoFund()) {
@@ -286,7 +287,7 @@ public class AdCampaignService {
         repository.replaceAssets(id, c.assets());
         repository.replaceSource(id, c.source() == null ? null : c.source().type(),
                 c.source() == null ? null : c.source().id());
-        reconcileBackingPost(actor, null, c, id);
+        reconcileBackingPost(actor, null, c, id, "APPROVED".equals(status));
         return creativeView(campaignId, id);
     }
 
@@ -304,11 +305,12 @@ public class AdCampaignService {
         CreativeInput c = normalizeCreative(actor, row, input, attached);
         reopenIfRejected(actor, row);
         // Any edit to a live creative goes back through review before it serves again.
-        repository.updateCreative(creativeId, c, creativeStatusFor(row));
+        String status = creativeStatusFor(row);
+        repository.updateCreative(creativeId, c, status);
         repository.replaceAssets(creativeId, c.assets());
         repository.replaceSource(creativeId, c.source() == null ? null : c.source().type(),
                 c.source() == null ? null : c.source().id());
-        reconcileBackingPost(actor, existing, c, creativeId);
+        reconcileBackingPost(actor, existing, c, creativeId, "APPROVED".equals(status));
         return creativeView(row.id(), creativeId);
     }
 
@@ -331,7 +333,7 @@ public class AdCampaignService {
      * (or keeps) a backing post.
      */
     private void reconcileBackingPost(UUID actor, CreativeRow existing,
-            CreativeInput c, UUID creativeId) {
+            CreativeInput c, UUID creativeId, boolean approved) {
         UUID postId = existing == null ? null : existing.feedPostId();
         if (!"DEDICATED".equals(c.creativeType())) {
             if (postId != null) {
@@ -345,10 +347,13 @@ public class AdCampaignService {
         List<UUID> mediaIds = c.assets().stream()
                 .filter(a -> !"LOGO".equals(a.role())).map(AssetInput::mediaId).toList();
         if (postId == null) {
-            repository.setCreativeFeedPost(creativeId, feed.createSponsoredPost(
-                    actor, title, body, c.callToActionUrl(), mediaIds));
+            postId = feed.createSponsoredPost(actor, title, body, c.callToActionUrl(), mediaIds);
+            repository.setCreativeFeedPost(creativeId, postId);
         } else {
             feed.updateSponsoredPost(postId, title, body, c.callToActionUrl(), mediaIds);
+        }
+        if (approved) {
+            feed.publishSponsoredPost(postId);
         }
     }
 

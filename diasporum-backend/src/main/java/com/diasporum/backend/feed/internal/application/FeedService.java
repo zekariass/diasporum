@@ -347,6 +347,7 @@ public class FeedService {
                         .map(CommunityApi.MembershipView::communityId)
                         .findFirst())
                 .orElseThrow(() -> bad("COMMUNITY_NOT_FOUND"));
+        requireNotPostingRestricted(authorId, communityId);
         var c = taxonomy.findCommunityById(communityId)
                 .orElseThrow(() -> bad("COMMUNITY_NOT_FOUND"));
         var authorProfile = identity.profileSummary(authorId)
@@ -364,7 +365,7 @@ public class FeedService {
                         + "visibility_scope,author_id,category_id,post_type,title,"
                         + "body,link_url,status,published_at,is_sponsored,target_mode,"
                         + "author_origin_country_id,author_current_country_id)"
-                        + " VALUES(?,?,?,'COUNTRY',?,NULL,'GENERAL',?,?,?,'PUBLISHED',?,true,"
+                        + " VALUES(?,?,?,'COUNTRY',?,NULL,'GENERAL',?,?,?,'DRAFT',?,true,"
                         + "'SINGLE_COMMUNITY',?,?)",
                 id, c.destinationCountryId(), communityId, authorId, postTitle, postBody,
                 linkUrl, java.sql.Timestamp.from(Instant.now()),
@@ -377,9 +378,10 @@ public class FeedService {
     @Transactional
     public void updateSponsoredPost(UUID postId, String title, String body,
             String linkUrl, List<UUID> mediaIds) {
-        var p = jdbc.query("SELECT author_id FROM feed_posts WHERE id=? AND is_sponsored",
-                (rs, i) -> rs.getObject(1, UUID.class), postId).stream().findFirst()
-                .orElseThrow(() -> notFound("POST_NOT_FOUND"));
+        var p = jdbc.query("SELECT author_id,community_id FROM feed_posts WHERE id=? AND is_sponsored",
+                (rs, i) -> new UUID[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)}, postId)
+                .stream().findFirst().orElseThrow(() -> notFound("POST_NOT_FOUND"));
+        requireNotPostingRestricted(p[0], p[1]);
         String postBody = body == null ? "" : body;
         if (postBody.trim().isEmpty() || postBody.length() > 20000) {
             throw bad("AD_POST_BODY_INVALID");
@@ -388,10 +390,19 @@ public class FeedService {
         if (postTitle != null && postTitle.length() > 200) {
             postTitle = postTitle.substring(0, 200);
         }
-        jdbc.update("UPDATE feed_posts SET title=?,body=?,link_url=?,updated_at=now() WHERE id=?",
-                postTitle, postBody, linkUrl, postId);
+        // Edited content is unreviewed: hide it until the creative is approved again.
+        jdbc.update("UPDATE feed_posts SET title=?,body=?,link_url=?,"
+                + "status=CASE WHEN status='PUBLISHED' THEN 'DRAFT'::content_status ELSE status END,"
+                + "updated_at=now() WHERE id=?", postTitle, postBody, linkUrl, postId);
         jdbc.update("DELETE FROM feed_post_media WHERE post_id=?", postId);
-        attachMedia(postId, p, "GENERAL", mediaIds, AD_PURPOSES);
+        attachMedia(postId, p[0], "GENERAL", mediaIds, AD_PURPOSES);
+    }
+
+    /** Publishes a reviewed backing post; a post moderators removed stays removed. */
+    @Transactional
+    public void publishSponsoredPost(UUID postId) {
+        jdbc.update("UPDATE feed_posts SET status='PUBLISHED',published_at=now(),updated_at=now()"
+                + " WHERE id=? AND is_sponsored AND status='DRAFT' AND deleted_at IS NULL", postId);
     }
 
     /** Soft-deletes a backing post when its creative is archived or removed. */
@@ -577,8 +588,9 @@ public class FeedService {
             String targetMode, List<UUID> targetCommunityIds,
             String ctaLabel, String ctaUrl) {
         var p = requirePost(postId);
-        if (!p.authorId().equals(actor)
-                && !community.isModeratorOrAbove(actor, p.communityId())) {
+        // Content and audience belong to the author. Moderators take content down
+        // through the moderation queue; they never rewrite or re-target it.
+        if (!p.authorId().equals(actor)) {
             throw forbidden("NOT_AUTHOR");
         }
         String normalizedBody = body != null && "POLL".equals(p.postType())
@@ -609,11 +621,6 @@ public class FeedService {
             if ("SELECTED_COMMUNITIES".equals(targetMode)
                     && (targetCommunityIds == null || targetCommunityIds.isEmpty())) {
                 throw bad("SELECTED_COMMUNITIES_REQUIRES_TARGETS");
-            }
-            // Audience changes spend the author's posting rights, so only the
-            // author may make them (moderators can edit content, not reach).
-            if (!p.authorId().equals(actor)) {
-                throw forbidden("NOT_AUTHOR");
             }
             List<UUID> extendedTargets = requirePostingRight(p.authorId(), p.communityId(),
                     targetMode, targetCommunityIds);
@@ -2283,6 +2290,15 @@ public class FeedService {
         requireViewable(actor, post);
         return moderation.createReport(new ModerationApi.CreateReportCommand(actor,
                 post.countryId(), post.communityId(), "FEED_POST", postId,
+                reason, details));
+    }
+
+    public UUID reportComment(UUID actor, UUID commentId, String reason, String details) {
+        var c = requireComment(commentId);
+        var post = requirePost(c.postId());
+        requireViewable(actor, post);
+        return moderation.createReport(new ModerationApi.CreateReportCommand(actor,
+                post.countryId(), post.communityId(), "FEED_COMMENT", commentId,
                 reason, details));
     }
 

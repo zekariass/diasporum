@@ -439,6 +439,12 @@ public class AdsRepository {
                 + " WHERE campaign_id=? AND feed_post_id IS NOT NULL", UUID.class, campaignId);
     }
 
+    /** Backing posts of the campaign's approved creatives. */
+    public List<UUID> approvedCreativeFeedPostIds(UUID campaignId) {
+        return jdbc.queryForList("SELECT feed_post_id FROM ad_creatives WHERE campaign_id=?"
+                + " AND status='APPROVED' AND feed_post_id IS NOT NULL", UUID.class, campaignId);
+    }
+
     public void setCreativeStatus(UUID id, String status) {
         jdbc.update("UPDATE ad_creatives SET status=? WHERE id=?", status, id);
     }

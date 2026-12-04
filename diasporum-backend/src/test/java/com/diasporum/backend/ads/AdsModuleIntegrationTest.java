@@ -412,6 +412,11 @@ class AdsModuleIntegrationTest {
                 ads.updateCreative(advertiser, creative, dedicated("Injera promo v2")).status());
         assertEquals("Injera promo v2", jdbc.queryForObject(
                 "SELECT title FROM feed_posts WHERE id=?", String.class, postId));
+        // Unreviewed edits are not public: no bait-and-switch on saved or shared ads.
+        assertEquals("DRAFT", jdbc.queryForObject(
+                "SELECT status::text FROM feed_posts WHERE id=?", String.class, postId));
+        org.junit.jupiter.api.Assertions.assertThrows(ResponseStatusException.class,
+                () -> feed.getPost(viewerEtGb, postId));
         ads.archiveCreative(advertiser, creative);
         assertEquals("DELETED", jdbc.queryForObject(
                 "SELECT status::text FROM feed_posts WHERE id=?", String.class, postId));
