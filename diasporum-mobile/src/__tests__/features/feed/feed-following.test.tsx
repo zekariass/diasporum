@@ -10,7 +10,9 @@ import { useFeed } from "@/features/feed/hooks/use-feed";
 const mockFeedApi = {
   communityFeed: jest.fn(),
   followingFeed: jest.fn(),
-  communityDetail: jest.fn(() => Promise.resolve({ destinationCountryId: null })),
+  communityContext: jest.fn(() =>
+    Promise.resolve({ communityId: "k1", name: "K", destinationCountryId: "c1" }),
+  ),
   feedCategories: jest.fn(() => Promise.resolve({ items: [] })),
   deletePost: jest.fn(),
 };

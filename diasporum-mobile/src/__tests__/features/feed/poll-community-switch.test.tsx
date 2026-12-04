@@ -9,7 +9,7 @@ let renderedItems: FeedItem[] = [];
 
 const mockFeedApi = {
   communityFeed: jest.fn(),
-  communityDetail: jest.fn(),
+  communityContext: jest.fn(),
   feedCategories: jest.fn(),
 };
 
@@ -67,8 +67,9 @@ beforeEach(() => {
     items: [makePollItem(communityId)],
     nextCursor: null,
   }));
-  mockFeedApi.communityDetail.mockImplementation(async (communityId: string) => ({
-    id: communityId,
+  mockFeedApi.communityContext.mockImplementation(async (communityId: string) => ({
+    communityId,
+    name: `Community ${communityId}`,
     destinationCountryId: `country-${communityId}`,
   }));
   mockFeedApi.feedCategories.mockResolvedValue({ items: [] });
