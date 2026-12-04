@@ -929,8 +929,34 @@ class FeedModuleIntegrationTest {
                 List.of(community, communityB), null, null);
         assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM feed_post_communities"
                 + " WHERE post_id=?", Integer.class, p.id()));
+        // One allowance unit for the one non-default community; the default one is free.
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM billing_usage_records"
+                + " WHERE user_id=? AND target_id=?", Integer.class, u1, communityB));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM billing_usage_records"
-                + " WHERE user_id=?", Integer.class, u1));  // no per-post charge
+                + " WHERE user_id=? AND target_id=?", Integer.class, u1, community));
+    }
+
+    @Test
+    void premiumPostingInANonDefaultCommunityIsLimitedByThePlanAllowance() {
+        setupMultiCommunityFixtures();
+        grantPremium(u1);
+        jdbc.update("UPDATE billing_plan_entitlements SET quantity_limit=1 WHERE plan_id=(SELECT id"
+                + " FROM billing_plans WHERE plan_key='SILVER') AND feature_id=(SELECT id FROM"
+                + " billing_features WHERE feature_key='EXTENDED_FEED_POST_PUBLISH')");
+        try {
+            service.createPost(u1, communityB, "GENERAL", "t", "b", null, "COMMUNITY", null,
+                    null, null, "SINGLE_COMMUNITY", null, null, null);
+            assertEquals("ENTITLEMENT_QUOTA_EXCEEDED", reason(() -> service.createPost(u1, communityB,
+                    "GENERAL", "t2", "b2", null, "COMMUNITY", null, null, null,
+                    "SINGLE_COMMUNITY", null, null, null)));
+            // The default community is never limited.
+            service.createPost(u1, community, "GENERAL", "t3", "b3", null, "COMMUNITY", category,
+                    null, null, "SINGLE_COMMUNITY", null, null, null);
+        } finally {
+            jdbc.update("UPDATE billing_plan_entitlements SET quantity_limit=30 WHERE plan_id=(SELECT id"
+                    + " FROM billing_plans WHERE plan_key='SILVER') AND feature_id=(SELECT id FROM"
+                    + " billing_features WHERE feature_key='EXTENDED_FEED_POST_PUBLISH')");
+        }
     }
 
     @Test
