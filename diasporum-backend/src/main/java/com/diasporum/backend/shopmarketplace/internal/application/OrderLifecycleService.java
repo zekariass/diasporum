@@ -145,6 +145,18 @@ public class OrderLifecycleService {
      */
     @Transactional
     public void finalizePaid(UUID paymentId, String paymentIntentId, String chargeId) {
+        finalizePaid(paymentId, new CheckoutStatus("PAID", paymentIntentId, chargeId, null, null));
+    }
+
+    /**
+     * Finalises a provider-confirmed payment. When the provider reports what it collected
+     * and that differs from the payment record, nothing is fulfilled or posted: the payment is
+     * flagged AMOUNT_MISMATCH for reconciliation (PAY-P2-5).
+     */
+    @Transactional
+    public void finalizePaid(UUID paymentId, CheckoutStatus collected) {
+        String paymentIntentId = collected.paymentIntentId();
+        String chargeId = collected.chargeId();
         Object[] payment = jdbc.query("SELECT mp.order_id,mp.status,mp.amount_minor,mp.currency_code::text,mp.provider_key "
                 + "FROM marketplace_payments mp WHERE mp.id=? FOR UPDATE", rs -> rs.next() ? new Object[] {
                         rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3), rs.getString(4).trim(),
@@ -159,6 +171,16 @@ public class OrderLifecycleService {
         long amount = (Long) payment[2];
         String currency = (String) payment[3];
         String providerKey = (String) payment[4];
+        if (collected.amountMinor() != null && (collected.amountMinor() != amount
+                || collected.currency() == null || !currency.equalsIgnoreCase(collected.currency()))) {
+            log.error("Marketplace payment {} amount mismatch: expected {} {}, provider {} {}", paymentId,
+                    amount, currency, collected.amountMinor(), collected.currency());
+            jdbc.update("UPDATE marketplace_payments SET status='PROCESSING',failure_code='AMOUNT_MISMATCH',"
+                    + "failure_message=?,updated_at=now() WHERE id=?", "Provider collected "
+                    + collected.amountMinor() + " " + collected.currency() + ", expected " + amount + " " + currency,
+                    paymentId);
+            return;
+        }
         String orderStatus = jdbc.queryForObject("SELECT status FROM orders WHERE id=? FOR UPDATE", String.class, orderId);
 
         jdbc.update("UPDATE marketplace_payments SET status='SUCCEEDED',paid_at=now(),provider_charge_id=?,"
@@ -659,8 +681,7 @@ public class OrderLifecycleService {
             if (pay != null && paymentProvider != null && paymentProvider.available() && pay[1] != null) {
                 CheckoutStatus state = paymentProvider.retrieveHostedCheckout((String) pay[1]);
                 if ("PAID".equals(state.status())) {
-                    requiresNew.executeWithoutResult(s -> finalizePaid((UUID) pay[0], state.paymentIntentId(),
-                            state.chargeId()));
+                    requiresNew.executeWithoutResult(s -> finalizePaid((UUID) pay[0], state));
                 } else if ("EXPIRED".equals(state.status()) || "FAILED".equals(state.status())) {
                     requiresNew.executeWithoutResult(s -> finalizeFailed((UUID) pay[0], state.failureCode(),
                             state.failureMessage()));

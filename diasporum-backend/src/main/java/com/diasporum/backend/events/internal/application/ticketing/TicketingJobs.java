@@ -129,6 +129,12 @@ public class TicketingJobs {
                         intent = gateway.cancel(intentId);
                     }
                     if (intent.succeeded()) {
+                        TicketOrderStore.OrderRow order = store.requireOrder(orderId);
+                        if (!TicketFulfilmentService.amountMatches(order, intent)) {
+                            log.error("Ticket order {} amount mismatch on expiry: provider {} {}", orderId,
+                                    intent.amountMinor(), intent.currency());
+                            continue; // never fulfil a mismatched payment; left for manual review
+                        }
                         fulfilment.confirmPaid(orderId, "SYSTEM", null);
                         confirmed++;
                         continue;

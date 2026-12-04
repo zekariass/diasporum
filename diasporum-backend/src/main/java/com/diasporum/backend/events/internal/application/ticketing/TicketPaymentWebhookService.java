@@ -136,7 +136,7 @@ public class TicketPaymentWebhookService {
             return new Result("IGNORED", order.id(), null, "intent status " + intent.status());
         }
         long expected = TicketMoney.toMinor(order.totalAmount(), order.currencyCode());
-        if (intent.amountMinor() != expected || !order.currencyCode().equalsIgnoreCase(intent.currency())) {
+        if (!TicketFulfilmentService.amountMatches(order, intent)) {
             log.error("Ticket order {} amount mismatch: expected {} {}, provider {} {}", order.id(),
                     expected, order.currencyCode(), intent.amountMinor(), intent.currency());
             return new Result("FAILED", order.id(), null, "AMOUNT_MISMATCH");

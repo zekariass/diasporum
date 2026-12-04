@@ -838,6 +838,31 @@ class ShopPaymentLifecycleIntegrationTest {
     }
 
     @Test
+    void paymentWithAMismatchedCollectedAmountIsFlaggedNotFulfilled() {
+        UUID orderId = placeOrder(1);
+        String checkoutId = checkoutId(orderId);
+        long expected = jdbc.queryForObject("SELECT amount_minor FROM marketplace_payments WHERE order_id=?",
+                Long.class, orderId);
+        String currency = jdbc.queryForObject("SELECT currency_code::text FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId).trim();
+        provider.markPaidWithAmount(checkoutId, expected - 1, currency);
+        payments.reconcilePayment(orderId);
+
+        assertEquals("AMOUNT_MISMATCH", jdbc.queryForObject("SELECT failure_code FROM marketplace_payments"
+                + " WHERE order_id=?", String.class, orderId));
+        assertEquals("PAYMENT_PENDING", jdbc.queryForObject("SELECT status FROM orders WHERE id=?",
+                String.class, orderId));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions"
+                + " WHERE order_id=?", Integer.class, orderId));
+
+        // The exact amount still settles normally.
+        provider.markPaidWithAmount(checkoutId, expected, currency);
+        payments.reconcilePayment(orderId);
+        assertEquals("SUCCEEDED", jdbc.queryForObject("SELECT status FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId));
+    }
+
+    @Test
     void shippoLabelsOnlyUseOfferedRatesAndChargeTheSeller() {
         fakeShippo.enabled = true;
         fakeShippo.purchasedRateIds.clear();

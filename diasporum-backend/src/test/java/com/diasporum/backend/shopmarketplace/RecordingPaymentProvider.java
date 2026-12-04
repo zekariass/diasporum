@@ -54,6 +54,12 @@ public class RecordingPaymentProvider implements PaymentProvider {
         checkoutLookupFailures.set(0);
     }
 
+    /** Reports the checkout as paid with an explicit collected amount/currency. */
+    public void markPaidWithAmount(String checkoutId, long amountMinor, String currency) {
+        checkouts.put(checkoutId, new CheckoutStatus("PAID", "pi_" + checkoutId, "ch_" + checkoutId, null, null,
+                amountMinor, currency));
+    }
+
     public void markPaid(String checkoutId) {
         checkouts.put(checkoutId, new CheckoutStatus("PAID", "pi_" + checkoutId, "ch_" + checkoutId, null, null));
     }

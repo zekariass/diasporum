@@ -128,7 +128,7 @@ public class PaymentService {
         }
         CheckoutStatus status = provider.retrieveHostedCheckout(checkoutSessionId);
         if (succeeded && "PAID".equals(status.status())) {
-            lifecycle.finalizePaid(paymentId, status.paymentIntentId(), status.chargeId());
+            lifecycle.finalizePaid(paymentId, status);
         } else if (!succeeded || "EXPIRED".equals(status.status()) || "FAILED".equals(status.status())) {
             lifecycle.finalizeFailed(paymentId, status.failureCode(), status.failureMessage());
         }
@@ -264,7 +264,7 @@ public class PaymentService {
         }
         CheckoutStatus status = provider.retrieveHostedCheckout((String) payment[1]);
         if ("PAID".equals(status.status())) {
-            lifecycle.finalizePaid((UUID) payment[0], status.paymentIntentId(), status.chargeId());
+            lifecycle.finalizePaid((UUID) payment[0], status);
         } else if ("EXPIRED".equals(status.status()) || "FAILED".equals(status.status())) {
             lifecycle.finalizeFailed((UUID) payment[0], status.failureCode(), status.failureMessage());
         }

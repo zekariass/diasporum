@@ -103,7 +103,11 @@ public class StripePaymentProvider implements PaymentProvider {
             if (paymentIntent != null) {
                 charge = str(call("GET", "/v1/payment_intents/" + paymentIntent, null, null).get("latest_charge"));
             }
-            return new CheckoutStatus("PAID", paymentIntent, charge, null, null);
+            Object total = session.get("amount_total");
+            Long amount = total instanceof Number n ? n.longValue() : null;
+            String currency = str(session.get("currency"));
+            return new CheckoutStatus("PAID", paymentIntent, charge, null, null, amount,
+                    currency == null ? null : currency.toUpperCase());
         }
         if ("expired".equals(status)) {
             return new CheckoutStatus("EXPIRED", paymentIntent, null, "checkout_expired", "Payment window expired");
