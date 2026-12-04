@@ -57,9 +57,9 @@ describe("adsApi", () => {
   });
 
   it("serve omits communityId when absent (backend uses the active community)", async () => {
-    await api.serve("JOBS_NATIVE");
+    await api.serve("EVENTS_NATIVE");
     expect(client.get).toHaveBeenCalledWith(
-      "/api/v1/ads/serve?placement=JOBS_NATIVE&limit=1",
+      "/api/v1/ads/serve?placement=EVENTS_NATIVE&limit=1",
       AUTH,
     );
   });

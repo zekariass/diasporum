@@ -14,11 +14,6 @@ const PLACEMENT_LABELS: Record<string, string> = {
   FEED_BANNER: "Feed banner",
   MARKETPLACE_NATIVE: "Shop",
   EVENTS_NATIVE: "Events",
-  JOBS_NATIVE: "Jobs",
-  PROPERTY_NATIVE: "Property",
-  VEHICLE_NATIVE: "Vehicles",
-  SPARE_BAG_NATIVE: "Spare bag",
-  SERVICE_NATIVE: "Services",
 };
 
 const PLACEMENT_ICONS: Record<string, IconName> = {
@@ -26,27 +21,16 @@ const PLACEMENT_ICONS: Record<string, IconName> = {
   FEED_BANNER: "albums-outline",
   MARKETPLACE_NATIVE: "bag-handle-outline",
   EVENTS_NATIVE: "calendar-outline",
-  JOBS_NATIVE: "briefcase-outline",
-  PROPERTY_NATIVE: "home-outline",
-  VEHICLE_NATIVE: "car-outline",
-  SPARE_BAG_NATIVE: "airplane-outline",
-  SERVICE_NATIVE: "construct-outline",
 };
 
 const SOURCE_ICONS: Record<string, IconName> = {
-  PROPERTY_LISTING: "home-outline",
-  VEHICLE_LISTING: "car-outline",
-  JOB_LISTING: "briefcase-outline",
   BUSINESS_PROFILE: "storefront-outline",
   SHOP_PRODUCT: "bag-handle-outline",
-  SERVICE_LISTING: "construct-outline",
   EVENT: "calendar-outline",
-  SPARE_BAG_SENDER_REQUEST: "cube-outline",
-  SPARE_BAG_TRAVELLER_JOURNEY: "airplane-outline",
   FEED_POST: "newspaper-outline",
 };
 
-/** "SPARE_BAG_NATIVE" → "Spare bag native". */
+/** "SOME_CODE_NATIVE" → "Some code native". */
 function humanize(code: string): string {
   const words = code.toLowerCase().split("_").filter(Boolean).join(" ");
   return words.charAt(0).toUpperCase() + words.slice(1);

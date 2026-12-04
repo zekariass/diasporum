@@ -36,20 +36,14 @@ function query(params: [string, string | number | null | undefined][]): string {
 
 /**
  * Listing types an advertiser can promote (backend
- * `AdsRepository.PROMOTABLE_SOURCE_TYPES`). Feed and spare-bag posts belong to a
- * person, so only personal campaigns can promote them.
+ * `AdsRepository.PROMOTABLE_SOURCE_TYPES`). Feed posts belong to a person, so only
+ * personal campaigns can promote them.
  */
 export const PROMOTABLE_SOURCES = [
   { type: "FEED_POST", label: "Feed post" },
-  { type: "PROPERTY_LISTING", label: "Property" },
-  { type: "VEHICLE_LISTING", label: "Vehicle" },
-  { type: "JOB_LISTING", label: "Job" },
   { type: "BUSINESS_PROFILE", label: "Business profile" },
   { type: "SHOP_PRODUCT", label: "Shop product" },
-  { type: "SERVICE_LISTING", label: "Service provider" },
   { type: "EVENT", label: "Event" },
-  { type: "SPARE_BAG_TRAVELLER_JOURNEY", label: "Spare bag trip" },
-  { type: "SPARE_BAG_SENDER_REQUEST", label: "Spare bag request" },
 ] as const;
 export type PromotableSourceType = (typeof PROMOTABLE_SOURCES)[number]["type"];
 
@@ -192,33 +186,6 @@ export function createAdvertiserApi(client: ApiClient) {
             detail: p.contentType !== "GENERAL" ? p.contentType : null,
           }));
         }
-        case "PROPERTY_LISTING": {
-          const res = await client.get<
-            Items<{ property: { id: string; title: string; status: string; businessAccountId: string | null } }>
-          >(`/api/v1/me/properties${query([["businessAccountId", account], ["size", 50]])}`, AUTH);
-          return res.items
-            .map((i) => i.property)
-            .filter(mine)
-            .map((p) => ({ id: p.id, label: p.title, detail: p.status }));
-        }
-        case "VEHICLE_LISTING": {
-          const res = await client.get<
-            Items<{ listing: { id: string; title: string; status: string; businessAccountId: string | null } }>
-          >(`/api/v1/me/vehicles${query([["businessAccountId", account], ["size", 50]])}`, AUTH);
-          return res.items
-            .map((i) => i.listing)
-            .filter(mine)
-            .map((v) => ({ id: v.id, label: v.title, detail: v.status }));
-        }
-        case "JOB_LISTING": {
-          const res = await client.get<
-            Items<{ job: { id: string; title: string; status: string; businessAccountId: string | null } }>
-          >(`/api/v1/me/jobs${query([["size", 50]])}`, AUTH);
-          return res.items
-            .map((i) => i.job)
-            .filter(mine)
-            .map((j) => ({ id: j.id, label: j.title, detail: j.status }));
-        }
         case "BUSINESS_PROFILE": {
           const res = await client.get<
             Items<{ id: string; name: string; status: string; businessAccountId: string | null }>
@@ -238,14 +205,6 @@ export function createAdvertiserApi(client: ApiClient) {
             .map((i) => i.event)
             .filter((e) => mine(e) && e.status !== "DELETED")
             .map((e) => ({ id: e.id, label: e.title, detail: e.status }));
-        }
-        case "SERVICE_LISTING": {
-          const res = await client.get<
-            Items<{ id: string; displayName: string; status: string; businessAccountId: string | null }>
-          >(`/api/v1/service/providers/mine${query([["size", 50]])}`, AUTH);
-          return res.items
-            .filter(mine)
-            .map((p) => ({ id: p.id, label: p.displayName, detail: p.status }));
         }
         case "SHOP_PRODUCT": {
           // Shops carry no business account id; the seller type separates
@@ -273,36 +232,6 @@ export function createAdvertiserApi(client: ApiClient) {
             ),
           );
           return pages.flat();
-        }
-        case "SPARE_BAG_TRAVELLER_JOURNEY": {
-          if (businessAccountId) return [];
-          const res = await client.get<
-            Items<{
-              journey: {
-                id: string;
-                fromCity: string | null;
-                toCity: string | null;
-                travelDate: string | null;
-                status: string;
-              };
-            }>
-          >(`/api/v1/spare-bag/v2/me/journeys${query([["size", 50]])}`, AUTH);
-          return res.items.map(({ journey: j }) => ({
-            id: j.id,
-            label: routeLabel(j.fromCity, j.toCity, "Trip"),
-            detail: [j.travelDate, j.status].filter(Boolean).join(" · "),
-          }));
-        }
-        case "SPARE_BAG_SENDER_REQUEST": {
-          if (businessAccountId) return [];
-          const res = await client.get<
-            Items<{ request: { id: string; fromCity: string | null; toCity: string | null; status: string } }>
-          >(`/api/v1/spare-bag/v2/me/sender-requests${query([["size", 50]])}`, AUTH);
-          return res.items.map(({ request: r }) => ({
-            id: r.id,
-            label: routeLabel(r.fromCity, r.toCity, "Sender request"),
-            detail: r.status,
-          }));
         }
       }
     },
