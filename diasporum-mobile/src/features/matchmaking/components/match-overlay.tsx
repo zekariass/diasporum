@@ -15,6 +15,7 @@ import type {
   PublicMatchmakingProfile,
   SwipeResult,
 } from "../types/matchmaking-types";
+import { StaticColors, whiteAlpha, blackAlpha } from '@/constants/theme';
 
 function OverlayButton({
   label,
@@ -40,7 +41,7 @@ function OverlayButton({
       <ThemedText
         style={[
           styles.buttonLabel,
-          { color: variant === "primary" ? "#fff" : "rgba(255,255,255,0.9)" },
+          { color: variant === "primary" ? StaticColors.white : whiteAlpha(0.9) },
         ]}
       >
         {label}
@@ -104,13 +105,13 @@ export function MatchOverlay({
                 ]}
                 accessibilityLabel={`${profile.displayName} photo hidden`}
               >
-                <Ionicons name="person" size={64} color="#fff" />
+                <Ionicons name="person" size={64} color={StaticColors.white} />
               </View>
             )}
             <View
               style={[styles.heartBadge, { backgroundColor: theme.primary }]}
             >
-              <Ionicons name="heart" size={22} color="#fff" />
+              <Ionicons name="heart" size={22} color={StaticColors.white} />
             </View>
           </View>
 
@@ -153,7 +154,7 @@ const PHOTO = 156;
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(10,6,24,0.92)",
+    backgroundColor: blackAlpha(0.92),
     alignItems: "center",
     justifyContent: "center",
     padding: Spacing.four,
@@ -187,7 +188,7 @@ const styles = StyleSheet.create({
     height: PHOTO,
     borderRadius: PHOTO / 2,
     borderWidth: 4,
-    borderColor: "rgba(255,255,255,0.9)",
+    borderColor: whiteAlpha(0.9),
   },
   photoFallback: { alignItems: "center", justifyContent: "center" },
   heartBadge: {
@@ -200,10 +201,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 3,
-    borderColor: "#fff",
+    borderColor: StaticColors.white,
   },
   headline: {
-    color: "#fff",
+    color: StaticColors.white,
     fontSize: 40,
     fontWeight: "900",
     fontStyle: "italic",
@@ -211,12 +212,12 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   subline: {
-    color: "rgba(255,255,255,0.8)",
+    color: whiteAlpha(0.8),
     fontSize: 15,
     textAlign: "center",
   },
   nameLine: {
-    color: "rgba(255,255,255,0.65)",
+    color: whiteAlpha(0.65),
     fontSize: 13,
     textAlign: "center",
     marginTop: -Spacing.two,

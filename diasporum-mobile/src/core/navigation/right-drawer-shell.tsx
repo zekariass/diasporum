@@ -26,6 +26,7 @@ import { useTheme } from "@/hooks/use-theme";
 
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useNavigationDrawers, useRegisteredRightDrawer } from "./drawer-context";
+import { blackAlpha, StaticColors } from '@/constants/theme';
 
 const PANEL_WIDTH = 320;
 
@@ -283,7 +284,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.4)",
+    backgroundColor: blackAlpha(0.4),
   },
   fill: { flex: 1 },
   panel: {
@@ -291,7 +292,7 @@ const styles = StyleSheet.create({
     maxWidth: "85%",
     height: "100%",
     borderLeftWidth: StyleSheet.hairlineWidth,
-    shadowColor: "#000",
+    shadowColor: StaticColors.black,
     shadowOpacity: 0.2,
     shadowRadius: 16,
     shadowOffset: { width: -4, height: 0 },

@@ -30,6 +30,7 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import type { StatusTone } from "../utils/campaign-status";
 import { parseDateInput, parseTimeInput, toDateInput, toTimeInput } from "../utils/campaign-form";
+import { StaticColors } from '@/constants/theme';
 
 export type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -652,7 +653,7 @@ export function EmptyCard({
     <View style={[styles.empty, { backgroundColor: theme.background, borderColor: theme.border }]}>
       <View style={[styles.emptyRing, { backgroundColor: theme.primarySurface }]}>
         <View style={[styles.emptyBadge, { backgroundColor: theme.primary }]}>
-          <Ionicons name={icon} size={26} color="#FFFFFF" />
+          <Ionicons name={icon} size={26} color={StaticColors.white} />
         </View>
       </View>
       <ThemedText style={styles.emptyTitle}>{title}</ThemedText>

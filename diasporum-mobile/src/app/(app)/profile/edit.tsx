@@ -25,7 +25,7 @@ import { ThemedView } from '@/components/themed-view';
 import { PrimaryButton } from '@/shared/components/primary-button';
 import { FormInput } from '@/shared/components/form-input';
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import type { ThemeTokens } from '@/constants/theme';
+import { type ThemeTokens, StaticColors } from '@/constants/theme';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 import { useSession } from '@/core/session/session-provider';
 import { useTheme } from '@/hooks/use-theme';
@@ -180,7 +180,7 @@ export default function EditProfileScreen() {
                     pressed && { opacity: 0.8 },
                   ]}
                 >
-                  <Ionicons name="camera" size={14} color="#FFFFFF" />
+                  <Ionicons name="camera" size={14} color={StaticColors.white} />
                 </Pressable>
               </View>
               <Pressable

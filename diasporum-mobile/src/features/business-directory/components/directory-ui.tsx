@@ -29,7 +29,7 @@ import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
-import type { ThemeTokens } from "@/constants/theme";
+import { type ThemeTokens, StaticColors } from '@/constants/theme';
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useTheme } from "@/hooks/use-theme";
 import { StateView, usePulse } from "@/shared/components/screen-states";
@@ -49,7 +49,7 @@ export const DIRECTORY_GUTTER = Spacing.three;
 
 /** Soft elevation for default cards — quiet, kept under the accent surfaces. */
 export const cardShadow: ViewStyle = {
-  shadowColor: "#000",
+  shadowColor: StaticColors.black,
   shadowOffset: { width: 0, height: 3 },
   shadowOpacity: 0.05,
   shadowRadius: 12,

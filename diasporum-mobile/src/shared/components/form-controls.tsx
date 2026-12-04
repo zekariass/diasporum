@@ -18,6 +18,7 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { needsOptionSheet, OptionSheetField } from "./option-sheet";
+import { StaticColors, blackAlpha } from '@/constants/theme';
 
 export function Field({ label, labelAccessory, hint, children }: { label: string; labelAccessory?: React.ReactNode; hint?: string; children: React.ReactNode }) {
   return (
@@ -199,7 +200,7 @@ export function DateField({ label, value, onChange, optional = false }: { label:
             <ThemedText type="smallBold">{label}</ThemedText>
             <DateTimePicker value={asDate(value)} mode="date" display="spinner" onChange={change} accessibilityLabel={`${label} picker`} />
             <Pressable accessibilityRole="button" accessibilityLabel={`Done ${label}`} onPress={() => setOpen(false)} style={[styles.doneButton, { backgroundColor: theme.primary }]}>
-              <ThemedText type="smallBold" style={{ color: "#fff" }}>Done</ThemedText>
+              <ThemedText type="smallBold" style={{ color: StaticColors.white }}>Done</ThemedText>
             </Pressable>
           </Pressable>
         </Pressable>
@@ -242,7 +243,7 @@ const styles = StyleSheet.create({
   dateInput: { minHeight: 52, flexDirection: "row", alignItems: "center", borderWidth: 1, borderRadius: BorderRadius.md, paddingLeft: Spacing.three },
   dateText: { flex: 1, fontSize: 16, paddingVertical: Spacing.two },
   calendarButton: { alignSelf: "stretch", width: 50, alignItems: "center", justifyContent: "center" },
-  dateBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center", padding: Spacing.four },
+  dateBackdrop: { flex: 1, backgroundColor: blackAlpha(0.45), alignItems: "center", justifyContent: "center", padding: Spacing.four },
   dateCard: { width: "100%", maxWidth: 380, borderRadius: BorderRadius.xl, padding: Spacing.three, gap: Spacing.two },
   doneButton: { minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: BorderRadius.md },
   surface: { borderWidth: StyleSheet.hairlineWidth, borderRadius: BorderRadius.lg, padding: Spacing.three, gap: Spacing.three },

@@ -35,7 +35,7 @@ import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
 import { createEventApi } from "../services/event-api";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import type { ThemeTokens } from '@/constants/theme';
+import { type ThemeTokens, blackAlpha } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -524,13 +524,13 @@ export default function EventDetailScreen() {
             style={s.cover}
           />
           <LinearGradient
-            colors={["rgba(0,0,0,0.45)", "transparent"]}
+            colors={[blackAlpha(0.45), "transparent"]}
             style={s.coverScrim}
             pointerEvents="none"
           />
           {fewSpotsLeft && (
             <View style={s.urgencyBadge}>
-              <Ionicons name="flame" size={11} color="#3F6212" />
+              <Ionicons name="flame" size={11} color={theme.success} />
               <ThemedText style={s.urgencyText}>Few spots left</ThemedText>
             </View>
           )}
@@ -1352,7 +1352,7 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(17,24,39,0.45)",
+    backgroundColor: blackAlpha(0.45),
   },
   coverWrap: { position: "relative" },
   cover: { width: "100%", aspectRatio: 4 / 3 },
@@ -1371,12 +1371,12 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     alignItems: "center",
     gap: 4,
     borderRadius: BorderRadius.sm,
-    backgroundColor: "#D9F99D",
+    backgroundColor: theme.successSubtle,
     paddingHorizontal: Spacing.two,
     paddingVertical: 4,
   },
   urgencyText: {
-    color: "#3F6212",
+    color: theme.success,
     fontSize: 11,
     fontWeight: "800",
     letterSpacing: 0.4,
@@ -1390,7 +1390,7 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     alignItems: "center",
     gap: 4,
     borderRadius: BorderRadius.sm,
-    backgroundColor: "rgba(17,24,39,0.72)",
+    backgroundColor: blackAlpha(0.72),
     paddingHorizontal: Spacing.two,
     paddingVertical: 4,
   },

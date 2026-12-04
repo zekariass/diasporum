@@ -12,6 +12,7 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius } from "@/shared/theme/spacing";
 import type { DiscoveryMode } from "./matchmaking-ui";
+import { StaticColors } from '@/constants/theme';
 
 const OPTIONS: {
   key: DiscoveryMode;
@@ -71,12 +72,12 @@ export function DiscoveryModeSelector({
             <Ionicons
               name={option.icon}
               size={16}
-              color={active ? "#FFFFFF" : theme.text}
+              color={active ? StaticColors.white : theme.text}
             />
             <ThemedText
               style={[
                 styles.optionText,
-                { color: active ? "#FFFFFF" : theme.text },
+                { color: active ? StaticColors.white : theme.text },
               ]}
             >
               {option.label}

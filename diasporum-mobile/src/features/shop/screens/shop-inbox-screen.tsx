@@ -28,6 +28,7 @@ import type {
   ConversationView,
   MessageRequestView,
 } from "@/features/messaging/types/messaging-types";
+import { StaticColors } from '@/constants/theme';
 
 function Avatar({ name, business }: { name: string; business: boolean }) {
   const theme = useTheme();
@@ -237,7 +238,7 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: Spacing.three, paddingHorizontal: Spacing.five },
   errorText: { textAlign: "center", fontSize: 14, lineHeight: 20 },
   retryBtn: { paddingHorizontal: Spacing.five, paddingVertical: 10, borderRadius: BorderRadius.full },
-  retryText: { color: "#fff", fontWeight: "700", fontSize: 14 },
+  retryText: { color: StaticColors.white, fontWeight: "700", fontSize: 14 },
   sectionHeader: {
     paddingHorizontal: Spacing.four, paddingTop: Spacing.three,
     paddingBottom: Spacing.one, fontSize: 13, fontWeight: "700",
@@ -261,10 +262,10 @@ const styles = StyleSheet.create({
   rowTime: { fontSize: 12 },
   rowPreview: { fontSize: 14, flexShrink: 1 },
   badge: { minWidth: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center", paddingHorizontal: 5 },
-  badgeText: { color: "#fff", fontSize: 11, fontWeight: "700" },
+  badgeText: { color: StaticColors.white, fontSize: 11, fontWeight: "700" },
   requestActions: { flexDirection: "row", gap: Spacing.two, marginTop: Spacing.two },
   requestBtn: { paddingHorizontal: Spacing.four, paddingVertical: 8, borderRadius: BorderRadius.full },
-  requestBtnTextAccept: { color: "#fff", fontWeight: "700", fontSize: 13 },
+  requestBtnTextAccept: { color: StaticColors.white, fontWeight: "700", fontSize: 13 },
   empty: { alignItems: "center", paddingTop: Spacing.six * 2, gap: Spacing.two, paddingHorizontal: Spacing.five },
   emptyIcon: { width: 64, height: 64, borderRadius: 32, alignItems: "center", justifyContent: "center", marginBottom: Spacing.one },
   emptyTitle: { fontSize: 17, fontWeight: "700" },

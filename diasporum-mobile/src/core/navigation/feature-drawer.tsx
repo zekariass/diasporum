@@ -27,7 +27,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import type { ThemeTokens } from '@/constants/theme';
+import { type ThemeTokens, blackAlpha, StaticColors } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useSession } from "@/core/session/session-provider";
 import {
@@ -492,7 +492,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.4)",
+    backgroundColor: blackAlpha(0.4),
   },
   backdropInner: { flex: 1 },
   panel: {
@@ -500,7 +500,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     maxWidth: "85%",
     height: "100%",
     borderRightWidth: StyleSheet.hairlineWidth,
-    shadowColor: "#000",
+    shadowColor: StaticColors.black,
     shadowOpacity: 0.2,
     shadowRadius: 16,
     shadowOffset: { width: 4, height: 0 },

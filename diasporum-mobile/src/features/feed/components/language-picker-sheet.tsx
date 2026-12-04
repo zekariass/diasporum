@@ -25,6 +25,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { LanguageView } from "@/features/communities/types/community-types";
+import { StaticColors, blackAlpha } from '@/constants/theme';
 
 const LanguageRow = memo(function LanguageRow({
   language,
@@ -75,7 +76,7 @@ const LanguageRow = memo(function LanguageRow({
         ]}
       >
         {selected ? (
-          <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+          <Ionicons name="checkmark" size={14} color={StaticColors.white} />
         ) : null}
       </View>
     </Pressable>
@@ -392,13 +393,13 @@ export function LanguagePickerSheet({
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: "flex-end" },
-  backdrop: { backgroundColor: "rgba(10, 8, 22, 0.72)" },
+  backdrop: { backgroundColor: blackAlpha(0.72) },
   sheet: {
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderWidth: 1,
     overflow: "hidden",
-    shadowColor: "#000",
+    shadowColor: StaticColors.black,
     shadowOpacity: 0.35,
     shadowRadius: 32,
     shadowOffset: { width: 0, height: -10 },

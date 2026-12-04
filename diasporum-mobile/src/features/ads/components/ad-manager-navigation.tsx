@@ -14,6 +14,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import type { IconName } from "./ads-ui";
+import { StaticColors } from '@/constants/theme';
 
 export type AdManagerTab = "home" | "campaigns" | "analytics" | "more";
 
@@ -228,7 +229,7 @@ const styles = StyleSheet.create({
     borderRadius: 25,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#000",
+    shadowColor: StaticColors.black,
     shadowOpacity: 0.18,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },

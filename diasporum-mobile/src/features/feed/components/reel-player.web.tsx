@@ -9,6 +9,7 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import type { ReelPlayerProps } from "../utils/reel-playback";
+import { StaticColors, blackAlpha, whiteAlpha } from '@/constants/colors';
 
 /** Expo 58 web discards play()'s promise and auto-plays replacements.
  * Use the browser element here so policy rejections never become unhandled promises.
@@ -145,7 +146,7 @@ export function ReelPlayer({
         }}
       >
         {(paused || blocked) && (
-          <Ionicons name="play" size={64} color="white" />
+          <Ionicons name="play" size={64} color={StaticColors.white} />
         )}
         {blocked && (
           <ThemedText style={styles.hint}>
@@ -157,7 +158,7 @@ export function ReelPlayer({
         <View style={styles.tap} pointerEvents="none">
           <ActivityIndicator
             size="large"
-            color="white"
+            color={StaticColors.white}
             accessibilityLabel="Loading video"
           />
         </View>
@@ -183,8 +184,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   hint: {
-    color: "white",
-    backgroundColor: "rgba(0,0,0,0.7)",
+    color: StaticColors.white,
+    backgroundColor: blackAlpha(0.7),
     padding: 12,
     borderRadius: 16,
   },
@@ -194,7 +195,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: 2,
-    backgroundColor: "rgba(255,255,255,0.2)",
+    backgroundColor: whiteAlpha(0.2),
   },
-  fill: { height: "100%", backgroundColor: "white" },
+  fill: { height: "100%", backgroundColor: StaticColors.white },
 });

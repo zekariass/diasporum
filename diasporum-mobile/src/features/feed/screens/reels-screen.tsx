@@ -54,7 +54,7 @@ import { createSocialApi } from "@/features/profile/services/social-api";
 import type { ApiClient } from "@/core/api/api-client";
 import { useTheme } from '@/hooks/use-theme';
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import type { ThemeTokens } from '@/constants/theme';
+import { type ThemeTokens, blackAlpha, whiteAlpha } from '@/constants/theme';
 import { Spacing } from "@/shared/theme/spacing";
 import type { FeedItem } from "../types/feed-types";
 import { timeAgo } from "../utils/time-ago";
@@ -63,7 +63,7 @@ import { getFeedMediaUrl, refreshFeedMediaUrl } from "../utils/media-cache";
 
 const DOUBLE_TAP_MS = 260;
 const TEXT_SHADOW = {
-  textShadowColor: "rgba(0,0,0,0.75)",
+  textShadowColor: blackAlpha(0.75),
   textShadowRadius: 6,
   textShadowOffset: { width: 0, height: 1 },
 } as const;
@@ -464,7 +464,7 @@ export function ReelItem({
           <Ionicons
             name="videocam-off-outline"
             size={52}
-            color="rgba(255,255,255,0.5)"
+            color={whiteAlpha(0.5)}
           />
           <ThemedText style={styles.errorText}>
             Video unavailable or still processing
@@ -483,7 +483,7 @@ export function ReelItem({
         </View>
       ) : loading || !uri || !shouldLoad ? (
         <View style={styles.videoPlaceholder}>
-          <ActivityIndicator size="large" color="rgba(255,255,255,0.7)" />
+          <ActivityIndicator size="large" color={whiteAlpha(0.7)} />
         </View>
       ) : (
         <ReelPlayer
@@ -759,7 +759,7 @@ function StatePage({
   const styles = useThemedStyles(createStyles);
   return (
     <View style={[styles.statePage, { height }]}>
-      <Ionicons name={icon} size={56} color="rgba(255,255,255,0.4)" />
+      <Ionicons name={icon} size={56} color={whiteAlpha(0.4)} />
       <ThemedText style={styles.stateTitle}>{title}</ThemedText>
       {body ? <ThemedText style={styles.stateBody}>{body}</ThemedText> : null}
       {actionLabel && onAction ? (
@@ -1037,7 +1037,7 @@ export default function ReelsScreen() {
         ListEmptyComponent={
           reels.loading ? (
             <View style={[styles.statePage, { height: screenH }]}>
-              <ActivityIndicator size="large" color="rgba(255,255,255,0.7)" />
+              <ActivityIndicator size="large" color={whiteAlpha(0.7)} />
             </View>
           ) : reels.error ? (
             <StatePage
@@ -1087,7 +1087,7 @@ export default function ReelsScreen() {
         pointerEvents="box-none"
       >
         <View style={styles.headerRow} pointerEvents="box-none">
-          <NavBackCluster color={theme.staticWhite} background="rgba(0,0,0,0.25)" size={22} />
+          <NavBackCluster color={theme.staticWhite} background={blackAlpha(0.25)} size={22} />
           <View style={styles.modeBar}>
             {(["community", "following"] as const).map((m) => (
               <Pressable
@@ -1130,7 +1130,7 @@ export default function ReelsScreen() {
       {reels.loadingMore && (
         <ActivityIndicator
           style={styles.moreSpinner}
-          color="rgba(255,255,255,0.7)"
+          color={whiteAlpha(0.7)}
         />
       )}
 
@@ -1208,7 +1208,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     marginVertical: Spacing.two,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.35)",
+    backgroundColor: blackAlpha(0.35),
   },
   modeBar: { flex: 1, flexDirection: "row", justifyContent: "center" },
   modeBtn: {
@@ -1227,7 +1227,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     borderRadius: 20,
   },
   modeLabel: {
-    color: "rgba(255,255,255,0.7)",
+    color: whiteAlpha(0.7),
     fontSize: 15,
     fontWeight: "500",
   },
@@ -1246,7 +1246,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     justifyContent: "center",
     gap: Spacing.two,
   },
-  errorText: { color: "rgba(255,255,255,0.6)", fontSize: 14 },
+  errorText: { color: whiteAlpha(0.6), fontSize: 14 },
   heartBurst: {
     position: "absolute",
     top: 0,
@@ -1273,7 +1273,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     minHeight: 48,
   },
   expandedOverlay: {
-    backgroundColor: "rgba(0,0,0,0.78)",
+    backgroundColor: blackAlpha(0.78),
     borderTopRightRadius: 20,
   },
   captionMeasure: {
@@ -1292,12 +1292,12 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   descriptionToggleText: { color: theme.staticWhite, fontSize: 14, fontWeight: "700" },
   actionError: {
     color: theme.staticWhite,
-    backgroundColor: "rgba(100,0,20,0.85)",
+    backgroundColor: blackAlpha(0.85),
     padding: 8,
     borderRadius: 8,
   },
   modalRoot: { flex: 1 },
-  sheetBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.3)" },
+  sheetBackdrop: { flex: 1, backgroundColor: blackAlpha(0.3) },
   sheetContent: {
     height: "74%",
     borderTopLeftRadius: 24,
@@ -1332,7 +1332,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     color: theme.staticWhite,
     ...TEXT_SHADOW,
   },
-  authorMeta: { fontSize: 11, color: "rgba(255,255,255,0.8)", ...TEXT_SHADOW },
+  authorMeta: { fontSize: 11, color: whiteAlpha(0.8), ...TEXT_SHADOW },
   followBtn: {
     marginLeft: Spacing.two,
     borderWidth: 1,
@@ -1344,11 +1344,11 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     justifyContent: "center",
   },
   followingBtn: {
-    borderColor: "rgba(255,255,255,0.4)",
-    backgroundColor: "rgba(255,255,255,0.15)",
+    borderColor: whiteAlpha(0.4),
+    backgroundColor: whiteAlpha(0.15),
   },
   followBtnText: { fontSize: 12, fontWeight: "700", color: theme.staticWhite },
-  followingBtnText: { color: "rgba(255,255,255,0.85)" },
+  followingBtnText: { color: whiteAlpha(0.85) },
   caption: { fontSize: 14, color: theme.staticWhite, lineHeight: 20, ...TEXT_SHADOW },
   statePage: {
     alignItems: "center",
@@ -1359,7 +1359,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   stateTitle: { fontSize: 18, fontWeight: "700", color: theme.staticWhite },
   stateBody: {
     fontSize: 14,
-    color: "rgba(255,255,255,0.6)",
+    color: whiteAlpha(0.6),
     textAlign: "center",
   },
   stateBtn: {

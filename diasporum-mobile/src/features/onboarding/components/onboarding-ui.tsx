@@ -12,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
+import { StaticColors } from '@/constants/theme';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -48,7 +49,7 @@ export function StepHero({
           {flag ? (
             <ThemedText style={styles.badgeFlag}>{flag}</ThemedText>
           ) : (
-            <Ionicons name={icon} size={30} color="#FFFFFF" />
+            <Ionicons name={icon} size={30} color={StaticColors.white} />
           )}
         </View>
       </View>

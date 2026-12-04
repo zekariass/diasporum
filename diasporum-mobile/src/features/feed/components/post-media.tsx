@@ -8,7 +8,7 @@
  *  - Several images: 240 pt-high carousel, each tile at its own (clamped)
  *    ratio, 4 pt gap, bleeding to the right screen edge; "1/4" pill on the
  *    first tile when there are more than two.
- *  - Video: same clamp, native controls; `#000` letterbox while loading.
+ *  - Video: same clamp, native controls; black letterbox while loading.
  *  - Audio: AudioAttachment row. Document: neutral chip with type + size.
  *
  * Tapping an image opens the full-screen viewer (not post detail).
@@ -23,7 +23,7 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import type { ThemeTokens } from '@/constants/theme';
+import { type ThemeTokens, StaticColors } from '@/constants/theme';
 import { BorderRadius } from "@/shared/theme/spacing";
 import { SocialLayout, TextStyles } from "@/shared/theme/text-styles";
 import { compactCount } from "@/shared/utils/intl";
@@ -347,7 +347,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     width: "100%",
     aspectRatio: 16 / 9,
     borderRadius: R,
-    backgroundColor: "#000",
+    backgroundColor: StaticColors.black,
   },
   docChip: {
     flexDirection: "row",

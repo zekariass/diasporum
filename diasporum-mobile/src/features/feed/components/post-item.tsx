@@ -25,7 +25,7 @@ import { createFeedApi } from "../services/feed-api";
 import { createSocialApi } from "@/features/profile/services/social-api";
 import { useTheme } from "@/hooks/use-theme";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import type { ThemeTokens } from '@/constants/theme';
+import { type ThemeTokens, StaticColors, blackAlpha } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type {
   FeedItem,
@@ -249,7 +249,7 @@ function VideoAttachment({
           <Ionicons
             name={muted ? "volume-mute" : "volume-high"}
             size={15}
-            color="#fff"
+            color={StaticColors.white}
           />
         </Pressable>
       </View>
@@ -1161,19 +1161,19 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   videoWrap: { marginTop: 10, width: "100%", alignItems: "flex-start" },
   video: {
     borderRadius: MEDIA_RADIUS,
-    backgroundColor: "#000",
+    backgroundColor: StaticColors.black,
     overflow: "hidden",
   },
   videoBadge: {
     position: "absolute",
     left: 8,
     bottom: 8,
-    backgroundColor: "rgba(0,0,0,0.6)",
+    backgroundColor: blackAlpha(0.6),
     borderRadius: 6,
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
-  videoBadgeText: { color: "#fff", fontSize: 11, fontWeight: "600" },
+  videoBadgeText: { color: StaticColors.white, fontSize: 11, fontWeight: "600" },
   videoMute: {
     position: "absolute",
     right: 8,
@@ -1181,7 +1181,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: "rgba(0,0,0,0.6)",
+    backgroundColor: blackAlpha(0.6),
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1236,7 +1236,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     borderRadius: BorderRadius.md,
     paddingVertical: 4,
     minWidth: 190,
-    shadowColor: "#000",
+    shadowColor: StaticColors.black,
     shadowOpacity: 0.12,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },

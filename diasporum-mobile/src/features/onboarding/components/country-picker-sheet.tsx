@@ -30,6 +30,7 @@ import {
   groupCountriesByLetter,
   type CountrySection,
 } from '@/features/onboarding/utils/country-search';
+import { StaticColors, blackAlpha } from '@/constants/theme';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -86,7 +87,7 @@ const CountryRow = memo(function CountryRow({
           { borderColor: selected ? theme.primary : theme.border },
           selected && { backgroundColor: theme.primary },
         ]}>
-        {selected ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
+        {selected ? <Ionicons name="checkmark" size={14} color={StaticColors.white} /> : null}
       </View>
     </Pressable>
   );
@@ -344,12 +345,12 @@ export function CountryPickerSheet({
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { backgroundColor: 'rgba(17, 12, 34, 0.55)' },
+  backdrop: { backgroundColor: blackAlpha(0.55) },
   sheet: {
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     overflow: 'hidden',
-    shadowColor: '#000',
+    shadowColor: StaticColors.black,
     shadowOpacity: 0.18,
     shadowRadius: 24,
     shadowOffset: { width: 0, height: -6 },

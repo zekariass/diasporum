@@ -32,6 +32,7 @@ import type {
   SwipeAction,
   SwipeResult,
 } from "../types/matchmaking-types";
+import { StaticColors, blackAlpha, whiteAlpha } from '@/constants/theme';
 
 function DecisionButton({
   icon,
@@ -52,7 +53,7 @@ function DecisionButton({
 }) {
   const theme = useTheme();
   const isLike = variant === "like";
-  const color = isLike ? "#fff" : "#FB7185";
+  const color = isLike ? StaticColors.white : theme.like;
   return (
     <Pressable
       onPress={onPress}
@@ -313,7 +314,7 @@ export default function CandidateProfileScreen() {
                 pressed && { opacity: 0.65 },
               ]}
             >
-              <Ionicons name="chevron-back" size={25} color="#fff" />
+              <Ionicons name="chevron-back" size={25} color={StaticColors.white} />
             </Pressable>
             <Pressable
               onPress={() => setSafetyOpen(true)}
@@ -325,7 +326,7 @@ export default function CandidateProfileScreen() {
                 pressed && { opacity: 0.65 },
               ]}
             >
-              <Ionicons name="ellipsis-horizontal" size={24} color="#fff" />
+              <Ionicons name="ellipsis-horizontal" size={24} color={StaticColors.white} />
             </Pressable>
           </View>
         ) : null}
@@ -486,9 +487,9 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.48)",
+    backgroundColor: blackAlpha(0.48),
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,255,255,0.24)",
+    borderColor: whiteAlpha(0.24),
   },
   safetyLink: {
     minHeight: 68,

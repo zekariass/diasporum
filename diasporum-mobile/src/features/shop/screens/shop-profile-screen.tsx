@@ -16,6 +16,7 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
+import { StaticColors } from '@/constants/theme';
 
 type MenuItem = {
   icon: keyof typeof Ionicons.glyphMap;
@@ -161,5 +162,5 @@ const styles = StyleSheet.create({
     minWidth: 20, height: 20, borderRadius: 10,
     alignItems: "center", justifyContent: "center", paddingHorizontal: 5,
   },
-  badgeText: { color: "#fff", fontSize: 11, fontWeight: "700" },
+  badgeText: { color: StaticColors.white, fontSize: 11, fontWeight: "700" },
 });

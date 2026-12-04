@@ -20,6 +20,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import type { Money, ProductCard } from "../types/shop-types";
+import { StaticColors } from '@/constants/theme';
 
 // ------------------------------------------------------------------ money
 
@@ -284,7 +285,7 @@ export function SegmentedTabs<T extends string>({
               styles.segment,
               selected && {
                 backgroundColor: theme.background,
-                shadowColor: "#000",
+                shadowColor: StaticColors.black,
                 shadowOpacity: 0.12,
                 shadowRadius: 4,
                 shadowOffset: { width: 0, height: 1 },
@@ -414,7 +415,7 @@ const styles = StyleSheet.create({
     position: "absolute", left: 8, bottom: 8, borderRadius: 8,
     paddingHorizontal: 8, paddingVertical: 3,
   },
-  soldOutText: { color: "#fff", fontSize: 10, fontWeight: "700" },
+  soldOutText: { color: StaticColors.white, fontSize: 10, fontWeight: "700" },
   cardBody: { paddingTop: 6, gap: 1 },
   cardTitle: { fontSize: 11 },
   cardName: { fontSize: 13 },

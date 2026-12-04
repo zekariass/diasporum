@@ -21,6 +21,7 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { blackAlpha } from '@/constants/theme';
 
 const DATE_MONTH_LABELS = [
   "Jan",
@@ -289,7 +290,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "rgba(15,14,23,0.6)",
+    backgroundColor: blackAlpha(0.6),
   },
   sheet: {
     position: "absolute",

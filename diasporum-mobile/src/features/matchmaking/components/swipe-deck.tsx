@@ -27,6 +27,8 @@ import type {
   SwipeAction,
 } from "../types/matchmaking-types";
 import { PresenceBadge } from "./presence-badge";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import { StaticColors, blackAlpha, whiteAlpha, type ThemeTokens } from '@/constants/theme';
 
 const SWIPE_FRACTION = 0.28;
 const VELOCITY_FLING = 0.7;
@@ -39,6 +41,7 @@ function DeckCardContent({
   /** Set on the interactive top card — enables the photo counter. */
   photoIndex?: number;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const [failedPhoto, setFailedPhoto] = React.useState<string | null>(null);
   const photos = (profile.photos ?? []).filter((p) => p.url);
@@ -111,7 +114,7 @@ function DeckCardContent({
         </View>
       ) : null}
       <LinearGradient
-        colors={["rgba(0,0,0,0)", "rgba(0,0,0,0.48)", "rgba(0,0,0,0.94)"]}
+        colors={[StaticColors.transparent, blackAlpha(0.48), blackAlpha(0.94)]}
         locations={[0, 0.5, 1]}
         style={styles.cardScrim}
         pointerEvents="none"
@@ -126,7 +129,7 @@ function DeckCardContent({
             <Ionicons
               name="checkmark-circle"
               size={23}
-              color="#67E8F9"
+              color={theme.categoryServices}
               accessibilityLabel="Verified"
             />
           ) : null}
@@ -136,7 +139,7 @@ function DeckCardContent({
             <Ionicons
               name="location-sharp"
               size={15}
-              color="rgba(255,255,255,0.88)"
+              color={whiteAlpha(0.88)}
             />
             <ThemedText style={styles.cardSub} numberOfLines={1}>
               {profile.publicLocation}
@@ -150,7 +153,7 @@ function DeckCardContent({
                 <Ionicons
                   name={fact.icon}
                   size={15}
-                  color="rgba(255,255,255,0.88)"
+                  color={whiteAlpha(0.88)}
                 />
                 <ThemedText
                   style={styles.factText}
@@ -196,6 +199,8 @@ export const SwipeDeck = React.forwardRef<
   { items, acting, onSwipe, rewindDirection, onRewindConsumed, empty },
   ref,
 ) {
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   const [position] = React.useState(() => new Animated.ValueXY());
   const flyingRef = React.useRef(false);
   const [flying, setFlying] = React.useState(false);
@@ -460,13 +465,13 @@ export const SwipeDeck = React.forwardRef<
               pressed && { opacity: 0.65 },
             ]}
           >
-            <Ionicons name="information" size={19} color="#fff" />
+            <Ionicons name="information" size={19} color={StaticColors.white} />
           </Pressable>
           <Animated.View
             style={[styles.stamp, styles.stampLike, { opacity: likeOpacity }]}
             pointerEvents="none"
           >
-            <ThemedText style={[styles.stampText, { color: "#4ADE80" }]}>
+            <ThemedText style={[styles.stampText, { color: theme.success }]}>
               LIKE
             </ThemedText>
           </Animated.View>
@@ -474,14 +479,14 @@ export const SwipeDeck = React.forwardRef<
             style={[styles.stamp, styles.stampPass, { opacity: passOpacity }]}
             pointerEvents="none"
           >
-            <ThemedText style={[styles.stampText, { color: "#FB7185" }]}>
+            <ThemedText style={[styles.stampText, { color: theme.like }]}>
               PASS
             </ThemedText>
           </Animated.View>
         </Animated.View>
         {acting ? (
           <View style={styles.pending} accessibilityLiveRegion="polite">
-            <ActivityIndicator color="#fff" size="small" />
+            <ActivityIndicator color={StaticColors.white} size="small" />
             <ThemedText style={styles.pendingText}>Saving decision…</ThemedText>
           </View>
         ) : null}
@@ -490,7 +495,7 @@ export const SwipeDeck = React.forwardRef<
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   deck: { flex: 1 },
   deckArea: {
     flex: 1,
@@ -539,9 +544,9 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 5,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: blackAlpha(0.55),
   },
-  photoCounterText: { color: "#fff", fontSize: 11, fontWeight: "700" },
+  photoCounterText: { color: StaticColors.white, fontSize: 11, fontWeight: "700" },
   cardScrim: {
     position: "absolute",
     left: 0,
@@ -560,14 +565,14 @@ const styles = StyleSheet.create({
   },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   cardName: {
-    color: "#fff",
+    color: StaticColors.white,
     fontSize: 29,
     lineHeight: 35,
     fontWeight: "800",
     flexShrink: 1,
   },
   locationRow: { flexDirection: "row", alignItems: "center", gap: 4 },
-  cardSub: { color: "rgba(255,255,255,0.9)", fontSize: 14, fontWeight: "500" },
+  cardSub: { color: whiteAlpha(0.9), fontSize: 14, fontWeight: "500" },
   factRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -581,7 +586,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   factText: {
-    color: "rgba(255,255,255,0.92)",
+    color: whiteAlpha(0.92),
     fontSize: 13,
     fontWeight: "600",
     flexShrink: 1,
@@ -595,9 +600,9 @@ const styles = StyleSheet.create({
     borderRadius: 19,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.22)",
+    backgroundColor: whiteAlpha(0.22),
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,255,255,0.45)",
+    borderColor: whiteAlpha(0.45),
   },
   stamp: {
     position: "absolute",
@@ -606,16 +611,16 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     paddingHorizontal: 13,
     paddingVertical: 6,
-    backgroundColor: "rgba(0,0,0,0.3)",
+    backgroundColor: blackAlpha(0.3),
   },
   stampLike: {
     left: 20,
-    borderColor: "#4ADE80",
+    borderColor: theme.success,
     transform: [{ rotate: "-14deg" }],
   },
   stampPass: {
     right: 20,
-    borderColor: "#FB7185",
+    borderColor: theme.like,
     transform: [{ rotate: "14deg" }],
   },
   stampText: { fontSize: 27, fontWeight: "900", letterSpacing: 2 },
@@ -629,7 +634,7 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.full,
     paddingHorizontal: 14,
     paddingVertical: 9,
-    backgroundColor: "rgba(0,0,0,0.65)",
+    backgroundColor: blackAlpha(0.65),
   },
-  pendingText: { color: "#fff", fontSize: 12 },
+  pendingText: { color: StaticColors.white, fontSize: 12 },
 });

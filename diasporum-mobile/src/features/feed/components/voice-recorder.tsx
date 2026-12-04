@@ -21,6 +21,7 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 
 import { BorderRadius } from "@/shared/theme/spacing";
+import { StaticColors } from '@/constants/theme';
 
 export interface RecordedVoice {
   uri: string;
@@ -143,7 +144,7 @@ export function VoiceRecorder({ visible, disabled, onRecorded, onCancel, onError
             <Ionicons
               name={previewStatus.playing ? "pause" : "play"}
               size={18}
-              color="#FFFFFF"
+              color={StaticColors.white}
             />
           </Pressable>
           <ThemedText style={styles.dur}>{fmt(preview.durationMs)}</ThemedText>
@@ -228,5 +229,5 @@ const styles = StyleSheet.create({
   },
   stopFill: { width: 12, height: 12, borderRadius: 3 },
   attach: { borderRadius: BorderRadius.sm, paddingHorizontal: 12, paddingVertical: 6 },
-  attachText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+  attachText: { color: StaticColors.white, fontSize: 12, fontWeight: "700" },
 });

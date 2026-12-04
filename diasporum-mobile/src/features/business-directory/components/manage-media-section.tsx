@@ -34,6 +34,7 @@ import {
 } from "./directory-ui";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { StaticColors } from '@/constants/theme';
 
 export interface ManageMediaSectionProps {
   businessId: string;
@@ -301,7 +302,7 @@ function MediaSlot({
       <View
         style={[styles.slotBadge, { backgroundColor: theme.primary }]}
       >
-        <Ionicons name="camera" size={12} color="#fff" />
+        <Ionicons name="camera" size={12} color={StaticColors.white} />
       </View>
     </Pressable>
   );

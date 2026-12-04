@@ -18,7 +18,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import type { ThemeTokens } from '@/constants/theme';
+import { type ThemeTokens, blackAlpha, whiteAlpha } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { EventItem, RsvpStatus } from "../types/event-types";
 import { countsSummary, formatEventDate } from "../utils/event-time";
@@ -178,7 +178,7 @@ function CoverBadge({ item }: { item: EventItem }) {
   if (!item.soldOut && hasFewSpotsLeft(item)) {
     return (
       <View style={[styles.badge, styles.urgencyBadge]}>
-        <Ionicons name="flame" size={12} color="#3F6212" />
+        <Ionicons name="flame" size={12} color={theme.success} />
         <ThemedText style={styles.urgencyText}>Few spots left</ThemedText>
       </View>
     );
@@ -304,15 +304,15 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
   },
-  urgencyBadge: { backgroundColor: "#D9F99D" },
+  urgencyBadge: { backgroundColor: theme.successSubtle },
   urgencyText: {
-    color: "#3F6212",
+    color: theme.success,
     fontSize: 11,
     fontWeight: "800",
     letterSpacing: 0.4,
     textTransform: "uppercase",
   },
-  scopeBadge: { backgroundColor: "rgba(17,24,39,0.72)" },
+  scopeBadge: { backgroundColor: blackAlpha(0.72) },
   scopeBadgeText: { color: theme.staticWhite, fontSize: 11, fontWeight: "700" },
   stamp: {
     position: "absolute",
@@ -322,13 +322,13 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     paddingVertical: 5,
     alignItems: "center",
     borderWidth: 2.5,
-    borderColor: "#DC2626",
+    borderColor: theme.danger,
     borderRadius: BorderRadius.sm,
-    backgroundColor: "rgba(255,255,255,0.88)",
+    backgroundColor: whiteAlpha(0.88),
     transform: [{ rotate: "-12deg" }],
   },
   stampText: {
-    color: "#DC2626",
+    color: theme.danger,
     fontSize: 15,
     fontWeight: "900",
     letterSpacing: 2,

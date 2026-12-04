@@ -16,26 +16,19 @@ import { useTheme } from "@/hooks/use-theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { Spacing } from "@/shared/theme/spacing";
 import type { HubAccentKey, HubSection } from "../hooks/use-market-hub";
+import { StaticColors, type ThemeColor } from '@/constants/theme';
 
 type Accent = { fg: string; bg: string };
 
-/** Accents with no theme token — tailwind-palette pairs, picked per scheme. */
-const CUSTOM_ACCENTS: Partial<Record<HubAccentKey, { light: Accent; dark: Accent }>> = {
-  events: {
-    light: { fg: "#0F766E", bg: "#CCFBF1" },
-    dark: { fg: "#5EEAD4", bg: "#134E4A" },
-  },
-  businesses: {
-    light: { fg: "#4F46E5", bg: "#E0E7FF" },
-    dark: { fg: "#A5B4FC", bg: "#312E81" },
-  },
+const CUSTOM_ACCENTS: Partial<Record<HubAccentKey, { fg: ThemeColor; bg: ThemeColor }>> = {
+  events: { fg: "categoryJobs", bg: "categoryJobsSubtle" },
+  businesses: { fg: "categoryVehicles", bg: "categoryVehiclesSubtle" },
 };
 
 function useAccent(key: HubAccentKey): Accent {
   const theme = useTheme();
-  const scheme = useColorScheme();
   const custom = CUSTOM_ACCENTS[key];
-  if (custom) return scheme === "dark" ? custom.dark : custom.light;
+  if (custom) return { fg: theme[custom.fg], bg: theme[custom.bg] };
   return { fg: theme.primary, bg: theme.primarySurface };
 }
 
@@ -67,7 +60,7 @@ export function HubSectionCard({ section }: { section: HubSection }) {
           <Ionicons
             name={section.icon}
             size={21}
-            color={scheme === "dark" ? "#000000" : "#FFFFFF"}
+            color={scheme === "dark" ? StaticColors.black : StaticColors.white}
           />
         </View>
         <View style={styles.headerCopy}>

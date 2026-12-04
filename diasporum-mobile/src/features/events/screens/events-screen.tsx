@@ -32,7 +32,7 @@ import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { createEventApi } from "../services/event-api";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import type { ThemeTokens } from '@/constants/theme';
+import type { ThemeColor, ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -57,7 +57,6 @@ import { useNavigationDrawers } from "@/core/navigation/drawer-context";
 import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
 import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
 import { useActivity } from "@/features/notifications/hooks/use-activity";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 
 const eventKey = (item: EventItem) => item.event.id;
 
@@ -115,23 +114,14 @@ function categoryIcon(
 }
 
 /** Soft pastel icon-tile pairs — lavender, blue, mint, pink, amber, cyan. */
-const PASTELS_LIGHT = [
-  { bg: "#EDE9FE", fg: "#7C3AED" },
-  { bg: "#DBEAFE", fg: "#2563EB" },
-  { bg: "#D1FAE5", fg: "#059669" },
-  { bg: "#FCE7F3", fg: "#DB2777" },
-  { bg: "#FEF3C7", fg: "#D97706" },
-  { bg: "#CFFAFE", fg: "#0891B2" },
-] as const;
-
-const PASTELS_DARK = [
-  { bg: "#2E1B6E", fg: "#A78BFA" },
-  { bg: "#1E3A8A", fg: "#60A5FA" },
-  { bg: "#14532D", fg: "#4ADE80" },
-  { bg: "#831843", fg: "#F472B6" },
-  { bg: "#78350F", fg: "#FCD34D" },
-  { bg: "#164E63", fg: "#22D3EE" },
-] as const;
+const PASTEL_TOKENS: readonly { bg: ThemeColor; fg: ThemeColor }[] = [
+  { bg: "brandSubtle", fg: "brand" },
+  { bg: "categoryQuestionsSubtle", fg: "categoryQuestions" },
+  { bg: "categoryShopSubtle", fg: "categoryShop" },
+  { bg: "categoryEventsSubtle", fg: "categoryEvents" },
+  { bg: "categoryPropertySubtle", fg: "categoryProperty" },
+  { bg: "categoryServicesSubtle", fg: "categoryServices" },
+];
 
 const DATE_CHIP_LABEL: Record<Exclude<DateFilter, "ANY">, string> = {
   TODAY: "Today",
@@ -164,8 +154,7 @@ export default function EventsScreen() {
   const { apiClient, session } = useSession();
   const eventApi = React.useMemo(() => createEventApi(apiClient), [apiClient]);
   const { notificationsUnread } = useActivity();
-  const colorScheme = useColorScheme();
-  const pastels = colorScheme === "dark" ? PASTELS_DARK : PASTELS_LIGHT;
+  const pastels = PASTEL_TOKENS.map((p) => ({ bg: theme[p.bg], fg: theme[p.fg] }));
 
   // Closest place-like label available from the session's access context —
   // used as the `location` text filter on the Nearby tab (the API has no

@@ -26,8 +26,11 @@ import type { SessionView } from '@/core/auth/auth-types';
 
 import { Spacing } from '@/shared/theme/spacing';
 import { useTheme } from '@/hooks/use-theme';
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 
 export default function SecurityScreen() {
+  const styles = useThemedStyles(createStyles);
   
   const theme = useTheme();
   const auth = useAuth();
@@ -255,17 +258,17 @@ export default function SecurityScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   scroll: { padding: Spacing.four, gap: Spacing.three, paddingBottom: Spacing.six },
   row: { flexDirection: 'row', gap: Spacing.two },
   notice: { textAlign: 'center' },
-  error: { color: '#DC2626', textAlign: 'center' },
-  note: { fontSize: 12, color: '#8E8E93' },
+  error: { color: theme.danger, textAlign: 'center' },
+  note: { fontSize: 12, color: theme.textMuted },
   sessionRow: { flexDirection: 'row', alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, padding: Spacing.three, marginBottom: Spacing.two },
   sessionInfo: { flex: 1, gap: 2 },
   sessionTitle: { fontWeight: '600' },
   sessionMeta: { fontSize: 12 },
-  revoke: { color: '#DC2626', fontWeight: '600', paddingHorizontal: Spacing.two },
+  revoke: { color: theme.danger, fontWeight: '600', paddingHorizontal: Spacing.two },
 });

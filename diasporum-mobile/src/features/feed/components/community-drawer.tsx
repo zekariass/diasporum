@@ -27,6 +27,7 @@ import { createFeedApi } from "../services/feed-api";
 import { useSession } from "@/core/session/session-provider";
 import type { CommunityDetail } from "../types/feed-types";
 import { enabledModuleSummary } from "@/core/session/community-capabilities";
+import { whiteAlpha, StaticColors, blackAlpha } from '@/constants/theme';
 
 interface Props {
   visible: boolean;
@@ -225,14 +226,14 @@ export function CommunityDrawer({ visible, onClose }: Props) {
                   <View
                     style={[
                       styles.cardIcon,
-                      { backgroundColor: "rgba(255,255,255,0.22)" },
+                      { backgroundColor: whiteAlpha(0.22) },
                     ]}
                   >
-                    <Ionicons name="people" size={16} color="#FFF" />
+                    <Ionicons name="people" size={16} color={StaticColors.white} />
                   </View>
                   <View style={styles.cardText}>
                     <ThemedText
-                      style={[styles.cardName, { color: "#FFF" }]}
+                      style={[styles.cardName, { color: StaticColors.white }]}
                       numberOfLines={2}
                     >
                       {current.name}
@@ -241,7 +242,7 @@ export function CommunityDrawer({ visible, onClose }: Props) {
                       <ThemedText
                         style={[
                           styles.cardMeta,
-                          { color: "rgba(255,255,255,0.9)" },
+                          { color: whiteAlpha(0.9) },
                         ]}
                       >
                         {currentAccess.accessType === "DEFAULT"
@@ -254,7 +255,7 @@ export function CommunityDrawer({ visible, onClose }: Props) {
                       <ThemedText
                         style={[
                           styles.cardMeta,
-                          { color: "rgba(255,255,255,0.85)" },
+                          { color: whiteAlpha(0.85) },
                         ]}
                       >
                         {membersLabel}
@@ -264,14 +265,14 @@ export function CommunityDrawer({ visible, onClose }: Props) {
                       <ThemedText
                         style={[
                           styles.cardMeta,
-                          { color: "rgba(255,255,255,0.85)" },
+                          { color: whiteAlpha(0.85) },
                         ]}
                       >
                         {enabledModuleSummary(currentAccess)}
                       </ThemedText>
                     ) : null}
                   </View>
-                  <Ionicons name="checkmark-circle" size={20} color="#FFF" />
+                  <Ionicons name="checkmark-circle" size={20} color={StaticColors.white} />
                 </View>
               </View>
             ) : null}
@@ -470,7 +471,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.4)",
+    backgroundColor: blackAlpha(0.4),
   },
   backdropInner: { flex: 1 },
   panel: {
@@ -478,7 +479,7 @@ const styles = StyleSheet.create({
     maxWidth: "85%",
     height: "100%",
     borderLeftWidth: StyleSheet.hairlineWidth,
-    shadowColor: "#000",
+    shadowColor: StaticColors.black,
     shadowOpacity: 0.2,
     shadowRadius: 16,
     shadowOffset: { width: -4, height: 0 },

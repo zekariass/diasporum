@@ -34,7 +34,7 @@ import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { createFeedApi } from "../services/feed-api";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import type { ThemeTokens } from '@/constants/theme';
+import { type ThemeTokens, StaticColors } from '@/constants/theme';
 import { Spacing, BorderRadius } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -1492,7 +1492,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   navSubtitle: { fontSize: 11, marginTop: 1 },
   postBtnSpacer: { width: 84 },
   postBtn: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 6 },
-  postBtnText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
+  postBtnText: { color: StaticColors.white, fontSize: 13, fontWeight: "700" },
   publishBar: {
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: Spacing.four,

@@ -11,6 +11,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { ScreenHeader } from "../components/matchmaking-ui";
 import { loadWizardDraft } from "../utils/wizard-progress";
+import { StaticColors } from '@/constants/theme';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -76,7 +77,7 @@ export default function DatingIntroScreen() {
             <View
               style={[styles.heroCircle, { backgroundColor: theme.primary }]}
             >
-              <Ionicons name="heart" size={58} color="#fff" />
+              <Ionicons name="heart" size={58} color={StaticColors.white} />
             </View>
             <View
               style={[

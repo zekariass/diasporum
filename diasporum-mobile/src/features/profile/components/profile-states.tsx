@@ -14,6 +14,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { MediaImage } from "@/features/feed/components/media-image";
 import type { FeedItem } from "@/features/feed/types/feed-types";
+import { blackAlpha } from '@/constants/theme';
 
 /** "My X" section title + optional count + optional See all link. */
 export function SectionHeader({
@@ -134,7 +135,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: 6,
     right: 6,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: blackAlpha(0.55),
     borderRadius: 10,
     padding: 3,
   },

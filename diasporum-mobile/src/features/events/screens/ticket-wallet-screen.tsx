@@ -32,6 +32,7 @@ import type { IssuedTicket } from "../types/ticket-types";
 import { deviceTimezone, formatEventDate } from "../utils/event-time";
 import { friendlyTicketMessage } from "../utils/ticket-errors";
 import { groupTicketsByEvent } from "../utils/ticket-order-state";
+import { blackAlpha } from '@/constants/theme';
 
 export default function TicketWalletScreen() {
   
@@ -195,7 +196,7 @@ const s = StyleSheet.create({
   retry: { fontWeight: "700", fontSize: 14 },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.6)",
+    backgroundColor: blackAlpha(0.6),
     justifyContent: "center",
     padding: Spacing.three,
   },

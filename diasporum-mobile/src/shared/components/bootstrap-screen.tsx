@@ -37,6 +37,9 @@ import Svg, {
   Path,
   Stop,
 } from 'react-native-svg';
+import { useTheme } from '@/hooks/use-theme';
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import { StaticColors, whiteAlpha, BrandPalette, type ThemeTokens } from '@/constants/theme';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -160,6 +163,7 @@ const CONNECTIONS: string[] = [
 function PulseRing({ cx, cy, width, height, delay = 0 }: {
   cx: number; cy: number; width: number; height: number; delay?: number;
 }) {
+  const styles = useThemedStyles(createStyles);
   const progress = useSharedValue(0);
   const sx = width / 400;
   const sy = height / 200;
@@ -190,6 +194,7 @@ function PulseRing({ cx, cy, width, height, delay = 0 }: {
 }
 
 function DottedWorldMap({ width, height }: { width: number; height: number }) {
+  const theme = useTheme();
   return (
     <View
       style={{ width, height }}
@@ -198,14 +203,14 @@ function DottedWorldMap({ width, height }: { width: number; height: number }) {
       importantForAccessibility="no-hide-descendants">
       <Svg width={width} height={height} viewBox="0 0 400 200">
         {ALL_DOTS.map(([x, y], i) => (
-          <Circle key={i} cx={x} cy={y} r={DOT} fill="#DDD6FE" />
+          <Circle key={i} cx={x} cy={y} r={DOT} fill={theme.primaryLight} />
         ))}
         {CONNECTIONS.map((d, i) => (
           <Path
             key={i}
             d={d}
             fill="none"
-            stroke="#7C3AED"
+            stroke={theme.brand}
             strokeWidth={1.4}
             strokeLinecap="round"
             strokeDasharray="1 5"
@@ -213,7 +218,7 @@ function DottedWorldMap({ width, height }: { width: number; height: number }) {
           />
         ))}
         {MARKERS.map(([x, y], i) => (
-          <Circle key={i} cx={x} cy={y} r={3.2} fill="#7C3AED" stroke="#FFFFFF" strokeWidth={1.2} />
+          <Circle key={i} cx={x} cy={y} r={3.2} fill={theme.brand} stroke={StaticColors.white} strokeWidth={1.2} />
         ))}
       </Svg>
       {MARKERS.map(([x, y], i) => (
@@ -233,21 +238,23 @@ function DottedWorldMap({ width, height }: { width: number; height: number }) {
 // ─── Brand icon ───────────────────────────────────────────────────────────────
 
 function BootstrapIcon() {
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.iconShadow}>
       <LinearGradient
-        colors={['#8B5CF6', '#5B21B6']}
+        colors={[theme.brand, theme.textOnBrandSubtle]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={styles.iconBadge}>
         <Svg width={38} height={38 * (34 / 30)} viewBox="0 0 30 34" accessibilityElementsHidden>
           <Defs>
             <SvgGradient id="bootMarkBody" x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0" stopColor="#FFFFFF" />
-              <Stop offset="1" stopColor="#DDD6FE" />
+              <Stop offset="0" stopColor={StaticColors.white} />
+              <Stop offset="1" stopColor={theme.primaryLight} />
             </SvgGradient>
           </Defs>
-          <Circle cx="7.5" cy="6" r="5" fill="rgba(255,255,255,0.95)" />
+          <Circle cx="7.5" cy="6" r="5" fill={whiteAlpha(0.95)} />
           <Path
             fillRule="evenodd"
             d="M2 13h11.5a10.5 10.5 0 0 1 0 21H2Z M8.5 19.5h5a4 4 0 0 1 0 8h-5Z"
@@ -262,20 +269,22 @@ function BootstrapIcon() {
 // ─── Progress row ─────────────────────────────────────────────────────────────
 
 function StepIndicator({ status, label }: { status: BootstrapStepStatus; label: string }) {
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   switch (status) {
     case 'completed':
       return (
         <View
           style={styles.statusDone}
           accessibilityLabel={`${label}: done`}>
-          <Ionicons name="checkmark" size={12} color="#FFFFFF" />
+          <Ionicons name="checkmark" size={12} color={StaticColors.white} />
         </View>
       );
     case 'active':
       return (
         <ActivityIndicator
           size="small"
-          color="#7C3AED"
+          color={theme.brand}
           accessibilityLabel={`${label}: in progress`}
         />
       );
@@ -284,7 +293,7 @@ function StepIndicator({ status, label }: { status: BootstrapStepStatus; label: 
         <View
           style={styles.statusError}
           accessibilityLabel={`${label}: failed`}>
-          <Ionicons name="alert" size={11} color="#FFFFFF" />
+          <Ionicons name="alert" size={11} color={StaticColors.white} />
         </View>
       );
     default:
@@ -298,6 +307,8 @@ function StepIndicator({ status, label }: { status: BootstrapStepStatus; label: 
 }
 
 function BootstrapProgressItem({ step, isLast }: { step: BootstrapStep; isLast: boolean }) {
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   const dimmed = step.status === 'pending';
   return (
     <View
@@ -308,7 +319,7 @@ function BootstrapProgressItem({ step, isLast }: { step: BootstrapStep; isLast: 
         <Ionicons
           name={step.icon}
           size={17}
-          color={dimmed ? '#9CA3AF' : '#7C3AED'}
+          color={dimmed ? theme.textMuted : theme.brand}
         />
       </View>
       <Text style={[styles.stepLabel, dimmed && styles.stepLabelPending]}>
@@ -322,12 +333,14 @@ function BootstrapProgressItem({ step, isLast }: { step: BootstrapStep; isLast: 
 // ─── Bottom waves ─────────────────────────────────────────────────────────────
 
 function BottomWaves({ width }: { width: number }) {
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={[styles.wavesWrap, { height: 96 }]} pointerEvents="none" accessibilityElementsHidden>
       <Svg style={StyleSheet.absoluteFill} width={width} height={96} viewBox="0 0 400 96" preserveAspectRatio="none">
-        <Path d="M0 44 C 60 24, 140 64, 210 52 C 280 40, 340 60, 400 46 L400 96 L0 96 Z" fill="#EDE9FE" />
-        <Path d="M0 64 C 70 46, 150 78, 230 66 C 300 56, 350 72, 400 60 L400 96 L0 96 Z" fill="#DDD6FE" />
-        <Path d="M0 80 C 80 66, 170 88, 250 78 C 320 70, 360 82, 400 74 L400 96 L0 96 Z" fill="#C4B5FD" />
+        <Path d="M0 44 C 60 24, 140 64, 210 52 C 280 40, 340 60, 400 46 L400 96 L0 96 Z" fill={theme.brandSubtle} />
+        <Path d="M0 64 C 70 46, 150 78, 230 66 C 300 56, 350 72, 400 60 L400 96 L0 96 Z" fill={theme.borderDefault} />
+        <Path d="M0 80 C 80 66, 170 88, 250 78 C 320 70, 360 82, 400 74 L400 96 L0 96 Z" fill={theme.primaryLight} />
       </Svg>
     </View>
   );
@@ -348,13 +361,15 @@ const riseEnter = new Keyframe({
 // ─── Screen ───────────────────────────────────────────────────────────────────
 
 export function BootstrapScreen({ steps }: { steps: BootstrapStep[] }) {
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const mapW = Math.min(width - 48, 340);
   const mapH = mapW / 2;
 
   return (
-    <LinearGradient colors={['#FFFFFF', '#FAF8FF']} style={styles.root}>
+    <LinearGradient colors={[theme.canvas, theme.surface]} style={styles.root}>
       <View
         style={[
           styles.content,
@@ -391,7 +406,7 @@ export function BootstrapScreen({ steps }: { steps: BootstrapStep[] }) {
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
   content: { flex: 1, alignItems: 'center' },
   brand: {
@@ -402,7 +417,7 @@ const styles = StyleSheet.create({
   iconShadow: {
     borderRadius: 20,
     marginBottom: 8,
-    shadowColor: '#5B21B6',
+    shadowColor: theme.textOnBrandSubtle,
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.28,
     shadowRadius: 12,
@@ -416,14 +431,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   brandName: {
-    color: '#2E1065',
+    color: theme.text,
     fontFamily: 'Inter_700Bold',
     fontSize: 26,
     lineHeight: 32,
     letterSpacing: -0.5,
   },
   brandSub: {
-    color: '#756B83',
+    color: theme.textMuted,
     fontFamily: 'Inter_400Regular',
     fontSize: 13.5,
     lineHeight: 18,
@@ -432,13 +447,13 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     marginTop: 24,
     marginHorizontal: 24,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.surfaceRaised,
     borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E9E4F5',
+    borderColor: theme.borderDefault,
     paddingHorizontal: 14,
     paddingVertical: 6,
-    shadowColor: '#4C1D95',
+    shadowColor: BrandPalette.violet900,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.07,
     shadowRadius: 14,
@@ -452,34 +467,34 @@ const styles = StyleSheet.create({
   },
   stepDivider: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F0ECFA',
+    borderBottomColor: theme.borderSubtle,
   },
   stepIconBox: {
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: '#F3E8FF',
+    backgroundColor: theme.brandSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepIconBoxPending: {
-    backgroundColor: '#F4F4F5',
+    backgroundColor: theme.selected,
   },
   stepLabel: {
     flex: 1,
-    color: '#1F1635',
+    color: theme.text,
     fontFamily: 'Inter_500Medium',
     fontSize: 14,
     lineHeight: 18,
   },
   stepLabelPending: {
-    color: '#9CA3AF',
+    color: theme.textMuted,
   },
   statusDone: {
     width: 20,
     height: 20,
     borderRadius: 10,
-    backgroundColor: '#16A34A',
+    backgroundColor: theme.success,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -487,7 +502,7 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderRadius: 10,
-    backgroundColor: '#DC2626',
+    backgroundColor: theme.danger,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -496,13 +511,13 @@ const styles = StyleSheet.create({
     height: 20,
     borderRadius: 10,
     borderWidth: 2,
-    borderColor: '#E5E7EB',
+    borderColor: theme.borderDefault,
   },
   spacer: { flex: 1 },
   wavesWrap: { alignSelf: 'stretch' },
   pulseRing: {
     position: 'absolute',
     borderWidth: 1.5,
-    borderColor: '#7C3AED',
+    borderColor: theme.brand,
   },
 });

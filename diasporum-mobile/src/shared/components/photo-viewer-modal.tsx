@@ -35,6 +35,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StaticColors, whiteAlpha } from '@/constants/theme';
 
 const DISMISS_DY = 120;
 const DISMISS_VY = 0.8;
@@ -141,7 +142,7 @@ export function PhotoViewerModal({
         <View style={styles.topRow} pointerEvents="box-none">
           <Pressable onPress={onClose} hitSlop={8} style={styles.closeBtn}
             accessibilityRole="button" accessibilityLabel="Close">
-            <Ionicons name="close" size={22} color="#FFFFFF" />
+            <Ionicons name="close" size={22} color={StaticColors.white} />
           </Pressable>
           {mediaIds.length > 1 && (
             <View style={styles.counter}>
@@ -184,7 +185,7 @@ function ViewerImage({ mediaId, resolve, refresh }: {
   if (failed) {
     return (
       <View style={styles.state}>
-        <Ionicons name="image-outline" size={40} color="rgba(255,255,255,0.5)" />
+        <Ionicons name="image-outline" size={40} color={whiteAlpha(0.5)} />
         <ThemedText style={styles.stateText}>Photo unavailable</ThemedText>
       </View>
     );
@@ -210,12 +211,12 @@ function ViewerImage({ mediaId, resolve, refresh }: {
 const styles = StyleSheet.create({
   backdrop: {
     position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-    backgroundColor: '#000000',
+    backgroundColor: StaticColors.black,
   },
   content: { flex: 1 },
   image: { width: '100%', height: '100%' },
   state: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
-  stateText: { color: 'rgba(255,255,255,0.7)', fontSize: 14 },
+  stateText: { color: whiteAlpha(0.7), fontSize: 14 },
   chrome: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
   topRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
@@ -224,11 +225,11 @@ const styles = StyleSheet.create({
   closeBtn: {
     width: 36, height: 36, borderRadius: 18,
     alignItems: 'center', justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: whiteAlpha(0.12),
   },
   counter: {
     paddingHorizontal: 12, paddingVertical: 5, borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: whiteAlpha(0.12),
   },
-  counterText: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
+  counterText: { color: StaticColors.white, fontSize: 13, fontWeight: '600' },
 });

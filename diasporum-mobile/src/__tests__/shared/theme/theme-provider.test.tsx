@@ -3,11 +3,10 @@ import { Text } from 'react-native';
 import { act, render, screen, waitFor } from '@testing-library/react-native';
 import * as SecureStore from 'expo-secure-store';
 
-import { Colors } from '@/constants/theme';
+import { Colors } from '@/constants/colors';
 import { useTheme } from '@/hooks/use-theme';
 import { ThemeProvider, useThemePreference, resolveScheme } from '@/shared/theme/theme-provider';
 
-jest.mock('@/global.css', () => ({}));
 
 jest.mock('expo-secure-store');
 

@@ -9,6 +9,7 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { StaticColors } from '@/constants/theme';
 
 export function FeedSkeleton() {
   const theme = useTheme();
@@ -94,7 +95,7 @@ export function FeedError({
         accessibilityRole="button"
         accessibilityLabel="Retry loading the feed"
       >
-        <ThemedText style={[styles.emptyBtnText, { color: "#FFFFFF" }]}>
+        <ThemedText style={[styles.emptyBtnText, { color: StaticColors.white }]}>
           Try again
         </ThemedText>
       </Pressable>

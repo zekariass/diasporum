@@ -1,4 +1,5 @@
 import React from "react";
+import { AccentColors, StaticColors, blackAlpha, whiteAlpha } from '@/constants/theme';
 import {
   Pressable,
   ScrollView,
@@ -231,20 +232,20 @@ export function ProfileHero({
         </View>
       ) : null}
       <LinearGradient
-        colors={["rgba(0,0,0,0)", "rgba(0,0,0,0.3)", "rgba(0,0,0,0.9)"]}
+        colors={[StaticColors.transparent, blackAlpha(0.3), blackAlpha(0.9)]}
         locations={[0.35, 0.62, 1]}
         style={styles.heroScrim}
         pointerEvents="none"
       />
       {gallery.length > 0 && onPress ? (
         <View style={styles.expandPhoto} pointerEvents="none">
-          <Ionicons name="expand-outline" size={18} color="#fff" />
+          <Ionicons name="expand-outline" size={18} color={StaticColors.white} />
         </View>
       ) : null}
       <View style={styles.heroInfo} pointerEvents="none">
         {intention ? (
           <View style={styles.heroIntention}>
-            <Ionicons name="heart-outline" size={14} color="#fff" />
+            <Ionicons name="heart-outline" size={14} color={StaticColors.white} />
             <ThemedText style={styles.heroIntentionText}>
               {intention}
             </ThemedText>
@@ -259,7 +260,7 @@ export function ProfileHero({
             <Ionicons
               name="checkmark-circle"
               size={24}
-              color="#67E8F9"
+              color={theme.categoryServices}
               accessibilityLabel="Verified"
             />
           ) : null}
@@ -269,7 +270,7 @@ export function ProfileHero({
             <Ionicons
               name="location-sharp"
               size={15}
-              color="rgba(255,255,255,0.88)"
+              color={whiteAlpha(0.88)}
             />
             <ThemedText style={styles.heroMeta} numberOfLines={1}>
               {profile.publicLocation}
@@ -572,7 +573,7 @@ const styles = StyleSheet.create({
   heroCard: {
     width: "100%",
     overflow: "hidden",
-    backgroundColor: "#17131f",
+    backgroundColor: AccentColors.mediaBlackWarm,
   },
   heroContained: {
     aspectRatio: 4 / 5,
@@ -608,20 +609,20 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.full,
     paddingHorizontal: 12,
     paddingVertical: 7,
-    backgroundColor: "rgba(255,255,255,0.18)",
+    backgroundColor: whiteAlpha(0.18),
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,255,255,0.3)",
+    borderColor: whiteAlpha(0.3),
   },
-  heroIntentionText: { color: "#fff", fontSize: 12, fontWeight: "700" },
+  heroIntentionText: { color: StaticColors.white, fontSize: 12, fontWeight: "700" },
   heroName: {
-    color: "#fff",
+    color: StaticColors.white,
     fontSize: 30,
     lineHeight: 36,
     fontWeight: "800",
     flexShrink: 1,
   },
   heroLocation: { flexDirection: "row", alignItems: "center", gap: 4 },
-  heroMeta: { color: "rgba(255,255,255,0.9)", fontSize: 14, fontWeight: "500" },
+  heroMeta: { color: whiteAlpha(0.9), fontSize: 14, fontWeight: "500" },
   hiddenPhoto: {
     alignItems: "center",
     justifyContent: "center",
@@ -643,7 +644,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.35)",
+    backgroundColor: blackAlpha(0.35),
   },
   photoDots: {
     position: "absolute",
@@ -659,13 +660,13 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "rgba(255,255,255,0.45)",
+    backgroundColor: whiteAlpha(0.45),
   },
-  photoDotActive: { backgroundColor: "#fff", width: 18 },
+  photoDotActive: { backgroundColor: StaticColors.white, width: 18 },
   photoCounter: {
     position: "absolute",
     right: 12,
-    color: "#fff",
+    color: StaticColors.white,
     fontSize: 11,
     fontWeight: "700",
   },

@@ -15,6 +15,7 @@ import Svg, {
 } from 'react-native-svg';
 
 import classes from './animated-icon.module.css';
+import { StaticColors, BrandPalette, whiteAlpha } from '@/constants/theme';
 
 const DURATION = 400;
 
@@ -28,11 +29,11 @@ function DiasporumWebMark({ size = 52 }: { size?: number }) {
     <Svg width={size} height={h} viewBox="0 0 30 34">
       <Defs>
         <SvgGradient id="wm" x1="0" y1="0" x2="1" y2="1">
-          <Stop offset="0" stopColor="#FFFFFF" />
-          <Stop offset="1" stopColor="#C4B5FD" />
+          <Stop offset="0" stopColor={StaticColors.white} />
+          <Stop offset="1" stopColor={BrandPalette.violet300} />
         </SvgGradient>
       </Defs>
-      <Circle cx="7.5" cy="6" r="5" fill="rgba(255,255,255,0.92)" />
+      <Circle cx="7.5" cy="6" r="5" fill={whiteAlpha(0.92)} />
       <Path
         fillRule="evenodd"
         d="M2 13h11.5a10.5 10.5 0 0 1 0 21H2Z M8.5 19.5h5a4 4 0 0 1 0 8h-5Z"

@@ -30,7 +30,7 @@ import { PrimaryButton } from "@/shared/components/primary-button";
 import { useSession } from "@/core/session/session-provider";
 import { createFeedApi } from "../services/feed-api";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import type { ThemeTokens } from '@/constants/theme';
+import { type ThemeTokens, StaticColors, whiteAlpha } from '@/constants/theme';
 import { Spacing, BorderRadius } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
@@ -541,7 +541,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   previewBox: {
     borderRadius: 12,
     overflow: "hidden",
-    backgroundColor: "#000",
+    backgroundColor: StaticColors.black,
     aspectRatio: 9 / 16,
     alignSelf: "center",
     width: "70%",
@@ -553,7 +553,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  playBtnText: { fontSize: 48, color: "rgba(255,255,255,0.8)" },
+  playBtnText: { fontSize: 48, color: whiteAlpha(0.8) },
   videoMeta: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
   metaText: { fontSize: 12, opacity: 0.6 },
   progressBar: {
@@ -568,7 +568,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     alignSelf: "center",
     fontSize: 11,
     fontWeight: "700",
-    color: "#fff",
+    color: StaticColors.white,
   },
   label: { fontSize: 13, fontWeight: "600" },
   input: {

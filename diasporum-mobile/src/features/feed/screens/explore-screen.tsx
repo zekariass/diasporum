@@ -36,6 +36,7 @@ import { openPostDetail } from '../utils/post-detail-seed';
 import { subscribeFeedUpdates } from '../utils/feed-updates';
 import { MediaImage } from '../components/media-image';
 import { timeAgo } from '../utils/time-ago';
+import { blackAlpha } from '@/constants/theme';
 
 type Cat = 'people' | 'communities' | 'posts' | 'reels';
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -526,7 +527,7 @@ const s = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: blackAlpha(0.55),
   },
   emptyContent: { flexGrow: 1 },
 });

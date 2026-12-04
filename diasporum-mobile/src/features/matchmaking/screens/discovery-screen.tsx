@@ -42,6 +42,7 @@ import type {
 } from "../types/matchmaking-types";
 import { useSession } from "@/core/session/session-provider";
 import { confirmCommunityAction } from "@/core/session/community-actions";
+import { StaticColors } from '@/constants/theme';
 
 const profileId = (profile: PublicMatchmakingProfile) => profile.userId;
 
@@ -517,7 +518,7 @@ export default function DiscoveryScreen() {
             <DecisionButton
               icon="arrow-undo"
               label="Rewind latest swipe"
-              color="#D97706"
+              color={theme.warning}
               backgroundColor={theme.elevated}
               size={48}
               disabled={acting !== null}
@@ -529,7 +530,7 @@ export default function DiscoveryScreen() {
               label={
                 activeProfile ? `Pass on ${activeProfile.displayName}` : "Pass"
               }
-              color="#E11D48"
+              color={theme.like}
               backgroundColor={theme.elevated}
               size={60}
               disabled={acting !== null || !activeProfile}
@@ -623,7 +624,7 @@ const styles = StyleSheet.create({
   decisionButton: {
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#000",
+    shadowColor: StaticColors.black,
     shadowOpacity: 0.12,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 3 },

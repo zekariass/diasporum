@@ -4,6 +4,7 @@
  * here is exactly what visitors see. Drag to reposition, pinch or use the
  * zoom buttons to scale; the crop is rendered on-device before upload.
  */
+import { AccentColors, type ThemeTokens, whiteAlpha, blackAlpha } from '@/constants/theme';
 import React, { useState } from "react";
 import { ActivityIndicator, Modal, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Image } from "expo-image";
@@ -27,7 +28,6 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from '@/hooks/use-theme';
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { SelectedImage } from "../types/directory-types";
 import { COVER_ASPECT } from "../utils/directory-format";
@@ -298,7 +298,7 @@ function ToolButton({
 }
 
 const createStyles = (theme: ThemeTokens) => StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#0E0D12" },
+  root: { flex: 1, backgroundColor: AccentColors.mediaBlack },
   fill: { width: "100%", height: "100%" },
   header: {
     flexDirection: "row",
@@ -308,23 +308,23 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     paddingVertical: Spacing.three,
   },
   headerTitle: { color: theme.staticWhite, fontSize: 16, fontWeight: "700" },
-  headerAction: { color: "rgba(255,255,255,0.8)", fontSize: 15, minWidth: 56 },
+  headerAction: { color: whiteAlpha(0.8), fontSize: 15, minWidth: 56 },
   headerPrimary: { color: theme.primaryLight, fontWeight: "700", textAlign: "right" },
   stage: { flex: 1, justifyContent: "center", gap: Spacing.three },
   frameArea: { width: "100%", overflow: "hidden" },
   imageWrap: { position: "absolute" },
-  shade: { position: "absolute", left: 0, right: 0, backgroundColor: "rgba(14,13,18,0.72)" },
+  shade: { position: "absolute", left: 0, right: 0, backgroundColor: blackAlpha(0.72) },
   frame: {
     position: "absolute",
     left: 0,
     right: 0,
     borderTopWidth: 1,
     borderBottomWidth: 1,
-    borderColor: "rgba(255,255,255,0.85)",
+    borderColor: whiteAlpha(0.85),
   },
-  gridV: { position: "absolute", top: 0, bottom: 0, width: StyleSheet.hairlineWidth, backgroundColor: "rgba(255,255,255,0.35)" },
-  gridH: { position: "absolute", left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: "rgba(255,255,255,0.35)" },
-  help: { color: "rgba(255,255,255,0.65)", fontSize: 13, textAlign: "center", paddingHorizontal: Spacing.four },
+  gridV: { position: "absolute", top: 0, bottom: 0, width: StyleSheet.hairlineWidth, backgroundColor: whiteAlpha(0.35) },
+  gridH: { position: "absolute", left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: whiteAlpha(0.35) },
+  help: { color: whiteAlpha(0.65), fontSize: 13, textAlign: "center", paddingHorizontal: Spacing.four },
   helpBox: { alignItems: "center", gap: Spacing.two },
   helpAction: { color: theme.primaryLight, fontSize: 14, fontWeight: "700" },
   toolbar: {
@@ -341,8 +341,8 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: BorderRadius.full,
-    backgroundColor: "rgba(255,255,255,0.1)",
+    backgroundColor: whiteAlpha(0.1),
   },
-  toolPressed: { backgroundColor: "rgba(255,255,255,0.18)" },
+  toolPressed: { backgroundColor: whiteAlpha(0.18) },
   toolLabel: { color: theme.staticWhite, fontSize: 13, fontWeight: "600" },
 });

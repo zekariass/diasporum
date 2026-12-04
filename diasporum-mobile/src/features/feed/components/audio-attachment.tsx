@@ -19,6 +19,7 @@ import { useTheme } from "@/hooks/use-theme";
 
 import { BorderRadius } from "@/shared/theme/spacing";
 import { getFeedMediaUrl, refreshFeedMediaUrl } from "../utils/media-cache";
+import { StaticColors } from '@/constants/theme';
 
 /** Playback coordinator — pauses whichever attachment was playing. */
 let activePlayer: { pause(): void } | null = null;
@@ -134,12 +135,12 @@ export function AudioAttachment({ mediaId, durationMs }: Props) {
         accessibilityLabel={status.playing ? "Pause voice message" : "Play voice message"}
       >
         {!status.isLoaded || status.isBuffering ? (
-          <ActivityIndicator size="small" color="#FFFFFF" />
+          <ActivityIndicator size="small" color={StaticColors.white} />
         ) : (
           <Ionicons
             name={status.playing ? "pause" : "play"}
             size={20}
-            color="#FFFFFF"
+            color={StaticColors.white}
           />
         )}
       </Pressable>

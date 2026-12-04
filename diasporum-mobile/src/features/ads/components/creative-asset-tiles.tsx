@@ -15,6 +15,7 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { AssetRole } from "../types/advertiser-types";
 import { ROLE_LABELS } from "../utils/creative-form";
 import { SPONSORED_IMAGE_ASPECT } from "./sponsored-card";
+import { StaticColors, blackAlpha } from '@/constants/theme';
 
 export interface TileAsset {
   mediaId: string;
@@ -90,7 +91,7 @@ function OverlayButton({
       hitSlop={6}
       style={({ pressed }) => [styles.overlayButton, (pressed || disabled) && styles.dim]}
     >
-      <Ionicons name={icon} size={15} color="#FFFFFF" />
+      <Ionicons name={icon} size={15} color={StaticColors.white} />
     </Pressable>
   );
 }
@@ -150,7 +151,7 @@ export function AssetRoleTile({
       ) : (
         <>
           <View style={[styles.plus, { backgroundColor: theme.primary }]}>
-            <Ionicons name="add" size={18} color="#FFFFFF" />
+            <Ionicons name="add" size={18} color={StaticColors.white} />
           </View>
           <ThemedText style={[styles.emptyText, { color: theme.primaryDark }]}>{text}</ThemedText>
         </>
@@ -189,12 +190,12 @@ export function AssetRoleTile({
     return (
       <View style={[styles.block, styles.logoBlock]}>
         {first ? (
-          <View style={[styles.logo, styles.frame, styles.logoBorder, { backgroundColor: "#FFFFFF", borderColor: theme.border }]}>
+          <View style={[styles.logo, styles.frame, styles.logoBorder, { backgroundColor: StaticColors.white, borderColor: theme.border }]}>
             {/* Shown whole (contain) — the same way the feed card renders it. */}
             <TileImage uri={first.uri} fit="contain" label="Logo" />
             {uploading ? (
               <View style={[StyleSheet.absoluteFill, styles.center, styles.scrim]}>
-                <ActivityIndicator color="#FFFFFF" />
+                <ActivityIndicator color={StaticColors.white} />
               </View>
             ) : null}
           </View>
@@ -238,7 +239,7 @@ export function AssetRoleTile({
           )}
           {uploading ? (
             <View style={[StyleSheet.absoluteFill, styles.center, styles.scrim]}>
-              <ActivityIndicator color="#FFFFFF" />
+              <ActivityIndicator color={StaticColors.white} />
             </View>
           ) : null}
           <View style={styles.cornerActions}>
@@ -339,10 +340,10 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: "rgba(17,12,34,0.62)",
+    backgroundColor: blackAlpha(0.62),
     alignItems: "center",
     justifyContent: "center",
   },
-  scrim: { backgroundColor: "rgba(17,12,34,0.45)" },
+  scrim: { backgroundColor: blackAlpha(0.45) },
   dim: { opacity: 0.6 },
 });

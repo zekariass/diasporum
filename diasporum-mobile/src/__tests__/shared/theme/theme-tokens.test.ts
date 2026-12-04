@@ -1,6 +1,5 @@
-import { Colors } from '@/constants/theme';
+import { Colors } from '@/constants/colors';
 
-jest.mock('@/global.css', () => ({}));
 
 describe('theme tokens', () => {
   it('light and dark define exactly the same keys', () => {

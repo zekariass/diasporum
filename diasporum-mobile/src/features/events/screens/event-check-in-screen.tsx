@@ -40,7 +40,7 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { StateView } from "@/shared/components/screen-states";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import type { ThemeTokens } from '@/constants/theme';
+import { type ThemeTokens, blackAlpha } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useToneColors } from "../components/ticket-ui";
 import { createCheckInApi } from "../services/check-in-api";
@@ -486,7 +486,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.45)",
+    backgroundColor: blackAlpha(0.45),
   },
   hint: { fontSize: 14, textAlign: "center" },
   result: { flexDirection: "row", alignItems: "center", gap: Spacing.three, padding: Spacing.three, borderRadius: BorderRadius.lg },

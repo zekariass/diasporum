@@ -15,6 +15,8 @@ import { BrandMark } from "@/features/authentication/components/brand-logo";
 import { useActivity } from "@/features/notifications/hooks/use-activity";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
+import { useThemedStyles } from '@/hooks/use-themed-styles';
+import type { ThemeTokens } from '@/constants/theme';
 
 function HeaderIconButton({
   icon,
@@ -28,6 +30,7 @@ function HeaderIconButton({
   /** Small red unread indicator pinned to the glyph's upper edge. */
   badge?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <Pressable
@@ -52,6 +55,7 @@ export function MatchmakingHeader({
 }: {
   showFilter?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const { notificationsUnread } = useActivity();
   return (
     <View style={styles.header}>
@@ -81,7 +85,7 @@ export function MatchmakingHeader({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   header: {
     minHeight: 58,
     flexDirection: "row",
@@ -107,6 +111,6 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: "#EF4444",
+    backgroundColor: theme.danger,
   },
 });

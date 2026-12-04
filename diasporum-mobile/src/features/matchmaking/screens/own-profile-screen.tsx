@@ -40,6 +40,7 @@ import {
   WANTS_CHILDREN,
   optionLabel,
 } from "../types/matchmaking-options";
+import { StaticColors } from '@/constants/theme';
 
 type TabKey =
   | "details"
@@ -644,6 +645,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
-  primaryBadgeText: { color: "#FFFFFF", fontSize: 10, fontWeight: "700" },
+  primaryBadgeText: { color: StaticColors.white, fontSize: 10, fontWeight: "700" },
   photoGrid: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
 });
