@@ -53,7 +53,6 @@ export function CommunityDrawer({ visible, onClose }: Props) {
       context,
     ]),
   );
-  const currentAccess = activeId ? accessContexts.get(activeId) : null;
 
   const [mounted, setMounted] = useState(visible);
   const [slide] = useState(() => new Animated.Value(PANEL_HEIGHT));
