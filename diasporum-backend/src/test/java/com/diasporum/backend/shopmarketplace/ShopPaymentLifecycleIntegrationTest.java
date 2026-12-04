@@ -114,7 +114,16 @@ class ShopPaymentLifecycleIntegrationTest {
         RecordingTaxProvider recordingTaxProvider() {
             return new RecordingTaxProvider();
         }
+
+        /** Ordered first so it wins the SHIPPO key lookup; disabled unless a test enables it. */
+        @Bean
+        @org.springframework.core.annotation.Order(org.springframework.core.Ordered.HIGHEST_PRECEDENCE)
+        FakeShippoProvider fakeShippoProvider() {
+            return new FakeShippoProvider();
+        }
     }
+
+    @Autowired FakeShippoProvider fakeShippo;
 
     @Autowired RecordingPaymentProvider provider;
     @Autowired SellerService sellers;
@@ -826,6 +835,60 @@ class ShopPaymentLifecycleIntegrationTest {
         pay(secondOrder);
         assertEquals(404, assertThrows(ResponseStatusException.class, () -> sellerOrders.addTrackingEvent(sellerUser,
                 shopId, sellerOrder(secondOrder), shipmentId, "DELIVERED", null)).getStatusCode().value());
+    }
+
+    @Test
+    void shippoLabelsOnlyUseOfferedRatesAndChargeTheSeller() {
+        fakeShippo.enabled = true;
+        fakeShippo.purchasedRateIds.clear();
+        try {
+            UUID orderId = placeOrder(1);
+            pay(orderId);
+            UUID so = sellerOrder(orderId);
+            sellerOrders.accept(sellerUser, shopId, so);
+            UUID itemId = jdbc.queryForObject("SELECT id FROM order_items WHERE seller_order_id=?", UUID.class, so);
+            Shipment shipment = sellerOrders.createShipment(sellerUser, shopId, so, new ShipmentInput("SHIPPO",
+                    List.of(new ShipmentLineInput(itemId, 1)), List.of(), null, null, null, null, null));
+            String currency = jdbc.queryForObject("SELECT currency_code FROM seller_orders WHERE id=?",
+                    String.class, so);
+
+            // A rate the platform never offered for this shipment is refused before Shippo is called.
+            assertEquals("LABEL_RATE_NOT_OFFERED", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-chosen-by-client"))
+                    .getReason());
+            // So is an offer that has expired, and one in another currency than the order.
+            offer(shipment.id(), "rate-expired", 300, currency, "-1 hour");
+            assertEquals("LABEL_RATE_NOT_OFFERED", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-expired")).getReason());
+            offer(shipment.id(), "rate-foreign", 300, "GBP".equals(currency) ? "USD" : "GBP", "+1 hour");
+            assertEquals("LABEL_CURRENCY_MISMATCH", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-foreign")).getReason());
+            assertTrue(fakeShippo.purchasedRateIds.isEmpty());
+
+            long payableBefore = balance("SELLER.PAYABLE") + balance("SELLER.PENDING");
+            offer(shipment.id(), "rate-offered", 450, currency, "+1 hour");
+            sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-offered");
+            assertEquals(List.of("rate-offered"), fakeShippo.purchasedRateIds);
+            assertEquals(450L, jdbc.queryForObject("SELECT l.label_cost_minor FROM shipping_labels l JOIN"
+                    + " shipment_packages p ON p.id=l.shipment_package_id WHERE p.shipment_id=?", Long.class,
+                    shipment.id()));
+            // The seller owes the label cost: their balance drops by exactly that amount.
+            assertEquals(payableBefore - 450, balance("SELLER.PAYABLE") + balance("SELLER.PENDING"));
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions"
+                    + " WHERE event_type='SHIPPING_LABEL' AND seller_order_id=?", Integer.class, so));
+            // A second purchase for the same shipment is refused.
+            assertEquals("LABEL_ALREADY_PURCHASED", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.buyLabel(sellerUser, shopId, so, shipment.id(), "rate-offered")).getReason());
+        } finally {
+            fakeShippo.enabled = false;
+        }
+    }
+
+    private void offer(UUID shipmentId, String rateId, long amount, String currency, String expiresIn) {
+        jdbc.update("INSERT INTO shipment_label_rate_offers(shipment_id,provider_key,provider_rate_id,"
+                + "carrier_name,service_name,amount_minor,currency_code,offered_at,expires_at)"
+                + " VALUES(?,'SHIPPO',?,'USPS','Priority',?,?,now() - interval '2 hours',"
+                + " now() + ?::interval)", shipmentId, rateId, amount, currency, expiresIn);
     }
 
     @Test

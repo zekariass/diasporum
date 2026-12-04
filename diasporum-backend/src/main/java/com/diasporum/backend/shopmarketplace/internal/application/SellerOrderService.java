@@ -60,9 +60,14 @@ public class SellerOrderService {
     private final ShopProperties properties;
     private final CatalogQueryService catalog;
 
+    private final LedgerService ledger;
+    /** How long a rate shown to the seller can be used to buy a label. */
+    static final java.time.Duration LABEL_RATE_OFFER_TTL = java.time.Duration.ofHours(1);
+
     public SellerOrderService(ShopSupport support, SellerAccessPolicy policy, OrderService orders,
             OrderLifecycleService lifecycle, ShippingQuoteService quotes, List<ShippingProvider> providers,
-            ShopProperties properties, CatalogQueryService catalog) {
+            ShopProperties properties, CatalogQueryService catalog, LedgerService ledger) {
+        this.ledger = ledger;
         this.jdbc = support.jdbc();
         this.support = support;
         this.policy = policy;
@@ -343,7 +348,18 @@ public class SellerOrderService {
         List<Parcel> parcels = jdbc.query("SELECT weight_grams,length_mm,width_mm,height_mm FROM shipment_packages "
                 + "WHERE shipment_id=? ORDER BY package_number", (rs, i) -> new Parcel(rs.getInt(1), rs.getInt(2),
                         rs.getInt(3), rs.getInt(4)), shipmentId);
-        return shippo.rates(addresses[0], addresses[1], parcels).stream()
+        var rates = shippo.rates(addresses[0], addresses[1], parcels);
+        // Remember exactly what was offered: buyLabel accepts nothing else, and the
+        // offered amount is what the seller is charged.
+        jdbc.update("DELETE FROM shipment_label_rate_offers WHERE shipment_id=?", shipmentId);
+        for (var r : rates) {
+            jdbc.update("INSERT INTO shipment_label_rate_offers(shipment_id,provider_key,provider_rate_id,"
+                    + "carrier_name,service_name,amount_minor,currency_code,expires_at)"
+                    + " VALUES(?,'SHIPPO',?,?,?,?,?,now() + make_interval(secs => ?))"
+                    + " ON CONFLICT DO NOTHING", shipmentId, r.rateId(), r.carrier(), r.serviceName(),
+                    r.amountMinor(), r.currency().toUpperCase(), (double) LABEL_RATE_OFFER_TTL.toSeconds());
+        }
+        return rates.stream()
                 .map(r -> new RateView(r.rateId(), "SHIPPO", r.carrier(), r.serviceName(),
                         Money.of(r.amountMinor(), r.currency().toUpperCase()), r.estimatedDays())).toList();
     }
@@ -389,6 +405,22 @@ public class SellerOrderService {
         if (shippo == null || !shippo.available()) {
             throw conflict("SHIPPING_PROVIDER_UNAVAILABLE");
         }
+        // Only a rate the platform offered for this shipment, still valid, can be bought.
+        Object[] offer = jdbc.query("SELECT amount_minor,currency_code FROM shipment_label_rate_offers"
+                + " WHERE shipment_id=? AND provider_key='SHIPPO' AND provider_rate_id=? AND expires_at>now()",
+                rs -> rs.next() ? new Object[] {rs.getLong(1), rs.getString(2)} : null, shipmentId, rateId);
+        if (offer == null) {
+            throw conflict("LABEL_RATE_NOT_OFFERED");
+        }
+        long labelCost = (Long) offer[0];
+        String labelCurrency = (String) offer[1];
+        Object[] sellerOrder = jdbc.queryForObject("SELECT order_id,seller_id,currency_code FROM seller_orders"
+                + " WHERE id=?", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
+                        rs.getObject(2, UUID.class), rs.getString(3)}, sellerOrderId);
+        // The cost is recovered from the seller's balance in the order currency.
+        if (!labelCurrency.equals(sellerOrder[2])) {
+            throw conflict("LABEL_CURRENCY_MISMATCH");
+        }
         UUID packageId = jdbc.queryForObject("SELECT id FROM shipment_packages WHERE shipment_id=? ORDER BY "
                 + "package_number LIMIT 1", UUID.class, shipmentId);
         PurchasedLabel label = shippo.purchaseLabel(rateId, "label-" + shipmentId + "-" + UUID.randomUUID());
@@ -397,9 +429,15 @@ public class SellerOrderService {
         }
         jdbc.update("INSERT INTO shipping_labels(shipment_package_id,provider_key,provider_label_id,"
                 + "provider_transaction_id,carrier_name,service_name,label_cost_minor,currency_code,status,purchased_at) "
-                + "VALUES(?,'SHIPPO',?,?,?,?,?,?,?,'PURCHASED',now())", packageId, label.providerLabelId(),
-                label.providerTransactionId(), label.carrier(), label.serviceName(), label.costMinor(),
-                label.currency() == null ? null : label.currency().toUpperCase());
+                // 7 placeholders for 7 values (the original had 8, so every purchase failed).
+                + "VALUES(?,'SHIPPO',?,?,?,?,?,?,'PURCHASED',now())", packageId, label.providerLabelId(),
+                label.providerTransactionId(), label.carrier(), label.serviceName(), labelCost, labelCurrency);
+        // The platform paid the carrier; the seller owes the platform the label cost.
+        ledger.post("SHIPPING_LABEL", "shipping-label-" + shipmentId, (UUID) sellerOrder[0], sellerOrderId,
+                null, labelCurrency, "Shipping label " + label.carrier() + " " + label.serviceName(),
+                List.of(LedgerService.Entry.seller(LedgerService.SELLER_PAYABLE, "DEBIT",
+                                (UUID) sellerOrder[1], labelCost),
+                        LedgerService.Entry.credit("PLATFORM.CASH", labelCost)));
         jdbc.update("UPDATE shipments SET status='LABEL_CREATED',carrier_name=?,service_name=?,tracking_number=?,"
                 + "tracking_url=?,updated_at=now() WHERE id=?", label.carrier(), label.serviceName(),
                 label.trackingNumber(), label.trackingUrl(), shipmentId);
