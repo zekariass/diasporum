@@ -29,7 +29,7 @@ import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
-import { Colors } from "@/constants/theme";
+import type { ThemeTokens } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useTheme } from "@/hooks/use-theme";
 import { StateView, usePulse } from "@/shared/components/screen-states";
@@ -42,7 +42,7 @@ import {
 } from "../utils/directory-format";
 
 export type DirectoryIconName = ComponentProps<typeof Ionicons>["name"];
-type Theme = (typeof Colors)["light"] | (typeof Colors)["dark"];
+type Theme = ThemeTokens;
 
 /** Side gutter used by every directory screen. */
 export const DIRECTORY_GUTTER = Spacing.three;
