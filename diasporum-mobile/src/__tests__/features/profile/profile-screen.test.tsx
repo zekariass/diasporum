@@ -176,7 +176,8 @@ describe("ProfileScreen", () => {
     expect(
       await screen.findAllByText("Amani Tesfaye", {}, { timeout: 4000 }),
     ).not.toHaveLength(0);
-    expect(screen.getByText("@amani")).toBeTruthy();
+    // Name and handle also head each of the viewer's own post rows.
+    expect(screen.getAllByText("@amani")).not.toHaveLength(0);
     expect(screen.getByText("Berlin")).toBeTruthy();
     expect(screen.getByText("Connecting the diaspora")).toBeTruthy();
 
@@ -197,7 +198,7 @@ describe("ProfileScreen", () => {
 
   it("opens edit profile, settings and the business workspace", async () => {
     await renderScreen();
-    await screen.findByText("Amani Tesfaye", {}, { timeout: 4000 });
+    await screen.findAllByText("Amani Tesfaye", {}, { timeout: 4000 });
 
     await fireEvent.press(screen.getByLabelText("Edit profile"));
     expect(mockRouter.push).toHaveBeenCalledWith("/(app)/profile/edit");

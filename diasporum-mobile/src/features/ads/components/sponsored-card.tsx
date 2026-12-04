@@ -9,7 +9,7 @@
  * - "card" (default): a bordered card for marketplace lists.
  * - "post": mirrors the feed's PostItem row (avatar column, header, body,
  *   media, action row) so a feed ad reads like a post — with the advertiser
- *   name, an always-visible "Ad" label, and a "···" menu where a post shows
+ *   name, an always-visible "Sponsored" label, and a "···" menu where a post shows
  *   its menu. Media and destination render as one rounded link card (image
  *   on top, host + title strip beneath), like a Threads ad.
  */
@@ -38,6 +38,7 @@ import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
 import { LanguagePickerSheet } from "@/features/feed/components/language-picker-sheet";
 import { usePostTranslation } from "@/features/feed/hooks/use-post-translation";
 import { SponsoredPostActions } from "./sponsored-post-actions";
+import { TextStyles } from "@/shared/theme/text-styles";
 
 export type SponsoredCardVariant = "card" | "post";
 
@@ -78,9 +79,9 @@ function hostOf(url: string | null): string | null {
 }
 
 /** Feed-post avatar size — matches PostItem's author Avatar. */
-const AVATAR_SIZE = 42;
+const AVATAR_SIZE = 40;
 
-/** Advertiser identity as a circular avatar, like a post's author photo. */
+/** Advertiser identity: a rounded-square avatar, which sets it apart from people. */
 function AdvertiserLogo({ uri, name }: { uri: string | null; name: string | null }) {
   
   const theme = useTheme();
@@ -105,13 +106,13 @@ function AdvertiserLogo({ uri, name }: { uri: string | null; name: string | null
         />
       </View>
     ) : (
-      // Same neutral initial disc as the feed's Avatar fallback.
+      // Same coloured initials as the feed's Avatar fallback.
       <View
-        style={[styles.avatar, styles.avatarFallback, { backgroundColor: theme.backgroundSelected }]}
+        style={[styles.avatar, styles.avatarFallback, { backgroundColor: theme.brandSubtle }]}
         testID="sponsored-logo-fallback"
       >
         {letters ? (
-          <ThemedText style={styles.avatarInitials} themeColor="textSecondary">
+          <ThemedText style={[styles.avatarInitials, { color: theme.brand }]}>
             {letters}
           </ThemedText>
         ) : (
@@ -129,7 +130,7 @@ type SlotProps = Omit<Props, "variant">;
 
 // ── Post variant ─────────────────────────────────────────────────────────────
 // Layout constants mirror PostItem (features/feed/components/post-item.tsx).
-const MEDIA_RADIUS = 16;
+const MEDIA_RADIUS = 12;
 const MEDIA_MAX_HEIGHT = 320;
 const MIN_RATIO = 0.56; // 9:16 portrait
 const MAX_RATIO = 1.91; // wide landscape
@@ -184,21 +185,7 @@ function SponsoredPostSlot({ slot, onPress, style }: SlotProps) {
   // The link card's title strip — hidden for post-backed ads, which carry
   // the real post's engagement row instead of a destination card.
   const linkTitle = engagementPostId ? null : slot.description;
-  const linkFooter =
-    host || linkTitle ? (
-      <>
-        {host ? (
-          <ThemedText style={styles.linkHost} themeColor="textSecondary" numberOfLines={1}>
-            {host}
-          </ThemedText>
-        ) : null}
-        {linkTitle ? (
-          <ThemedText style={styles.linkTitle} numberOfLines={2}>
-            {linkTitle}
-          </ThemedText>
-        ) : null}
-      </>
-    ) : null;
+  const hasDestinationBox = !!(host || linkTitle || (ctaLabel && tappable));
 
   const share = () => {
     const link = destination.kind === "external" ? destination.url : null;
@@ -222,19 +209,23 @@ function SponsoredPostSlot({ slot, onPress, style }: SlotProps) {
       </View>
 
       <View style={styles.postBody}>
-        {/* Header: advertiser ······ [Ad badge] ··· (badge pushed right,
-            menu keeps its spot as the last control) */}
+        {/* Header: advertiser · Sponsored ⓘ ······ ··· */}
         <View style={styles.postHeader}>
           <ThemedText style={styles.postName} numberOfLines={1}>
             {advertiser}
           </ThemedText>
-          <View
-            style={[styles.adBadge, { backgroundColor: theme.warningSurface }]}
+          <Pressable
+            onPress={() => setMenuOpen(true)}
+            hitSlop={8}
+            style={styles.sponsoredLabel}
+            accessibilityRole="button"
+            accessibilityLabel="Why am I seeing this?"
           >
-            <ThemedText style={[styles.adBadgeText, { color: theme.warning }]}>
-              Ad
+            <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
+              Sponsored
             </ThemedText>
-          </View>
+            <Ionicons name="information-circle-outline" size={14} color={theme.textSecondary} />
+          </Pressable>
           <Pressable
             onPress={() => setMenuOpen(true)}
             hitSlop={8}
@@ -243,11 +234,11 @@ function SponsoredPostSlot({ slot, onPress, style }: SlotProps) {
             accessibilityLabel="Ad options"
             testID="sponsored-menu"
           >
-            <Ionicons name="ellipsis-horizontal" size={18} color={theme.textSecondary} />
+            <Ionicons name="ellipsis-horizontal" size={20} color={theme.textSecondary} />
           </Pressable>
         </View>
 
-        {slot.headline ? (
+        {slot.headline && !hasDestinationBox ? (
           <ThemedText style={styles.postTitle} numberOfLines={3}>
             {slot.headline}
           </ThemedText>
@@ -278,75 +269,32 @@ function SponsoredPostSlot({ slot, onPress, style }: SlotProps) {
           </Pressable>
         ) : null}
 
-        {/* Link card — creative and destination in one rounded card (media
-            on top, host + title strip beneath), like a Threads ad. Only the
-            footer strip records the click; the image opens the viewer. */}
-        {image || linkFooter ? (
-          <View
-            style={[
-              styles.linkCard,
-              { borderColor: theme.divider, backgroundColor: theme.backgroundElement },
-            ]}
+        {image ? (
+          <Pressable
+            onPress={() => setViewerOpen(true)}
+            accessibilityRole="imagebutton"
+            accessibilityLabel="View image full screen"
+            testID="sponsored-media"
           >
-            {image ? (
-              <Pressable
-                onPress={() => setViewerOpen(true)}
-                accessibilityRole="imagebutton"
-                accessibilityLabel="View image full screen"
-                testID="sponsored-media"
-              >
-                <Image
-                  source={{ uri: image }}
-                  style={[
-                    styles.linkCardImage,
-                    { aspectRatio: ratio, backgroundColor: theme.backgroundElement },
-                  ]}
-                  contentFit="cover"
-                  transition={200}
-                  recyclingKey={image}
-                  onLoad={(e) => {
-                    const { width, height } = e.source;
-                    if (width > 0 && height > 0) {
-                      const r = clampRatio(width, height);
-                      cacheRatio(image, r);
-                      setMeasured({ url: image, ratio: r });
-                    }
-                  }}
-                  onError={() => setFailedImage(image)}
-                  accessibilityLabel={title ?? "Sponsored image"}
-                  testID="sponsored-image"
-                />
-              </Pressable>
-            ) : null}
-            {linkFooter ? (
-              tappable ? (
-                <Pressable
-                  onPress={open}
-                  style={({ pressed }) => [
-                    styles.linkCardFooter,
-                    image && styles.linkCardFooterAttached,
-                    image && { borderTopColor: theme.divider },
-                    pressed && { backgroundColor: theme.pressed },
-                  ]}
-                  accessibilityRole="link"
-                  accessibilityLabel={`Open ${host ?? "link"}`}
-                  testID="sponsored-link"
-                >
-                  {linkFooter}
-                </Pressable>
-              ) : (
-                <View
-                  style={[
-                    styles.linkCardFooter,
-                    image && styles.linkCardFooterAttached,
-                    image && { borderTopColor: theme.divider },
-                  ]}
-                >
-                  {linkFooter}
-                </View>
-              )
-            ) : null}
-          </View>
+            <Image
+              source={{ uri: image }}
+              style={[styles.postMedia, { aspectRatio: ratio, backgroundColor: theme.backgroundElement }]}
+              contentFit="cover"
+              transition={200}
+              recyclingKey={image}
+              onLoad={(e) => {
+                const { width, height } = e.source;
+                if (width > 0 && height > 0) {
+                  const r = clampRatio(width, height);
+                  cacheRatio(image, r);
+                  setMeasured({ url: image, ratio: r });
+                }
+              }}
+              onError={() => setFailedImage(image)}
+              accessibilityLabel={title ?? "Sponsored image"}
+              testID="sponsored-image"
+            />
+          </Pressable>
         ) : null}
         {image ? (
           <PhotoViewerModal
@@ -356,27 +304,53 @@ function SponsoredPostSlot({ slot, onPress, style }: SlotProps) {
             onClose={() => setViewerOpen(false)}
           />
         ) : null}
-        {ctaLabel && tappable ? (
-          <Pressable
-            onPress={open}
-            style={({ pressed }) => [
-              styles.ctaButton,
-              { borderColor: theme.border },
-              pressed && { backgroundColor: theme.pressed },
-            ]}
-            accessibilityRole="link"
-            accessibilityLabel={ctaLabel}
-            testID="sponsored-cta"
-          >
-            <ThemedText style={styles.ctaButtonText} numberOfLines={1}>
-              {ctaLabel}
-            </ThemedText>
-            <Ionicons
-              name={destination.kind === "external" ? "open-outline" : "chevron-forward"}
-              size={14}
-              color={theme.textSecondary}
-            />
-          </Pressable>
+
+        {/* Destination box: domain and headline on the left, call to action on
+            the right. Only these two record the click, never the image. */}
+        {hasDestinationBox ? (
+          <View style={[styles.destination, { backgroundColor: theme.surface }]}>
+            <Pressable
+              onPress={open}
+              disabled={!tappable}
+              style={({ pressed }) => [styles.destinationCopy, pressed && styles.actionPressed]}
+              accessibilityRole={tappable ? "link" : undefined}
+              accessibilityLabel={tappable ? `Open ${host ?? "link"}` : undefined}
+              testID={tappable ? "sponsored-link" : undefined}
+            >
+              {host ? (
+                <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
+                  {host}
+                </ThemedText>
+              ) : null}
+              {slot.headline ? (
+                <ThemedText style={TextStyles.labelSmall} numberOfLines={2}>
+                  {slot.headline}
+                </ThemedText>
+              ) : null}
+              {linkTitle ? (
+                <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={2}>
+                  {linkTitle}
+                </ThemedText>
+              ) : null}
+            </Pressable>
+            {ctaLabel && tappable ? (
+              <Pressable
+                onPress={open}
+                style={({ pressed }) => [
+                  styles.ctaButton,
+                  { borderColor: theme.border, backgroundColor: theme.surfaceRaised },
+                  pressed && styles.actionPressed,
+                ]}
+                accessibilityRole="link"
+                accessibilityLabel={ctaLabel}
+                testID="sponsored-cta"
+              >
+                <ThemedText style={TextStyles.labelSmall} numberOfLines={1}>
+                  {ctaLabel}
+                </ThemedText>
+              </Pressable>
+            ) : null}
+          </View>
         ) : null}
 
         {engagementPostId ? (
@@ -698,7 +672,7 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 720,
     alignSelf: "center",
-    paddingHorizontal: Spacing.two,
+    paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
@@ -706,7 +680,7 @@ const styles = StyleSheet.create({
   avatar: {
     width: AVATAR_SIZE,
     height: AVATAR_SIZE,
-    borderRadius: AVATAR_SIZE / 2,
+    borderRadius: BorderRadius.md,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
   },
@@ -715,38 +689,24 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  avatarInitials: { fontSize: AVATAR_SIZE * 0.42, fontWeight: "700" },
-  postBody: { flex: 1, minWidth: 0, gap: 4 },
-  postHeader: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: 24 },
+  avatarInitials: { fontSize: 15, lineHeight: 20, fontWeight: "600" },
+  postBody: { flex: 1, minWidth: 0, gap: 8 },
+  postHeader: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 20 },
   postName: { fontSize: 15, fontWeight: "600", lineHeight: 20, flexShrink: 1 },
-  adBadge: {
-    marginLeft: "auto",
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: BorderRadius.full,
-  },
-  adBadgeText: {
-    fontSize: 11,
-    fontWeight: "700",
-    lineHeight: 14,
-    letterSpacing: 0.4,
-  },
-  moreBtn: { paddingLeft: 8 },
-  postTitle: { fontSize: 15, fontWeight: "600", lineHeight: 20, marginTop: 3 },
+  sponsoredLabel: { flexDirection: "row", alignItems: "center", gap: 4 },
+  moreBtn: { marginLeft: "auto", paddingLeft: 8 },
+  postTitle: { fontSize: 15, fontWeight: "600", lineHeight: 20 },
   postText: { fontSize: 15, fontWeight: "400", lineHeight: 22 },
-  // Threads-style link card: media + destination strip in one rounded unit.
-  linkCard: {
-    marginTop: 10,
-    width: "100%",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: MEDIA_RADIUS,
-    overflow: "hidden",
+  postMedia: { width: "100%", maxHeight: MEDIA_MAX_HEIGHT, borderRadius: MEDIA_RADIUS },
+  destination: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: BorderRadius.md,
   },
-  linkCardImage: { width: "100%", maxHeight: MEDIA_MAX_HEIGHT },
-  linkCardFooter: { gap: 3, paddingHorizontal: 14, paddingVertical: 12 },
-  linkCardFooterAttached: { borderTopWidth: StyleSheet.hairlineWidth },
-  linkHost: { fontSize: 13, fontWeight: "400", lineHeight: 18 },
-  linkTitle: { fontSize: 15, fontWeight: "600", lineHeight: 20 },
+  destinationCopy: { flex: 1, minWidth: 0, gap: 2 },
   txCaption: {
     flexDirection: "row",
     alignItems: "center",
@@ -757,17 +717,14 @@ const styles = StyleSheet.create({
   txCaptionCard: { paddingHorizontal: Spacing.two + Spacing.one },
   txCaptionText: { fontSize: 12, fontWeight: "600", lineHeight: 16 },
   ctaButton: {
-    flexDirection: "row",
     alignItems: "center",
-    alignSelf: "flex-start",
-    gap: 6,
-    marginTop: 8,
-    minHeight: 36,
-    paddingHorizontal: Spacing.three,
+    justifyContent: "center",
+    minHeight: 34,
+    paddingHorizontal: 12,
     borderWidth: 1,
     borderRadius: BorderRadius.full,
+    maxWidth: "45%",
   },
-  ctaButtonText: { fontSize: 13, fontWeight: "600", flexShrink: 1 },
   postActions: {
     flexDirection: "row",
     alignItems: "center",

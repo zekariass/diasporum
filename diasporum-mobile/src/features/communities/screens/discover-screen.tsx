@@ -29,6 +29,7 @@ import { createCommunityApi } from "../services/community-api";
 import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
 import type { CommunityView } from "../types/community-types";
 import { EXPLORE_ENTRIES } from "../utils/explore-entries";
+import { FEATURE_FLAGS } from "@/core/config/feature-flags";
 
 export default function DiscoverScreen() {
   const styles = useThemedStyles(createStyles);
@@ -206,7 +207,7 @@ export default function DiscoverScreen() {
           <View style={styles.section}>
             <ThemedText style={styles.sectionTitle}>Explore</ThemedText>
             <View style={styles.grid}>
-              {EXPLORE_ENTRIES.map((entry) => {
+              {EXPLORE_ENTRIES.filter((e) => e.module !== "REELS" || FEATURE_FLAGS.clips).map((entry) => {
                 const enabled = isCommunityModuleEnabled(session?.access, entry.module);
                 return (
                   <Pressable

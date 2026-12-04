@@ -1,5 +1,6 @@
 /**
- * ComposerBar — compact creation card with direct post, poll and help links.
+ * ComposerBar — Figma "Composer Bar": avatar, a one-line prompt and a photo
+ * shortcut. Polls and help requests start from the Create tab.
  */
 import React from "react";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -7,88 +8,35 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { Spacing } from "@/shared/theme/spacing";
+import { Space } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { Avatar } from "./avatar";
 
 interface Props {
-  userName?: string | null;
   displayName?: string | null;
   avatarMediaId?: string | null;
 }
 
-export function ComposerBar({ userName, displayName, avatarMediaId }: Props) {
+export function ComposerBar({ displayName, avatarMediaId }: Props) {
   const theme = useTheme();
   const router = useRouter();
-  const handle = userName ?? displayName ?? "you";
-  const openComposer = (mode?: "poll" | "help") => {
-    router.push({
-      pathname: "/(app)/posts/create",
-      params: mode ? { mode } : {},
-    } as never);
-  };
+  const first = displayName?.trim().split(/\s+/)[0];
+  const prompt = first ? `What's new, ${first}?` : "What's new in your community?";
 
   return (
     <Pressable
-      onPress={() => openComposer()}
-      style={({ pressed }) => [
-        styles.row,
-        { borderBottomColor: theme.border },
-        pressed && styles.pressed,
-      ]}
+      onPress={() => router.push("/(app)/posts/create" as never)}
+      style={({ pressed }) => [styles.row, { borderBottomColor: theme.divider }, pressed && styles.pressed]}
       accessibilityRole="button"
       accessibilityLabel="Create a post"
     >
-      <Avatar
-        name={displayName ?? userName}
-        mediaId={avatarMediaId}
-        size={52}
-      />
-      <View style={styles.textCol}>
-        <ThemedText style={styles.handle} numberOfLines={1}>
-          {handle}
-        </ThemedText>
-        <ThemedText style={styles.prompt} themeColor="textSecondary">
-          What&apos;s new?
+      <Avatar name={displayName} mediaId={avatarMediaId} size={40} />
+      <View style={styles.copy}>
+        <ThemedText style={TextStyles.body} themeColor="textMuted" numberOfLines={1}>
+          {prompt}
         </ThemedText>
       </View>
-      <View style={styles.quickIcons}>
-        <Pressable
-          onPress={() => openComposer()}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Create a photo post"
-        >
-          <Ionicons
-            name="image-outline"
-            size={20}
-            color={theme.textSecondary}
-          />
-        </Pressable>
-        <Pressable
-          onPress={() => openComposer("poll")}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Create a poll"
-        >
-          <Ionicons
-            name="stats-chart-outline"
-            size={19}
-            color={theme.textSecondary}
-          />
-        </Pressable>
-        <Pressable
-          onPress={() => openComposer("help")}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Create a help post"
-        >
-          <Ionicons
-            name="hand-left-outline"
-            size={19}
-            color={theme.textSecondary}
-          />
-        </Pressable>
-      </View>
+      <Ionicons name="image-outline" size={22} color={theme.textSecondary} />
     </Pressable>
   );
 }
@@ -97,22 +45,14 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.three - 2,
+    gap: Space.md,
     width: "100%",
     maxWidth: 720,
     alignSelf: "center",
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth * 1.5,
+    paddingHorizontal: Space.lg,
+    paddingVertical: Space.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  copy: { flex: 1, minWidth: 0 },
   pressed: { opacity: 0.6 },
-  textCol: { flex: 1, minWidth: 0, gap: 1 },
-  handle: { fontSize: 14, fontWeight: "700", lineHeight: 19 },
-  prompt: { fontSize: 14, fontWeight: "400", lineHeight: 20 },
-  quickIcons: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.three - 2,
-    paddingLeft: Spacing.two,
-  },
 });

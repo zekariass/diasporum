@@ -1,6 +1,7 @@
 /** Category badge (Figma "Badge"): accent text on the matching `-subtle` tint. */
-import React from 'react';
+import React, { type ComponentProps } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
 import type { ThemeTokens } from '@/constants/theme';
@@ -22,6 +23,21 @@ const KEYWORDS: [RegExp, Accent][] = [
   [/shop|market|sale/i, 'Shop'],
 ];
 
+/** Icon per category, as drawn in the Figma badge and filter chips. */
+export const CATEGORY_ICON: Record<Accent, ComponentProps<typeof Ionicons>['name']> = {
+  General: 'chatbubble-outline',
+  Questions: 'help-circle-outline',
+  Help: 'hand-left-outline',
+  Jobs: 'briefcase-outline',
+  Property: 'business-outline',
+  Vehicles: 'car-outline',
+  Services: 'construct-outline',
+  SpareBag: 'airplane-outline',
+  Polls: 'bar-chart-outline',
+  Events: 'calendar-outline',
+  Shop: 'bag-outline',
+};
+
 export function categoryAccent(name: string): Accent {
   return KEYWORDS.find(([re]) => re.test(name))?.[1] ?? 'General';
 }
@@ -38,6 +54,7 @@ export function CategoryBadge({ name }: { name: string }) {
   const bg = theme[`category${accent}Subtle` as keyof ThemeTokens];
   return (
     <View testID="category-badge" style={[styles.badge, { backgroundColor: bg }]}>
+      <Ionicons name={CATEGORY_ICON[accent]} size={12} color={fg} />
       <ThemedText style={[TextStyles.badge, { color: fg }]} numberOfLines={1}>
         {name}
       </ThemedText>
@@ -48,8 +65,11 @@ export function CategoryBadge({ name }: { name: string }) {
 const styles = StyleSheet.create({
   badge: {
     alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingVertical: 2,
     borderRadius: BorderRadius.full,
   },
 });

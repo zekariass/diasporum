@@ -72,7 +72,7 @@ describe("Discover", () => {
   });
 
   it("navigates to enabled explore entries and disables gated ones", async () => {
-    mockModules = { EVENTS: true, SHOP_MARKETPLACE: false, MATCHMAKING: true, BUSINESS_DIRECTORY: false };
+    mockModules = { EVENTS: true, SHOP_MARKETPLACE: false, MATCHMAKING: true, BUSINESS_DIRECTORY: false, PEOPLE: true, REELS: true };
     await mount();
     await screen.findByText("Explore");
     await fireEvent.press(screen.getByLabelText("Events"));
@@ -83,12 +83,14 @@ describe("Discover", () => {
     expect(screen.getAllByText("Not available in this community")).toHaveLength(2);
   });
 
-  it("covers Events, Shop, Dating and Business Directory routes", () => {
+  it("covers every destination the feature drawer offers beyond the tabs", () => {
     expect(EXPLORE_ENTRIES.map((e) => e.route)).toEqual([
       "/(app)/events",
       "/(app)/shop",
       "/(app)/matchmaking",
       "/(app)/businesses",
+      "/(app)/people",
+      "/(app)/reels",
     ]);
   });
 });

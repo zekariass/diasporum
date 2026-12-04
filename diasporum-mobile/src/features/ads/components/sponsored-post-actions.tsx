@@ -157,7 +157,7 @@ export function SponsoredPostActions({
           >
             <Ionicons
               name={reaction ? "heart" : "heart-outline"}
-              size={asPost ? 22 : 21}
+              size={asPost ? 20 : 21}
               color={reaction ? theme.like : theme.textSecondary}
             />
             <ThemedText
@@ -176,7 +176,7 @@ export function SponsoredPostActions({
           >
             <Ionicons
               name="chatbubble-outline"
-              size={asPost ? 21 : 20}
+              size={20}
               color={theme.textSecondary}
             />
             <ThemedText style={[styles.count, { color: theme.textSecondary }]}>
@@ -199,9 +199,22 @@ export function SponsoredPostActions({
         </ThemedText>
       </Pressable>
 
-      {translate && post.body ? (
-        // Same branded pill as PostItem's translate action: primarySurface at
-        // rest, solid primary while a translation is shown.
+      {translate && post.body && asPost ? (
+        // Ghost icon, as in PostItem's action row.
+        <Pressable
+          onPress={translate.onPress}
+          disabled={translate.disabled}
+          style={({ pressed }) => [styles.action, (pressed || translate.disabled) && styles.actionPressed]}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Translate post"
+          testID="translate-button"
+        >
+          <Ionicons name="language" size={20} color={translate.active ? theme.primary : theme.textSecondary} />
+        </Pressable>
+      ) : translate && post.body ? (
+        // Branded pill on marketplace cards: primarySurface at rest, solid
+        // primary while a translation is shown.
         <Pressable
           onPress={translate.onPress}
           disabled={translate.disabled}
@@ -288,10 +301,10 @@ const styles = StyleSheet.create({
   translateAction: { gap: 5, paddingHorizontal: 10 },
   // Mirrors PostItem's `actions` row inside the content column.
   postActions: {
-    marginTop: 8,
-    marginLeft: -4,
+    gap: 16,
+    marginTop: 0,
     paddingHorizontal: 0,
-    paddingTop: 4,
+    paddingTop: 0,
     paddingBottom: 0,
     borderTopWidth: 0,
   },

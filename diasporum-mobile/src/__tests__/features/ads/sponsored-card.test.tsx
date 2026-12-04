@@ -139,7 +139,7 @@ describe("SponsoredCard post variant", () => {
 
     expect(screen.getByTestId("sponsored-post")).toBeTruthy();
     expect(screen.getByText("Abebe Bakery")).toBeTruthy();
-    expect(screen.getByText("Ad")).toBeTruthy();
+    expect(screen.getByText("Sponsored")).toBeTruthy();
     expect(screen.getByTestId("sponsored-logo")).toBeTruthy();
     expect(uriOf("sponsored-logo-image")).toBe("https://cdn.example/logo.png");
     expect(screen.getByText("Fresh injera daily")).toBeTruthy();
@@ -172,7 +172,7 @@ describe("SponsoredCard post variant", () => {
       nativeEvent: { error: "403" },
     });
     expect(screen.queryByTestId("sponsored-image")).toBeNull();
-    expect(screen.getByText("Ad")).toBeTruthy();
+    expect(screen.getByText("Sponsored")).toBeTruthy();
   });
 
   it("opens the destination only from the link and the CTA, never from the row", async () => {
@@ -216,7 +216,7 @@ describe("SponsoredCard post variant", () => {
     expect(screen.queryByTestId("sponsored-cta")).toBeNull();
     expect(screen.queryByTestId("sponsored-link")).toBeNull();
     expect(screen.queryByText("Learn more")).toBeNull();
-    expect(screen.getByText("Ad")).toBeTruthy();
+    expect(screen.getByText("Sponsored")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Share"));
     expect(onPress).not.toHaveBeenCalled();
   });
@@ -253,7 +253,7 @@ describe("SponsoredCard post variant", () => {
     expect(screen.getByLabelText("Share post")).toBeTruthy();
     expect(screen.getByLabelText("Save post")).toBeTruthy();
     expect(mockGetPost).toHaveBeenCalledWith("bp1");
-    expect(screen.getByText("Ad")).toBeTruthy();
+    expect(screen.getByText("Sponsored")).toBeTruthy();
   });
 
   it("keeps the boosted post's real engagement row for FEED_POST creatives", async () => {
@@ -294,6 +294,6 @@ describe("SponsoredCard post variant", () => {
     expect(screen.getByLabelText("3 replies")).toBeTruthy();
     expect(mockGetPost).toHaveBeenCalledWith("p1");
     expect(screen.queryByTestId("sponsored-cta")).toBeNull();
-    expect(screen.getByText("Ad")).toBeTruthy();
+    expect(screen.getByText("Sponsored")).toBeTruthy();
   });
 });

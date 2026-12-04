@@ -1,8 +1,7 @@
 /**
- * HomeFeedScreen — the "Posts" destination: the community timeline with the
- * CategoryFilterBar strip (v10.17 canonical categories). Feature navigation
- * lives in the left drawer; community switching in the right drawer — both
- * mounted at the (app) layout.
+ * HomeFeedScreen — the Home tab, laid out as Figma "Home Feed": community
+ * header and feed modes stay fixed; category chips, the composer and the
+ * timeline scroll beneath them.
  */
 
 import React, { useCallback, useMemo, useRef, useState } from "react";
@@ -30,6 +29,7 @@ import { EventCard } from "../components/event-card";
 import { FeedHeader } from "../components/feed-header";
 import { PremiumPostingBanner } from "../components/premium-posting-banner";
 import { CategoryFilterBar } from "../components/category-filter-bar";
+import { ComposerBar } from "../components/composer-bar";
 import { FeedModeTabs } from "../components/feed-controls";
 import { FeedSkeleton, FeedEmpty, FeedError } from "../components/feed-states";
 import { useFeed } from "../hooks/use-feed";
@@ -61,6 +61,7 @@ import {
 
 type FeedRow =
   | SponsoredRow<FeedItem>
+  | { kind: "home-time"; key: string }
   | { kind: "pulse"; key: string }
   | { kind: "preview"; key: string; preview: FeaturePreview };
 
@@ -129,13 +130,6 @@ export default function HomeFeedScreen() {
 
   // Smooth cross-fade — useState initializer avoids the react-hooks/refs lint error
   const [fadeAnim] = useState(() => new Animated.Value(1));
-
-  const handleRouteSelect = useCallback(
-    (route: string) => {
-      router.push(route as never);
-    },
-    [router],
-  );
 
   const updatePoll = useCallback(
     (item: FeedItem, poll: Poll) => {
@@ -269,6 +263,8 @@ export default function HomeFeedScreen() {
       return base as FeedRow[];
     }
     let next = base as FeedRow[];
+    // The home-country clock sits below the first post, with the other ambient rows.
+    next = insertAfterContent(next, PULSE_AFTER_ITEMS, { kind: "home-time", key: "home-time" });
     // Pulse lands after the first content row — right below the top post,
     // whatever the feed length (never past a pulse-less empty list).
     if (pulse != null) {
@@ -373,6 +369,9 @@ export default function HomeFeedScreen() {
           <SponsoredCard slot={row.slot} onPress={openAd} variant="post" />
         );
       }
+      if (row.kind === "home-time") {
+        return <BackHomeStrip />;
+      }
       if (row.kind === "pulse" && pulse != null) {
         return (
           <PulseCard
@@ -448,18 +447,15 @@ export default function HomeFeedScreen() {
         : null;
   const intro = filterKind ? FILTER_INTRO[filterKind] : null;
 
-  // Ambient chrome scrolls with the feed — the only fixed bar is FeedHeader.
-  // Scrolling back to top (or tapping the Home tab) brings the strip back.
+  // Chips and composer scroll with the feed; header and feed modes stay fixed.
   const feedListHeader = (
     <View>
-      <BackHomeStrip />
       <PremiumPostingBanner />
       <CategoryFilterBar
         categories={feed.categories}
         loading={feed.loading && feed.categories.length === 0}
         selectedCategoryId={feed.categoryId}
         onSelect={feed.setCategory}
-        onSelectRoute={handleRouteSelect}
       />
       {intro ? (
         <View
@@ -497,9 +493,10 @@ export default function HomeFeedScreen() {
         </Pressable>
         </View>
       ) : (
-        <View style={{ backgroundColor: theme.surface }}>
-          <FeedModeTabs mode={feed.mode} onChange={feed.setMode} />
-        </View>
+        <ComposerBar
+          displayName={session?.profile?.displayName}
+          avatarMediaId={session?.profile?.avatarMediaId}
+        />
       )}
     </View>
   );
@@ -511,6 +508,7 @@ export default function HomeFeedScreen() {
       <StatusBar style="auto" />
       <SafeAreaView style={styles.safeArea} edges={["top"]}>
         <FeedHeader />
+        <FeedModeTabs mode={feed.mode} onChange={feed.setMode} />
 
         {/* Animated container cross-fades between content experiences */}
         <Animated.View style={[styles.content, { opacity: fadeAnim }]}>
