@@ -35,6 +35,16 @@ public interface PaymentsApi {
     /** Whether a provider was operationally suspended in the payments console (its kill switch). */
     boolean providerSuspended(String providerKey);
 
+    /** Whether the provider is registered in {@code payment_providers} at all (active or not). */
+    boolean providerRegistered(String providerKey);
+
+    /**
+     * The provider's adapter configuration (a JSON object, e.g. manual bank-transfer account
+     * details per country), as set in the payments console. Empty when the provider is unknown.
+     * Only the payments module writes provider rows (DB-A-2); feature modules read them here.
+     */
+    java.util.Optional<String> providerConfig(String providerKey);
+
     // ------------------------------------------------------------------ collection
 
     /**

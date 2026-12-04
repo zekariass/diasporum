@@ -660,7 +660,7 @@ REMOVE. The full per-file list with inbound references is Appendix E §C. Summar
 
 **Deployment notes for ArifPay**
 - Set `DIASPORUM_ARIFPAY_API_KEY`, `DIASPORUM_ARIFPAY_RETURN_URL` (public URL of `GET /api/v1/billing/checkout/return`) and `DIASPORUM_ARIFPAY_NOTIFY_URL` (public URL of `POST /api/v1/billing/webhooks/arifpay`); both must be HTTPS. Sandbox: `DIASPORUM_ARIFPAY_BASE_URL=https://gateway.arifpay.org` (confirm the sandbox session path with ArifPay).
-- Activate the provider (`PUT /api/v1/admin/billing/providers/ARIFPAY`) and, on databases where countries were seeded after migrations, add the ET capability (`PUT /api/v1/admin/billing/countries/{ET}/providers/ARIFPAY`, one-time, ETB, not manual) and ETB plan prices.
+- Activate the provider in the payments console (`PUT /api/v1/admin/payments/providers/ARIFPAY` with `{"active":true}`) and, on databases where countries were seeded after migrations, add the ET capability (`PUT /api/v1/admin/billing/countries/{ET}/providers/ARIFPAY`, one-time, ETB, not manual) and ETB plan prices.
 - Run one sandbox purchase end to end and check the session status values ArifPay returns before going live.
 - Store policy: Apple and Google restrict selling digital subscriptions outside in-app purchase. `EXPO_PUBLIC_EXTERNAL_SUBSCRIPTION_CHECKOUT_PLATFORMS` hides ArifPay per platform if a review requires it.
 - New mobile native dependency (`react-native-webview`): a new dev/production build is required.

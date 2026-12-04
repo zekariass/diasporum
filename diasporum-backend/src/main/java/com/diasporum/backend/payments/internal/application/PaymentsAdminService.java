@@ -119,11 +119,24 @@ public class PaymentsAdminService {
     @Transactional
     public Map<String, Object> updateProvider(UUID actor, String providerKey, Boolean active, String operationalStatus,
             String note) {
+        return updateProvider(actor, providerKey, active, operationalStatus, note, null);
+    }
+
+    /**
+     * Updates a provider's switches and, when {@code config} is given, replaces its adapter
+     * configuration (a JSON object such as manual bank-transfer account details per country).
+     * The config itself is not copied into the audit log: it can hold account numbers.
+     */
+    @Transactional
+    public Map<String, Object> updateProvider(UUID actor, String providerKey, Boolean active, String operationalStatus,
+            String note, Map<String, Object> config) {
         requireAdmin(actor);
         String status = operationalStatus == null ? null : code(operationalStatus, "operational_status");
+        String configJson = config == null ? null : json.writeValueAsString(config);
         int n = guarded(() -> jdbc.update("UPDATE payment_providers SET is_active=COALESCE(?,is_active),"
                 + "operational_status=COALESCE(?,operational_status),operational_note=COALESCE(?,operational_note),"
-                + "updated_at=now() WHERE provider_key=?", active, status, note, providerKey));
+                + "config=COALESCE(?::jsonb,config),updated_at=now() WHERE provider_key=?",
+                active, status, note, configJson, providerKey));
         if (n == 0) {
             throw error(HttpStatus.NOT_FOUND, "PAYMENT_PROVIDER_NOT_FOUND");
         }
@@ -132,6 +145,7 @@ public class PaymentsAdminService {
         meta.put("active", active);
         meta.put("operationalStatus", status);
         meta.put("note", note);
+        meta.put("configUpdated", config != null);
         audit(actor, "PAYMENTS_PROVIDER_UPDATED", "PAYMENT_PROVIDER", null, meta);
         return rows("SELECT * FROM payment_providers WHERE provider_key=?", providerKey).getFirst();
     }

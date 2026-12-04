@@ -453,7 +453,7 @@ public class BillingCheckoutService {
     }
 
     private Map<String, Object> providerConfig(String providerKey) {
-        String json = config.providerConfig(providerKey).orElse(null);
+        String json = payments.providerConfig(providerKey).orElse(null);
         if (json == null || json.isBlank()) {
             return Map.of();
         }

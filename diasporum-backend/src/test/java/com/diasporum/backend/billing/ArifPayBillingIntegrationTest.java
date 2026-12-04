@@ -13,6 +13,7 @@ import com.diasporum.backend.billing.internal.application.BillingCountryAdminSer
 import com.diasporum.backend.billing.internal.application.BillingPaymentConfirmationService;
 import com.diasporum.backend.billing.internal.application.BillingSubscriptionService;
 import com.diasporum.backend.identity.IdentityTestSupport;
+import com.diasporum.backend.payments.internal.application.PaymentsAdminService;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -119,6 +120,7 @@ class ArifPayBillingIntegrationTest {
 
     @Autowired BillingCheckoutService checkout;
     @Autowired BillingCountryAdminService admin;
+    @Autowired PaymentsAdminService paymentsAdmin;
     @Autowired BillingSubscriptionService subscriptions;
     @Autowired BillingPaymentConfirmationService confirmations;
     @Autowired ApplicationContext ctx;
@@ -152,7 +154,7 @@ class ArifPayBillingIntegrationTest {
                 false, true, true, true, null);
         admin.upsertCapability(adminUser, "ARIFPAY", ethiopia, true, true, false, false, false,
                 List.of("ETB"), List.of("MOBILE_MONEY", "CARD"), null);
-        admin.updateProvider(adminUser, "ARIFPAY", true, null);
+        paymentsAdmin.updateProvider(adminUser, "ARIFPAY", true, null, null);
         priceId = admin.addPriceOption(adminUser, "SILVER", ethiopia, "ETB", new BigDecimal("300.00"),
                 "MONTH", 1, "PREPAID");
     }

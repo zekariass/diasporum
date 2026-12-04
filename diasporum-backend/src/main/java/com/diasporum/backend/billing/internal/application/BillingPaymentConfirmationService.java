@@ -5,7 +5,7 @@ import com.diasporum.backend.billing.internal.infrastructure.integration.Payment
 import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProvider.PaymentConfirmation;
 import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProviderRegistry;
 import com.diasporum.backend.billing.internal.infrastructure.persistence.BillingPurchaseRepository;
-import com.diasporum.backend.billing.internal.infrastructure.persistence.CountryBillingRepository;
+import com.diasporum.backend.payments.PaymentsApi;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -38,17 +38,18 @@ public class BillingPaymentConfirmationService {
     static final String[] PULL_PROVIDERS = {"ARIFPAY"};
 
     private final BillingPurchaseRepository purchases;
-    private final CountryBillingRepository config;
+    /** Provider configuration is owned by the payments module (DB-A-2). */
+    private final PaymentsApi payments;
     private final PaymentProviderRegistry registry;
     private final BillingSubscriptionService subscriptions;
     private final ObjectMapper mapper;
     private final TransactionTemplate tx;
 
     public BillingPaymentConfirmationService(BillingPurchaseRepository purchases,
-            CountryBillingRepository config, PaymentProviderRegistry registry,
+            PaymentsApi payments, PaymentProviderRegistry registry,
             BillingSubscriptionService subscriptions, ObjectMapper mapper, TransactionTemplate tx) {
         this.purchases = purchases;
-        this.config = config;
+        this.payments = payments;
         this.registry = registry;
         this.subscriptions = subscriptions;
         this.mapper = mapper;
@@ -196,7 +197,7 @@ public class BillingPaymentConfirmationService {
     }
 
     private Map<String, Object> providerConfig(String providerKey) {
-        String json = config.providerConfig(providerKey).orElse(null);
+        String json = payments.providerConfig(providerKey).orElse(null);
         if (json == null || json.isBlank()) {
             return Map.of();
         }

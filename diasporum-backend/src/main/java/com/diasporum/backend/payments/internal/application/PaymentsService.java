@@ -83,6 +83,21 @@ public class PaymentsService implements PaymentsApi {
                 providerKey.trim().toUpperCase()));
     }
 
+    @Override
+    public boolean providerRegistered(String providerKey) {
+        return providerKey != null && !jdbc.queryForList("SELECT 1 FROM payment_providers WHERE provider_key=?",
+                Integer.class, providerKey.trim().toUpperCase()).isEmpty();
+    }
+
+    @Override
+    public java.util.Optional<String> providerConfig(String providerKey) {
+        if (providerKey == null) {
+            return java.util.Optional.empty();
+        }
+        return jdbc.queryForList("SELECT config::text FROM payment_providers WHERE provider_key=?",
+                String.class, providerKey.trim().toUpperCase()).stream().findFirst();
+    }
+
     // ------------------------------------------------------------------ collection
 
     @Override

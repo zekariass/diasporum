@@ -42,7 +42,7 @@ public class PaymentsAdminController {
     public record StatusRequest(String status, String reason) {
     }
 
-    public record ProviderUpdate(Boolean active, String operationalStatus, String note) {
+    public record ProviderUpdate(Boolean active, String operationalStatus, String note, Map<String, Object> config) {
     }
 
     public record CorridorRequest(UUID marketCountryId, UUID payeeCountryId, String transactionCurrency,
@@ -62,7 +62,8 @@ public class PaymentsAdminController {
     @PutMapping("/providers/{providerKey}")
     public Map<String, Object> updateProvider(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable String providerKey, @RequestBody ProviderUpdate body) {
-        return admin.updateProvider(p.userId(), providerKey, body.active(), body.operationalStatus(), body.note());
+        return admin.updateProvider(p.userId(), providerKey, body.active(), body.operationalStatus(), body.note(),
+                body.config());
     }
 
     @GetMapping("/capabilities")
