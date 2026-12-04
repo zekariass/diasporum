@@ -50,6 +50,7 @@ import { MediaImage } from "./media-image";
 import { AppAlert } from "@/shared/components/app-alert";
 import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
 import { PollCard } from "./poll-card";
+import { CategoryBadge, showsCategoryBadge } from "@/shared/components/social/category-badge";
 
 const TYPE_LABEL: Record<string, string> = {
   ANNOUNCEMENT: "Announcement",
@@ -598,15 +599,6 @@ export const PostItem = React.memo(function PostItem({
           <ThemedText style={styles.time} themeColor="textSecondary">
             {timeAgo(item.publishedAt)}
           </ThemedText>
-          {categoryName ? (
-            <ThemedText
-              style={styles.category}
-              themeColor="textSecondary"
-              numberOfLines={1}
-            >
-              · {categoryName}
-            </ThemedText>
-          ) : null}
           {authorCity ? (
             <ThemedText
               style={styles.city}
@@ -686,6 +678,8 @@ export const PostItem = React.memo(function PostItem({
             </ThemedText>
           </View>
         ) : null}
+
+        {showsCategoryBadge(categoryName) ? <CategoryBadge name={categoryName} /> : null}
 
         {/* Title + body */}
         {item.title ? (
