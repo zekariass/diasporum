@@ -1,0 +1,2 @@
+# Compared byte-for-byte by FreshInstallSchemaEquivalenceTest: never convert line endings.
+Diasporum_v10.16/*.sql text eol=lf
