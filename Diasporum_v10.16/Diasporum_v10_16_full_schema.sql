@@ -5359,6 +5359,33 @@ COMMENT ON COLUMN public.ad_rate_cards.rate_minor IS 'Minor units of currency_co
 
 
 --
+-- Name: ad_serves; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ad_serves (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    campaign_id uuid NOT NULL,
+    creative_id uuid NOT NULL,
+    placement_type_id uuid NOT NULL,
+    community_id uuid NOT NULL,
+    viewer_user_id uuid NOT NULL,
+    self_traffic boolean DEFAULT false NOT NULL,
+    served_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    impression_counted_at timestamp with time zone,
+    click_counted_at timestamp with time zone,
+    CONSTRAINT ad_serves_check CHECK ((expires_at > served_at))
+);
+
+
+--
+-- Name: TABLE ad_serves; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.ad_serves IS 'One row per served ad slot; id is the single-use serve token required to count an impression or click.';
+
+
+--
 -- Name: ad_viewer_counters; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -8128,7 +8155,7 @@ CREATE TABLE public.marketplace_ledger_transactions (
     adjustment_reason text,
     seller_id uuid,
     marketplace_payout_id uuid,
-    CONSTRAINT ck_marketplace_ledger_event_type CHECK ((event_type = ANY (ARRAY['ORDER_PAYMENT'::text, 'SELLER_ORDER_SPLIT'::text, 'REFUND'::text, 'REFUND_FAILED'::text, 'LATE_PAYMENT_REFUND'::text, 'EARNINGS_RELEASE'::text, 'PAYOUT_RESERVATION'::text, 'PAYOUT_RESERVATION_RELEASE'::text, 'SELLER_TRANSFER'::text, 'PAYOUT_COMPLETED'::text, 'TRANSFER_REVERSAL'::text, 'DISPUTE_OPENED'::text, 'DISPUTE_WON'::text, 'DISPUTE_LOST'::text, 'PROVIDER_FEE'::text, 'FX_CONVERSION'::text, 'MANUAL_ADJUSTMENT'::text]))),
+    CONSTRAINT ck_marketplace_ledger_event_type CHECK ((event_type = ANY (ARRAY['ORDER_PAYMENT'::text, 'SELLER_ORDER_SPLIT'::text, 'REFUND'::text, 'REFUND_FAILED'::text, 'LATE_PAYMENT_REFUND'::text, 'EARNINGS_RELEASE'::text, 'PAYOUT_RESERVATION'::text, 'PAYOUT_RESERVATION_RELEASE'::text, 'SELLER_TRANSFER'::text, 'PAYOUT_COMPLETED'::text, 'TRANSFER_REVERSAL'::text, 'DISPUTE_OPENED'::text, 'DISPUTE_WON'::text, 'DISPUTE_LOST'::text, 'PROVIDER_FEE'::text, 'FX_CONVERSION'::text, 'MANUAL_ADJUSTMENT'::text, 'SHIPPING_LABEL'::text]))),
     CONSTRAINT ck_marketplace_ledger_manual_adjustment CHECK (((event_type <> 'MANUAL_ADJUSTMENT'::text) OR ((actor_user_id IS NOT NULL) AND (length(TRIM(BOTH FROM adjustment_reason)) >= 10)))),
     CONSTRAINT ck_marketplace_ledger_tx_reference CHECK ((num_nonnulls(order_id, seller_order_id, payment_id, seller_id, marketplace_payout_id) >= 1)),
     CONSTRAINT marketplace_ledger_transactions_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
@@ -10817,6 +10844,33 @@ CREATE TABLE public.shipment_items (
 
 
 --
+-- Name: shipment_label_rate_offers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.shipment_label_rate_offers (
+    shipment_id uuid NOT NULL,
+    provider_key text NOT NULL,
+    provider_rate_id text NOT NULL,
+    carrier_name text,
+    service_name text,
+    amount_minor bigint NOT NULL,
+    currency_code character(3) NOT NULL,
+    offered_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT shipment_label_rate_offers_amount_minor_check CHECK ((amount_minor >= 0)),
+    CONSTRAINT shipment_label_rate_offers_check CHECK ((expires_at > offered_at)),
+    CONSTRAINT shipment_label_rate_offers_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text))
+);
+
+
+--
+-- Name: TABLE shipment_label_rate_offers; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.shipment_label_rate_offers IS 'Carrier rates shown to a seller for one shipment; buyLabel only accepts an unexpired offered rate.';
+
+
+--
 -- Name: shipment_packages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -12902,6 +12956,14 @@ ALTER TABLE ONLY public.ad_placement_types
 
 ALTER TABLE ONLY public.ad_rate_cards
     ADD CONSTRAINT ad_rate_cards_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: ad_serves ad_serves_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_serves
+    ADD CONSTRAINT ad_serves_pkey PRIMARY KEY (id);
 
 
 --
@@ -15697,6 +15759,14 @@ ALTER TABLE ONLY public.shipment_items
 
 
 --
+-- Name: shipment_label_rate_offers shipment_label_rate_offers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.shipment_label_rate_offers
+    ADD CONSTRAINT shipment_label_rate_offers_pkey PRIMARY KEY (shipment_id, provider_key, provider_rate_id);
+
+
+--
 -- Name: shipment_packages shipment_packages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -16926,6 +16996,20 @@ CREATE INDEX ix_ad_creatives_reviewed_by ON public.ad_creatives USING btree (rev
 --
 
 CREATE INDEX ix_ad_rate_cards_country ON public.ad_rate_cards USING btree (country_id) WHERE (country_id IS NOT NULL);
+
+
+--
+-- Name: ix_ad_serves_campaign; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_ad_serves_campaign ON public.ad_serves USING btree (campaign_id);
+
+
+--
+-- Name: ix_ad_serves_expires; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_ad_serves_expires ON public.ad_serves USING btree (expires_at);
 
 
 --
@@ -19607,6 +19691,13 @@ CREATE INDEX ix_settlement_funding_routes_payout ON public.settlement_funding_ro
 --
 
 CREATE INDEX ix_shipment_items_order_item ON public.shipment_items USING btree (order_item_id);
+
+
+--
+-- Name: ix_shipment_label_rate_offers_expires; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_shipment_label_rate_offers_expires ON public.shipment_label_rate_offers USING btree (expires_at);
 
 
 --
@@ -23010,6 +23101,46 @@ ALTER TABLE ONLY public.ad_rate_cards
 
 ALTER TABLE ONLY public.ad_rate_cards
     ADD CONSTRAINT ad_rate_cards_currency_code_fkey FOREIGN KEY (currency_code) REFERENCES public.currencies(currency_code) ON DELETE RESTRICT;
+
+
+--
+-- Name: ad_serves ad_serves_campaign_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_serves
+    ADD CONSTRAINT ad_serves_campaign_id_fkey FOREIGN KEY (campaign_id) REFERENCES public.ad_campaigns(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ad_serves ad_serves_community_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_serves
+    ADD CONSTRAINT ad_serves_community_id_fkey FOREIGN KEY (community_id) REFERENCES public.communities(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ad_serves ad_serves_creative_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_serves
+    ADD CONSTRAINT ad_serves_creative_id_fkey FOREIGN KEY (creative_id) REFERENCES public.ad_creatives(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ad_serves ad_serves_placement_type_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_serves
+    ADD CONSTRAINT ad_serves_placement_type_id_fkey FOREIGN KEY (placement_type_id) REFERENCES public.ad_placement_types(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ad_serves ad_serves_viewer_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_serves
+    ADD CONSTRAINT ad_serves_viewer_user_id_fkey FOREIGN KEY (viewer_user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 
 --
@@ -27322,6 +27453,14 @@ ALTER TABLE ONLY public.shipment_items
 
 ALTER TABLE ONLY public.shipment_items
     ADD CONSTRAINT shipment_items_shipment_id_fkey FOREIGN KEY (shipment_id) REFERENCES public.shipments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: shipment_label_rate_offers shipment_label_rate_offers_shipment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.shipment_label_rate_offers
+    ADD CONSTRAINT shipment_label_rate_offers_shipment_id_fkey FOREIGN KEY (shipment_id) REFERENCES public.shipments(id) ON DELETE CASCADE;
 
 
 --
