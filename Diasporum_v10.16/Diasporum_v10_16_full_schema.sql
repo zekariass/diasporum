@@ -11849,6 +11849,31 @@ CREATE TABLE public.ticket_check_ins (
 
 
 --
+-- Name: ticket_disputes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ticket_disputes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    order_id uuid NOT NULL,
+    provider_key text NOT NULL,
+    provider_dispute_id text NOT NULL,
+    amount numeric(12,2) NOT NULL,
+    currency_code character(3) NOT NULL,
+    reason text,
+    status character varying(10) DEFAULT 'OPEN'::character varying NOT NULL,
+    organiser_debit numeric(12,2) DEFAULT 0 NOT NULL,
+    cancelled_ticket_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    opened_at timestamp with time zone DEFAULT now() NOT NULL,
+    closed_at timestamp with time zone,
+    CONSTRAINT ticket_disputes_amount_check CHECK ((amount >= (0)::numeric)),
+    CONSTRAINT ticket_disputes_check CHECK ((((status)::text = 'OPEN'::text) = (closed_at IS NULL))),
+    CONSTRAINT ticket_disputes_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
+    CONSTRAINT ticket_disputes_organiser_debit_check CHECK ((organiser_debit >= (0)::numeric)),
+    CONSTRAINT ticket_disputes_status_check CHECK (((status)::text = ANY ((ARRAY['OPEN'::character varying, 'WON'::character varying, 'LOST'::character varying])::text[])))
+);
+
+
+--
 -- Name: ticket_fee_configurations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -11975,6 +12000,7 @@ CREATE TABLE public.ticket_organiser_ledger (
     description text,
     idempotency_key text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_ticket_ledger_dispute_order CHECK ((((entry_type)::text <> ALL ((ARRAY['DISPUTE'::character varying, 'DISPUTE_REVERSAL'::character varying])::text[])) OR (order_id IS NOT NULL))),
     CONSTRAINT ticket_organiser_ledger_check CHECK (((((organiser_user_id IS NOT NULL))::integer + ((business_account_id IS NOT NULL))::integer) = 1)),
     CONSTRAINT ticket_organiser_ledger_check1 CHECK (((credit_amount > (0)::numeric) OR (debit_amount > (0)::numeric))),
     CONSTRAINT ticket_organiser_ledger_check2 CHECK ((NOT ((credit_amount > (0)::numeric) AND (debit_amount > (0)::numeric)))),
@@ -11985,7 +12011,7 @@ CREATE TABLE public.ticket_organiser_ledger (
     CONSTRAINT ticket_organiser_ledger_credit_amount_check CHECK ((credit_amount >= (0)::numeric)),
     CONSTRAINT ticket_organiser_ledger_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT ticket_organiser_ledger_debit_amount_check CHECK ((debit_amount >= (0)::numeric)),
-    CONSTRAINT ticket_organiser_ledger_entry_type_check CHECK (((entry_type)::text = ANY ((ARRAY['TICKET_SALE'::character varying, 'PLATFORM_FEE'::character varying, 'REFUND_DEDUCTION'::character varying, 'FEE_REFUND'::character varying, 'PAYOUT'::character varying, 'ADJUSTMENT'::character varying])::text[])))
+    CONSTRAINT ticket_organiser_ledger_entry_type_check CHECK (((entry_type)::text = ANY ((ARRAY['TICKET_SALE'::character varying, 'PLATFORM_FEE'::character varying, 'REFUND_DEDUCTION'::character varying, 'FEE_REFUND'::character varying, 'PAYOUT'::character varying, 'ADJUSTMENT'::character varying, 'DISPUTE'::character varying, 'DISPUTE_REVERSAL'::character varying])::text[])))
 );
 
 
@@ -16259,6 +16285,22 @@ ALTER TABLE ONLY public.ticket_check_ins
 
 
 --
+-- Name: ticket_disputes ticket_disputes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ticket_disputes
+    ADD CONSTRAINT ticket_disputes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: ticket_disputes ticket_disputes_provider_key_provider_dispute_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ticket_disputes
+    ADD CONSTRAINT ticket_disputes_provider_key_provider_dispute_id_key UNIQUE (provider_key, provider_dispute_id);
+
+
+--
 -- Name: ticket_fee_configurations ticket_fee_configurations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -20167,6 +20209,13 @@ CREATE INDEX ix_ticket_check_ins_ticket ON public.ticket_check_ins USING btree (
 --
 
 CREATE INDEX ix_ticket_check_ins_unsynced ON public.ticket_check_ins USING btree (issued_ticket_id, synced_at) WHERE (is_offline_scan AND (synced_at IS NULL));
+
+
+--
+-- Name: ix_ticket_disputes_order; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_ticket_disputes_order ON public.ticket_disputes USING btree (order_id, status);
 
 
 --
@@ -28232,6 +28281,14 @@ ALTER TABLE ONLY public.ticket_check_ins
 
 ALTER TABLE ONLY public.ticket_check_ins
     ADD CONSTRAINT ticket_check_ins_scanned_by_user_id_fkey FOREIGN KEY (scanned_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: ticket_disputes ticket_disputes_order_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ticket_disputes
+    ADD CONSTRAINT ticket_disputes_order_id_fkey FOREIGN KEY (order_id) REFERENCES public.ticket_orders(id) ON DELETE RESTRICT;
 
 
 --

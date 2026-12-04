@@ -617,6 +617,47 @@ class TicketingIntegrationTest {
         assertNotEquals("PAYOUT_BLOCKED_EVENT_CANCELLED", reason);
     }
 
+    private void disputeWebhook(String type, String disputeId, String paymentIntent, String status)
+            throws Exception {
+        deliver("{\"id\":\"evt_" + UUID.randomUUID() + "\",\"type\":\"" + type + "\",\"data\":"
+                + "{\"object\":{\"id\":\"" + disputeId + "\",\"payment_intent\":\"" + paymentIntent
+                + "\",\"amount\":2250,\"currency\":\"eur\",\"reason\":\"fraudulent\","
+                + "\"status\":\"" + status + "\"}}}", true);
+    }
+
+    @Test
+    void chargebackCancelsTicketsDebitsTheOrganiserAndHoldsPayouts() throws Exception {
+        UUID type = ticketType("20.00", 10);
+        OrderView order = payViaWebhook(buy(buyer, type, 1, null));
+        String pi = jdbc.queryForObject("SELECT payment_provider_id FROM ticket_orders WHERE id=?",
+                String.class, order.id());
+        var account = payoutAccounts.create(organizer, new AccountCommand(null, "BANK_ACCOUNT",
+                dest, "EUR", "Gala Org", null, "DE89370400440532013000", null,
+                Map.of("swift_code", "COBADEFFXXX"), null, null, null, true));
+        moveEventEnd(4);
+        BigDecimal before = balance();
+
+        disputeWebhook("charge.dispute.created", "dp_test_1", pi, "needs_response");
+        disputeWebhook("charge.dispute.created", "dp_test_1", pi, "needs_response"); // replay
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
+                String.class, order.tickets().get(0).id()));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM ticket_organiser_ledger"
+                + " WHERE entry_type='DISPUTE'", Integer.class));
+        assertMoney("0", balance());
+        assertEquals("PAYOUT_BLOCKED_OPEN_DISPUTE",
+                code(() -> payouts.request(organizer, eventId, account.id(), "during-dispute")));
+
+        disputeWebhook("charge.dispute.closed", "dp_test_1", pi, "won");
+        assertEquals("VALID", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
+                String.class, order.tickets().get(0).id()));
+        assertMoney(before.toPlainString(), balance());
+        assertEquals("WON", jdbc.queryForObject("SELECT status FROM ticket_disputes"
+                + " WHERE provider_dispute_id='dp_test_1'", String.class));
+        jdbc.update("UPDATE ticket_fee_configurations SET min_payout_amount=100");
+        assertEquals("PAYOUT_BELOW_MINIMUM",
+                code(() -> payouts.request(organizer, eventId, account.id(), "after-dispute-min")));
+    }
+
     // =================== payouts ===================
 
     @Test

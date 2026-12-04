@@ -113,6 +113,8 @@ public class OrganiserPayoutService {
         String blocked = null;
         if (cancelledWithUnsettledTickets(e)) {
             blocked = "PAYOUT_BLOCKED_EVENT_CANCELLED";
+        } else if (hasOpenDispute(e)) {
+            blocked = "PAYOUT_BLOCKED_OPEN_DISPUTE";
         } else if (Instant.now().isBefore(eligibleAt)) {
             blocked = "PAYOUT_NOT_YET_ELIGIBLE";
         } else if (available.signum() <= 0 || available.compareTo(config.minPayoutAmount()) < 0) {
@@ -134,6 +136,13 @@ public class OrganiserPayoutService {
                 + " WHERE event_id=? AND status='VALID') OR EXISTS (SELECT 1 FROM ticket_refunds r"
                 + " JOIN ticket_orders o ON o.id=r.order_id WHERE o.event_id=?"
                 + " AND r.status IN ('PENDING','APPROVED','PROCESSING'))", Boolean.class, e.id(), e.id()));
+    }
+
+    /** Payouts wait while a chargeback on any of the event's orders is open. */
+    boolean hasOpenDispute(TicketedEvent e) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM ticket_disputes d"
+                + " JOIN ticket_orders o ON o.id=d.order_id WHERE o.event_id=? AND d.status='OPEN')",
+                Boolean.class, e.id()));
     }
 
     @Transactional(readOnly = true)
@@ -244,6 +253,9 @@ public class OrganiserPayoutService {
         if (cancelledWithUnsettledTickets(access.requireEvent(p.eventId()))) {
             throw conflict("PAYOUT_BLOCKED_EVENT_CANCELLED");
         }
+        if (hasOpenDispute(access.requireEvent(p.eventId()))) {
+            throw conflict("PAYOUT_BLOCKED_OPEN_DISPUTE");
+        }
         return move(payoutId, "UPDATE ticket_organiser_payouts SET status='PROCESSING',"
                 + "approved_by_user_id=?,approved_at=now() WHERE id=? AND status IN ('PENDING','ON_HOLD')",
                 actor, payoutId);
@@ -274,6 +286,9 @@ public class OrganiserPayoutService {
         TicketedEvent e = access.requireEvent(p.eventId());
         if (cancelledWithUnsettledTickets(e)) {
             throw conflict("PAYOUT_BLOCKED_EVENT_CANCELLED");
+        }
+        if (hasOpenDispute(e)) {
+            throw conflict("PAYOUT_BLOCKED_OPEN_DISPUTE");
         }
         if ("PROCESSING".equals(p.status())) {
             if (!"VERIFIED".equals(accounts.facts(p.payoutAccountId()).verificationStatus())) {
