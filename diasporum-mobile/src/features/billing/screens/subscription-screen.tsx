@@ -72,7 +72,7 @@ export default function SubscriptionScreen() {
         </>
       ) : (
         <>
-          <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}>
+          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.borderDefault }]}>
             <StatusChip status={sub.status} />
             <DetailRow label="Plan" value={sub.planKey} emphasized />
             <DetailRow
@@ -105,6 +105,7 @@ export default function SubscriptionScreen() {
 const styles = StyleSheet.create({
   card: {
     borderRadius: BorderRadius.lg,
+    borderWidth: 1,
     padding: Spacing.three,
     gap: Spacing.one,
   },

@@ -43,6 +43,7 @@ import { useProfileCollection } from "../hooks/use-profile-collection";
 import { useMyPosts, type MyPosts } from "../hooks/use-my-posts";
 import { ProfileCover } from "../components/profile-cover";
 import { ProfileIdentity } from "../components/profile-identity";
+import { ProfileCommunities } from "../components/profile-communities";
 import { SubscriptionEntryCard } from "@/features/billing/components/subscription-entry-card";
 import { AdsEntryCard } from "@/features/ads/components/ads-entry-card";
 import { WorkspaceCard } from "../components/workspace-card";
@@ -348,6 +349,10 @@ export default function ProfileScreen() {
         onPress={() => router.push("/(app)/billing" as never)}
       />
       <AdsEntryCard onPress={() => router.push("/(app)/ads" as never)} />
+      <ProfileCommunities
+        communities={session?.access?.communities ?? []}
+        onDiscover={() => router.push("/(app)/(tabs)/discover" as never)}
+      />
       <ProfileStats
         posts={postsTotal}
         followers={social.followers}

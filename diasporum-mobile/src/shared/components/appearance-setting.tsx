@@ -21,7 +21,7 @@ export function AppearanceSetting() {
 
   return (
     <View>
-      <ThemedText type="subtitle">Appearance</ThemedText>
+      <ThemedText style={styles.heading}>Appearance</ThemedText>
       <View style={styles.track} accessibilityRole="radiogroup">
         {THEME_PREFERENCE_OPTIONS.map((option) => {
           const selected = option === preference;
@@ -47,6 +47,14 @@ export function AppearanceSetting() {
 
 const createStyles = (theme: ThemeTokens) =>
   StyleSheet.create({
+    heading: {
+      fontSize: 13,
+      lineHeight: 18,
+      fontWeight: '600',
+      letterSpacing: 0.4,
+      textTransform: 'uppercase',
+      color: theme.textSecondary,
+    },
     track: {
       flexDirection: 'row',
       marginTop: Spacing.two,
