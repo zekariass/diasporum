@@ -17,10 +17,11 @@ spring:
       connection-timeout: 5000
       idle-timeout: 300000
       max-lifetime: 600000
-  profiles:
-    # Local dev fallback only — overridden whenever a profile is set explicitly
-    # (-Dspring.profiles.active, SPRING_PROFILES_ACTIVE, or run config).
-    default: local
+  # No default profile on purpose. Local development must opt in explicitly
+  # (-Dspring-boot.run.profiles=local or SPRING_PROFILES_ACTIVE=local); a
+  # deployment that forgets SPRING_PROFILES_ACTIVE must not inherit the local
+  # profile's dev shortcuts. DevShortcutGuard also refuses to start if any of
+  # those shortcuts is enabled outside the local profile.
   security:
     # First-party authentication — Diasporum issues and validates its own RS256 JWTs.
     # Google and Apple are external identity-verification providers only.
@@ -176,6 +177,10 @@ diasporum:
     # can raise or lower this without a code change or migration; profiles
     # above a lowered limit keep their photos but cannot add more.
     max-profile-photos: ${DIASPORUM_MATCHMAKING_MAX_PROFILE_PHOTOS:6}
+    # Secret for per-viewer candidate handles (CandidateHandles). Required:
+    # startup fails when empty. Rotating it invalidates handles held by clients
+    # (they reload discovery), nothing stored depends on it.
+    handle-secret: ${DIASPORUM_MATCHMAKING_HANDLE_SECRET:}
   events:
     ticketing:
       # Checkout holds: a reservation keeps inventory for reservation-ttl; once
