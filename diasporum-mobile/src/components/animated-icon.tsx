@@ -79,7 +79,7 @@ const FEATURES: readonly {
   { icon: 'people-outline',          label: 'Community'   },
   { icon: 'calendar-outline',        label: 'Events'      },
   { icon: 'bag-handle-outline',      label: 'Marketplace' },
-  { icon: 'briefcase-outline',       label: 'Jobs'        },
+  { icon: 'storefront-outline',     label: 'Business'    },
   { icon: 'heart-circle-outline',    label: 'Connections' },
 ];
 

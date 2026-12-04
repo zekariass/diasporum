@@ -42,7 +42,7 @@ export type ConversationContextType =
  * Used by the mailbox/excludeMailbox inbox filters.
  */
 export type ConversationMailbox =
-  | 'DIRECT' | 'DATING' | 'SHOP' | 'PROPERTY' | 'VEHICLE' | 'JOB'
+  | 'DIRECT' | 'DATING' | 'SHOP'
   | 'SERVICE' | 'EVENT' | 'BUSINESS' | 'COMMUNITY' | 'SPARE_BAG';
 
 /** Inbox filter passed to conversations / message-requests / unread-count. */
