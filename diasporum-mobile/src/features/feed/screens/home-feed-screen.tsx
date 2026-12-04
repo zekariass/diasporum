@@ -28,6 +28,7 @@ import type { ThemeTokens } from '@/constants/theme';
 import { PostItem } from "../components/post-item";
 import { EventCard } from "../components/event-card";
 import { FeedHeader } from "../components/feed-header";
+import { PremiumPostingBanner } from "../components/premium-posting-banner";
 import { CategoryFilterBar } from "../components/category-filter-bar";
 import { FeedModeTabs } from "../components/feed-controls";
 import { FeedSkeleton, FeedEmpty, FeedError } from "../components/feed-states";
@@ -452,6 +453,7 @@ export default function HomeFeedScreen() {
   const feedListHeader = (
     <View>
       <BackHomeStrip />
+      <PremiumPostingBanner />
       <CategoryFilterBar
         categories={feed.categories}
         loading={feed.loading && feed.categories.length === 0}
