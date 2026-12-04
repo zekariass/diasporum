@@ -34,7 +34,7 @@ jest.mock("expo-router", () => {
   };
 });
 jest.mock("@/core/session/session-provider", () => {
-  const session = { me: { id: "me" }, activeCommunityId: "community-1", profile: { currentCountryId: "gb" } };
+  const session = { me: { id: "me" }, activeCommunityId: "community-1", profile: { currentCountryId: "gb", displayName: "Sara T." } };
   return { useSession: () => ({ apiClient: mockClient, session }) };
 });
 jest.mock("@/features/shop/services/payment-session", () => ({ openOrderPayment: jest.fn() }));
@@ -200,6 +200,26 @@ describe("Shop checkout with a cart code", () => {
     expect(await screen.findByText("£88.99")).toBeTruthy();
     expect(alert).toHaveBeenCalledWith("Discount code not applied", expect.stringContaining("NOPE"));
     expect(screen.queryByText("Codes applied: NOPE")).toBeNull();
+  });
+});
+
+describe("Shop checkout recipient", () => {
+  it("prices a saved address using the buyer's name as the recipient", async () => {
+    mockParams = { market: "gb" };
+    mockClient.post.mockResolvedValue({
+      checkoutSessionId: "q1", groups: [], blockingIssues: [], canPlaceOrder: false, paymentMethods: [],
+      totals: { subtotal: gbp(8500), discount: gbp(0), shipping: gbp(399), tax: gbp(0), total: gbp(8899) },
+    });
+    await mount(<CheckoutScreen />);
+
+    await waitFor(() =>
+      expect(mockClient.post).toHaveBeenCalledWith(
+        "/api/v1/shop/me/checkout/quote",
+        expect.objectContaining({ shippingAddressId: "a1", recipientName: "Sara T." }),
+        { authenticated: true },
+      ),
+    );
+    expect(screen.getByDisplayValue("Sara T.")).toBeTruthy();
   });
 });
 

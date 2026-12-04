@@ -392,7 +392,7 @@ export function RatingStars({ rating, count }: { rating: number | null; count?: 
 export function SectionTitle({ title, style }: { title: string; style?: StyleProp<ViewStyle> }) {
   const theme = useTheme();
   return (
-    <ThemedText type="subtitle" style={[styles.section, { color: theme.text }, style]}>
+    <ThemedText style={[TextStyles.headline, styles.section, { color: theme.text }, style]}>
       {title}
     </ThemedText>
   );

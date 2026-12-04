@@ -381,8 +381,11 @@ public class ProductService {
             try {
                 if (variantId == null) {
                     variantId = UUID.randomUUID();
+                    // clock_timestamp, not the transaction's now(): variants list by created_at,
+                    // so this keeps them in the order the seller entered them.
                     jdbc.update("INSERT INTO product_variants(id,product_id,seller_id,seller_sku,barcode,variant_label,weight_grams,"
-                            + "length_mm,width_mm,height_mm) VALUES(?,?,?,?,?,?,?,?,?,?)", variantId, productId, access.sellerId(),
+                            + "length_mm,width_mm,height_mm,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,clock_timestamp())",
+                            variantId, productId, access.sellerId(),
                             sku, trim(v.barcode()), label, positive(v.weightGrams()), positive(v.lengthMm()),
                             positive(v.widthMm()), positive(v.heightMm()));
                     if (v.initialStock() != null && v.initialStock() > 0) {

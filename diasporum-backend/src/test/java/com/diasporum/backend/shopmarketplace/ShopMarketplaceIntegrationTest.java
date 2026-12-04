@@ -241,6 +241,21 @@ class ShopMarketplaceIntegrationTest {
     }
 
     @Test
+    void variantsListInTheOrderTheSellerEnteredThem() {
+        List<String> sizes = List.of("S", "M", "L", "XL", "XXL", "3XL");
+        SellerProduct created = products.create(sellerUser, shopId, new ProductInput(categoryId,
+                "Sized shirt", "Shirt", null, "NEW", Map.of(), List.of(),
+                List.of(media(sellerUser)), List.of(marketCountryId),
+                sizes.stream().map(size -> new VariantInput(null, size, "SKU-" + size, null, 200,
+                        null, null, null, List.of(),
+                        List.of(new PriceInput(marketCountryId, "USD", 1000, null)), 1)).toList()));
+        products.publish(sellerUser, shopId, created.id());
+
+        assertEquals(sizes, catalog.product(buyerUser, created.id(), marketCountryId, "USD")
+                .variants().stream().map(v -> v.label()).toList());
+    }
+
+    @Test
     void wishlistTogglesFavourites() {
         SellerProduct product = publishedProduct(media(sellerUser));
         carts.addToWishlist(buyerUser, product.id());
