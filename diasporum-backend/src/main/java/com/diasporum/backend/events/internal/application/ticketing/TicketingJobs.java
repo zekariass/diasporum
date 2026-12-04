@@ -70,7 +70,43 @@ public class TicketingJobs {
         int[] orderCounts = expireOrders();
         int reconciled = reconcileRefunds();
         int cancelled = refundCancelledEvents();
-        return new RunResult(released, orderCounts[0], orderCounts[1], reconciled + cancelled);
+        int late = sweepLateHostedPayments();
+        return new RunResult(released, orderCounts[0], orderCounts[1] + late, reconciled + cancelled);
+    }
+
+    /**
+     * Providers without a cancel API (ArifPay): a cancelled or expired order's payment page stays
+     * payable until it expires, which is the order's expiry. Closed orders are checked for a few
+     * hours after that; a payment found on a closed order queues a full refund (paid out by hand
+     * for providers without a refund API).
+     */
+    int sweepLateHostedPayments() {
+        List<String> providers = gateways.withoutProviderCancel();
+        if (providers.isEmpty()) {
+            return 0;
+        }
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT o.id,o.payment_provider,o.payment_provider_id"
+                + " FROM ticket_orders o WHERE o.status IN ('CANCELLED','EXPIRED')"
+                + " AND o.payment_provider = ANY(?::text[]) AND o.payment_provider_id IS NOT NULL"
+                + " AND o.expires_at > now()-interval '3 hours'"
+                + " AND NOT EXISTS (SELECT 1 FROM ticket_refunds r WHERE r.order_id=o.id)"
+                + " ORDER BY o.expires_at LIMIT " + BATCH, "{" + String.join(",", providers) + "}");
+        int found = 0;
+        for (Map<String, Object> row : rows) {
+            UUID orderId = (UUID) row.get("id");
+            try {
+                Intent intent = gateways.require((String) row.get("payment_provider"))
+                        .retrieve((String) row.get("payment_provider_id"));
+                if (intent.succeeded()) {
+                    log.warn("Payment found on closed ticket order {}; confirming it", orderId);
+                    fulfilment.confirmPaid(orderId, "SYSTEM", null);
+                    found++;
+                }
+            } catch (RuntimeException ex) {
+                log.warn("Late payment check for ticket order {} deferred: {}", orderId, ex.toString());
+            }
+        }
+        return found;
     }
 
     /**

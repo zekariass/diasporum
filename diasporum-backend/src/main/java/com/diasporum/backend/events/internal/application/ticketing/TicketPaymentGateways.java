@@ -44,7 +44,8 @@ public class TicketPaymentGateways {
     public TicketPaymentGateway route(TicketedEvent event) {
         for (String key : jdbc.queryForList(ROUTES, String.class, event.countryId())) {
             TicketPaymentGateway g = byKey.get(key.toUpperCase(Locale.ROOT));
-            if (g != null && g.available() && !payments.providerSuspended(key)) {
+            if (g != null && g.available() && g.supportsCurrency(event.currencyCode())
+                    && !payments.providerSuspended(key)) {
                 return g;
             }
         }
@@ -58,6 +59,16 @@ public class TicketPaymentGateways {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PAYMENT_PROVIDER_UNAVAILABLE");
         }
         return g;
+    }
+
+    /** Installed providers whose cancelled orders must be swept for late payments. */
+    public List<String> withoutProviderCancel() {
+        return byKey.values().stream().filter(g -> !g.cancelsAtProvider()).map(TicketPaymentGateway::key).toList();
+    }
+
+    /** Installed providers whose refunds are paid out by hand. */
+    public List<String> withManualRefunds() {
+        return byKey.values().stream().filter(g -> !g.refundsAtProvider()).map(TicketPaymentGateway::key).toList();
     }
 
     /** The provider the order was routed to. */

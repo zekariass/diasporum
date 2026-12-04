@@ -15,6 +15,32 @@ public interface TicketPaymentGateway {
 
     boolean available();
 
+    /** Whether this provider can collect in the event's currency; routing skips it otherwise. */
+    default boolean supportsCurrency(String currencyCode) {
+        return true;
+    }
+
+    /**
+     * False for providers with no cancel API (ArifPay): a cancelled or expired order's payment
+     * page stays payable until it expires on its own, so payments made on it are swept up later.
+     */
+    default boolean cancelsAtProvider() {
+        return true;
+    }
+
+    /**
+     * False for providers with no refund API (ArifPay): their refunds stay PROCESSING until an
+     * admin pays the buyer back outside the provider and records the reference.
+     */
+    default boolean refundsAtProvider() {
+        return true;
+    }
+
+    /** Start of our return page for hosted payment pages; null for in-app payment (Stripe). */
+    default String returnUrlPrefix() {
+        return null;
+    }
+
     Intent createPaymentIntent(String idempotencyKey, long amountMinor, String currency,
             Map<String, String> metadata);
 
@@ -32,8 +58,18 @@ public interface TicketPaymentGateway {
      * @param status provider status: requires_payment_method, requires_confirmation,
      *     requires_action, processing, requires_capture, canceled, succeeded
      */
+    /**
+     * @param amountMinor what the provider collected; negative when the provider does not report it
+     *     (the amount is then the one our server put on the payment page)
+     * @param redirectUrl the provider's hosted payment page, for providers without an in-app sheet
+     */
     record Intent(String id, String clientSecret, String status, long amountMinor, String currency,
-            String paymentMethodSummary) {
+            String paymentMethodSummary, String redirectUrl) {
+
+        public Intent(String id, String clientSecret, String status, long amountMinor, String currency,
+                String paymentMethodSummary) {
+            this(id, clientSecret, status, amountMinor, currency, paymentMethodSummary, null);
+        }
 
         public boolean succeeded() {
             return "succeeded".equals(status);
