@@ -1012,12 +1012,32 @@ class ShopPaymentLifecycleIntegrationTest {
     void dispatchedOrdersAreAutoConfirmedAfterTheMarketWindow() {
         UUID orderId = dispatchedOrder();
         UUID so = sellerOrder(orderId);
+        // A carrier integration tracks this parcel: the market's 30-day window applies.
+        jdbc.update("UPDATE shipments SET provider_key='SHIPPO' WHERE seller_order_id=?", so);
         assertEquals(0, lifecycle.autoConfirmDeliveries());
         jdbc.update("UPDATE seller_orders SET dispatched_at=now()-interval '31 days' WHERE id=?", so);
         assertEquals(1, lifecycle.autoConfirmDeliveries());
         assertEquals("DELIVERED", jdbc.queryForObject("SELECT status FROM seller_orders WHERE id=?", String.class, so));
         assertEquals(1, notifications(buyerUser, "MARKETPLACE_SHIPMENT_UPDATE", "Order marked delivered"));
         assertEquals(0, lifecycle.autoConfirmDeliveries());
+    }
+
+    @Test
+    void untrackedDispatchesWaitTheLongerWindowBeforeFundsAreReleased() {
+        UUID orderId = dispatchedOrder(); // manual carrier, free-text tracking number
+        UUID so = sellerOrder(orderId);
+        jdbc.update("UPDATE seller_orders SET dispatched_at=now()-interval '31 days' WHERE id=?", so);
+        assertEquals(0, lifecycle.autoConfirmDeliveries());
+        assertEquals(0, lifecycle.releaseDueEarnings());
+        assertEquals(4500, balance("SELLER.PENDING"));
+
+        // Past the untracked window (45 days) plus the payout hold (7 days).
+        jdbc.update("UPDATE seller_orders SET dispatched_at=now()-interval '53 days',funds_release_eligible_at=NULL "
+                + "WHERE id=?", so);
+        assertEquals(1, lifecycle.autoConfirmDeliveries());
+        jdbc.update("UPDATE seller_orders SET delivered_at=now()-interval '8 days',funds_release_eligible_at=NULL "
+                + "WHERE id=?", so);
+        assertEquals(1, lifecycle.releaseDueEarnings());
     }
 
     @Test

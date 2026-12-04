@@ -8032,9 +8032,11 @@ CREATE TABLE public.marketplace_country_settings (
     payout_hold_days integer DEFAULT 7 NOT NULL,
     auto_confirm_delivery_days integer DEFAULT 30 NOT NULL,
     min_payout_amount_minor bigint DEFAULT 0 NOT NULL,
+    untracked_auto_confirm_days integer DEFAULT 45 NOT NULL,
     CONSTRAINT ck_mcs_auto_confirm_days CHECK (((auto_confirm_delivery_days >= 1) AND (auto_confirm_delivery_days <= 180))),
     CONSTRAINT ck_mcs_min_payout CHECK ((min_payout_amount_minor >= 0)),
     CONSTRAINT ck_mcs_payout_hold_days CHECK (((payout_hold_days >= 0) AND (payout_hold_days <= 120))),
+    CONSTRAINT ck_mcs_untracked_auto_confirm_days CHECK ((((untracked_auto_confirm_days >= 1) AND (untracked_auto_confirm_days <= 365)) AND (untracked_auto_confirm_days >= auto_confirm_delivery_days))),
     CONSTRAINT marketplace_country_settings_check CHECK (((NOT buyer_checkout_enabled) OR ((market_status = 'ACTIVE'::text) AND shipping_enabled AND tax_enabled))),
     CONSTRAINT marketplace_country_settings_check1 CHECK (((NOT seller_onboarding_enabled) OR (market_status = 'ACTIVE'::text))),
     CONSTRAINT marketplace_country_settings_check2 CHECK (((default_currency IS NULL) OR ((default_currency)::text = ANY (supported_currencies)))),
@@ -8064,6 +8066,13 @@ COMMENT ON COLUMN public.marketplace_country_settings.payout_hold_days IS 'Days 
 --
 
 COMMENT ON COLUMN public.marketplace_country_settings.auto_confirm_delivery_days IS 'If a dispatched seller order never reports delivery, it is treated as delivered this many days after dispatch.';
+
+
+--
+-- Name: COLUMN marketplace_country_settings.untracked_auto_confirm_days; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.marketplace_country_settings.untracked_auto_confirm_days IS 'Days after dispatch before a seller order without carrier tracking is auto-confirmed as delivered. Tracked = every outbound shipment has a carrier integration (provider_key other than MANUAL) and a tracking number.';
 
 
 --

@@ -47,7 +47,9 @@ public class MarketplaceFinanceAdminService {
 
     // ------------------------------------------------------------------ policy
 
-    public record PayoutPolicy(Integer payoutHoldDays, Integer autoConfirmDeliveryDays, Long minPayoutAmountMinor) {
+    /** @param untrackedAutoConfirmDays auto-confirm window for dispatches without carrier tracking (>= the tracked one) */
+    public record PayoutPolicy(Integer payoutHoldDays, Integer autoConfirmDeliveryDays, Long minPayoutAmountMinor,
+            Integer untrackedAutoConfirmDays) {
     }
 
     @Transactional
@@ -55,16 +57,20 @@ public class MarketplaceFinanceAdminService {
         requireAdmin(actor);
         int n = jdbc.update("UPDATE marketplace_country_settings SET payout_hold_days=COALESCE(?,payout_hold_days),"
                 + "auto_confirm_delivery_days=COALESCE(?,auto_confirm_delivery_days),"
-                + "min_payout_amount_minor=COALESCE(?,min_payout_amount_minor),updated_at=now() WHERE country_id=?",
-                in.payoutHoldDays(), in.autoConfirmDeliveryDays(), in.minPayoutAmountMinor(), countryId);
+                + "min_payout_amount_minor=COALESCE(?,min_payout_amount_minor),"
+                + "untracked_auto_confirm_days=COALESCE(?,untracked_auto_confirm_days),updated_at=now() WHERE country_id=?",
+                in.payoutHoldDays(), in.autoConfirmDeliveryDays(), in.minPayoutAmountMinor(),
+                in.untrackedAutoConfirmDays(), countryId);
         if (n == 0) {
             throw notFound("MARKET_NOT_FOUND");
         }
         audit(actor, "SHOP_PAYOUT_POLICY_UPDATED", "SHOP_MARKET", countryId, ShopSupport.json(Map.of(
                 "payoutHoldDays", String.valueOf(in.payoutHoldDays()),
                 "autoConfirmDeliveryDays", String.valueOf(in.autoConfirmDeliveryDays()),
-                "minPayoutAmountMinor", String.valueOf(in.minPayoutAmountMinor()))));
-        return jdbc.queryForMap("SELECT country_id,payout_hold_days,auto_confirm_delivery_days,min_payout_amount_minor "
+                "minPayoutAmountMinor", String.valueOf(in.minPayoutAmountMinor()),
+                "untrackedAutoConfirmDays", String.valueOf(in.untrackedAutoConfirmDays()))));
+        return jdbc.queryForMap("SELECT country_id,payout_hold_days,auto_confirm_delivery_days,min_payout_amount_minor,"
+                + "untracked_auto_confirm_days "
                 + "FROM marketplace_country_settings WHERE country_id=?", countryId);
     }
 

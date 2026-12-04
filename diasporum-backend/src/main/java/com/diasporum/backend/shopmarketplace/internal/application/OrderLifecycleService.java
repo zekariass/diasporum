@@ -80,6 +80,18 @@ public class OrderLifecycleService {
     private final PaymentsApi payments;
     private final TransactionTemplate requiresNew;
 
+    /**
+     * Days after dispatch before a seller order ({@code so}) is auto-confirmed in its market
+     * ({@code m}): the market's window when every outbound shipment is tracked by a carrier
+     * integration, the longer untracked window otherwise (PAY-P2-16).
+     */
+    static final String AUTO_CONFIRM_DAYS_SQL = "(CASE WHEN EXISTS(SELECT 1 FROM shipments sh "
+            + "WHERE sh.seller_order_id=so.id AND sh.shipment_type='OUTBOUND' AND sh.status<>'CANCELLED') "
+            + "AND NOT EXISTS(SELECT 1 FROM shipments sh WHERE sh.seller_order_id=so.id "
+            + "AND sh.shipment_type='OUTBOUND' AND sh.status<>'CANCELLED' AND (sh.provider_key IS NULL "
+            + "OR sh.provider_key='MANUAL' OR sh.tracking_number IS NULL)) THEN m.auto_confirm_delivery_days "
+            + "ELSE m.untracked_auto_confirm_days END)";
+
     /** The only seller-order status a delivery can be confirmed from (everything has shipped). */
     static final String DELIVERY_CONFIRMABLE = "DISPATCHED";
 
@@ -353,7 +365,7 @@ public class OrderLifecycleService {
         requiresNew.executeWithoutResult(status -> jdbc.update("UPDATE seller_orders so SET "
                 + "funds_release_eligible_at=CASE WHEN so.delivered_at IS NOT NULL "
                 + "THEN so.delivered_at+make_interval(days=>m.payout_hold_days) ELSE so.dispatched_at"
-                + "+make_interval(days=>m.auto_confirm_delivery_days+m.payout_hold_days) END "
+                + "+make_interval(days=>" + AUTO_CONFIRM_DAYS_SQL + "+m.payout_hold_days) END "
                 + "FROM orders o JOIN marketplace_country_settings m ON m.country_id=o.market_country_id "
                 + "WHERE o.id=so.order_id AND so.funds_released_at IS NULL "
                 + "AND (so.delivered_at IS NOT NULL OR so.dispatched_at IS NOT NULL)"));
@@ -439,8 +451,8 @@ public class OrderLifecycleService {
         int confirmed = 0;
         for (UUID sellerOrderId : jdbc.queryForList("SELECT so.id FROM seller_orders so JOIN orders o ON o.id=so.order_id "
                 + "JOIN marketplace_country_settings m ON m.country_id=o.market_country_id WHERE so.status=? "
-                + "AND so.dispatched_at IS NOT NULL AND so.dispatched_at+make_interval(days=>m.auto_confirm_delivery_days)"
-                + "<=now() ORDER BY so.dispatched_at LIMIT 100", UUID.class, DELIVERY_CONFIRMABLE)) {
+                + "AND so.dispatched_at IS NOT NULL AND so.dispatched_at+make_interval(days=>" + AUTO_CONFIRM_DAYS_SQL
+                + ")<=now() ORDER BY so.dispatched_at LIMIT 100", UUID.class, DELIVERY_CONFIRMABLE)) {
             if (runItem("auto-confirm-delivery", sellerOrderId, () -> markDelivered(sellerOrderId, null, "AUTO"))) {
                 confirmed++;
             }
