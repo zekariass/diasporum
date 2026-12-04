@@ -1100,9 +1100,19 @@ class FeedModuleIntegrationTest {
         service.communityFeed(u2, community, null, null, null, 10);
         service.communityFeed(u2, community, null, null, null, 10);
         service.communityFeed(u2, community, null, null, null, 10);
-        assertEquals(3L, jdbc.queryForObject("SELECT impressions_count"
-                + " FROM feed_post_community_stats WHERE post_id=? AND community_id=?"
-                + " AND metric_date=CURRENT_DATE", Long.class, id, community));
+        // Impressions are written asynchronously (off the request path): wait for them.
+        long deadline = System.currentTimeMillis() + 5000;
+        Long count = null;
+        while (System.currentTimeMillis() < deadline) {
+            count = jdbc.query("SELECT impressions_count FROM feed_post_community_stats WHERE post_id=?"
+                    + " AND community_id=? AND metric_date=CURRENT_DATE", rs -> rs.next() ? rs.getLong(1) : null,
+                    id, community);
+            if (count != null && count >= 3) {
+                break;
+            }
+            Thread.onSpinWait();
+        }
+        assertEquals(3L, count);
     }
 
     // ---- cross-module consistency (social review) ----
