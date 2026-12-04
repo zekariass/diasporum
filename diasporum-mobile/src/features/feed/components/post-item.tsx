@@ -27,6 +27,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import { type ThemeTokens, StaticColors, blackAlpha } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { SocialLayout } from "@/shared/theme/text-styles";
 import type {
   FeedItem,
   MediaAttachment,
@@ -562,7 +563,7 @@ export const PostItem = React.memo(function PostItem({
             name={item.author?.displayName}
             mediaId={item.author?.avatarMediaId}
             userId={item.author?.id}
-            size={46}
+            size={SocialLayout.avatarFeed}
           />
         </Pressable>
       </View>
@@ -1089,19 +1090,19 @@ export const PostItem = React.memo(function PostItem({
 const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   row: {
     flexDirection: "row",
-    gap: 9,
+    gap: SocialLayout.avatarGap,
     width: "100%",
     maxWidth: 720,
     alignSelf: "center",
-    paddingHorizontal: Spacing.two,
+    paddingHorizontal: SocialLayout.gutter,
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   rowPressed: { opacity: 0.7 },
-  avatarCol: { width: 46, flexShrink: 0, paddingTop: 1, alignItems: "center" },
+  avatarCol: { width: SocialLayout.avatarFeed, flexShrink: 0, paddingTop: 1, alignItems: "center" },
   body: { flex: 1, minWidth: 0, gap: 4 },
   header: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: 24 },
-  name: { fontSize: 15, fontWeight: "700", lineHeight: 21, flexShrink: 1 },
+  name: { fontSize: 15, fontWeight: "600", lineHeight: 20, flexShrink: 1 },
   followBtn: {
     borderWidth: 1,
     borderRadius: BorderRadius.full,
@@ -1128,7 +1129,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     letterSpacing: 0.2,
     lineHeight: 14,
   },
-  title: { fontSize: 17, fontWeight: "700", lineHeight: 24, marginTop: 3 },
+  title: { fontSize: 17, fontWeight: "600", lineHeight: 22, marginTop: 3 },
   ctaButton: {
     flexDirection: "row",
     alignItems: "center",
@@ -1142,7 +1143,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     borderRadius: BorderRadius.full,
   },
   ctaButtonText: { fontSize: 14, fontWeight: "700" },
-  text: { fontSize: 15, fontWeight: "400", lineHeight: 23 },
+  text: { fontSize: 15, fontWeight: "400", lineHeight: 22 },
   // Language badge — replaces the old plain txCaption
   langBadge: {
     flexDirection: "row",
