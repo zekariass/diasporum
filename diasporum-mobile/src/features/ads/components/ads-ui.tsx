@@ -68,15 +68,15 @@ export function AdsShell({
   };
   return (
     <View
-      style={[styles.root, { backgroundColor: flat ? theme.background : theme.backgroundElement }]}
+      style={[styles.root, { backgroundColor: theme.canvas }]}
     >
       <View
         style={[
           styles.header,
           {
             paddingTop: insets.top,
-            backgroundColor: theme.background,
-            borderBottomColor: theme.divider,
+            backgroundColor: theme.canvas,
+            borderBottomColor: theme.borderSubtle,
           },
         ]}
       >
@@ -165,11 +165,11 @@ export function ListSection({
 function useToneColors(): Record<StatusTone, { bg: string; fg: string }> {
   const theme = useTheme();
   return {
-    neutral: { bg: theme.backgroundSelected, fg: theme.textSecondary },
-    info: { bg: theme.primarySurface, fg: theme.primary },
-    success: { bg: theme.successSurface, fg: theme.success },
-    warning: { bg: theme.warningSurface, fg: theme.warning },
-    danger: { bg: theme.errorSurface, fg: theme.error },
+    neutral: { bg: theme.selected, fg: theme.textSecondary },
+    info: { bg: theme.brandSubtle, fg: theme.textBrand },
+    success: { bg: theme.successSubtle, fg: theme.success },
+    warning: { bg: theme.warningSubtle, fg: theme.warning },
+    danger: { bg: theme.dangerSubtle, fg: theme.danger },
   };
 }
 
@@ -205,7 +205,7 @@ export function PillButton({
 }) {
   const theme = useTheme();
   const solid = variant === "solid";
-  const fg = solid ? theme.onPrimary : variant === "danger" ? theme.error : theme.text;
+  const fg = solid ? theme.textOnBrand : variant === "danger" ? theme.danger : theme.text;
   const off = !!(disabled || loading);
   return (
     <Pressable
@@ -218,10 +218,10 @@ export function PillButton({
         styles.pillButton,
         solid
           ? {
-              backgroundColor: pressed ? theme.primaryPressed : theme.primary,
+              backgroundColor: pressed ? theme.brandPressed : theme.brand,
               borderColor: "transparent",
             }
-          : { borderColor: theme.border, backgroundColor: pressed ? theme.pressed : "transparent" },
+          : { borderColor: theme.borderDefault, backgroundColor: pressed ? theme.pressed : theme.surfaceRaised },
         off && styles.disabled,
         style,
       ]}
@@ -326,7 +326,7 @@ export function Section({
     <View
       style={[
         styles.section,
-        { backgroundColor: theme.background, borderColor: error ? theme.error : theme.border },
+        { backgroundColor: theme.surface, borderColor: error ? theme.danger : theme.borderDefault },
       ]}
     >
       <View style={styles.sectionHead}>
@@ -424,16 +424,16 @@ export function ChipGroup<T extends string>({
             style={[
               styles.chip,
               {
-                borderColor: on ? theme.primary : theme.border,
-                backgroundColor: on ? theme.primarySurface : theme.background,
+                borderColor: on ? theme.inverseBackground : theme.borderDefault,
+                backgroundColor: on ? theme.inverseBackground : theme.surface,
               },
               o.disabled && styles.disabled,
             ]}
           >
             {o.icon ? (
-              <Ionicons name={o.icon} size={15} color={on ? theme.primary : theme.textSecondary} />
+              <Ionicons name={o.icon} size={15} color={on ? theme.inverseText : theme.textSecondary} />
             ) : null}
-            <ThemedText style={[styles.chipText, { color: on ? theme.primaryDark : theme.text }]}>
+            <ThemedText style={[styles.chipText, { color: on ? theme.inverseText : theme.text }]}>
               {o.label}
             </ThemedText>
           </Pressable>
@@ -478,7 +478,7 @@ export function DateField({
           styles.dateButton,
           {
             borderColor: error ? theme.error : theme.border,
-            backgroundColor: theme.backgroundElement,
+            backgroundColor: theme.surface,
           },
         ]}
       >
@@ -619,7 +619,7 @@ export function InfoRow({ label, value, style }: { label: string; value: string;
 export function StatTile({ label, value, icon }: { label: string; value: string; icon?: IconName }) {
   const theme = useTheme();
   return (
-    <View style={[styles.stat, { backgroundColor: theme.backgroundElement }]}>
+    <View style={[styles.stat, { backgroundColor: theme.surface }]}>
       {icon ? (
         <View style={[styles.statIcon, { backgroundColor: theme.primarySurface }]}>
           <Ionicons name={icon} size={14} color={theme.primary} />
@@ -650,7 +650,7 @@ export function EmptyCard({
 }) {
   const theme = useTheme();
   return (
-    <View style={[styles.empty, { backgroundColor: theme.background, borderColor: theme.border }]}>
+    <View style={[styles.empty, { backgroundColor: theme.surface, borderColor: theme.borderDefault }]}>
       <View style={[styles.emptyRing, { backgroundColor: theme.primarySurface }]}>
         <View style={[styles.emptyBadge, { backgroundColor: theme.primary }]}>
           <Ionicons name={icon} size={26} color={StaticColors.white} />
@@ -720,7 +720,7 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ["tabular-nums"] },
   section: {
     borderRadius: BorderRadius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     padding: Spacing.three,
     gap: Spacing.three - 4,
   },
@@ -733,7 +733,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   sectionHeadText: { flex: 1, gap: 2 },
-  sectionTitle: { fontSize: 16, lineHeight: 22, fontWeight: "700" },
+  sectionTitle: { fontSize: 17, lineHeight: 22, fontWeight: "600", letterSpacing: -0.2 },
   sectionSubtitle: { fontSize: 13, lineHeight: 18 },
   errorRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   error: { fontSize: 13, lineHeight: 18, flexShrink: 1 },
@@ -807,7 +807,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginBottom: 2,
   },
-  statValue: { fontSize: 20, lineHeight: 26, fontWeight: "800", letterSpacing: -0.3 },
+  statValue: { fontSize: 22, lineHeight: 28, fontWeight: "700", letterSpacing: -0.4 },
   statLabel: { fontSize: 12, lineHeight: 16 },
   empty: {
     borderRadius: BorderRadius.lg,

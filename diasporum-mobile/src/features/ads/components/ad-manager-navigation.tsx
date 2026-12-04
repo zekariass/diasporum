@@ -103,7 +103,7 @@ export function AdManagerBottomNavigation({ active }: { active: AdManagerTab }) 
             { backgroundColor: pressed ? theme.primaryPressed : theme.primary },
           ]}
         >
-          <Ionicons name="add" size={28} color={theme.onPrimary} />
+          <Ionicons name="add" size={28} color={theme.textOnBrand} />
         </Pressable>
         <ThemedText style={[TextStyles.tabLabel, { color: theme.textSecondary }]}>Create</ThemedText>
       </View>
