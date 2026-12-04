@@ -11844,7 +11844,7 @@ CREATE TABLE public.ticket_check_ins (
     CONSTRAINT ticket_check_ins_latitude_check CHECK (((latitude IS NULL) OR ((latitude >= ('-90'::integer)::numeric) AND (latitude <= (90)::numeric)))),
     CONSTRAINT ticket_check_ins_longitude_check CHECK (((longitude IS NULL) OR ((longitude >= ('-180'::integer)::numeric) AND (longitude <= (180)::numeric)))),
     CONSTRAINT ticket_check_ins_notes_check CHECK (((notes IS NULL) OR (length(notes) <= 1000))),
-    CONSTRAINT ticket_check_ins_scan_result_check CHECK (((scan_result)::text = ANY ((ARRAY['VALID'::character varying, 'ALREADY_CHECKED_IN'::character varying, 'INVALID'::character varying, 'REFUNDED'::character varying, 'CANCELLED'::character varying, 'EXPIRED'::character varying, 'TRANSFERRED'::character varying])::text[])))
+    CONSTRAINT ticket_check_ins_scan_result_check CHECK (((scan_result)::text = ANY ((ARRAY['VALID'::character varying, 'ALREADY_CHECKED_IN'::character varying, 'INVALID'::character varying, 'REFUNDED'::character varying, 'CANCELLED'::character varying, 'EXPIRED'::character varying, 'TRANSFERRED'::character varying, 'REFUND_PENDING'::character varying])::text[])))
 );
 
 

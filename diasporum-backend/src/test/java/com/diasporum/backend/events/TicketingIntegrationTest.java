@@ -825,6 +825,25 @@ class TicketingIntegrationTest {
     // =================== check-in ===================
 
     @Test
+    void ticketWithARefundInProgressCannotBeCheckedIn() throws Exception {
+        UUID type = ticketType("20.00", 10);
+        OrderView order = payViaWebhook(buy(buyer, type, 1, null));
+        var ticket = order.tickets().get(0);
+        var requested = refunds.requestByBuyer(buyer, order.id(), null, "Can't attend");
+        assertEquals("PENDING", requested.get(0).status());
+
+        var blocked = checkIns.checkIn(organizer, new Scan(ticket.qrPayload(), null, eventId, "door-1",
+                null, null, null, null));
+        assertEquals("REFUND_PENDING", blocked.scanResult());
+        assertEquals("VALID", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
+                String.class, ticket.id()));
+
+        refunds.reject(organizer, requested.get(0).id(), "Policy");
+        assertEquals("VALID", checkIns.checkIn(organizer, new Scan(ticket.qrPayload(), null, eventId,
+                "door-1", null, null, null, null)).scanResult());
+    }
+
+    @Test
     void checkInIsIdempotentAndEveryScanIsLogged() {
         UUID type = ticketType("0.00", 10);
         OrderView order = buy(buyer, type, 3, null);
