@@ -70,6 +70,8 @@ public class SecurityConfig {
                 // Hosted-checkout landing page: hands the buyer back to the app; reads no data.
                 .requestMatchers(HttpMethod.GET, "/api/v1/shop/checkout/return").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/ticket-payments").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/ticket-payments/arifpay").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/webhooks/ticket-payments/arifpay/return").permitAll()
                 // ArifPay notify (unsigned: only names a payment, confirmed via ArifPay's API)
                 // and the hosted-checkout return page (settles nothing).
                 .requestMatchers(HttpMethod.POST, "/api/v1/billing/webhooks/arifpay").permitAll()

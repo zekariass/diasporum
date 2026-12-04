@@ -34,6 +34,11 @@ public class TicketFulfilmentService {
      * confirms a paid order from a provider status checks this first (PAY-P2-5).
      */
     public static boolean amountMatches(TicketOrderStore.OrderRow order, TicketPaymentGateway.Intent intent) {
+        if (intent.amountMinor() < 0) {
+            // Not reported by the provider (ArifPay may omit it): the payment page carried the
+            // order total our server set, which the buyer cannot change.
+            return true;
+        }
         return intent.amountMinor() == TicketMoney.toMinor(order.totalAmount(), order.currencyCode())
                 && order.currencyCode().equalsIgnoreCase(intent.currency());
     }

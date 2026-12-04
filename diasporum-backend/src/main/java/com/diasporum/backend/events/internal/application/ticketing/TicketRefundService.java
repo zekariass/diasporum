@@ -447,11 +447,58 @@ public class TicketRefundService {
     /** Worker: resend APPROVED/unsent refunds, poll ones pending at the provider. */
     void reconcile(UUID refundId) {
         RefundView r = view(refundId);
+        if ("PROCESSING".equals(r.status()) && r.providerRefundId() == null && !gatewayOf(refundId).refundsAtProvider()) {
+            return; // waits for an admin to pay it out by hand (completeManually)
+        }
         if ("PROCESSING".equals(r.status()) && r.providerRefundId() != null) {
             applyProviderResult(refundId, gatewayOf(refundId).retrieveRefund(r.providerRefundId()));
         } else {
             process(refundId);
         }
+    }
+
+    /** Refunds on providers without a refund API that an admin still has to pay out by hand. */
+    public List<RefundView> awaitingManualPayout(UUID actor) {
+        access.requirePlatformAdmin(actor);
+        List<String> providers = gateways.withManualRefunds();
+        if (providers.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.query("SELECT " + REFUND_COLS + " FROM ticket_refunds r WHERE r.status='PROCESSING'"
+                + " AND r.provider_refund_id IS NULL AND EXISTS (SELECT 1 FROM ticket_orders o WHERE o.id=r.order_id"
+                + " AND o.payment_provider = ANY(?::text[])) ORDER BY r.created_at LIMIT 500", (rs, i) -> map(rs),
+                "{" + String.join(",", providers) + "}");
+    }
+
+    /**
+     * An admin paid the buyer back outside the provider (bank transfer, telebirr) for a provider
+     * without a refund API: records the transfer reference and completes the refund (tickets
+     * voided, organiser ledger adjusted, exactly as a provider refund would).
+     */
+    public RefundView completeManually(UUID actor, UUID refundId, String reference) {
+        access.requirePlatformAdmin(actor);
+        String ref = reference == null ? "" : reference.trim();
+        if (ref.isEmpty() || ref.length() > 200) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "MANUAL_REFUND_REFERENCE_REQUIRED");
+        }
+        RefundView r = view(refundId);
+        if (!"PROCESSING".equals(r.status()) || r.providerRefundId() != null) {
+            throw conflict("REFUND_NOT_AWAITING_MANUAL_PAYOUT");
+        }
+        if (gatewayOf(refundId).refundsAtProvider()) {
+            throw conflict("REFUND_HANDLED_BY_PROVIDER");
+        }
+        tx.executeWithoutResult(s -> {
+            if (jdbc.update("UPDATE ticket_refunds SET provider_refund_id=? WHERE id=? AND status='PROCESSING'"
+                    + " AND provider_refund_id IS NULL", "manual:" + ref, refundId) == 1) {
+                finalizeProcessed(refundId);
+                jdbc.update("INSERT INTO audit_logs(actor_user_id,actor_type,action_key,target_type,target_id,"
+                        + "metadata) VALUES(?,'ADMIN','TICKET_REFUND_PAID_MANUALLY','TICKET_REFUND',?,"
+                        + "jsonb_build_object('reference',?::text))", actor, refundId, ref);
+            }
+        });
+        return view(refundId);
     }
 
     public RefundView view(UUID refundId) {
