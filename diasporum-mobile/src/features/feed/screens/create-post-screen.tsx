@@ -18,7 +18,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
 import { Image } from "expo-image";
@@ -38,7 +38,9 @@ import { type ThemeTokens, StaticColors } from '@/constants/theme';
 import { Spacing, BorderRadius } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
-import { OptionPicker } from "@/shared/components/option-picker";
+import { ChoiceChip } from "@/shared/components/social/choice-chip";
+import { PremiumRequiredSheet } from "../components/premium-required-sheet";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { MultiSelectField } from "@/shared/components/multi-select-field";
 import { FormattingToolbar, continueList } from "../components/formatting-toolbar";
 import type {
@@ -582,6 +584,8 @@ export default function CreatePostScreen() {
     });
   }
 
+  const [premiumSheet, setPremiumSheet] = useState(false);
+
   async function handleSubmit() {
     const err = validate();
     if (err) {
@@ -680,6 +684,14 @@ export default function CreatePostScreen() {
       }
       safeBack();
     } catch (e) {
+      if (
+        ApiError.isApiError(e) &&
+        ["ENTITLEMENT_NOT_CONFIGURED", "ENTITLEMENT_QUOTA_EXCEEDED"].includes(
+          e.backendCode ?? e.message,
+        )
+      ) {
+        setPremiumSheet(true);
+      }
       setError(
         friendlyTargetModeMessage(e) ??
           (ApiError.isApiError(e)
@@ -700,22 +712,14 @@ export default function CreatePostScreen() {
     <ThemedView style={styles.root}>
       <StatusBar style="auto" />
       <SafeAreaView style={styles.safeArea}>
-        <View style={[styles.navBar, { borderBottomColor: theme.border }]}>
+        <View style={[styles.navBar, { borderBottomColor: theme.divider }]}>
           <Pressable
             onPress={() => safeBack()}
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel="Cancel"
-            style={[
-              styles.cancelBtn,
-              {
-                borderColor: theme.border,
-                backgroundColor: theme.backgroundElement,
-              },
-            ]}
           >
-            <Ionicons name="close" size={15} color={theme.text} />
-            <ThemedText style={styles.cancelBtnText}>Cancel</ThemedText>
+            <ThemedText style={TextStyles.body}>Cancel</ThemedText>
           </Pressable>
           <View style={styles.navTitleWrap}>
             <ThemedText style={styles.navTitle}>
@@ -739,14 +743,14 @@ export default function CreatePostScreen() {
               style={[
                 styles.postBtn,
                 {
-                  backgroundColor: canPost ? theme.brand : theme.border,
+                  backgroundColor: canPost ? theme.brand : theme.brandSubtle,
                 },
               ]}
             >
               {submitting ? (
                 <ActivityIndicator size="small" color={theme.textOnBrand} />
               ) : (
-                <ThemedText style={styles.postBtnText}>Post</ThemedText>
+                <ThemedText style={[styles.postBtnText, { color: canPost ? theme.textOnBrand : theme.textBrand }]}>Post</ThemedText>
               )}
             </Pressable>
           )}
@@ -1071,36 +1075,12 @@ export default function CreatePostScreen() {
                   {TARGET_MODE_OPTIONS.map((opt) => {
                     const selected = targetMode === opt.value;
                     return (
-                      <Pressable
+                      <ChoiceChip
                         key={opt.value}
+                        label={opt.label}
+                        selected={selected}
                         onPress={() => setTargetMode(opt.value)}
-                        accessibilityRole="button"
-                        accessibilityLabel={opt.label}
-                        accessibilityState={{ selected }}
-                        style={[
-                          styles.helpKindBtn,
-                          {
-                            borderColor: selected
-                              ? theme.brand
-                              : theme.border,
-                            backgroundColor: selected
-                              ? theme.brandSubtle
-                              : "transparent",
-                          },
-                        ]}
-                      >
-                        <ThemedText
-                          style={{
-                            color: selected
-                              ? theme.brand
-                              : theme.textSecondary,
-                            fontSize: 13,
-                            fontWeight: "600",
-                          }}
-                        >
-                          {opt.label}
-                        </ThemedText>
-                      </Pressable>
+                      />
                     );
                   })}
                 </ScrollView>
@@ -1185,15 +1165,16 @@ export default function CreatePostScreen() {
                 {categoriesLoading ? (
                   <ActivityIndicator size="small" color={theme.brand} />
                 ) : (
-                  <OptionPicker
-                    options={categories.map((c) => ({ id: c.id, label: c.name }))}
-                    selectedId={categoryId}
-                    onSelect={setCategoryId}
-                    placeholder="Choose a category"
-                    searchable={categories.length > 8}
-                    icon="grid-outline"
-                    variant="soft"
-                  />
+                  <View style={styles.chipWrap}>
+                    {categories.map((c) => (
+                      <ChoiceChip
+                        key={c.id}
+                        label={c.name}
+                        selected={categoryId === c.id}
+                        onPress={() => setCategoryId(c.id)}
+                      />
+                    ))}
+                  </View>
                 )}
               </View>
             )}
@@ -1457,6 +1438,18 @@ export default function CreatePostScreen() {
           )}
         </KeyboardAvoidingView>
       </SafeAreaView>
+      <PremiumRequiredSheet
+        visible={premiumSheet}
+        communityName={activeCommunityContext?.communityName}
+        onStart={() => {
+          setPremiumSheet(false);
+          router.push("/(app)/billing/plans" as never);
+        }}
+        onDismiss={() => {
+          setPremiumSheet(false);
+          setTargetMode("SINGLE_COMMUNITY");
+        }}
+      />
     </ThemedView>
   );
 }
@@ -1478,7 +1471,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     flex: 1,
     paddingHorizontal: Spacing.two,
   },
-  navTitle: { fontSize: 15, fontWeight: "600" },
+  navTitle: { fontSize: 17, fontWeight: "600" },
   cancelBtn: {
     flexDirection: "row",
     alignItems: "center",
@@ -1491,8 +1484,8 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   cancelBtnText: { fontSize: 13, fontWeight: "600" },
   navSubtitle: { fontSize: 11, marginTop: 1 },
   postBtnSpacer: { width: 84 },
-  postBtn: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 6 },
-  postBtnText: { color: StaticColors.white, fontSize: 13, fontWeight: "700" },
+  postBtn: { borderRadius: BorderRadius.full, paddingHorizontal: 16, paddingVertical: 8 },
+  postBtnText: { color: StaticColors.white, fontSize: 15, fontWeight: "600" },
   publishBar: {
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: Spacing.four,
@@ -1525,7 +1518,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     justifyContent: "center",
   },
   avatarText: { fontSize: 17, fontWeight: "700" },
-  authorName: { fontSize: 14, fontWeight: "600" },
+  authorName: { fontSize: 15, lineHeight: 20, fontWeight: "600" },
   helpFieldWrap: { gap: 6 },
   helpTitleRow: {
     borderWidth: StyleSheet.hairlineWidth,
@@ -1535,10 +1528,13 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   helpTitleInput: { fontSize: 15, fontWeight: "600", paddingVertical: 10 },
   categoryWrap: { gap: 6 },
   categoryLabel: {
-    fontSize: 12,
+    fontSize: 13,
+    lineHeight: 18,
     fontWeight: "600",
+    letterSpacing: 0.4,
     textTransform: "uppercase",
   },
+  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
   categoryChips: { flexDirection: "row", gap: Spacing.two },
   targetHint: { fontSize: 12 },
   tagSection: { gap: Spacing.two },

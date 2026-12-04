@@ -334,7 +334,7 @@ export function PollForm({
         <View
           style={[
             styles.questionBox,
-            { backgroundColor: theme.backgroundElement },
+            { backgroundColor: theme.surface },
             questionInvalid && {
               borderWidth: 1,
               borderColor: theme.danger,
@@ -384,8 +384,8 @@ export function PollForm({
               key={index}
               style={[
                 styles.optionRow,
-                { backgroundColor: theme.backgroundElement },
-                duplicate && { borderWidth: 1, borderColor: theme.danger },
+                { backgroundColor: theme.surface, borderColor: theme.borderDefault },
+                duplicate && { borderColor: theme.danger },
               ]}
             >
               <ThemedText
@@ -446,7 +446,7 @@ export function PollForm({
             onPress={addOption}
             accessibilityRole="button"
             accessibilityLabel="Add poll option"
-            style={[styles.addOption, { backgroundColor: theme.primarySurface }]}
+            style={styles.addOption}
           >
             <Ionicons name="add" size={18} color={theme.primary} />
             <ThemedText style={[styles.addOptionText, { color: theme.primary }]}>
@@ -790,7 +790,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     justifyContent: "space-between",
   },
   sectionTitle: { fontSize: 15, fontWeight: "700" },
-  label: { fontSize: 14, fontWeight: "600" },
+  label: { fontSize: 13, lineHeight: 18, fontWeight: "600" },
   hint: { fontSize: 12, lineHeight: 17 },
   notice: { fontSize: 13, lineHeight: 19 },
   inlineError: { fontSize: 12, color: theme.danger },
@@ -812,8 +812,9 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     alignItems: "center",
     gap: Spacing.two,
     borderRadius: BorderRadius.md,
+    borderWidth: 1,
     paddingHorizontal: Spacing.three,
-    paddingVertical: 2,
+    paddingVertical: 4,
   },
   optionNumber: {
     fontSize: 12,
@@ -827,8 +828,6 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     alignItems: "center",
     alignSelf: "flex-start",
     gap: Spacing.one,
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
   },
   addOptionText: {
@@ -847,9 +846,9 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     minHeight: 32,
   },
   headerIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 36,
+    height: 36,
+    borderRadius: BorderRadius.md,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -864,9 +863,9 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     minHeight: 40,
   },
   toggleIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 36,
+    height: 36,
+    borderRadius: BorderRadius.md,
     alignItems: "center",
     justifyContent: "center",
   },
