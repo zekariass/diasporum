@@ -633,6 +633,22 @@ class CommunityModuleIntegrationTest {
     }
 
     @Test
+    void anUnfinishedProfileCannotHopBetweenHomes() throws Exception {
+        UUID french = anotherCommunity("ET in FR", "et-in-fr", "France", "FR", "FRA");
+        UUID france = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='FR'", UUID.class);
+        jdbc.update("UPDATE profiles SET display_name=NULL, profile_completed_at=NULL WHERE id=?", u1);
+        service.completeOnboarding(u1);
+
+        mvc.perform(patch("/api/v1/me/profile").with(as(u1)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"currentCountryId\":\"" + france + "\"}")).andExpect(status().isOk());
+        assertEquals(french, identity.defaultCommunityId(u1).orElseThrow());
+        mvc.perform(patch("/api/v1/me/profile").with(as(u1)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentCountryId\":\"" + dest + "\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("COUNTRY_CHANGE_COOLDOWN"));
+    }
+
+    @Test
     void movingToAPairWithoutACommunityGivesUpTheHomeButKeepsReading() {
         service.completeOnboarding(u1);
         jdbc.update("INSERT INTO countries(name,iso2,iso3) VALUES('Italy','IT','ITA')");

@@ -139,7 +139,10 @@ public class ProfileService {
         boolean countriesChanged = !java.util.Objects.equals(previous.originCountryId(),
                 updated.originCountryId()) || !java.util.Objects.equals(
                 previous.currentCountryId(), updated.currentCountryId());
-        if (previous.profileCompleted() && countriesChanged) {
+        // Published even while the profile is unfinished: communities can be
+        // joined by then, and a home must not outlive the countries behind it.
+        if (countriesChanged && updated.originCountryId() != null
+                && updated.currentCountryId() != null) {
             events.publishEvent(new CountriesChangedEvent(profileId,
                     previous.originCountryId(), previous.currentCountryId(),
                     updated.originCountryId(), updated.currentCountryId()));
