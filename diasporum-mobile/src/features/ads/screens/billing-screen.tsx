@@ -9,8 +9,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
-import { AdManagerFrame } from "../components/ad-manager-navigation";
-import { EmptyCard, InfoRow, Section } from "../components/ads-ui";
+import { AdsShell, EmptyCard, InfoRow, Section } from "../components/ads-ui";
 import { useAdvertiserApi } from "../hooks/use-advertiser-api";
 import type { CampaignView, LedgerEntryView } from "../types/advertiser-types";
 import { formatMinor } from "../utils/ad-money";
@@ -66,7 +65,7 @@ export default function AdsBillingScreen() {
   }, [rows]);
 
   return (
-    <AdManagerFrame active="more" title="Billing" subtitle="Append-only campaign ledger">
+    <AdsShell title="Billing" subtitle="Append-only campaign ledger">
       {error ? <ErrorState message={error} onRetry={load} /> : rows === null ? <ActivityIndicator style={styles.loading} accessibilityLabel="Loading billing" color={theme.primary} /> : (
         <>
           <View style={[styles.notice, { backgroundColor: theme.primarySurface }]}>
@@ -91,7 +90,7 @@ export default function AdsBillingScreen() {
           )}
         </>
       )}
-    </AdManagerFrame>
+    </AdsShell>
   );
 }
 

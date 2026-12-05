@@ -35,6 +35,7 @@ const mockApiClient = {
 };
 
 jest.mock("@/global.css", () => ({}));
+jest.mock("@/core/navigation/app-tab-bar", () => ({ AppTabBar: () => null }));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 jest.mock("@react-native-community/datetimepicker", () => ({ __esModule: true, default: () => null }));
 jest.mock("@/core/navigation/nav-drawer-button", () => ({ NavDrawerButton: () => null }));
@@ -261,6 +262,22 @@ describe("AdsManagerScreen", () => {
     await mount(<AdsManagerScreen />);
     await fireEvent.press(await screen.findByLabelText("Diwali offers, Active"));
     expect(mockRouter.push).toHaveBeenCalledWith("/(app)/ads/campaigns/c1");
+  });
+
+  it("shows the unspent balance, spend against budget and filters by status", async () => {
+    routeGets(campaign({ status: "PENDING_REVIEW", availableMinor: 12640, budgetLimitMinor: 6000 }));
+    await mount(<AdsManagerScreen />);
+
+    expect(await screen.findByLabelText(/Ad balance .*126\.40, All accounts/)).toBeTruthy();
+    expect(screen.getByText(/of .*60\.00 spent · starts after approval/)).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Ended"));
+    expect(screen.getByText("No campaigns here.")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("In review"));
+    expect(screen.getByText("Diwali offers")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("New campaign"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/ads/campaigns/new");
   });
 });
 

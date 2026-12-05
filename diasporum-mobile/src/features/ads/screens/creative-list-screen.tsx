@@ -7,10 +7,9 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { Spacing } from "@/shared/theme/spacing";
-import { AdManagerFrame } from "../components/ad-manager-navigation";
 import { CreativeCard } from "../components/ad-manager-cards";
 import { ActionSheet, type ActionSheetItem } from "../components/action-sheet";
-import { EmptyCard } from "../components/ads-ui";
+import { AdsShell, EmptyCard } from "../components/ads-ui";
 import { useAdvertiserApi } from "../hooks/use-advertiser-api";
 import type { CampaignView, CreativeView } from "../types/advertiser-types";
 import { friendlyAdsMessage } from "../utils/ads-errors";
@@ -69,7 +68,7 @@ export default function CreativeListScreen() {
   ] : [];
 
   return (
-    <AdManagerFrame active="campaigns" title="Ads" subtitle="Creatives across your campaigns">
+    <AdsShell title="Ads" subtitle="Creatives across your campaigns">
       {error ? (
         <View style={styles.state}><ErrorState message={error} onRetry={load} /></View>
       ) : campaigns === null || busy ? (
@@ -90,7 +89,7 @@ export default function CreativeListScreen() {
         </View>
       )}
       <ActionSheet visible={!!selected} title={selected?.creative.name ?? "Creative"} actions={actions} onClose={() => setSelected(null)} />
-    </AdManagerFrame>
+    </AdsShell>
   );
 }
 

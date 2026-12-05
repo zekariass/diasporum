@@ -296,7 +296,7 @@ public class AdsRepository {
                         creatives(id)));
     }
 
-    /** List rows for the advertiser's own campaigns — creatives embedded, placements/targets not. */
+    /** List rows for the advertiser's own campaigns — creatives and targets embedded, placements not. */
     public List<CampaignView> campaignsOf(UUID userId, Collection<UUID> businessIds, String status) {
         List<Object> args = new ArrayList<>();
         StringBuilder sql = new StringBuilder("SELECT " + VIEW_COLS + " FROM ad_campaigns c WHERE (c.individual_user_id=?");
@@ -313,13 +313,15 @@ public class AdsRepository {
         sql.append(" ORDER BY c.created_at DESC,c.id DESC LIMIT 200");
         List<CampaignView> rows = jdbc.query(sql.toString(), (rs, i) -> view(rs), args.toArray());
         Map<UUID, List<CreativeView>> creatives = creativesFor(rows.stream().map(CampaignView::id).toList());
+        Map<UUID, List<TargetView>> targets = targetsFor(rows.stream().map(CampaignView::id).toList());
         return rows.stream().map(v -> new CampaignView(v.id(), v.individualUserId(), v.businessAccountId(), v.name(),
                 v.description(), v.campaignKind(), v.objective(), v.pricingModel(), v.chargeModel(),
                 v.bidAmountMinor(), v.currencyCode(), v.fixedFeeAmountMinor(), v.budgetLimitMinor(),
                 v.dailyBudgetLimitMinor(), v.startsAt(), v.endsAt(), v.timezone(),
                 v.frequencyCapCount(), v.frequencyCapWindowHours(), v.status(), v.rejectionReason(),
                 v.totalImpressions(), v.totalClicks(), v.totalSpendMinor(), v.fundedMinor(),
-                v.availableMinor(), v.createdAt(), v.updatedAt(), v.placements(), v.targets(),
+                v.availableMinor(), v.createdAt(), v.updatedAt(), v.placements(),
+                targets.getOrDefault(v.id(), List.of()),
                 creatives.getOrDefault(v.id(), List.of()))).toList();
     }
 
@@ -384,6 +386,20 @@ public class AdsRepository {
                 (rs, i) -> new TargetView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                         rs.getObject(4, UUID.class), rs.getObject(5, UUID.class), rs.getObject(6, UUID.class)),
                 campaignId);
+    }
+
+    private Map<UUID, List<TargetView>> targetsFor(Collection<UUID> campaignIds) {
+        if (campaignIds.isEmpty()) return Map.of();
+        Map<UUID, List<TargetView>> result = new LinkedHashMap<>();
+        jdbc.query("SELECT id,dimension,target_mode,community_id,country_id,interest_id,campaign_id"
+                + " FROM ad_campaign_targets WHERE campaign_id IN (" + placeholders(campaignIds.size()) + ")"
+                + " ORDER BY campaign_id,dimension,target_mode,created_at,id", rs -> {
+                    result.computeIfAbsent(rs.getObject(7, UUID.class), k -> new ArrayList<>())
+                            .add(new TargetView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                                    rs.getObject(4, UUID.class), rs.getObject(5, UUID.class),
+                                    rs.getObject(6, UUID.class)));
+                }, campaignIds.toArray());
+        return result;
     }
 
     public boolean hasGeographicInclude(UUID campaignId) {

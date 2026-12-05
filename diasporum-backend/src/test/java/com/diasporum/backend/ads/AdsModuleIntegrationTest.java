@@ -241,6 +241,20 @@ class AdsModuleIntegrationTest {
     }
 
     @Test
+    void theAdvertisersCampaignListCarriesEachCampaignsTargets() {
+        UUID one = ads.create(advertiser, campaign("CPM", 10_000, null, null,
+                List.of(include("COMMUNITY", etGb)))).id();
+        UUID none = ads.create(advertiser, campaign("CPM", 10_000, null, null, List.of())).id();
+
+        var listed = ads.list(advertiser, null);
+        var withTarget = listed.stream().filter(c -> c.id().equals(one)).findFirst().orElseThrow();
+        assertEquals(etGb, withTarget.targets().getFirst().communityId());
+        assertEquals(1, withTarget.targets().size());
+        assertEquals(0, listed.stream().filter(c -> c.id().equals(none)).findFirst().orElseThrow()
+                .targets().size());
+    }
+
+    @Test
     void submitRequiresAudienceCreativeAndEntitlement() {
         UUID noAudience = ads.create(advertiser, campaign("CPM", 10_000, null, null, List.of())).id();
         ads.addCreative(advertiser, noAudience, dedicated("x"));
