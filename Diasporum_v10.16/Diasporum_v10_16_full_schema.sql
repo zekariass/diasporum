@@ -11303,6 +11303,7 @@ CREATE TABLE public.shops (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     closed_at timestamp with time zone,
+    show_origin_town boolean DEFAULT false NOT NULL,
     CONSTRAINT shops_check CHECK (((status = 'CLOSED'::text) = (closed_at IS NOT NULL))),
     CONSTRAINT shops_description_check CHECK (((description IS NULL) OR (length(description) <= 5000))),
     CONSTRAINT shops_name_check CHECK (((length(TRIM(BOTH FROM name)) >= 1) AND (length(TRIM(BOTH FROM name)) <= 160))),
