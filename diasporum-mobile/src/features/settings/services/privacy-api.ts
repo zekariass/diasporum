@@ -13,9 +13,9 @@ export interface ContactPrivacy {
   dmPermission: DmPermission;
 }
 
-export const DM_PERMISSIONS: readonly { id: DmPermission; label: string }[] = [
+export const DM_PERMISSIONS: readonly { id: DmPermission; label: string; sublabel?: string }[] = [
   { id: "EVERYONE", label: "Everyone" },
-  { id: "COMMUNITY_MEMBERS", label: "My communities" },
+  { id: "COMMUNITY_MEMBERS", label: "My communities", sublabel: "Those sharing a country with you both" },
   { id: "MUTUAL_FOLLOWERS", label: "Mutual follows" },
   { id: "INTERACTED_USERS", label: "People I've dealt with" },
   { id: "NONE", label: "Nobody" },
