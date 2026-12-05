@@ -1441,6 +1441,90 @@ public class FeedService {
         return new MinePage(toItems(viewer, rows, null), next, total);
     }
 
+    private static final int EXCERPT_LENGTH = 140;
+
+    /** The post a reply sits under, only while the replier may still read it. */
+    public record ReplyContext(String authorName, String excerpt) {
+    }
+
+    public record Reply(UUID id, UUID postId, String body, Instant createdAt,
+            ReplyContext post) {
+    }
+
+    public record ReplyPage(List<Reply> items, String nextCursor) {
+    }
+
+    /**
+     * The viewer's own comments, newest first. A reply stays listed when its
+     * post has since become unreadable (removed, blocked, community left), but
+     * then carries nothing of that post.
+     */
+    public ReplyPage myReplies(UUID viewer, String cursor, int size) {
+        int limit = clamp(size);
+        var params = new ArrayList<Object>();
+        params.add(viewer);
+        String extra = "";
+        if (cursor != null) {
+            var c = decode(cursor);
+            extra = " AND (fc.created_at, fc.id) < (?, ?)";
+            params.add(java.sql.Timestamp.from(c.ts()));
+            params.add(c.id());
+        }
+        params.add(limit + 1);
+        var rows = jdbc.query("SELECT id,post_id,author_id,parent_comment_id,body,"
+                        + "created_at FROM feed_post_comments fc WHERE fc.author_id=?"
+                        + " AND fc.deleted_at IS NULL AND fc.status='PUBLISHED'" + extra
+                        + " ORDER BY fc.created_at DESC,fc.id DESC LIMIT ?",
+                (rs, i) -> new CommentRow(rs.getObject("id", UUID.class),
+                        rs.getObject("post_id", UUID.class),
+                        rs.getObject("author_id", UUID.class),
+                        rs.getObject("parent_comment_id", UUID.class),
+                        rs.getString("body"), ts(rs, "created_at")),
+                params.toArray());
+        String next = null;
+        if (rows.size() > limit) {
+            rows = rows.subList(0, limit);
+            var last = rows.get(rows.size() - 1);
+            next = encode(0, last.createdAt(), last.id());
+        }
+        var contexts = replyContexts(viewer,
+                rows.stream().map(CommentRow::postId).distinct().toList());
+        return new ReplyPage(rows.stream().map(r -> new Reply(r.id(), r.postId(), r.body(),
+                r.createdAt(), contexts.get(r.postId()))).toList(), next);
+    }
+
+    private Map<UUID, ReplyContext> replyContexts(UUID viewer, List<UUID> postIds) {
+        if (postIds.isEmpty()) {
+            return Map.of();
+        }
+        var ph = String.join(",", java.util.Collections.nCopies(postIds.size(), "?::uuid"));
+        var readable = jdbc.query("SELECT " + POST_COLS + " FROM feed_posts fp WHERE fp.id IN ("
+                        + ph + ") AND fp.status='PUBLISHED' AND fp.deleted_at IS NULL",
+                FeedService::post, postIds.toArray()).stream()
+                .filter(p -> canView(viewer, p)).toList();
+        var names = new java.util.HashMap<UUID, String>();
+        identity.profileSummaries(readable.stream().map(PostRow::authorId).toList())
+                .forEach(a -> names.put(a.id(), a.displayName()));
+        var out = new java.util.HashMap<UUID, ReplyContext>();
+        for (var p : readable) {
+            String text = p.title() != null && !p.title().isBlank() ? p.title() : p.body();
+            if (text != null && text.length() > EXCERPT_LENGTH) {
+                text = text.substring(0, EXCERPT_LENGTH).stripTrailing() + "…";
+            }
+            out.put(p.id(), new ReplyContext(names.get(p.authorId()), text));
+        }
+        return out;
+    }
+
+    private boolean canView(UUID viewer, PostRow p) {
+        try {
+            requireViewable(viewer, p);
+            return true;
+        } catch (ResponseStatusException denied) {
+            return false;
+        }
+    }
+
     /** Reels — same feed modes, post_type filter. Nearby deferred (no geo col). */
     public FeedPage reelsFeed(UUID viewer, UUID communityId, String mode,
             String cursor, int size) {

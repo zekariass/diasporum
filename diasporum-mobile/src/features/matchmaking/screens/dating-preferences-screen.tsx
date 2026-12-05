@@ -20,6 +20,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { OptionSheet } from "@/shared/components/option-sheet";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import { ScreenBar, SettingsRow } from "@/shared/components/settings-row";
 import { Sheet } from "@/shared/components/sheet";
 import { Toggle } from "@/shared/components/toggle";
 import { ActionSheet } from "@/shared/components/social/action-sheet";
@@ -205,17 +206,7 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
   return (
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
-        <View style={styles.bar}>
-          <Pressable onPress={goBack} accessibilityRole="button" accessibilityLabel="Back" style={styles.barIcon}>
-            <Ionicons name="chevron-back" size={22} color={theme.text} />
-          </Pressable>
-          <ThemedText style={[TextStyles.headline, styles.barTitle]} accessibilityRole="header">
-            Dating preferences
-          </ThemedText>
-          <Pressable onPress={() => setMenuOpen(true)} accessibilityRole="button" accessibilityLabel="More options" style={styles.barIcon}>
-            <Ionicons name="ellipsis-horizontal" size={22} color={theme.text} />
-          </Pressable>
-        </View>
+        <ScreenBar title="Dating preferences" onBack={goBack} onMore={() => setMenuOpen(true)} />
 
         {loading ? (
           <ActivityIndicator style={styles.loader} color={theme.brand} />
@@ -234,7 +225,7 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
               </ThemedText>
             ) : null}
 
-            <Row icon="eye-outline" title="Visible in dating"
+            <SettingsRow icon="eye-outline" title="Visible in dating"
               subtitle="Explicit opt-in. Turn off any time to stop appearing to new people."
               trailing={<Toggle value={visible} onValueChange={(v) => void setVisibility(v)} accessibilityLabel="Visible in dating" />} />
 
@@ -273,26 +264,26 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
             </View>
 
             <ThemedText style={[TextStyles.overline, styles.heading]} themeColor="textSecondary">PRIVACY</ThemedText>
-            <Row icon="person-outline" title="Hide name until match"
+            <SettingsRow icon="person-outline" title="Hide name until match"
               subtitle={profile?.anonymousAlias ? `Shown as “${profile.anonymousAlias}”` : undefined}
               trailing={<Toggle value={!!profile?.hideNameUntilMatch} disabled={!profile}
                 onValueChange={(v) => void savePrivacy({ hideNameUntilMatch: v })} accessibilityLabel="Hide name until match" />} />
-            <Row icon="eye-off-outline" title="Blur photos until match"
+            <SettingsRow icon="eye-off-outline" title="Blur photos until match"
               trailing={<Toggle value={!!profile?.blurPhotosUntilMatch} disabled={!profile}
                 onValueChange={(v) => void savePrivacy({ blurPhotosUntilMatch: v })} accessibilityLabel="Blur photos until match" />} />
-            <Row icon="location-outline" title="Maximum distance"
+            <SettingsRow icon="location-outline" title="Maximum distance"
               value={preferences.maxDistanceKm === null ? "Any" : `${preferences.maxDistanceKm} km`}
               onPress={() => openPicker("distance")} />
-            <Row icon="options-outline" title="Age range" value={`${preferences.minAge}–${preferences.maxAge}`}
+            <SettingsRow icon="options-outline" title="Age range" value={`${preferences.minAge}–${preferences.maxAge}`}
               onPress={() => openPicker("age")} />
 
             <ThemedText style={[TextStyles.overline, styles.heading]} themeColor="textSecondary">MORE FILTERS</ThemedText>
-            <Row icon="people-outline" title="Already has children"
+            <SettingsRow icon="people-outline" title="Already has children"
               value={labelOf(CHILDREN_PREFERENCES, preferences.hasChildrenPreference)} onPress={() => openPicker("children")} />
-            <Row icon="heart-outline" title="Wants children"
+            <SettingsRow icon="heart-outline" title="Wants children"
               value={labelOf(WANTS_CHILDREN_PREFERENCES, preferences.wantsChildrenPreference)} onPress={() => openPicker("wants")} />
-            <Row icon="book-outline" title="Religion" value={countLabel(preferences.religionIds)} onPress={() => openPicker("religion")} />
-            <Row icon="language-outline" title="Languages" value={countLabel(preferences.languageIds)} onPress={() => openPicker("language")} />
+            <SettingsRow icon="book-outline" title="Religion" value={countLabel(preferences.religionIds)} onPress={() => openPicker("religion")} />
+            <SettingsRow icon="language-outline" title="Languages" value={countLabel(preferences.languageIds)} onPress={() => openPicker("language")} />
           </ScrollView>
         )}
       </SafeAreaView>
@@ -362,58 +353,14 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
   );
 }
 
-function Row({
-  icon,
-  title,
-  subtitle,
-  value,
-  trailing,
-  onPress,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  title: string;
-  subtitle?: string;
-  value?: string;
-  trailing?: React.ReactNode;
-  onPress?: () => void;
-}) {
-  const theme = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={!onPress}
-      accessible={!!onPress}
-      accessibilityRole={onPress ? "button" : undefined}
-      accessibilityLabel={onPress ? `${title}, ${value ?? ""}` : undefined}
-      style={styles.row}
-    >
-      <View style={[styles.rowIcon, { backgroundColor: theme.surface }]}>
-        <Ionicons name={icon} size={20} color={theme.text} />
-      </View>
-      <View style={styles.flex}>
-        <ThemedText style={TextStyles.name}>{title}</ThemedText>
-        {subtitle ? <ThemedText style={TextStyles.caption} themeColor="textSecondary">{subtitle}</ThemedText> : null}
-      </View>
-      {value ? <ThemedText style={TextStyles.secondary} themeColor="textSecondary">{value}</ThemedText> : null}
-      {onPress ? <Ionicons name="chevron-forward" size={18} color={theme.textSecondary} /> : null}
-      {trailing}
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   root: { flex: 1 },
   flex: { flex: 1 },
-  bar: { flexDirection: "row", alignItems: "center", height: 52, paddingHorizontal: 4 },
-  barTitle: { flex: 1, textAlign: "center" },
-  barIcon: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   loader: { marginTop: Spacing.five },
   empty: { padding: Spacing.four, gap: Spacing.three },
   centred: { textAlign: "center" },
   content: { paddingBottom: Spacing.five },
   pad: { paddingHorizontal: Spacing.three },
-  row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: Spacing.three, paddingVertical: 12 },
-  rowIcon: { width: 36, height: 36, borderRadius: BorderRadius.sm, alignItems: "center", justifyContent: "center" },
   section: { paddingHorizontal: Spacing.three, paddingTop: Spacing.three, gap: Spacing.two },
   heading: { paddingHorizontal: Spacing.three, paddingTop: 20, paddingBottom: 4 },
   list: { borderWidth: 1, borderRadius: BorderRadius.md, overflow: "hidden" },

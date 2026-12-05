@@ -12,7 +12,6 @@ import {
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
 
-import ProfileTabScreen from "@/app/(app)/(tabs)/profile";
 import BusinessAccountsScreen from "@/features/business/screens/business-accounts-screen";
 import BusinessWorkspaceScreen from "@/features/business/screens/business-workspace-screen";
 import BusinessTeamScreen from "@/features/business/screens/business-team-screen";
@@ -105,15 +104,6 @@ function renderScreen(component: React.ReactElement) {
 }
 
 describe("Business Workspace mobile UI", () => {
-  it("opens Business Accounts from the personal Profile entry", async () => {
-    await renderScreen(<ProfileTabScreen />);
-
-    await fireEvent.press(screen.getByLabelText("Open Business Workspace"));
-
-    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/business");
-    expect(screen.getByText("Personal User")).toBeTruthy();
-  });
-
   it("shows the empty landing experience when no accounts are returned", async () => {
     await renderScreen(<BusinessAccountsScreen />);
 

@@ -204,6 +204,14 @@ public class FeedController {
                 cursor, size);
     }
 
+    @GetMapping("/mine/replies")
+    public FeedService.ReplyPage myReplies(
+            @AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int size) {
+        return service.myReplies(principal.userId(), cursor, size);
+    }
+
     @GetMapping("/reels/community")
     public FeedPage reels(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @RequestParam UUID communityId,

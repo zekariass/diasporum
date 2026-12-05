@@ -528,6 +528,33 @@ class FeedModuleIntegrationTest {
     }
 
     @Test
+    void myRepliesListOnlyMineNewestFirstWithTheReadablePost() {
+        UUID post = makePost(u1, "GENERAL");
+        service.comment(u2, post, null, "first");
+        service.comment(u1, post, null, "someone else");
+        service.comment(u2, post, null, "second");
+
+        var page = service.myReplies(u2, null, 1);
+        assertEquals("second", page.items().getFirst().body());
+        assertEquals("t", page.items().getFirst().post().excerpt());
+        var rest = service.myReplies(u2, page.nextCursor(), 20);
+        assertEquals(List.of("first"), rest.items().stream().map(r -> r.body()).toList());
+        assertNull(rest.nextCursor());
+    }
+
+    @Test
+    void myRepliesRevealNothingOfAPostThatCanNoLongerBeRead() {
+        UUID post = makePost(u1, "GENERAL");
+        service.comment(u2, post, null, "still mine");
+        jdbc.update("INSERT INTO user_blocks(blocker_user_id,blocked_user_id) VALUES(?,?)",
+                u1, u2);
+
+        var reply = service.myReplies(u2, null, 20).items().getFirst();
+        assertEquals("still mine", reply.body());
+        assertNull(reply.post());
+    }
+
+    @Test
     void myPostsFiltersByPostType() {
         makePost(u1, "GENERAL");
         service.createPoll(u1, community, category, "Q?",

@@ -408,6 +408,9 @@ class CountryBillingIntegrationTest {
         var subscription = subscriptions.currentSubscription(buyer).orElseThrow();
         assertEquals(endBefore, periodEnd(subscription.id()));
         assertEquals("ETB", subscription.currencyCode());
+        var paid = subscriptions.purchasedPrice(subscription).orElseThrow();
+        assertEquals(new BigDecimal("900.00"), paid.amount());
+        assertEquals(3, paid.intervalCount());
         assertEquals(new BigDecimal("900.00"),
                 jdbc.queryForObject("SELECT total_amount FROM billing_orders WHERE id=?",
                         BigDecimal.class, bought.orderId()));

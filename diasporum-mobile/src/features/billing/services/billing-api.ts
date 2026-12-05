@@ -6,6 +6,7 @@ import type {
   CheckoutRequest,
   CheckoutResult,
   PaymentState,
+  PurchasedPrice,
   ProofRequest,
   ProofResult,
   SubscriptionView,
@@ -47,6 +48,13 @@ export function createBillingApi(client: ApiClient) {
       );
       return res?.subscription ?? null;
     },
+
+    /** The current subscription together with what was paid for its term. */
+    current: () =>
+      client.get<{ subscription: SubscriptionView | null; price: PurchasedPrice | null }>(
+        `${BASE}/subscription`,
+        { authenticated: true },
+      ),
 
     /** `billingArrangement` must be sent as exactly "PREPAID" for renewals. */
     renew: (req: Partial<CheckoutRequest> & { idempotencyKey: string }) =>

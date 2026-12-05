@@ -55,13 +55,17 @@ public class BillingCheckoutController {
         return checkout.checkout(principal.userId(), request(body));
     }
 
-    /** The caller's current subscription, including arrangement and period. */
+    /**
+     * The caller's current subscription, including arrangement and period, with
+     * the price option bought for this term ({@code null} when nothing was paid).
+     */
     @GetMapping("/subscription")
     public Map<String, Object> subscription(
             @AuthenticationPrincipal DiasporumUserPrincipal principal) {
         var current = subscriptions.currentSubscription(principal.userId());
         var out = new java.util.HashMap<String, Object>();
         out.put("subscription", current.orElse(null));
+        out.put("price", current.flatMap(subscriptions::purchasedPrice).orElse(null));
         return out;
     }
 

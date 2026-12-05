@@ -130,6 +130,13 @@ export function createFeedApi(client: ApiClient) {
         { authenticated: true },
       ),
 
+    /** The viewer's own comments, newest first. */
+    myReplies: (cursor?: string, size = 20) =>
+      client.get<{ items: import("../types/feed-types").FeedReply[]; nextCursor: string | null }>(
+        `/api/v1/feed/mine/replies?size=${size}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+        { authenticated: true },
+      ),
+
     followingFeed: (cursor?: string, size = 20) =>
       client.get<FeedPage>(
         `/api/v1/feed/following?size=${size}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
