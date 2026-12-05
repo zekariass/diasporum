@@ -279,6 +279,19 @@ public class CommunityService {
                 (rs, i) -> rs.getObject(1, UUID.class), userId).stream().findFirst();
     }
 
+    /** Turns the home membership into a secondary one: the member's countries no
+     * longer have a community. They keep it, and everything else they joined. */
+    @Transactional
+    void giveUpHome(UUID userId) {
+        jdbc.update("UPDATE community_memberships SET membership_type='SECONDARY',"
+                + " updated_at=now() WHERE user_id=? AND membership_type='PRIMARY'"
+                + " AND status='ACTIVE'", userId);
+        identity.setDefaultCommunity(userId, null);
+        if (identity.activeCommunityId(userId).isEmpty()) {
+            fallbackCommunityId(userId).ifPresent(id -> identity.setActiveCommunity(userId, id));
+        }
+    }
+
     // ---- active community ----
 
     public Optional<UUID> activeCommunityId(UUID userId) {

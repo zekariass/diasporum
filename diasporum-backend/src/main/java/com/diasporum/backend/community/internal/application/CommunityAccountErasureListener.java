@@ -5,7 +5,8 @@ import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-/** Ends an erased account's community memberships, keeping the history rows. */
+/** Ends an erased account's community memberships, keeping the history rows,
+ * and removes its country history and waitlist entry. */
 @Component
 class CommunityAccountErasureListener {
 
@@ -19,5 +20,7 @@ class CommunityAccountErasureListener {
     void onAccountErased(AccountErasedEvent event) {
         jdbc.update("UPDATE community_memberships SET status='LEFT',left_at=COALESCE(left_at,now()),"
                 + "updated_at=now() WHERE user_id=? AND status='ACTIVE'", event.userId());
+        jdbc.update("DELETE FROM community_country_changes WHERE user_id=?", event.userId());
+        jdbc.update("DELETE FROM community_waitlist WHERE user_id=?", event.userId());
     }
 }
