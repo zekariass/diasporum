@@ -62,9 +62,12 @@ export interface EventCategory {
 }
 
 export interface ParticipantCounts {
+  /** GOING RSVPs; capacity applies to these. */
   going: number;
   interested: number;
   waitlisted: number;
+  /** Who is expected: every valid ticket, plus GOING RSVPs from people with none. */
+  attending: number;
 }
 
 /** Organizer / participant profile summary (IdentityApi.ProfileSummary subset). */

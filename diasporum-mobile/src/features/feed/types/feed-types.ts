@@ -127,6 +127,8 @@ export interface EventSummary {
   rsvpCount: number;
   /** INTERESTED rsvp total — absent on older backends. */
   interestedCount?: number;
+  /** RSVPs and ticket holders together — absent on older backends. */
+  attendingCount?: number;
   ticketsAvailable: boolean;
   /** Ticketed event with nothing currently purchasable. Absent on older backends. */
   soldOut?: boolean;

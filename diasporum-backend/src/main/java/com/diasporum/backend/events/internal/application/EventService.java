@@ -96,8 +96,22 @@ public class EventService {
             String displayName, int sortOrder) {
     }
 
-    public record ParticipantCounts(int going, int interested, int waitlisted) {
+    /** going, interested and waitlisted are RSVPs; capacity applies to going.
+     * attending is who is expected: every valid ticket, plus going RSVPs from
+     * people who hold none. */
+    public record ParticipantCounts(int going, int interested, int waitlisted,
+            int attending) {
     }
+
+    private static final String VALID_TICKET =
+            "FROM issued_tickets it WHERE it.event_id=e.id"
+            + " AND it.status IN ('VALID','CHECKED_IN')";
+
+    /** SQL for {@link ParticipantCounts#attending()} of the event aliased e. */
+    static final String ATTENDING = "((SELECT count(*) " + VALID_TICKET + ")"
+            + " + (SELECT count(*) FROM event_rsvps ar WHERE ar.event_id=e.id"
+            + " AND ar.status='GOING' AND NOT EXISTS (SELECT 1 " + VALID_TICKET
+            + " AND it.holder_user_id=ar.user_id)))";
 
     /** What a list card says about a ticketed event. priceFrom is the cheapest
      * ticket that can be bought now (the cheapest active one when none can),
@@ -1134,6 +1148,7 @@ public class EventService {
                         + " AND r.status='INTERESTED') AS interested_count,"
                         + "(SELECT count(*) FROM event_rsvps r WHERE r.event_id=e.id"
                         + " AND r.status='WAITLISTED') AS waitlisted_count,"
+                        + ATTENDING + " AS attending_count,"
                         + "my.status::text AS my_rsvp,"
                         + "(s.user_id IS NOT NULL) AS saved,"
                         + SOLD_OUT + " AS sold_out"
@@ -1202,7 +1217,8 @@ public class EventService {
     private static ParticipantCounts counts(java.sql.ResultSet rs)
             throws java.sql.SQLException {
         return new ParticipantCounts(rs.getInt("going_count"),
-                rs.getInt("interested_count"), rs.getInt("waitlisted_count"));
+                rs.getInt("interested_count"), rs.getInt("waitlisted_count"),
+                rs.getInt("attending_count"));
     }
 
     private static String encode(Instant ts, UUID id) {
@@ -1362,7 +1378,14 @@ public class EventService {
         return new ParticipantCounts(
                 byStatus.getOrDefault("GOING", 0),
                 byStatus.getOrDefault("INTERESTED", 0),
-                byStatus.getOrDefault("WAITLISTED", 0));
+                byStatus.getOrDefault("WAITLISTED", 0),
+                attending(eventId));
+    }
+
+    private int attending(UUID eventId) {
+        Integer n = jdbc.queryForObject("SELECT " + ATTENDING
+                + " FROM events e WHERE e.id=?", Integer.class, eventId);
+        return n == null ? 0 : n;
     }
 
     private String myRsvp(UUID userId, UUID eventId) {
@@ -1491,6 +1514,7 @@ public class EventService {
                         + " AND r.status='INTERESTED') AS interested_count,"
                         + "(SELECT count(*) FROM event_rsvps r WHERE r.event_id=e.id"
                         + " AND r.status='WAITLISTED') AS waitlisted_count,"
+                        + ATTENDING + " AS attending_count,"
                         + "my.status::text AS my_rsvp,"
                         + "TRUE AS saved," + SOLD_OUT + " AS sold_out"
                         + " FROM event_saves s"
@@ -1566,6 +1590,7 @@ public class EventService {
                         + " AND rr.status='INTERESTED') AS interested_count,"
                         + "(SELECT count(*) FROM event_rsvps rr WHERE rr.event_id=e.id"
                         + " AND rr.status='WAITLISTED') AS waitlisted_count,"
+                        + ATTENDING + " AS attending_count,"
                         + (participating ? "r.status::text AS my_rsvp"
                                 : "NULL AS my_rsvp")
                         + ",FALSE AS saved," + SOLD_OUT + " AS sold_out"

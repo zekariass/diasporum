@@ -56,7 +56,9 @@ public interface EventsApi {
      * {@code organizerId} is the personal organizer's user id for
      * individual-organized events (needed for block-checked avatar
      * resolution) and null for business-organized ones.
-     * {@code goingCount}/{@code interestedCount} are the live RSVP totals.
+     * {@code rsvpCount}/{@code interestedCount} are the live GOING and
+     * INTERESTED RSVP totals; {@code attendingCount} also counts ticket
+     * holders (each valid ticket, plus GOING RSVPs from people with none).
      */
     record EventSummary(UUID eventId, UUID communityId, String title,
             String description, Instant startsAt, Instant endsAt,
@@ -64,7 +66,8 @@ public interface EventsApi {
             String status, boolean cancelled, UUID coverMediaId,
             String organizerDisplayName, UUID organizerAvatarMediaId,
             UUID organizerId, boolean organizerBusiness,
-            int rsvpCount, int interestedCount, boolean ticketsAvailable,
+            int rsvpCount, int interestedCount, int attendingCount,
+            boolean ticketsAvailable,
             boolean soldOut, String categoryDisplayName) {
     }
 }

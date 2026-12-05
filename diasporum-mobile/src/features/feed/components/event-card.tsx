@@ -91,8 +91,9 @@ function shortWhen(startsAt: string, timezone: string): string {
 
 function participationLabel(event: EventSummary): string | null {
   const parts: string[] = [];
-  if (event.rsvpCount > 0) {
-    parts.push(`${event.rsvpCount} going`);
+  const attending = event.attendingCount ?? event.rsvpCount;
+  if (attending > 0) {
+    parts.push(`${attending} attending`);
   }
   if ((event.interestedCount ?? 0) > 0) {
     parts.push(`${event.interestedCount} interested`);

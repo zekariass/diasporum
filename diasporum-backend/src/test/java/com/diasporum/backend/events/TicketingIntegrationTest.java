@@ -103,6 +103,7 @@ class TicketingIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
     @Autowired EventService events;
+    @Autowired com.diasporum.backend.events.EventsApi eventsApi;
     @Autowired CommunityService communities;
     @Autowired EventTicketingSetupService setup;
     @Autowired TicketReservationService reservations;
@@ -243,6 +244,27 @@ class TicketingIntegrationTest {
         mvc.perform(get("/api/v1/events/" + eventId + "/tickets/quote?ticketTypeId=" + type
                         + "&quantity=1").with(as(outsider)))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void attendingCountsEveryTicketAndEachGoingRsvpOnce() throws Exception {
+        UUID type = ticketType("0.00", 10);
+        OrderView order = buy(buyer, type, 2, null);
+        events.setRsvp(buyer, eventId, "GOING");     // already counted by the tickets
+        events.setRsvp(buyer2, eventId, "GOING");
+
+        var counts = events.detail(buyer, eventId).counts();
+        assertEquals(2, counts.going());
+        assertEquals(3, counts.attending());
+        assertEquals(3, events.discover(buyer, null, null, null, null, null, null, null, null,
+                null, null, 20).items().get(0).counts().attending());
+        assertEquals(3, eventsApi.eventSummaries(List.of(eventId)).get(0).attendingCount());
+        mvc.perform(get("/api/v1/events/" + eventId).with(as(buyer)))
+                .andExpect(jsonPath("$.counts.attending").value(3));
+
+        jdbc.update("UPDATE issued_tickets SET status='CANCELLED' WHERE id=?",
+                order.tickets().get(0).id());
+        assertEquals(2, events.counts(eventId).attending());
     }
 
     // =================== helpers ===================

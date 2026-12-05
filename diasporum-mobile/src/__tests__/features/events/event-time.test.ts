@@ -118,13 +118,13 @@ describe("input formatting", () => {
 });
 
 describe("countsSummary", () => {
-  it("joins going and interested counts", () => {
-    expect(countsSummary(3, 5, 0)).toBe("3 going · 5 interested");
+  it("joins attending and interested counts", () => {
+    expect(countsSummary(3, 5, 0)).toBe("3 attending · 5 interested");
   });
 
   it("includes the waitlist only when populated", () => {
     expect(countsSummary(2, 1, 4)).toBe(
-      "2 going · 1 interested · 4 waitlisted",
+      "2 attending · 1 interested · 4 waitlisted",
     );
   });
 });

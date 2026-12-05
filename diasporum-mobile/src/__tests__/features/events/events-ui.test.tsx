@@ -176,7 +176,7 @@ function makeItem(
   return {
     event,
     category: CATEGORY,
-    counts: { going: 3, interested: 5, waitlisted: 0 },
+    counts: { going: 3, interested: 5, waitlisted: 0, attending: 3 },
     myRsvp: null,
     saved: false,
     canManage: false,
@@ -208,7 +208,7 @@ const PARTICIPANTS = {
       rsvpStatus: "GOING",
     },
   ],
-  counts: { going: 3, interested: 5, waitlisted: 0 },
+  counts: { going: 3, interested: 5, waitlisted: 0, attending: 3 },
   page: 0,
   size: 6,
 };
@@ -256,7 +256,7 @@ beforeEach(() => {
         currentDetail = { ...currentDetail, myRsvp: body.status as never };
         return Promise.resolve({
           status: body.status,
-          counts: { going: 4, interested: 5, waitlisted: 0 },
+          counts: { going: 4, interested: 5, waitlisted: 0, attending: 4 },
           capacity: 30,
           promotedUserId: null,
         });
@@ -287,7 +287,7 @@ describe("Events discovery screen", () => {
     expect(await screen.findByText("Coffee night")).toBeTruthy();
     expect(screen.getAllByText("Social").length).toBeGreaterThan(0);
     expect(screen.getByText("Next up")).toBeTruthy();
-    expect(screen.getByText("3 going · 5 interested")).toBeTruthy();
+    expect(screen.getByText("3 attending · 5 interested")).toBeTruthy();
     // No ticket summary — the card must not invent a price.
     expect(screen.queryByText(/^From /)).toBeNull();
   });
@@ -329,7 +329,7 @@ describe("Events discovery screen", () => {
     expect(screen.getByText("Ethiopians in Berlin")).toBeTruthy();
     expect(screen.getByText("Selling fast")).toBeTruthy();
     expect(screen.getByText("Later")).toBeTruthy();
-    expect(screen.getByText("Free · 3 going")).toBeTruthy();
+    expect(screen.getByText("Free · 3 attending")).toBeTruthy();
   });
 
   it("filters by free tickets and by a chosen community", async () => {
@@ -402,7 +402,7 @@ describe("Event detail screen", () => {
     expect(await screen.findByText("Coffee night")).toBeTruthy();
     expect(screen.getByText("Saturday 20 Nov · 18:30")).toBeTruthy();
     expect(screen.getByText("Community hall")).toBeTruthy();
-    expect(screen.getByText("3 going of 30 · 5 interested")).toBeTruthy();
+    expect(screen.getByText("3 attending of 30 · 5 interested")).toBeTruthy();
     expect(screen.getByText("Sara T.")).toBeTruthy();
     expect(screen.getByText("Abe B.")).toBeTruthy();
     expect(screen.getByLabelText("View all participants")).toBeTruthy();
@@ -1064,7 +1064,7 @@ describe("Event participants screen", () => {
         },
         rsvpStatus: "GOING",
       })),
-      counts: { going: 21, interested: 5, waitlisted: 0 },
+      counts: { going: 21, interested: 5, waitlisted: 0, attending: 21 },
       page: 0,
       size: 20,
     };
@@ -1080,7 +1080,7 @@ describe("Event participants screen", () => {
           rsvpStatus: "WAITLISTED",
         },
       ],
-      counts: { going: 21, interested: 5, waitlisted: 1 },
+      counts: { going: 21, interested: 5, waitlisted: 1, attending: 21 },
       page: 1,
       size: 20,
     };

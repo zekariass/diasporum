@@ -218,7 +218,7 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
   const theme = useTheme();
   const e = item.event;
   const when = formatEventDate(e.startsAt, e.timezone);
-  const counts = countsSummary(item.counts.going, item.counts.interested, item.counts.waitlisted);
+  const counts = countsSummary(item.counts.attending, item.counts.interested, item.counts.waitlisted);
   const tile = eventDayBadge(e.startsAt, e.timezone);
   const capacity = e.capacity !== null ? ` · ${e.capacity} spots` : "";
 
@@ -266,7 +266,7 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
 
   if (variant === "row") {
     const status = eventStatus(item);
-    const summary = [price, item.counts.going > 0 || !price ? `${item.counts.going} going` : null]
+    const summary = [price, item.counts.attending > 0 || !price ? `${item.counts.attending} attending` : null]
       .filter(Boolean)
       .join(" · ");
     return (

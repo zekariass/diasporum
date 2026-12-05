@@ -820,15 +820,16 @@ export default function EventDetailScreen() {
           </View>
 
           <View style={s.section}>
-            <ThemedText style={s.overline} themeColor="textSecondary">WHO’S GOING</ThemedText>
+            <ThemedText style={s.overline} themeColor="textSecondary">WHO’S ATTENDING</ThemedText>
             <ThemedText style={TextStyles.secondary}>
-              {detail.counts.going} going
-              {e.capacity !== null ? ` of ${e.capacity}` : ""}
+              {detail.counts.attending} attending
+              {e.capacity !== null && !ticketed ? ` of ${e.capacity}` : ""}
               {" · "}
               {detail.counts.interested} interested
               {detail.counts.waitlisted > 0 ? ` · ${detail.counts.waitlisted} waitlisted` : ""}
             </ThemedText>
-            {e.capacity !== null && e.capacity > 0 && (
+            {/* Capacity limits RSVPs; ticketed events are limited by ticket stock. */}
+            {e.capacity !== null && e.capacity > 0 && !ticketed && (
               <View style={s.capacityBlock}>
                 <View style={[s.capacityTrack, { backgroundColor: theme.backgroundElement }]}>
                   <View
@@ -851,6 +852,7 @@ export default function EventDetailScreen() {
                 {participantNames.join(", ")}
               </ThemedText>
             )}
+            {/* The list holds RSVPs only; ticket holders are not named. */}
             {detail.counts.going + detail.counts.interested + detail.counts.waitlisted > 0 && (
               <Pressable
                 onPress={() => router.push(`/(app)/events/participants/${e.id}` as never)}

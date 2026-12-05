@@ -253,13 +253,13 @@ export function eventExpired(e: {
   return !Number.isNaN(end) && end <= Date.now();
 }
 
-/** "3 going · 5 interested · 1 waitlisted" style summary. */
+/** "3 attending · 5 interested · 1 waitlisted" style summary. */
 export function countsSummary(
-  going: number,
+  attending: number,
   interested: number,
   waitlisted: number,
 ): string {
-  const parts = [`${going} going`, `${interested} interested`];
+  const parts = [`${attending} attending`, `${interested} interested`];
   if (waitlisted > 0) parts.push(`${waitlisted} waitlisted`);
   return parts.join(" · ");
 }

@@ -101,7 +101,7 @@ describe("EventCard", () => {
     expect(screen.getByText("FEB")).toBeTruthy();
     expect(screen.getByText("20")).toBeTruthy();
     expect(screen.getByText(/(5:00 PM|17:00) · Leeds, United Kingdom/)).toBeTruthy();
-    expect(screen.getByText("120 going · 45 interested")).toBeTruthy();
+    expect(screen.getByText("120 attending · 45 interested")).toBeTruthy();
   });
 
   it("invokes onPress when the preview is tapped", async () => {
@@ -129,14 +129,19 @@ describe("EventCard", () => {
 
   it("omits the participation row when counts are zero or absent", async () => {
     await renderCard(makeEvent({ rsvpCount: 0, interestedCount: 0 }));
-    expect(screen.queryByText(/going/)).toBeNull();
+    expect(screen.queryByText(/attending/)).toBeNull();
   });
 
   it("omits participation when interestedCount is absent (older backends)", async () => {
     const event = makeEvent({ rsvpCount: 3 });
     delete event.interestedCount;
     await renderCard(event);
-    expect(screen.getByText("3 going")).toBeTruthy();
+    expect(screen.getByText("3 attending")).toBeTruthy();
+  });
+
+  it("counts ticket holders as attending", async () => {
+    await renderCard(makeEvent({ rsvpCount: 3, attendingCount: 7, interestedCount: 0 }));
+    expect(screen.getByText("7 attending")).toBeTruthy();
   });
 
   it("falls back when optional fields are missing", async () => {
