@@ -26,7 +26,6 @@ import { isCommunityModuleEnabled } from "@/core/session/community-capabilities"
 import { FEATURE_FLAGS } from "@/core/config/feature-flags";
 import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
 import { createCommunityApi } from "../services/community-api";
-import { FollowedFacepile } from "../components/followed-facepile";
 import { useCommunityOverviews } from "../hooks/use-community-overviews";
 import type { CommunityView } from "../types/community-types";
 import { summaryLine } from "../utils/community-format";
@@ -269,7 +268,6 @@ export default function DiscoverScreen() {
                           {c.description}
                         </ThemedText>
                       ) : null}
-                      {overview ? <FollowedFacepile overview={overview} /> : null}
                     </Pressable>
                   );
                 })}
