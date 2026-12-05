@@ -1059,15 +1059,58 @@ public class FeedService {
         community.requireReadableModule(viewer, communityId, module);
         var viewedCommunity = taxonomy.findCommunityById(communityId)
                 .orElseThrow(() -> bad("COMMUNITY_NOT_FOUND"));
+        return audienceFeed(viewer, List.of(viewedCommunity), communityId, mode,
+                categoryId, tag, postType, module, cursor, size);
+    }
+
+    /** Most communities one merged feed covers. */
+    private static final int MERGED_FEED_COMMUNITY_CAP = 50;
+
+    /**
+     * One stream across every community the viewer belongs to and can read.
+     * Categories and tags are community-specific, so it takes no facets. Each
+     * item names the community it reached the viewer through.
+     */
+    public FeedPage allCommunitiesFeed(UUID viewer, String mode, String cursor, int size) {
+        var gate = new ReadGate(viewer);
+        var viewed = gate.memberships().stream()
+                .filter(id -> gate.readable(id, "FEED").isPresent())
+                .limit(MERGED_FEED_COMMUNITY_CAP)
+                .map(taxonomy::findCommunityById)
+                .flatMap(Optional::stream)
+                .toList();
+        if (viewed.isEmpty()) {
+            return new FeedPage(List.of(), null);
+        }
+        return audienceFeed(viewer, viewed, null, mode, null, null, null, "FEED",
+                cursor, size);
+    }
+
+    /**
+     * The posts and events addressed to any of {@code viewed}, which the caller
+     * has already authorized.
+     *
+     * @param singleCommunityId the community being listed, or null for the
+     *     merged feed
+     */
+    private FeedPage audienceFeed(UUID viewer, List<TaxonomyApi.CommunityView> viewed,
+            UUID singleCommunityId, String mode, UUID categoryId, String tag,
+            String postType, String module, String cursor, int size) {
         boolean latest = "LATEST".equalsIgnoreCase(mode);
         int limit = clamp(size);
+        var communityIds = viewed.stream().map(TaxonomyApi.CommunityView::id).toList();
+        var origins = viewed.stream().map(TaxonomyApi.CommunityView::originCountryId)
+                .distinct().toList();
+        var destinations = viewed.stream()
+                .map(TaxonomyApi.CommunityView::destinationCountryId).distinct().toList();
         var args = new ArrayList<Object>();
         args.add(viewer);                                   // ucv.user_id=?
         // Audience match params, one set per target_mode branch below.
-        args.add(communityId);
-        args.add(communityId);
-        args.add(viewedCommunity.originCountryId());
-        args.add(viewedCommunity.destinationCountryId());
+        args.addAll(communityIds);
+        args.addAll(communityIds);
+        args.addAll(origins);
+        args.addAll(destinations);
+        String inCommunities = placeholders(communityIds.size());
         // CAST(0 AS int) — a constant for LATEST; a bare "0" is read by
         // Postgres as ORDER-BY column position and is invalid SQL.
         String flag = latest ? "CAST(0 AS int)"
@@ -1112,14 +1155,18 @@ public class FeedService {
                         + " AND ucv.content_type='FEED_POST' AND ucv.content_id=fp.id"
                         + " WHERE fp.status='PUBLISHED' AND fp.deleted_at IS NULL"
                         + " AND NOT fp.is_sponsored AND ("
-                        + "   (fp.target_mode='SINGLE_COMMUNITY' AND fp.community_id=?)"
+                        + "   (fp.target_mode='SINGLE_COMMUNITY' AND fp.community_id IN ("
+                        + inCommunities + "))"
                         + "   OR (fp.target_mode='SELECTED_COMMUNITIES' AND EXISTS ("
                         + "       SELECT 1 FROM feed_post_communities fpc"
-                        + "       WHERE fpc.post_id=fp.id AND fpc.community_id=?))"
+                        + "       WHERE fpc.post_id=fp.id AND fpc.community_id IN ("
+                        + inCommunities + ")))"
                         + "   OR (fp.target_mode='ALL_SAME_ORIGIN'"
-                        + "       AND fp.author_origin_country_id=?)"
+                        + "       AND fp.author_origin_country_id IN ("
+                        + placeholders(origins.size()) + "))"
                         + "   OR (fp.target_mode='ALL_SAME_CURRENT_COUNTRY'"
-                        + "       AND fp.author_current_country_id=?)"
+                        + "       AND fp.author_current_country_id IN ("
+                        + placeholders(destinations.size()) + "))"
                         + " )" + extra
                         + " ORDER BY " + flag + ", fp.published_at DESC,"
                         + " fp.id DESC LIMIT ?",
@@ -1141,9 +1188,18 @@ public class FeedService {
                     r.post().id(), r.post(), null));
         }
         var viewedEvents = new java.util.HashSet<UUID>();
+        // The community each event was found through (first one that lists it).
+        var eventCommunity = new LinkedHashMap<UUID, UUID>();
         if (includeEvents) {
-            var eventRefs = eventsApi.communityFeedEvents(viewer, communityId,
-                    EVENT_FEED_SCAN_LIMIT);
+            var found = new LinkedHashMap<UUID, EventsApi.EventFeedRef>();
+            for (UUID id : communityIds) {
+                for (var ref : eventsApi.communityFeedEvents(viewer, id,
+                        EVENT_FEED_SCAN_LIMIT)) {
+                    found.putIfAbsent(ref.eventId(), ref);
+                    eventCommunity.putIfAbsent(ref.eventId(), id);
+                }
+            }
+            var eventRefs = List.copyOf(found.values());
             if (!eventRefs.isEmpty()) {
                 var eventIds = eventRefs.stream()
                         .map(EventsApi.EventFeedRef::eventId).toList();
@@ -1181,11 +1237,11 @@ public class FeedService {
         var pagePosts = page.stream().filter(e -> e.post() != null)
                 .map(MergeEntry::post).toList();
         var postItems = new java.util.HashMap<UUID, FeedItem>();
-        toItems(viewer, pagePosts, communityId)
+        toItems(viewer, pagePosts, singleCommunityId)
                 .forEach(it -> postItems.put(it.sourceId(), it));
         var pageEvents = page.stream().filter(e -> e.eventId() != null)
                 .toList();
-        var eventItems = toEventItems(viewer, pageEvents, communityId,
+        var eventItems = toEventItems(viewer, pageEvents, singleCommunityId,
                 viewedEvents);
 
         var items = new ArrayList<FeedItem>(page.size());
@@ -1196,10 +1252,56 @@ public class FeedService {
                 items.add(item);
             }
         }
-        recordImpressions(communityId, items.stream()
-                .filter(it -> "feed".equals(it.sourceModule()))
-                .map(FeedItem::sourceId).toList());
+        var reachedThrough = new LinkedHashMap<UUID, TaxonomyApi.CommunityView>();
+        for (var post : pagePosts) {
+            reachedThrough.put(post.id(),
+                    reachedThrough(post, postItems.get(post.id()), viewed));
+        }
+        if (singleCommunityId == null) {
+            for (var item : items) {
+                var through = item.payload() == null ? null
+                        : "feed".equals(item.sourceModule())
+                        ? reachedThrough.get(item.sourceId())
+                        : byId(viewed, eventCommunity.get(item.sourceId()));
+                if (through != null) {
+                    item.payload().put("viaCommunity",
+                            Map.of("id", through.id(), "name", through.name()));
+                }
+            }
+        }
+        items.stream().filter(it -> "feed".equals(it.sourceModule()))
+                .collect(java.util.stream.Collectors.groupingBy(
+                        it -> reachedThrough.get(it.sourceId()).id()))
+                .forEach((id, group) -> recordImpressions(id,
+                        group.stream().map(FeedItem::sourceId).toList()));
         return new FeedPage(items, next);
+    }
+
+    private static String placeholders(int count) {
+        return String.join(",", java.util.Collections.nCopies(count, "?::uuid"));
+    }
+
+    private static TaxonomyApi.CommunityView byId(List<TaxonomyApi.CommunityView> viewed,
+            UUID id) {
+        return viewed.stream().filter(c -> c.id().equals(id)).findFirst().orElse(null);
+    }
+
+    /** Which of the listed communities a post was matched through: the one it
+     * was written in if listed, otherwise the first in its audience. */
+    private static TaxonomyApi.CommunityView reachedThrough(PostRow post, FeedItem item,
+            List<TaxonomyApi.CommunityView> viewed) {
+        var own = byId(viewed, post.communityId());
+        if (own != null) {
+            return own;
+        }
+        return viewed.stream().filter(c -> switch (post.targetMode()) {
+            case "SELECTED_COMMUNITIES" -> item != null
+                    && item.targetCommunityIds().contains(c.id());
+            case "ALL_SAME_ORIGIN" -> c.originCountryId().equals(post.authorOriginCountryId());
+            case "ALL_SAME_CURRENT_COUNTRY" ->
+                    c.destinationCountryId().equals(post.authorCurrentCountryId());
+            default -> false;
+        }).findFirst().orElse(viewed.get(0));
     }
 
     /** Keyset test mirroring the SQL cursor predicate: ordering is flag ASC,

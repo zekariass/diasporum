@@ -364,6 +364,58 @@ class FeedModuleIntegrationTest {
     }
 
     @Test
+    void allCommunitiesFeedMergesMembershipsAndNamesEachSource() throws Exception {
+        jdbc.update("INSERT INTO countries(name,iso2,iso3) VALUES('France','FR','FRA')");
+        jdbc.update("INSERT INTO communities(name,slug,origin_country_id,destination_country_id)"
+                + " SELECT 'ET in FR','et-in-fr',?,id FROM countries WHERE iso2='FR'", origin);
+        UUID french = jdbc.queryForObject("SELECT id FROM communities WHERE slug='et-in-fr'",
+                UUID.class);
+        jdbc.update("INSERT INTO communities(name,slug,origin_country_id,destination_country_id)"
+                + " SELECT 'FR in FR','fr-in-fr',id,id FROM countries WHERE iso2='FR'");
+        UUID notJoined = jdbc.queryForObject("SELECT id FROM communities WHERE slug='fr-in-fr'",
+                UUID.class);
+        communityService.join(u1, french);
+        communityService.join(u2, french);
+        UUID home = makePost(u1, "GENERAL");
+        UUID abroad = makePost(u1, "GENERAL");
+        move(abroad, french);
+        UUID elsewhere = makePost(u1, "GENERAL");
+        move(elsewhere, notJoined);
+
+        var page = service.allCommunitiesFeed(u2, "LATEST", null, 20);
+
+        assertEquals(List.of("FEED_POST:" + abroad, "FEED_POST:" + home),
+                page.items().stream().map(i -> i.itemId()).toList());
+        assertEquals(java.util.Map.of("id", french, "name", "ET in FR"),
+                page.items().get(0).payload().get("viaCommunity"));
+        // A single community's feed carries no source label.
+        assertNull(service.communityFeed(u2, community, "LATEST", null, null, 20)
+                .items().get(0).payload().get("viaCommunity"));
+        // Keyset paging crosses community boundaries.
+        var first = service.allCommunitiesFeed(u2, "LATEST", null, 1);
+        assertEquals("FEED_POST:" + home, service.allCommunitiesFeed(u2, "LATEST",
+                first.nextCursor(), 1).items().get(0).itemId());
+        // Leaving takes that community's posts out.
+        communityService.leave(u2, french);
+        assertEquals(1, service.allCommunitiesFeed(u2, "LATEST", null, 20).items().size());
+        assertTrue(service.allCommunitiesFeed(user("f9"), null, null, 20).items().isEmpty());
+
+        var asU2 = authentication(new UsernamePasswordAuthenticationToken(
+                new DiasporumUserPrincipal(u2, UUID.randomUUID(), "f2@test.com", List.of()),
+                null, List.of()));
+        mvc.perform(get("/api/v1/feed/all-communities").with(asU2))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].payload.viaCommunity.name").value("ET in DE"));
+    }
+
+    /** Re-homes a post, as if it had been written in that community. */
+    private void move(UUID postId, UUID communityId) {
+        jdbc.update("UPDATE feed_posts p SET community_id=c.id, category_id=NULL,"
+                + " country_id=c.destination_country_id FROM communities c"
+                + " WHERE c.id=? AND p.id=?", communityId, postId);
+    }
+
+    @Test
     void communityFeedRequiresMembership() {
         UUID outsider = user("f3");
         assertThrows(ResponseStatusException.class,
