@@ -159,6 +159,8 @@ export interface ShippingSummary {
   /** price is the listed fixed price to this market; null when it depends on
    *  weight or carrier. Absent on older backends. */
   methods: { name: string; methodType: string; shipsToMarket: boolean; price?: Money | null }[];
+  /** Null unless the seller chose to show it. Absent on older backends. */
+  originTown?: string | null;
 }
 
 export interface ProductDetail {
@@ -274,6 +276,8 @@ export interface Shop {
   publishedAt: string | null;
   createdAt: string;
   updatedAt: string | null;
+  /** Product pages name the dispatch town. Absent on older backends. */
+  showOriginTown?: boolean;
 }
 
 export interface SellerShop {

@@ -460,7 +460,11 @@ public class CatalogQueryService {
                     return new ShippingMethodSummary(rs.getString(1), rs.getString(2), rs.getBoolean("ships"),
                             price == null ? null : Money.of(price, currency));
                 }, marketCountryId, shopId);
-        return new ShippingSummary(handling[0], handling[1], methods);
+        String originTown = jdbc.query("SELECT a.city FROM shop_shipping_profiles p JOIN shops s ON s.id=p.shop_id "
+                + "JOIN addresses a ON a.id=p.origin_address_id WHERE p.shop_id=? AND p.status='ACTIVE' "
+                + "AND s.show_origin_town ORDER BY p.is_default DESC LIMIT 1",
+                rs -> rs.next() ? rs.getString(1) : null, shopId);
+        return new ShippingSummary(handling[0], handling[1], methods, originTown);
     }
 
     // ------------------------------------------------------------------ shop detail / reviews

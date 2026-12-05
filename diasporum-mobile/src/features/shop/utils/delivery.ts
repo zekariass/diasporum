@@ -22,7 +22,8 @@ export function dispatchLine(shipping: ShippingSummary): string | null {
   const { handlingMinDays: min, handlingMaxDays: max } = shipping;
   if (min == null || max == null) return null;
   const days = min === max ? `${max}` : `${min}–${max}`;
-  return `Dispatches in ${days} ${max === 1 ? "day" : "days"}`;
+  const from = shipping.originTown ? ` from ${shipping.originTown}` : "";
+  return `Dispatches${from} in ${days} ${max === 1 ? "day" : "days"}`;
 }
 
 /** Cheapest listed delivery across every shop in the cart; null as soon as one

@@ -58,7 +58,7 @@ public class SellerService {
             + "ms.legal_country_id,c.name AS country_name,ms.legal_name,ms.display_name,ms.status,"
             + "ms.verification_status,ms.created_at";
     private static final String SHOP_COLS = "s.id,s.seller_id,s.primary_market_country_id,s.name,s.slug,s.description,"
-            + "s.status,s.published_at,s.created_at,s.updated_at";
+            + "s.status,s.published_at,s.created_at,s.updated_at,s.show_origin_town";
 
     private final JdbcTemplate jdbc;
     private final ShopSupport support;
@@ -212,7 +212,7 @@ public class SellerService {
         return new Shop(rs.getObject("id", UUID.class), rs.getObject("seller_id", UUID.class),
                 rs.getObject("primary_market_country_id", UUID.class), rs.getString("name"), rs.getString("slug"),
                 rs.getString("description"), rs.getString("status"), instant(rs, "published_at"),
-                instant(rs, "created_at"), instant(rs, "updated_at"));
+                instant(rs, "created_at"), instant(rs, "updated_at"), rs.getBoolean("show_origin_town"));
     }
 
     @Transactional
@@ -297,7 +297,8 @@ public class SellerService {
     }
 
     @Transactional
-    public SellerShopDetail updateShop(UUID actor, UUID shopId, String name, String description) {
+    public SellerShopDetail updateShop(UUID actor, UUID shopId, String name, String description,
+            Boolean showOriginTown) {
         policy.requireShop(actor, shopId, SHOP_ADMIN);
         String shopName = trim(name);
         if (shopName == null || shopName.length() > 160) {
@@ -306,7 +307,8 @@ public class SellerService {
         if (description != null && description.length() > 5000) {
             throw badRequest("SHOP_DESCRIPTION_TOO_LONG");
         }
-        jdbc.update("UPDATE shops SET name=?,description=?,updated_at=now() WHERE id=?", shopName, trim(description), shopId);
+        jdbc.update("UPDATE shops SET name=?,description=?,show_origin_town=COALESCE(CAST(? AS boolean),show_origin_town),"
+                + "updated_at=now() WHERE id=?", shopName, trim(description), showOriginTown, shopId);
         return shopDetail(actor, shopId);
     }
 

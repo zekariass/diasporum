@@ -91,8 +91,9 @@ public final class ShopModels {
     public record ShippingMethodSummary(String name, String methodType, boolean shipsToMarket, Money price) {
     }
 
+    /** originTown is null unless the seller chose to show it. */
     public record ShippingSummary(Integer handlingMinDays, Integer handlingMaxDays,
-            List<ShippingMethodSummary> methods) {
+            List<ShippingMethodSummary> methods, String originTown) {
     }
 
     public record MarketAvailability(String status, boolean purchasable, String reason) {
@@ -138,7 +139,7 @@ public final class ShopModels {
 
     public record Shop(UUID id, UUID sellerId, UUID primaryMarketCountryId, String name, String slug,
             String description, String status, Instant publishedAt, Instant createdAt,
-            Instant updatedAt) {
+            Instant updatedAt, boolean showOriginTown) {
     }
 
     public record SellerShop(UUID id, UUID sellerId, String sellerDisplayName, String sellerType,

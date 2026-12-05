@@ -142,13 +142,14 @@ public class ShopSellerController {
     }
 
     public record UpdateShopBody(@NotBlank @Size(max = 160) String name,
-            @Size(max = 4000) String description) {
+            @Size(max = 4000) String description, Boolean showOriginTown) {
     }
 
     @PutMapping("/shops/{shopId}")
     public SellerShopDetail updateShop(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID shopId, @Valid @RequestBody UpdateShopBody body) {
-        return sellers.updateShop(p.userId(), shopId, body.name(), body.description());
+        return sellers.updateShop(p.userId(), shopId, body.name(), body.description(),
+                body.showOriginTown());
     }
 
     public record ShopMediaBody(UUID logoMediaId, UUID coverMediaId, List<UUID> galleryMediaIds) {

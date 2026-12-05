@@ -1,11 +1,13 @@
 package com.diasporum.backend.shopmarketplace;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -49,6 +51,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -325,6 +328,32 @@ class ShopMarketplaceIntegrationTest {
                 "count fix", null);
         assertEquals(3, row.onHand());
         assertFalse(inventory.movements(sellerUser, shopId, row.inventoryItemId()).isEmpty());
+    }
+
+    @Test
+    void productPagesNameTheDispatchTownOnlyWhenTheSellerChoosesTo() throws Exception {
+        SellerProduct product = publishedProduct(media(sellerUser));
+        assertFalse(sellers.shopDetail(sellerUser, shopId).shop().showOriginTown());
+        assertNull(catalog.product(buyerUser, product.id(), marketCountryId, "USD").shipping().originTown());
+
+        mvc.perform(put("/api/v1/shop/seller/shops/" + shopId).with(asUser(sellerUser))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Test Shop\",\"showOriginTown\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.shop.showOriginTown").value(true));
+        assertEquals("Testville",
+                catalog.product(buyerUser, product.id(), marketCountryId, "USD").shipping().originTown());
+
+        // Saving the name without the field leaves the choice alone.
+        sellers.updateShop(sellerUser, shopId, "Test Shop", "Renamed", null);
+        assertTrue(sellers.shopDetail(sellerUser, shopId).shop().showOriginTown());
+
+        mvc.perform(put("/api/v1/shop/seller/shops/" + shopId).with(asUser(buyerUser))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Mine now\",\"showOriginTown\":false}"))
+                .andExpect(status().isNotFound());
+        sellers.updateShop(sellerUser, shopId, "Test Shop", null, false);
+        assertNull(catalog.product(buyerUser, product.id(), marketCountryId, "USD").shipping().originTown());
     }
 
     @Test
