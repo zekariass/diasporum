@@ -141,7 +141,8 @@ function routeGets(c: CampaignView) {
     if (url.startsWith("/api/v1/ads/campaigns/c1/metrics"))
       return Promise.resolve({
         items: [
-          { date: "2026-11-17", creativeId: "cr1", placementCode: "FEED_NATIVE", communityId: "k1", impressions: 1000, clicks: 12, invalidClicks: 2, costMinor: 500 },
+          // Today, so it falls inside the default seven-day period.
+          { date: new Date().toISOString().slice(0, 10), creativeId: "cr1", placementCode: "FEED_NATIVE", communityId: "k1", impressions: 1000, clicks: 12, invalidClicks: 2, costMinor: 500 },
         ],
       });
     if (url === "/api/v1/ads/placements")
@@ -176,8 +177,9 @@ describe("CampaignDetailScreen", () => {
     mockApiClient.post.mockResolvedValue(campaign({ status: "PENDING_REVIEW" }));
     await mount(<CampaignDetailScreen />);
 
-    // Campaign and its creative are both drafts, visible on the main overview.
+    // Campaign and its creative are both drafts.
     expect(await screen.findByText("1.00%")).toBeTruthy();
+    expect(screen.getByText("1,000 · 1.00% CTR")).toBeTruthy();
     expect(await screen.findAllByText("Draft")).toHaveLength(2);
     expect(screen.getByText("Card A")).toBeTruthy();
 
@@ -191,6 +193,18 @@ describe("CampaignDetailScreen", () => {
     );
     expect(await screen.findByText("In review")).toBeTruthy();
     expect(screen.getByLabelText("Withdraw from review")).toBeTruthy();
+  });
+
+  it("reloads delivery for the chosen period", async () => {
+    mockParams = { id: "c1" };
+    routeGets(campaign({ status: "ACTIVE" }));
+    await mount(<CampaignDetailScreen />);
+    await screen.findByText("1.00%");
+    const metricCalls = () => mockApiClient.get.mock.calls.map((c) => String(c[0])).filter((u) => u.includes("/metrics"));
+    const first = metricCalls().at(-1)!;
+
+    await fireEvent.press(screen.getByLabelText("30 days"));
+    await waitFor(() => expect(metricCalls().at(-1)).not.toBe(first));
   });
 
   it("explains entitlement failures without exposing the code", async () => {

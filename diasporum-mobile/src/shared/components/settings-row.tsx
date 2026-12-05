@@ -27,7 +27,7 @@ export function ScreenBar({
       <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel="Back" style={styles.barIcon}>
         <Ionicons name="chevron-back" size={22} color={theme.text} />
       </Pressable>
-      <ThemedText style={[TextStyles.headline, styles.barTitle]} accessibilityRole="header">
+      <ThemedText style={[TextStyles.headline, styles.barTitle]} accessibilityRole="header" numberOfLines={1}>
         {title}
       </ThemedText>
       {onMore ? (
