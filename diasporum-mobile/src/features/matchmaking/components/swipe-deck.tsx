@@ -78,8 +78,13 @@ function DeckCardContent({
           />
         ) : (
           <View style={[styles.cardPhoto, styles.photoFallback]} accessibilityLabel={`${profile.displayName} photo hidden`}>
-            <Ionicons name="person" size={72} color={theme.categoryPolls} />
-            <ThemedText themeColor="textSecondary">Photo kept private</ThemedText>
+            {/* The unlock pill already explains a blurred photo that has not loaded. */}
+            {blurred ? null : (
+              <>
+                <Ionicons name="person" size={72} color={theme.categoryPolls} />
+                <ThemedText themeColor="textSecondary">Photo kept private</ThemedText>
+              </>
+            )}
           </View>
         )}
         <View style={styles.presenceSlot} pointerEvents="none">
@@ -123,7 +128,7 @@ function DeckCardContent({
         {place ? (
           <View style={styles.metaRow}>
             <Ionicons name="location-outline" size={14} color={theme.textSecondary} />
-            <ThemedText style={[TextStyles.secondary, styles.shrink]} themeColor="textSecondary" numberOfLines={1}>
+            <ThemedText style={[TextStyles.secondary, styles.shrink]} themeColor="textSecondary" numberOfLines={2}>
               {place}
             </ThemedText>
           </View>

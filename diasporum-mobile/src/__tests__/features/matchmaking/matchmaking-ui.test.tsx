@@ -1499,7 +1499,7 @@ describe("Dating privacy and preferences", () => {
     await mount(<PreferencesScreen />);
     await screen.findByText("Visible in dating");
 
-    await fireEvent(screen.getByLabelText("Blur photos until match"), "valueChange", false);
+    await fireEvent.press(screen.getByLabelText("Blur photos until match"));
     await waitFor(() =>
       expect(mockClient.put).toHaveBeenCalledWith(
         "/api/v1/matchmaking/profile",
@@ -1507,7 +1507,7 @@ describe("Dating privacy and preferences", () => {
         { authenticated: true },
       ),
     );
-    await fireEvent(screen.getByLabelText("Visible in dating"), "valueChange", false);
+    await fireEvent.press(screen.getByLabelText("Visible in dating"));
     await waitFor(() =>
       expect(mockClient.patch).toHaveBeenCalledWith(
         "/api/v1/me/privacy-settings",

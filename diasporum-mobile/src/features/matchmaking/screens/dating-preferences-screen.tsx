@@ -4,7 +4,7 @@
  * saves straight away; the backend enforces all of it.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import Slider from "@react-native-community/slider";
 import * as Location from "expo-location";
 import { Ionicons } from "@expo/vector-icons";
@@ -21,6 +21,7 @@ import { ErrorState } from "@/shared/components/error-state";
 import { OptionSheet } from "@/shared/components/option-sheet";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { Sheet } from "@/shared/components/sheet";
+import { Toggle } from "@/shared/components/toggle";
 import { ActionSheet } from "@/shared/components/social/action-sheet";
 import { Avatar } from "@/shared/components/social/avatar";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
@@ -201,8 +202,6 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
     : profile?.genderKey === "FEMALE"
       ? "You discover men, and men discover you."
       : "Set your gender on your profile to start discovering.";
-  const switchColors = { trackColor: { false: theme.borderDefault, true: theme.brand }, thumbColor: theme.staticWhite };
-
   return (
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
@@ -237,7 +236,7 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
 
             <Row icon="eye-outline" title="Visible in dating"
               subtitle="Explicit opt-in. Turn off any time to stop appearing to new people."
-              trailing={<Switch {...switchColors} value={visible} onValueChange={(v) => void setVisibility(v)} accessibilityLabel="Visible in dating" />} />
+              trailing={<Toggle value={visible} onValueChange={(v) => void setVisibility(v)} accessibilityLabel="Visible in dating" />} />
 
             <View style={styles.section}>
               <ThemedText style={TextStyles.overline} themeColor="textSecondary">COMMUNITIES YOU APPEAR IN</ThemedText>
@@ -276,10 +275,10 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
             <ThemedText style={[TextStyles.overline, styles.heading]} themeColor="textSecondary">PRIVACY</ThemedText>
             <Row icon="person-outline" title="Hide name until match"
               subtitle={profile?.anonymousAlias ? `Shown as “${profile.anonymousAlias}”` : undefined}
-              trailing={<Switch {...switchColors} value={!!profile?.hideNameUntilMatch} disabled={!profile}
+              trailing={<Toggle value={!!profile?.hideNameUntilMatch} disabled={!profile}
                 onValueChange={(v) => void savePrivacy({ hideNameUntilMatch: v })} accessibilityLabel="Hide name until match" />} />
             <Row icon="eye-off-outline" title="Blur photos until match"
-              trailing={<Switch {...switchColors} value={!!profile?.blurPhotosUntilMatch} disabled={!profile}
+              trailing={<Toggle value={!!profile?.blurPhotosUntilMatch} disabled={!profile}
                 onValueChange={(v) => void savePrivacy({ blurPhotosUntilMatch: v })} accessibilityLabel="Blur photos until match" />} />
             <Row icon="location-outline" title="Maximum distance"
               value={preferences.maxDistanceKm === null ? "Any" : `${preferences.maxDistanceKm} km`}
@@ -304,18 +303,18 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
         <ThemedText style={TextStyles.caption} themeColor="textSecondary">Minimum age</ThemedText>
         <Slider value={draft.minAge} minimumValue={MIN_AGE} maximumValue={Math.max(MIN_AGE, draft.maxAge - 1)} step={1}
           onValueChange={(v) => setDraft((d) => ({ ...d, minAge: v }))} minimumTrackTintColor={theme.brand}
-          maximumTrackTintColor={theme.borderDefault} thumbTintColor={theme.brand} accessibilityLabel="Minimum age" />
+          maximumTrackTintColor={theme.textMuted} thumbTintColor={theme.brand} accessibilityLabel="Minimum age" />
         <ThemedText style={TextStyles.caption} themeColor="textSecondary">Maximum age</ThemedText>
         <Slider value={draft.maxAge} minimumValue={Math.min(MAX_AGE, draft.minAge + 1)} maximumValue={MAX_AGE} step={1}
           onValueChange={(v) => setDraft((d) => ({ ...d, maxAge: v }))} minimumTrackTintColor={theme.brand}
-          maximumTrackTintColor={theme.borderDefault} thumbTintColor={theme.brand} accessibilityLabel="Maximum age" />
+          maximumTrackTintColor={theme.textMuted} thumbTintColor={theme.brand} accessibilityLabel="Maximum age" />
       </Sheet>
 
       <Sheet visible={picker === "distance"} title="Maximum distance" onClose={() => setPicker(null)}
         footer={<PrimaryButton label="Save distance" onPress={() => { savePreferences({ maxDistanceKm: draft.distance }); setPicker(null); }} />}>
         <View style={styles.sheetRow}>
           <ThemedText style={[TextStyles.name, styles.flex]}>Limit maximum distance</ThemedText>
-          <Switch {...switchColors} value={draft.distance !== null} accessibilityLabel="Limit maximum distance"
+          <Toggle value={draft.distance !== null} accessibilityLabel="Limit maximum distance"
             onValueChange={(on) => setDraft((d) => ({ ...d, distance: on ? 50 : null }))} />
         </View>
         {draft.distance !== null ? (
@@ -323,7 +322,7 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
             <ThemedText style={[TextStyles.title, styles.centred]}>{draft.distance} km</ThemedText>
             <Slider value={Math.min(draft.distance, MAX_DISTANCE)} minimumValue={1} maximumValue={MAX_DISTANCE} step={5}
               onValueChange={(v) => setDraft((d) => ({ ...d, distance: v }))} minimumTrackTintColor={theme.brand}
-              maximumTrackTintColor={theme.borderDefault} thumbTintColor={theme.brand} accessibilityLabel="Maximum distance" />
+              maximumTrackTintColor={theme.textMuted} thumbTintColor={theme.brand} accessibilityLabel="Maximum distance" />
             <PrimaryButton variant="secondary" loading={locating}
               label={hasLocation ? "Update approximate location" : "Allow approximate location"}
               onPress={() => void allowLocation()} />

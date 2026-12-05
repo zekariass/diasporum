@@ -64,6 +64,10 @@ export function DiscoveryHeader({
   notice?: string | null;
 }) {
   const theme = useTheme();
+  // Chosen communities first, so the current choice is visible without scrolling.
+  const ordered = [...communities].sort(
+    (a, b) => Number(selected.includes(b.id)) - Number(selected.includes(a.id)),
+  );
   return (
     <View>
       <View style={styles.bar}>
@@ -100,7 +104,7 @@ export function DiscoveryHeader({
           style={styles.chips}
           contentContainerStyle={styles.chipRow}
         >
-          {communities.map((c) => {
+          {ordered.map((c) => {
             const on = selected.includes(c.id);
             return (
               <ChoiceChip
