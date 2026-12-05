@@ -224,7 +224,7 @@ describe("CampaignEditorScreen", () => {
     routeGets(campaign());
     await mount(<CampaignEditorScreen />);
 
-    await fireEvent.press(await screen.findByLabelText("Next"));
+    await fireEvent.press(await screen.findByLabelText("Continue"));
     expect(await screen.findByText("Give your campaign a name.")).toBeTruthy();
     expect(mockApiClient.post).not.toHaveBeenCalled();
   });
@@ -236,11 +236,12 @@ describe("CampaignEditorScreen", () => {
     await mount(<CampaignEditorScreen />);
 
     expect(await screen.findByDisplayValue("Diwali offers")).toBeTruthy();
-    // Move through details, pricing, audience and placements, then saving the
-    // budget/schedule step creates the editable server-side draft.
-    for (let index = 0; index < 5; index += 1) {
-      await fireEvent.press(await screen.findByLabelText("Next"));
-    }
+    // Campaign details, then budget and pricing: leaving that step saves the
+    // editable server-side draft.
+    await fireEvent.press(await screen.findByLabelText("Continue"));
+    expect(await screen.findByText("Step 2 of 4 · Budget & pricing")).toBeTruthy();
+    expect(screen.getByLabelText(/^Fixed daily, .*10\.00 \/ day$/).props.accessibilityState.selected).toBe(true);
+    await fireEvent.press(screen.getByLabelText("Continue"));
     await waitFor(() =>
       expect(mockApiClient.put).toHaveBeenCalledWith(
         "/api/v1/ads/campaigns/c1",
@@ -253,6 +254,23 @@ describe("CampaignEditorScreen", () => {
         expect.objectContaining({ authenticated: true }),
       ),
     );
+  });
+});
+
+describe("Campaign pricing step", () => {
+  it("offers the market's three prices and estimates what a budget buys", async () => {
+    routeGets(campaign());
+    await mount(<CampaignEditorScreen />);
+    await fireEvent.changeText(await screen.findByLabelText(/Campaign name/), "Pantry");
+    await fireEvent.press(screen.getByLabelText("Continue"));
+
+    await fireEvent.press(await screen.findByLabelText(/^CPM, .*5\.00 \/ 1k$/));
+    await fireEvent.changeText(screen.getByLabelText(/Total budget/), "150");
+    expect(screen.getByText(/≈ 30,000 impressions · over 7 days/)).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Continue"));
+    expect(await screen.findByText(/Include at least one community/)).toBeTruthy();
+    expect(mockApiClient.post).not.toHaveBeenCalled();
   });
 });
 

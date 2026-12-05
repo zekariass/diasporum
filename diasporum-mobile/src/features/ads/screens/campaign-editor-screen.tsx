@@ -1,15 +1,22 @@
 /**
- * CampaignEditorScreen — multi-step campaign creation and draft-editing
- * wizard. Campaign settings are saved as a draft before creatives are added;
- * review and submission always use the backend's returned campaign status.
+ * CampaignEditorScreen — campaign creation and draft editing in four steps
+ * (Figma "Ads — New campaign"): campaign, budget and pricing, creative, review.
+ * Campaign settings are saved as a draft before creatives are added; review and
+ * submission always use the backend's returned campaign status.
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
+import { ThemedView } from "@/components/themed-view";
+import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
+import { ScreenBar } from "@/shared/components/settings-row";
+import { Sheet } from "@/shared/components/sheet";
+import { ActionSheet } from "@/shared/components/social/action-sheet";
 import { ErrorState } from "@/shared/components/error-state";
 import { FormInput } from "@/shared/components/form-input";
 import { SelectField } from "@/shared/components/select-field";
@@ -22,6 +29,7 @@ import { AdsShell, ChipGroup, DateField, InfoRow, Section, TimeField } from "../
 import { CreativeStatusBadge } from "../components/ad-manager-cards";
 import { CreativeEditorForm } from "../components/creative-editor-form";
 import { PlacementSelector } from "../components/placement-selector";
+import { PricingStep, type SummaryRow } from "../components/pricing-step";
 import { TargetingEditor } from "../components/targeting-editor";
 import { WizardProgress } from "../components/wizard-progress";
 import { useAdsAccountFilter, ALL_AD_ACCOUNTS, PERSONAL_AD_ACCOUNT } from "../hooks/ads-account-context";
@@ -39,10 +47,10 @@ import {
   billableDays,
   CAMPAIGN_KINDS,
   deviceTimezone,
-  CHARGE_MODELS,
   emptyCampaignForm,
   formFromCampaign,
   OBJECTIVES,
+  parseDateInput,
   toCampaignInput,
   validateCampaignForm,
   type CampaignFormErrors,
@@ -52,15 +60,16 @@ import { chargeModelLabel, placementLabel } from "../utils/ad-labels";
 
 const ME = "__me__";
 
-const STEPS = [
-  { title: "Campaign details", subtitle: "Name the campaign and choose what kind it is." },
-  { title: "Objective & pricing", subtitle: "Choose the goal and how the campaign is funded." },
-  { title: "Audience", subtitle: "Define which communities, countries and interests to reach." },
-  { title: "Placements", subtitle: "Choose where your advertisements may appear." },
-  { title: "Budget & schedule", subtitle: "Set spending limits and when the campaign runs." },
-  { title: "Ad creative", subtitle: "Add the content people will see." },
-  { title: "Review & submit", subtitle: "Check everything before sending the campaign for review." },
-] as const;
+const STEPS = ["Campaign", "Budget & pricing", "Creative", "Review"] as const;
+const CREATIVE_STEP = 2;
+const REVIEW_STEP = 3;
+
+type SheetKind = "audience" | "schedule" | "placements" | "limit" | null;
+
+const shortDate = (value: string) => {
+  const date = parseDateInput(value);
+  return date ? date.toLocaleDateString(undefined, { day: "numeric", month: "short" }) : value;
+};
 
 const OBJECTIVE_ICONS: Record<string, React.ComponentProps<typeof Ionicons>["name"]> = {
   AWARENESS: "megaphone-outline",
@@ -125,22 +134,11 @@ function SelectCard({
 function stepFields(step: number): (keyof CampaignFormState)[] {
   switch (step) {
     case 0:
-      return ["name", "description", "campaignKind"];
+      return ["name", "description", "campaignKind", "objective"];
     case 1:
-      return ["objective"];
-    case 2:
-      return ["targets"];
-    case 3:
-      return ["placements"];
-    case 4:
       return [
-        "budget",
-        "dailyBudget",
-        "startDate",
-        "endDate",
-        "timezone",
-        "frequencyCapCount",
-        "frequencyCapWindowHours",
+        "targets", "placements", "budget", "dailyBudget", "startDate", "endDate",
+        "timezone", "frequencyCapCount", "frequencyCapWindowHours",
       ];
     default:
       return [];
@@ -157,6 +155,8 @@ export default function CampaignEditorScreen() {
   const { accountFilter } = useAdsAccountFilter();
 
   const [step, setStep] = useState(0);
+  const [sheet, setSheet] = useState<SheetKind>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [form, setForm] = useState<CampaignFormState | null>(null);
   const [campaign, setCampaign] = useState<CampaignView | null>(null);
   const [creatives, setCreatives] = useState<CreativeView[]>([]);
@@ -333,7 +333,13 @@ export default function CampaignEditorScreen() {
 
   const next = async () => {
     if (!form || !validateCurrentStep()) return;
-    if (step === 4) {
+    if (step === CREATIVE_STEP) {
+      if (creatives.every((creative) => creative.status === "ARCHIVED")) {
+        setSaveError("Add at least one creative before reviewing.");
+        return;
+      }
+    }
+    if (step === 1) {
       const saved = await saveDraft();
       if (!saved) return;
       if (creatives.length === 0) setCreativeEditorOpen(true);
@@ -383,7 +389,7 @@ export default function CampaignEditorScreen() {
     }
   };
 
-  const title = editing ? "Edit campaign" : "Create campaign";
+  const title = editing ? "Edit campaign" : "New campaign";
   if (loadError) {
     return (
       <AdsShell title={title}>
@@ -434,31 +440,53 @@ export default function CampaignEditorScreen() {
   }
 
   const fixed = form.pricingModel === "FIXED_FEE";
-  const prepaid = form.pricingModel === "PREPAID_BUDGET";
   const flatRate = rateFor("FLAT");
-  const cpmRate = rateFor("CPM");
-  const cpcRate = rateFor("CPC");
   const selectedRate = rateFor(fixed ? "FLAT" : form.chargeModel);
   const currency = selectedRate?.currencyCode ?? "USD";
   const days = billableDays(form);
   const feeEstimate = fixed && flatRate && days !== null ? flatRate.rateMinor * days : null;
-  const moneyLabel = (label: string) => `${label} (${currency})`;
   const liveCreatives = creatives.filter((creative) => creative.status !== "ARCHIVED");
   const creativeSummaryText = liveCreatives.length
     ? `${liveCreatives.length} creative${liveCreatives.length === 1 ? "" : "s"} ready`
     : "No creative yet";
 
-  return (
-    <AdsShell title={title} subtitle={editing ? form.name : undefined}>
-      <WizardProgress
-        step={step + 1}
-        total={STEPS.length}
-        title={STEPS[step].title}
-        subtitle={STEPS[step].subtitle}
-      />
+  const targetSummary = (...dimensions: string[]) => {
+    const rules = form.targets.filter((t) => dimensions.includes(t.dimension) && t.mode === "INCLUDE");
+    const excluded = form.targets.filter((t) => dimensions.includes(t.dimension) && t.mode === "EXCLUDE").length;
+    const first = rules.length ? (labels[rules[0].id] ?? "1 chosen") : "None";
+    const included = rules.length > 1 ? `${first} +${rules.length - 1}` : first;
+    return excluded ? `${included} · ${excluded} excluded` : included;
+  };
+  const rows: SummaryRow[] = [
+    { key: "communities", icon: "people-outline", title: "Communities", value: targetSummary("COMMUNITY"), onPress: () => setSheet("audience") },
+    { key: "countries", icon: "globe-outline", title: "Countries", value: targetSummary("ORIGIN_COUNTRY", "DESTINATION_COUNTRY"), onPress: () => setSheet("audience") },
+    { key: "schedule", icon: "calendar-outline", title: "Schedule", value: `${shortDate(form.startDate)} – ${shortDate(form.endDate)}`, onPress: () => setSheet("schedule") },
+    {
+      key: "placements", icon: "apps-outline", title: "Placements",
+      value: form.placements.map((code) => placementNames[code] ?? placementLabel(code)).join(", ") || "None",
+      onPress: () => setSheet("placements"),
+    },
+    {
+      key: "limit", icon: "repeat-outline", title: "Viewer limit",
+      value: form.frequencyCapCount.trim() ? `${form.frequencyCapCount} per ${form.frequencyCapWindowHours || "?"} h` : "None",
+      onPress: () => setSheet("limit"),
+    },
+  ];
+  const done = <PrimaryButton label="Done" onPress={() => setSheet(null)} />;
+  const primary =
+    step === REVIEW_STEP
+      ? { label: "Submit for review", run: submit, busy: submitting || saving, off: submitting || saving || liveCreatives.length === 0 }
+      : { label: "Continue", run: next, busy: saving, off: saving };
 
-      {step === 0 ? (
-        <>
+  return (
+    <ThemedView style={styles.root}>
+      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
+        <ScreenBar title={title} onBack={back} onMore={step <= CREATIVE_STEP ? () => setMenuOpen(true) : undefined} />
+        <KeyboardAwareScrollView style={styles.root} contentContainerStyle={styles.content}>
+          <WizardProgress step={step + 1} total={STEPS.length} title={STEPS[step]} />
+
+          {step === 0 ? (
+            <>
           {!editing && accounts.length > 0 ? (
             <Section
               title="Advertise as"
@@ -509,11 +537,6 @@ export default function CampaignEditorScreen() {
               />
             ))}
           </Section>
-        </>
-      ) : null}
-
-      {step === 1 ? (
-        <>
           <Section title="Objective" subtitle="Choose the goal for your campaign." icon="flag-outline">
             {OBJECTIVES.map((objective) => (
               <SelectCard
@@ -526,212 +549,15 @@ export default function CampaignEditorScreen() {
               />
             ))}
           </Section>
+            </>
+          ) : null}
 
-          <Section
-            title="Pricing model"
-            subtitle={`Prices are set by Diasporum for ${pricing?.countryName ?? "your market"} — you choose how to fund the campaign.`}
-            icon="wallet-outline"
-          >
-            {flatRate ? (
-              <SelectCard
-                title="Fixed fee"
-                text={`${formatMinor(flatRate.rateMinor, flatRate.currencyCode)} per day — one payment covers the whole schedule.`}
-                icon="pricetag-outline"
-                selected={form.pricingModel === "FIXED_FEE"}
-                onPress={() => update({ pricingModel: "FIXED_FEE" })}
-              />
-            ) : null}
-            {cpmRate || cpcRate ? (
-              <SelectCard
-                title="Prepaid budget"
-                text="Fund delivery in advance and spend as ads are delivered."
-                icon="wallet-outline"
-                selected={form.pricingModel === "PREPAID_BUDGET"}
-                onPress={() => update({ pricingModel: "PREPAID_BUDGET" })}
-              />
-            ) : null}
-            {!flatRate && !cpmRate && !cpcRate ? (
-              <ThemedText style={TextStyles.body} themeColor="textSecondary">
-                Advertising pricing isn’t available in your market yet.
-              </ThemedText>
-            ) : null}
-            {prepaid ? (
-              <>
-                <ThemedText style={styles.label}>Charged per</ThemedText>
-                {CHARGE_MODELS.filter((charge) => rateFor(charge.value)).map((charge) => {
-                  const rate = rateFor(charge.value);
-                  return (
-                    <SelectCard
-                      key={charge.value}
-                      title={charge.label}
-                      text={rate ? `${formatMinor(rate.rateMinor, rate.currencyCode)} ${charge.value === "CPM" ? "per 1,000 impressions" : "per click"}` : charge.hint}
-                      icon={charge.value === "CPM" ? "eye-outline" : "hand-left-outline"}
-                      selected={form.chargeModel === charge.value}
-                      onPress={() => update({ chargeModel: charge.value })}
-                    />
-                  );
-                })}
-              </>
-            ) : null}
-          </Section>
-        </>
-      ) : null}
+          {step === 1 ? (
+            <PricingStep form={form} pricing={pricing} errors={errors} update={update} rows={rows} />
+          ) : null}
 
-      {step === 2 ? (
-        <Section
-          title="Audience targeting"
-          subtitle="Rules combine with OR inside a dimension and AND across dimensions. Interest delivery only reaches viewers who opted in."
-          icon="people-outline"
-          error={errors.targets}
-        >
-          <TargetingEditor
-            api={api}
-            targets={form.targets}
-            labels={labels}
-            onChange={(targets) => update({ targets })}
-            onLabel={(id, label) => setLabels((current) => ({ ...current, [id]: label }))}
-          />
-        </Section>
-      ) : null}
-
-      {step === 3 ? (
-        <Section
-          title="Placements"
-          subtitle="Select every surface where this campaign may serve. A creative only serves where its format matches the placement format."
-          icon="apps-outline"
-        >
-          <PlacementSelector
-            placements={placements}
-            selected={form.placements}
-            error={errors.placements}
-            onToggle={(code) =>
-              update({
-                placements: form.placements.includes(code)
-                  ? form.placements.filter((placement) => placement !== code)
-                  : [...form.placements, code],
-              })
-            }
-          />
-        </Section>
-      ) : null}
-
-      {step === 4 ? (
-        <>
-          <Section
-            title="Budget"
-            subtitle={fixed ? "The fee is the daily rate times each started day of the schedule." : "A total budget is required; the daily cap is optional."}
-            icon="wallet-outline"
-          >
-            {fixed ? (
-              <>
-                <InfoRow label="Daily rate" value={flatRate ? formatMinor(flatRate.rateMinor, flatRate.currencyCode) : "—"} />
-                <InfoRow label="Billable days" value={days !== null ? String(days) : "—"} />
-                <InfoRow
-                  label="Fixed fee"
-                  value={feeEstimate !== null ? formatMinor(feeEstimate, currency) : "Set a valid schedule"}
-                />
-              </>
-            ) : (
-              <>
-                <FormInput
-                  label={moneyLabel("Total budget")}
-                  value={form.budget}
-                  onChangeText={(budget) => update({ budget })}
-                  error={errors.budget}
-                  keyboardType="decimal-pad"
-                  placeholder="0.00"
-                  required
-                />
-                <FormInput
-                  label={moneyLabel("Daily budget cap (optional)")}
-                  value={form.dailyBudget}
-                  onChangeText={(dailyBudget) => update({ dailyBudget })}
-                  error={errors.dailyBudget}
-                  keyboardType="decimal-pad"
-                  placeholder="No daily cap"
-                />
-              </>
-            )}
-          </Section>
-
-          <Section
-            title="Schedule"
-            subtitle={`Times are interpreted in ${form.timezone || "the selected timezone"}.`}
-            icon="calendar-outline"
-          >
-            <View style={styles.row}>
-              <DateField
-                label="Start date"
-                value={form.startDate}
-                onChange={(startDate) => update({ startDate })}
-                error={errors.startDate}
-              />
-              <TimeField
-                label="Start time"
-                value={form.startTime}
-                onChange={(startTime) => update({ startTime })}
-              />
-            </View>
-            <View style={styles.row}>
-              <DateField
-                label="End date"
-                value={form.endDate}
-                onChange={(endDate) => update({ endDate })}
-                error={errors.endDate}
-              />
-              <TimeField
-                label="End time"
-                value={form.endTime}
-                onChange={(endTime) => update({ endTime })}
-              />
-            </View>
-            <SelectField
-              label="Timezone"
-              value={form.timezone}
-              options={zoneOptions}
-              onChange={(timezone) => update({ timezone })}
-              placeholder="Choose a time zone"
-              modalTitle="Timezone"
-              searchPlaceholder="Search city, region or GMT offset"
-              leadingIcon="globe-outline"
-              hint="Schedule times are interpreted in this timezone. Your device timezone is selected by default."
-              error={errors.timezone}
-            />
-          </Section>
-
-          <Section
-            title="Repeat views (optional)"
-            subtitle="Limit how many times the same person can see this ad within a period. Most campaigns don't need this."
-            icon="repeat-outline"
-          >
-            <View style={styles.row}>
-              <View style={styles.flex}>
-                <FormInput
-                  label="Maximum views per person"
-                  value={form.frequencyCapCount}
-                  onChangeText={(frequencyCapCount) => update({ frequencyCapCount })}
-                  error={errors.frequencyCapCount}
-                  keyboardType="number-pad"
-                  placeholder="e.g. 3"
-                />
-              </View>
-              <View style={styles.flex}>
-                <FormInput
-                  label="Within how many hours"
-                  value={form.frequencyCapWindowHours}
-                  onChangeText={(frequencyCapWindowHours) => update({ frequencyCapWindowHours })}
-                  error={errors.frequencyCapWindowHours}
-                  keyboardType="number-pad"
-                  placeholder="e.g. 24"
-                />
-              </View>
-            </View>
-          </Section>
-        </>
-      ) : null}
-
-      {step === 5 && campaign ? (
-        <>
+          {step === CREATIVE_STEP && campaign ? (
+            <>
           <Section
             title="Creatives"
             subtitle="At least one compatible creative is required before submission."
@@ -797,11 +623,11 @@ export default function CampaignEditorScreen() {
               onSaved={creativeSaved}
             />
           ) : null}
-        </>
-      ) : null}
+            </>
+          ) : null}
 
-      {step === 6 ? (
-        <>
+          {step === REVIEW_STEP ? (
+            <>
           <Section title="Campaign summary" icon="document-text-outline">
             <InfoRow label="Name" value={form.name.trim() || "—"} />
             {form.description.trim() ? <InfoRow label="Description" value={form.description.trim()} /> : null}
@@ -860,74 +686,145 @@ export default function CampaignEditorScreen() {
               </ThemedText>
             ) : null}
           </Section>
-        </>
-      ) : null}
+            </>
+          ) : null}
 
-      {saveError ? (
-        <ThemedText style={[styles.errorText, { color: theme.error }]} accessibilityRole="alert">
-          {saveError}
+          {saveError ? (
+            <ThemedText style={[styles.errorText, { color: theme.error }]} accessibilityRole="alert">
+              {saveError}
+            </ThemedText>
+          ) : null}
+        </KeyboardAwareScrollView>
+        <View style={[styles.footer, { borderTopColor: theme.divider }]}>
+          <View style={styles.footerButton}>
+            <Pressable
+              onPress={back}
+              accessibilityRole="button"
+              accessibilityLabel={step === 0 ? "Cancel" : "Back"}
+              style={({ pressed }) => [
+                styles.backButton,
+                { backgroundColor: theme.surfaceRaised, borderColor: theme.borderDefault },
+                pressed && styles.pressed,
+              ]}
+            >
+              <ThemedText style={TextStyles.button}>{step === 0 ? "Cancel" : "Back"}</ThemedText>
+            </Pressable>
+          </View>
+          <View style={styles.footerButton}>
+            <PrimaryButton label={primary.label} onPress={() => void primary.run()} loading={primary.busy}
+              disabled={primary.off} />
+          </View>
+        </View>
+      </SafeAreaView>
+
+      <Sheet visible={sheet === "audience"} title="Audience" onClose={() => setSheet(null)} footer={done}>
+        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+          Rules combine with OR inside a group and AND across groups. Interest delivery only reaches viewers who opted in.
         </ThemedText>
-      ) : null}
-
-      <View style={styles.footer}>
-        <Pressable
-          onPress={back}
-          accessibilityRole="button"
-          accessibilityLabel={step === 0 ? "Cancel" : "Back"}
-          style={({ pressed }) => [styles.backButton, { borderColor: theme.border }, pressed && styles.pressed]}
-        >
-          <Ionicons name="arrow-back" size={17} color={theme.text} />
-          <ThemedText style={TextStyles.button}>{step === 0 ? "Cancel" : "Back"}</ThemedText>
-        </Pressable>
-        {step <= 4 ? (
-          <PrimaryButton
-            label="Next"
-            onPress={() => void next()}
-            loading={saving}
-            disabled={saving}
-            style={styles.nextButton}
-          />
-        ) : step === 5 ? (
-          <PrimaryButton
-            label="Review campaign"
-            onPress={() => {
-              if (liveCreatives.length === 0) setSaveError("Add at least one creative before reviewing.");
-              else {
-                setSaveError(null);
-                setStep(6);
-              }
-            }}
-            style={styles.nextButton}
-          />
-        ) : (
-          <PrimaryButton
-            label="Submit for review"
-            onPress={() => void submit()}
-            loading={submitting || saving}
-            disabled={submitting || saving || liveCreatives.length === 0}
-            style={styles.nextButton}
-          />
-        )}
-      </View>
-      {step <= 5 ? (
-        <Pressable
-          onPress={() => void saveAndExit()}
-          accessibilityRole="button"
-          accessibilityLabel="Save draft and exit"
-          disabled={saving}
-          style={styles.saveDraft}
-        >
-          <ThemedText style={[TextStyles.buttonSmall, { color: theme.primary }]}
-          >
-            Save draft and exit
-          </ThemedText>
-        </Pressable>
-      ) : null}
-    </AdsShell>
+        <TargetingEditor
+          api={api}
+          targets={form.targets}
+          labels={labels}
+          onChange={(targets) => update({ targets })}
+          onLabel={(id, label) => setLabels((current) => ({ ...current, [id]: label }))}
+        />
+      </Sheet>
+      <Sheet visible={sheet === "schedule"} title="Schedule" onClose={() => setSheet(null)} footer={done}>
+            <View style={styles.row}>
+              <DateField
+                label="Start date"
+                value={form.startDate}
+                onChange={(startDate) => update({ startDate })}
+                error={errors.startDate}
+              />
+              <TimeField
+                label="Start time"
+                value={form.startTime}
+                onChange={(startTime) => update({ startTime })}
+              />
+            </View>
+            <View style={styles.row}>
+              <DateField
+                label="End date"
+                value={form.endDate}
+                onChange={(endDate) => update({ endDate })}
+                error={errors.endDate}
+              />
+              <TimeField
+                label="End time"
+                value={form.endTime}
+                onChange={(endTime) => update({ endTime })}
+              />
+            </View>
+            <SelectField
+              label="Timezone"
+              value={form.timezone}
+              options={zoneOptions}
+              onChange={(timezone) => update({ timezone })}
+              placeholder="Choose a time zone"
+              modalTitle="Timezone"
+              searchPlaceholder="Search city, region or GMT offset"
+              leadingIcon="globe-outline"
+              hint="Schedule times are interpreted in this timezone. Your device timezone is selected by default."
+              error={errors.timezone}
+            />
+      </Sheet>
+      <Sheet visible={sheet === "placements"} title="Placements" onClose={() => setSheet(null)} footer={done}>
+        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+          A creative only serves where its format matches the placement.
+        </ThemedText>
+        <PlacementSelector
+          placements={placements}
+          selected={form.placements}
+          error={errors.placements}
+          onToggle={(code) =>
+            update({
+              placements: form.placements.includes(code)
+                ? form.placements.filter((placement) => placement !== code)
+                : [...form.placements, code],
+            })
+          }
+        />
+      </Sheet>
+      <Sheet visible={sheet === "limit"} title="Viewer limit" onClose={() => setSheet(null)} footer={done}>
+        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+          Limit how many times the same person can see this ad within a period. Most campaigns don’t need this.
+        </ThemedText>
+            <View style={styles.row}>
+              <View style={styles.flex}>
+                <FormInput
+                  label="Maximum views per person"
+                  value={form.frequencyCapCount}
+                  onChangeText={(frequencyCapCount) => update({ frequencyCapCount })}
+                  error={errors.frequencyCapCount}
+                  keyboardType="number-pad"
+                  placeholder="e.g. 3"
+                />
+              </View>
+              <View style={styles.flex}>
+                <FormInput
+                  label="Within how many hours"
+                  value={form.frequencyCapWindowHours}
+                  onChangeText={(frequencyCapWindowHours) => update({ frequencyCapWindowHours })}
+                  error={errors.frequencyCapWindowHours}
+                  keyboardType="number-pad"
+                  placeholder="e.g. 24"
+                />
+              </View>
+            </View>
+      </Sheet>
+      <ActionSheet
+        visible={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        groups={[[{ key: "save", label: "Save draft and exit", icon: "save-outline", onPress: () => void saveAndExit() }]]}
+      />
+    </ThemedView>
   );
 }
 
 const styles = StyleSheet.create({
+  root: { flex: 1 },
+  content: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.four, gap: Spacing.three },
   state: { minHeight: 320 },
   flex: { flex: 1 },
   label: { fontSize: 14, lineHeight: 20, fontWeight: "600" },
@@ -943,13 +840,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three - 4,
     paddingVertical: Spacing.two + 2,
   },
-  selectIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   selectTitle: { fontSize: 15, lineHeight: 20, fontWeight: "700" },
   selectText: { fontSize: 12, lineHeight: 16 },
   creativeList: { gap: Spacing.two },
@@ -964,20 +854,9 @@ const styles = StyleSheet.create({
   inlineAction: { flexDirection: "row", alignItems: "center", gap: 3, minHeight: 32 },
   inlineActionText: { fontSize: 13, lineHeight: 18, fontWeight: "800" },
   errorText: { textAlign: "center", fontSize: 13, lineHeight: 18 },
-  footer: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  backButton: {
-    minHeight: 52,
-    minWidth: 108,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    borderWidth: 1,
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: Spacing.three,
-  },
-  nextButton: { flex: 1 },
-  saveDraft: { alignSelf: "center", minHeight: 36, justifyContent: "center" },
+  footer: { flexDirection: "row", gap: 12, borderTopWidth: 1, paddingHorizontal: Spacing.three, paddingTop: 12, paddingBottom: Spacing.two },
+  footerButton: { flex: 1 },
+  backButton: { minHeight: 52, alignItems: "center", justifyContent: "center", borderWidth: 1, borderRadius: BorderRadius.full },
   confirmation: {
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: BorderRadius.xl,

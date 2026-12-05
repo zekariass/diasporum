@@ -29,7 +29,6 @@ import { useAdsAccountFilter, ALL_AD_ACCOUNTS, PERSONAL_AD_ACCOUNT } from "../ho
 import { useAdvertiserApi } from "../hooks/use-advertiser-api";
 import { useAudienceNames } from "../hooks/use-audience-names";
 import type { CampaignView, PickOption } from "../types/advertiser-types";
-import { formatMinor } from "../utils/ad-money";
 import {
   addDaysInput,
   currencySpendBreakdown,

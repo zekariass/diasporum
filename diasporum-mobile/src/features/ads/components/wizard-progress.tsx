@@ -20,7 +20,7 @@ export function WizardProgress({
   step: number;
   total: number;
   title: string;
-  subtitle: string;
+  subtitle?: string;
 }) {
   const theme = useTheme();
   return (
