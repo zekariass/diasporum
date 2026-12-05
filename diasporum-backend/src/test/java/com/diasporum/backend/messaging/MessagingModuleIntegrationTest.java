@@ -260,6 +260,32 @@ class MessagingModuleIntegrationTest {
     }
 
     @Test
+    void aCommunitySharingNoCountryOpensNoDirectLine() {
+        jdbc.update("INSERT INTO countries(name,iso2,iso3) VALUES('Fiji','FJ','FJI'),"
+                + "('Samoa','WS','WSM') ON CONFLICT(iso2) DO NOTHING");
+        UUID stranger = user("m4");
+        jdbc.update("UPDATE profiles SET origin_country_id=(SELECT id FROM countries WHERE iso2='FJ'),"
+                + "current_country_id=(SELECT id FROM countries WHERE iso2='WS') WHERE id=?", stranger);
+        jdbc.update("INSERT INTO user_privacy_settings(user_id) VALUES(?) ON CONFLICT DO NOTHING",
+                stranger);
+        communityService.join(stranger, community);     // anyone can join
+        setDmPermission(u2, "COMMUNITY_MEMBERS", true);
+        setDmPermission(stranger, "COMMUNITY_MEMBERS", true);
+
+        assertEquals("REQUESTED",
+                service.createConversation(stranger, general(u2, "hello")).status());
+        assertEquals("REQUESTED",                       // and in the other direction
+                service.createConversation(u1, general(stranger, "hello")).status());
+
+        // Moving to the community's country is enough to count.
+        jdbc.update("UPDATE profiles SET current_country_id=(SELECT id FROM countries WHERE iso2='DE')"
+                + " WHERE id=?", stranger);
+        setDmPermission(u3, "COMMUNITY_MEMBERS", true);
+        assertEquals("ACCEPTED",
+                service.createConversation(stranger, general(u3, "hello")).status());
+    }
+
+    @Test
     void nonePermissionRejects() {
         setDmPermission(u2, "NONE", true);
         assertThrows(ResponseStatusException.class,

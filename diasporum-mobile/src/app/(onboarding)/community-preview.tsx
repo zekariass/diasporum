@@ -1,9 +1,9 @@
 /**
  * Onboarding step 5 of 5 — "Your community is waiting".
- * Shows the default community derived from origin + current country
+ * Shows the home community derived from origin + current country
  * (GET /me/onboarding/community-preview). "Join community" continues to the
  * completion screen, which creates the membership via
- * POST /me/onboarding/complete.
+ * POST /me/onboarding/complete. A pair with no community picks some to read.
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -23,6 +23,8 @@ import { StatusIllustration } from '@/features/authentication/components/status-
 import { OnboardingTopBar } from '@/features/onboarding/components/onboarding-top-bar';
 import { FlagBadge } from '@/features/onboarding/components/country-select-field';
 import { OtherCommunitiesSheet } from '@/features/onboarding/components/other-communities-sheet';
+import { NoCommunityYet } from '@/features/onboarding/components/no-community-yet';
+import { toggleChoice } from '@/features/onboarding/utils/starting-communities';
 import { OnboardingBackdrop } from '@/features/onboarding/components/onboarding-ui';
 import { communityArtwork } from '@/features/onboarding/utils/community-artwork';
 import { createCommunityApi } from '@/features/communities/services/community-api';
@@ -52,15 +54,19 @@ export default function CommunityPreviewScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [othersOpen, setOthersOpen] = useState(false);
+  const [extras, setExtras] = useState<string[]>([]);
+  const [noCommunity, setNoCommunity] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setNoCommunity(false);
     try {
       setPreview(await createCommunityApi(apiClient).communityPreview());
     } catch (err) {
-      if (ApiError.isApiError(err) && err.httpStatus === 404) {
-        setError("We don't have a community for this pair of countries yet. Try changing your details.");
+      // 404: no community for the pair; 409: it exists but is switched off.
+      if (ApiError.isApiError(err) && (err.httpStatus === 404 || err.httpStatus === 409)) {
+        setNoCommunity(true);
       } else if (ApiError.isApiError(err) && err.httpStatus === 422) {
         setError('Your countries are not set yet. Go back and choose them.');
       } else {
@@ -85,6 +91,8 @@ export default function CommunityPreviewScreen() {
         <ThemedText themeColor="textSecondary">Finding your community…</ThemedText>
       </View>
     );
+  } else if (noCommunity) {
+    body = <NoCommunityYet onStarted={() => router.replace('/(app)/(tabs)' as never)} onEditDetails={goBack} />;
   } else if (error || !preview) {
     body = (
       <View style={styles.center}>
@@ -113,7 +121,7 @@ export default function CommunityPreviewScreen() {
           <View
             style={[styles.card, { backgroundColor: theme.background, borderColor: theme.border }]}
             accessible
-            accessibilityLabel={`${community.name}. Your default community.`}>
+            accessibilityLabel={`${community.name}. Your home community.`}>
             <View style={styles.cardImage}>
               <Image
                 source={communityArtwork(destinationCountry?.iso2)}
@@ -148,7 +156,10 @@ export default function CommunityPreviewScreen() {
             onPress={() =>
               router.push({
                 pathname: '/(onboarding)/complete',
-                params: destinationCountry?.iso2 ? { dest: destinationCountry.iso2 } : {},
+                params: {
+                  ...(destinationCountry?.iso2 ? { dest: destinationCountry.iso2 } : {}),
+                  ...(extras.length > 0 ? { also: extras.join(',') } : {}),
+                },
               } as never)}
             style={authStyles.cta}
           />
@@ -158,7 +169,7 @@ export default function CommunityPreviewScreen() {
             hitSlop={8}
             style={styles.explore}>
             <ThemedText style={[styles.exploreText, { color: theme.primary }]}>
-              Explore other communities
+              {extras.length > 0 ? `Other communities (${extras.length} added)` : 'Add other communities'}
             </ThemedText>
           </Pressable>
           <View style={styles.noteRow}>
@@ -173,6 +184,8 @@ export default function CommunityPreviewScreen() {
           visible={othersOpen}
           onClose={() => setOthersOpen(false)}
           homeCommunityId={community.id}
+          chosen={extras}
+          onToggle={(id) => setExtras((c) => toggleChoice(c, id))}
         />
       </>
     );

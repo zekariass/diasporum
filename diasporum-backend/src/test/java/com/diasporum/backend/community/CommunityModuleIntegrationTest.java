@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.UUID;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -58,6 +59,8 @@ class CommunityModuleIntegrationTest {
     @Autowired com.diasporum.backend.community.internal.application.CommunityOverviewService overviews;
     @Autowired FeedService feedService;
     @Autowired CommunityCountryChangeListener countryChanges;
+    @Autowired com.diasporum.backend.community.internal.application.CommunityHomeService homes;
+    @Autowired com.diasporum.backend.community.internal.application.CommunityAccessAdminService accessAdmin;
     @Autowired BillingApi billing;
     @Autowired IdentityApi identity;
     @Autowired ApplicationContext ctx;
@@ -77,10 +80,14 @@ class CommunityModuleIntegrationTest {
                 + " default_community_id=NULL");
         for (String t : new String[]{"idempotency_keys", "feed_posts",
                 "events", "billing_usage_records", "billing_subscriptions",
-                "community_memberships", "user_follows", "user_blocks",
+                "community_memberships", "community_country_changes",
+                "community_waitlist", "notifications", "user_follows", "user_blocks",
                 "external_identities", "profiles", "communities", "airports", "countries"}) {
             jdbc.update("DELETE FROM " + t);
         }
+        // One test switches secondary viewing off; the rest expect the launch default.
+        jdbc.update("UPDATE feature_access_rules SET is_enabled=true"
+                + " WHERE feature_key='VIEW_SAME_ORIGIN_COMMUNITY_CONTENT'");
         jdbc.update("DELETE FROM billing_entitlement_grants WHERE feature_id IN "
                 + "(SELECT id FROM billing_features WHERE feature_key LIKE 'EXTENDED_%')");
         jdbc.update("DELETE FROM billing_plan_entitlements WHERE feature_id IN "
@@ -153,15 +160,82 @@ class CommunityModuleIntegrationTest {
     }
 
     @Test
-    void leaveRestorableAndActiveCleared() {
-        service.join(u1, community);
-        service.setActiveCommunity(u1, community);
-        service.leave(u1, community);
-        var m = api.membershipOf(u1, community).orElseThrow();
-        assertEquals("LEFT", m.status());
-        assertTrue(api.activeCommunityId(u1).isEmpty());   // auto-cleared
-        var back = service.join(u1, community);            // re-join restores
-        assertEquals("ACTIVE", back.status());
+    void leavingTheViewedCommunityReturnsHomeAndRejoiningRestores() {
+        service.completeOnboarding(u1);
+        UUID other = anotherCommunity("ET in FR", "et-in-fr", "France", "FR", "FRA");
+        service.join(u1, other);
+        service.setActiveCommunity(u1, other);
+        service.leave(u1, other);
+        assertEquals("LEFT", api.membershipOf(u1, other).orElseThrow().status());
+        assertEquals(community, api.activeCommunityId(u1).orElseThrow());
+        assertEquals("ACTIVE", service.join(u1, other).status());
+    }
+
+    @Test
+    void leavingTheViewedCommunityWithoutAHomeFallsBackToAnotherMembership() {
+        UUID first = anotherCommunity("ET in FR", "et-in-fr", "France", "FR", "FRA");
+        UUID second = anotherCommunity("ET in IT", "et-in-it", "Italy", "IT", "ITA");
+        service.join(u1, first);
+        service.join(u1, second);
+        service.setActiveCommunity(u1, second);
+        service.leave(u1, second);
+        assertEquals(first, api.activeCommunityId(u1).orElseThrow());
+        service.leave(u1, first);                            // nothing left to view
+        assertTrue(api.activeCommunityId(u1).isEmpty());
+    }
+
+    @Test
+    void leavingAnUnviewedCommunityKeepsTheSelection() {
+        service.completeOnboarding(u1);
+        UUID viewed = anotherCommunity("ET in FR", "et-in-fr", "France", "FR", "FRA");
+        UUID left = anotherCommunity("ET in IT", "et-in-it", "Italy", "IT", "ITA");
+        service.join(u1, viewed);
+        service.join(u1, left);
+        service.setActiveCommunity(u1, viewed);
+        service.leave(u1, left);
+        assertEquals(viewed, api.activeCommunityId(u1).orElseThrow());
+    }
+
+    @Test
+    void suspensionCannotBeShakenOffByLeaving() {
+        UUID other = anotherCommunity("ET in FR", "et-in-fr", "France", "FR", "FRA");
+        service.join(u1, other);
+        jdbc.update("UPDATE community_memberships SET status='SUSPENDED' WHERE user_id=?", u1);
+        assertEquals("MEMBERSHIP_SUSPENDED", assertThrows(ResponseStatusException.class,
+                () -> service.leave(u1, other)).getReason());
+        assertEquals("MEMBERSHIP_SUSPENDED", assertThrows(ResponseStatusException.class,
+                () -> service.join(u1, other)).getReason());
+    }
+
+    @Test
+    void removedMemberViewingTheCommunityIsSentHome() {
+        service.completeOnboarding(u1);
+        UUID other = anotherCommunity("ET in FR", "et-in-fr", "France", "FR", "FRA");
+        service.join(u1, other);
+        service.join(u2, other);
+        jdbc.update("UPDATE community_memberships SET role='COMMUNITY_ADMIN'"
+                + " WHERE user_id=? AND community_id=?", u2, other);
+        service.setActiveCommunity(u1, other);
+        service.removeMember(u2, other, u1);
+        assertEquals(community, api.activeCommunityId(u1).orElseThrow());
+    }
+
+    @Test
+    void membersOfADeactivatedCommunityCanStillMoveAndLeave() {
+        service.completeOnboarding(u1);
+        UUID other = anotherCommunity("ET in FR", "et-in-fr", "France", "FR", "FRA");
+        service.join(u1, other);
+        jdbc.update("UPDATE communities SET is_active=false WHERE id=?", community);
+        service.setActiveCommunity(u1, other);               // home is deactivated
+        assertEquals(other, api.activeCommunityId(u1).orElseThrow());
+    }
+
+    /** A second community of the test origin, in a new destination country. */
+    private UUID anotherCommunity(String name, String slug, String country, String iso2, String iso3) {
+        jdbc.update("INSERT INTO countries(name,iso2,iso3) VALUES(?,?,?)", country, iso2, iso3);
+        jdbc.update("INSERT INTO communities(name,slug,origin_country_id,destination_country_id)"
+                + " SELECT ?,?,?,id FROM countries WHERE iso2=?", name, slug, origin, iso2);
+        return jdbc.queryForObject("SELECT id FROM communities WHERE slug=?", UUID.class, slug);
     }
 
     @Test
@@ -472,7 +546,7 @@ class CommunityModuleIntegrationTest {
     }
 
     @Test
-    void countryChangesReconcileDefaultAndOriginMembershipsWithoutDeletingHistory() {
+    void countryChangesMoveTheHomeAndKeepEveryMembership() {
         jdbc.update("INSERT INTO countries(name,iso2,iso3) VALUES('France','FR','FRA')");
         UUID france = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='FR'", UUID.class);
         jdbc.update("INSERT INTO communities(name,slug,origin_country_id,destination_country_id)"
@@ -492,30 +566,236 @@ class CommunityModuleIntegrationTest {
         assertEquals("SECONDARY", api.membershipOf(u1, community).orElseThrow().membershipType());
         assertEquals("PRIMARY", api.membershipOf(u1, extended).orElseThrow().membershipType());
 
+        waivePreviousMove(u1);
         jdbc.update("UPDATE profiles SET origin_country_id=?,current_country_id=? WHERE id=?",
                 dest, dest, u1);
         countryChanges.onCountriesChanged(new IdentityApi.CountriesChangedEvent(
                 u1, origin, france, dest, dest));
         assertEquals(newDefault, identity.defaultCommunityId(u1).orElseThrow());
         assertEquals(newDefault, identity.activeCommunityId(u1).orElseThrow());
-        assertEquals("LEFT", api.membershipOf(u1, community).orElseThrow().status());
-        assertEquals("LEFT", api.membershipOf(u1, extended).orElseThrow().status());
+        // Communities of the old origin stay joined, now as secondary ones.
+        assertEquals("ACTIVE", api.membershipOf(u1, community).orElseThrow().status());
+        assertEquals("ACTIVE", api.membershipOf(u1, extended).orElseThrow().status());
+        assertEquals("SECONDARY", api.membershipOf(u1, extended).orElseThrow().membershipType());
         assertEquals("ACTIVE", api.membershipOf(u1, newDefault).orElseThrow().status());
         assertEquals("PRIMARY", api.membershipOf(u1, newDefault).orElseThrow().membershipType());
     }
 
     @Test
-    void leavingPrimaryMembershipClearsDefaultAndActiveSelection() {
+    void theHomeCanMoveOnlyOncePerWaitingPeriodUnlessSupportWaivesIt() {
+        UUID french = anotherCommunity("ET in FR", "et-in-fr", "France", "FR", "FRA");
+        UUID france = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='FR'", UUID.class);
         service.completeOnboarding(u1);
+
+        var before = homes.previewMove(u1, null, france);
+        assertTrue(before.homeChanges());
+        assertTrue(before.allowed());
+        assertEquals(community, before.currentHome().id());
+        assertEquals(french, before.newHome().id());
+        assertEquals(30, before.cooldownDays());
+
+        moveTo(u1, dest, france);
+        assertEquals(french, identity.defaultCommunityId(u1).orElseThrow());
+
+        var after = homes.previewMove(u1, null, dest);
+        assertFalse(after.allowed());
+        assertTrue(after.nextChangeAllowedAt().isAfter(java.time.Instant.now()));
+        assertEquals("COUNTRY_CHANGE_COOLDOWN", assertThrows(ResponseStatusException.class,
+                () -> moveTo(u1, france, dest)).getReason());
+        assertEquals(french, identity.defaultCommunityId(u1).orElseThrow());
+
+        UUID admin = user("admin");
+        assertThrows(ResponseStatusException.class,
+                () -> accessAdmin.waiveCountryChangeWait(u1, u1));
+        jdbc.update("INSERT INTO global_user_roles(user_id,role_key,scope_type)"
+                + " VALUES(?,'PLATFORM_ADMIN','GLOBAL')", admin);
+        assertEquals(1, accessAdmin.waiveCountryChangeWait(admin, u1));
+        moveTo(u1, france, dest);
         assertEquals(community, identity.defaultCommunityId(u1).orElseThrow());
-        assertEquals(community, identity.activeCommunityId(u1).orElseThrow());
-        assertEquals("PRIMARY", api.membershipOf(u1, community).orElseThrow().membershipType());
+    }
 
-        service.leave(u1, community);
+    @Test
+    void theProfileUpdateItselfIsRolledBackDuringTheWaitingPeriod() throws Exception {
+        anotherCommunity("ET in FR", "et-in-fr", "France", "FR", "FRA");
+        UUID france = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='FR'", UUID.class);
+        jdbc.update("UPDATE profiles SET username='mover', display_name='Mover',"
+                + " profile_completed_at=now() WHERE id=?", u1);
+        service.completeOnboarding(u1);
 
-        assertEquals("LEFT", api.membershipOf(u1, community).orElseThrow().status());
-        assertTrue(identity.activeCommunityId(u1).isEmpty());
+        mvc.perform(patch("/api/v1/me/profile").with(as(u1)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"currentCountryId\":\"" + france + "\"}")).andExpect(status().isOk());
+        mvc.perform(patch("/api/v1/me/profile").with(as(u1)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentCountryId\":\"" + dest + "\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("COUNTRY_CHANGE_COOLDOWN"));
+        assertEquals(france, jdbc.queryForObject(
+                "SELECT current_country_id FROM profiles WHERE id=?", UUID.class, u1));
+    }
+
+    @Test
+    void anUnfinishedProfileCannotHopBetweenHomes() throws Exception {
+        UUID french = anotherCommunity("ET in FR", "et-in-fr", "France", "FR", "FRA");
+        UUID france = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='FR'", UUID.class);
+        jdbc.update("UPDATE profiles SET display_name=NULL, profile_completed_at=NULL WHERE id=?", u1);
+        service.completeOnboarding(u1);
+
+        mvc.perform(patch("/api/v1/me/profile").with(as(u1)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"currentCountryId\":\"" + france + "\"}")).andExpect(status().isOk());
+        assertEquals(french, identity.defaultCommunityId(u1).orElseThrow());
+        mvc.perform(patch("/api/v1/me/profile").with(as(u1)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentCountryId\":\"" + dest + "\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("COUNTRY_CHANGE_COOLDOWN"));
+    }
+
+    @Test
+    void movingToAPairWithoutACommunityGivesUpTheHomeButKeepsReading() {
+        service.completeOnboarding(u1);
+        jdbc.update("INSERT INTO countries(name,iso2,iso3) VALUES('Italy','IT','ITA')");
+        UUID italy = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='IT'", UUID.class);
+
+        var preview = homes.previewMove(u1, null, italy);
+        assertTrue(preview.homeChanges());
+        assertEquals(null, preview.newHome());
+        moveTo(u1, dest, italy);
+
         assertTrue(identity.defaultCommunityId(u1).isEmpty());
+        assertEquals("SECONDARY", api.membershipOf(u1, community).orElseThrow().membershipType());
+        assertEquals(community, api.activeCommunityId(u1).orElseThrow());
+    }
+
+    @Test
+    void changingCountriesBeforeJoiningAnythingIsFreeAndJoinsNothing() {
+        anotherCommunity("ET in FR", "et-in-fr", "France", "FR", "FRA");
+        UUID france = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='FR'", UUID.class);
+        moveTo(u1, dest, france);
+        moveTo(u1, france, dest);
+        assertTrue(api.membershipsOf(u1).isEmpty());
+    }
+
+    @Test
+    void aPairWithoutACommunityStartsByReadingOthersAndIsToldWhenItsOwnOpens() throws Exception {
+        jdbc.update("INSERT INTO countries(name,iso2,iso3) VALUES('Italy','IT','ITA')");
+        UUID italy = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='IT'", UUID.class);
+        jdbc.update("UPDATE profiles SET current_country_id=? WHERE id=?", italy, u1);
+
+        mvc.perform(post("/api/v1/me/onboarding/read-only").with(as(u1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"communityIds\":[],\"notifyMe\":true}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/v1/me/onboarding/read-only").with(as(u1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"communityIds\":[\"" + community + "\"],\"notifyMe\":true}"))
+                .andExpect(status().isNoContent());
+
+        assertEquals(community, api.activeCommunityId(u1).orElseThrow());
+        assertTrue(identity.defaultCommunityId(u1).isEmpty());
+        assertEquals("PREMIUM_REQUIRED",
+                api.actionEligibility(u1, "EXTENDED_FEED_POST_PUBLISH").reason());
+        assertTrue(homes.isWaiting(u1));
+        assertEquals(0, homes.notifyOpenedCommunities());
+
+        jdbc.update("INSERT INTO communities(name,slug,origin_country_id,destination_country_id)"
+                + " VALUES('ET in IT','et-in-it',?,?)", origin, italy);
+        assertEquals(1, homes.notifyOpenedCommunities());
+        assertEquals(0, homes.notifyOpenedCommunities());       // told once
+        assertFalse(homes.isWaiting(u1));
+        assertEquals("ET in IT is now open", jdbc.queryForObject(
+                "SELECT title FROM notifications WHERE recipient_user_id=?", String.class, u1));
+        assertThrows(ResponseStatusException.class, () -> homes.joinWaitlist(u1));
+    }
+
+    @Test
+    void aPairWithACommunityCannotSkipItsHome() {
+        assertEquals("COMMUNITY_AVAILABLE", assertThrows(ResponseStatusException.class,
+                () -> homes.startWithoutHome(u1, List.of(community), false)).getReason());
+    }
+
+    /** What a profile update does: change the country, then tell the listener. */
+    private void moveTo(UUID userId, UUID from, UUID to) {
+        jdbc.update("UPDATE profiles SET current_country_id=? WHERE id=?", to, userId);
+        try {
+            countryChanges.onCountriesChanged(new IdentityApi.CountriesChangedEvent(
+                    userId, origin, from, origin, to));
+        } catch (ResponseStatusException e) {
+            // The real update shares the listener's transaction and rolls back.
+            jdbc.update("UPDATE profiles SET current_country_id=? WHERE id=?", from, userId);
+            throw e;
+        }
+    }
+
+    private void waivePreviousMove(UUID userId) {
+        jdbc.update("UPDATE community_country_changes SET waived_at=now() WHERE user_id=?", userId);
+    }
+
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor as(UUID userId) {
+        return authentication(new UsernamePasswordAuthenticationToken(
+                new DiasporumUserPrincipal(userId, UUID.randomUUID(), "c1@test.com", List.of()),
+                null, List.of()));
+    }
+
+    @Test
+    void aCommunitySharingNoCountryIsReadableButWithoutDatingOrItsMemberList() throws Exception {
+        jdbc.update("INSERT INTO countries(name,iso2,iso3) VALUES"
+                + "('Eritrea','ER','ERI'),('France','FR','FRA')");
+        jdbc.update("INSERT INTO communities(name,slug,origin_country_id,destination_country_id)"
+                + " SELECT 'ER in FR','er-in-fr',o.id,d.id FROM countries o, countries d"
+                + " WHERE o.iso2='ER' AND d.iso2='FR'");
+        jdbc.update("INSERT INTO communities(name,slug,origin_country_id,destination_country_id)"
+                + " SELECT 'ER in DE','er-in-de',id,? FROM countries WHERE iso2='ER'", dest);
+        UUID unrelated = jdbc.queryForObject("SELECT id FROM communities WHERE slug='er-in-fr'", UUID.class);
+        UUID neighbours = jdbc.queryForObject("SELECT id FROM communities WHERE slug='er-in-de'", UUID.class);
+        service.completeOnboarding(u1);
+        service.join(u1, neighbours);                       // shares the residence country
+        service.join(u2, unrelated);
+        jdbc.update("INSERT INTO user_follows(follower_user_id,followed_user_id) VALUES(?,?)", u1, u2);
+        service.join(u1, unrelated);
+        service.setActiveCommunity(u1, unrelated);
+
+        var context = api.activeContext(u1);
+        assertFalse(context.sharesCountry());
+        assertTrue(context.moduleEnabled("FEED"));
+        assertFalse(context.moduleEnabled("MATCHMAKING"));
+        assertTrue(api.context(u1, neighbours).sharesCountry());
+        assertTrue(api.context(u1, neighbours).moduleEnabled("MATCHMAKING"));
+        assertEquals("MEMBER_LIST_RESTRICTED", assertThrows(ResponseStatusException.class,
+                () -> service.members(u1, unrelated, 0, 20)).getReason());
+        assertEquals(1, service.members(u1, neighbours, 0, 20).size());
+        mvc.perform(get("/api/v1/communities/" + unrelated + "/members/" + u2).with(as(u1)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("MEMBER_LIST_RESTRICTED"));
+        mvc.perform(get("/api/v1/communities/" + unrelated + "/members/" + u1).with(as(u1)))
+                .andExpect(status().isOk());                // their own membership
+        var pulse = pulseService.pulse(u1, unrelated);
+        assertEquals(2, pulse.memberCount());
+        assertTrue(pulse.newMembers().isEmpty());
+        assertTrue(pulse.suggestedMembers().isEmpty());
+        var card = overviews.overviews(u1, List.of(unrelated)).get(0);
+        assertTrue(card.followedPreview().isEmpty());
+        assertEquals(0, card.followedCount());
+
+        // Its moderators still need the list.
+        jdbc.update("UPDATE community_memberships SET role='MODERATOR'"
+                + " WHERE user_id=? AND community_id=?", u1, unrelated);
+        assertEquals(2, service.members(u1, unrelated, 0, 20).size());
+    }
+
+    @Test
+    void theHomeCommunityCannotBeLeft() {
+        service.completeOnboarding(u1);
+
+        assertEquals("DEFAULT_COMMUNITY_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> service.leave(u1, community)).getReason());
+
+        assertEquals("ACTIVE", api.membershipOf(u1, community).orElseThrow().status());
+        assertEquals(community, identity.activeCommunityId(u1).orElseThrow());
+        assertEquals(community, identity.defaultCommunityId(u1).orElseThrow());
+    }
+
+    @Test
+    void joiningTheMatchingCommunityMakesItHome() {
+        service.join(u1, community);
+        assertEquals(community, identity.defaultCommunityId(u1).orElseThrow());
     }
 
     @Test
@@ -585,10 +865,16 @@ class CommunityModuleIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1));
         mvc.perform(delete("/api/v1/communities/" + community + "/membership")
+                        .with(asU1)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEFAULT_COMMUNITY_REQUIRED"));
+        UUID other = anotherCommunity("ET in FR", "et-in-fr", "France", "FR", "FRA");
+        mvc.perform(post("/api/v1/communities/" + other + "/join").with(asU1))
+                .andExpect(status().isOk());
+        mvc.perform(delete("/api/v1/communities/" + other + "/membership")
                         .with(asU1)).andExpect(status().isOk());
         mvc.perform(get("/api/v1/me/communities").with(asU1))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items.length()").value(0));
+                .andExpect(jsonPath("$.items.length()").value(1));
         mvc.perform(get("/api/v1/me/communities"))
                 .andExpect(status().isUnauthorized());
     }

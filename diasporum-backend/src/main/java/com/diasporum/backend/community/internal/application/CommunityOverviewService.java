@@ -26,8 +26,8 @@ import org.springframework.web.server.ResponseStatusException;
  *
  * <p>Privacy: the member count is an aggregate anyone signed in may see. Who is in
  * a community is not — the followed-people preview is filled only for communities
- * the viewer has joined (where the member list is already open to them), and never
- * includes blocked pairs or inactive accounts.
+ * whose member list is already open to the viewer, and never includes blocked
+ * pairs or inactive accounts.
  */
 @Service
 public class CommunityOverviewService {
@@ -40,8 +40,11 @@ public class CommunityOverviewService {
     private final SocialApi social;
     private final IdentityApi identity;
 
+    private final CommunityService communities;
+
     public CommunityOverviewService(JdbcTemplate jdbc, TaxonomyApi taxonomy, SocialApi social,
-            IdentityApi identity) {
+            IdentityApi identity, CommunityService communities) {
+        this.communities = communities;
         this.jdbc = jdbc;
         this.taxonomy = taxonomy;
         this.social = social;
@@ -76,7 +79,9 @@ public class CommunityOverviewService {
                 rs -> { counts.put(rs.getObject(1, UUID.class), rs.getInt(2)); }, array);
         Set<UUID> joined = new LinkedHashSet<>(jdbc.queryForList("SELECT community_id FROM community_memberships"
                 + " WHERE user_id=? AND status='ACTIVE' AND community_id=ANY(?::uuid[])", UUID.class, viewer, array));
-        Map<UUID, List<UUID>> followed = followedMembers(viewer, joined);
+        Set<UUID> listOpen = new LinkedHashSet<>(joined.stream()
+                .filter(id -> communities.seesMembers(viewer, id)).toList());
+        Map<UUID, List<UUID>> followed = followedMembers(viewer, listOpen);
 
         Map<UUID, Optional<CountryView>> countries = new HashMap<>();
         List<Overview> result = new ArrayList<>();
@@ -97,7 +102,7 @@ public class CommunityOverviewService {
         return result;
     }
 
-    /** People the viewer follows, per joined community; blocks and inactive accounts removed. */
+    /** People the viewer follows, per open community; blocks and inactive accounts removed. */
     private Map<UUID, List<UUID>> followedMembers(UUID viewer, Set<UUID> joined) {
         List<UUID> following = social.followingIds(viewer);
         if (joined.isEmpty() || following.isEmpty()) {

@@ -28,6 +28,7 @@ import { createCommunityApi } from "@/features/communities/services/community-ap
 import { createAuthApi } from "@/features/authentication/services/auth-api";
 import type { SessionState, OnboardingStep } from "./session-types";
 import { resolveOnboardingStep } from "./session-types";
+import { setViewingAll } from "./feed-scope";
 import type { UpdateProfileRequest } from "@/features/profile/types/profile-types";
 import { ApiError } from "@/core/api/api-error";
 
@@ -172,14 +173,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const joinCommunity = useCallback(
     async (communityId: string) => {
       await communityApi.join(communityId);
-      await refresh();
+      // Reload in place: joining changes nothing on screen, so no loading
+      // screen, which would remount the app and drop the caller's state.
+      await load();
     },
-    [communityApi, refresh],
+    [communityApi, load],
   );
 
   const setActiveCommunity = useCallback(
     async (communityId: string) => {
       await communityApi.setActiveCommunity(communityId);
+      // Choosing one community ends the all-communities view.
+      setViewingAll(false);
       await refresh();
     },
     [communityApi, refresh],

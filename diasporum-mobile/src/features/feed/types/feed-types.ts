@@ -316,6 +316,8 @@ export interface FeedPayload extends Record<string, unknown> {
   poll?: Poll;
   /** Typed event summary on EVENT_REFERENCE items. */
   event?: EventSummary;
+  /** In the all-communities feed: the community the item reached the viewer through. */
+  viaCommunity?: { id: string; name: string };
 }
 
 export interface CreatePollRequest {

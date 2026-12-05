@@ -1,6 +1,6 @@
 /**
  * Onboarding completion — "You're in the right place".
- * Creates the default community membership via POST /me/onboarding/complete
+ * Creates the home community membership via POST /me/onboarding/complete
  * (idempotent, backend-authoritative) on mount, then celebrates the join and
  * hands off to the main app or to Edit profile for optional personalisation.
  */
@@ -31,7 +31,7 @@ export default function CompleteScreen() {
   const theme = useTheme();
   const { height } = useWindowDimensions();
   const { apiClient, refresh } = useSession();
-  const { dest } = useLocalSearchParams<{ dest?: string }>();
+  const { dest, also } = useLocalSearchParams<{ dest?: string; also?: string }>();
 
   const [result, setResult] = useState<OnboardingCompleteResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -43,7 +43,13 @@ export default function CompleteScreen() {
     setLoading(true);
     setError(null);
     try {
-      setResult(await createCommunityApi(apiClient).completeOnboarding());
+      const api = createCommunityApi(apiClient);
+      const completed = await api.completeOnboarding();
+      // Optional extras: one that fails can still be joined later from Communities.
+      await Promise.all(
+        (also ? also.split(',') : []).map((id) => Promise.resolve(api.join(id)).catch(() => {})),
+      );
+      setResult(completed);
     } catch (err) {
       setError(
         ApiError.isApiError(err) && err.httpStatus === 404
@@ -53,7 +59,7 @@ export default function CompleteScreen() {
     } finally {
       setLoading(false);
     }
-  }, [apiClient]);
+  }, [apiClient, also]);
 
   useEffect(() => {
     if (started.current) return;
@@ -64,7 +70,7 @@ export default function CompleteScreen() {
   async function leave(to: 'home' | 'profile') {
     setLeaving(to);
     try {
-      // Refresh so the app lands on the new active community.
+      // Refresh so the app lands on the home community.
       await refresh();
     } finally {
       router.replace((to === 'home' ? '/(app)/(tabs)' : '/(app)/profile/edit') as never);

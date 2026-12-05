@@ -652,6 +652,11 @@ public class MessagingService {
         return new DmPolicy(direct, requestsAllowed);
     }
 
+    /**
+     * A community both belong to counts only if it shares an origin or residence
+     * country with each of them: joining an unrelated one, which anyone can,
+     * must not open a direct line to its members.
+     */
     private boolean shareCommunity(UUID a, UUID b) {
         var mine = community.membershipsOf(a).stream()
                 .filter(m -> "ACTIVE".equals(m.status()))
@@ -659,7 +664,9 @@ public class MessagingService {
                 .collect(java.util.stream.Collectors.toSet());
         return community.membershipsOf(b).stream()
                 .filter(m -> "ACTIVE".equals(m.status()))
-                .anyMatch(m -> mine.contains(m.communityId()));
+                .map(CommunityApi.MembershipView::communityId)
+                .anyMatch(id -> mine.contains(id) && community.sharesCountry(a, id)
+                        && community.sharesCountry(b, id));
     }
 
     /**

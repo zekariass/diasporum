@@ -25,7 +25,9 @@ import { ApiError } from "@/core/api/api-error";
 import { isCommunityModuleEnabled } from "@/core/session/community-capabilities";
 import { FEATURE_FLAGS } from "@/core/config/feature-flags";
 import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
+import { JoinedSheet } from "../components/joined-sheet";
 import { createCommunityApi } from "../services/community-api";
+import { sharesCountry } from "../utils/shared-country";
 import { useCommunityOverviews } from "../hooks/use-community-overviews";
 import type { CommunityView } from "../types/community-types";
 import { summaryLine } from "../utils/community-format";
@@ -43,7 +45,7 @@ const FILTERS: { key: Filter; label: string; icon: "location-outline" | "globe-o
 export default function DiscoverScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const { apiClient, session, joinCommunity } = useSession();
+  const { apiClient, session, joinCommunity, setActiveCommunity } = useSession();
   const { openCommunity } = useNavigationDrawers();
   const [available, setAvailable] = useState<CommunityView[]>([]);
   const [details, setDetails] = useState<Map<string, CommunityView>>(new Map());
@@ -54,6 +56,7 @@ export default function DiscoverScreen() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("ALL");
   const [showAll, setShowAll] = useState(false);
+  const [welcome, setWelcome] = useState<{ id: string; name: string } | null>(null);
   const searchRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const load = useCallback(async () => {
@@ -92,20 +95,32 @@ export default function DiscoverScreen() {
     const detail = details.get(c.id) ?? c;
     if (filter === "NEAR") return detail.destinationCountryId === current;
     if (filter === "ORIGIN") return detail.originCountryId === origin;
-    return true;
+    // Communities sharing neither country are not suggested, only searchable.
+    return q !== "" || sharesCountry(detail, session?.profile);
   });
   const shown = showAll || q !== "" ? suggested : suggested.slice(0, SUGGESTION_PREVIEW);
   const { byId } = useCommunityOverviews(shown.slice(0, 50).map((c) => c.id), !loading);
 
   const open = (id: string) => router.push(`/(app)/community/${id}` as never);
 
-  async function join(id: string) {
+  async function view(id: string) {
+    setWelcome(null);
+    setActionError(null);
+    try {
+      await setActiveCommunity(id);
+      router.navigate("/(app)/(tabs)" as never);
+    } catch (err) {
+      setActionError(ApiError.isApiError(err) ? err.userMessage : "Couldn't switch community.");
+    }
+  }
+
+  async function join(id: string, name: string) {
     if (busyId) return;
     setBusyId(id);
     setActionError(null);
     try {
       await joinCommunity(id);
-      open(id);
+      setWelcome({ id, name });
     } catch (err) {
       setActionError(ApiError.isApiError(err) ? err.userMessage : "Couldn't join the community.");
     } finally {
@@ -204,7 +219,7 @@ export default function DiscoverScreen() {
                       key={c.id}
                       onPress={() => open(c.id)}
                       accessibilityRole="button"
-                      accessibilityLabel={isActive ? `${c.name}, browsing` : c.name}
+                      accessibilityLabel={isActive ? `${c.name}, viewing` : c.name}
                       style={[styles.pill, { borderColor: isActive ? theme.brand : theme.border }]}
                     >
                       <Avatar name={c.name} userId={c.id} size={32} />
@@ -250,7 +265,7 @@ export default function DiscoverScreen() {
                           ) : null}
                         </View>
                         <Pressable
-                          onPress={() => void join(c.id)}
+                          onPress={() => void join(c.id, c.name)}
                           disabled={busyId !== null}
                           accessibilityRole="button"
                           accessibilityLabel="Join"
@@ -275,9 +290,11 @@ export default function DiscoverScreen() {
             </View>
           ) : null}
 
-          {joined.length === 0 && suggested.length === 0 ? (
+          {suggested.length === 0 && (joined.length === 0 || (filter === "ALL" && q === "")) ? (
             <ThemedText style={styles.empty} themeColor="textSecondary">
-              {q || filter !== "ALL" ? "No communities match your search." : "No communities found for your origin country yet."}
+              {q || filter !== "ALL"
+                ? "No communities match your search."
+                : "No other communities share your countries. Search to find the rest."}
             </ThemedText>
           ) : null}
 
@@ -299,7 +316,7 @@ export default function DiscoverScreen() {
                     disabled={!enabled}
                     accessibilityRole="button"
                     accessibilityLabel={entry.label}
-                    accessibilityHint={enabled ? undefined : "Not available in your active community"}
+                    accessibilityHint={enabled ? undefined : "Not available in the community you\u2019re viewing"}
                     accessibilityState={{ disabled: !enabled }}
                     style={[styles.exploreCard, { borderColor: theme.border }, !enabled && styles.disabled]}
                   >
@@ -314,6 +331,7 @@ export default function DiscoverScreen() {
             </View>
           </View>
         </ScrollView>
+        <JoinedSheet community={welcome} onClose={() => setWelcome(null)} onView={(id) => void view(id)} />
       </SafeAreaView>
     </ThemedView>
   );

@@ -1,6 +1,6 @@
 /**
  * Friendly full-screen state for a feature that is switched off in the
- * active community. Replaces the generic "Something went wrong" dead end.
+ * community being viewed. Replaces the generic "Something went wrong" dead end.
  */
 import React from "react";
 import { StyleSheet, View } from "react-native";
@@ -33,7 +33,7 @@ export function UnavailableState({
         {feature ? `${feature} isn't available here` : "Not available here"}
       </ThemedText>
       <ThemedText type="small" themeColor="textSecondary" style={styles.message}>
-        This feature isn&apos;t turned on for your active community. Switch
+        This feature isn&apos;t turned on for the community you&apos;re viewing. Switch
         communities or head back to something that is.
       </ThemedText>
       <View style={styles.actions}>

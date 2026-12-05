@@ -83,6 +83,9 @@ export interface CommunityAccessContext {
   readonly originCountryId: string;
   readonly destinationCountryId: string;
   readonly modules: Partial<Record<CommunityModuleKey, boolean>>;
+  /** False when it matches neither the viewer's origin nor residence country:
+   *  dating and the member list are then closed. */
+  readonly sharesCountry?: boolean;
 }
 
 /** GET /api/v1/communities/my-access. */
@@ -148,6 +151,22 @@ export interface CommunityActionEligibility {
   readonly availableCredits: number | null;
   readonly source: string;
   readonly reason: string;
+}
+
+export interface CommunityRef {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** GET /api/v1/me/community-move — what saving a pair of countries does to the
+ *  home community. A null home means posting needs Premium everywhere. */
+export interface HomeMovePreview {
+  readonly homeChanges: boolean;
+  readonly currentHome: CommunityRef | null;
+  readonly newHome: CommunityRef | null;
+  readonly allowed: boolean;
+  readonly nextChangeAllowedAt: string | null;
+  readonly cooldownDays: number;
 }
 
 export interface CommunityCountry {

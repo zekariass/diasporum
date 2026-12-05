@@ -44,6 +44,11 @@ public class CommunityApiImpl implements CommunityApi {
     }
 
     @Override
+    public boolean sharesCountry(UUID userId, UUID communityId) {
+        return service.sharesCountry(userId, communityId);
+    }
+
+    @Override
     public Optional<UUID> activeCommunityId(UUID userId) {
         return service.activeCommunityId(userId);
     }

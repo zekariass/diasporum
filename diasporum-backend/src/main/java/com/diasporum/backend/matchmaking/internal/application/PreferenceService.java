@@ -41,8 +41,12 @@ public class PreferenceService {
     @Transactional(readOnly = true)
     public PreferenceView preferences(UUID actor) {
         access.requireAdult(actor);
-        return repository.preferences(actor).orElseThrow(
+        var stored = repository.preferences(actor).orElseThrow(
                 () -> MatchmakingSupport.notFound("MATCHMAKING_PREFERENCES_NOT_FOUND"));
+        // A selection that no longer shares a country is dropped, so that saving
+        // the preferences again is not refused because of it.
+        return stored.withCommunities(stored.communityIds().stream()
+                .filter(id -> community.sharesCountry(actor, id)).toList());
     }
 
     @Transactional

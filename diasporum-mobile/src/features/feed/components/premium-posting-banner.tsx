@@ -1,6 +1,6 @@
 /**
  * PremiumPostingBanner (Figma "Community Feed" restriction + reply-only row).
- * Shown while browsing an extended (non-default) community without an active
+ * Shown while viewing a community other than home without an active
  * subscription: reading and replying are free, posting needs Premium.
  */
 import React, { useEffect, useState } from "react";
@@ -40,7 +40,7 @@ export function useLacksPremium(enabled: boolean): boolean {
   return enabled && lacks;
 }
 
-/** @param extended overrides "is the browsed community extended" on a community page. */
+/** @param extended overrides "is the viewed community not home" on a community page. */
 export function PremiumPostingBanner({ extended: forThisCommunity }: { extended?: boolean } = {}) {
   const theme = useTheme();
   const router = useRouter();
@@ -56,8 +56,8 @@ export function PremiumPostingBanner({ extended: forThisCommunity }: { extended?
         <View style={styles.copy}>
           <ThemedText style={TextStyles.name}>Posting here needs Premium</ThemedText>
           <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
-            You can read and reply in every community you join. Posting outside
-            your default community is included with Premium.
+            You can read and reply in every community you join. Posting is free in
+            your home community; elsewhere it is included with Premium.
           </ThemedText>
           <Pressable
             onPress={() => router.push("/(app)/billing/plans" as never)}

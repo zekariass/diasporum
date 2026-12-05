@@ -28,9 +28,9 @@ export function communityActionEligibilityMessage(
     case "FEATURE_NOT_ENTITLED":
       return "This action is not configured for your current plan.";
     case "COMMUNITY_MODULE_NOT_AVAILABLE":
-      return "This action is not available in your active community.";
+      return "This action is not available in the community you\u2019re viewing.";
     default:
-      return "This action is currently unavailable in your active community.";
+      return "This action is currently unavailable in the community you\u2019re viewing.";
   }
 }
 

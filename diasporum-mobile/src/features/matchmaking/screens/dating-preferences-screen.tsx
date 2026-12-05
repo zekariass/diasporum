@@ -245,7 +245,7 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
                         <View style={styles.flex}>
                           <ThemedText style={TextStyles.name} numberOfLines={1}>{c.name}</ThemedText>
                           <ThemedText style={TextStyles.caption} themeColor="textSecondary">
-                            {c.isDefault ? "Default community" : "Joined"}
+                            {c.isDefault ? "Home community" : "Joined"}
                           </ThemedText>
                         </View>
                         <View style={[styles.check, on

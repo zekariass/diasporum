@@ -291,7 +291,7 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
       joined.map((community) => ({
         id: community.id,
         label: community.name,
-        sublabel: community.isDefault ? "Default community" : "Joined",
+        sublabel: community.isDefault ? "Home community" : "Joined",
       })),
     [joined],
   );

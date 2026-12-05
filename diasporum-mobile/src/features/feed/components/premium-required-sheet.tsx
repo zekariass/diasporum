@@ -14,7 +14,7 @@ import { TextStyles } from "@/shared/theme/text-styles";
 
 const PERKS = [
   "Post to any joined community, or several at once",
-  "A monthly allowance for posting outside your default community",
+  "A monthly allowance for posting outside your home community",
   "Manage or cancel your plan any time",
 ];
 
@@ -50,7 +50,7 @@ export function PremiumRequiredSheet({ visible, communityName, monthlyPrice, onS
             Post in every community you join
           </ThemedText>
           <ThemedText style={[TextStyles.secondary, styles.center]} themeColor="textSecondary">
-            Reading and replying is always free. Premium lets you post outside your default
+            Reading and replying is always free. Premium lets you post outside your home
             community.
           </ThemedText>
           <View style={styles.perks}>

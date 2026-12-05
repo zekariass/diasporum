@@ -10,6 +10,7 @@ const TARGET_ROUTES: Record<string, (id: string) => string> = {
   FEED_POST: (id) => `/(app)/posts/${id}`,
   CONVERSATION: (id) => `/(app)/messages/${id}`,
   EVENT: (id) => `/(app)/events/${id}`,
+  COMMUNITY: (id) => `/(app)/community/${id}`,
   MATCHMAKING_MATCH: () => "/(app)/matchmaking/matches",
 };
 

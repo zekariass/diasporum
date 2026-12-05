@@ -3809,8 +3809,12 @@ BEGIN
     IF v_user_origin IS NULL THEN
         RAISE EXCEPTION 'User must have a completed profile to join a community' USING ERRCODE = '23514';
     END IF;
+    -- Giving up a home in a community that has since been deactivated is allowed.
     IF NOT COALESCE(v_community_active, false) THEN
-        RAISE EXCEPTION 'Community must be active' USING ERRCODE = '23514';
+        IF NOT (TG_OP = 'UPDATE' AND NEW.membership_type = 'SECONDARY'
+                AND NEW.community_id = OLD.community_id) THEN
+            RAISE EXCEPTION 'Community must be active' USING ERRCODE = '23514';
+        END IF;
     END IF;
 
     -- PRIMARY membership must match user origin + current country
@@ -4617,14 +4621,20 @@ CREATE FUNCTION public.validate_user_settings_community_membership() RETURNS tri
     LANGUAGE plpgsql
     AS $$
 BEGIN
-    IF NEW.default_community_id IS NOT NULL AND NOT EXISTS (
+    IF NEW.default_community_id IS NOT NULL
+       AND (TG_OP = 'INSERT' OR NEW.user_id <> OLD.user_id
+            OR NEW.default_community_id IS DISTINCT FROM OLD.default_community_id)
+       AND NOT EXISTS (
         SELECT 1 FROM community_memberships cm JOIN communities c ON c.id=cm.community_id
         WHERE cm.user_id=NEW.user_id AND cm.community_id=NEW.default_community_id
           AND cm.status='ACTIVE' AND c.is_active=true
     ) THEN
         RAISE EXCEPTION 'Default community must be an active membership' USING ERRCODE='23514';
     END IF;
-    IF NEW.active_community_id IS NOT NULL AND NOT EXISTS (
+    IF NEW.active_community_id IS NOT NULL
+       AND (TG_OP = 'INSERT' OR NEW.user_id <> OLD.user_id
+            OR NEW.active_community_id IS DISTINCT FROM OLD.active_community_id)
+       AND NOT EXISTS (
         SELECT 1 FROM community_memberships cm JOIN communities c ON c.id=cm.community_id
         WHERE cm.user_id=NEW.user_id AND cm.community_id=NEW.active_community_id
           AND cm.status='ACTIVE' AND c.is_active=true
@@ -6396,6 +6406,23 @@ CREATE TABLE public.communities (
 
 
 --
+-- Name: community_country_changes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.community_country_changes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid NOT NULL,
+    previous_origin_country_id uuid,
+    previous_current_country_id uuid,
+    origin_country_id uuid,
+    current_country_id uuid,
+    changed_at timestamp with time zone DEFAULT now() NOT NULL,
+    waived_at timestamp with time zone,
+    waived_by uuid
+);
+
+
+--
 -- Name: community_help_posts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -6456,6 +6483,19 @@ CREATE TABLE public.community_memberships (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     membership_type text DEFAULT 'SECONDARY'::text NOT NULL,
     CONSTRAINT community_memberships_membership_type_check CHECK ((membership_type = ANY (ARRAY['PRIMARY'::text, 'SECONDARY'::text])))
+);
+
+
+--
+-- Name: community_waitlist; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.community_waitlist (
+    user_id uuid NOT NULL,
+    origin_country_id uuid NOT NULL,
+    destination_country_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    notified_at timestamp with time zone
 );
 
 
@@ -13678,6 +13718,14 @@ ALTER TABLE ONLY public.communities
 
 
 --
+-- Name: community_country_changes community_country_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.community_country_changes
+    ADD CONSTRAINT community_country_changes_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: community_help_posts community_help_posts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -13699,6 +13747,14 @@ ALTER TABLE ONLY public.community_memberships
 
 ALTER TABLE ONLY public.community_memberships
     ADD CONSTRAINT community_memberships_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: community_waitlist community_waitlist_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.community_waitlist
+    ADD CONSTRAINT community_waitlist_pkey PRIMARY KEY (user_id);
 
 
 --
@@ -17631,6 +17687,13 @@ CREATE INDEX ix_communities_origin_active ON public.communities USING btree (ori
 
 
 --
+-- Name: ix_community_country_changes_user; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_community_country_changes_user ON public.community_country_changes USING btree (user_id, changed_at DESC) WHERE (waived_at IS NULL);
+
+
+--
 -- Name: ix_community_help_open_kind_expiry; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -17642,6 +17705,13 @@ CREATE INDEX ix_community_help_open_kind_expiry ON public.community_help_posts U
 --
 
 CREATE INDEX ix_community_help_status_expiry ON public.community_help_posts USING btree (help_status, expires_at, post_id);
+
+
+--
+-- Name: ix_community_waitlist_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_community_waitlist_pending ON public.community_waitlist USING btree (origin_country_id, destination_country_id) WHERE (notified_at IS NULL);
 
 
 --
@@ -24177,6 +24247,54 @@ ALTER TABLE ONLY public.communities
 
 
 --
+-- Name: community_country_changes community_country_changes_current_country_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.community_country_changes
+    ADD CONSTRAINT community_country_changes_current_country_id_fkey FOREIGN KEY (current_country_id) REFERENCES public.countries(id) ON DELETE SET NULL;
+
+
+--
+-- Name: community_country_changes community_country_changes_origin_country_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.community_country_changes
+    ADD CONSTRAINT community_country_changes_origin_country_id_fkey FOREIGN KEY (origin_country_id) REFERENCES public.countries(id) ON DELETE SET NULL;
+
+
+--
+-- Name: community_country_changes community_country_changes_previous_current_country_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.community_country_changes
+    ADD CONSTRAINT community_country_changes_previous_current_country_id_fkey FOREIGN KEY (previous_current_country_id) REFERENCES public.countries(id) ON DELETE SET NULL;
+
+
+--
+-- Name: community_country_changes community_country_changes_previous_origin_country_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.community_country_changes
+    ADD CONSTRAINT community_country_changes_previous_origin_country_id_fkey FOREIGN KEY (previous_origin_country_id) REFERENCES public.countries(id) ON DELETE SET NULL;
+
+
+--
+-- Name: community_country_changes community_country_changes_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.community_country_changes
+    ADD CONSTRAINT community_country_changes_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: community_country_changes community_country_changes_waived_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.community_country_changes
+    ADD CONSTRAINT community_country_changes_waived_by_fkey FOREIGN KEY (waived_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
 -- Name: community_help_posts community_help_posts_post_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -24198,6 +24316,30 @@ ALTER TABLE ONLY public.community_memberships
 
 ALTER TABLE ONLY public.community_memberships
     ADD CONSTRAINT community_memberships_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: community_waitlist community_waitlist_destination_country_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.community_waitlist
+    ADD CONSTRAINT community_waitlist_destination_country_id_fkey FOREIGN KEY (destination_country_id) REFERENCES public.countries(id) ON DELETE CASCADE;
+
+
+--
+-- Name: community_waitlist community_waitlist_origin_country_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.community_waitlist
+    ADD CONSTRAINT community_waitlist_origin_country_id_fkey FOREIGN KEY (origin_country_id) REFERENCES public.countries(id) ON DELETE CASCADE;
+
+
+--
+-- Name: community_waitlist community_waitlist_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.community_waitlist
+    ADD CONSTRAINT community_waitlist_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 
 --

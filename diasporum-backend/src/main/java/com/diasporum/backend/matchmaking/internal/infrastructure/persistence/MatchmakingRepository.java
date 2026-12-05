@@ -149,13 +149,17 @@ public class MatchmakingRepository {
 
     /**
      * True for a membership row {@code cm} that puts its owner in that community's
-     * dating pool: an ACTIVE membership of an active community which the owner
-     * selected for dating, or, when none of their selections is still a live
-     * membership, their active community (DAT-03). Visibility therefore follows the
-     * owner's own choice, and A can find B only where B can find A.
+     * dating pool: an ACTIVE membership of an active community sharing the owner's
+     * origin or residence country, which the owner selected for dating, or, when
+     * none of their selections still qualifies, their active community (DAT-03).
+     * Visibility therefore follows the owner's own choice, and A can find B only
+     * where B can find A.
      */
     private static final String IN_DATING_POOL = "cm.status='ACTIVE'"
-            + " AND EXISTS(SELECT 1 FROM communities c WHERE c.id=cm.community_id AND c.is_active)"
+            + " AND EXISTS(SELECT 1 FROM communities c JOIN profiles p ON p.id=cm.user_id"
+            + " WHERE c.id=cm.community_id AND c.is_active"
+            + " AND (c.origin_country_id=p.origin_country_id"
+            + " OR c.destination_country_id=p.current_country_id))"
             + " AND (EXISTS(SELECT 1 FROM matchmaking_preference_communities pc"
             + " WHERE pc.user_id=cm.user_id AND pc.community_id=cm.community_id)"
             + " OR (EXISTS(SELECT 1 FROM user_settings us WHERE us.user_id=cm.user_id"
@@ -163,6 +167,10 @@ public class MatchmakingRepository {
             + " AND NOT EXISTS(SELECT 1 FROM matchmaking_preference_communities pc"
             + " JOIN community_memberships live ON live.community_id=pc.community_id"
             + " AND live.user_id=pc.user_id AND live.status='ACTIVE'"
+            + " JOIN communities lc ON lc.id=pc.community_id"
+            + " JOIN profiles lp ON lp.id=pc.user_id"
+            + " AND (lc.origin_country_id=lp.origin_country_id"
+            + " OR lc.destination_country_id=lp.current_country_id)"
             + " WHERE pc.user_id=cm.user_id)))";
 
     /**

@@ -340,10 +340,37 @@ describe("Onboarding community (step 5)", () => {
     });
   });
 
-  it("offers a way back when no community exists for the pair", async () => {
-    mockClient.get.mockRejectedValue(ApiError.fromHttpResponse(404, { code: "NOT_FOUND" }));
+  it("lets a pair without a community start by reading others", async () => {
+    mockClient.get.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/me/community-preview")
+        throw ApiError.fromHttpResponse(404, { code: "COMMUNITY_NOT_FOUND" });
+      return { items: [{ id: "c9", name: "Ethiopians in Germany", description: null, active: true }] };
+    });
+    mockClient.post.mockResolvedValue(undefined);
+    mockRefresh.mockResolvedValue(undefined);
     await wrap(<CommunityPreviewScreen />);
-    expect(await screen.findByText(/don't have a community/)).toBeTruthy();
+    expect(await screen.findByText("No community for you here yet")).toBeTruthy();
+    expect(screen.getByLabelText("Start reading").props.accessibilityState.disabled).toBe(true);
+
+    await fireEvent.press(await screen.findByLabelText("Ethiopians in Germany"));
+    await fireEvent.press(screen.getByLabelText("Start reading"));
+    await waitFor(() =>
+      expect(mockClient.post).toHaveBeenCalledWith(
+        "/api/v1/me/onboarding/read-only",
+        { communityIds: ["c9"], notifyMe: true },
+        { authenticated: true },
+      ),
+    );
+    expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/(tabs)");
+  });
+
+  it("offers a way back when no community exists for the pair", async () => {
+    mockClient.get.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/me/community-preview") throw ApiError.fromHttpResponse(404, { code: "COMMUNITY_NOT_FOUND" });
+      return { items: [] };
+    });
+    await wrap(<CommunityPreviewScreen />);
+    expect(await screen.findByText("No community for you here yet")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Edit my details"));
     expect(mockRouter.replace).toHaveBeenCalledWith("/(onboarding)/details");
   });

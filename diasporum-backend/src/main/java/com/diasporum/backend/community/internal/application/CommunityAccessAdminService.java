@@ -87,6 +87,19 @@ public class CommunityAccessAdminService {
                 communityId, active ? "ACTIVE" : "INACTIVE", active);
     }
 
+    /** Support override: lets a member who picked the wrong countries move again
+     * without waiting. Returns how many recorded moves stopped counting. */
+    @Transactional
+    public int waiveCountryChangeWait(UUID actor, UUID userId) {
+        requireGlobalAdmin(actor);
+        int waived = jdbc.update("UPDATE community_country_changes SET waived_at=now(),"
+                + "waived_by=? WHERE user_id=? AND waived_at IS NULL", actor, userId);
+        jdbc.update("INSERT INTO audit_logs(actor_user_id,actor_type,action_key,target_type,"
+                        + "target_id,metadata) VALUES(?,'USER','COUNTRY_CHANGE_WAIT_WAIVED','USER',?,"
+                        + "jsonb_build_object('waived',?))", actor, userId, waived);
+        return waived;
+    }
+
     private void validateScope(UUID countryId, UUID communityId) {
         if (countryId != null && communityId != null) {
             throw bad("INVALID_CONFIGURATION_SCOPE");

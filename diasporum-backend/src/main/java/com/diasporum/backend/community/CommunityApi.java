@@ -25,6 +25,10 @@ public interface CommunityApi {
 
     int activeMemberCount(UUID communityId);
 
+    /** Whether the community shares the user's origin or residence country; dating
+     * and the member list are open only in such communities. */
+    boolean sharesCountry(UUID userId, UUID communityId);
+
     /** The user's persisted active community selection, if set. */
     Optional<UUID> activeCommunityId(UUID userId);
 
@@ -77,7 +81,7 @@ public interface CommunityApi {
 
     record CommunityContext(UUID communityId, String communityName,
             String accessType, UUID originCountryId, UUID destinationCountryId,
-            Map<String, Boolean> modules, String membershipType) {
+            Map<String, Boolean> modules, String membershipType, boolean sharesCountry) {
 
         public boolean isDefault() {
             return "DEFAULT".equals(accessType);

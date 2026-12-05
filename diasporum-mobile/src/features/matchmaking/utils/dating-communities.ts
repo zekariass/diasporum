@@ -1,6 +1,7 @@
 /**
- * Dating communities: only communities the member has joined can be chosen, and
- * the choice decides both whose profiles appear and where their own appears.
+ * Dating communities: only communities the member has joined, and that share
+ * their origin or residence country, can be chosen. The choice decides both
+ * whose profiles appear and where their own appears.
  * With nothing chosen the backend uses the active community.
  */
 import type { SessionState } from "@/core/session/session-types";
@@ -27,7 +28,7 @@ export function joinedCommunities(session: SessionLike): DatingCommunity[] {
   );
   const defaultId = session?.access?.defaultCommunityId;
   return (session?.access?.communities ?? [])
-    .filter((c) => member.has(c.communityId))
+    .filter((c) => member.has(c.communityId) && c.sharesCountry !== false)
     .map((c) => ({ id: c.communityId, name: c.communityName, isDefault: c.communityId === defaultId }))
     .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name));
 }

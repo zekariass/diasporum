@@ -53,7 +53,7 @@ export function communitySubLabel(community: CommunityRef): string | null {
   if (community.description?.trim()) return community.description.trim();
   if (community.accessType != null) {
     return community.accessType === "DEFAULT"
-      ? "Default community"
+      ? "Home community"
       : "Extended community";
   }
   const match = community.slug?.match(SLUG_PATTERN);

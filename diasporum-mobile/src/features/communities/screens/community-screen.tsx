@@ -32,7 +32,10 @@ import { Avatar } from "@/shared/components/social/avatar";
 import { BorderRadius, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { FollowedFacepile } from "../components/followed-facepile";
+import { JoinedSheet } from "../components/joined-sheet";
 import { useCommunityOverviews } from "../hooks/use-community-overviews";
+import { postingRule } from "../utils/posting-rule";
+import { sharesCountry } from "../utils/shared-country";
 import { useCommunityPosts } from "../hooks/use-community-posts";
 import { createCommunityApi } from "../services/community-api";
 import { membersLabel, routeLabel, summaryLine } from "../utils/community-format";
@@ -57,11 +60,18 @@ export default function CommunityScreen() {
   const { apiClient, session, joinCommunity, setActiveCommunity, refresh } = useSession();
   const communityApi = useMemo(() => createCommunityApi(apiClient), [apiClient]);
 
-  const joined = (session?.memberships ?? []).some((m) => m.communityId === id);
+  const membership = (session?.memberships ?? []).find((m) => m.communityId === id);
+  const joined = membership != null;
+  // Moderators keep the member list; the server applies the same rule.
+  const membersClosed =
+    session?.access?.communities?.find((c) => c.communityId === id)?.sharesCountry === false &&
+    membership?.role !== "MODERATOR" &&
+    membership?.role !== "COMMUNITY_ADMIN";
   const defaultId = session?.access?.defaultCommunityId ?? null;
   const isDefault = id === defaultId;
   const isBrowsing = id === session?.activeCommunityId;
-  const extended = joined && defaultId != null && !isDefault;
+  // Everything but the home community needs Premium to post, home or no home.
+  const extended = joined && session?.access != null && !isDefault;
   const needsPremium = useLacksPremium(extended);
 
   const ids = useMemo(() => [id], [id]);
@@ -69,6 +79,7 @@ export default function CommunityScreen() {
   const overview = byId.get(id);
   const [tab, setTab] = useState<Tab>("POSTS");
   const [menu, setMenu] = useState(false);
+  const [welcome, setWelcome] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const posts = useCommunityPosts(id, joined);
@@ -84,7 +95,7 @@ export default function CommunityScreen() {
         .then((p) => !cancelled && setEvents(p.items))
         .catch(() => !cancelled && setEvents([]));
     }
-    if (tab === "MEMBERS" && members == null) {
+    if (tab === "MEMBERS" && members == null && !membersClosed) {
       createExploreApi(apiClient)
         .communityMembers(id)
         .then((p) => !cancelled && setMembers(p.items))
@@ -93,7 +104,7 @@ export default function CommunityScreen() {
     return () => {
       cancelled = true;
     };
-  }, [apiClient, id, joined, tab, events, members]);
+  }, [apiClient, id, joined, tab, events, members, membersClosed]);
 
   const run = useCallback(
     async (work: () => Promise<unknown>, failure: string) => {
@@ -114,6 +125,7 @@ export default function CommunityScreen() {
     run(async () => {
       await joinCommunity(id);
       reloadOverview();
+      setWelcome(true);
     }, "Couldn't join");
   const browse = () =>
     run(async () => {
@@ -139,6 +151,9 @@ export default function CommunityScreen() {
   };
 
   const name = overview?.name ?? "Community";
+  const wouldBeHome =
+    overview?.origin?.id === session?.profile?.originCountryId &&
+    overview?.destination?.id === session?.profile?.currentCountryId;
   const rows: Row[] = !joined
     ? []
     : tab === "POSTS"
@@ -192,6 +207,19 @@ export default function CommunityScreen() {
           {joined ? button("Joined", "checkmark", () => setMenu(true)) : button("Join", null, () => void join(), true)}
           {button("Invite", "paper-plane-outline", invite)}
         </View>
+        {!joined && overview ? (
+          <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+            {wouldBeHome
+              ? "Join to make this your home community, where posting is free."
+              : postingRule(
+                  false,
+                  sharesCountry(
+                    { originCountryId: overview.origin?.id, destinationCountryId: overview.destination?.id },
+                    session?.profile,
+                  ),
+                )}
+          </ThemedText>
+        ) : null}
       </View>
 
       <View style={[styles.tabs, { borderBottomColor: theme.divider }]} accessibilityRole="tablist">
@@ -249,14 +277,16 @@ export default function CommunityScreen() {
   );
 
   const loading =
-    joined && ((tab === "POSTS" && posts.loading) || (tab === "EVENTS" && events == null) || (tab === "MEMBERS" && members == null));
+    joined && ((tab === "POSTS" && posts.loading) || (tab === "EVENTS" && events == null) || (tab === "MEMBERS" && members == null && !membersClosed));
   const emptyText = !joined
     ? "Join this community to see its posts, events and members."
     : tab === "POSTS"
       ? (posts.error ?? "No posts yet.")
       : tab === "EVENTS"
         ? "No upcoming events."
-        : "No members to show.";
+        : membersClosed
+          ? "The member list is open only in communities that share your origin or residence country."
+          : "No members to show.";
 
   return (
     <ThemedView style={styles.root}>
@@ -357,9 +387,9 @@ export default function CommunityScreen() {
           onClose={() => setMenu(false)}
           title={name}
           groups={[
-            isBrowsing ? [] : [{ key: "browse", label: "Browse this community", icon: "swap-horizontal-outline", onPress: () => void browse() }],
+            isBrowsing ? [] : [{ key: "browse", label: "View this community", icon: "swap-horizontal-outline", onPress: () => void browse() }],
             isDefault
-              ? [{ key: "default", label: "This is your default community", icon: "home-outline" }]
+              ? [{ key: "default", label: "This is your home community", icon: "home-outline" }]
               : [{
                   key: "leave",
                   label: "Leave community",
@@ -369,6 +399,14 @@ export default function CommunityScreen() {
                   onPress: () => void leave(),
                 }],
           ]}
+        />
+        <JoinedSheet
+          community={welcome ? { id, name } : null}
+          onClose={() => setWelcome(false)}
+          onView={() => {
+            setWelcome(false);
+            void browse();
+          }}
         />
       </SafeAreaView>
     </ThemedView>

@@ -84,7 +84,7 @@ export function ContactPrivacySection() {
       <OptionSheet
         visible={picking}
         title="Who can message you directly"
-        options={DM_PERMISSIONS.map((o) => ({ id: o.id, label: o.label }))}
+        options={DM_PERMISSIONS.map((o) => ({ id: o.id, label: o.label, sublabel: o.sublabel }))}
         value={privacy?.dmPermission}
         onSelect={(id) => {
           setPicking(false);

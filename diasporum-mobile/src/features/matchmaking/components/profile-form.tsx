@@ -41,6 +41,7 @@ import {
   Section,
   SelectField,
 } from "./matchmaking-ui";
+import { confirmCountryMove } from "@/features/communities/utils/confirm-country-move";
 import { MatchmakingPhotoManager } from "./photo-manager";
 import { PrivacyNote, ToggleCard } from "./wizard-ui";
 
@@ -110,6 +111,15 @@ export function useSharedProfileForm() {
     setSaving(true);
     setError(null);
     try {
+      // A new country can move the home community: say so before saving.
+      if (
+        form.currentCountryId &&
+        form.currentCountryId !== session?.profile?.currentCountryId &&
+        !(await confirmCountryMove(apiClient, {
+          currentCountryId: form.currentCountryId,
+        }))
+      )
+        return false;
       await updateProfile({
         bio: form.bio,
         city: form.city,

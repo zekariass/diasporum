@@ -8,12 +8,14 @@ import { EXPLORE_ENTRIES } from "@/features/communities/utils/explore-entries";
 
 const mockPush = jest.fn();
 const mockJoin = jest.fn(async (_id: string) => undefined);
+const mockView = jest.fn(async (_id: string) => undefined);
+const mockNavigate = jest.fn();
 let mockModules: Record<string, boolean> = {};
 
 jest.mock("@/global.css", () => ({}));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
-jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
+jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush, navigate: mockNavigate }) }));
 jest.mock("@/features/communities/services/community-api", () => ({
   createCommunityApi: () => ({
     availableCommunities: async () => ({
@@ -45,7 +47,7 @@ jest.mock("@/features/onboarding/services/taxonomy-api", () => ({
 jest.mock("@/core/session/session-provider", () => {
   const apiClient = {};
   const joinCommunity = (id: string) => mockJoin(id);
-  const setActiveCommunity = jest.fn();
+  const setActiveCommunity = (id: string) => mockView(id);
   const memberships = [{ communityId: "c1", role: "MEMBER" }];
   return {
     useSession: () => ({
@@ -85,11 +87,11 @@ describe("Discover", () => {
   it("shows my communities as pills and suggestions as cards with size and route", async () => {
     mockModules = {};
     await mount();
-    expect(await screen.findByLabelText("Ethiopians in the UK, browsing")).toBeTruthy();
+    expect(await screen.findByLabelText("Ethiopians in the UK, viewing")).toBeTruthy();
     expect(await screen.findByText(/8\.2K members · Ethiopia → United Kingdom/i)).toBeTruthy();
     expect(screen.getByText("Events and food spots.")).toBeTruthy();
 
-    await fireEvent.press(screen.getByLabelText("Ethiopians in the UK, browsing"));
+    await fireEvent.press(screen.getByLabelText("Ethiopians in the UK, viewing"));
     expect(mockPush).toHaveBeenCalledWith("/(app)/community/c1");
   });
 
@@ -97,7 +99,11 @@ describe("Discover", () => {
     mockModules = {};
     await mount();
     await screen.findByText("Habesha in London");
+    // Shares neither of the viewer's countries: found only by searching.
+    expect(screen.queryByText("Eritreans in Germany")).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText("Search communities"), "eritrea");
     expect(screen.getByText("Eritreans in Germany")).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Search communities"), "");
 
     await fireEvent.press(screen.getByLabelText("Near you"));
     expect(screen.queryByText("Eritreans in Germany")).toBeNull();
@@ -106,7 +112,12 @@ describe("Discover", () => {
 
     await fireEvent.press(screen.getByLabelText("Join"));
     expect(mockJoin).toHaveBeenCalledWith("c2");
-    expect(mockPush).toHaveBeenCalledWith("/(app)/community/c2");
+    // Joining says what posting costs and offers the way to its feed.
+    expect(await screen.findByText("You joined Habesha in London")).toBeTruthy();
+    expect(screen.getByText("Reading and replying are free. Posting here needs Premium.")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("View its feed"));
+    expect(mockView).toHaveBeenCalledWith("c2");
+    expect(mockNavigate).toHaveBeenCalledWith("/(app)/(tabs)");
   });
 
   it("navigates to enabled explore entries and disables gated ones", async () => {

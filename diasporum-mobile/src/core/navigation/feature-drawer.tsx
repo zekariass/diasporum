@@ -447,7 +447,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
                 themeColor="textSecondary"
               >
                 {community
-                  ? `${community.accessType === "DEFAULT" ? "Default" : "Extended"} community · tap to switch`
+                  ? `${community.accessType === "DEFAULT" ? "Home" : "Joined"} community · tap to view`
                   : "Switch community"}
               </ThemedText>
             </View>

@@ -10,10 +10,10 @@ const communities = [
 ] as const;
 
 describe("ProfileCommunities", () => {
-  it("labels default and joined communities", async () => {
+  it("labels home and joined communities", async () => {
     const screen = await render(<ProfileCommunities communities={communities} onOpen={jest.fn()} onDiscover={jest.fn()} />);
     expect(screen.getByText("Ethiopians in the UK")).toBeTruthy();
-    expect(screen.getByText("Default")).toBeTruthy();
+    expect(screen.getByText("Home")).toBeTruthy();
     expect(screen.getByText("Joined")).toBeTruthy();
     expect(screen.getByText("EU")).toBeTruthy();
   });

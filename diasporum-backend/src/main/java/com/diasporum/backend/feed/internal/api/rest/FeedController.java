@@ -154,6 +154,15 @@ public class FeedController {
                 categoryId, tag, postType, cursor, size);
     }
 
+    /** Every community the viewer belongs to, in one stream. */
+    @GetMapping("/all-communities")
+    public FeedPage allCommunities(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestParam(defaultValue = "FOR_YOU") String mode,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int size) {
+        return service.allCommunitiesFeed(principal.userId(), mode, cursor, size);
+    }
+
     // ---- hashtags ----
 
     /** Prefix suggestions for composer autocomplete. */
