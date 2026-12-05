@@ -864,6 +864,54 @@ class MatchmakingModuleIntegrationTest {
     }
 
     @Test
+    void datingSelectionLimitsWhereAProfileIsVisibleInBothDirections() {
+        activate(u1, "FEMALE");
+        activate(u2, "MALE");
+        jdbc.update("INSERT INTO countries(name,iso2,iso3) VALUES('Netherlands','NL','NLD')"
+                + " ON CONFLICT(iso2) DO NOTHING");
+        jdbc.update("INSERT INTO communities(name,slug,origin_country_id,destination_country_id)"
+                + " VALUES('Matchmaking pool in NL','mm-pool-nl',"
+                + "(SELECT id FROM countries WHERE iso2='ET'),(SELECT id FROM countries WHERE iso2='NL'))"
+                + " ON CONFLICT(slug) DO NOTHING");
+        UUID second = jdbc.queryForObject("SELECT id FROM communities WHERE slug='mm-pool-nl'",
+                UUID.class);
+        UUID home = communityService.activeCommunityId(u1).orElseThrow();
+        communityService.join(u1, second);
+        communityService.join(u2, second);
+
+        // Nothing selected: both are in their active community only.
+        var before = discovery.discover(u1, null, 20).items();
+        assertEquals(1, before.size());
+        assertNotNull(before.get(0).communityName());
+
+        // u2 dates only in the second community, so the home community no longer shows them,
+        // although u2 is still a member of it, and u2 no longer sees u1 there either.
+        preferences.replace(u2, preferenceIn(second));
+        assertTrue(discovery.discover(u1, null, 20).items().isEmpty());
+        assertTrue(discovery.discover(u2, null, 20).items().isEmpty());
+        assertEquals("MATCHMAKING_PROFILE_NOT_FOUND", assertThrows(ResponseStatusException.class,
+                () -> swipes.record(u1, u2, "LIKE")).getReason());
+
+        // Once u1 picks it too they find each other, and the card names that community.
+        preferences.replace(u1, preferenceIn(second));
+        var found = discovery.discover(u1, null, 20).items();
+        assertEquals(1, found.size());
+        assertEquals("Matchmaking pool in NL", found.get(0).communityName());
+        assertEquals(1, discovery.discover(u2, null, 20).items().size());
+
+        // Leaving the only selected community falls back to the active one.
+        jdbc.update("UPDATE community_memberships SET status='LEFT' WHERE community_id=? AND user_id=?",
+                second, u2);
+        preferences.replace(u1, preferenceIn(home));
+        assertEquals(1, discovery.discover(u1, null, 20).items().size());
+    }
+
+    private static PreferenceCommand preferenceIn(UUID communityId) {
+        return new PreferenceCommand(18, 110, null, false, "ANY", "ANY",
+                List.of(), List.of(), List.of(communityId));
+    }
+
+    @Test
     void restEndpointsUsePrincipalAndReturnMatchIdentifiers() throws Exception {
         activate(u1, "FEMALE");
         activate(u2, "MALE");

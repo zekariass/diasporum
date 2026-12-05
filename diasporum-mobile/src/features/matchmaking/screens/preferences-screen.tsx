@@ -7,7 +7,6 @@ import React, {
 } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   StyleSheet,
   Switch,
@@ -19,6 +18,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import { safeBackOrHome } from "@/core/navigation/safe-back";
+import DatingPreferencesScreen from "./dating-preferences-screen";
+import { joinedCommunities, preferencesRequest } from "../utils/dating-communities";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
@@ -34,7 +35,6 @@ import { useTheme } from "@/hooks/use-theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useSession } from "@/core/session/session-provider";
 import { createProfileApi } from "@/features/profile/services/profile-api";
-import { createCommunityApi } from "@/features/communities/services/community-api";
 import { Sheet } from "@/shared/components/sheet";
 import { StepQuestion, WizardHeader } from "../components/wizard-ui";
 import { ProfileDetails } from "../components/candidate-profile";
@@ -45,7 +45,6 @@ import {
   matchmakingError,
 } from "../services/matchmaking-errors";
 import type {
-  MatchmakingPreferences,
   MatchmakingPreferencesRequest,
   MatchmakingProfile,
   MatchmakingReferenceData,
@@ -86,20 +85,6 @@ const CHILDREN_ICONS: Record<string, IconName> = {
   YES: "heart",
   NO: "close-circle",
 };
-
-const toRequest = (
-  preferences: MatchmakingPreferences,
-): MatchmakingPreferencesRequest => ({
-  minAge: preferences.minAge,
-  maxAge: preferences.maxAge,
-  maxDistanceKm: preferences.maxDistanceKm,
-  showVerifiedOnly: preferences.showVerifiedOnly,
-  hasChildrenPreference: preferences.hasChildrenPreference,
-  wantsChildrenPreference: preferences.wantsChildrenPreference,
-  religionIds: preferences.religionIds,
-  languageIds: preferences.languageIds,
-  communityIds: preferences.communityIds,
-});
 
 /** Floating accent label (icon badge + uppercase text) over a rounded card. */
 function PrefSection({
@@ -244,6 +229,10 @@ function SheetChip({
   );
 }
 
+/**
+ * Preferences route. During onboarding (or activation) it is the guided step
+ * below; afterwards it is the Figma privacy and preferences screen.
+ */
 export default function PreferencesScreen({
   onboarding = false,
   onBack,
@@ -251,6 +240,15 @@ export default function PreferencesScreen({
   onboarding?: boolean;
   onBack?: () => void;
 }) {
+  const params = useLocalSearchParams<{ activate?: string }>();
+  return onboarding || params.activate === "true" ? (
+    <PreferencesStep onBack={onBack} />
+  ) : (
+    <DatingPreferencesScreen onBack={onBack} />
+  );
+}
+
+function PreferencesStep({ onBack }: { onBack?: () => void }) {
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const scheme = useColorScheme();
@@ -259,12 +257,6 @@ export default function PreferencesScreen({
   const api = useMatchmakingApi();
   const { apiClient, session } = useSession();
   const profileApi = useMemo(() => createProfileApi(apiClient), [apiClient]);
-  const communityApi = useMemo(
-    () => createCommunityApi(apiClient),
-    [apiClient],
-  );
-  const params = useLocalSearchParams<{ activate?: string }>();
-  const activating = onboarding || params.activate === "true";
   const [form, setForm] = useState<MatchmakingPreferencesRequest>(DEFAULTS);
   const [communityOptions, setCommunityOptions] = useState<
     OptionSheetOption[]
@@ -292,63 +284,16 @@ export default function PreferencesScreen({
     [references?.languages],
   );
 
-  /**
-   * Dating-community picker options: the full same-origin catalogue
-   * (`/me/communities/available`) merged with the member's accessible
-   * communities — the catalogue only omits the auto-assigned community the
-   * member already belongs to. Stored picks that resolve nowhere keep a
-   * label so they can still be deselected.
-   */
+  const joined = useMemo(() => joinedCommunities(session), [session]);
+  /** Only joined communities can be chosen; the backend rejects any other. */
   const loadCommunityOptions = useCallback(
-    async (storedIds: string[]): Promise<OptionSheetOption[]> => {
-      const available = await communityApi
-        .availableCommunities()
-        .catch(() => ({ items: [] }));
-      const memberIds = new Set(
-        (session?.memberships ?? [])
-          .filter((membership) => membership.status === "ACTIVE")
-          .map((membership) => membership.communityId),
-      );
-      const options = new Map<string, OptionSheetOption>();
-      const add = (id: string, label: string) =>
-        options.set(id, {
-          id,
-          label,
-          sublabel:
-            id === session?.activeCommunityId
-              ? "Current community"
-              : memberIds.has(id)
-                ? "Member"
-                : undefined,
-        });
-      for (const community of available.items) {
-        add(community.id, community.name);
-      }
-      for (const context of session?.access?.communities ?? []) {
-        if (!options.has(context.communityId)) {
-          add(context.communityId, context.communityName);
-        }
-      }
-      for (const id of storedIds) {
-        if (!options.has(id)) {
-          const community = await communityApi
-            .community(id)
-            .catch(() => null);
-          add(id, community?.name ?? "Community");
-        }
-      }
-      const sorted = [...options.values()].sort((a, b) =>
-        a.label.localeCompare(b.label),
-      );
-      const current = sorted.findIndex(
-        (option) => option.id === session?.activeCommunityId,
-      );
-      if (current > 0) {
-        sorted.unshift(...sorted.splice(current, 1));
-      }
-      return sorted;
-    },
-    [communityApi, session],
+    (): OptionSheetOption[] =>
+      joined.map((community) => ({
+        id: community.id,
+        label: community.name,
+        sublabel: community.isDefault ? "Default community" : "Joined",
+      })),
+    [joined],
   );
 
   const load = useCallback(async () => {
@@ -370,14 +315,10 @@ export default function PreferencesScreen({
         ]);
       setProfile(profileResult);
       setForm(
-        preferencesResult ? toRequest(preferencesResult) : { ...DEFAULTS },
+        preferencesResult ? preferencesRequest(preferencesResult, joined) : { ...DEFAULTS },
       );
       setReferences(referencesResult);
-      setCommunityOptions(
-        await loadCommunityOptions(
-          preferencesResult?.communityIds ?? [],
-        ),
-      );
+      setCommunityOptions(loadCommunityOptions());
       // Approximate-location state is best-effort — never blocks the form.
       profileApi
         .compatibility()
@@ -388,7 +329,7 @@ export default function PreferencesScreen({
     } finally {
       setLoading(false);
     }
-  }, [api, profileApi, loadCommunityOptions]);
+  }, [api, profileApi, joined, loadCommunityOptions]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -429,38 +370,18 @@ export default function PreferencesScreen({
     return true;
   };
 
-  const save = async (request?: MatchmakingPreferencesRequest) => {
-    const next = request ?? form;
-    if (!validate(next)) return;
+  const save = async () => {
+    if (!validate(form)) return;
     setSaving(true);
     setError(null);
     try {
-      await api.savePreferences(next);
-      if (activating) {
-        setPreview(await api.preview());
-      } else {
-        safeBackOrHome();
-      }
+      await api.savePreferences(form);
+      setPreview(await api.preview());
     } catch (cause) {
       setError(matchmakingError(cause, "Could not save preferences."));
     } finally {
       setSaving(false);
     }
-  };
-
-  const reset = () => {
-    Alert.alert(
-      "Reset preferences?",
-      "This restores the default discovery preferences and saves them immediately.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Reset",
-          style: "destructive",
-          onPress: () => void save({ ...DEFAULTS }),
-        },
-      ],
-    );
   };
 
   const activate = async () => {
@@ -512,61 +433,14 @@ export default function PreferencesScreen({
     }
   };
 
-  const header = activating ? (
-    preview ? null : (
-      <WizardHeader
-        step={4}
-        total={5}
-        title="Dating preferences"
-        icon="options"
-        onBack={goBack}
-      />
-    )
-  ) : (
-    <View
-      style={[
-        styles.header,
-        { backgroundColor: card, borderBottomColor: theme.border },
-      ]}
-    >
-      <Pressable
-        onPress={goBack}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel="Back"
-        style={({ pressed }) => [
-          styles.headerBack,
-          { backgroundColor: canvas },
-          pressed && styles.pressed,
-        ]}
-      >
-        <Ionicons name="arrow-back" size={19} color={theme.primary} />
-      </Pressable>
-      <ThemedText style={styles.headerTitle} numberOfLines={1}>
-        Preferences
-      </ThemedText>
-      <Pressable
-        onPress={() => void save()}
-        disabled={saving || loading}
-        accessibilityRole="button"
-        accessibilityLabel="Save"
-        style={({ pressed }) => [
-          styles.savePill,
-          { backgroundColor: theme.primary },
-          pressed && styles.pressed,
-        ]}
-      >
-        {saving ? (
-          <ActivityIndicator size="small" color={theme.background} />
-        ) : (
-          <ThemedText
-            style={[styles.savePillLabel, { color: theme.background }]}
-          >
-            Save
-          </ThemedText>
-        )}
-      </Pressable>
-    </View>
+  const header = preview ? null : (
+    <WizardHeader
+      step={4}
+      total={5}
+      title="Dating preferences"
+      icon="options"
+      onBack={goBack}
+    />
   );
 
   const formContent = references ? (
@@ -590,7 +464,7 @@ export default function PreferencesScreen({
         accent={ACCENTS.blue}
         icon="earth-outline"
         title="Dating communities"
-        hint="You see their members and they see you — no joining required."
+        hint="From the communities you’ve joined. You see, and are seen by, members who choose them too."
         card={card}
       >
         <OptionSheetField
@@ -798,22 +672,6 @@ export default function PreferencesScreen({
       </PrefSection>
 
       <PrefSection
-        accent={ACCENTS.blue}
-        icon="shield-checkmark-outline"
-        title="Quality filters"
-        card={card}
-      >
-        <SheetToggleRow
-          icon="shield-checkmark"
-          iconBg={ACCENTS.blue}
-          label="Show verified profiles only"
-          desc="Limit discovery to members verified by our team."
-          value={form.showVerifiedOnly}
-          onChange={(value) => set("showVerifiedOnly", value)}
-        />
-      </PrefSection>
-
-      <PrefSection
         accent={ACCENTS.green}
         icon="people-outline"
         title="Family & children"
@@ -905,11 +763,9 @@ export default function PreferencesScreen({
         {header}
         <KeyboardAwareScrollView
           style={styles.scroll}
-          contentContainerStyle={
-            activating ? styles.activatingContent : styles.content
-          }
+          contentContainerStyle={styles.activatingContent}
         >
-            {activating && !preview ? (
+            {!preview ? (
               <StepQuestion
                 icon="options"
                 title="Who would you like to meet?"
@@ -961,7 +817,7 @@ export default function PreferencesScreen({
                 {error}
               </ThemedText>
             ) : null}
-            {activating && !preview ? (
+            {!preview ? (
               <ThemedText type="small" themeColor="textSecondary">
                 Your profile is private by default and only becomes discoverable
                 when you activate it.
@@ -988,9 +844,7 @@ export default function PreferencesScreen({
                   onPress={() => void save()}
                   disabled={saving}
                   accessibilityRole="button"
-                  accessibilityLabel={
-                    activating ? "Save and preview profile" : "Save preferences"
-                  }
+                  accessibilityLabel="Save and preview profile"
                   style={({ pressed }) => [
                     styles.footerSave,
                     { backgroundColor: theme.primary, shadowColor: theme.primary },
@@ -1001,47 +855,13 @@ export default function PreferencesScreen({
                     <ActivityIndicator size="small" color={theme.background} />
                   ) : (
                     <>
-                      <Ionicons
-                        name="checkmark"
-                        size={18}
-                        color={theme.background}
-                      />
-                      <ThemedText
-                        style={[
-                          styles.footerSaveLabel,
-                          { color: theme.background },
-                        ]}
-                      >
-                        {activating
-                          ? "Save and preview profile"
-                          : "Save preferences"}
+                      <Ionicons name="checkmark" size={18} color={theme.background} />
+                      <ThemedText style={[styles.footerSaveLabel, { color: theme.background }]}>
+                        Save and preview profile
                       </ThemedText>
                     </>
                   )}
                 </Pressable>
-                {!activating ? (
-                  <Pressable
-                    onPress={reset}
-                    disabled={saving}
-                    accessibilityRole="button"
-                    accessibilityLabel="Reset to defaults"
-                    style={({ pressed }) => [
-                      styles.footerReset,
-                      {
-                        borderColor: theme.error,
-                        backgroundColor: `${theme.error}12`,
-                      },
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Ionicons name="refresh" size={16} color={theme.error} />
-                    <ThemedText
-                      style={[styles.footerResetLabel, { color: theme.error }]}
-                    >
-                      Reset to defaults
-                    </ThemedText>
-                  </Pressable>
-                ) : null}
               </View>
             ) : null}
         </KeyboardAwareScrollView>
@@ -1052,46 +872,7 @@ export default function PreferencesScreen({
 
 const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   root: { flex: 1 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: Spacing.two,
-    paddingVertical: Spacing.two + 4,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerBack: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerTitle: {
-    position: "absolute",
-    left: 56,
-    right: 56,
-    textAlign: "center",
-    fontSize: 17,
-    lineHeight: 22,
-    fontWeight: "600",
-  },
-  savePill: {
-    minWidth: 56,
-    height: 34,
-    marginLeft: "auto",
-    paddingHorizontal: Spacing.three - 2,
-    borderRadius: BorderRadius.full,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  savePillLabel: { fontSize: 14, fontWeight: "800" },
   scroll: { flex: 1 },
-  content: {
-    paddingHorizontal: Spacing.two,
-    paddingTop: Spacing.four,
-    paddingBottom: Spacing.six,
-    gap: Spacing.three,
-  },
   activatingContent: {
     paddingHorizontal: Spacing.three - Spacing.one,
     paddingTop: Spacing.four,
@@ -1240,15 +1021,5 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     elevation: 8,
   },
   footerSaveLabel: { fontSize: 15, fontWeight: "600" },
-  footerReset: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: Spacing.two,
-    borderRadius: BorderRadius.full,
-    paddingVertical: Spacing.three - 1,
-    borderWidth: 1.5,
-  },
-  footerResetLabel: { fontSize: 15, fontWeight: "700" },
   pressed: { opacity: 0.75 },
 });

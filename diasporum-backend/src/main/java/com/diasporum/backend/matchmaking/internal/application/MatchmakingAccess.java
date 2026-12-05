@@ -23,13 +23,13 @@ public class MatchmakingAccess {
     }
 
     /**
-     * The community pools the member browses: their stored dating-community
-     * selection, or the active community when nothing is selected (pre-V60
-     * behaviour). A community's pool is its ACTIVE members ∪ members who
-     * selected it — membership is not required to select one.
+     * The community pools the member browses: the dating communities they selected
+     * and still belong to, or their active community when there are none. The same
+     * rule decides where their own profile is visible.
      */
     public List<UUID> discoveryCommunities(UUID actor) {
-        List<UUID> selected = repository.preferenceCommunityIds(actor);
+        List<UUID> selected = repository.preferenceCommunityIds(actor).stream()
+                .filter(id -> community.isActiveMember(actor, id)).toList();
         if (!selected.isEmpty()) {
             return selected;
         }

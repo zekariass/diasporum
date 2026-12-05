@@ -1,5 +1,4 @@
 import React from "react";
-import { Alert } from "react-native";
 import {
   act,
   fireEvent,
@@ -87,8 +86,21 @@ jest.mock("expo-router", () => ({
 // The real SessionProvider hands out a referentially stable session. Screens
 // (e.g. PreferencesScreen) list `session` in effect/callback dependencies, so a
 // fresh object per render would re-trigger their loads forever.
+let mockCommunities: { id: string; name: string }[] = [];
 const mockSessionValue = {
   me: { id: "u1", email: "u1@test.com" },
+  activeCommunityId: "c-home",
+  get memberships() {
+    return mockCommunities.map((c) => ({ communityId: c.id, status: "ACTIVE", role: "MEMBER" }));
+  },
+  get access() {
+    if (mockCommunities.length === 0) return undefined;
+    return {
+      activeCommunityId: "c-home",
+      defaultCommunityId: "c-home",
+      communities: mockCommunities.map((c) => ({ communityId: c.id, communityName: c.name })),
+    };
+  },
   profile: {
     get dateOfBirth() {
       return mockDateOfBirth;
@@ -291,6 +303,7 @@ async function mount(ui: React.ReactElement) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockCommunities = [];
   mockDateOfBirth = "1990-01-01";
   mockRouteParams = { matchId: "match-1", userId: "u2" };
   mockUpdateProfile.mockResolvedValue(undefined);
@@ -564,14 +577,13 @@ describe("Discovery — swipe and browse modes", () => {
     await mount(<DiscoveryScreen />);
     expect(await screen.findByText("Ada, 36")).toBeTruthy();
 
-    // Shared header: brand + Dating title, notifications bell, filter.
+    // Header: back, Dating title, safety and preferences.
     expect(screen.getByText("Dating")).toBeTruthy();
-    expect(screen.getByLabelText("Notifications")).toBeTruthy();
+    expect(screen.getByLabelText("Safety and settings")).toBeTruthy();
     expect(screen.getByLabelText("Discovery preferences")).toBeTruthy();
+    expect(screen.getByText("Name hidden")).toBeTruthy();
 
-    // Discover/Browse mode selector with Discover active.
-    expect(screen.getAllByText("Discover").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Browse").length).toBeGreaterThan(0);
+    // Deck/grid switch with the deck active.
     expect(
       screen.getByLabelText("Discover mode").props.accessibilityState
         ?.selected,
@@ -589,9 +601,9 @@ describe("Discovery — swipe and browse modes", () => {
     expect(screen.getByText("Likes")).toBeTruthy();
     expect(screen.getByText("Profile")).toBeTruthy();
 
-    await fireEvent.press(screen.getByLabelText("Notifications"));
+    await fireEvent.press(screen.getByLabelText("Safety and settings"));
     expect(jest.mocked(router.push)).toHaveBeenCalledWith(
-      "/(app)/notifications",
+      "/(app)/matchmaking/settings",
     );
     await fireEvent.press(screen.getByLabelText("Discovery preferences"));
     expect(jest.mocked(router.push)).toHaveBeenCalledWith(
@@ -608,6 +620,39 @@ describe("Discovery — swipe and browse modes", () => {
     await fireEvent.press(screen.getByLabelText("Dating profile"));
     expect(jest.mocked(router.replace)).toHaveBeenCalledWith(
       "/(app)/matchmaking/profile",
+    );
+  });
+
+  it("saves a community chip into preferences and reloads the deck", async () => {
+    mockCommunities = [
+      { id: "c-home", name: "Ethiopians in the UK" },
+      { id: "c-two", name: "Habesha in London" },
+    ];
+    mockClient.get.mockImplementation((path: string) => {
+      if (path.startsWith("/api/v1/matchmaking/discover")) {
+        return Promise.resolve({ items: [{ ...candidate, publicLocation: "London", communityName: "Habesha in London" }], nextCursor: null });
+      }
+      if (path.endsWith("/matchmaking/preferences")) {
+        return Promise.resolve({
+          userId: "u1", minAge: 24, maxAge: 40, maxDistanceKm: null, showVerifiedOnly: true,
+          hasChildrenPreference: "ANY", wantsChildrenPreference: "ANY",
+          religionIds: [], languageIds: [], communityIds: [],
+        });
+      }
+      return Promise.resolve({ items: [], nextCursor: null });
+    });
+    mockClient.put.mockResolvedValue({});
+
+    await mount(<DiscoveryScreen />);
+    expect(await screen.findByText("London · Habesha in London")).toBeTruthy();
+    await fireEvent.press(await screen.findByLabelText("Discover in Habesha in London"));
+
+    await waitFor(() =>
+      expect(mockClient.put).toHaveBeenCalledWith(
+        "/api/v1/matchmaking/preferences",
+        expect.objectContaining({ communityIds: ["c-home", "c-two"], showVerifiedOnly: false }),
+        { authenticated: true },
+      ),
     );
   });
 
@@ -1377,8 +1422,12 @@ describe("Profile preview and activation", () => {
   });
 });
 
-describe("Discovery preferences sheet", () => {
+describe("Dating privacy and preferences", () => {
   function mockPreferenceGets() {
+    mockCommunities = [
+      { id: "c-home", name: "Ethiopians in the UK" },
+      { id: "c-two", name: "Habesha in London" },
+    ];
     mockClient.get.mockImplementation((path: string) => {
       if (path.endsWith("/matchmaking/profile"))
         return Promise.resolve(ownProfile);
@@ -1397,6 +1446,8 @@ describe("Discovery preferences sheet", () => {
         });
       if (path.endsWith("/reference-data"))
         return Promise.resolve(wizardReferences);
+      if (path.endsWith("/privacy-settings"))
+        return Promise.resolve({ allowMatchmakingDiscovery: true });
       if (path.endsWith("/compatibility"))
         return Promise.resolve(compatibility);
       return Promise.reject(
@@ -1404,68 +1455,81 @@ describe("Discovery preferences sheet", () => {
       );
     });
     mockClient.put.mockResolvedValue({});
+    mockClient.patch.mockResolvedValue({});
   }
 
-  it("renders the accent sections and saves the local draft on Save", async () => {
+  const savedPreferences = () =>
+    mockClient.put.mock.calls.filter((call) => call[0] === "/api/v1/matchmaking/preferences");
+
+  it("shows visibility, joined communities, privacy and filters from the server", async () => {
     mockPreferenceGets();
     await mount(<PreferencesScreen />);
 
-    expect(await screen.findByText("Who you see")).toBeTruthy();
-    expect(
-      screen.getByText("You discover men, and men discover you."),
-    ).toBeTruthy();
-    expect(screen.getByText("Age range")).toBeTruthy();
-    expect(screen.getByText("Location & distance")).toBeTruthy();
-    expect(screen.getByText("Quality filters")).toBeTruthy();
-    expect(screen.getByText("Family & children")).toBeTruthy();
-    expect(screen.getByText("Religion")).toBeTruthy();
-    expect(screen.getByText("Languages")).toBeTruthy();
-    expect(screen.getByLabelText("Save")).toBeTruthy();
+    expect(await screen.findByText("Visible in dating")).toBeTruthy();
+    expect(screen.getByLabelText("Ethiopians in the UK").props.accessibilityState).toEqual(
+      expect.objectContaining({ checked: true }),
+    );
+    expect(screen.getByLabelText("Habesha in London").props.accessibilityState).toEqual(
+      expect.objectContaining({ checked: false }),
+    );
+    expect(screen.getByText(/only seen by — members of communities you both chose\. You discover men/)).toBeTruthy();
+    expect(screen.getByText("Shown as “Moon”")).toBeTruthy();
+    expect(screen.getByText("24–40")).toBeTruthy();
+    expect(screen.getByText("75 km")).toBeTruthy();
+    expect(screen.queryByText(/verified/i)).toBeNull();
+  });
 
-    // Edits are local until Save is pressed.
-    await fireEvent.press(screen.getByLabelText("Save preferences"));
+  it("saves a community straight away and never keeps the last one unticked", async () => {
+    mockPreferenceGets();
+    await mount(<PreferencesScreen />);
+
+    await fireEvent.press(await screen.findByLabelText("Ethiopians in the UK"));
+    expect(await screen.findByText(/Keep at least one community/)).toBeTruthy();
+    expect(savedPreferences()).toHaveLength(0);
+
+    await fireEvent.press(screen.getByLabelText("Habesha in London"));
+    await waitFor(() => expect(savedPreferences()).toHaveLength(1));
+    expect(savedPreferences()[0][1]).toEqual(
+      expect.objectContaining({ communityIds: ["c-home", "c-two"], showVerifiedOnly: false }),
+    );
+  });
+
+  it("changes photo blur on the profile and visibility on privacy settings", async () => {
+    mockPreferenceGets();
+    await mount(<PreferencesScreen />);
+    await screen.findByText("Visible in dating");
+
+    await fireEvent(screen.getByLabelText("Blur photos until match"), "valueChange", false);
     await waitFor(() =>
       expect(mockClient.put).toHaveBeenCalledWith(
-        "/api/v1/matchmaking/preferences",
-        expect.objectContaining({ showVerifiedOnly: true }),
+        "/api/v1/matchmaking/profile",
+        expect.objectContaining({ blurPhotosUntilMatch: false, hideNameUntilMatch: true }),
         { authenticated: true },
       ),
     );
-    const savedBody = mockClient.put.mock.calls.find(
-      (call) => call[0] === "/api/v1/matchmaking/preferences",
-    )?.[1];
-    expect(savedBody).not.toHaveProperty("genderKeys");
-    expect(jest.mocked(router.back)).toHaveBeenCalled();
+    await fireEvent(screen.getByLabelText("Visible in dating"), "valueChange", false);
+    await waitFor(() =>
+      expect(mockClient.patch).toHaveBeenCalledWith(
+        "/api/v1/me/privacy-settings",
+        { allowMatchmakingDiscovery: false },
+        { authenticated: true },
+      ),
+    );
   });
 
-  it("confirms, then resets and saves the defaults immediately", async () => {
+  it("confirms, then resets and saves the defaults", async () => {
     mockPreferenceGets();
-    const alertSpy = jest.spyOn(Alert, "alert").mockImplementation(() => {});
     await mount(<PreferencesScreen />);
-    await screen.findByText("Age range");
+    await screen.findByText("Visible in dating");
 
-    await fireEvent.press(screen.getByLabelText("Reset to defaults"));
-    expect(alertSpy).toHaveBeenCalledWith(
-      "Reset preferences?",
-      expect.any(String),
-      expect.any(Array),
-    );
-    expect(mockClient.put).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByLabelText("More options"));
+    await fireEvent.press(await screen.findByLabelText("Reset to defaults"));
+    expect(savedPreferences()).toHaveLength(0);
+    await fireEvent.press(await screen.findByLabelText("Confirm reset"));
 
-    const buttons = alertSpy.mock.calls[0][2] ?? [];
-    await act(async () => {
-      buttons.find((button) => button.style === "destructive")?.onPress?.();
-    });
     await waitFor(() =>
-      expect(mockClient.put).toHaveBeenCalledWith(
-        "/api/v1/matchmaking/preferences",
-        expect.objectContaining({
-          minAge: 18,
-          maxAge: 110,
-          maxDistanceKm: null,
-          showVerifiedOnly: false,
-        }),
-        { authenticated: true },
+      expect(savedPreferences()[0]?.[1]).toEqual(
+        expect.objectContaining({ minAge: 18, maxAge: 110, maxDistanceKm: null, communityIds: [] }),
       ),
     );
   });

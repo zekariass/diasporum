@@ -148,10 +148,27 @@ public class MatchmakingRepository {
     }
 
     /**
-     * One community in {@code communityIds} whose dating pool (ACTIVE members ∪
-     * selectors) contains {@code target} — preferring the actor's cheapest
-     * billing context: PRIMARY membership first, then any membership, then a
-     * selected-not-joined community.
+     * True for a membership row {@code cm} that puts its owner in that community's
+     * dating pool: an ACTIVE membership of an active community which the owner
+     * selected for dating, or, when none of their selections is still a live
+     * membership, their active community (DAT-03). Visibility therefore follows the
+     * owner's own choice, and A can find B only where B can find A.
+     */
+    private static final String IN_DATING_POOL = "cm.status='ACTIVE'"
+            + " AND EXISTS(SELECT 1 FROM communities c WHERE c.id=cm.community_id AND c.is_active)"
+            + " AND (EXISTS(SELECT 1 FROM matchmaking_preference_communities pc"
+            + " WHERE pc.user_id=cm.user_id AND pc.community_id=cm.community_id)"
+            + " OR (EXISTS(SELECT 1 FROM user_settings us WHERE us.user_id=cm.user_id"
+            + " AND us.active_community_id=cm.community_id)"
+            + " AND NOT EXISTS(SELECT 1 FROM matchmaking_preference_communities pc"
+            + " JOIN community_memberships live ON live.community_id=pc.community_id"
+            + " AND live.user_id=pc.user_id AND live.status='ACTIVE'"
+            + " WHERE pc.user_id=cm.user_id)))";
+
+    /**
+     * One community in {@code communityIds} whose dating pool contains
+     * {@code target} — preferring the actor's cheapest billing context: PRIMARY
+     * membership first, then any membership.
      */
     public Optional<UUID> sharedPoolCommunity(UUID actor, UUID target,
             List<UUID> communityIds) {
@@ -159,18 +176,14 @@ public class MatchmakingRepository {
             return Optional.empty();
         }
         String ph = String.join(",", java.util.Collections.nCopies(communityIds.size(), "?"));
-        String sql = "SELECT pool.c FROM ("
-                + "SELECT cm.community_id AS c FROM community_memberships cm"
-                + " WHERE cm.user_id=? AND cm.status='ACTIVE'"
-                + " UNION SELECT pc.community_id FROM matchmaking_preference_communities pc"
-                + " JOIN communities c2 ON c2.id=pc.community_id AND c2.is_active"
-                + " WHERE pc.user_id=?) pool"
-                + " LEFT JOIN community_memberships am ON am.community_id=pool.c"
+        String sql = "SELECT cm.community_id FROM community_memberships cm"
+                + " LEFT JOIN community_memberships am ON am.community_id=cm.community_id"
                 + " AND am.user_id=? AND am.status='ACTIVE'"
-                + " WHERE pool.c IN (" + ph + ")"
+                + " WHERE cm.user_id=? AND " + IN_DATING_POOL
+                + " AND cm.community_id IN (" + ph + ")"
                 + " ORDER BY CASE WHEN am.membership_type='PRIMARY' THEN 0"
-                + " WHEN am.community_id IS NOT NULL THEN 1 ELSE 2 END, pool.c LIMIT 1";
-        var args = new java.util.ArrayList<Object>(List.of(target, target, actor));
+                + " WHEN am.community_id IS NOT NULL THEN 1 ELSE 2 END, cm.community_id LIMIT 1";
+        var args = new java.util.ArrayList<Object>(List.of(actor, target));
         args.addAll(communityIds);
         return jdbc.query(sql, (rs, i) -> rs.getObject(1, UUID.class),
                 args.toArray()).stream().findFirst();
@@ -250,20 +263,16 @@ public class MatchmakingRepository {
     }
 
     /**
-     * Discovery feed across {@code communityIds}: a candidate is in scope when
-     * they belong to any selected community's pool — as an ACTIVE member of it
-     * or as a member who picked it in their own dating preferences.
+     * Discovery feed across {@code communityIds}: a candidate is in scope only when
+     * they are in one of those communities' dating pools.
      */
     public List<PublicProfileRow> discover(UUID actor, List<UUID> communityIds,
             UUID after, int limit) {
         String ph = String.join(",", java.util.Collections.nCopies(communityIds.size(), "?"));
         String sql = PUBLIC_SELECT + " WHERE mp.user_id>? AND mp.user_id<>?"
-                + " AND (EXISTS(SELECT 1 FROM community_memberships cm"
-                + " WHERE cm.user_id=mp.user_id AND cm.status='ACTIVE'"
-                + " AND cm.community_id IN (" + ph + "))"
-                + " OR EXISTS(SELECT 1 FROM matchmaking_preference_communities pc"
-                + " JOIN communities c2 ON c2.id=pc.community_id AND c2.is_active"
-                + " WHERE pc.user_id=mp.user_id AND pc.community_id IN (" + ph + ")))"
+                + " AND EXISTS(SELECT 1 FROM community_memberships cm"
+                + " WHERE cm.user_id=mp.user_id AND cm.community_id IN (" + ph + ")"
+                + " AND " + IN_DATING_POOL + ")"
                 + " AND matchmaking_user_is_eligible(mp.user_id)"
                 + " AND matchmaking_users_compatible(?,mp.user_id)"
                 + " AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE"
@@ -277,7 +286,6 @@ public class MatchmakingRepository {
                 + " ORDER BY mp.user_id LIMIT ?";
         var args = new java.util.ArrayList<Object>(List.of(
                 after == null ? ZERO_UUID : after, actor));
-        args.addAll(communityIds);
         args.addAll(communityIds);
         args.addAll(List.of(actor, actor, actor, actor, actor, actor, limit));
         return jdbc.query(sql, (rs, row) -> publicProfile(rs, row), args.toArray());

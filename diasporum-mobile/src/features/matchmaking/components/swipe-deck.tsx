@@ -15,12 +15,12 @@ import {
   View,
 } from "react-native";
 import { Image } from "expo-image";
-import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { EDUCATION, optionLabel } from "../types/matchmaking-options";
 import type {
   PublicMatchmakingProfile,
@@ -28,7 +28,7 @@ import type {
 } from "../types/matchmaking-types";
 import { PresenceBadge } from "./presence-badge";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import { StaticColors, blackAlpha, whiteAlpha, type ThemeTokens } from '@/constants/theme';
+import { StaticColors, blackAlpha, type ThemeTokens } from '@/constants/theme';
 
 const SWIPE_FRACTION = 0.28;
 const VELOCITY_FLING = 0.7;
@@ -55,121 +55,96 @@ function DeckCardContent({
   if (education && education !== "Prefer not to say")
     facts.push({ icon: "school-outline", value: education });
 
+  const blurred = profile.photos?.some((photo) => photo.rendition === "BLURRED");
+  const place = [profile.publicLocation, profile.communityName].filter(Boolean).join(" · ");
+  const interests = (profile.interests ?? []).slice(0, 4);
+
   return (
-    <View
-      style={[
-        styles.cardInner,
-        { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-      ]}
-    >
-      {activeUrl && failedPhoto !== activeUrl ? (
-        <Image
-          source={{ uri: activeUrl }}
-          style={styles.cardPhoto}
-          contentFit="cover"
-          onError={() => setFailedPhoto(activeUrl)}
-          transition={180}
-          cachePolicy="memory-disk"
-          accessibilityLabel={
-            photos.length > 1
-              ? `${profile.displayName} profile photo ${(photoIndex ?? 0) + 1} of ${photos.length}`
-              : `${profile.displayName} profile photo`
-          }
-        />
-      ) : (
-        <View
-          style={[
-            styles.cardPhoto,
-            styles.photoFallback,
-            { backgroundColor: theme.primarySurface },
-          ]}
-          accessibilityLabel={`${profile.displayName} photo hidden`}
-        >
+    <View style={[styles.cardInner, { backgroundColor: theme.surface }]}>
+      <View style={[styles.photoArea, { backgroundColor: theme.categoryPollsSubtle }]}>
+        {activeUrl && failedPhoto !== activeUrl ? (
+          <Image
+            source={{ uri: activeUrl }}
+            style={styles.cardPhoto}
+            contentFit="cover"
+            onError={() => setFailedPhoto(activeUrl)}
+            transition={180}
+            cachePolicy="memory-disk"
+            accessibilityLabel={
+              photos.length > 1
+                ? `${profile.displayName} profile photo ${(photoIndex ?? 0) + 1} of ${photos.length}`
+                : `${profile.displayName} profile photo`
+            }
+          />
+        ) : (
+          <View style={[styles.cardPhoto, styles.photoFallback]} accessibilityLabel={`${profile.displayName} photo hidden`}>
+            <Ionicons name="person" size={72} color={theme.categoryPolls} />
+            <ThemedText themeColor="textSecondary">Photo kept private</ThemedText>
+          </View>
+        )}
+        <View style={styles.presenceSlot} pointerEvents="none">
+          <PresenceBadge online={profile.online} lastActiveAt={profile.lastActiveAt} />
+        </View>
+        {showCounter ? (
           <View
-            style={[
-              styles.fallbackIcon,
-              { backgroundColor: theme.backgroundElement },
-            ]}
+            style={[styles.photoCounter, { backgroundColor: theme.mediaScrim }]}
+            pointerEvents="none"
+            accessibilityLabel={`Photo ${(photoIndex ?? 0) + 1} of ${photos.length}`}
           >
-            <Ionicons name="person" size={72} color={theme.primary} />
+            <ThemedText style={styles.photoCounterText}>
+              {(photoIndex ?? 0) + 1}/{photos.length}
+            </ThemedText>
           </View>
-          <ThemedText themeColor="textSecondary">Photo kept private</ThemedText>
-        </View>
-      )}
-      <View style={styles.presenceSlot} pointerEvents="none">
-        <PresenceBadge
-          online={profile.online}
-          lastActiveAt={profile.lastActiveAt}
-        />
+        ) : null}
+        {blurred ? (
+          <View style={styles.lockSlot} pointerEvents="none" testID="photos-locked-pill">
+            <View style={[styles.lockPill, { backgroundColor: theme.surfaceRaised }]}>
+              <Ionicons name="lock-closed-outline" size={16} color={theme.text} />
+              <ThemedText style={TextStyles.labelSmall}>Photos unlock when you both match</ThemedText>
+            </View>
+          </View>
+        ) : null}
       </View>
-      {showCounter ? (
-        <View
-          style={styles.photoCounter}
-          pointerEvents="none"
-          accessibilityLabel={`Photo ${(photoIndex ?? 0) + 1} of ${photos.length}`}
-        >
-          <ThemedText style={styles.photoCounterText}>
-            {(photoIndex ?? 0) + 1}/{photos.length}
-          </ThemedText>
-        </View>
-      ) : null}
-      {profile.photos?.some((photo) => photo.rendition === "BLURRED") ? (
-        <View style={styles.lockSlot} pointerEvents="none" testID="photos-locked-pill">
-          <View style={styles.lockPill}>
-            <Ionicons name="lock-closed-outline" size={14} color={StaticColors.white} />
-            <ThemedText style={styles.lockText}>Photos unlock when you both match</ThemedText>
-          </View>
-        </View>
-      ) : null}
-      <LinearGradient
-        colors={[StaticColors.transparent, blackAlpha(0.48), blackAlpha(0.94)]}
-        locations={[0, 0.5, 1]}
-        style={styles.cardScrim}
-        pointerEvents="none"
-      />
-      <View style={styles.cardInfo} pointerEvents="none">
+      <View style={styles.cardInfo}>
         <View style={styles.nameRow}>
-          <ThemedText style={styles.cardName} numberOfLines={1}>
+          <ThemedText style={[TextStyles.title, styles.shrink]} numberOfLines={1}>
             {profile.displayName}
             {profile.age ? `, ${profile.age}` : ""}
           </ThemedText>
           {profile.verificationStatus === "VERIFIED" ? (
-            <Ionicons
-              name="checkmark-circle"
-              size={23}
-              color={theme.categoryServices}
-              accessibilityLabel="Verified"
-            />
+            <Ionicons name="checkmark-circle" size={20} color={theme.categoryServices} accessibilityLabel="Verified" />
+          ) : null}
+          {!profile.nameRevealed ? (
+            <View style={[styles.hiddenPill, { backgroundColor: theme.backgroundSelected }]}>
+              <ThemedText style={TextStyles.tabLabel} themeColor="textSecondary">Name hidden</ThemedText>
+            </View>
           ) : null}
         </View>
-        {profile.publicLocation ? (
-          <View style={styles.locationRow}>
-            <Ionicons
-              name="location-sharp"
-              size={15}
-              color={whiteAlpha(0.88)}
-            />
-            <ThemedText style={styles.cardSub} numberOfLines={1}>
-              {profile.publicLocation}
+        {place ? (
+          <View style={styles.metaRow}>
+            <Ionicons name="location-outline" size={14} color={theme.textSecondary} />
+            <ThemedText style={[TextStyles.secondary, styles.shrink]} themeColor="textSecondary" numberOfLines={1}>
+              {place}
             </ThemedText>
           </View>
         ) : null}
         {facts.length ? (
           <View style={styles.factRow}>
             {facts.map((fact) => (
-              <View key={fact.icon} style={styles.factItem}>
-                <Ionicons
-                  name={fact.icon}
-                  size={15}
-                  color={whiteAlpha(0.88)}
-                />
-                <ThemedText
-                  style={styles.factText}
-                  numberOfLines={1}
-                  ellipsizeMode="tail"
-                >
+              <View key={fact.icon} style={styles.metaRow}>
+                <Ionicons name={fact.icon} size={14} color={theme.textSecondary} />
+                <ThemedText style={[TextStyles.caption, styles.shrink]} themeColor="textSecondary" numberOfLines={1}>
                   {fact.value}
                 </ThemedText>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {interests.length ? (
+          <View style={styles.interests}>
+            {interests.map((interest) => (
+              <View key={interest} style={[styles.interest, { borderColor: theme.borderDefault }]}>
+                <ThemedText style={TextStyles.labelSmall}>{interest}</ThemedText>
               </View>
             ))}
           </View>
@@ -522,9 +497,10 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   cardInner: {
     flex: 1,
     borderRadius: BorderRadius.xl,
-    borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
+    marginHorizontal: Spacing.three,
   },
+  photoArea: { flex: 1, minHeight: 160 },
   lockSlot: {
     position: "absolute",
     top: 0,
@@ -538,99 +514,52 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   lockPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    borderRadius: 999,
+    gap: Spacing.two,
+    borderRadius: BorderRadius.full,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    backgroundColor: theme.mediaScrimStrong,
+    elevation: 3,
   },
-  lockText: { color: StaticColors.white, fontSize: 13, lineHeight: 18, fontWeight: "600" },
   cardPhoto: { flex: 1, width: "100%" },
   photoFallback: {
     alignItems: "center",
     justifyContent: "center",
-    gap: Spacing.three,
-  },
-  fallbackIcon: {
-    width: 132,
-    height: 132,
-    borderRadius: 66,
-    alignItems: "center",
-    justifyContent: "center",
+    gap: Spacing.two,
   },
   presenceSlot: {
     position: "absolute",
-    top: 14,
-    left: 14,
+    top: 12,
+    left: 12,
     zIndex: 2,
   },
   photoCounter: {
     position: "absolute",
-    top: 14,
-    right: 14,
+    top: 12,
+    right: 12,
     zIndex: 2,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    backgroundColor: blackAlpha(0.55),
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
   },
-  photoCounterText: { color: StaticColors.white, fontSize: 11, fontWeight: "700" },
-  cardScrim: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 240,
-  },
-  cardInfo: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    padding: Spacing.four,
-    paddingRight: Spacing.four + 44,
-    gap: Spacing.two,
-  },
-  nameRow: { flexDirection: "row", alignItems: "center", gap: 7 },
-  cardName: {
-    color: StaticColors.white,
-    fontSize: 28,
-    lineHeight: 34,
-    fontWeight: "700",
-    flexShrink: 1,
-  },
-  locationRow: { flexDirection: "row", alignItems: "center", gap: 4 },
-  cardSub: { color: whiteAlpha(0.9), fontSize: 14, fontWeight: "500" },
-  factRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.three,
-    marginTop: 2,
-  },
-  factItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    flexShrink: 1,
-  },
-  factText: {
-    color: whiteAlpha(0.92),
-    fontSize: 13,
-    fontWeight: "600",
-    flexShrink: 1,
-  },
+  photoCounterText: { color: StaticColors.white, fontSize: 11, lineHeight: 14, fontWeight: "600" },
+  cardInfo: { paddingHorizontal: Spacing.three, paddingTop: Spacing.three, paddingBottom: 20, gap: Spacing.two },
+  shrink: { flexShrink: 1 },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
+  hiddenPill: { borderRadius: BorderRadius.full, paddingHorizontal: 8, paddingVertical: 2 },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1 },
+  factRow: { flexDirection: "row", alignItems: "center", gap: Spacing.three },
+  interests: { flexDirection: "row", flexWrap: "wrap", gap: 4 },
+  interest: { borderWidth: 1, borderRadius: BorderRadius.full, paddingHorizontal: 12, paddingVertical: 6 },
   infoButton: {
     position: "absolute",
-    right: 16,
-    bottom: 18,
+    right: Spacing.three + 12,
+    top: 40,
     width: 38,
     height: 38,
     borderRadius: 19,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: whiteAlpha(0.22),
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: whiteAlpha(0.45),
+    backgroundColor: theme.mediaScrim,
   },
   stamp: {
     position: "absolute",

@@ -5,6 +5,8 @@ import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.Page;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.PublicProfileRow;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.PublicProfileView;
 import com.diasporum.backend.matchmaking.internal.infrastructure.persistence.MatchmakingRepository;
+import com.diasporum.backend.taxonomy.TaxonomyApi;
+import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -22,9 +24,12 @@ public class DiscoveryService {
     private final MatchmakingAccess access;
     private final MatchmakingProfileVisibilityService visibility;
     private final CommunityApi community;
+    private final TaxonomyApi taxonomy;
 
     public DiscoveryService(MatchmakingRepository repository, MatchmakingAccess access,
-            MatchmakingProfileVisibilityService visibility, CommunityApi community) {
+            MatchmakingProfileVisibilityService visibility, CommunityApi community,
+            TaxonomyApi taxonomy) {
+        this.taxonomy = taxonomy;
         this.repository = repository;
         this.access = access;
         this.visibility = visibility;
@@ -36,11 +41,24 @@ public class DiscoveryService {
         access.requireEligible(actor);
         var context = community.requireActiveModule(actor, "MATCHMAKING");
         int limit = MatchmakingSupport.limit(size);
-        var scope = access.discoveryCommunities(actor);
-        List<PublicProfileRow> rows = repository.discover(actor,
-                scope.isEmpty() ? List.of(context.communityId()) : scope,
+        var selected = access.discoveryCommunities(actor);
+        var scope = selected.isEmpty() ? List.of(context.communityId()) : selected;
+        List<PublicProfileRow> rows = repository.discover(actor, scope,
                 MatchmakingSupport.uuidCursor(cursor), limit + 1);
-        return profilePage(actor, rows, limit);
+        return inCommunities(actor, profilePage(actor, rows, limit), scope);
+    }
+
+    /** Names the community each candidate was found in. */
+    private Page<PublicProfileView> inCommunities(UUID actor, Page<PublicProfileView> page,
+            List<UUID> scope) {
+        var names = new HashMap<UUID, String>();
+        return new Page<>(page.items().stream()
+                .map(item -> item.withCommunity(repository
+                        .sharedPoolCommunity(actor, item.userId(), scope)
+                        .map(id -> names.computeIfAbsent(id, key -> taxonomy.findCommunityById(key)
+                                .map(TaxonomyApi.CommunityView::name).orElse(null)))
+                        .orElse(null)))
+                .toList(), page.nextCursor());
     }
 
     @Transactional
