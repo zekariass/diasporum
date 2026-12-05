@@ -13,6 +13,7 @@ import AdsManagerScreen from "@/features/ads/screens/ads-manager-screen";
 import CampaignDetailScreen from "@/features/ads/screens/campaign-detail-screen";
 import CampaignEditorScreen from "@/features/ads/screens/campaign-editor-screen";
 import CreativeEditorScreen from "@/features/ads/screens/creative-editor-screen";
+import CreativeListScreen from "@/features/ads/screens/creative-list-screen";
 import { PROMOTABLE_SOURCES } from "@/features/ads/services/advertiser-api";
 import type { CampaignView } from "@/features/ads/types/advertiser-types";
 
@@ -296,6 +297,33 @@ describe("AdsManagerScreen", () => {
 
     await fireEvent.press(screen.getByLabelText("New campaign"));
     expect(mockRouter.push).toHaveBeenCalledWith("/(app)/ads/campaigns/new");
+  });
+});
+
+describe("CreativeListScreen", () => {
+  it("lists creatives with their review status, previews one and adds to its campaign", async () => {
+    mockParams = { campaignId: "c1" };
+    routeGets(campaign());
+    await mount(<CreativeListScreen />);
+
+    expect(await screen.findByLabelText("Card A, Draft")).toBeTruthy();
+    expect(screen.getByText("SPONSORED POST · PREVIEW")).toBeTruthy();
+    expect(screen.getByText("Fresh injera")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Add creative"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/ads/campaigns/c1/creative");
+
+    await fireEvent.press(screen.getByLabelText("More actions for Card A"));
+    await fireEvent.press(await screen.findByLabelText("View details"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/ads/creatives/cr1?campaignId=c1");
+  });
+
+  it("offers nothing to add once the campaign has ended", async () => {
+    mockParams = { campaignId: "c1" };
+    routeGets(campaign({ status: "COMPLETED" }));
+    await mount(<CreativeListScreen />);
+    await screen.findByLabelText("Card A, Draft");
+    expect(screen.queryByLabelText("Add creative")).toBeNull();
   });
 });
 
