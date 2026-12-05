@@ -14,7 +14,7 @@ export type StatusTone = "neutral" | "info" | "success" | "warning" | "danger";
 
 export const CAMPAIGN_STATUS: Record<CampaignStatus, { label: string; tone: StatusTone }> = {
   DRAFT: { label: "Draft", tone: "neutral" },
-  PENDING_REVIEW: { label: "In review", tone: "info" },
+  PENDING_REVIEW: { label: "In review", tone: "warning" },
   REJECTED: { label: "Rejected", tone: "danger" },
   PENDING_PAYMENT: { label: "Awaiting payment", tone: "warning" },
   ACTIVE: { label: "Active", tone: "success" },
@@ -26,7 +26,7 @@ export const CAMPAIGN_STATUS: Record<CampaignStatus, { label: string; tone: Stat
 
 export const CREATIVE_STATUS: Record<CreativeStatus, { label: string; tone: StatusTone }> = {
   DRAFT: { label: "Draft", tone: "neutral" },
-  PENDING_REVIEW: { label: "In review", tone: "info" },
+  PENDING_REVIEW: { label: "In review", tone: "warning" },
   APPROVED: { label: "Approved", tone: "success" },
   REJECTED: { label: "Rejected", tone: "danger" },
   ARCHIVED: { label: "Archived", tone: "neutral" },

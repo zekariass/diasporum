@@ -1,0 +1,136 @@
+import React from "react";
+import { Alert } from "react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+
+import SettingsScreen from "@/features/settings/screens/settings-screen";
+import { ContactPrivacySection } from "@/features/settings/components/contact-privacy-section";
+
+const mockPush = jest.fn();
+const mockClient = { get: jest.fn(), patch: jest.fn() };
+const mockLanguage = jest.fn();
+const mockAuth = { logout: jest.fn() };
+const mockAuthApi = { logoutAll: jest.fn(), requestAccountDeletion: jest.fn() };
+
+jest.mock("@/global.css", () => ({}));
+jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
+jest.mock("expo-router", () => ({
+  useRouter: () => ({ push: mockPush }),
+  router: { push: mockPush, back: jest.fn(), canGoBack: () => false, replace: jest.fn() },
+  useFocusEffect: (cb: () => void) => {
+    const { useEffect } = jest.requireActual("react");
+    useEffect(() => cb(), [cb]);
+  },
+}));
+const mockSession = {
+  activeCommunityId: "c1",
+  access: { defaultCommunityId: "c1", communities: [{ communityId: "c1", communityName: "Ethiopians in the UK" }] },
+};
+jest.mock("@/core/session/session-provider", () => ({
+  useSession: () => ({ session: mockSession, apiClient: mockClient, updatePreferredLanguage: mockLanguage }),
+}));
+jest.mock("@/core/auth/auth-provider", () => ({ useAuth: () => mockAuth }));
+jest.mock("@/core/api/api-client", () => ({ createApiClient: () => mockClient }));
+jest.mock("@/features/authentication/services/auth-api", () => ({ createAuthApi: () => mockAuthApi }));
+
+const privacy = {
+  allowMatchmakingDiscovery: false,
+  allowFollowers: true,
+  allowMessageRequests: true,
+  dmPermission: "INTERACTED_USERS",
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockClient.get.mockImplementation((path: string) => {
+    if (path.endsWith("/privacy-settings")) return Promise.resolve(privacy);
+    if (path.endsWith("/me/settings")) return Promise.resolve({ preferredLanguageCode: "am" });
+    if (path.startsWith("/api/v1/taxonomy/languages"))
+      return Promise.resolve({ items: [{ id: "1", languageCode: "am", displayName: "Amharic" }] });
+    if (path.endsWith("/billing/subscription")) return Promise.resolve({ subscription: null, price: null });
+    return Promise.resolve({});
+  });
+  mockClient.patch.mockResolvedValue({});
+  mockAuthApi.requestAccountDeletion.mockResolvedValue({});
+});
+
+const mount = (node: React.ReactElement) =>
+  render(
+    <SafeAreaProvider
+      initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } }}
+    >
+      {node}
+    </SafeAreaProvider>,
+  );
+
+describe("SettingsScreen", () => {
+  it("shows the account values the server holds and routes each row", async () => {
+    await mount(<SettingsScreen />);
+
+    expect(await screen.findByText("Amharic")).toBeTruthy();
+    expect(await screen.findByText("Free")).toBeTruthy();
+    expect(screen.getByText("Ethiopians in the UK")).toBeTruthy();
+    expect(screen.queryByText("Push notifications")).toBeNull();
+
+    await fireEvent.press(screen.getByLabelText("Privacy & safety"));
+    expect(mockPush).toHaveBeenCalledWith("/(app)/settings/security");
+    await fireEvent.press(screen.getByLabelText("Business workspace"));
+    expect(mockPush).toHaveBeenCalledWith("/(app)/business");
+    await fireEvent.press(screen.getByLabelText("Advertising"));
+    expect(mockPush).toHaveBeenCalledWith("/(app)/ads");
+  });
+
+  it("saves dating visibility and puts it back when the server refuses", async () => {
+    await mount(<SettingsScreen />);
+    await screen.findByText("Amharic");
+
+    await fireEvent.press(screen.getByLabelText("Visible in dating"));
+    await waitFor(() =>
+      expect(mockClient.patch).toHaveBeenCalledWith(
+        "/api/v1/me/privacy-settings",
+        { allowMatchmakingDiscovery: true },
+        { authenticated: true },
+      ),
+    );
+
+    mockClient.patch.mockRejectedValueOnce(new Error("offline"));
+    await fireEvent.press(screen.getByLabelText("Visible in dating"));
+    expect(await screen.findByText("Could not change your dating visibility.")).toBeTruthy();
+    expect(screen.getByLabelText("Visible in dating").props.accessibilityState).toEqual(
+      expect.objectContaining({ checked: true }),
+    );
+  });
+
+  it("asks before logging out or deleting the account", async () => {
+    const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    await mount(<SettingsScreen />);
+    await screen.findByText("Amharic");
+
+    await fireEvent.press(screen.getByLabelText("Log out"));
+    expect(mockAuth.logout).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByLabelText("Delete account"));
+    expect(mockAuthApi.requestAccountDeletion).not.toHaveBeenCalled();
+
+    const confirm = alert.mock.calls[1][2]!.find((b) => b.style === "destructive")!;
+    confirm.onPress!();
+    await waitFor(() => expect(mockAuth.logout).toHaveBeenCalled());
+    expect(mockAuthApi.requestAccountDeletion).toHaveBeenCalled();
+    alert.mockRestore();
+  });
+});
+
+describe("ContactPrivacySection", () => {
+  it("changes who can follow and message through the privacy endpoint", async () => {
+    await mount(<ContactPrivacySection />);
+    expect(await screen.findByText("People I've dealt with")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Allow followers"));
+    await waitFor(() =>
+      expect(mockClient.patch).toHaveBeenCalledWith(
+        "/api/v1/me/privacy-settings",
+        { allowFollowers: false },
+        { authenticated: true },
+      ),
+    );
+  });
+});

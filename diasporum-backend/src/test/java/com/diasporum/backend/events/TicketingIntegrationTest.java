@@ -103,6 +103,7 @@ class TicketingIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
     @Autowired EventService events;
+    @Autowired com.diasporum.backend.events.EventsApi eventsApi;
     @Autowired CommunityService communities;
     @Autowired EventTicketingSetupService setup;
     @Autowired TicketReservationService reservations;
@@ -170,6 +171,100 @@ class TicketingIntegrationTest {
                 "Europe/Berlin", "Hall", null, null, null, null, false).event().id();
         setup.updateSettings(organizer, eventId,
                 new SettingsCommand(true, "EUR", null, "ORGANISER_DISCRETION", null));
+    }
+
+    // =================== buyer screen data ===================
+
+    @Test
+    void listAndDetailCarryTicketSummaryAndFreeFilter() throws Exception {
+        UUID paid = ticketType("20.00", 10);
+        var listed = events.discover(buyer, null, null, null, null, null, null, null, null,
+                null, null, 20).items().get(0);
+        assertEquals("ET in DE", listed.communityName());
+        assertMoney("20.00", listed.tickets().priceFrom());
+        assertEquals("EUR", listed.tickets().currencyCode());
+        assertFalse(listed.tickets().fewLeft());
+        assertNull(listed.tickets().refundUntil());
+        assertTrue(events.discover(buyer, null, null, null, null, null, null, null, null,
+                null, true, null, 20).items().isEmpty());
+
+        UUID free = ticketType("0", 5);
+        assertEquals(1, events.discover(buyer, null, null, null, null, null, null, null, null,
+                null, true, null, 20).items().size());
+        assertMoney("0", events.detail(buyer, eventId).tickets().priceFrom());
+
+        // A sold-out cheap type no longer sets the "from" price; 3 of 15 left is "few".
+        jdbc.update("UPDATE event_ticket_types SET quantity_sold=quantity_total WHERE id=?", free);
+        jdbc.update("UPDATE event_ticket_types SET quantity_sold=7 WHERE id=?", paid);
+        var after = events.detail(buyer, eventId).tickets();
+        assertMoney("20.00", after.priceFrom());
+        assertTrue(after.fewLeft());
+
+        mvc.perform(get("/api/v1/events/" + eventId).with(as(buyer)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.communityName").value("ET in DE"))
+                .andExpect(jsonPath("$.organizerStats.publishedEvents").value(1))
+                .andExpect(jsonPath("$.organizerStats.followed").value(false));
+        mvc.perform(get("/api/v1/events/" + eventId).with(as(organizer)))
+                .andExpect(jsonPath("$.organizerStats.followed").doesNotExist());
+    }
+
+    @Test
+    void refundDeadlineFollowsTheCutoffPolicy() {
+        ticketType("20.00", 10);
+        setup.updateSettings(organizer, eventId,
+                new SettingsCommand(true, "EUR", null, "REFUND_UNTIL_CUTOFF", 24));
+        var item = events.detail(buyer, eventId);
+        assertEquals(item.event().startsAt().minus(24, ChronoUnit.HOURS),
+                item.tickets().refundUntil());
+    }
+
+    @Test
+    void quoteMatchesTheOrderTotalAndHoldsNothing() throws Exception {
+        UUID type = ticketType("20.00", 10);
+        var quote = orders.quote(eventId, type, 2);
+        // 10% + €0.50 per ticket, buyer pays.
+        assertMoney("40.00", quote.subtotalAmount());
+        assertMoney("5.00", quote.platformFeeAmount());
+        assertMoney("45.00", quote.totalAmount());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM ticket_reservations", Integer.class));
+        assertMoney("45.00", buy(buyer, type, 2, null).totalAmount());
+        mvc.perform(get("/api/v1/events/" + eventId + "/tickets/quote?ticketTypeId=" + type
+                        + "&quantity=6").with(as(buyer)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void ticketTypesAndQuoteAreHiddenFromPeopleWhoCannotSeeTheEvent() throws Exception {
+        UUID type = ticketType("20.00", 10);
+        mvc.perform(get("/api/v1/events/" + eventId + "/ticket-types").with(as(buyer)))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/events/" + eventId + "/ticket-types").with(as(outsider)))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/events/" + eventId + "/tickets/quote?ticketTypeId=" + type
+                        + "&quantity=1").with(as(outsider)))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void attendingCountsEveryTicketAndEachGoingRsvpOnce() throws Exception {
+        UUID type = ticketType("0.00", 10);
+        OrderView order = buy(buyer, type, 2, null);
+        events.setRsvp(buyer, eventId, "GOING");     // already counted by the tickets
+        events.setRsvp(buyer2, eventId, "GOING");
+
+        var counts = events.detail(buyer, eventId).counts();
+        assertEquals(2, counts.going());
+        assertEquals(3, counts.attending());
+        assertEquals(3, events.discover(buyer, null, null, null, null, null, null, null, null,
+                null, null, 20).items().get(0).counts().attending());
+        assertEquals(3, eventsApi.eventSummaries(List.of(eventId)).get(0).attendingCount());
+        mvc.perform(get("/api/v1/events/" + eventId).with(as(buyer)))
+                .andExpect(jsonPath("$.counts.attending").value(3));
+
+        jdbc.update("UPDATE issued_tickets SET status='CANCELLED' WHERE id=?",
+                order.tickets().get(0).id());
+        assertEquals(2, events.counts(eventId).attending());
     }
 
     // =================== helpers ===================

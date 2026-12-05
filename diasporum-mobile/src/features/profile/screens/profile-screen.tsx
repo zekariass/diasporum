@@ -1,83 +1,50 @@
 /**
- * ProfileScreen — redesigned personal profile: themed cover + overlapping
- * avatar, identity block, Business Workspace entry, stats row, horizontally
- * scrollable feature tabs and the selected tab's own-content collection.
+ * ProfileScreen (Figma "Profile"): header actions, identity, subscription card,
+ * communities, then the member's posts, replies and shop listings.
  *
- * A single FlatList provides the vertical scroll, pull-to-refresh and
- * cursor pagination; `key={activeTab}` remounts it per tab so grid/list
- * layouts and scroll position never leak between tabs. Every tab's hook
- * stays mounted once opened, so switching back is instant and cached.
+ * A single FlatList provides the vertical scroll, pull-to-refresh and cursor
+ * pagination. Each tab's collection loads when first opened and is kept, so
+ * switching back is instant.
  */
 
 import React, { useCallback, useMemo, useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  RefreshControl,
-  StyleSheet,
-  View,
-} from "react-native";
+import { ActivityIndicator, Alert, FlatList, RefreshControl, Share, StyleSheet, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useFocusEffect, useRouter } from "expo-router";
 
 import { ThemedView } from "@/components/themed-view";
-import { useSession } from "@/core/session/session-provider";
 import { ApiError } from "@/core/api/api-error";
-import { RowSkeleton, StateView } from "@/shared/components/screen-states";
-import { useTheme } from '@/hooks/use-theme';
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
-
-import { PostItem } from "@/features/feed/components/post-item";
-import { openPostDetail } from "@/features/feed/utils/post-detail-seed";
-import { EventCard } from "@/features/events/components/event-card";
-
-import { createFeedApi } from "@/features/feed/services/feed-api";
-import { createEventApi } from "@/features/events/services/event-api";
-import { createSocialApi } from "../services/social-api";
-
-import type { FeedItem, Poll } from "@/features/feed/types/feed-types";
-import type { EventItem } from "@/features/events/types/event-types";
-
-import { useProfileCollection } from "../hooks/use-profile-collection";
-import { useMyPosts, type MyPosts } from "../hooks/use-my-posts";
-import { ProfileCover } from "../components/profile-cover";
-import { ProfileIdentity } from "../components/profile-identity";
-import { ProfileCommunities } from "../components/profile-communities";
+import { useNavigationDrawers } from "@/core/navigation/drawer-context";
+import { useSession } from "@/core/session/session-provider";
 import { SubscriptionEntryCard } from "@/features/billing/components/subscription-entry-card";
-import { AdsEntryCard } from "@/features/ads/components/ads-entry-card";
-import { WorkspaceCard } from "../components/workspace-card";
-import { ProfileStats } from "../components/profile-stats";
-import { ProfileFeatureTabs } from "../components/profile-feature-tabs";
-import { MediaTile, SectionHeader } from "../components/profile-states";
+import { useSubscriptionSummary } from "@/features/billing/hooks/use-subscription-summary";
+import { PostItem } from "@/features/feed/components/post-item";
+import { createFeedApi } from "@/features/feed/services/feed-api";
+import type { FeedItem, FeedReply, Poll } from "@/features/feed/types/feed-types";
+import { openPostDetail } from "@/features/feed/utils/post-detail-seed";
+import { createShopApi } from "@/features/shop/services/shop-api";
+import { useTheme } from "@/hooks/use-theme";
+import { RowSkeleton, StateView } from "@/shared/components/screen-states";
+import { Spacing } from "@/shared/theme/spacing";
+
+import { ProfileCommunities } from "../components/profile-communities";
+import { ProfileActionsBar, ProfileHeader } from "../components/profile-header";
+import { ListingRow, ReplyRow } from "../components/profile-rows";
+import { ProfileTabs } from "../components/profile-tabs";
+import { useMyPosts } from "../hooks/use-my-posts";
+import { useProfileCollection } from "../hooks/use-profile-collection";
+import { useCountryName, useMemberCounts } from "../hooks/use-profile-facts";
+import { createSocialApi } from "../services/social-api";
 import {
   PROFILE_TABS,
+  type ProfileListing,
   type ProfileRow,
   type ProfileTabDef,
   type ProfileTabKey,
 } from "../types/profile-content";
 
 const PAGE_SIZE = 20;
-
-type PostCollectionKey = "posts" | "media" | "polls";
-
-/**
- * Optimistic deletions applied on top of a collection's server total.
- * `base` pins the total the offset was taken against, so a fresh page
- * (whose total already reflects the deletion) drops the offset.
- */
-type RemovedOffset = { base: number | null; count: number };
-const NO_OFFSET: RemovedOffset = { base: null, count: 0 };
-const NO_REMOVALS: Record<PostCollectionKey, RemovedOffset> = {
-  posts: NO_OFFSET,
-  media: NO_OFFSET,
-  polls: NO_OFFSET,
-};
-
-function adjustTotal(total: number | null, offset: RemovedOffset) {
-  if (total == null) return null;
-  return offset.base === total ? Math.max(0, total - offset.count) : total;
-}
 
 /** Puts `item` back at `index` unless it is already present. */
 function restoreAt(items: FeedItem[], item: FeedItem, index: number) {
@@ -91,422 +58,292 @@ export default function ProfileScreen() {
   const theme = useTheme();
   const router = useRouter();
   const { session, apiClient } = useSession();
+  const { openCommunity } = useNavigationDrawers();
   const profile = session?.profile;
 
   const [activeTab, setActiveTab] = useState<ProfileTabKey>("posts");
 
-  // ---- API clients ----------------------------------------------------
   const feedApi = useMemo(() => createFeedApi(apiClient), [apiClient]);
-  const eventApi = useMemo(() => createEventApi(apiClient), [apiClient]);
+  const shopApi = useMemo(() => createShopApi(apiClient), [apiClient]);
   const socialApi = useMemo(() => createSocialApi(apiClient), [apiClient]);
 
-  // ---- own-content collections (lazy — fetch on first tab open) -------
-  const posts = useMyPosts({}, activeTab === "posts");
-  const mediaPosts = useMyPosts({ hasMedia: true }, activeTab === "media");
-  const polls = useMyPosts(
-    { postType: "POLL" },
-    activeTab === "polls",
-  );
+  // ---- header facts ----------------------------------------------------
+  const subscription = useSubscriptionSummary();
+  const originCountry = useCountryName(profile?.originCountryId);
+  const communities = session?.access?.communities ?? [];
+  const memberCounts = useMemberCounts(communities.map((c) => c.communityId));
 
-  const fetchEvents = useCallback(
-    (token: string | null) => {
-      const page = token ? Number(token) : 0;
-      return eventApi.myEvents("organized", page, PAGE_SIZE).then((r) => ({
-        items: r.items,
-        nextToken: r.items.length === PAGE_SIZE ? String(page + 1) : null,
-      }));
-    },
-    [eventApi],
+  const [social, setSocial] = useState<{ followers: number | null; following: number | null }>(
+    { followers: null, following: null },
   );
-  const eventKey = useCallback((i: EventItem) => i.event.id, []);
-  const events = useProfileCollection(
-    fetchEvents,
-    eventKey,
-    activeTab === "events",
-  );
-
-  // ---- stats row -------------------------------------------------------
-  const [social, setSocial] = useState<{
-    followers: number | null;
-    following: number | null;
-  }>({ followers: null, following: null });
-  const loadStats = useCallback(() => {
-    void socialApi
-      .followers(0, 1)
+  const loadCounts = useCallback(() => {
+    void socialApi.followers(0, 1)
       .then((r) => setSocial((s) => ({ ...s, followers: r.total })))
       .catch(() => {});
-    void socialApi
-      .following(0, 1)
+    void socialApi.following(0, 1)
       .then((r) => setSocial((s) => ({ ...s, following: r.total })))
       .catch(() => {});
   }, [socialApi]);
-  // Re-read on every focus: follows made on People / person profiles while
-  // this tab stays mounted would otherwise leave the counts stale.
-  useFocusEffect(loadStats);
+  // Re-read on every focus: follows made elsewhere would otherwise leave the counts stale.
+  useFocusEffect(loadCounts);
 
-  // ---- poll management (same wiring as the home feed) ------------------
-  // A poll is listed under both Posts and Polls — keep the two in sync.
-  const { updatePost: updateInPosts } = posts;
-  const { updatePost: updateInPolls } = polls;
+  // ---- own content (each tab loads when first opened) -------------------
+  const posts = useMyPosts({}, activeTab === "posts");
+
+  const fetchReplies = useCallback(
+    (cursor: string | null) =>
+      feedApi.myReplies(cursor ?? undefined, PAGE_SIZE).then((r) => ({ items: r.items, nextToken: r.nextCursor })),
+    [feedApi],
+  );
+  const replyKey = useCallback((r: FeedReply) => r.id, []);
+  const replies = useProfileCollection(fetchReplies, replyKey, activeTab === "replies");
+
+  const fetchListings = useCallback(async () => {
+    const shops = await shopApi.sellerShops();
+    const pages = await Promise.all(
+      shops.map(async (shop) => {
+        const page = await shopApi.sellerProducts(shop.id);
+        return page.items.map((product) => ({ shopId: shop.id, shopName: shop.name, product }));
+      }),
+    );
+    return { items: pages.flat(), nextToken: null };
+  }, [shopApi]);
+  const listingKey = useCallback((l: ProfileListing) => l.product.id, []);
+  const listings = useProfileCollection(fetchListings, listingKey, activeTab === "listings");
+
+  // ---- poll management (same wiring as the home feed) -------------------
+  const { updatePost } = posts;
   const updatePoll = useCallback(
-    (item: FeedItem, poll: Poll) => {
-      const updates = { payload: { ...item.payload, poll } };
-      updateInPosts(item.sourceId, updates);
-      updateInPolls(item.sourceId, updates);
-    },
-    [updateInPosts, updateInPolls],
+    (item: FeedItem, poll: Poll) => updatePost(item.sourceId, { payload: { ...item.payload, poll } }),
+    [updatePost],
   );
   const closePoll = useCallback(
     async (item: FeedItem) => {
       try {
-        const updated = await feedApi.closePoll(item.sourceId);
-        updatePoll(item, updated);
+        updatePoll(item, await feedApi.closePoll(item.sourceId));
       } catch (cause) {
-        Alert.alert(
-          "Couldn't close poll",
-          ApiError.isApiError(cause) ? cause.userMessage : "Please try again.",
-        );
+        Alert.alert("Couldn't close poll", ApiError.isApiError(cause) ? cause.userMessage : "Please try again.");
       }
     },
     [feedApi, updatePoll],
   );
 
-  // ---- delete: optimistic across Posts / Media / Polls, with rollback --
-  const [removed, setRemoved] = useState(NO_REMOVALS);
-
+  // ---- delete: optimistic, with rollback --------------------------------
   const deletePost = useCallback(
     async (item: FeedItem) => {
-      const id = item.sourceId;
-      const cols: [PostCollectionKey, MyPosts][] = [
-        ["posts", posts],
-        ["media", mediaPosts],
-        ["polls", polls],
-      ];
-      const hits = cols.flatMap(([key, col]) => {
-        const index = col.items.findIndex((i) => i.sourceId === id);
-        return index < 0 ? [] : [{ key, col, index, original: col.items[index] }];
-      });
-      const shift = (delta: 1 | -1) =>
-        setRemoved((prev) => {
-          const next = { ...prev };
-          for (const { key, col } of hits) {
-            const cur = prev[key].base === col.total ? prev[key] : NO_OFFSET;
-            next[key] = {
-              base: col.total,
-              count: Math.max(0, cur.count + delta),
-            };
-          }
-          return next;
-        });
-
-      for (const { col } of hits) {
-        col.setItems((items) => items.filter((i) => i.sourceId !== id));
-      }
-      shift(1);
+      const index = posts.items.findIndex((i) => i.sourceId === item.sourceId);
+      posts.setItems((items) => items.filter((i) => i.sourceId !== item.sourceId));
       try {
-        await feedApi.deletePost(id);
+        await feedApi.deletePost(item.sourceId);
       } catch {
-        for (const { col, index, original } of hits) {
-          col.setItems((items) => restoreAt(items, original, index));
-        }
-        shift(-1);
-        Alert.alert(
-          "Couldn't delete post",
-          "It has been restored. Please try again.",
-        );
+        posts.setItems((items) => restoreAt(items, item, Math.max(0, index)));
+        Alert.alert("Couldn't delete post", "It has been restored. Please try again.");
       }
     },
-    [posts, mediaPosts, polls, feedApi],
+    [posts, feedApi],
   );
 
-  const renderPost = useCallback(
-    (item: FeedItem, col: MyPosts) => (
-      <PostItem
-        item={item}
-        isOwner
-        canManage
-        onPress={() => openPostDetail(router, item)}
-        onComment={() => openPostDetail(router, item)}
-        onReact={(r) => void col.react(item.sourceId, r)}
-        onSave={() => void col.toggleSave(item.sourceId)}
-        onEdit={() =>
-          router.push(`/(app)/posts/edit/${item.sourceId}` as never)
-        }
-        onDelete={() => void deletePost(item)}
-        onPollVote={item.contentType === "POLL" ? feedApi.vote : undefined}
-        onPollChange={(poll) => updatePoll(item, poll)}
-        onClosePoll={() => void closePoll(item)}
-      />
-    ),
-    [router, feedApi.vote, updatePoll, closePoll, deletePost],
-  );
-
-  // ---- per-tab row data + active collection ----------------------------
-  const tabDef: ProfileTabDef = useMemo(
-    () => PROFILE_TABS.find((t) => t.key === activeTab) ?? PROFILE_TABS[0],
-    [activeTab],
-  );
-
-  const activeCollection =
-    activeTab === "posts"
-      ? posts
-      : activeTab === "media"
-        ? mediaPosts
-        : activeTab === "polls"
-          ? polls
-          : events;
+  // ---- rows -------------------------------------------------------------
+  const tabDef: ProfileTabDef = PROFILE_TABS.find((t) => t.key === activeTab) ?? PROFILE_TABS[0];
+  const active = activeTab === "posts" ? posts : activeTab === "replies" ? replies : listings;
 
   const rows: ProfileRow[] = useMemo(() => {
     switch (activeTab) {
       case "posts":
-        return posts.items.map((p) => ({
-          key: p.itemId,
-          kind: "post" as const,
-          post: p,
-        }));
-      case "media":
-        return mediaPosts.items.flatMap((p) =>
-          p.mediaIds.map((mediaId) => ({
-            key: `${p.sourceId}:${mediaId}`,
-            kind: "media" as const,
-            post: p,
-            mediaId,
-          })),
-        );
-      case "polls":
-        return polls.items.map((p) => ({
-          key: p.itemId,
-          kind: "post" as const,
-          post: p,
-        }));
-      case "events":
-        return events.items.map((i) => ({
-          key: i.event.id,
-          kind: "event" as const,
-          item: i,
-        }));
+        return posts.items.map((post) => ({ key: post.itemId, kind: "post" as const, post }));
+      case "replies":
+        return replies.items.map((reply) => ({ key: reply.id, kind: "reply" as const, reply }));
+      case "listings":
+        return listings.items.map((listing) => ({ key: listing.product.id, kind: "listing" as const, listing }));
     }
-  }, [
-    activeTab,
-    posts.items,
-    mediaPosts.items,
-    polls.items,
-    events.items,
-  ]);
-
-  const postsTotal = adjustTotal(posts.total, removed.posts);
-  const sectionCount =
-    activeTab === "posts"
-      ? postsTotal
-      : activeTab === "media"
-        ? adjustTotal(mediaPosts.total, removed.media)
-        : activeTab === "polls"
-          ? adjustTotal(polls.total, removed.polls)
-          : null;
-
-  const seeAllRoute = tabDef.seeAllRoute;
-
-  const onRefresh = useCallback(() => {
-    loadStats();
-    // The refreshed page's total already reflects any deletions.
-    setRemoved(NO_REMOVALS);
-    activeCollection.refresh();
-  }, [loadStats, activeCollection]);
-
-  // A failed next page retries that page; anything else reloads the tab.
-  const retryActive =
-    activeCollection.items.length > 0 &&
-    activeCollection.hasMore &&
-    activeCollection.token != null
-      ? activeCollection.loadMore
-      : activeCollection.refresh;
-
-  const openPeople = useCallback(
-    () => router.push("/(app)/people" as never),
-    [router],
-  );
-
-  // ---- header ----------------------------------------------------------
-
-  const header = (
-    <View>
-      <ProfileCover
-        displayName={profile?.displayName ?? null}
-        avatarMediaId={profile?.avatarMediaId ?? null}
-        onEditPress={() => router.push("/(app)/profile/edit")}
-        onSettingsPress={() => router.push("/(app)/settings/security" as never)}
-        onAvatarPress={() => router.push("/(app)/profile/edit")}
-      />
-      <ProfileIdentity
-        displayName={profile?.displayName ?? null}
-        username={profile?.username ?? null}
-        bio={profile?.bio ?? null}
-        city={profile?.city ?? null}
-        verified={profile?.profileCompleted ?? false}
-      />
-      <WorkspaceCard onPress={() => router.push("/(app)/business" as never)} />
-      <SubscriptionEntryCard
-        onPress={() => router.push("/(app)/billing" as never)}
-      />
-      <AdsEntryCard onPress={() => router.push("/(app)/ads" as never)} />
-      <ProfileCommunities
-        communities={session?.access?.communities ?? []}
-        onDiscover={() => router.push("/(app)/(tabs)/discover" as never)}
-      />
-      <ProfileStats
-        posts={postsTotal}
-        followers={social.followers}
-        following={social.following}
-        onPostsPress={() => setActiveTab("posts")}
-        onFollowersPress={openPeople}
-        onFollowingPress={openPeople}
-      />
-      <ProfileFeatureTabs active={activeTab} onSelect={setActiveTab} />
-      <SectionHeader
-        title={tabDef.sectionTitle}
-        count={sectionCount}
-        onSeeAll={
-          seeAllRoute ? () => router.push(seeAllRoute as never) : undefined
-        }
-      />
-    </View>
-  );
-
-  // ---- row rendering ---------------------------------------------------
+  }, [activeTab, posts.items, replies.items, listings.items]);
 
   const renderRow = useCallback(
     ({ item }: { item: ProfileRow }) => {
       switch (item.kind) {
-        case "post":
-          return renderPost(item.post, activeTab === "polls" ? polls : posts);
-        case "media":
+        case "post": {
+          const post = item.post;
           return (
-            <MediaTile
-              post={item.post}
-              mediaId={item.mediaId}
-              onPress={() => openPostDetail(router, item.post)}
+            <PostItem
+              item={post}
+              isOwner
+              canManage
+              onPress={() => openPostDetail(router, post)}
+              onComment={() => openPostDetail(router, post)}
+              onReact={(r) => void posts.react(post.sourceId, r)}
+              onSave={() => void posts.toggleSave(post.sourceId)}
+              onEdit={() => router.push(`/(app)/posts/edit/${post.sourceId}` as never)}
+              onDelete={() => void deletePost(post)}
+              onPollVote={post.contentType === "POLL" ? feedApi.vote : undefined}
+              onPollChange={(poll) => updatePoll(post, poll)}
+              onClosePoll={() => void closePoll(post)}
             />
           );
-        case "event":
+        }
+        case "reply": {
+          const reply = item.reply;
           return (
-            <EventCard
-              item={item.item}
-              variant="compact"
-              onPress={(id) => router.push(`/(app)/events/${id}` as never)}
+            <ReplyRow
+              reply={reply}
+              onPress={reply.post ? () => router.push(`/(app)/posts/${reply.postId}` as never) : undefined}
             />
           );
+        }
+        case "listing": {
+          const { shopId, product } = item.listing;
+          return (
+            <ListingRow
+              listing={item.listing}
+              onPress={() =>
+                router.push(`/(app)/shop/seller/product-editor?shopId=${shopId}&productId=${product.id}` as never)}
+            />
+          );
+        }
       }
     },
-    [renderPost, activeTab, polls, posts, router],
+    [router, posts, feedApi.vote, updatePoll, closePoll, deletePost],
   );
 
   const keyExtractor = useCallback((r: ProfileRow) => r.key, []);
 
-  const isMedia = activeTab === "media";
+  const onRefresh = useCallback(() => {
+    loadCounts();
+    active.refresh();
+  }, [loadCounts, active]);
+
+  // A failed next page retries that page; anything else reloads the tab.
+  const retry = active.items.length > 0 && active.hasMore && active.token != null ? active.loadMore : active.refresh;
+
+  // ---- header -----------------------------------------------------------
+  const openPeople = () => router.push("/(app)/people" as never);
+
+  const invite = () => {
+    const community = communities.find((c) => c.communityId === session?.activeCommunityId);
+    void Share.share({
+      message: community
+        ? `Join me in ${community.communityName} on Diasporum.\ndiasporummobile://community/${community.communityId}`
+        : "Join me on Diasporum.",
+    }).catch(() => {});
+  };
+
+  const shareProfile = () => {
+    if (!session?.me) return;
+    const who = profile?.username ? `@${profile.username}` : (profile?.displayName ?? "me");
+    void Share.share({
+      message: `Find ${who} on Diasporum.\ndiasporummobile://people/${session.me.id}`,
+    }).catch(() => {});
+  };
+
+  const header = (
+    <View>
+      <ProfileActionsBar
+        onSwitchCommunity={openCommunity}
+        onInvite={invite}
+        onSettings={() => router.push("/(app)/settings" as never)}
+      />
+      <ProfileHeader
+        displayName={profile?.displayName ?? null}
+        username={profile?.username ?? null}
+        bio={profile?.bio ?? null}
+        city={profile?.city ?? null}
+        originCountry={originCountry}
+        avatarMediaId={profile?.avatarMediaId ?? null}
+        planName={subscription?.active ? subscription.planName : null}
+        followers={social.followers}
+        following={social.following}
+        onAvatarPress={() => router.push("/(app)/profile/edit")}
+        onPeople={openPeople}
+        onEdit={() => router.push("/(app)/profile/edit")}
+        onShare={shareProfile}
+      />
+      <SubscriptionEntryCard summary={subscription} onPress={() => router.push("/(app)/billing" as never)} />
+      <ProfileCommunities
+        communities={communities}
+        memberCounts={memberCounts}
+        onOpen={(id) => router.push(`/(app)/community/${id}` as never)}
+        onDiscover={() => router.push("/(app)/(tabs)/discover" as never)}
+      />
+      <ProfileTabs active={activeTab} onSelect={setActiveTab} />
+    </View>
+  );
 
   return (
     <ThemedView style={styles.root}>
       <StatusBar style="auto" />
-      <FlatList
-        key={activeTab}
-        data={rows}
-        renderItem={renderRow}
-        keyExtractor={keyExtractor}
-        numColumns={isMedia ? 3 : 1}
-        columnWrapperStyle={isMedia ? styles.gridRow : undefined}
-        ListHeaderComponent={header}
-        onEndReached={activeCollection.loadMore}
-        onEndReachedThreshold={0.4}
-        refreshControl={
-          <RefreshControl
-            refreshing={activeCollection.refreshing}
-            onRefresh={onRefresh}
-            tintColor={theme.brand}
-            colors={[theme.brand]}
-          />
-        }
-        ListEmptyComponent={
-          // Error first: a failed first load never sets `loaded`, so the
-          // skeleton used to spin forever instead of offering a retry.
-          activeCollection.error && !activeCollection.loading ? (
-            <StateView
-              icon="cloud-offline-outline"
-              tone="error"
-              title={`Couldn't load ${tabDef.sectionTitle.toLowerCase()}`}
-              body={activeCollection.error}
-              actionLabel="Try again"
-              actionIcon="refresh"
-              onAction={activeCollection.refresh}
-              style={styles.state}
+      <SafeAreaView style={styles.root} edges={["top"]}>
+        <FlatList
+          data={rows}
+          renderItem={renderRow}
+          keyExtractor={keyExtractor}
+          ListHeaderComponent={header}
+          onEndReached={active.loadMore}
+          onEndReachedThreshold={0.4}
+          refreshControl={
+            <RefreshControl
+              refreshing={active.refreshing}
+              onRefresh={onRefresh}
+              tintColor={theme.brand}
+              colors={[theme.brand]}
             />
-          ) : !activeCollection.loaded || activeCollection.loading ? (
-            <RowSkeleton rows={4} avatarSize={40} label="Loading content" />
-          ) : (
-            <StateView
-              icon={tabDef.icon}
-              tone="primary"
-              title={tabDef.emptyTitle}
-              body={tabDef.emptyMessage}
-              actionLabel={tabDef.createLabel}
-              actionIcon="add"
-              onAction={
-                tabDef.createRoute
-                  ? () => router.push(tabDef.createRoute as never)
-                  : undefined
-              }
-              style={styles.state}
-            />
-          )
-        }
-        ListFooterComponent={
-          activeCollection.loadingMore ? (
-            <ActivityIndicator
-              style={styles.footer}
-              color={theme.brand}
-            />
-          ) : activeCollection.error && rows.length > 0 ? (
-            <StateView
-              icon="cloud-offline-outline"
-              tone="error"
-              title="Couldn't load more"
-              body={activeCollection.error}
-              actionLabel="Try again"
-              actionIcon="refresh"
-              onAction={retryActive}
-              style={styles.footerState}
-            />
-          ) : (
-            <View style={styles.footer} />
-          )
-        }
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={
-          rows.length === 0 ? styles.emptyContainer : styles.listContainer
-        }
-      />
+          }
+          ListEmptyComponent={
+            // Error first: a failed first load never sets `loaded`, so the
+            // skeleton would otherwise spin forever instead of offering a retry.
+            active.error && !active.loading ? (
+              <StateView
+                icon="cloud-offline-outline"
+                tone="error"
+                title={`Couldn't load your ${tabDef.label.toLowerCase()}`}
+                body={active.error}
+                actionLabel="Try again"
+                actionIcon="refresh"
+                onAction={active.refresh}
+                style={styles.state}
+              />
+            ) : !active.loaded || active.loading ? (
+              <RowSkeleton rows={3} avatarSize={40} label="Loading content" />
+            ) : (
+              <StateView
+                icon={tabDef.icon}
+                tone="primary"
+                title={tabDef.emptyTitle}
+                body={tabDef.emptyMessage}
+                actionLabel={tabDef.createLabel}
+                actionIcon={tabDef.createLabel ? "add" : undefined}
+                onAction={tabDef.createRoute ? () => router.push(tabDef.createRoute as never) : undefined}
+                style={styles.state}
+              />
+            )
+          }
+          ListFooterComponent={
+            active.loadingMore ? (
+              <ActivityIndicator style={styles.footer} color={theme.brand} />
+            ) : active.error && rows.length > 0 ? (
+              <StateView
+                icon="cloud-offline-outline"
+                tone="error"
+                title="Couldn't load more"
+                body={active.error}
+                actionLabel="Try again"
+                actionIcon="refresh"
+                onAction={retry}
+                style={styles.footerState}
+              />
+            ) : (
+              <View style={styles.footer} />
+            )
+          }
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.content}
+        />
+      </SafeAreaView>
     </ThemedView>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  listContainer: { paddingBottom: Spacing.six },
-  emptyContainer: { flexGrow: 1, paddingBottom: Spacing.six },
-  gridRow: { gap: 2, paddingHorizontal: 2 },
-  segmentRow: {
-    flexDirection: "row",
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    marginTop: Spacing.two,
-  },
-  segmentChip: {
-    minHeight: 36,
-    justifyContent: "center",
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: 14,
-  },
-  segmentLabel: { fontSize: 13, lineHeight: 18 },
-  pressed: { opacity: 0.6 },
+  content: { paddingBottom: Spacing.six },
   state: { paddingTop: Spacing.five, paddingBottom: Spacing.four },
   footerState: { paddingTop: Spacing.three, paddingBottom: Spacing.four },
   footer: { paddingVertical: Spacing.four },

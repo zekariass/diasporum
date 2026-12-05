@@ -86,11 +86,14 @@ public final class ShopModels {
             UUID sellerUserId, UUID sellerBusinessAccountId) {
     }
 
-    public record ShippingMethodSummary(String name, String methodType, boolean shipsToMarket) {
+    /** price is the listed fixed price to this market; null when it depends on weight, carrier or
+     *  currency, or the method does not ship there. */
+    public record ShippingMethodSummary(String name, String methodType, boolean shipsToMarket, Money price) {
     }
 
+    /** originTown is null unless the seller chose to show it. */
     public record ShippingSummary(Integer handlingMinDays, Integer handlingMaxDays,
-            List<ShippingMethodSummary> methods) {
+            List<ShippingMethodSummary> methods, String originTown) {
     }
 
     public record MarketAvailability(String status, boolean purchasable, String reason) {
@@ -136,7 +139,7 @@ public final class ShopModels {
 
     public record Shop(UUID id, UUID sellerId, UUID primaryMarketCountryId, String name, String slug,
             String description, String status, Instant publishedAt, Instant createdAt,
-            Instant updatedAt) {
+            Instant updatedAt, boolean showOriginTown) {
     }
 
     public record SellerShop(UUID id, UUID sellerId, String sellerDisplayName, String sellerType,
@@ -256,8 +259,10 @@ public final class ShopModels {
             Money lineTotal, int availableQuantity, String issue) {
     }
 
+    /** deliveryFrom is the cheapest fixed-price delivery this shop lists for the market, null when
+     *  none has a fixed price. Checkout quotes the amount actually charged. */
     public record CartGroup(UUID shopId, String shopName, UUID logoMediaId, String logoUrl,
-            List<CartItem> items, Money subtotal) {
+            List<CartItem> items, Money subtotal, Money deliveryFrom) {
     }
 
     public record CurrencyCount(String currencyCode, int itemCount) {

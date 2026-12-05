@@ -13,6 +13,7 @@ import AdsManagerScreen from "@/features/ads/screens/ads-manager-screen";
 import CampaignDetailScreen from "@/features/ads/screens/campaign-detail-screen";
 import CampaignEditorScreen from "@/features/ads/screens/campaign-editor-screen";
 import CreativeEditorScreen from "@/features/ads/screens/creative-editor-screen";
+import CreativeListScreen from "@/features/ads/screens/creative-list-screen";
 import { PROMOTABLE_SOURCES } from "@/features/ads/services/advertiser-api";
 import type { CampaignView } from "@/features/ads/types/advertiser-types";
 
@@ -35,6 +36,7 @@ const mockApiClient = {
 };
 
 jest.mock("@/global.css", () => ({}));
+jest.mock("@/core/navigation/app-tab-bar", () => ({ AppTabBar: () => null }));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 jest.mock("@react-native-community/datetimepicker", () => ({ __esModule: true, default: () => null }));
 jest.mock("@/core/navigation/nav-drawer-button", () => ({ NavDrawerButton: () => null }));
@@ -139,7 +141,8 @@ function routeGets(c: CampaignView) {
     if (url.startsWith("/api/v1/ads/campaigns/c1/metrics"))
       return Promise.resolve({
         items: [
-          { date: "2026-11-17", creativeId: "cr1", placementCode: "FEED_NATIVE", communityId: "k1", impressions: 1000, clicks: 12, invalidClicks: 2, costMinor: 500 },
+          // Today, so it falls inside the default seven-day period.
+          { date: new Date().toISOString().slice(0, 10), creativeId: "cr1", placementCode: "FEED_NATIVE", communityId: "k1", impressions: 1000, clicks: 12, invalidClicks: 2, costMinor: 500 },
         ],
       });
     if (url === "/api/v1/ads/placements")
@@ -174,8 +177,9 @@ describe("CampaignDetailScreen", () => {
     mockApiClient.post.mockResolvedValue(campaign({ status: "PENDING_REVIEW" }));
     await mount(<CampaignDetailScreen />);
 
-    // Campaign and its creative are both drafts, visible on the main overview.
+    // Campaign and its creative are both drafts.
     expect(await screen.findByText("1.00%")).toBeTruthy();
+    expect(screen.getByText("1,000 · 1.00% CTR")).toBeTruthy();
     expect(await screen.findAllByText("Draft")).toHaveLength(2);
     expect(screen.getByText("Card A")).toBeTruthy();
 
@@ -189,6 +193,18 @@ describe("CampaignDetailScreen", () => {
     );
     expect(await screen.findByText("In review")).toBeTruthy();
     expect(screen.getByLabelText("Withdraw from review")).toBeTruthy();
+  });
+
+  it("reloads delivery for the chosen period", async () => {
+    mockParams = { id: "c1" };
+    routeGets(campaign({ status: "ACTIVE" }));
+    await mount(<CampaignDetailScreen />);
+    await screen.findByText("1.00%");
+    const metricCalls = () => mockApiClient.get.mock.calls.map((c) => String(c[0])).filter((u) => u.includes("/metrics"));
+    const first = metricCalls().at(-1)!;
+
+    await fireEvent.press(screen.getByLabelText("30 days"));
+    await waitFor(() => expect(metricCalls().at(-1)).not.toBe(first));
   });
 
   it("explains entitlement failures without exposing the code", async () => {
@@ -223,7 +239,7 @@ describe("CampaignEditorScreen", () => {
     routeGets(campaign());
     await mount(<CampaignEditorScreen />);
 
-    await fireEvent.press(await screen.findByLabelText("Next"));
+    await fireEvent.press(await screen.findByLabelText("Continue"));
     expect(await screen.findByText("Give your campaign a name.")).toBeTruthy();
     expect(mockApiClient.post).not.toHaveBeenCalled();
   });
@@ -235,11 +251,12 @@ describe("CampaignEditorScreen", () => {
     await mount(<CampaignEditorScreen />);
 
     expect(await screen.findByDisplayValue("Diwali offers")).toBeTruthy();
-    // Move through details, pricing, audience and placements, then saving the
-    // budget/schedule step creates the editable server-side draft.
-    for (let index = 0; index < 5; index += 1) {
-      await fireEvent.press(await screen.findByLabelText("Next"));
-    }
+    // Campaign details, then budget and pricing: leaving that step saves the
+    // editable server-side draft.
+    await fireEvent.press(await screen.findByLabelText("Continue"));
+    expect(await screen.findByText("Step 2 of 4 · Budget & pricing")).toBeTruthy();
+    expect(screen.getByLabelText(/^Fixed daily, .*10\.00 \/ day$/).props.accessibilityState.selected).toBe(true);
+    await fireEvent.press(screen.getByLabelText("Continue"));
     await waitFor(() =>
       expect(mockApiClient.put).toHaveBeenCalledWith(
         "/api/v1/ads/campaigns/c1",
@@ -255,12 +272,72 @@ describe("CampaignEditorScreen", () => {
   });
 });
 
+describe("Campaign pricing step", () => {
+  it("offers the market's three prices and estimates what a budget buys", async () => {
+    routeGets(campaign());
+    await mount(<CampaignEditorScreen />);
+    await fireEvent.changeText(await screen.findByLabelText(/Campaign name/), "Pantry");
+    await fireEvent.press(screen.getByLabelText("Continue"));
+
+    await fireEvent.press(await screen.findByLabelText(/^CPM, .*5\.00 \/ 1k$/));
+    await fireEvent.changeText(screen.getByLabelText(/Total budget/), "150");
+    expect(screen.getByText(/≈ 30,000 impressions · over 7 days/)).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Continue"));
+    expect(await screen.findByText(/Include at least one community/)).toBeTruthy();
+    expect(mockApiClient.post).not.toHaveBeenCalled();
+  });
+});
+
 describe("AdsManagerScreen", () => {
   it("lists campaigns and opens one", async () => {
     routeGets(campaign({ status: "ACTIVE", totalImpressions: 1234 }));
     await mount(<AdsManagerScreen />);
     await fireEvent.press(await screen.findByLabelText("Diwali offers, Active"));
     expect(mockRouter.push).toHaveBeenCalledWith("/(app)/ads/campaigns/c1");
+  });
+
+  it("shows the unspent balance, spend against budget and filters by status", async () => {
+    routeGets(campaign({ status: "PENDING_REVIEW", availableMinor: 12640, budgetLimitMinor: 6000 }));
+    await mount(<AdsManagerScreen />);
+
+    expect(await screen.findByLabelText(/Ad balance .*126\.40, All accounts/)).toBeTruthy();
+    expect(screen.getByText(/of .*60\.00 spent · starts after approval/)).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Ended"));
+    expect(screen.getByText("No campaigns here.")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("In review"));
+    expect(screen.getByText("Diwali offers")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("New campaign"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/ads/campaigns/new");
+  });
+});
+
+describe("CreativeListScreen", () => {
+  it("lists creatives with their review status, previews one and adds to its campaign", async () => {
+    mockParams = { campaignId: "c1" };
+    routeGets(campaign());
+    await mount(<CreativeListScreen />);
+
+    expect(await screen.findByLabelText("Card A, Draft")).toBeTruthy();
+    expect(screen.getByText("SPONSORED POST · PREVIEW")).toBeTruthy();
+    expect(screen.getByText("Fresh injera")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Add creative"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/ads/campaigns/c1/creative");
+
+    await fireEvent.press(screen.getByLabelText("More actions for Card A"));
+    await fireEvent.press(await screen.findByLabelText("View details"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/ads/creatives/cr1?campaignId=c1");
+  });
+
+  it("offers nothing to add once the campaign has ended", async () => {
+    mockParams = { campaignId: "c1" };
+    routeGets(campaign({ status: "COMPLETED" }));
+    await mount(<CreativeListScreen />);
+    await screen.findByLabelText("Card A, Draft");
+    expect(screen.queryByLabelText("Add creative")).toBeNull();
   });
 });
 

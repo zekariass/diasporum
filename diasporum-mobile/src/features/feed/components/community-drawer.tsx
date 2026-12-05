@@ -1,12 +1,9 @@
 /**
- * CommunityDrawer — community switching (bottom sheet). Opened
- * via openCommunity() from the FeatureDrawer footer and the feed header swap
- * button; the right edge swipe never opens it (that belongs to features).
- * Slides in/out with an animated panel + fading backdrop.
- * Bottom sheet (Figma Community Switcher): current · joined · joinable,
- * with a Discover footer.
+ * CommunityDrawer — Figma "Community Switcher": a bottom sheet listing the
+ * communities the viewer belongs to ("Default · 24.1k members"), the browsed
+ * one ticked, with a way on to Discover. Opened via openCommunity().
  */
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -21,14 +18,13 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-
+import { activeCommunityContext } from "@/core/session/community-capabilities";
+import { useSession } from "@/core/session/session-provider";
+import { useCommunityOverviews } from "@/features/communities/hooks/use-community-overviews";
+import { membersLabel } from "@/features/communities/utils/community-format";
+import { Avatar } from "@/shared/components/social/avatar";
 import { BorderRadius, Elevation, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
-import type { ThemeTokens } from "@/constants/theme";
-import { createFeedApi } from "../services/feed-api";
-import { useSession } from "@/core/session/session-provider";
-import type { CommunityDetail } from "../types/feed-types";
-import { enabledModuleSummary } from "@/core/session/community-capabilities";
 
 interface Props {
   visible: boolean;
@@ -36,33 +32,28 @@ interface Props {
 }
 
 const PANEL_HEIGHT = 520;
-const ACCENTS = ['SpareBag', 'Events', 'Jobs', 'Services', 'Shop', 'Polls'] as const;
 
 export function CommunityDrawer({ visible, onClose }: Props) {
-  
   const theme = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { session, apiClient, setActiveCommunity, joinCommunity } =
-    useSession();
-  const api = useMemo(() => createFeedApi(apiClient), [apiClient]);
+  const { session, setActiveCommunity } = useSession();
   const activeId = session?.activeCommunityId;
-  const accessContexts = new Map(
-    (session?.access?.communities ?? []).map((context) => [
-      context.communityId,
-      context,
-    ]),
-  );
+  const defaultId = session?.access?.defaultCommunityId ?? null;
 
   const [mounted, setMounted] = useState(visible);
   const [slide] = useState(() => new Animated.Value(PANEL_HEIGHT));
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
 
-  const [current, setCurrent] = useState<CommunityDetail | null>(null);
-  const [currentCount, setCurrentCount] = useState<number | null>(null);
-  const [mine, setMine] = useState<CommunityDetail[]>([]);
-  const [joinable, setJoinable] = useState<CommunityDetail[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [joiningId, setJoiningId] = useState<string | null>(null);
+  // The browsed community first, then the rest in membership order.
+  const ids = (session?.memberships ?? [])
+    .map((m) => m.communityId)
+    .sort((a, b) => Number(b === activeId) - Number(a === activeId));
+  const { byId, reload } = useCommunityOverviews(ids, visible);
+
+  useEffect(() => {
+    if (visible) reload();
+  }, [visible, reload]);
 
   // Slide in / out
   useEffect(() => {
@@ -83,151 +74,27 @@ export function CommunityDrawer({ visible, onClose }: Props) {
     }
   }, [visible, slide]);
 
-  // Data — reload when opened or membership/community changes
-  useEffect(() => {
-    if (!visible) return;
-    let cancelled = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLoading(true);
-    void (async () => {
-      const joined = new Set(
-        (session?.memberships ?? []).map((m) => m.communityId),
-      );
-      const [detail, count, avail] = await Promise.all([
-        activeId
-          ? api.communityDetail(activeId).catch(() => null)
-          : Promise.resolve(null),
-        activeId
-          ? api.memberCount(activeId).catch(() => null)
-          : Promise.resolve(null),
-        api
-          .availableCommunities()
-          .catch(() => ({ items: [] as CommunityDetail[] })),
-      ]);
-      if (cancelled) return;
-      setCurrent(detail);
-      setCurrentCount(count?.total ?? null);
-      setJoinable(
-        avail.items.filter((c) => !joined.has(c.id) && c.id !== activeId),
-      );
-      // Joined memberships get their own section — otherwise a community you
-      // already joined vanishes from the drawer once it stops being current.
-      const mineList = avail.items.filter(
-        (c) => joined.has(c.id) && c.id !== activeId,
-      );
-      const missing = [...joined].filter(
-        (id) => id !== activeId && !avail.items.some((c) => c.id === id),
-      );
-      const extra = await Promise.all(
-        missing.map((id) => api.communityDetail(id).catch(() => null)),
-      );
-      if (cancelled) return;
-      setMine([
-        ...mineList,
-        ...extra.filter((c): c is CommunityDetail => c != null),
-      ]);
-      setLoading(false);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [visible, activeId, session?.memberships, api]);
-
-  const pick = async (c: CommunityDetail) => {
+  const pick = async (id: string) => {
     onClose();
-    if (c.id === activeId) return;
-    setJoiningId(c.id);
+    if (id === activeId) return;
+    setSwitchingId(id);
     try {
-      const joined = (session?.memberships ?? []).some(
-        (m) => m.communityId === c.id,
-      );
-      if (!joined) await joinCommunity(c.id);
-      await setActiveCommunity(c.id);
+      await setActiveCommunity(id);
     } finally {
-      setJoiningId(null);
+      setSwitchingId(null);
     }
   };
+
+  const nameFor = (id: string) =>
+    byId.get(id)?.name ??
+    session?.access?.communities.find((c) => c.communityId === id)?.communityName ??
+    (id === activeId ? activeCommunityContext(session?.access)?.communityName : undefined) ??
+    "Community";
 
   const backdropOpacity = slide.interpolate({
     inputRange: [0, PANEL_HEIGHT],
     outputRange: [1, 0],
   });
-  const membersLabel =
-    currentCount != null
-      ? `${currentCount >= 1000 ? `${(currentCount / 1000).toFixed(1)}K` : currentCount} members`
-      : "";
-
-  const accentFor = (index: number) => {
-    const key = ACCENTS[index % ACCENTS.length];
-    return {
-      fg: theme[`category${key}` as keyof ThemeTokens] as string,
-      bg: theme[`category${key}Subtle` as keyof ThemeTokens] as string,
-    };
-  };
-
-  const renderOption = (
-    c: CommunityDetail,
-    index: number,
-    kind: "current" | "mine" | "join",
-  ) => {
-    const { fg, bg } = accentFor(index);
-    const access = accessContexts.get(c.id);
-    const kindLabel =
-      kind === "join"
-        ? "Extended"
-        : access?.accessType === "ORIGIN_EXTENDED"
-          ? "Extended"
-          : "Default";
-    const sub =
-      kind === "current"
-        ? [kindLabel, membersLabel].filter(Boolean).join(" · ")
-        : kind === "mine"
-          ? `Joined${access ? ` · ${enabledModuleSummary(access)}` : ""}`
-          : `Extended community${c.description ? ` · ${c.description}` : ""}`;
-    const busy = joiningId === c.id;
-    return (
-      <Pressable
-        key={c.id}
-        onPress={() => void pick(c)}
-        style={styles.option}
-        accessibilityRole="button"
-        accessibilityLabel={
-          kind === "current"
-            ? `${c.name}, current community`
-            : kind === "mine"
-              ? `Switch to ${c.name}`
-              : `Join ${c.name}`
-        }
-      >
-        <View style={[styles.avatar, { backgroundColor: bg }]}>
-          <ThemedText style={[TextStyles.name, { color: fg }]}>
-            {initials(c.name)}
-          </ThemedText>
-        </View>
-        <View style={styles.optionText}>
-          <ThemedText style={TextStyles.name} numberOfLines={1}>
-            {c.name}
-          </ThemedText>
-          {sub ? (
-            <ThemedText
-              style={TextStyles.caption}
-              themeColor="textSecondary"
-              numberOfLines={1}
-            >
-              {sub}
-            </ThemedText>
-          ) : null}
-        </View>
-        {busy ? (
-          <ActivityIndicator size="small" color={theme.brand} />
-        ) : kind === "current" ? (
-          <Ionicons name="checkmark-circle" size={22} color={theme.brand} />
-        ) : kind === "join" ? (
-          <Ionicons name="add-circle-outline" size={22} color={theme.brand} />
-        ) : null}
-      </Pressable>
-    );
-  };
 
   return (
     <Modal
@@ -278,19 +145,42 @@ export function CommunityDrawer({ visible, onClose }: Props) {
           </View>
 
           <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
-            {loading ? (
-              <ActivityIndicator
-                style={styles.loader}
-                color={theme.textSecondary}
-              />
-            ) : null}
-            {current ? renderOption(current, 0, "current") : null}
-            {mine.map((c, i) => renderOption(c, i + 1, "mine"))}
-            {joinable.map((c, i) => renderOption(c, i + 1 + mine.length, "join"))}
-            {!loading &&
-            !current &&
-            mine.length === 0 &&
-            joinable.length === 0 ? (
+            {ids.map((id) => {
+              const name = nameFor(id);
+              const current = id === activeId;
+              const overview = byId.get(id);
+              const sub = [
+                id === defaultId ? "Default" : "Joined",
+                overview ? membersLabel(overview.memberCount) : null,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              return (
+                <Pressable
+                  key={id}
+                  onPress={() => void pick(id)}
+                  style={styles.option}
+                  accessibilityRole="button"
+                  accessibilityLabel={current ? `${name}, current community` : `Switch to ${name}`}
+                >
+                  <Avatar name={name} userId={id} size={40} shape="rounded" />
+                  <View style={styles.optionText}>
+                    <ThemedText style={TextStyles.name} numberOfLines={1}>
+                      {name}
+                    </ThemedText>
+                    <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
+                      {sub}
+                    </ThemedText>
+                  </View>
+                  {switchingId === id ? (
+                    <ActivityIndicator size="small" color={theme.brand} />
+                  ) : current ? (
+                    <Ionicons name="checkmark-circle" size={22} color={theme.brand} />
+                  ) : null}
+                </Pressable>
+              );
+            })}
+            {ids.length === 0 ? (
               <ThemedText style={styles.none} themeColor="textSecondary">
                 No communities yet.
               </ThemedText>
@@ -325,13 +215,6 @@ export function CommunityDrawer({ visible, onClose }: Props) {
   );
 }
 
-function initials(name: string): string {
-  const words = name.split(/\s+/).filter((w) => /^[A-Za-z]/.test(w));
-  const caps = words.filter((w) => /^[A-Z]/.test(w));
-  const pick = (caps.length >= 2 ? caps : words).slice(0, 2);
-  return pick.map((w) => w[0]!.toUpperCase()).join("") || name.slice(0, 2).toUpperCase();
-}
-
 const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: "flex-end" },
   backdropTouch: {
@@ -358,20 +241,12 @@ const styles = StyleSheet.create({
     paddingBottom: Space.sm,
   },
   list: { flexGrow: 0 },
-  loader: { marginVertical: Space.lg },
   option: {
     flexDirection: "row",
     alignItems: "center",
     gap: Space.md,
     paddingHorizontal: Space.lg,
     paddingVertical: Space.md,
-  },
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: BorderRadius.md,
-    alignItems: "center",
-    justifyContent: "center",
   },
   optionText: { flex: 1, gap: Space.xxs },
   none: { paddingHorizontal: Space.lg, paddingVertical: Space.lg },

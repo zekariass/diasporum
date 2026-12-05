@@ -203,8 +203,9 @@ export function createShopApi(client: ApiClient) {
       sellerId: string; name: string; description?: string; marketCountryId: string;
     }) => client.post<SellerShopDetail>(`${SELLER}/shops`, body, auth),
     shopDetail: (shopId: string) => client.get<SellerShopDetail>(`${SELLER}/shops/${shopId}`, auth),
-    updateShop: (shopId: string, name: string, description?: string) =>
-      client.put<SellerShopDetail>(`${SELLER}/shops/${shopId}`, { name, description }, auth),
+    /** An omitted showOriginTown leaves the seller's choice as it is. */
+    updateShop: (shopId: string, name: string, description?: string, showOriginTown?: boolean) =>
+      client.put<SellerShopDetail>(`${SELLER}/shops/${shopId}`, { name, description, showOriginTown }, auth),
     updateShopMedia: (shopId: string, body: {
       logoMediaId?: string | null; coverMediaId?: string | null; galleryMediaIds?: string[];
     }) => client.put<SellerShopDetail>(`${SELLER}/shops/${shopId}/media`, body, auth),

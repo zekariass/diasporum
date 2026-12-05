@@ -2,6 +2,8 @@
  * PostItem — polished, type-aware feed card.
  * Regular posts expose reactions and replies; polls keep the focus on voting
  * and use a distinct branded surface with share/save actions only.
+ * Layout follows Figma "Post Row": name @handle · time, category badge, body,
+ * then like / reply / share with save on the right. Follow sits on the avatar.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -50,7 +52,8 @@ import { MediaImage } from "./media-image";
 import { AppAlert } from "@/shared/components/app-alert";
 import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
 import { PollCard } from "./poll-card";
-import { CategoryBadge, showsCategoryBadge } from "@/shared/components/social/category-badge";
+import { IdentityLine } from "@/shared/components/social/identity-line";
+import { CategoryBadge, categoryAccent, showsCategoryBadge } from "@/shared/components/social/category-badge";
 
 const TYPE_LABEL: Record<string, string> = {
   ANNOUNCEMENT: "Announcement",
@@ -460,7 +463,6 @@ export const PostItem = React.memo(function PostItem({
   const reacted = !!item.viewerReaction;
   const authorId = item.author?.id ?? null;
   const isOwn = isOwner || (authorId != null && authorId === session?.me.id);
-  const authorCity = item.author?.city?.trim() || null;
   const [following, setFollowing] = useState<boolean | null>(() =>
     authorId ? (followStates.get(authorId) ?? null) : null,
   );
@@ -561,71 +563,31 @@ export const PostItem = React.memo(function PostItem({
           accessibilityLabel={authorId && !isOwn ? `Open ${handle}'s profile` : undefined}
         >
           <Avatar
-            name={item.author?.displayName}
+            name={item.author?.displayName ?? item.author?.username}
             mediaId={item.author?.avatarMediaId}
             userId={item.author?.id}
             size={SocialLayout.avatarFeed}
+            badgeSlot={!isOwn}
+            badge={!isOwn && following === false ? "follow" : null}
+            onBadgePress={followBusy ? undefined : followAuthor}
+            badgeLabel={`Follow ${handle}`}
           />
         </Pressable>
       </View>
 
       {/* Content column */}
       <View style={styles.body}>
-        {/* Header: username · time … ··· */}
-        <View style={styles.header}>
-          <ThemedText style={styles.name} numberOfLines={1}>
-            {handle}
-          </ThemedText>
-          {!isOwn && following === false ? (
-            <Pressable
-              onPress={followAuthor}
-              disabled={followBusy}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel={`Follow ${handle}`}
-              style={({ pressed }) => [
-                styles.followBtn,
-                { borderColor: theme.primary },
-                (pressed || followBusy) && styles.actionPressed,
-              ]}
-            >
-              <ThemedText
-                style={[styles.followBtnText, { color: theme.primary }]}
-              >
-                Follow
-              </ThemedText>
-            </Pressable>
-          ) : null}
-          <ThemedText style={styles.time} themeColor="textSecondary">
-            {timeAgo(item.publishedAt)}
-          </ThemedText>
-          {authorCity ? (
-            <ThemedText
-              style={styles.city}
-              themeColor="textSecondary"
-              numberOfLines={1}
-            >
-              · {authorCity}
-            </ThemedText>
-          ) : null}
-          <Pressable
-            ref={moreRef}
-            onPress={() => (menuOpen ? closeMenu() : openMenu())}
-            hitSlop={10}
-            accessibilityLabel="Post options"
-            accessibilityRole="button"
-            style={styles.moreBtn}
-          >
-            <Ionicons
-              name="ellipsis-horizontal"
-              size={20}
-              color={theme.textSecondary}
-            />
-          </Pressable>
-        </View>
+        <IdentityLine
+          displayName={item.author?.displayName}
+          username={item.author?.username}
+          time={timeAgo(item.publishedAt)}
+          onMore={() => (menuOpen ? closeMenu() : openMenu())}
+          moreRef={moreRef}
+        />
 
         {/* Type badge gives special content a clear visual identity. */}
-        {typeLabel ? (
+        {/* A "Polls" category badge already says it is a poll. */}
+        {typeLabel && !(isPoll && categoryName && categoryAccent(categoryName) === "Polls") ? (
           <View
             style={[
               styles.typeBadge,
@@ -679,7 +641,7 @@ export const PostItem = React.memo(function PostItem({
           </View>
         ) : null}
 
-        {showsCategoryBadge(categoryName) ? <CategoryBadge name={categoryName} /> : null}
+        {!helpKind && showsCategoryBadge(categoryName) ? <CategoryBadge name={categoryName} /> : null}
 
         {/* Title + body */}
         {item.title ? (
@@ -965,7 +927,6 @@ export const PostItem = React.memo(function PostItem({
                   {compact(item.reactionCount)}
                 </ThemedText>
               </Pressable>
-              <View style={styles.actionSpacer} />
 
               <Pressable
                 onPress={onComment}
@@ -979,7 +940,7 @@ export const PostItem = React.memo(function PostItem({
               >
                 <Ionicons
                   name="chatbubble-outline"
-                  size={19}
+                  size={20}
                   color={theme.textSecondary}
                 />
                 <ThemedText
@@ -988,7 +949,6 @@ export const PostItem = React.memo(function PostItem({
                   {compact(item.commentCount)}
                 </ThemedText>
               </Pressable>
-              <View style={styles.actionSpacer} />
             </>
           ) : null}
 
@@ -1005,7 +965,7 @@ export const PostItem = React.memo(function PostItem({
           >
             <Ionicons
               name="paper-plane-outline"
-              size={18}
+              size={20}
               color={theme.textSecondary}
             />
             <ThemedText
@@ -1014,31 +974,11 @@ export const PostItem = React.memo(function PostItem({
               {isPoll ? "Share" : compact(item.shareCount)}
             </ThemedText>
           </Pressable>
-          <View style={styles.actionSpacer} />
-
-          {/* Save/Bookmark — inline next to share. */}
-          <Pressable
-            onPress={onSave}
-            style={({ pressed }) => [
-              styles.action,
-              pressed && styles.actionPressed,
-            ]}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={item.saved ? "Unsave post" : "Save post"}
-          >
-            <Ionicons
-              name={item.saved ? "bookmark" : "bookmark-outline"}
-              size={19}
-              color={item.saved ? theme.primary : theme.textSecondary}
-            />
-          </Pressable>
 
           {item.body ? (
             // Ghost icon inline with the other actions — highlighted in
             // brand colour while a translation is shown.
             <>
-              <View style={styles.actionSpacer} />
               <Pressable
                 onPress={tx.openSheet}
                 disabled={tx.busy}
@@ -1053,7 +993,7 @@ export const PostItem = React.memo(function PostItem({
               >
                 <Ionicons
                   name="language"
-                  size={19}
+                  size={20}
                   color={
                     tx.translation && !tx.showOriginal
                       ? theme.primary
@@ -1063,6 +1003,24 @@ export const PostItem = React.memo(function PostItem({
               </Pressable>
             </>
           ) : null}
+          {/* Save/Bookmark — pinned to the right edge. */}
+          <Pressable
+            onPress={onSave}
+            style={({ pressed }) => [
+              styles.action,
+              styles.saveAction,
+              pressed && styles.actionPressed,
+            ]}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={item.saved ? "Unsave post" : "Save post"}
+          >
+            <Ionicons
+              name={item.saved ? "bookmark" : "bookmark-outline"}
+              size={20}
+              color={item.saved ? theme.text : theme.textSecondary}
+            />
+          </Pressable>
         </View>
 
         <LanguagePickerSheet
@@ -1094,19 +1052,8 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   },
   rowPressed: { opacity: 0.7 },
   avatarCol: { width: SocialLayout.avatarFeed, flexShrink: 0, paddingTop: 1, alignItems: "center" },
-  body: { flex: 1, minWidth: 0, gap: 4 },
-  header: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: 24 },
-  name: { fontSize: 15, fontWeight: "600", lineHeight: 20, flexShrink: 1 },
-  followBtn: {
-    borderWidth: 1,
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: 9,
-    paddingVertical: 1,
-  },
-  followBtnText: { fontSize: 12, fontWeight: "700", lineHeight: 18 },
-  time: { fontSize: 13, fontWeight: "400", lineHeight: 20 },
+  body: { flex: 1, minWidth: 0, gap: 8 },
   category: { fontSize: 12, fontWeight: "400", lineHeight: 20, flexShrink: 1 },
-  moreBtn: { marginLeft: "auto", paddingLeft: 8 },
   typeBadge: {
     flexDirection: "row",
     alignItems: "center",
@@ -1123,7 +1070,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     letterSpacing: 0.2,
     lineHeight: 14,
   },
-  title: { fontSize: 17, fontWeight: "600", lineHeight: 22, marginTop: 3 },
+  title: { fontSize: 17, fontWeight: "600", lineHeight: 22 },
   ctaButton: {
     flexDirection: "row",
     alignItems: "center",
@@ -1150,8 +1097,6 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     borderRadius: BorderRadius.full,
   },
   langBadgeText: { fontSize: 12, fontWeight: "600", lineHeight: 16 },
-  city: { fontSize: 12, fontWeight: "400", lineHeight: 20, flexShrink: 1 },
-  // Bookmark pushed to the far right of the action bar
   mediaWrap: { marginTop: 10, width: "100%" },
   videoWrap: { marginTop: 10, width: "100%", alignItems: "flex-start" },
   video: {
@@ -1204,26 +1149,23 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   actions: {
     flexDirection: "row",
     alignItems: "center",
+    gap: 8,
     marginTop: 8,
-    marginLeft: -4,
-    paddingTop: 4,
   },
   pollActions: { marginLeft: 0 },
-  // Separators shrink before the actions themselves do, so the gaps narrow
-  // as like/comment/share counts widen instead of pushing actions off screen.
-  actionSpacer: { width: 14, flexShrink: 1 },
   action: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    minHeight: 36,
-    paddingHorizontal: 2,
+    minWidth: 44,
+    minHeight: 32,
     borderRadius: BorderRadius.full,
     flexShrink: 0,
   },
+  saveAction: { marginLeft: "auto", minWidth: 0 },
   pollAction: { paddingHorizontal: 8 },
   actionPressed: { opacity: 0.55 },
-  count: { fontSize: 12, fontWeight: "600", lineHeight: 16 },
+  count: { fontSize: 13, lineHeight: 18 },
   menuBackdrop: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   menu: {
     position: "absolute",

@@ -9,8 +9,7 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { TextStyles } from "@/shared/theme/text-styles";
-import { AdManagerFrame } from "../components/ad-manager-navigation";
-import { EmptyCard, ListRow, Section } from "../components/ads-ui";
+import { AdsShell, EmptyCard, ListRow, Section } from "../components/ads-ui";
 import { useAdvertiserApi } from "../hooks/use-advertiser-api";
 import type { PickOption } from "../types/advertiser-types";
 import { friendlyAdsMessage } from "../utils/ads-errors";
@@ -34,7 +33,7 @@ export default function AdsMoreScreen() {
   useFocusEffect(useCallback(() => void load(), [load]));
 
   return (
-    <AdManagerFrame active="more" title="More" subtitle="Accounts, billing and support">
+    <AdsShell title="More" subtitle="Accounts, billing and support">
       {error ? <ErrorState message={error} onRetry={load} /> : accounts === null ? <ActivityIndicator accessibilityLabel="Loading accounts" color={theme.primary} /> : (
         <>
           <Section title="Advertising accounts" icon="people-circle-outline">
@@ -54,6 +53,6 @@ export default function AdsMoreScreen() {
           </Section>
         </>
       )}
-    </AdManagerFrame>
+    </AdsShell>
   );
 }

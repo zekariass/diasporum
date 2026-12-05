@@ -122,8 +122,8 @@ public class EventsApiImpl implements EventsApi {
                 String eventMode, String locationName, String status,
                 boolean cancelled, UUID coverMediaId, UUID organizerId,
                 UUID businessAccountId, String categoryDisplayName,
-                int rsvpCount, int interestedCount, boolean ticketsAvailable,
-                boolean soldOut) {
+                int rsvpCount, int interestedCount, int attendingCount,
+                boolean ticketsAvailable, boolean soldOut) {
         }
         var rows = jdbc.query("SELECT e.id,e.community_id,e.title,e.description,"
                         + "e.starts_at,e.ends_at,e.timezone,e.event_mode::text,"
@@ -140,6 +140,7 @@ public class EventsApiImpl implements EventsApi {
                         + "(SELECT count(*) FROM event_rsvps r"
                         + " WHERE r.event_id=e.id AND r.status='INTERESTED')"
                         + " AS interested_count,"
+                        + EventService.ATTENDING + " AS attending_count,"
                         + TICKETS_AVAILABLE + " AS tickets_available,"
                         + SOLD_OUT + " AS sold_out"
                         + " FROM events e"
@@ -161,6 +162,7 @@ public class EventsApiImpl implements EventsApi {
                         rs.getString("category_display_name"),
                         rs.getInt("rsvp_count"),
                         rs.getInt("interested_count"),
+                        rs.getInt("attending_count"),
                         rs.getBoolean("tickets_available"),
                         rs.getBoolean("sold_out")),
                 ids.toArray());
@@ -194,7 +196,7 @@ public class EventsApiImpl implements EventsApi {
                             displayName, avatarMediaId,
                             isBusiness ? null : r.organizerId(), isBusiness,
                             r.rsvpCount(), r.interestedCount(),
-                            r.ticketsAvailable(), r.soldOut(),
+                            r.attendingCount(), r.ticketsAvailable(), r.soldOut(),
                             r.categoryDisplayName());
                 })
                 .toList();

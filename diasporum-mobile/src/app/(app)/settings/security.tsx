@@ -1,5 +1,6 @@
 /**
- * Account & Security — password change, linked providers, active sessions.
+ * Privacy & safety — who can reach you, password, linked providers, active
+ * sessions and ad preferences. Log out and account deletion are in Settings.
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -7,12 +8,12 @@ import { Alert, FlatList, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
-import { NavLeading } from "@/core/navigation/nav-drawer-button";
 import { ThemedView } from '@/components/themed-view';
 import { AdPreferencesSection } from '@/features/ads/components/ad-preferences-section';
 import { FormInput } from '@/shared/components/form-input';
 import { PrimaryButton } from '@/shared/components/primary-button';
-import { AppearanceSetting } from '@/shared/components/appearance-setting';
+import { ContactPrivacySection } from '@/features/settings/components/contact-privacy-section';
+import { ScreenBar } from '@/shared/components/settings-row';
 import { useAuth } from '@/core/auth/auth-provider';
 import { createApiClient } from '@/core/api/api-client';
 import { createAuthApi } from '@/features/authentication/services/auth-api';
@@ -28,6 +29,7 @@ import { Spacing } from '@/shared/theme/spacing';
 import { useTheme } from '@/hooks/use-theme';
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import type { ThemeTokens } from '@/constants/theme';
+import { TextStyles } from '@/shared/theme/text-styles';
 
 export default function SecurityScreen() {
   const styles = useThemedStyles(createStyles);
@@ -124,80 +126,27 @@ export default function SecurityScreen() {
       },
     ]);
 
-  const signOut = () =>
-    Alert.alert('Sign out', 'Sign out of Diasporum on this device?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign out', style: 'destructive', onPress: () => void auth.logout() },
-    ]);
-
-  const logoutAll = () =>
-    Alert.alert('Sign out everywhere', 'All sessions will be revoked.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign out all', style: 'destructive',
-        onPress: () => {
-          void (async () => {
-            setBusy('all'); setError(null);
-            try {
-              await api.logoutAll();
-              void auth.logout();
-            } catch (e) {
-              setError(msg(e, 'Could not sign out everywhere.'));
-            } finally { setBusy(null); }
-          })();
-        },
-      },
-    ]);
-
-  const deleteAccount = () =>
-    Alert.alert(
-      'Delete your account?',
-      'You will be signed out everywhere. Your profile, posts, dating profile and messages '
-        + 'will be permanently erased after 30 days. Sign in again before then to cancel. '
-        + 'Orders and tickets are kept anonymised where the law requires it.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete account', style: 'destructive',
-          onPress: () => {
-            void (async () => {
-              setBusy('delete'); setError(null); setNotice(null);
-              try {
-                await api.requestAccountDeletion();
-                // The server has already revoked every session, this one included.
-                void auth.logout();
-              } catch (e) {
-                setError(msg(e, 'Could not delete your account. Please try again.'));
-              } finally { setBusy(null); }
-            })();
-          },
-        },
-      ],
-    );
-
   const currentSid = auth.authState.status === 'authenticated'
     ? auth.authState.user.sessionId : null;
 
   return (
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.safeArea}>
+        <ScreenBar title="Privacy & safety" />
         <ScrollView contentContainerStyle={styles.scroll}>
-          <NavLeading back>
-            <ThemedText type="title">Account &amp; Security</ThemedText>
-          </NavLeading>
           {notice ? <ThemedText style={[styles.notice, { color: theme.brand }]}>{notice}</ThemedText> : null}
           {error ? <ThemedText style={styles.error}>{error}</ThemedText> : null}
 
-          <AppearanceSetting />
+          <ContactPrivacySection />
 
-          <ThemedText type="subtitle">Change password</ThemedText>
+          <ThemedText style={TextStyles.headline} accessibilityRole="header">Change password</ThemedText>
           <FormInput label="Current password" value={curPw} onChangeText={setCurPw} secureTextEntry />
           <FormInput label="New password (8+ chars)" value={newPw} onChangeText={setNewPw} secureTextEntry />
           <PrimaryButton label="Change password" onPress={() => void changePassword()}
             loading={busy === 'pw'} disabled={!curPw || newPw.length < 8 || busy !== null} />
           <ThemedText style={styles.note}>Changing your password signs out all sessions.</ThemedText>
 
-          <ThemedText type="subtitle">Linked sign-in methods</ThemedText>
+          <ThemedText style={TextStyles.headline} accessibilityRole="header">Linked sign-in methods</ThemedText>
           <View style={styles.row}>
             <PrimaryButton label="Link Google" variant="secondary" onPress={() => void link('google')}
               loading={busy === 'google'} disabled={busy !== null} />
@@ -207,7 +156,7 @@ export default function SecurityScreen() {
             ) : null}
           </View>
 
-          <ThemedText type="subtitle">Active sessions</ThemedText>
+          <ThemedText style={TextStyles.headline} accessibilityRole="header">Active sessions</ThemedText>
           <FlatList
             data={sessions}
             keyExtractor={(s) => s.id}
@@ -238,20 +187,6 @@ export default function SecurityScreen() {
 
           <AdPreferencesSection />
 
-          <ThemedText type="subtitle">Sign out</ThemedText>
-          <PrimaryButton label="Sign out" variant="danger" onPress={signOut}
-            disabled={busy !== null} />
-          <PrimaryButton label="Sign out of all sessions" variant="secondary"
-            onPress={logoutAll} loading={busy === 'all'} disabled={busy !== null} />
-
-          <ThemedText type="subtitle">Delete account</ThemedText>
-          <ThemedText style={styles.note}>
-            Permanently delete your Diasporum account and personal data. You have 30 days to
-            change your mind by signing in again.
-          </ThemedText>
-          <PrimaryButton label="Delete my account" variant="danger" onPress={deleteAccount}
-            loading={busy === 'delete'} disabled={busy !== null}
-            accessibilityHint="Opens a confirmation before your account is scheduled for deletion" />
         </ScrollView>
       </SafeAreaView>
     </ThemedView>

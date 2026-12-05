@@ -1,19 +1,21 @@
 /**
- * FeedControls — timeline mode tabs (For you / Following). Category filtering
- * moved to the CategoryFilterBar strip in v10.17.
+ * FeedControls — Figma "Feed modes": For you / Following / Latest, left aligned
+ * under the header with an ink underline on the active one.
  */
 import React from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
+import { Space } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import type { FeedMode } from "../types/feed-types";
 
 const MODES: { key: FeedMode; label: string }[] = [
   { key: "FOR_YOU", label: "For you" },
   { key: "FOLLOWING", label: "Following" },
+  { key: "LATEST", label: "Latest" },
 ];
 
-/** Timeline mode tabs: For you (ranked) / Following. */
 export function FeedModeTabs({
   mode,
   onChange,
@@ -24,7 +26,7 @@ export function FeedModeTabs({
   const theme = useTheme();
   return (
     <View
-      style={[styles.modes, { borderBottomColor: theme.border }]}
+      style={[styles.modes, { borderBottomColor: theme.divider, backgroundColor: theme.background }]}
       accessibilityRole="tablist"
     >
       {MODES.map((m) => {
@@ -33,26 +35,19 @@ export function FeedModeTabs({
           <Pressable
             key={m.key}
             onPress={() => onChange(m.key)}
-            style={({ pressed }) => [styles.modeTab, pressed && styles.pressed]}
+            hitSlop={{ top: 6, bottom: 4, left: 8, right: 8 }}
+            style={({ pressed }) => [
+              styles.tab,
+              { borderBottomColor: active ? theme.text : "transparent" },
+              pressed && styles.pressed,
+            ]}
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
             accessibilityLabel={`${m.label} feed`}
           >
-            <ThemedText
-              style={[
-                styles.modeText,
-                { color: active ? theme.text : theme.textSecondary },
-                active && styles.modeTextActive,
-              ]}
-            >
+            <ThemedText style={TextStyles.name} themeColor={active ? "text" : "textSecondary"}>
               {m.label}
             </ThemedText>
-            <View
-              style={[
-                styles.modeUnderline,
-                { backgroundColor: active ? theme.text : "transparent" },
-              ]}
-            />
           </Pressable>
         );
       })}
@@ -63,11 +58,12 @@ export function FeedModeTabs({
 const styles = StyleSheet.create({
   modes: {
     flexDirection: "row",
+    alignItems: "flex-end",
+    gap: Space.xl,
+    height: 40,
+    paddingLeft: Space.lg,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  modeTab: { flex: 1, alignItems: "center", paddingTop: 10 },
-  modeText: { fontSize: 14, fontWeight: "600", lineHeight: 20 },
-  modeTextActive: { fontWeight: "800" },
-  modeUnderline: { height: 2, width: 36, borderRadius: 1, marginTop: 8 },
-  pressed: { opacity: 0.7 },
+  tab: { paddingBottom: Space.sm, borderBottomWidth: 2 },
+  pressed: { opacity: 0.6 },
 });

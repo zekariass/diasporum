@@ -48,6 +48,17 @@ public class BillingSubscriptionService {
     }
 
     /**
+     * The price option that paid for the current term, as it was sold; empty for
+     * grants and rows with no order behind them.
+     */
+    public Optional<PriceOption> purchasedPrice(SubscriptionView subscription) {
+        return Optional.ofNullable(subscription.sourceOrderId())
+                .flatMap(purchases::order)
+                .map(BillingPurchaseRepository.PaidOrder::planPriceId)
+                .flatMap(config::purchasedPriceById);
+    }
+
+    /**
      * Applies a settled payment to its subscription. Idempotent: replaying a
      * confirmation for an already-paid order changes nothing, which matters
      * because both a provider callback and an admin verifying a payment proof

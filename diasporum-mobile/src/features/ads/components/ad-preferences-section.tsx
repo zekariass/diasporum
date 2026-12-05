@@ -14,6 +14,7 @@ import { Spacing } from "@/shared/theme/spacing";
 import { createAdsApi } from "../services/ads-api";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import type { ThemeTokens } from '@/constants/theme';
+import { TextStyles } from '@/shared/theme/text-styles';
 
 export function AdPreferencesSection() {
   const styles = useThemedStyles(createStyles);
@@ -57,7 +58,7 @@ export function AdPreferencesSection() {
 
   return (
     <View style={styles.section}>
-      <ThemedText type="subtitle">Ads</ThemedText>
+      <ThemedText style={TextStyles.headline} accessibilityRole="header">Ads</ThemedText>
       <View style={[styles.row, { borderColor: theme.border }]}>
         <View style={styles.text}>
           <ThemedText style={styles.title}>Personalised ads</ThemedText>

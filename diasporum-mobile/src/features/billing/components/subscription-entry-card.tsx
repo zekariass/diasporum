@@ -8,8 +8,16 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
+import type { SubscriptionSummary } from "../utils/subscription-summary";
 
-export function SubscriptionEntryCard({ onPress }: { onPress: () => void }) {
+export function SubscriptionEntryCard({
+  summary,
+  onPress,
+}: {
+  /** Null until the server has answered; the card then only names the destination. */
+  summary: SubscriptionSummary | null;
+  onPress: () => void;
+}) {
   const theme = useTheme();
   return (
     <Pressable
@@ -22,16 +30,16 @@ export function SubscriptionEntryCard({ onPress }: { onPress: () => void }) {
         pressed && styles.pressed,
       ]}
     >
-      <View style={[styles.tile, { backgroundColor: theme.surface }]}>
+      <View style={[styles.tile, { backgroundColor: theme.surfaceRaised }]}>
         <Ionicons name="diamond-outline" size={20} color={theme.premium} />
       </View>
       <View style={styles.copy}>
-        <ThemedText style={TextStyles.name}>Subscription</ThemedText>
+        <ThemedText style={TextStyles.name}>{summary?.title ?? "Subscription"}</ThemedText>
         <ThemedText style={TextStyles.caption} themeColor="textSecondary">
-          View your plan, pay or renew
+          {summary?.subtitle ?? "View your plan, pay or renew"}
         </ThemedText>
       </View>
-      <ThemedText style={[TextStyles.labelSmall, { color: theme.premium }]}>Manage</ThemedText>
+      <ThemedText style={[TextStyles.labelSmall, { color: theme.premium }]}>{summary?.action ?? "Manage"}</ThemedText>
     </Pressable>
   );
 }
@@ -42,9 +50,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: Space.md,
     marginHorizontal: Space.lg,
-    marginTop: Space.lg,
     borderRadius: BorderRadius.lg,
-    padding: Space.lg,
+    paddingHorizontal: Space.lg,
+    paddingVertical: Space.md,
   },
   tile: {
     width: 40,

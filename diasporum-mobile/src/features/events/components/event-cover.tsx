@@ -81,14 +81,14 @@ export function EventCover({ eventId, coverMediaId, style }: Props) {
         style={[
           styles.placeholder,
           style,
-          { backgroundColor: theme.backgroundSelected },
+          { backgroundColor: theme.categoryEventsSubtle },
         ]}
         accessibilityLabel="No event cover"
       >
         <Ionicons
           name="calendar-outline"
           size={26}
-          color={theme.textSecondary}
+          color={theme.categoryEvents}
         />
       </View>
     );
@@ -99,7 +99,7 @@ export function EventCover({ eventId, coverMediaId, style }: Props) {
         style={[
           styles.placeholder,
           style,
-          { backgroundColor: theme.backgroundSelected },
+          { backgroundColor: theme.categoryEventsSubtle },
         ]}
         accessibilityLabel="Loading event cover"
       >

@@ -22,6 +22,8 @@ export interface ParticipantCounts {
   going: number;
   interested: number;
   waitlisted: number;
+  /** Who is expected: every valid ticket, plus GOING RSVPs from people with none. */
+  attending: number;
 }
 
 export interface OrganizerSummary {

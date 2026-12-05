@@ -48,6 +48,17 @@ export interface TicketType {
   active: boolean;
 }
 
+/** GET /api/v1/events/{eventId}/tickets/quote — the order total before promo
+ *  codes, priced by the server. */
+export interface TicketQuote {
+  currencyCode: string;
+  quantity: number;
+  subtotalAmount: number;
+  platformFeeAmount: number;
+  totalAmount: number;
+  feePaidBy: string;
+}
+
 /** POST /api/v1/events/{eventId}/tickets/reserve → 201 */
 export interface Reservation {
   id: string;

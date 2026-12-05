@@ -15,6 +15,7 @@ const mockClient = { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: je
 const mockPush = jest.fn();
 const mockJoin = jest.fn();
 const mockSwitch = jest.fn();
+let mockMemberships: { communityId: string }[] = [];
 
 jest.setTimeout(20000);
 
@@ -42,7 +43,7 @@ jest.mock("@/features/feed/components/post-item", () => {
 jest.mock("@/core/session/session-provider", () => ({
   useSession: () => ({
     apiClient: mockClient,
-    session: { me: { id: "me" }, memberships: [], activeCommunityId: "k1" },
+    session: { me: { id: "me" }, memberships: mockMemberships, activeCommunityId: "k1" },
     joinCommunity: mockJoin,
     setActiveCommunity: mockSwitch,
   }),
@@ -107,6 +108,7 @@ async function mount() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockMemberships = [];
   routeGets();
 });
 
@@ -171,6 +173,14 @@ describe("ExploreScreen", () => {
     expect(mockJoin).toHaveBeenCalledWith("k2");
     await fireEvent.press(await screen.findByLabelText("Switch to Habesha in Manchester"));
     expect(mockSwitch).toHaveBeenCalledWith("k2");
+  });
+
+  it("does not suggest a community that is already joined", async () => {
+    mockMemberships = [{ communityId: "k2" }];
+    await mount();
+    await fireEvent.press(await screen.findByRole("tab", { name: "Communities" }));
+    expect(screen.queryByText("Habesha in Manchester")).toBeNull();
+    expect(screen.getByText("No communities to join")).toBeTruthy();
   });
 
   it("shows a search empty state that clears", async () => {

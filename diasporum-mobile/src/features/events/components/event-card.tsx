@@ -1,14 +1,13 @@
 /**
- * EventCard — two layouts sharing one data model:
- *  - "hero" (default; discovery / saved / my events): full-width rounded
- *    cover with the urgency badge, bold title with share + save on the
- *    right, a "date · time · place" meta line, attendance counts and status
- *    tags — the Eventbrite-style direction from screen-designs.
+ * EventCard — three layouts sharing one data model:
+ *  - "hero" (default; featured / saved / my events): banner with a date chip
+ *    and save button, community, title, when, where, then price or attendance
+ *    with a status pill (Figma "Event Card").
+ *  - "row": date tile beside the title, when and where (Figma "Reference Card").
  *  - "compact": cover thumbnail on the left (profile Events tab).
  *
- * No price is shown: the event APIs carry no ticketing data, so a price line
- * here would be a guess (the detail screen shows real prices from the
- * ticket-types endpoint).
+ * A price is shown only for ticketed events, from the server's ticket summary.
+ * Events without ticketing make no price claim.
  */
 
 import React from "react";
@@ -18,10 +17,11 @@ import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import { type ThemeTokens, blackAlpha, whiteAlpha } from '@/constants/theme';
+import { type ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { EventItem, RsvpStatus } from "../types/event-types";
-import { countsSummary, eventDayBadge, formatEventDate } from "../utils/event-time";
+import { formatAmount } from "@/features/billing/utils/billing-format";
+import { countsSummary, eventDayBadge, formatEventDate, formatEventShort } from "../utils/event-time";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { EventCover } from "./event-cover";
 
@@ -37,7 +37,7 @@ interface Props {
   onPress: (eventId: string) => void;
   /** Called with the desired new saved state; parent owns the mutation. */
   onToggleSave?: (eventId: string, saved: boolean) => void;
-  variant?: "hero" | "compact";
+  variant?: "hero" | "row" | "compact";
 }
 
 /** "Few spots left" — capacity nearly full or already waitlisting. */
@@ -59,6 +59,58 @@ export async function shareEvent(e: EventItem["event"]) {
   } catch {
     // User dismissed the sheet — not an error.
   }
+}
+
+/** "Free" or "From £15.00"; null for events without ticket types. */
+export function eventPriceLabel(item: EventItem): string | null {
+  const t = item.tickets;
+  if (!t) return null;
+  return t.priceFrom === 0 ? "Free" : `From ${formatAmount(t.priceFrom, t.currencyCode)}`;
+}
+
+type PillTone = "warning" | "danger" | "neutral" | "brand";
+
+/** The one status worth a pill, most important first. */
+export function eventStatus(item: EventItem): { label: string; tone: PillTone } | null {
+  if (item.event.cancelledAt !== null) return { label: "Cancelled", tone: "danger" };
+  if (item.event.status === "DRAFT") return { label: "Draft", tone: "neutral" };
+  if (item.soldOut) return { label: "Sold out", tone: "neutral" };
+  if (item.myRsvp) return { label: RSVP_LABEL[item.myRsvp], tone: "brand" };
+  if (item.tickets?.fewLeft) return { label: "Selling fast", tone: "warning" };
+  if (hasFewSpotsLeft(item)) return { label: "Few spots left", tone: "warning" };
+  return null;
+}
+
+function StatusPill({ item }: { item: EventItem }) {
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
+  const status = eventStatus(item);
+  if (!status) return null;
+  const colors = {
+    warning: { bg: theme.warningSubtle, fg: theme.warning },
+    danger: { bg: theme.dangerSubtle, fg: theme.danger },
+    neutral: { bg: theme.backgroundSelected, fg: theme.textSecondary },
+    brand: { bg: theme.brandSubtle, fg: theme.brand },
+  }[status.tone];
+  return (
+    <View style={[styles.pill, { backgroundColor: colors.bg }]}>
+      {status.tone === "warning" ? <View style={[styles.pillDot, { backgroundColor: colors.fg }]} /> : null}
+      <ThemedText style={[TextStyles.tabLabel, { color: colors.fg }]}>{status.label}</ThemedText>
+    </View>
+  );
+}
+
+function MetaRow({ icon, text }: { icon: React.ComponentProps<typeof Ionicons>["name"]; text: string }) {
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
+  return (
+    <View style={styles.metaRow}>
+      <Ionicons name={icon} size={14} color={theme.textSecondary} />
+      <ThemedText style={[TextStyles.secondary, styles.flexShrink]} themeColor="textSecondary" numberOfLines={1}>
+        {text}
+      </ThemedText>
+    </View>
+  );
 }
 
 function placeLabel(e: EventItem["event"]): string {
@@ -161,46 +213,12 @@ function Tags({
   );
 }
 
-/** Rotated "SOLD OUT" stamp on the cover's bottom-right corner — takes
- * precedence over the urgency badge, so a sold-out card never also says
- * "Few spots left". */
-function SoldOutStamp() {
-  const styles = useThemedStyles(createStyles);
-  return (
-    <View style={styles.stamp} pointerEvents="none">
-      <ThemedText style={styles.stampText}>Sold out</ThemedText>
-    </View>
-  );
-}
-
-function CoverBadge({ item }: { item: EventItem }) {
-  const theme = useTheme();
-  const styles = useThemedStyles(createStyles);
-  if (!item.soldOut && hasFewSpotsLeft(item)) {
-    return (
-      <View style={[styles.badge, styles.urgencyBadge]}>
-        <Ionicons name="flame" size={12} color={theme.success} />
-        <ThemedText style={styles.urgencyText}>Few spots left</ThemedText>
-      </View>
-    );
-  }
-  if (item.event.visibilityScope === "COUNTRY") {
-    return (
-      <View style={[styles.badge, styles.scopeBadge]}>
-        <Ionicons name="globe-outline" size={11} color={theme.staticWhite} />
-        <ThemedText style={styles.scopeBadgeText}>Country-wide</ThemedText>
-      </View>
-    );
-  }
-  return null;
-}
-
 export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Props) {
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const e = item.event;
   const when = formatEventDate(e.startsAt, e.timezone);
-  const counts = countsSummary(item.counts.going, item.counts.interested, item.counts.waitlisted);
+  const counts = countsSummary(item.counts.attending, item.counts.interested, item.counts.waitlisted);
   const tile = eventDayBadge(e.startsAt, e.timezone);
   const capacity = e.capacity !== null ? ` · ${e.capacity} spots` : "";
 
@@ -241,117 +259,153 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
     );
   }
 
+  const price = eventPriceLabel(item);
+  const short = formatEventShort(e.startsAt, e.timezone);
+  const open = () => onPress(e.id);
+  const label = `${e.title} event, ${when}`;
+
+  if (variant === "row") {
+    const status = eventStatus(item);
+    const summary = [price, item.counts.attending > 0 || !price ? `${item.counts.attending} attending` : null]
+      .filter(Boolean)
+      .join(" · ");
+    return (
+      <Pressable
+        onPress={open}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        style={({ pressed }) => [styles.rowCard, { borderColor: theme.borderDefault, opacity: pressed ? 0.92 : 1 }]}
+      >
+        <View style={[styles.rowDate, { backgroundColor: theme.categoryEventsSubtle }]}>
+          <ThemedText style={[TextStyles.tabLabel, { color: theme.categoryEvents }]}>{tile.month}</ThemedText>
+          <ThemedText style={[TextStyles.title, { color: theme.categoryEvents }]}>{tile.day}</ThemedText>
+        </View>
+        <View style={styles.rowText}>
+          <ThemedText style={TextStyles.name} numberOfLines={2}>{e.title}</ThemedText>
+          <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={2}>
+            {short} · {placeLabel(e)}
+          </ThemedText>
+          <View style={styles.rowSummary}>
+            <ThemedText style={TextStyles.labelSmall}>{summary}</ThemedText>
+            {status ? <StatusPill item={item} /> : null}
+          </View>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={theme.textSecondary} />
+      </Pressable>
+    );
+  }
+
+  const host = e.visibilityScope === "COUNTRY" ? "Country-wide" : item.communityName;
   return (
     <Pressable
-      onPress={() => onPress(e.id)}
+      onPress={open}
       accessibilityRole="button"
-      accessibilityLabel={`${e.title} event, ${when}`}
+      accessibilityLabel={label}
       style={({ pressed }) => [
         styles.heroCard,
-        {
-          backgroundColor: theme.surface,
-          borderColor: theme.borderDefault,
-          opacity: pressed ? 0.94 : 1,
-        },
+        { backgroundColor: theme.background, borderColor: theme.borderDefault, opacity: pressed ? 0.94 : 1 },
       ]}
     >
       <View style={styles.heroCoverWrap}>
         <EventCover eventId={e.id} coverMediaId={e.coverMediaId} style={styles.heroCover} />
-        <View style={[styles.dateTile, { backgroundColor: theme.surface }]} testID="event-date-tile">
-          <ThemedText style={[TextStyles.badge, { color: theme.categoryEvents }]}>
-            {tile.month}
-          </ThemedText>
+        <View style={[styles.dateTile, { backgroundColor: theme.surfaceRaised }]} testID="event-date-tile">
+          <ThemedText style={[TextStyles.tabLabel, { color: theme.categoryEvents }]}>{tile.month}</ThemedText>
           <ThemedText style={TextStyles.headline}>{tile.day}</ThemedText>
         </View>
-        <CoverBadge item={item} />
-        {item.soldOut && !e.cancelledAt && <SoldOutStamp />}
+        {onToggleSave ? (
+          <Pressable
+            onPress={() => onToggleSave(e.id, !item.saved)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={item.saved ? "Remove from saved events" : "Save event"}
+            style={[styles.saveButton, { backgroundColor: theme.surfaceRaised }]}
+          >
+            <Ionicons
+              name={item.saved ? "heart" : "heart-outline"}
+              size={18}
+              color={item.saved ? theme.brand : theme.text}
+            />
+          </Pressable>
+        ) : null}
       </View>
       <View style={styles.heroBody}>
-        <View style={styles.titleRow}>
-          <ThemedText style={styles.heroTitle} numberOfLines={2}>
-            {e.title}
+        {host ? (
+          <ThemedText style={[TextStyles.caption, { color: theme.categoryEvents }]} numberOfLines={1}>
+            {host}
           </ThemedText>
-          <Actions item={item} onToggleSave={onToggleSave} size={22} />
+        ) : null}
+        <ThemedText style={TextStyles.headline} numberOfLines={2}>{e.title}</ThemedText>
+        <MetaRow icon="calendar-outline" text={short} />
+        <MetaRow icon={e.eventMode === "ONLINE_EXTERNAL" ? "globe-outline" : "location-outline"} text={placeLabel(e)} />
+        <View style={styles.heroFooter}>
+          <ThemedText style={[TextStyles.name, styles.flexShrink]} numberOfLines={1}>
+            {price ?? counts}
+          </ThemedText>
+          <StatusPill item={item} />
         </View>
-        <ThemedText style={styles.heroMeta} themeColor="textSecondary" numberOfLines={1}>
-          {when} · {placeLabel(e)}
-        </ThemedText>
-        <ThemedText style={styles.heroCounts} numberOfLines={1}>
-          {counts}
-          {capacity}
-        </ThemedText>
-        <Tags item={item} />
       </View>
     </Pressable>
   );
 }
 
 const createStyles = (theme: ThemeTokens) => StyleSheet.create({
+  flexShrink: { flexShrink: 1 },
   // hero
   heroCard: {
     marginHorizontal: Spacing.three,
-    marginTop: Spacing.three,
+    marginBottom: Spacing.two,
     borderWidth: 1,
     borderRadius: BorderRadius.lg,
     overflow: "hidden",
   },
   heroCoverWrap: { position: "relative" },
-  heroCover: { width: "100%", aspectRatio: 2 / 1, borderRadius: 0 },
-  heroBody: { padding: Spacing.three, gap: 6 },
+  heroCover: { width: "100%", height: 150, aspectRatio: undefined, borderRadius: 0 },
+  heroBody: { paddingHorizontal: Spacing.three, paddingTop: 12, paddingBottom: Spacing.three, gap: 4 },
   dateTile: {
     position: "absolute",
-    top: Spacing.three,
-    left: Spacing.three,
-    minWidth: 44,
+    top: 12,
+    left: 12,
+    minWidth: 40,
     alignItems: "center",
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: BorderRadius.sm,
   },
-  heroTitle: { flex: 1, ...TextStyles.headline },
-  heroMeta: { ...TextStyles.secondary },
-  heroCounts: { ...TextStyles.labelSmall },
-  badge: {
+  saveButton: {
     position: "absolute",
-    top: Spacing.two,
-    right: Spacing.two,
+    top: 12,
+    right: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+  heroFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingTop: 4 },
+  pill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    borderRadius: BorderRadius.sm,
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 2,
+    borderRadius: BorderRadius.full,
   },
-  urgencyBadge: { backgroundColor: theme.successSubtle },
-  urgencyText: {
-    color: theme.success,
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 0.4,
-    textTransform: "uppercase",
-  },
-  scopeBadge: { backgroundColor: blackAlpha(0.72) },
-  scopeBadgeText: { color: theme.staticWhite, fontSize: 11, fontWeight: "700" },
-  stamp: {
-    position: "absolute",
-    bottom: Spacing.two,
-    right: Spacing.two,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+  pillDot: { width: 6, height: 6, borderRadius: 3 },
+  // row
+  rowCard: {
+    flexDirection: "row",
     alignItems: "center",
-    borderWidth: 2.5,
-    borderColor: theme.danger,
-    borderRadius: BorderRadius.sm,
-    backgroundColor: whiteAlpha(0.88),
-    transform: [{ rotate: "-12deg" }],
+    gap: 12,
+    padding: 12,
+    marginHorizontal: Spacing.three,
+    marginBottom: Spacing.two,
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
   },
-  stampText: {
-    color: theme.danger,
-    fontSize: 15,
-    fontWeight: "900",
-    letterSpacing: 2,
-    textTransform: "uppercase",
-  },
+  rowDate: { width: 48, minHeight: 52, borderRadius: BorderRadius.sm, alignItems: "center", justifyContent: "center" },
+  rowText: { flex: 1, gap: 2 },
+  rowSummary: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
   // shared
   titleRow: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.two },
   actions: { flexDirection: "row", alignItems: "center", gap: 14, paddingTop: 2 },

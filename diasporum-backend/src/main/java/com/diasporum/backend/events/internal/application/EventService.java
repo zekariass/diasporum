@@ -11,11 +11,13 @@ import com.diasporum.backend.moderation.ModerationApi;
 import com.diasporum.backend.social.SocialApi;
 import com.diasporum.backend.taxonomy.TaxonomyApi;
 import com.diasporum.backend.taxonomy.TaxonomyApi.CommunityView;
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -94,14 +96,55 @@ public class EventService {
             String displayName, int sortOrder) {
     }
 
-    public record ParticipantCounts(int going, int interested, int waitlisted) {
+    /** going, interested and waitlisted are RSVPs; capacity applies to going.
+     * attending is who is expected: every valid ticket, plus going RSVPs from
+     * people who hold none. */
+    public record ParticipantCounts(int going, int interested, int waitlisted,
+            int attending) {
+    }
+
+    private static final String VALID_TICKET =
+            "FROM issued_tickets it WHERE it.event_id=e.id"
+            + " AND it.status IN ('VALID','CHECKED_IN')";
+
+    /** SQL for {@link ParticipantCounts#attending()} of the event aliased e. */
+    static final String ATTENDING = "((SELECT count(*) " + VALID_TICKET + ")"
+            + " + (SELECT count(*) FROM event_rsvps ar WHERE ar.event_id=e.id"
+            + " AND ar.status='GOING' AND NOT EXISTS (SELECT 1 " + VALID_TICKET
+            + " AND it.holder_user_id=ar.user_id)))";
+
+    /** What a list card says about a ticketed event. priceFrom is the cheapest
+     * ticket that can be bought now (the cheapest active one when none can),
+     * before any buyer fee. fewLeft means at most a fifth of the stock on sale
+     * remains. refundUntil is set only for the two time-limited policies. */
+    public record TicketSummary(BigDecimal priceFrom, String currencyCode,
+            boolean fewLeft, String refundPolicy, Instant refundUntil) {
     }
 
     /** List/detail item with viewer-dependent engagement flags. soldOut is
-     * true for ticketed events with no currently purchasable ticket type. */
+     * true for ticketed events with no currently purchasable ticket type;
+     * tickets is null for events without active ticket types. */
     public record EventItem(EventRow event, CategoryRow category,
             ParticipantCounts counts, String myRsvp, boolean saved,
-            boolean canManage, boolean soldOut) {
+            boolean canManage, boolean soldOut, String communityName,
+            TicketSummary tickets) {
+
+        EventItem(EventRow event, CategoryRow category, ParticipantCounts counts,
+                String myRsvp, boolean saved, boolean canManage, boolean soldOut) {
+            this(event, category, counts, myRsvp, saved, canManage, soldOut,
+                    null, null);
+        }
+
+        public EventItem withCanManage(boolean value) {
+            return new EventItem(event, category, counts, myRsvp, saved, value,
+                    soldOut, communityName, tickets);
+        }
+    }
+
+    /** How many events the organiser has published, and whether the viewer
+     * follows them. followed is null when there is nobody to follow: the viewer
+     * themself, a business-owned event, or a block between the two. */
+    public record OrganiserStats(int publishedEvents, Boolean followed) {
     }
 
     public record EventPage(List<EventItem> items, String nextCursor) {
@@ -142,6 +185,11 @@ public class EventService {
             + " WHERE tt.event_id=e.id AND tt.is_active"
             + " AND tt.sales_start_at<=now() AND tt.sales_end_at>now()"
             + " AND tt.quantity_sold+tt.quantity_reserved<tt.quantity_total))";
+
+    /** A ticket type that can be bought right now. */
+    private static final String PURCHASABLE = "tt.sales_start_at<=now()"
+            + " AND tt.sales_end_at>now()"
+            + " AND tt.quantity_sold+tt.quantity_reserved<tt.quantity_total";
 
     private static EventRow event(java.sql.ResultSet rs, int i)
             throws java.sql.SQLException {
@@ -862,8 +910,82 @@ public class EventService {
         var counts = counts(eventId);
         var my = myRsvp(viewer, eventId);
         boolean saved = isSaved(viewer, eventId);
-        return new EventItem(e, category, counts, my, saved,
-                canManage(viewer, e), soldOut(eventId));
+        return decorate(List.of(new EventItem(e, category, counts, my, saved,
+                canManage(viewer, e), soldOut(eventId)))).get(0);
+    }
+
+    /** Adds the community name and ticket summary, one ticket query per page. */
+    private List<EventItem> decorate(List<EventItem> items) {
+        if (items.isEmpty()) {
+            return items;
+        }
+        var summaries = ticketSummaries(items.stream()
+                .map(i -> i.event().id()).toList());
+        var names = new HashMap<UUID, String>();
+        return items.stream().map(i -> {
+            UUID communityId = i.event().communityId();
+            String name = communityId == null ? null
+                    : names.computeIfAbsent(communityId,
+                            id -> taxonomy.findCommunityById(id)
+                                    .map(CommunityView::name).orElse(null));
+            return new EventItem(i.event(), i.category(), i.counts(),
+                    i.myRsvp(), i.saved(), i.canManage(), i.soldOut(), name,
+                    summaries.get(i.event().id()));
+        }).toList();
+    }
+
+    private Map<UUID, TicketSummary> ticketSummaries(List<UUID> eventIds) {
+        String ph = String.join(",", java.util.Collections.nCopies(
+                eventIds.size(), "?"));
+        var out = new HashMap<UUID, TicketSummary>();
+        jdbc.query("SELECT e.id,e.starts_at,e.ticket_currency_code,"
+                        + "e.refund_policy,e.refund_cutoff_hours,"
+                        + "COALESCE(min(tt.price_amount) FILTER (WHERE " + PURCHASABLE
+                        + "),min(tt.price_amount)) AS price_from,"
+                        + "COALESCE(sum(tt.quantity_total) FILTER (WHERE "
+                        + "tt.sales_start_at<=now() AND tt.sales_end_at>now()),0)"
+                        + " AS on_sale,"
+                        + "COALESCE(sum(tt.quantity_total-tt.quantity_sold"
+                        + "-tt.quantity_reserved) FILTER (WHERE " + PURCHASABLE
+                        + "),0) AS remaining"
+                        + " FROM events e JOIN event_ticket_types tt"
+                        + " ON tt.event_id=e.id AND tt.is_active"
+                        + " WHERE e.is_ticketed AND e.id IN (" + ph + ")"
+                        + " GROUP BY e.id",
+                rs -> {
+                    long onSale = rs.getLong("on_sale");
+                    long remaining = rs.getLong("remaining");
+                    Instant starts = ts(rs, "starts_at");
+                    String policy = rs.getString("refund_policy");
+                    Instant refundUntil = null;
+                    if ("REFUND_UNTIL_EVENT".equals(policy)) {
+                        refundUntil = starts;
+                    } else if ("REFUND_UNTIL_CUTOFF".equals(policy)) {
+                        refundUntil = starts.minus(java.time.Duration.ofHours(
+                                rs.getInt("refund_cutoff_hours")));
+                    }
+                    String currency = rs.getString("ticket_currency_code");
+                    out.put(rs.getObject("id", UUID.class), new TicketSummary(
+                            rs.getBigDecimal("price_from"),
+                            currency == null ? null : currency.trim(),
+                            remaining > 0 && remaining * 5 <= onSale,
+                            policy, refundUntil));
+                }, eventIds.toArray());
+        return out;
+    }
+
+    /** Organiser line on the detail screen; the caller passed the visibility check. */
+    public OrganiserStats organiserStats(UUID viewer, EventRow e) {
+        boolean business = e.businessAccountId() != null;
+        Integer published = jdbc.queryForObject("SELECT count(*) FROM events"
+                        + " WHERE status='PUBLISHED' AND cancelled_at IS NULL AND "
+                        + (business ? "business_account_id=?"
+                                : "organizer_id=? AND business_account_id IS NULL"),
+                Integer.class, business ? e.businessAccountId() : e.organizerId());
+        Boolean followed = business || viewer.equals(e.organizerId())
+                || !social.canInteract(viewer, e.organizerId())
+                        ? null : social.isFollowing(viewer, e.organizerId());
+        return new OrganiserStats(published == null ? 0 : published, followed);
     }
 
     /** Per-event sold-out evaluation — same rule as the SOLD_OUT list column. */
@@ -898,6 +1020,16 @@ public class EventService {
     public EventPage discover(UUID viewer, UUID communityId, String scope,
             UUID categoryId, UUID topicCategoryId, String mode, String location,
             Instant from, Instant to, String search, String cursor, int size) {
+        return discover(viewer, communityId, scope, categoryId, topicCategoryId,
+                mode, location, from, to, search, false, cursor, size);
+    }
+
+    /** freeOnly keeps ticketed events with a free ticket that can be bought now.
+     * Events without ticketing make no price claim, so they never match. */
+    public EventPage discover(UUID viewer, UUID communityId, String scope,
+            UUID categoryId, UUID topicCategoryId, String mode, String location,
+            Instant from, Instant to, String search, boolean freeOnly,
+            String cursor, int size) {
         int limit = clamp(size);
         var args = new ArrayList<Object>();
         args.add(viewer);                              // my.user_id / save join
@@ -995,6 +1127,11 @@ public class EventService {
             args.add("%" + search.trim() + "%");
             args.add("%" + search.trim() + "%");
         }
+        if (freeOnly) {
+            where += " AND e.is_ticketed AND EXISTS(SELECT 1 FROM event_ticket_types tt"
+                    + " WHERE tt.event_id=e.id AND tt.is_active AND tt.price_amount=0"
+                    + " AND " + PURCHASABLE + ")";
+        }
         if (cursor != null) {
             var c = decode(cursor);
             where += " AND (e.starts_at,e.id) > (?,?)";
@@ -1011,6 +1148,7 @@ public class EventService {
                         + " AND r.status='INTERESTED') AS interested_count,"
                         + "(SELECT count(*) FROM event_rsvps r WHERE r.event_id=e.id"
                         + " AND r.status='WAITLISTED') AS waitlisted_count,"
+                        + ATTENDING + " AS attending_count,"
                         + "my.status::text AS my_rsvp,"
                         + "(s.user_id IS NOT NULL) AS saved,"
                         + SOLD_OUT + " AS sold_out"
@@ -1062,10 +1200,10 @@ public class EventService {
             var last = rows.get(rows.size() - 1);
             next = encode(last.event().startsAt(), last.event().id());
         }
-        return new EventPage(rows.stream()
+        return new EventPage(decorate(rows.stream()
                 .map(r -> new EventItem(r.event(), r.category(), r.counts(),
                         r.myRsvp(), r.saved(), false, r.soldOut()))
-                .toList(), next);
+                .toList()), next);
     }
 
     private static CategoryRow cat(java.sql.ResultSet rs)
@@ -1079,7 +1217,8 @@ public class EventService {
     private static ParticipantCounts counts(java.sql.ResultSet rs)
             throws java.sql.SQLException {
         return new ParticipantCounts(rs.getInt("going_count"),
-                rs.getInt("interested_count"), rs.getInt("waitlisted_count"));
+                rs.getInt("interested_count"), rs.getInt("waitlisted_count"),
+                rs.getInt("attending_count"));
     }
 
     private static String encode(Instant ts, UUID id) {
@@ -1239,7 +1378,14 @@ public class EventService {
         return new ParticipantCounts(
                 byStatus.getOrDefault("GOING", 0),
                 byStatus.getOrDefault("INTERESTED", 0),
-                byStatus.getOrDefault("WAITLISTED", 0));
+                byStatus.getOrDefault("WAITLISTED", 0),
+                attending(eventId));
+    }
+
+    private int attending(UUID eventId) {
+        Integer n = jdbc.queryForObject("SELECT " + ATTENDING
+                + " FROM events e WHERE e.id=?", Integer.class, eventId);
+        return n == null ? 0 : n;
     }
 
     private String myRsvp(UUID userId, UUID eventId) {
@@ -1368,6 +1514,7 @@ public class EventService {
                         + " AND r.status='INTERESTED') AS interested_count,"
                         + "(SELECT count(*) FROM event_rsvps r WHERE r.event_id=e.id"
                         + " AND r.status='WAITLISTED') AS waitlisted_count,"
+                        + ATTENDING + " AS attending_count,"
                         + "my.status::text AS my_rsvp,"
                         + "TRUE AS saved," + SOLD_OUT + " AS sold_out"
                         + " FROM event_saves s"
@@ -1386,14 +1533,14 @@ public class EventService {
                         rs.getString("my_rsvp"), true,
                         rs.getBoolean("sold_out")),
                 args.toArray());
-        return Map.of("items", rows.stream()
+        return Map.of("items", decorate(rows.stream()
                 // The SQL predicate is a superset; canView applies the exact
                 // rule (manager roles, country match, membership state).
                 .filter(r -> canView(viewer, r.event()))
                 .map(r -> new EventItem(r.event(), r.category(), r.counts(),
                         r.myRsvp(), true, canManage(viewer, r.event()),
                         r.soldOut()))
-                .toList(), "page", page, "size", size);
+                .toList()), "page", page, "size", size);
     }
 
     // =================== my events ===================
@@ -1443,6 +1590,7 @@ public class EventService {
                         + " AND rr.status='INTERESTED') AS interested_count,"
                         + "(SELECT count(*) FROM event_rsvps rr WHERE rr.event_id=e.id"
                         + " AND rr.status='WAITLISTED') AS waitlisted_count,"
+                        + ATTENDING + " AS attending_count,"
                         + (participating ? "r.status::text AS my_rsvp"
                                 : "NULL AS my_rsvp")
                         + ",FALSE AS saved," + SOLD_OUT + " AS sold_out"
@@ -1455,11 +1603,11 @@ public class EventService {
                         rs.getString("my_rsvp"), rs.getBoolean("saved"),
                         rs.getBoolean("sold_out")),
                 args.toArray());
-        return Map.of("items", rows.stream()
+        return Map.of("items", decorate(rows.stream()
                 .map(r -> new EventItem(r.event(), r.category(), r.counts(),
                         r.myRsvp(), isSaved(viewer, r.event().id()),
                         canManage(viewer, r.event()), r.soldOut()))
-                .toList(), "page", page, "size", size);
+                .toList()), "page", page, "size", size);
     }
 
     // =================== reporting ===================

@@ -1,38 +1,39 @@
 /**
- * CampaignDetailScreen — status-aware details, real delivery metrics, creatives,
- * audience rules and the append-only billing ledger for one campaign.
+ * Campaign performance (Figma "Ads — Performance"): a period switch, four
+ * figures compared with the period before, daily impressions and delivery by
+ * community, followed by the campaign's status, setup, creatives, audience and
+ * billing ledger. Every figure is a server value.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
+import { ThemedView } from "@/components/themed-view";
 import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
+import { SegmentedControl } from "@/shared/components/segmented-control";
+import { ScreenBar } from "@/shared/components/settings-row";
+import { ActionSheet, type ActionSheetItem } from "@/shared/components/social/action-sheet";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
-import { ActionSheet, type ActionSheetItem } from "../components/action-sheet";
-import { CampaignStatusBadge, CreativeCard, MetricCard } from "../components/ad-manager-cards";
-import { AdsShell, EmptyCard, InfoRow, PillButton, Section } from "../components/ads-ui";
-import { DateRangeSelector } from "../components/date-range-selector";
-import { PerformanceChart } from "../components/performance-chart";
+import { CampaignStatusBadge, CreativeCard } from "../components/ad-manager-cards";
+import { EmptyCard, InfoRow, PillButton, Section } from "../components/ads-ui";
+import { ImpressionsChart } from "../components/impressions-chart";
+import { StatTile } from "../components/stat-tile";
 import { useAdvertiserApi } from "../hooks/use-advertiser-api";
+import { useAudienceNames } from "../hooks/use-audience-names";
 import type { CampaignView, CreativeView, LedgerEntryView, MetricRow, PickOption } from "../types/advertiser-types";
 import { formatMinor } from "../utils/ad-money";
 import { formatCtr, summarizeMetrics } from "../utils/ad-metrics";
-import { dailySeries, effectiveCpmMinor, parseDateInput, presetDateRange, presetDateRangeInZone, type AdDateRange } from "../utils/ad-reporting";
 import { friendlyAdsMessage } from "../utils/ads-errors";
 import { chargeModelLabel, placementLabel } from "../utils/ad-labels";
-import {
-  CAMPAIGN_STATUS_HINT,
-  campaignActions,
-  canEditCreative,
-} from "../utils/campaign-status";
+import { campaignBudgetMinor, changeLabel, spentFraction } from "../utils/campaign-summary";
+import { CAMPAIGN_STATUS_HINT, campaignActions, canEditCreative } from "../utils/campaign-status";
+import { byCommunity, compact, impressionBars, periodFor, PERIODS, type Period, type PeriodKey } from "../utils/performance";
 
-const TABS = ["Overview", "Audience", "Billing", "Activity"] as const;
-type Tab = (typeof TABS)[number];
 type Action = "submit" | "withdraw" | "pause" | "resume" | "cancel";
 
 const LEDGER_LABELS: Record<string, string> = {
@@ -45,10 +46,8 @@ const LEDGER_LABELS: Record<string, string> = {
 function day(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
-function shortDay(value: string): string {
-  const date = parseDateInput(value);
-  return date ? date.toLocaleDateString(undefined, { day: "numeric", month: "short" }) : value;
-}
+
+const validClicks = (t: { clicks: number; invalidClicks: number }) => Math.max(0, t.clicks - t.invalidClicks);
 
 export default function CampaignDetailScreen() {
   const api = useAdvertiserApi();
@@ -57,70 +56,48 @@ export default function CampaignDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const campaignId = typeof id === "string" ? id : "";
   const [campaign, setCampaign] = useState<CampaignView | null>(null);
-  const [metrics, setMetrics] = useState<MetricRow[]>([]);
+  const [key, setKey] = useState<PeriodKey>("7d");
+  const [delivery, setDelivery] = useState<{ period: Period; rows: MetricRow[]; failed: boolean } | null>(null);
   const [ledger, setLedger] = useState<LedgerEntryView[]>([]);
-  const [range, setRange] = useState<AdDateRange>(() => presetDateRange("7d"));
-  const rangeTouched = useRef(false);
-  const [chartMetric, setChartMetric] = useState<"impressions" | "clicks" | "spend">("impressions");
-  const [tab, setTab] = useState<Tab>("Overview");
-  const [labels, setLabels] = useState<Record<string, string>>({});
+  const [interests, setInterests] = useState<PickOption[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // Only the newest request may fill the screen when the period is switched quickly.
+  const latest = useRef(0);
 
   const load = useCallback(async () => {
+    const request = ++latest.current;
     setLoadError(null);
     try {
       const c = await api.campaign(campaignId);
-      setCampaign(c);
-      // Metric rows are bucketed in the campaign timezone — re-anchor the
-      // untouched default range to that zone so tz-ahead campaigns don't hide
-      // today's rows (the initial state is computed in the device zone).
-      let from = range.from;
-      let to = range.to;
-      if (!rangeTouched.current) {
-        const zoned = presetDateRangeInZone(range.preset === "custom" ? "7d" : range.preset, c.timezone);
-        if (zoned.from !== from || zoned.to !== to) {
-          from = zoned.from;
-          to = zoned.to;
-          setRange(zoned);
-        }
-      }
-      const [metricResult, ledgerResult] = await Promise.all([
-        api.metrics(campaignId, from, to).catch(() => ({ items: [] as MetricRow[] })),
+      const period = periodFor(key, c);
+      const [metrics, entries] = await Promise.all([
+        api.metrics(campaignId, period.previousFrom ?? period.from, period.to)
+          .then((r) => ({ rows: r.items, failed: false }))
+          .catch(() => ({ rows: [] as MetricRow[], failed: true })),
         api.ledger(campaignId).catch(() => ({ items: [] as LedgerEntryView[] })),
       ]);
-      setMetrics(metricResult.items);
-      setLedger(ledgerResult.items);
+      if (request !== latest.current) return;
+      setCampaign(c);
+      setDelivery({ period, ...metrics });
+      setLedger(entries.items);
     } catch (e) {
-      setLoadError(friendlyAdsMessage(e, "We couldn't load this campaign."));
+      if (request === latest.current) setLoadError(friendlyAdsMessage(e, "We couldn't load this campaign."));
     }
-  }, [api, campaignId, range.from, range.to]);
+  }, [api, campaignId, key]);
   useFocusEffect(useCallback(() => void load(), [load]));
 
-  // Resolve target ids into display labels only for the Audience tab.
-  const targetKey = campaign?.targets.map((target) => `${target.dimension}:${target.communityId ?? target.countryId ?? target.interestId}`).join(",") ?? "";
+  const current = delivery ? delivery.rows.filter((r) => r.date >= delivery.period.from) : [];
+  const previous = delivery ? delivery.rows.filter((r) => r.date < delivery.period.from) : [];
+  const communities = byCommunity(current);
+  const names = useAudienceNames(campaign ? [campaign] : [], communities.map((c) => c.communityId));
+
+  const wantsInterests = !!campaign?.targets.some((t) => t.interestId);
   useEffect(() => {
-    if (!campaign || targetKey.length === 0) return;
-    let cancelled = false;
-    const add = (options: PickOption[]) => {
-      if (cancelled) return;
-      setLabels((current) => {
-        const next = { ...current };
-        for (const option of options) next[option.id] = option.label;
-        return next;
-      });
-    };
-    if (campaign.targets.some((target) => target.countryId)) void api.countries().then(add).catch(() => {});
-    if (campaign.targets.some((target) => target.interestId)) void api.interests().then(add).catch(() => {});
-    for (const target of campaign.targets.filter((item) => item.communityId)) {
-      const id = target.communityId as string;
-      if (!labels[id]) void api.community(id).then((option) => add([option])).catch(() => add([{ id, label: "Community" }]));
-    }
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, targetKey]);
+    if (wantsInterests) void api.interests().then(setInterests).catch(() => {});
+  }, [api, wantsInterests]);
 
   const run = async (action: Action) => {
     setBusy(action);
@@ -138,184 +115,184 @@ export default function CampaignDetailScreen() {
       { text: "Keep", style: "cancel" },
       { text: label, style: "destructive", onPress: onYes },
     ]);
+  const cancel = () =>
+    confirm("Cancel campaign", "Your ads stop immediately and the campaign can't be restarted. Contact the Diasporum team about any unspent funds.",
+      "Cancel campaign", () => void run("cancel"));
   const archive = (creative: CreativeView) =>
     confirm("Archive creative", `"${creative.name}" will stop showing and can't be edited again.`, "Archive", () => {
       setBusy(`archive:${creative.id}`);
-      void api.archiveCreative(creative.id).then(load).catch((e) => setActionError(friendlyAdsMessage(e, "We couldn't archive that creative."))).finally(() => setBusy(null));
+      void api.archiveCreative(creative.id).then(load)
+        .catch((e) => setActionError(friendlyAdsMessage(e, "We couldn't archive that creative.")))
+        .finally(() => setBusy(null));
     });
 
-  if (loadError) return <AdsShell title="Campaign details"><View style={styles.state}><ErrorState message={loadError} onRetry={load} /></View></AdsShell>;
-  if (!campaign) return <AdsShell title="Campaign details"><ActivityIndicator style={styles.loading} accessibilityLabel="Loading campaign" color={theme.primary} /></AdsShell>;
+  if (loadError || !campaign) {
+    return (
+      <ThemedView style={styles.root}>
+        <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
+          <ScreenBar title="Campaign" />
+          {loadError ? (
+            <ErrorState message={loadError} onRetry={load} />
+          ) : (
+            <ActivityIndicator style={styles.loading} accessibilityLabel="Loading campaign" color={theme.brand} />
+          )}
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
 
   const c = campaign;
   const actions = campaignActions(c);
   const disabled = busy !== null;
-  const { totals } = summarizeMetrics(metrics);
-  const series = dailySeries(metrics);
-  const chartPoints = series.map((point) => ({ label: shortDay(point.date), value: chartMetric === "impressions" ? point.impressions : chartMetric === "clicks" ? point.clicks : point.costMinor }));
+  const totals = summarizeMetrics(current).totals;
+  const before = summarizeMetrics(previous).totals;
+  const period = delivery?.period;
+  const versus = period?.previousFrom ? `previous ${period.days} days` : "";
+  const compare = (now: number, then: number) => (versus ? changeLabel(now, then, versus) : null);
+  const budget = campaignBudgetMinor(c);
   const liveCreatives = c.creatives.filter((creative) => creative.status !== "ARCHIVED");
-  const endDisplay = c.endsAt;
   const fixed = c.pricingModel === "FIXED_FEE";
+  const go = (route: string) => () => router.push(route as never);
 
   const menuActions: ActionSheetItem[] = [
-    ...(actions.edit ? [{ key: "edit", label: "Edit campaign", icon: "create-outline" as const, onPress: () => router.push(`/(app)/ads/campaigns/${c.id}/edit` as never) }] : []),
+    ...(actions.edit ? [{ key: "edit", label: "Edit campaign", icon: "create-outline" as const, onPress: go(`/(app)/ads/campaigns/${c.id}/edit`) }] : []),
     ...(actions.pause ? [{ key: "pause", label: "Pause campaign", icon: "pause-outline" as const, onPress: () => void run("pause") }] : []),
     ...(actions.resume ? [{ key: "resume", label: "Resume campaign", icon: "play-outline" as const, onPress: () => void run("resume") }] : []),
     ...(actions.withdraw ? [{ key: "withdraw", label: "Withdraw from review", icon: "arrow-undo-outline" as const, onPress: () => void run("withdraw") }] : []),
-    ...(actions.cancel ? [{ key: "cancel", label: "Cancel campaign", icon: "close-circle-outline" as const, destructive: true, onPress: () => confirm("Cancel campaign", "Your ads stop immediately and the campaign can't be restarted.", "Cancel campaign", () => void run("cancel")) }] : []),
+    { key: "creatives", label: "Creatives", icon: "images-outline" as const, onPress: go(`/(app)/ads/creatives?campaignId=${c.id}`) },
+    ...(actions.cancel ? [{ key: "cancel", label: "Cancel campaign", icon: "close-circle-outline" as const, destructive: true, onPress: cancel }] : []),
   ];
 
-  return (
-    <AdsShell
-      title="Campaign details"
-      subtitle={c.name}
-      right={
-        <Pressable onPress={() => setMenuOpen(true)} accessibilityRole="button" accessibilityLabel="Campaign actions" hitSlop={8} style={({ pressed }) => [styles.headerAction, pressed && styles.pressed]}>
-          <Ionicons name="ellipsis-vertical" size={20} color={theme.text} />
-        </Pressable>
-      }
-    >
-      <View style={[styles.hero, { backgroundColor: theme.background, borderColor: theme.border }]}>
-        <View style={styles.heroTop}>
-          <View style={styles.flex}>
-            <ThemedText style={TextStyles.title} numberOfLines={2}>{c.name}</ThemedText>
-            <ThemedText style={TextStyles.caption} themeColor="textSecondary">{c.objective.charAt(0) + c.objective.slice(1).toLowerCase()} · Started {day(c.startsAt)}</ThemedText>
-          </View>
-          <CampaignStatusBadge status={c.status} />
-        </View>
-        {CAMPAIGN_STATUS_HINT[c.status] ? <ThemedText style={TextStyles.body} themeColor="textSecondary">{CAMPAIGN_STATUS_HINT[c.status]}</ThemedText> : null}
-        {c.status === "REJECTED" && c.rejectionReason ? (
-          <View style={[styles.rejection, { backgroundColor: theme.errorSurface }]}><ThemedText style={[TextStyles.caption, { color: theme.error }]}>{c.rejectionReason}</ThemedText></View>
-        ) : null}
-        {actionError ? <ThemedText style={[TextStyles.secondary, { color: theme.error }]} accessibilityRole="alert">{actionError}</ThemedText> : null}
-        <View style={styles.actionRow}>
-          {actions.submit ? <PillButton label="Submit for review" onPress={() => void run("submit")} loading={busy === "submit"} disabled={disabled} style={styles.action} /> : null}
-          {actions.resume ? <PillButton label="Resume" icon="play" onPress={() => void run("resume")} loading={busy === "resume"} disabled={disabled} style={styles.action} /> : null}
-          {actions.edit ? <PillButton label="Edit campaign" variant="outline" onPress={() => router.push(`/(app)/ads/campaigns/${c.id}/edit` as never)} disabled={disabled} style={styles.action} /> : null}
-          {actions.withdraw ? <PillButton label="Withdraw from review" variant="outline" onPress={() => void run("withdraw")} loading={busy === "withdraw"} disabled={disabled} style={styles.action} /> : null}
-          {actions.pause ? <PillButton label="Pause" icon="pause" variant="outline" onPress={() => void run("pause")} loading={busy === "pause"} disabled={disabled} style={styles.action} /> : null}
-        </View>
+  const status = (
+    <View style={[styles.status, { borderColor: theme.borderDefault }]}>
+      <View style={styles.statusHead}>
+        <ThemedText style={[TextStyles.name, styles.flex]}>{c.objective.charAt(0) + c.objective.slice(1).toLowerCase()} · from {day(c.startsAt)}</ThemedText>
+        <CampaignStatusBadge status={c.status} />
       </View>
+      {CAMPAIGN_STATUS_HINT[c.status] ? <ThemedText style={TextStyles.caption} themeColor="textSecondary">{CAMPAIGN_STATUS_HINT[c.status]}</ThemedText> : null}
+      {c.status === "REJECTED" && c.rejectionReason ? (
+        <View style={[styles.rejection, { backgroundColor: theme.errorSurface }]}><ThemedText style={[TextStyles.caption, { color: theme.error }]}>{c.rejectionReason}</ThemedText></View>
+      ) : null}
+      {actionError ? <ThemedText style={[TextStyles.secondary, { color: theme.error }]} accessibilityRole="alert">{actionError}</ThemedText> : null}
+      <View style={styles.actionRow}>
+        {actions.submit ? <PillButton label="Submit for review" onPress={() => void run("submit")} loading={busy === "submit"} disabled={disabled} style={styles.action} /> : null}
+        {actions.resume ? <PillButton label="Resume" icon="play" onPress={() => void run("resume")} loading={busy === "resume"} disabled={disabled} style={styles.action} /> : null}
+        {actions.edit ? <PillButton label="Edit campaign" variant="outline" onPress={go(`/(app)/ads/campaigns/${c.id}/edit`)} disabled={disabled} style={styles.action} /> : null}
+        {actions.withdraw ? <PillButton label="Withdraw from review" variant="outline" onPress={() => void run("withdraw")} loading={busy === "withdraw"} disabled={disabled} style={styles.action} /> : null}
+        {actions.pause ? <PillButton label="Pause" icon="pause" variant="outline" onPress={() => void run("pause")} loading={busy === "pause"} disabled={disabled} style={styles.action} /> : null}
+      </View>
+    </View>
+  );
 
-      <Section title="Performance" icon="stats-chart-outline" right={<ThemedText style={TextStyles.caption} themeColor="textSecondary">{range.preset === "custom" ? "Custom" : range.preset === "7d" ? "Last 7 days" : range.preset === "30d" ? "Last 30 days" : "Last 90 days"}</ThemedText>}>
-        <DateRangeSelector
-          value={range}
-          timezone={campaign?.timezone}
-          onChange={(next) => {
-            rangeTouched.current = true;
-            setRange(next);
-          }}
-        />
-        <View style={styles.metricGrid}>
-          <MetricCard label="Impressions" value={totals.impressions.toLocaleString()} />
-          <MetricCard label="Clicks" value={Math.max(0, totals.clicks - totals.invalidClicks).toLocaleString()} />
-          <MetricCard label="CTR" value={formatCtr(totals.ctr)} />
-          <MetricCard label="Spend" value={formatMinor(totals.costMinor, c.currencyCode)} />
-          {effectiveCpmMinor(totals.costMinor, totals.impressions) !== null ? (
-            <MetricCard label="Effective CPM" value={formatMinor(effectiveCpmMinor(totals.costMinor, totals.impressions), c.currencyCode)} />
+  return (
+    <ThemedView style={styles.root}>
+      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
+        <ScreenBar title={c.name} onMore={() => setMenuOpen(true)} />
+        <ScrollView contentContainerStyle={styles.content}>
+          {c.status !== "ACTIVE" ? status : null}
+
+          <SegmentedControl options={PERIODS.map((p) => ({ value: p.key, label: p.label }))} value={key} onChange={setKey} />
+
+          <View style={styles.tiles}>
+            <StatTile label="Impressions" value={compact(totals.impressions)} note={compare(totals.impressions, before.impressions)} good={totals.impressions > before.impressions} />
+            <StatTile label="Clicks" value={compact(validClicks(totals))} note={compare(validClicks(totals), validClicks(before))} good={validClicks(totals) > validClicks(before)} />
+            <StatTile label="CTR" value={formatCtr(totals.ctr)}
+              note={versus && before.ctr !== null ? `${formatCtr(before.ctr)} in ${versus}` : null}
+              good={(totals.ctr ?? 0) > (before.ctr ?? Infinity)} />
+            <StatTile label="Spend" value={formatMinor(totals.costMinor, c.currencyCode)}
+              note={budget ? `${Math.round(spentFraction(c) * 100)}% of budget used` : null} />
+          </View>
+          {delivery?.failed ? (
+            <ThemedText style={[TextStyles.caption, { color: theme.warning }]}>Delivery figures could not be loaded.</ThemedText>
           ) : null}
-        </View>
-        <View style={styles.chartMetricRow}>
-          {(["impressions", "clicks", "spend"] as const).map((value) => (
-            <Pressable key={value} onPress={() => setChartMetric(value)} accessibilityRole="button" accessibilityState={{ selected: chartMetric === value }} accessibilityLabel={`Chart ${value}`} style={[styles.chartMetric, { borderColor: chartMetric === value ? theme.primary : theme.border, backgroundColor: chartMetric === value ? theme.primarySurface : theme.background }]}>
-              <ThemedText style={[TextStyles.buttonSmall, { color: chartMetric === value ? theme.primaryDark : theme.textSecondary }]}>{value === "spend" ? "Spend" : value}</ThemedText>
-            </Pressable>
-          ))}
-        </View>
-        <PerformanceChart points={chartPoints} />
-        <ThemedText style={TextStyles.caption} themeColor="textSecondary">All time: {c.totalImpressions.toLocaleString()} impressions · {c.totalClicks.toLocaleString()} clicks. Invalid clicks are excluded from the click total above.</ThemedText>
-      </Section>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
-        {TABS.map((item) => {
-          const selected = tab === item;
-          return (
-            <Pressable key={item} onPress={() => setTab(item)} accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={item} style={[styles.tab, { borderColor: selected ? theme.primary : theme.border, backgroundColor: selected ? theme.primarySurface : theme.background }]}>
-              <ThemedText style={[TextStyles.buttonSmall, { color: selected ? theme.primaryDark : theme.textSecondary }]}>{item}</ThemedText>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+          {period ? <ImpressionsChart bars={impressionBars(current, period)} grouped={period.days > 14} /> : null}
 
-      {tab === "Overview" ? (
-        <>
+          {communities.length ? (
+            <View style={styles.communities}>
+              <ThemedText style={TextStyles.overline} themeColor="textSecondary">BY COMMUNITY</ThemedText>
+              {communities.map((row) => (
+                <View key={row.communityId} style={styles.communityRow}>
+                  <ThemedText style={[TextStyles.secondary, styles.flex]} numberOfLines={1}>{names[row.communityId] ?? "Community"}</ThemedText>
+                  <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
+                    {compact(row.impressions)} · {formatCtr(row.impressions ? row.clicks / row.impressions : null)} CTR
+                  </ThemedText>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          {c.status === "ACTIVE" ? status : null}
+
           <Section title="Campaign setup" icon="settings-outline">
             {c.description ? <InfoRow label="Description" value={c.description} /> : null}
             <InfoRow label="Campaign kind" value={c.campaignKind.replace(/_/g, " ").toLowerCase()} />
-            <InfoRow label="Objective" value={c.objective.replace(/_/g, " ").toLowerCase()} />
             <InfoRow label="How you pay" value={chargeModelLabel(c.chargeModel)} />
-            <InfoRow label="Schedule" value={`${day(c.startsAt)} – ${day(endDisplay)}`} />
+            <InfoRow label="Schedule" value={`${day(c.startsAt)} – ${day(c.endsAt)}`} />
             <InfoRow label="Timezone" value={c.timezone} />
             {c.frequencyCapCount != null ? <InfoRow label="Viewer limit" value={`at most ${c.frequencyCapCount} times per ${c.frequencyCapWindowHours} hours per person`} /> : null}
             <InfoRow label="Placements" value={c.placements.map(placementLabel).join(", ") || "None"} />
           </Section>
+
           <Section title="Budget" icon="wallet-outline">
             {fixed ? <InfoRow label="Fixed fee" value={formatMinor(c.fixedFeeAmountMinor, c.currencyCode)} /> : <><InfoRow label="Total budget" value={formatMinor(c.budgetLimitMinor, c.currencyCode)} /><InfoRow label="Daily cap" value={formatMinor(c.dailyBudgetLimitMinor, c.currencyCode)} /><InfoRow label="Rate" value={`${formatMinor(c.bidAmountMinor, c.currencyCode)} ${c.chargeModel === "CPC" ? "per click" : "per 1,000 impressions"}`} /></>}
             <InfoRow label="Funds received" value={formatMinor(c.fundedMinor, c.currencyCode)} />
             <InfoRow label="Spent" value={formatMinor(c.totalSpendMinor, c.currencyCode)} />
             <InfoRow label="Available" value={formatMinor(c.availableMinor, c.currencyCode)} />
+            <InfoRow label="All time" value={`${c.totalImpressions.toLocaleString()} impressions · ${c.totalClicks.toLocaleString()} clicks`} />
           </Section>
 
-          <Section title="Your ads" icon="images-outline" right={actions.addCreative ? <PillButton label="Add ad" icon="add" variant="outline" onPress={() => router.push(`/(app)/ads/campaigns/${c.id}/creative` as never)} /> : undefined}>
-          {liveCreatives.length === 0 ? <EmptyCard icon="image-outline" title="No creatives yet" message="Add a creative so this campaign can be submitted for review." /> : liveCreatives.map((creative) => (
-            <View key={creative.id} style={styles.creativeWrap}>
-              <CreativeCard creative={creative} campaignName={c.name} onPress={() => router.push(`/(app)/ads/creatives/${creative.id}?campaignId=${c.id}` as never)} onMore={() => router.push(`/(app)/ads/campaigns/${c.id}/creative?creativeId=${creative.id}` as never)} />
-              <View style={styles.creativeActions}>
-                {canEditCreative(c.status, creative.status) ? <PillButton label="Edit" variant="outline" onPress={() => router.push(`/(app)/ads/campaigns/${c.id}/creative?creativeId=${creative.id}` as never)} /> : null}
-                {canEditCreative(c.status, creative.status) ? <PillButton label="Archive" variant="danger" loading={busy === `archive:${creative.id}`} disabled={disabled} onPress={() => archive(creative)} /> : null}
+          <Section title="Your ads" icon="images-outline" right={actions.addCreative ? <PillButton label="Add ad" icon="add" variant="outline" onPress={go(`/(app)/ads/campaigns/${c.id}/creative`)} /> : undefined}>
+            {liveCreatives.length === 0 ? <EmptyCard icon="image-outline" title="No creatives yet" message="Add a creative so this campaign can be submitted for review." /> : liveCreatives.map((creative) => (
+              <View key={creative.id} style={styles.creativeWrap}>
+                <CreativeCard creative={creative} onPress={go(`/(app)/ads/creatives/${creative.id}?campaignId=${c.id}`)} />
+                {canEditCreative(c.status, creative.status) ? (
+                  <View style={styles.actionRow}>
+                    <PillButton label="Edit" variant="outline" onPress={go(`/(app)/ads/campaigns/${c.id}/creative?creativeId=${creative.id}`)} />
+                    <PillButton label="Archive" variant="danger" loading={busy === `archive:${creative.id}`} disabled={disabled} onPress={() => archive(creative)} />
+                  </View>
+                ) : null}
               </View>
-            </View>
-          ))}
+            ))}
           </Section>
-        </>
-      ) : null}
 
-      {tab === "Audience" ? (
-        <Section title="Audience rules" subtitle="Evaluated against the viewer's browsing community by the backend." icon="people-outline">
-          {c.targets.length === 0 ? <InfoRow label="Rules" value="None" /> : c.targets.map((target) => {
-            const targetId = (target.communityId ?? target.countryId ?? target.interestId) as string;
-            return <InfoRow key={target.id} label={`${target.mode === "INCLUDE" ? "Include" : "Exclude"} · ${target.dimension.replace(/_/g, " ").toLowerCase()}`} value={labels[targetId] ?? "Loading…"} />;
-          })}
-        </Section>
-      ) : null}
+          <Section title="Audience rules" subtitle="Checked by the server against the community a viewer is browsing." icon="people-outline">
+            {c.targets.length === 0 ? <InfoRow label="Rules" value="None" /> : c.targets.map((target) => {
+              const targetId = (target.communityId ?? target.countryId ?? target.interestId) as string;
+              const name = target.interestId ? interests.find((i) => i.id === targetId)?.label : names[targetId];
+              return <InfoRow key={target.id} label={`${target.mode === "INCLUDE" ? "Include" : "Exclude"} · ${target.dimension.replace(/_/g, " ").toLowerCase()}`} value={name ?? "Loading…"} />;
+            })}
+          </Section>
 
-      {tab === "Billing" ? (
-        <Section title="Billing" subtitle="The budget ledger is append-only." icon="card-outline">
-          {ledger.length === 0 ? <ThemedText style={TextStyles.body} themeColor="textSecondary">No transactions recorded yet.{c.status === "PENDING_PAYMENT" ? " The Diasporum team will contact you with payment details." : ""}</ThemedText> : ledger.map((entry) => <InfoRow key={entry.id} label={`${LEDGER_LABELS[entry.entryType] ?? entry.entryType} · ${day(entry.createdAt)}${entry.reference ? ` · ${entry.reference}` : ""}${entry.reason ? ` — ${entry.reason}` : ""}`} value={formatMinor(entry.amountMinor, entry.currencyCode)} />)}
-        </Section>
-      ) : null}
+          <Section title="Billing" subtitle="The budget ledger is append-only." icon="card-outline">
+            {ledger.length === 0 ? <ThemedText style={TextStyles.body} themeColor="textSecondary">No transactions recorded yet.{c.status === "PENDING_PAYMENT" ? " The Diasporum team will contact you with payment details." : ""}</ThemedText> : ledger.map((entry) => <InfoRow key={entry.id} label={`${LEDGER_LABELS[entry.entryType] ?? entry.entryType} · ${day(entry.createdAt)}${entry.reference ? ` · ${entry.reference}` : ""}${entry.reason ? ` — ${entry.reason}` : ""}`} value={formatMinor(entry.amountMinor, entry.currencyCode)} />)}
+          </Section>
 
-      {tab === "Activity" ? (
-        <EmptyCard icon="time-outline" title="Activity isn't available yet" message="Campaign status history is recorded by the backend, but no advertiser-facing activity endpoint is currently exposed." />
-      ) : null}
-
-      {actions.cancel ? (
-        <View style={styles.danger}>
-          <PillButton label="Cancel campaign" variant="danger" loading={busy === "cancel"} disabled={disabled} onPress={() => confirm("Cancel campaign", "Your ads stop immediately and the campaign can't be restarted. Contact the Diasporum team about any unspent funds.", "Cancel campaign", () => void run("cancel"))} />
-        </View>
-      ) : null}
-      <ActionSheet visible={menuOpen} title={c.name} actions={menuActions} onClose={() => setMenuOpen(false)} />
-    </AdsShell>
+          {actions.cancel ? (
+            <View style={styles.danger}>
+              <PillButton label="Cancel campaign" variant="danger" loading={busy === "cancel"} disabled={disabled} onPress={cancel} />
+            </View>
+          ) : null}
+        </ScrollView>
+      </SafeAreaView>
+      <ActionSheet visible={menuOpen} onClose={() => setMenuOpen(false)} groups={[menuActions]} />
+    </ThemedView>
   );
 }
 
 const styles = StyleSheet.create({
-  state: { minHeight: 320 },
-  loading: { paddingVertical: Spacing.five },
+  root: { flex: 1 },
   flex: { flex: 1 },
-  pressed: { opacity: 0.7 },
-  headerAction: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
-  hero: { borderWidth: StyleSheet.hairlineWidth, borderRadius: BorderRadius.lg, padding: Spacing.three, gap: Spacing.two },
-  heroTop: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.two },
+  loading: { paddingVertical: Spacing.five },
+  content: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.six, gap: 12 },
+  status: { borderWidth: 1, borderRadius: BorderRadius.lg, padding: 12, gap: Spacing.two },
+  statusHead: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
   rejection: { borderRadius: BorderRadius.md, padding: Spacing.two + 2 },
   actionRow: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
   action: { flexGrow: 1 },
-  metricGrid: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
-  chartMetricRow: { flexDirection: "row", gap: Spacing.two },
-  chartMetric: { borderWidth: 1, borderRadius: BorderRadius.full, paddingHorizontal: Spacing.three, paddingVertical: 6 },
-  tabs: { flexDirection: "row", gap: Spacing.two, paddingVertical: 1 },
-  tab: { borderWidth: 1, borderRadius: BorderRadius.full, paddingHorizontal: Spacing.three, paddingVertical: 8 },
+  tiles: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
+  communities: { gap: Spacing.one },
+  communityRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two, paddingVertical: Spacing.one },
   creativeWrap: { gap: Spacing.two },
-  creativeActions: { flexDirection: "row", gap: Spacing.two },
   danger: { alignItems: "center", paddingVertical: Spacing.two },
 });

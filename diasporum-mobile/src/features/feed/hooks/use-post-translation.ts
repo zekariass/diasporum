@@ -24,6 +24,12 @@ let lastTargetCode: string | null = null;
 /** One settings fetch per app run — seeds the default picker selection. */
 let preferredCodePromise: Promise<string | null> | null = null;
 
+/** Settings changed the preferred language: preselect it from now on. */
+export function setPreferredTranslationLanguage(code: string) {
+  preferredCodePromise = Promise.resolve(code);
+  lastTargetCode = code;
+}
+
 interface CachedResult extends TranslationResult {
   /** Body text the translation was produced from — invalidates on post edit. */
   sourceBody: string;

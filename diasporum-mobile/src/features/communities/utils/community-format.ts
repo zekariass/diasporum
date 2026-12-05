@@ -8,6 +8,8 @@
  */
 
 import type { CommunityRef } from "../types/community-targeting.types";
+import { compactCount } from "@/shared/utils/intl";
+import type { CommunityOverview } from "../types/community-types";
 
 const SLUG_PATTERN = /^([a-z]{2})-diaspora-in-([a-z]{2})$/i;
 
@@ -59,4 +61,32 @@ export function communitySubLabel(community: CommunityRef): string | null {
     return `${match[1].toUpperCase()} → ${match[2].toUpperCase()}`;
   }
   return null;
+}
+
+/* ---- community cards, switcher sheet and community page ---- */
+
+export function membersLabel(count: number): string {
+  if (count === 0) return "No members yet";
+  if (count === 1) return "1 member";
+  return `${count < 1000 ? count : compactCount(count)} members`;
+}
+
+/** "Eritrea → Germany" */
+export function routeLabel(o: Pick<CommunityOverview, "origin" | "destination">): string | null {
+  if (!o.origin || !o.destination) return null;
+  return `${o.origin.name} → ${o.destination.name}`;
+}
+
+export function summaryLine(o: CommunityOverview): string {
+  return [membersLabel(o.memberCount), routeLabel(o)].filter(Boolean).join(" · ");
+}
+
+/** "Hana and 4 others you follow"; null when the viewer follows nobody there. */
+export function followedLabel(o: CommunityOverview): string | null {
+  const first = o.followedPreview[0];
+  if (!first || o.followedCount === 0) return null;
+  const name = first.displayName?.trim().split(/\s+/)[0] || first.username || "Someone";
+  const others = o.followedCount - 1;
+  if (others <= 0) return `${name} is here, and you follow them`;
+  return `${name} and ${others} ${others === 1 ? "other" : "others"} you follow`;
 }

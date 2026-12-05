@@ -24,20 +24,23 @@ import type { AddressView, CheckoutQuote } from "../types/shop-types";
 import { checkoutIssueMessage, paymentMethodLabel } from "../utils/payment-labels";
 
 export default function CheckoutScreen() {
-  const { market } = useLocalSearchParams<{ market?: string }>();
+  const { market, code: cartCode } = useLocalSearchParams<{ market?: string; code?: string }>();
   const router = useRouter();
   const theme = useTheme();
-  const { apiClient } = useSession();
+  const { apiClient, session } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
 
   const [addresses, setAddresses] = useState<AddressView[]>([]);
   const [addressId, setAddressId] = useState<string | null>(null);
   const [addingAddress, setAddingAddress] = useState(false);
-  const [form, setForm] = useState({ line1: "", line2: "", city: "", region: "", postalCode: "", recipientName: "" });
+  const [form, setForm] = useState({ line1: "", line2: "", city: "", region: "", postalCode: "" });
+  // The backend needs a recipient on every quote, saved address or not.
+  const [recipient, setRecipient] = useState(session?.profile?.displayName ?? "");
   const [quote, setQuote] = useState<CheckoutQuote | null>(null);
   const [selections, setSelections] = useState<Record<string, string>>({});
   const [discountCode, setDiscountCode] = useState("");
-  const [appliedCodes, setAppliedCodes] = useState<string[]>([]);
+  // A code typed in the cart is applied with the first quote.
+  const [appliedCodes, setAppliedCodes] = useState<string[]>(cartCode ? [cartCode] : []);
   const [loading, setLoading] = useState(true);
   const [quoting, setQuoting] = useState(false);
   const [placing, setPlacing] = useState(false);
@@ -64,14 +67,32 @@ export default function CheckoutScreen() {
 
   const requote = useCallback(async (nextAddressId: string | null, nextSelections?: Record<string, string>, codes?: string[]) => {
     if (!market || !nextAddressId) return;
+    if (!recipient.trim()) {
+      setQuote(null);
+      setError(null);
+      return;
+    }
     setQuoting(true);
+    const used = codes ?? appliedCodes;
+    const price = (discountCodes: string[]) => api.quote({
+      marketCountryId: market, shippingAddressId: nextAddressId,
+      recipientName: recipient.trim(),
+      shippingSelections: nextSelections ?? selections,
+      discountCodes,
+    });
     try {
-      setQuote(await api.quote({
-        marketCountryId: market, shippingAddressId: nextAddressId,
-        recipientName: form.recipientName || undefined,
-        shippingSelections: nextSelections ?? selections,
-        discountCodes: codes ?? appliedCodes,
-      }));
+      try {
+        setQuote(await price(used));
+      } catch (cause) {
+        const rejected = ApiError.isApiError(cause)
+          && /DISCOUNT/.test(cause.backendCode ?? "") && used.length > 0;
+        if (!rejected) throw cause;
+        // Drop the code just added rather than leaving the order unpriced.
+        const kept = used.slice(0, -1);
+        setAppliedCodes(kept);
+        Alert.alert("Discount code not applied", `“${used[used.length - 1]}” isn't valid for these items.`);
+        setQuote(await price(kept));
+      }
       setError(null);
     } catch (cause) {
       setQuote(null);
@@ -79,7 +100,7 @@ export default function CheckoutScreen() {
     } finally {
       setQuoting(false);
     }
-  }, [api, market, form.recipientName, selections, appliedCodes]);
+  }, [api, market, recipient, selections, appliedCodes]);
 
   useEffect(() => { queueMicrotask(() => { if (addressId) void requote(addressId); }); }, [addressId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -176,11 +197,10 @@ export default function CheckoutScreen() {
             )}
             {addingAddress ? (
               <View style={{ gap: 8 }}>
-                {(["line1", "line2", "city", "region", "postalCode", "recipientName"] as const).map((key) => (
+                {(["line1", "line2", "city", "region", "postalCode"] as const).map((key) => (
                   <TextInput key={key} value={form[key]}
                     onChangeText={(v) => setForm((f) => ({ ...f, [key]: v }))}
-                    placeholder={key === "recipientName" ? "Recipient name (optional)"
-                      : key === "line2" ? "Address line 2 (optional)"
+                    placeholder={key === "line2" ? "Address line 2 (optional)"
                       : { line1: "Address line 1", city: "City", region: "Region/state", postalCode: "Postal code" }[key]}
                     placeholderTextColor={theme.textMuted} style={inputStyle} />
                 ))}
@@ -192,6 +212,19 @@ export default function CheckoutScreen() {
                 <ThemedText style={{ color: theme.primary }}>Add a new address</ThemedText>
               </Pressable>
             )}
+          </View>
+
+          <View style={{ gap: 8 }}>
+            <ThemedText type="smallBold" style={{ color: theme.text }}>Recipient name</ThemedText>
+            <TextInput value={recipient} onChangeText={setRecipient}
+              onEndEditing={() => { if (addressId) void requote(addressId); }}
+              placeholder="Who is receiving it?" placeholderTextColor={theme.textMuted}
+              maxLength={180} accessibilityLabel="Recipient name" style={inputStyle} />
+            {!recipient.trim() ? (
+              <ThemedText type="small" style={{ color: theme.textSecondary }}>
+                Add the recipient’s name to price your order.
+              </ThemedText>
+            ) : null}
           </View>
 
           {error ? <ErrorState message={error} onRetry={() => addressId && void requote(addressId)} /> : null}

@@ -18,4 +18,6 @@ export const EXPLORE_ENTRIES: readonly ExploreEntry[] = [
   { key: "shop", label: "Shop", blurb: "Buy and sell locally", icon: "bag-handle-outline", route: "/(app)/shop", module: "SHOP_MARKETPLACE" },
   { key: "dating", label: "Dating", blurb: "Meet people nearby", icon: "heart-outline", route: "/(app)/matchmaking", module: "MATCHMAKING" },
   { key: "businesses", label: "Business Directory", blurb: "Find community businesses", icon: "storefront-outline", route: "/(app)/businesses", module: "BUSINESS_DIRECTORY" },
+  { key: "people", label: "People", blurb: "Connect with members", icon: "people-outline", route: "/(app)/people", module: "PEOPLE" },
+  { key: "clips", label: "Clips", blurb: "Short videos", icon: "film-outline", route: "/(app)/reels", module: "REELS" },
 ];

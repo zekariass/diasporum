@@ -111,7 +111,17 @@ public final class MatchmakingModels {
             String marriageTimeline, Boolean longDistanceRelationship,
             String religionImportance, Boolean willingToRelocate,
             String verificationStatus, String bio, String publicLocation,
-            List<String> interests, List<String> languages) {
+            List<String> interests, List<String> languages, String communityName) {
+
+        /** Same profile naming the dating community the viewer found it in. */
+        public PublicProfileView withCommunity(String name) {
+            return new PublicProfileView(userId, displayName, photoUrl, photos, nameRevealed, genderKey,
+                    age, nationalityCountryId, religionId, educationLevel, occupation,
+                    relationshipIntention, maritalStatus, hasChildren, wantsChildren, smoking,
+                    drinking, activityLevel, heightCm, marriageTimeline, longDistanceRelationship,
+                    religionImportance, willingToRelocate, verificationStatus, bio, publicLocation,
+                    interests, languages, name);
+        }
 
         /** Same profile with a different identifier (e.g. the viewer's candidate handle). */
         public PublicProfileView withUserId(UUID id) {
@@ -120,7 +130,7 @@ public final class MatchmakingModels {
                     relationshipIntention, maritalStatus, hasChildren, wantsChildren, smoking,
                     drinking, activityLevel, heightCm, marriageTimeline, longDistanceRelationship,
                     religionImportance, willingToRelocate, verificationStatus, bio, publicLocation,
-                    interests, languages);
+                    interests, languages, communityName);
         }
     }
 

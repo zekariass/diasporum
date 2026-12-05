@@ -9,7 +9,6 @@ import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
-import { AdManagerFrame } from "../components/ad-manager-navigation";
 import { MetricCard } from "../components/ad-manager-cards";
 import { DateRangeSelector } from "../components/date-range-selector";
 import { PerformanceChart } from "../components/performance-chart";
@@ -20,6 +19,7 @@ import { formatCtr } from "../utils/ad-metrics";
 import { currencySpendBreakdown, formatSingleCurrencySpend, dailySeries, loadCampaignMetrics, parseDateInput, presetDateRange, summarizeRows, type AdDateRange, type CampaignMetricRow } from "../utils/ad-reporting";
 import { friendlyAdsMessage } from "../utils/ads-errors";
 import { placementLabel } from "../utils/ad-labels";
+import { AdsShell } from "../components/ads-ui";
 
 const TABS = ["Performance", "Placements", "Creatives"] as const;
 type Tab = (typeof TABS)[number];
@@ -120,7 +120,7 @@ export default function AdsAnalyticsScreen() {
   );
 
   return (
-    <AdManagerFrame active="analytics" title="Analytics" subtitle="Advertising performance">
+    <AdsShell title="Analytics" subtitle="Advertising performance">
       {error ? (
         <View style={styles.state}><ErrorState message={error} onRetry={load} /></View>
       ) : campaigns === null || metricsLoading ? (
@@ -152,7 +152,7 @@ export default function AdsAnalyticsScreen() {
           ) : tab === "Placements" ? renderBreakdown(byPlacement, "No placement delivery was recorded in this period.") : renderBreakdown(byCreative, "No creative delivery was recorded in this period.")}
         </>
       )}
-    </AdManagerFrame>
+    </AdsShell>
   );
 }
 

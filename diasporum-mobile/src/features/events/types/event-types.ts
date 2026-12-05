@@ -62,9 +62,12 @@ export interface EventCategory {
 }
 
 export interface ParticipantCounts {
+  /** GOING RSVPs; capacity applies to these. */
   going: number;
   interested: number;
   waitlisted: number;
+  /** Who is expected: every valid ticket, plus GOING RSVPs from people with none. */
+  attending: number;
 }
 
 /** Organizer / participant profile summary (IdentityApi.ProfileSummary subset). */
@@ -73,6 +76,26 @@ export interface ProfileSummaryLite {
   username: string;
   displayName: string | null;
   avatarMediaId: string | null;
+}
+
+/** Ticket line for cards and the detail screen. priceFrom is before any buyer
+ *  fee; refundUntil is set only for the time-limited refund policies. */
+export interface TicketSummary {
+  priceFrom: number;
+  currencyCode: string;
+  fewLeft: boolean;
+  refundPolicy:
+    | "NO_REFUNDS"
+    | "ORGANISER_DISCRETION"
+    | "REFUND_UNTIL_EVENT"
+    | "REFUND_UNTIL_CUTOFF";
+  refundUntil: string | null;
+}
+
+/** followed is null when there is nobody to follow (own or business event). */
+export interface OrganiserStats {
+  publishedEvents: number;
+  followed: boolean | null;
 }
 
 /** List item with viewer-dependent engagement flags. */
@@ -86,6 +109,10 @@ export interface EventItem {
   /** Ticketed event with nothing currently purchasable (sold out / sales
    * closed). Absent on older backends — treat undefined as false. */
   soldOut: boolean;
+  /** Host community. Absent on older backends. */
+  communityName?: string | null;
+  /** Null for events without ticket types. Absent on older backends. */
+  tickets?: TicketSummary | null;
 }
 
 export interface EventPage {
@@ -106,6 +133,7 @@ export interface EventDetail extends EventItem {
   /** Explicit audience (host included) — only populated for
    *  SELECTED_COMMUNITIES scope; absent on older backends. */
   targetCommunities?: EventTargetCommunity[];
+  organizerStats?: OrganiserStats | null;
 }
 
 export interface RsvpResult {
@@ -188,4 +216,6 @@ export interface DiscoveryFilters {
   from?: string;
   to?: string;
   search?: string;
+  /** Only ticketed events with a free ticket available now. */
+  free?: boolean;
 }

@@ -93,15 +93,15 @@ describe("formatEventWhen", () => {
 });
 
 describe("EventCard", () => {
-  it("renders the organizer header, badge and event metadata", async () => {
+  it("renders the organizer header, badge, date tile and event metadata", async () => {
     await renderCard(makeEvent());
     expect(screen.getByText("London Ethiopian Community")).toBeTruthy();
-    expect(screen.getByText("Event · Cultural")).toBeTruthy();
+    expect(screen.getByText("Events")).toBeTruthy();
     expect(screen.getByText("Ethiopian New Year Celebration")).toBeTruthy();
-    expect(screen.getByText(/20 February/)).toBeTruthy();
-    expect(screen.getByText("Leeds, United Kingdom")).toBeTruthy();
-    expect(screen.getByText("120 going · 45 interested")).toBeTruthy();
-    expect(screen.getByText("View Event")).toBeTruthy();
+    expect(screen.getByText("FEB")).toBeTruthy();
+    expect(screen.getByText("20")).toBeTruthy();
+    expect(screen.getByText(/(5:00 PM|17:00) · Leeds, United Kingdom/)).toBeTruthy();
+    expect(screen.getByText("120 attending · 45 interested")).toBeTruthy();
   });
 
   it("invokes onPress when the preview is tapped", async () => {
@@ -114,7 +114,7 @@ describe("EventCard", () => {
 
   it("shows Online event for online modes instead of a location", async () => {
     await renderCard(makeEvent({ eventMode: "ONLINE_EXTERNAL", locationName: null }));
-    expect(screen.getByText("Online event")).toBeTruthy();
+    expect(screen.getByText(/· Online event/)).toBeTruthy();
   });
 
   it("renders a Cancelled badge for cancelled events", async () => {
@@ -129,20 +129,19 @@ describe("EventCard", () => {
 
   it("omits the participation row when counts are zero or absent", async () => {
     await renderCard(makeEvent({ rsvpCount: 0, interestedCount: 0 }));
-    expect(screen.queryByText(/going/)).toBeNull();
+    expect(screen.queryByText(/attending/)).toBeNull();
   });
 
   it("omits participation when interestedCount is absent (older backends)", async () => {
     const event = makeEvent({ rsvpCount: 3 });
     delete event.interestedCount;
     await renderCard(event);
-    expect(screen.getByText("3 going")).toBeTruthy();
+    expect(screen.getByText("3 attending")).toBeTruthy();
   });
 
-  it("omits the category when the backend does not provide one", async () => {
-    await renderCard(makeEvent({ categoryDisplayName: null }));
-    expect(screen.getByText("Event")).toBeTruthy();
-    expect(screen.queryByText(/Cultural/)).toBeNull();
+  it("counts ticket holders as attending", async () => {
+    await renderCard(makeEvent({ rsvpCount: 3, attendingCount: 7, interestedCount: 0 }));
+    expect(screen.getByText("7 attending")).toBeTruthy();
   });
 
   it("falls back when optional fields are missing", async () => {
@@ -154,6 +153,6 @@ describe("EventCard", () => {
       }),
     );
     expect(screen.getByText("Organizer")).toBeTruthy();
-    expect(screen.getByText("Location to be announced")).toBeTruthy();
+    expect(screen.getByText(/· Location to be announced/)).toBeTruthy();
   });
 });

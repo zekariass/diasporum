@@ -4,6 +4,7 @@ import com.diasporum.backend.billing.BillingApi.ActionEligibility;
 import com.diasporum.backend.community.CommunityApi.MembershipView;
 import com.diasporum.backend.community.internal.application.CommunityAccessPolicyService;
 import com.diasporum.backend.community.internal.application.CommunityAccessPolicyService.MyAccessView;
+import com.diasporum.backend.community.internal.application.CommunityOverviewService;
 import com.diasporum.backend.community.internal.application.CommunityPulseService;
 import com.diasporum.backend.community.internal.application.CommunityPulseService.CommunityPulse;
 import com.diasporum.backend.community.internal.application.CommunityService;
@@ -41,14 +42,16 @@ public class CommunityController {
     private final CommunityService service;
     private final CommunityAccessPolicyService accessPolicy;
     private final CommunityPulseService pulseService;
+    private final CommunityOverviewService overviewService;
 
     public CommunityController(IdentityApi identity, CommunityService service,
             CommunityAccessPolicyService accessPolicy,
-            CommunityPulseService pulseService) {
+            CommunityPulseService pulseService, CommunityOverviewService overviewService) {
         this.identity = identity;
         this.service = service;
         this.accessPolicy = accessPolicy;
         this.pulseService = pulseService;
+        this.overviewService = overviewService;
     }
 
     private UUID me(DiasporumUserPrincipal principal) {
@@ -161,6 +164,15 @@ public class CommunityController {
     @DeleteMapping("/communities/{communityId}/membership")
     public void leave(@AuthenticationPrincipal DiasporumUserPrincipal principal, @PathVariable UUID communityId) {
         service.leave(principal.userId(), communityId);
+    }
+
+    // ---- cards and community page ----
+
+    /** Size, countries and followed members (joined communities only) of up to 50 communities. */
+    @GetMapping("/communities/overview")
+    public Map<String, Object> overview(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestParam List<UUID> ids) {
+        return Map.of("items", overviewService.overviews(principal.userId(), ids));
     }
 
     // ---- members ----

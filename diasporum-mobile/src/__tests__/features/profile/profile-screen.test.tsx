@@ -1,5 +1,5 @@
 import React from "react";
-import { Alert } from "react-native";
+import { Alert, Share } from "react-native";
 import {
   fireEvent,
   render,
@@ -24,7 +24,12 @@ const mockClient = {
   delete: jest.fn(),
 };
 
+const mockOpenCommunity = jest.fn();
+
 jest.mock("@/global.css", () => ({}));
+jest.mock("@/core/navigation/drawer-context", () => ({
+  useNavigationDrawers: () => ({ openCommunity: mockOpenCommunity }),
+}));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
@@ -72,6 +77,12 @@ const mockSession = {
   },
   memberships: [],
   activeCommunityId: "community-1",
+  access: {
+    defaultCommunityId: "community-1",
+    communities: [
+      { communityId: "community-1", communityName: "Eritreans in Germany", accessType: "DEFAULT", modules: {} },
+    ],
+  },
 };
 
 const POST: FeedItem = {
@@ -122,7 +133,7 @@ async function renderScreen() {
 
 function mockDefaultResponses() {
   mockClient.get.mockImplementation((url: string) => {
-    if (url.startsWith("/api/v1/feed/mine")) {
+    if (url.startsWith("/api/v1/feed/mine?")) {
       return Promise.resolve({ items: [POST], nextCursor: null, total: 4 });
     }
     if (url.startsWith("/api/v1/social/followers")) {
@@ -131,8 +142,30 @@ function mockDefaultResponses() {
     if (url.startsWith("/api/v1/social/following")) {
       return Promise.resolve({ items: [], total: 3, page: 0, size: 1 });
     }
-    if (url.startsWith("/api/v1/me/events")) {
-      return Promise.resolve({ items: [], page: 0, size: 20 });
+    if (url.startsWith("/api/v1/taxonomy/countries/")) {
+      return Promise.resolve({ id: "origin-1", name: "Eritrea" });
+    }
+    if (url.startsWith("/api/v1/communities/overview")) {
+      return Promise.resolve({ items: [{ communityId: "community-1", memberCount: 12900 }] });
+    }
+    if (url.startsWith("/api/v1/me/billing/subscription")) {
+      return Promise.resolve({
+        subscription: {
+          planKey: "SILVER", status: "ACTIVE", billingArrangement: "RECURRING",
+          cancelAtPeriodEnd: false, currentPeriodEnd: "2027-01-04T12:00:00Z",
+        },
+        price: { planDisplayName: "Premium", amount: 3.99, currencyCode: "GBP", billingInterval: "MONTH", intervalCount: 1 },
+      });
+    }
+    if (url.startsWith("/api/v1/feed/mine/replies")) {
+      return Promise.resolve({
+        items: [{ id: "r1", postId: "post-9", body: "Count me in", createdAt: "2026-10-02T10:00:00Z",
+          post: { authorName: "Selam", excerpt: "Coffee on Sunday?" } }],
+        nextCursor: null,
+      });
+    }
+    if (url.startsWith("/api/v1/shop/seller/shops")) {
+      return Promise.resolve([]);
     }
     return Promise.resolve({ items: [], nextCursor: null });
   });
@@ -160,7 +193,7 @@ beforeAll(async () => {
 }, 120_000);
 
 describe("ProfileScreen", () => {
-  it("renders identity, stats and the default Posts tab", async () => {
+  it("renders identity, place, counts, plan, communities and own posts", async () => {
     await renderScreen();
 
     await waitFor(
@@ -171,87 +204,70 @@ describe("ProfileScreen", () => {
         ),
       { timeout: 4000 },
     );
-
-    // Identity — display name also appears as the post author, so expect ≥1
-    expect(
-      await screen.findAllByText("Amani Tesfaye", {}, { timeout: 4000 }),
-    ).not.toHaveLength(0);
-    expect(screen.getByText("@amani")).toBeTruthy();
-    expect(screen.getByText("Berlin")).toBeTruthy();
+    expect(await screen.findAllByText("Amani Tesfaye", {}, { timeout: 4000 })).not.toHaveLength(0);
+    expect(screen.getAllByText("@amani")).not.toHaveLength(0);
+    expect(await screen.findByText("Berlin · from Eritrea")).toBeTruthy();
     expect(screen.getByText("Connecting the diaspora")).toBeTruthy();
-
-    // Stats — real totals from the APIs ("4" shows in the stats row and
-    // again as the "My Posts" section badge, so query all matches)
-    expect(
-      (await screen.findAllByText("4", {}, { timeout: 4000 })).length,
-    ).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("7")).toBeTruthy(); // followers
-    expect(screen.getByText("3")).toBeTruthy(); // following
-
-    // Default tab content
-    expect(
-      await screen.findByText("Hello Diaspora", {}, { timeout: 4000 }),
-    ).toBeTruthy();
-    expect(screen.getByText("My Posts")).toBeTruthy();
+    expect(await screen.findByLabelText("7 followers")).toBeTruthy();
+    expect(screen.getByLabelText("3 following")).toBeTruthy();
+    expect(await screen.findByText("Premium · Active")).toBeTruthy();
+    expect(screen.getByText(/Renews .*2027.*3\.99\/month/)).toBeTruthy();
+    expect(await screen.findByText("12.9k members")).toBeTruthy();
+    expect(await screen.findByText("Hello Diaspora", {}, { timeout: 4000 })).toBeTruthy();
   });
 
-  it("opens edit profile, settings and the business workspace", async () => {
+  it("opens the community switcher, settings, edit profile and a community", async () => {
     await renderScreen();
-    await screen.findByText("Amani Tesfaye", {}, { timeout: 4000 });
+    await screen.findAllByText("Amani Tesfaye", {}, { timeout: 4000 });
 
+    await fireEvent.press(screen.getByLabelText("Switch community"));
+    expect(mockOpenCommunity).toHaveBeenCalled();
+    await fireEvent.press(screen.getByLabelText("Settings"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/settings");
     await fireEvent.press(screen.getByLabelText("Edit profile"));
     expect(mockRouter.push).toHaveBeenCalledWith("/(app)/profile/edit");
-
-    await fireEvent.press(screen.getByLabelText("Settings"));
-    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/settings/security");
-
-    await fireEvent.press(screen.getByLabelText("Open Business Workspace"));
-    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/business");
+    await fireEvent.press(screen.getByLabelText("Eritreans in Germany, default community"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/community/community-1");
   });
 
-  it("requests media-filtered posts for the Media tab", async () => {
+  it("shares a link to the profile", async () => {
+    const share = jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction" } as never);
+    await renderScreen();
+    await screen.findAllByText("Amani Tesfaye", {}, { timeout: 4000 });
+
+    await fireEvent.press(screen.getByLabelText("Share profile"));
+    expect(share).toHaveBeenCalledWith({
+      message: "Find @amani on Diasporum.\ndiasporummobile://people/user-1",
+    });
+    share.mockRestore();
+  });
+
+  it("lists replies with the post they answer", async () => {
     await renderScreen();
     await screen.findByText("Hello Diaspora", {}, { timeout: 4000 });
 
-    await fireEvent.press(screen.getByRole("tab", { name: "Media" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "Replies" }));
 
-    await waitFor(
-      () =>
-        expect(mockClient.get).toHaveBeenCalledWith(
-          "/api/v1/feed/mine?size=20&hasMedia=true",
-          { authenticated: true },
-        ),
-      { timeout: 4000 },
-    );
+    expect(await screen.findByText("Count me in", {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByText("Coffee on Sunday?")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Count me in"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/posts/post-9");
   });
 
-  it("shows an empty state for a tab with no content", async () => {
+  it("offers Sell when there are no listings", async () => {
     await renderScreen();
     await screen.findByText("Hello Diaspora", {}, { timeout: 4000 });
 
-    await fireEvent.press(screen.getByRole("tab", { name: "Events" }));
+    await fireEvent.press(screen.getByRole("tab", { name: "Listings" }));
 
-    await waitFor(
-      () =>
-        expect(mockClient.get).toHaveBeenCalledWith(
-          "/api/v1/me/events?role=organized&page=0&size=20",
-          { authenticated: true },
-        ),
-      { timeout: 4000 },
-    );
-    expect(
-      await screen.findByText("No events yet", {}, { timeout: 4000 }),
-    ).toBeTruthy();
-    // Empty state offers the existing creation flow.
-    await fireEvent.press(screen.getByText("Create an event"));
-    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/events/create");
+    expect(await screen.findByText("No listings yet", {}, { timeout: 4000 })).toBeTruthy();
+    await fireEvent.press(screen.getByText("Open Sell"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/shop/seller");
   });
 
   it("opens People from the follower and following counts", async () => {
     await renderScreen();
-    await screen.findByText("7", {}, { timeout: 4000 });
-
-    await fireEvent.press(screen.getByLabelText("7 followers"));
+    await fireEvent.press(await screen.findByLabelText("7 followers", {}, { timeout: 4000 }));
     expect(mockRouter.push).toHaveBeenCalledWith("/(app)/people");
 
     mockRouter.push.mockClear();
@@ -270,7 +286,7 @@ describe("ProfileScreen", () => {
 
     await renderScreen();
     expect(
-      await screen.findByText("Couldn't load my posts", {}, { timeout: 4000 }),
+      await screen.findByText("Couldn't load your posts", {}, { timeout: 4000 }),
     ).toBeTruthy();
 
     failFeed = false;
@@ -302,15 +318,12 @@ describe("ProfileScreen", () => {
       { authenticated: true },
     );
     expect(screen.getByText("Hello Diaspora")).toBeTruthy();
-    // Count rolled back too (stats row + section header).
-    expect(screen.getAllByText("4").length).toBeGreaterThanOrEqual(2);
     alert.mockRestore();
   });
 
-  it("removes a deleted post and decrements the post count", async () => {
+  it("removes a deleted post", async () => {
     await renderScreen();
     await screen.findByText("Hello Diaspora", {}, { timeout: 4000 });
-    expect(screen.getAllByText("4").length).toBeGreaterThanOrEqual(2);
 
     await fireEvent.press(screen.getByLabelText("Post options"));
     await fireEvent.press(screen.getByLabelText("Delete post"));
@@ -319,7 +332,6 @@ describe("ProfileScreen", () => {
     await waitFor(() =>
       expect(screen.queryByText("Hello Diaspora")).toBeNull(),
     );
-    expect(screen.queryAllByText("4")).toHaveLength(0);
     expect(mockClient.delete).toHaveBeenCalledWith(
       "/api/v1/feed/posts/post-1",
       { authenticated: true },

@@ -3,54 +3,32 @@
  * Feed (link to the app feed), Browse, Sell, Inbox (unread badge), Profile.
  * Styled like the dating section's custom bar: top-edge pill on the active
  * tab and a raised circular Sell button in the center.
+ *
+ * Browse hides it: that screen is the Figma "Shop — Discovery" and carries the
+ * app's own tab bar, with Sell and Inbox in its drawer.
  */
 
-import { useCallback, useMemo, useState } from "react";
 import { Tabs, TabList, TabSlot, TabTrigger } from "expo-router/ui";
-import { useFocusEffect } from "expo-router";
+import { usePathname } from "expo-router";
 
-import { useSession } from "@/core/session/session-provider";
-import { createMessagingApi } from "@/features/messaging/services/messaging-api";
 import {
   ShopLinkButton,
   ShopSellButton,
   ShopTabButton,
   useShopTabBarStyle,
 } from "@/features/shop/components/shop-bottom-nav";
-
-/** Unread count across shop-mailbox conversations — drives the Inbox badge. */
-function useShopUnread() {
-  const { apiClient } = useSession();
-  const api = useMemo(() => createMessagingApi(apiClient), [apiClient]);
-  const [unread, setUnread] = useState(0);
-
-  useFocusEffect(
-    useCallback(() => {
-      let cancelled = false;
-      api
-        .unreadCount({ mailbox: ["SHOP"] })
-        .then((count) => {
-          if (cancelled) return;
-          setUnread(count.messages);
-        })
-        .catch(() => {});
-      return () => {
-        cancelled = true;
-      };
-    }, [api]),
-  );
-
-  return unread;
-}
+import { useShopUnread } from "@/features/shop/hooks/use-shop-unread";
 
 export default function ShopTabsLayout() {
   const tabBarStyle = useShopTabBarStyle();
   const unread = useShopUnread();
+  const pathname = usePathname();
+  const hidden = pathname === "/shop/browse";
 
   return (
     <Tabs>
       <TabSlot />
-      <TabList style={tabBarStyle}>
+      <TabList style={[tabBarStyle, hidden && { display: "none" }]}>
         {/* Feed is a link out of the marketplace to the app's feed screen,
             not a marketplace tab — same pattern as dating's Messages button. */}
         <ShopLinkButton icon="newspaper-outline" label="Feed" href="/" />

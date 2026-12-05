@@ -145,9 +145,11 @@ export function PollCard({ poll, onVote, onChange, flat }: PollCardProps) {
       <ThemedText style={[TextStyles.postBody, userTextStyle(poll.question, 22)]}>
         {poll.question}
       </ThemedText>
-      <ThemedText style={TextStyles.caption} themeColor="textSecondary">
-        {poll.allowMultiple ? "Select one or more options" : "Select one option"}
-      </ThemedText>
+      {!flat || poll.allowMultiple ? (
+        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+          {poll.allowMultiple ? "Select one or more options" : "Select one option"}
+        </ThemedText>
+      ) : null}
 
       <View style={styles.options}>
         {poll.options.map((option) => {
@@ -175,14 +177,9 @@ export function PollCard({ poll, onVote, onChange, flat }: PollCardProps) {
               style={({ pressed }) => [
                 styles.option,
                 {
-                  borderColor:
-                    checked || isLeading ? theme.primary : theme.border,
-                  borderWidth:
-                    checked || isLeading ? 1.5 : StyleSheet.hairlineWidth,
+                  borderColor: checked ? theme.primary : theme.border,
                   backgroundColor:
-                    !poll.resultsVisible && checked
-                      ? theme.primarySurface
-                      : theme.backgroundElement,
+                    !poll.resultsVisible && checked ? theme.primarySurface : "transparent",
                 },
                 pressed && !disabled && styles.optionPressed,
               ]}
@@ -194,62 +191,48 @@ export function PollCard({ poll, onVote, onChange, flat }: PollCardProps) {
                     styles.resultFill,
                     {
                       width: `${percentage}%`,
-                      backgroundColor: mine
+                      backgroundColor: mine || checked
                         ? theme.primarySurface
                         : theme.backgroundSelected,
-                      borderTopRightRadius: percentage < 97 ? 10 : 0,
-                      borderBottomRightRadius: percentage < 97 ? 10 : 0,
                     },
                   ]}
                 />
               ) : null}
 
-              {/* Checkbox / radio indicator */}
-              <View
-                style={[
-                  styles.indicator,
-                  !poll.allowMultiple && styles.radioIndicator,
-                  {
-                    borderColor: checked ? theme.primary : theme.border,
-                    backgroundColor: checked ? theme.primary : "transparent",
-                  },
-                ]}
-              >
-                {checked ? (
-                  <Ionicons
-                    name="checkmark"
-                    size={13}
-                    color={theme.onPrimary}
-                  />
-                ) : null}
-              </View>
+              {/* Checkbox / radio indicator — only while results are hidden */}
+              {!poll.resultsVisible ? (
+                <View
+                  style={[
+                    styles.indicator,
+                    !poll.allowMultiple && styles.radioIndicator,
+                    {
+                      borderColor: checked ? theme.primary : theme.border,
+                      backgroundColor: checked ? theme.primary : "transparent",
+                    },
+                  ]}
+                >
+                  {checked ? <Ionicons name="checkmark" size={12} color={theme.onPrimary} /> : null}
+                </View>
+              ) : null}
 
-              {/* Option label — bold for the leading answer */}
+              {/* Option label — bold for the viewer's choice and the leader */}
               <ThemedText
                 style={[
                   TextStyles.body,
                   styles.optionText,
                   userTextStyle(option.text, 21),
-                  isLeading && styles.optionTextLeading,
+                  (checked || isLeading) && styles.optionTextLeading,
                 ]}
                 numberOfLines={3}
               >
                 {option.text}
               </ThemedText>
 
-              {/* Percentage — colored primary for my vote or the leader */}
+              {poll.resultsVisible && checked ? (
+                <Ionicons name="checkmark-circle" size={16} color={theme.primary} />
+              ) : null}
               {poll.resultsVisible ? (
-                <ThemedText
-                  style={[
-                    styles.resultPct,
-                    {
-                      color:
-                        mine || isLeading
-                          ? theme.primary
-                          : theme.textSecondary,
-                    },
-                  ]}
-                >
+                <ThemedText style={[TextStyles.labelSmall, styles.resultPct]}>
                   {`${Math.round(percentage)}%`}
                 </ThemedText>
               ) : null}
@@ -288,7 +271,8 @@ export function PollCard({ poll, onVote, onChange, flat }: PollCardProps) {
           {error}
         </ThemedText>
       ) : null}
-      {interactive ? (
+      {/* In the feed the button appears once there is something to send. */}
+      {interactive && (!flat || hasChanges) ? (
         <PrimaryButton
           label={poll.myVotes.length > 0 ? "Update vote" : "Submit vote"}
           onPress={() => void submitVotes()}
@@ -324,36 +308,31 @@ const styles = StyleSheet.create({
   },
   options: { gap: Spacing.two, marginTop: Spacing.one },
   option: {
-    minHeight: 48,
+    minHeight: 40,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     overflow: "hidden",
   },
   optionPressed: { opacity: 0.72 },
   resultFill: { position: "absolute", left: 0, top: 0, bottom: 0 },
   indicator: {
-    width: 20,
-    height: 20,
+    width: 18,
+    height: 18,
     borderWidth: 1.5,
     borderRadius: 6,
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
   },
-  radioIndicator: { borderRadius: 10 },
+  radioIndicator: { borderRadius: 9 },
   optionText: { flex: 1 },
-  optionTextLeading: { fontWeight: "700" },
-  resultPct: {
-    fontSize: 14,
-    fontWeight: "700",
-    lineHeight: 18,
-    flexShrink: 0,
-    fontVariant: ["tabular-nums"],
-  },
+  optionTextLeading: { fontFamily: TextStyles.name.fontFamily },
+  resultPct: { flexShrink: 0, fontVariant: ["tabular-nums"] },
   submit: {
     alignSelf: "stretch",
     minHeight: 40,

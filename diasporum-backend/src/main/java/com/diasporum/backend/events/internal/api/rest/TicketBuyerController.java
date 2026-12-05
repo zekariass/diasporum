@@ -1,10 +1,12 @@
 package com.diasporum.backend.events.internal.api.rest;
 
+import com.diasporum.backend.events.internal.application.EventService;
 import com.diasporum.backend.events.internal.application.ticketing.EventTicketingSetupService;
 import com.diasporum.backend.events.internal.application.ticketing.EventTicketingSetupService.TicketTypeView;
 import com.diasporum.backend.events.internal.application.ticketing.TicketOrderService;
 import com.diasporum.backend.events.internal.application.ticketing.TicketOrderService.OrderPage;
 import com.diasporum.backend.events.internal.application.ticketing.TicketOrderService.OrderView;
+import com.diasporum.backend.events.internal.application.ticketing.TicketOrderService.QuoteView;
 import com.diasporum.backend.events.internal.application.ticketing.TicketOrderService.TicketView;
 import com.diasporum.backend.events.internal.application.ticketing.TicketRefundService;
 import com.diasporum.backend.events.internal.application.ticketing.TicketRefundService.RefundView;
@@ -42,9 +44,12 @@ public class TicketBuyerController {
     private final TicketOrderService orders;
     private final TicketRefundService refunds;
 
+    private final EventService events;
+
     public TicketBuyerController(EventTicketingSetupService setup,
             TicketReservationService reservations, TicketOrderService orders,
-            TicketRefundService refunds) {
+            TicketRefundService refunds, EventService events) {
+        this.events = events;
         this.setup = setup;
         this.reservations = reservations;
         this.orders = orders;
@@ -62,8 +67,19 @@ public class TicketBuyerController {
     }
 
     @GetMapping("/events/{eventId}/ticket-types")
-    public Map<String, List<TicketTypeView>> ticketTypes(@PathVariable UUID eventId) {
+    public Map<String, List<TicketTypeView>> ticketTypes(
+            @AuthenticationPrincipal DiasporumUserPrincipal p, @PathVariable UUID eventId) {
+        events.requireViewer(p.userId(), eventId);
         return Map.of("items", setup.publicTicketTypes(eventId));
+    }
+
+    /** What an order for this selection would cost before any promo code. */
+    @GetMapping("/events/{eventId}/tickets/quote")
+    public QuoteView quote(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID eventId, @RequestParam UUID ticketTypeId,
+            @RequestParam int quantity) {
+        events.requireViewer(p.userId(), eventId);
+        return orders.quote(eventId, ticketTypeId, quantity);
     }
 
     @PostMapping("/events/{eventId}/tickets/reserve")

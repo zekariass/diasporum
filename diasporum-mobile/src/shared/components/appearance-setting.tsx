@@ -4,7 +4,8 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import type { ThemeTokens } from '@/constants/theme';
 import { useThemedStyles } from '@/hooks/use-themed-styles';
-import { Spacing } from '@/shared/theme/spacing';
+import { BorderRadius, Spacing } from '@/shared/theme/spacing';
+import { TextStyles } from '@/shared/theme/text-styles';
 import { THEME_PREFERENCE_OPTIONS, type ThemePreference } from '@/shared/theme/theme-preference';
 import { useThemePreference } from '@/shared/theme/theme-provider';
 
@@ -20,8 +21,8 @@ export function AppearanceSetting() {
   const styles = useThemedStyles(createStyles);
 
   return (
-    <View>
-      <ThemedText style={styles.heading}>Appearance</ThemedText>
+    <View style={styles.root}>
+      <ThemedText style={styles.heading}>APPEARANCE</ThemedText>
       <View style={styles.track} accessibilityRole="radiogroup">
         {THEME_PREFERENCE_OPTIONS.map((option) => {
           const selected = option === preference;
@@ -47,29 +48,23 @@ export function AppearanceSetting() {
 
 const createStyles = (theme: ThemeTokens) =>
   StyleSheet.create({
-    heading: {
-      fontSize: 13,
-      lineHeight: 18,
-      fontWeight: '600',
-      letterSpacing: 0.4,
-      textTransform: 'uppercase',
-      color: theme.textSecondary,
-    },
+    root: { paddingHorizontal: Spacing.three, paddingTop: 12, paddingBottom: Spacing.three, gap: Spacing.two },
+    heading: { ...TextStyles.overline, color: theme.textSecondary },
     track: {
       flexDirection: 'row',
-      marginTop: Spacing.two,
-      padding: 4,
-      borderRadius: 999,
-      backgroundColor: theme.selected,
+      gap: 2,
+      padding: 2,
+      borderRadius: BorderRadius.md,
+      backgroundColor: theme.backgroundSelected,
     },
     segment: {
       flex: 1,
-      minHeight: 40,
+      minHeight: 32,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 999,
+      borderRadius: BorderRadius.sm,
     },
-    segmentSelected: { backgroundColor: theme.inverseBackground },
-    label: { fontWeight: '600', color: theme.textSecondary },
-    labelSelected: { color: theme.inverseText },
+    segmentSelected: { backgroundColor: theme.surfaceRaised, elevation: 1 },
+    label: { ...TextStyles.labelSmall, color: theme.textSecondary },
+    labelSelected: { color: theme.text },
   });

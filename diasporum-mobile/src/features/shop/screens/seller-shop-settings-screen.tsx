@@ -19,6 +19,7 @@ import { uploadShopImage } from "../services/shop-media";
 import { StatusPill } from "../components/shop-ui";
 import { ShopPolicyEditor } from "../components/shop-policy-editor";
 import { ShopCommunitiesEditor } from "../components/shop-communities-editor";
+import { ShopTownSetting } from "../components/shop-town-setting";
 import { buildShopMediaPayload, MAX_SHOP_GALLERY, type ShopMediaPayload } from "../utils/shop-media-payload";
 import type { SellerShopDetail } from "../types/shop-types";
 import { blackAlpha, StaticColors } from '@/constants/theme';
@@ -69,6 +70,19 @@ export default function SellerShopSettingsScreen() {
     try {
       await api.updateShop(shopId, name.trim(), description.trim() || undefined);
       await load();
+    } catch (cause) {
+      Alert.alert("Could not save", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** Applies at once, resending the saved name and description so unsaved edits stay unsaved. */
+  const setShowTown = async (show: boolean) => {
+    if (!shopId || !detail) return;
+    setSaving(true);
+    try {
+      setDetail(await api.updateShop(shopId, detail.shop.name, detail.shop.description ?? undefined, show));
     } catch (cause) {
       Alert.alert("Could not save", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
     } finally {
@@ -266,6 +280,14 @@ export default function SellerShopSettingsScreen() {
                 ) : null}
               </ScrollView>
             </View>
+
+            {detail ? (
+              <ShopTownSetting
+                value={detail.shop.showOriginTown ?? false}
+                town={detail.shippingProfile?.origin.city ?? null}
+                disabled={saving || !detail.shippingProfile?.origin.city}
+                onChange={(show) => void setShowTown(show)} />
+            ) : null}
 
             {shopId && detail ? <ShopCommunitiesEditor shopId={shopId} api={api} /> : null}
 

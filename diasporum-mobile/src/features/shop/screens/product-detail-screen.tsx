@@ -1,7 +1,12 @@
+/**
+ * ProductDetailScreen — Figma "Shop — Product detail".
+ * Route: /(app)/shop/product/[id]?market=
+ * Shop name bar, gallery, price, seller, options, description, delivery and
+ * reviews, with save and "Add to cart" pinned at the bottom.
+ */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
-import { TextStyles } from "@/shared/theme/text-styles";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -9,24 +14,32 @@ import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { ErrorState } from "@/shared/components/error-state";
-import { PrimaryButton } from "@/shared/components/primary-button";
 import {
   needsOptionSheet,
   OptionSheetField,
 } from "@/shared/components/option-sheet";
+import { ActionSheet } from "@/shared/components/social/action-sheet";
+import { Avatar } from "@/shared/components/social/avatar";
+import { ChoiceChip } from "@/shared/components/social/choice-chip";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
-import { conditionLabel, formatMoney, RatingStars, SectionTitle, SellerTypeBadge } from "../components/shop-ui";
+import { conditionLabel, formatMoney, SellerTypeBadge } from "../components/shop-ui";
 import { ReviewList } from "../components/review-list";
 import { ReportSheet } from "../components/report-sheet";
+import { deliveryLine, dispatchLine, priceWord } from "../utils/delivery";
 import type { ProductDetail } from "../types/shop-types";
+
+const GALLERY_HEIGHT = 300;
 
 export default function ProductDetailScreen() {
   const { id, market } = useLocalSearchParams<{ id: string; market?: string }>();
   const router = useRouter();
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const { apiClient } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
   const { width } = useWindowDimensions();
@@ -38,6 +51,9 @@ export default function ProductDetailScreen() {
   const [adding, setAdding] = useState(false);
   const [favourited, setFavourited] = useState(false);
   const [reporting, setReporting] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [deliveryOpen, setDeliveryOpen] = useState(false);
+  const [page, setPage] = useState(0);
   const loadReviews = useCallback(
     (cursor?: string) => api.productReviews(id!, cursor), [api, id]);
 
@@ -47,7 +63,8 @@ export default function ProductDetailScreen() {
       const detail = await api.product(id, market);
       setProduct(detail);
       setFavourited(detail.favourited);
-      setSelectedVariant(detail.variants[0]?.id ?? null);
+      // Start on something that can be bought.
+      setSelectedVariant((detail.variants.find((v) => v.available) ?? detail.variants[0])?.id ?? null);
       setError(null);
     } catch (cause) {
       setError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load this item.");
@@ -91,96 +108,120 @@ export default function ProductDetailScreen() {
   if (loading) return <LoadingScreen />;
   if (error || !product) {
     return (
-      <ThemedView style={{ flex: 1 }}>
-        <SafeAreaView style={{ flex: 1 }}>
+      <ThemedView style={styles.root}>
+        <SafeAreaView style={styles.root}>
           <ErrorState message={error ?? "Item not found"} onRetry={() => void load()} />
         </SafeAreaView>
       </ThemedView>
     );
   }
 
-  const soldOut = !product.variants.some((v) => v.available);
+  const soldOut = !variant?.available;
+  const { shop } = product;
+  const openShop = () => router.push(`/(app)/shop/shop/${shop.shopId}?market=${market}` as never);
+  const rating = shop.ratingAverage != null
+    ? `${shop.ratingAverage.toFixed(1)} ★ (${shop.ratingCount})`
+    : "No reviews yet";
+  const sellerFacts = [rating, dispatchLine(product.shipping)].filter(Boolean).join(" · ");
+  const facts = [product.brand, conditionLabel(product.condition)].filter(Boolean).join(" · ");
+  const optionsTitle = product.variantAxes.length === 1 ? product.variantAxes[0].label : "Options";
+  const reaching = product.shipping.methods.filter((m) => m.shipsToMarket);
 
   return (
-    <ThemedView style={{ flex: 1 }}>
-      <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
-        <ScrollView contentContainerStyle={{ paddingBottom: 110 }}>
+    <ThemedView style={styles.root}>
+      <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
+        <View style={styles.topBar}>
+          <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Back" style={styles.iconBtn}>
+            <Ionicons name="chevron-back" size={22} color={theme.text} />
+          </Pressable>
+          <ThemedText style={[TextStyles.headline, styles.barTitle]} numberOfLines={1}>
+            {shop.shopName}
+          </ThemedText>
+          <Pressable onPress={() => setMenuOpen(true)} accessibilityRole="button" accessibilityLabel="More options" style={styles.iconBtn}>
+            <Ionicons name="ellipsis-horizontal" size={22} color={theme.text} />
+          </Pressable>
+        </View>
+
+        <ScrollView contentContainerStyle={styles.scroll}>
           <View>
-            <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}>
+            <ScrollView
+              horizontal
+              pagingEnabled
+              showsHorizontalScrollIndicator={false}
+              onMomentumScrollEnd={(event) => setPage(Math.round(event.nativeEvent.contentOffset.x / width))}
+            >
               {product.media.length > 0 ? product.media.map((image) => (
                 <Image key={image.mediaId} source={{ uri: image.url ?? undefined }}
-                  style={{ width, aspectRatio: 1, backgroundColor: theme.backgroundElement }} />
+                  accessibilityLabel={image.altText ?? product.name}
+                  style={{ width, height: GALLERY_HEIGHT, backgroundColor: theme.categoryShopSubtle }} />
               )) : (
-                <View style={{ width, aspectRatio: 1, backgroundColor: theme.backgroundElement,
-                  alignItems: "center", justifyContent: "center" }}>
-                  <Ionicons name="image-outline" size={48} color={theme.textMuted} />
+                <View style={[styles.noImage, { width, backgroundColor: theme.categoryShopSubtle }]}>
+                  <Ionicons name="image-outline" size={48} color={theme.categoryShop} />
                 </View>
               )}
             </ScrollView>
-            <View style={{ position: "absolute", top: 12, left: 12, right: 12,
-              flexDirection: "row", justifyContent: "space-between" }}>
-              <Pressable onPress={() => router.back()} accessibilityLabel="Back"
-                style={{ backgroundColor: theme.surfaceRaised, borderRadius: 18, padding: 8 }}>
-                <Ionicons name="arrow-back" size={20} color={theme.text} />
-              </Pressable>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <Pressable onPress={() => setReporting(true)} accessibilityLabel="Report item"
-                  style={{ backgroundColor: theme.surfaceRaised, borderRadius: 18, padding: 8 }}>
-                  <Ionicons name="flag-outline" size={20} color={theme.text} />
-                </Pressable>
-                <Pressable onPress={() => void toggleFavourite()} accessibilityLabel="Favourite"
-                  style={{ backgroundColor: theme.surfaceRaised, borderRadius: 18, padding: 8 }}>
-                  <Ionicons name={favourited ? "heart" : "heart-outline"} size={20}
-                    color={favourited ? theme.error : theme.text} />
-                </Pressable>
+            {product.media.length > 1 ? (
+              <View style={[styles.dots, { backgroundColor: theme.mediaScrim }]} pointerEvents="none">
+                {product.media.map((image, index) => (
+                  <View key={image.mediaId}
+                    style={[styles.dot, { backgroundColor: theme.staticWhite }, index !== page && styles.dotIdle]} />
+                ))}
               </View>
-            </View>
+            ) : null}
           </View>
 
-          <View style={{ padding: 16, gap: 14 }}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 10 }}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <ThemedText style={[TextStyles.title, { color: theme.text }]}>{product.name}</ThemedText>
-                <ThemedText style={[TextStyles.headline, { color: theme.text }]}>
-                  {formatMoney(variant?.price)}
-                </ThemedText>
-                <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                  {[product.brand, conditionLabel(product.condition)]
-                    .filter(Boolean).join(" · ")}
-                </ThemedText>
-              </View>
+          <View style={styles.info}>
+            <View style={styles.titleBlock}>
+              <ThemedText style={TextStyles.title} accessibilityRole="header">{product.name}</ThemedText>
+              <ThemedText style={TextStyles.headline}>{formatMoney(variant?.price)}</ThemedText>
+              {facts ? (
+                <ThemedText style={TextStyles.caption} themeColor="textSecondary">{facts}</ThemedText>
+              ) : null}
             </View>
 
+            <Pressable onPress={openShop} accessibilityRole="button" accessibilityLabel={`Visit ${shop.shopName}`} style={styles.seller}>
+              {shop.logoUrl ? (
+                <Image source={{ uri: shop.logoUrl }} style={styles.logo} />
+              ) : (
+                <Avatar name={shop.shopName} size={32} />
+              )}
+              <View style={styles.flex}>
+                <View style={styles.sellerName}>
+                  <ThemedText style={TextStyles.name} numberOfLines={1}>{shop.shopName}</ThemedText>
+                  <SellerTypeBadge sellerType={shop.sellerType} verificationStatus={shop.sellerVerificationStatus} />
+                </View>
+                <ThemedText style={TextStyles.caption} themeColor="textSecondary">{sellerFacts}</ThemedText>
+              </View>
+            </Pressable>
+
             {product.variants.length > 1 ? (
-              <View style={{ gap: 8 }}>
-                <SectionTitle title="Options" />
+              <View style={styles.options}>
+                <ThemedText style={TextStyles.overline} themeColor="textSecondary">
+                  {optionsTitle.toUpperCase()}
+                </ThemedText>
                 {needsOptionSheet(product.variants.length) ? (
                   <OptionSheetField
-                    title="Options"
+                    title={optionsTitle}
                     options={product.variants.map((v) => ({
                       id: v.id,
                       label: `${v.label}${v.available ? "" : " (sold out)"}`,
                     }))}
                     value={variant?.id ?? null}
-                    onChange={(id) => {
-                      if (id != null) setSelectedVariant(id);
+                    onChange={(next) => {
+                      if (next != null) setSelectedVariant(next);
                     }}
                     clearable={false}
                   />
                 ) : (
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  <View style={styles.chipWrap}>
                     {product.variants.map((v) => (
-                      <Pressable key={v.id} onPress={() => setSelectedVariant(v.id)}
-                        style={{
-                          borderRadius: 999, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 8,
-                          borderColor: v.id === variant?.id ? theme.inverseBackground : theme.borderDefault,
-                          backgroundColor: v.id === variant?.id ? theme.inverseBackground : theme.surface,
-                          opacity: v.available ? 1 : 0.4,
-                        }}>
-                        <ThemedText type="small" style={{ color: v.id === variant?.id ? theme.inverseText : theme.text }}>
-                          {v.label}{v.available ? "" : " (sold out)"}
-                        </ThemedText>
-                      </Pressable>
+                      <ChoiceChip
+                        key={v.id}
+                        label={v.available ? v.label : `${v.label} (sold out)`}
+                        selected={v.id === variant?.id}
+                        disabled={!v.available}
+                        onPress={() => setSelectedVariant(v.id)}
+                      />
                     ))}
                   </View>
                 )}
@@ -188,62 +229,139 @@ export default function ProductDetailScreen() {
             ) : null}
 
             {product.description ? (
-              <View style={{ gap: 6 }}>
-                <SectionTitle title="Description" />
-                <ThemedText style={{ color: theme.textSecondary, lineHeight: 20 }}>
-                  {product.description}
-                </ThemedText>
-              </View>
+              <ThemedText style={TextStyles.body}>{product.description}</ThemedText>
             ) : null}
+          </View>
 
-            <Pressable
-              onPress={() => router.push(`/(app)/shop/shop/${product.shop.shopId}?market=${market}` as never)}
-              accessibilityRole="button"
-              style={{ flexDirection: "row", alignItems: "center", gap: 12,
-                backgroundColor: theme.surface, borderRadius: 12, padding: 12 }}>
-              <Ionicons name="storefront" size={28} color={theme.primary} />
-              <View style={{ flex: 1, gap: 2 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <ThemedText type="smallBold" style={{ color: theme.text }}>
-                    {product.shop.shopName}
-                  </ThemedText>
-                  <SellerTypeBadge
-                    sellerType={product.shop.sellerType}
-                    verificationStatus={product.shop.sellerVerificationStatus}
-                  />
-                </View>
-                <RatingStars rating={product.shop.ratingAverage} count={product.shop.ratingCount} />
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
-            </Pressable>
-
-            <Pressable
-              onPress={() => router.push(`/(app)/shop/message?productId=${product.id}` as never)}
-              style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 }}>
-              <Ionicons name="chatbubble-ellipses-outline" size={16} color={theme.primary} />
-              <ThemedText style={{ color: theme.primary }}>Message seller</ThemedText>
-            </Pressable>
-
-            <View style={{ gap: 4 }}>
-              <RatingStars rating={product.ratingAverage} count={product.ratingCount} />
+          <Pressable
+            onPress={() => setDeliveryOpen((open) => !open)}
+            disabled={reaching.length === 0}
+            accessibilityRole="button"
+            accessibilityLabel="Delivery"
+            accessibilityState={{ expanded: deliveryOpen }}
+            style={styles.row}
+          >
+            <View style={[styles.rowIcon, { backgroundColor: theme.surface }]}>
+              <Ionicons name="cart-outline" size={20} color={theme.text} />
             </View>
+            <ThemedText style={TextStyles.name}>Delivery</ThemedText>
+            <ThemedText style={[TextStyles.secondary, styles.rowValue]} themeColor="textSecondary" numberOfLines={1}>
+              {deliveryLine(product.shipping)}
+            </ThemedText>
+            {reaching.length > 0 ? (
+              <Ionicons name={deliveryOpen ? "chevron-up" : "chevron-forward"} size={18} color={theme.textSecondary} />
+            ) : null}
+          </Pressable>
+          {deliveryOpen ? (
+            <View style={styles.methods}>
+              {reaching.map((m) => (
+                <View key={m.name} style={styles.method}>
+                  <ThemedText style={[TextStyles.secondary, styles.flex]}>{m.name}</ThemedText>
+                  <ThemedText style={TextStyles.secondary} themeColor="textSecondary">{priceWord(m.price)}</ThemedText>
+                </View>
+              ))}
+              <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                The exact cost is confirmed for your address at checkout.
+              </ThemedText>
+            </View>
+          ) : null}
+
+          <View style={styles.reviews}>
             <ReviewList loadPage={loadReviews} />
           </View>
         </ScrollView>
-        <ReportSheet visible={reporting} title="Report this item" onClose={() => setReporting(false)}
-          onSubmit={(input) => api.reportProduct(product.id, input)} />
 
-        <View style={{ position: "absolute", bottom: 0, left: 0, right: 0,
-          padding: 16, paddingBottom: 28, backgroundColor: theme.background,
-          borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }}>
-          <PrimaryButton
-            label={soldOut ? "Sold out" : `Add to cart · ${formatMoney(variant?.price)}`}
+        <View style={[styles.bottomBar, {
+          backgroundColor: theme.background, borderTopColor: theme.borderSubtle,
+          paddingBottom: Math.max(insets.bottom, Spacing.two),
+        }]}>
+          <Pressable
+            onPress={() => void toggleFavourite()}
+            accessibilityRole="button"
+            accessibilityLabel={favourited ? "Remove from favourites" : "Add to favourites"}
+            style={[styles.save, { backgroundColor: theme.surface }]}
+          >
+            <Ionicons name={favourited ? "heart" : "heart-outline"} size={22} color={favourited ? theme.error : theme.text} />
+          </Pressable>
+          <Pressable
             onPress={() => void addToCart()}
-            disabled={soldOut}
-            loading={adding}
-          />
+            disabled={soldOut || adding}
+            accessibilityRole="button"
+            accessibilityLabel={soldOut ? "Sold out" : "Add to cart"}
+            accessibilityState={{ disabled: soldOut, busy: adding }}
+            style={({ pressed }) => [
+              styles.add,
+              { backgroundColor: soldOut ? theme.selected : theme.brand, opacity: pressed ? 0.9 : 1 },
+            ]}
+          >
+            {adding ? (
+              <ActivityIndicator size="small" color={theme.textOnBrand} />
+            ) : (
+              <>
+                <Ionicons name="bag-handle-outline" size={18} color={soldOut ? theme.textSecondary : theme.textOnBrand} />
+                <ThemedText style={[TextStyles.button, { color: soldOut ? theme.textSecondary : theme.textOnBrand }]}>
+                  {soldOut ? "Sold out" : "Add to cart"}
+                </ThemedText>
+              </>
+            )}
+          </Pressable>
         </View>
       </SafeAreaView>
+
+      <ActionSheet
+        visible={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        groups={[
+          [
+            { key: "message", label: "Message seller", icon: "chatbubble-ellipses-outline",
+              onPress: () => router.push(`/(app)/shop/message?productId=${product.id}` as never) },
+            { key: "shop", label: "Visit shop", icon: "storefront-outline", onPress: openShop },
+            { key: "cart", label: "View cart", icon: "cart-outline",
+              onPress: () => router.push("/(app)/shop/cart" as never) },
+          ],
+          [{ key: "report", label: "Report item", icon: "flag-outline", onPress: () => setReporting(true) }],
+        ]}
+      />
+      <ReportSheet visible={reporting} title="Report this item" onClose={() => setReporting(false)}
+        onSubmit={(input) => api.reportProduct(product.id, input)} />
     </ThemedView>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  flex: { flex: 1 },
+  topBar: { flexDirection: "row", alignItems: "center", height: 52, paddingHorizontal: 4, gap: 4 },
+  barTitle: { flex: 1, textAlign: "center" },
+  iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  scroll: { paddingBottom: Spacing.four },
+  noImage: { height: GALLERY_HEIGHT, alignItems: "center", justifyContent: "center" },
+  dots: {
+    position: "absolute", bottom: 14, alignSelf: "center", flexDirection: "row", gap: 6,
+    paddingHorizontal: 8, paddingVertical: 4, borderRadius: BorderRadius.full,
+  },
+  dot: { width: 6, height: 6, borderRadius: 3 },
+  dotIdle: { opacity: 0.5 },
+  info: { paddingHorizontal: Spacing.three, paddingTop: Spacing.three, gap: 12 },
+  titleBlock: { gap: 4 },
+  seller: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
+  logo: { width: 32, height: 32, borderRadius: 16 },
+  sellerName: { flexDirection: "row", alignItems: "center", gap: 6 },
+  options: { gap: Spacing.two },
+  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
+  row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: Spacing.three, paddingVertical: 12 },
+  rowIcon: { width: 36, height: 36, borderRadius: BorderRadius.sm, alignItems: "center", justifyContent: "center" },
+  rowValue: { flex: 1, textAlign: "right" },
+  methods: { paddingHorizontal: Spacing.three, gap: Spacing.two, paddingBottom: Spacing.two },
+  method: { flexDirection: "row", gap: 12 },
+  reviews: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two },
+  bottomBar: {
+    flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: Spacing.three,
+    paddingTop: 12, borderTopWidth: 1,
+  },
+  save: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  add: {
+    flex: 1, minHeight: 52, flexDirection: "row", gap: Spacing.two, borderRadius: BorderRadius.full,
+    alignItems: "center", justifyContent: "center",
+  },
+});

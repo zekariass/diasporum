@@ -1,11 +1,13 @@
 package com.diasporum.backend.shopmarketplace;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -49,6 +51,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -219,6 +222,43 @@ class ShopMarketplaceIntegrationTest {
     }
 
     @Test
+    void productAndCartShowListedDeliveryPricesWithoutQuoting() {
+        SellerProduct product = publishedProduct(media(sellerUser));
+        var detail = catalog.product(buyerUser, product.id(), marketCountryId, "USD");
+        var standard = detail.shipping().methods().getFirst();
+        assertTrue(standard.shipsToMarket());
+        assertEquals(500, standard.price().amountMinor());
+
+        // A cheaper method that turns free above 60.00: the cart follows its subtotal.
+        ShippingZoneView zone = shipping.saveZone(sellerUser, shopId, null, "Offers",
+                List.of(marketCountryId));
+        shipping.saveMethod(sellerUser, shopId, zone.id(), null, new ShippingMethodInput(
+                "Saver", "FREE_ABOVE_THRESHOLD", "USD",
+                new ShippingRules(300L, null, 6000L, null, 3, 7)));
+        UUID variantId = product.variants().getFirst().id();
+        Cart cart = carts.add(buyerUser, variantId, 1, marketCountryId, "USD");
+        assertEquals(300, cart.groups().getFirst().deliveryFrom().amountMinor());
+        cart = carts.add(buyerUser, variantId, 1, marketCountryId, "USD");
+        assertEquals(0, cart.groups().getFirst().deliveryFrom().amountMinor());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM checkout_sessions", Integer.class));
+    }
+
+    @Test
+    void variantsListInTheOrderTheSellerEnteredThem() {
+        List<String> sizes = List.of("S", "M", "L", "XL", "XXL", "3XL");
+        SellerProduct created = products.create(sellerUser, shopId, new ProductInput(categoryId,
+                "Sized shirt", "Shirt", null, "NEW", Map.of(), List.of(),
+                List.of(media(sellerUser)), List.of(marketCountryId),
+                sizes.stream().map(size -> new VariantInput(null, size, "SKU-" + size, null, 200,
+                        null, null, null, List.of(),
+                        List.of(new PriceInput(marketCountryId, "USD", 1000, null)), 1)).toList()));
+        products.publish(sellerUser, shopId, created.id());
+
+        assertEquals(sizes, catalog.product(buyerUser, created.id(), marketCountryId, "USD")
+                .variants().stream().map(v -> v.label()).toList());
+    }
+
+    @Test
     void wishlistTogglesFavourites() {
         SellerProduct product = publishedProduct(media(sellerUser));
         carts.addToWishlist(buyerUser, product.id());
@@ -288,6 +328,32 @@ class ShopMarketplaceIntegrationTest {
                 "count fix", null);
         assertEquals(3, row.onHand());
         assertFalse(inventory.movements(sellerUser, shopId, row.inventoryItemId()).isEmpty());
+    }
+
+    @Test
+    void productPagesNameTheDispatchTownOnlyWhenTheSellerChoosesTo() throws Exception {
+        SellerProduct product = publishedProduct(media(sellerUser));
+        assertFalse(sellers.shopDetail(sellerUser, shopId).shop().showOriginTown());
+        assertNull(catalog.product(buyerUser, product.id(), marketCountryId, "USD").shipping().originTown());
+
+        mvc.perform(put("/api/v1/shop/seller/shops/" + shopId).with(asUser(sellerUser))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Test Shop\",\"showOriginTown\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.shop.showOriginTown").value(true));
+        assertEquals("Testville",
+                catalog.product(buyerUser, product.id(), marketCountryId, "USD").shipping().originTown());
+
+        // Saving the name without the field leaves the choice alone.
+        sellers.updateShop(sellerUser, shopId, "Test Shop", "Renamed", null);
+        assertTrue(sellers.shopDetail(sellerUser, shopId).shop().showOriginTown());
+
+        mvc.perform(put("/api/v1/shop/seller/shops/" + shopId).with(asUser(buyerUser))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Mine now\",\"showOriginTown\":false}"))
+                .andExpect(status().isNotFound());
+        sellers.updateShop(sellerUser, shopId, "Test Shop", null, false);
+        assertNull(catalog.product(buyerUser, product.id(), marketCountryId, "USD").shipping().originTown());
     }
 
     @Test

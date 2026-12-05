@@ -19,8 +19,8 @@ import { CandidateCard } from "../components/candidate-profile";
 import { BrowseGrid } from "../components/browse-grid";
 import { MatchOverlay } from "../components/match-overlay";
 import { SwipeDeck, type SwipeDeckHandle } from "../components/swipe-deck";
-import { MatchmakingHeader } from "../components/matchmaking-header";
-import { DiscoveryModeSelector } from "../components/discovery-mode-selector";
+import { DiscoveryHeader } from "../components/discovery-header";
+import { useDiscoveryCommunities } from "../hooks/use-discovery-communities";
 import {
   DatingBottomNavigation,
   DiscoverySkeleton,
@@ -55,6 +55,7 @@ function DecisionButton({
   size,
   disabled,
   loading = false,
+  borderColor,
   onPress,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
@@ -64,6 +65,7 @@ function DecisionButton({
   size: number;
   disabled: boolean;
   loading?: boolean;
+  borderColor?: string;
   onPress: () => void;
 }) {
   return (
@@ -80,6 +82,8 @@ function DecisionButton({
           height: size,
           borderRadius: size / 2,
           backgroundColor,
+          borderWidth: borderColor ? 1 : 0,
+          borderColor,
         },
         (pressed || disabled) && { opacity: 0.45 },
       ]}
@@ -295,6 +299,8 @@ export default function DiscoveryScreen() {
     }, [refresh]),
   );
 
+  const dating = useDiscoveryCommunities(api, refresh);
+
   const activeProfile = page.items[0];
   const likeLabel = tab === "received" ? "Like back" : "Like";
   // A member count is only meaningful once the whole queue has loaded —
@@ -350,10 +356,14 @@ export default function DiscoveryScreen() {
   return (
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top"]}>
-        <MatchmakingHeader />
-        <View style={styles.modeSelector}>
-          <DiscoveryModeSelector mode={viewMode} onChange={changeViewMode} />
-        </View>
+        <DiscoveryHeader
+          mode={viewMode}
+          onModeChange={changeViewMode}
+          communities={tab === "discover" ? dating.communities : []}
+          selected={dating.selected}
+          onToggleCommunity={(communityId) => void dating.toggle(communityId)}
+          notice={dating.notice}
+        />
 
         {tab !== "discover" ? (
           <View style={styles.likesSwitch}>
@@ -531,6 +541,7 @@ export default function DiscoveryScreen() {
               }
               color={theme.textPrimary}
               backgroundColor={theme.surfaceRaised}
+              borderColor={theme.borderDefault}
               size={60}
               disabled={acting !== null || !activeProfile}
               onPress={() => decide("PASS")}
@@ -544,7 +555,7 @@ export default function DiscoveryScreen() {
               }
               color={theme.textOnBrand}
               backgroundColor={theme.brand}
-              size={60}
+              size={68}
               disabled={acting !== null || !activeProfile}
               loading={acting !== null && acting === activeProfile?.userId}
               onPress={() => decide("LIKE")}
@@ -565,10 +576,6 @@ export default function DiscoveryScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  modeSelector: {
-    paddingHorizontal: Spacing.three,
-    paddingBottom: Spacing.two,
-  },
   likesSwitch: {
     flexDirection: "row",
     alignSelf: "center",
@@ -615,7 +622,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 26,
+    gap: Spacing.four,
     paddingHorizontal: Spacing.four,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.three,
@@ -623,5 +630,9 @@ const styles = StyleSheet.create({
   decisionButton: {
     alignItems: "center",
     justifyContent: "center",
+    elevation: 3,
+    shadowOpacity: 0.12,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
   },
 });

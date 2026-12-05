@@ -1,20 +1,15 @@
 /**
- * Profile feature-tab model — which own-content collection each tab renders,
- * plus the union of row types the profile FlatList can display.
- * Tabs only exist for features with a real "my content" API.
+ * Profile tab model — which own-content collection each tab renders, plus the
+ * union of row types the profile list can display.
  */
 
 import type { ComponentProps } from "react";
 import type { Ionicons } from "@expo/vector-icons";
 
-import type { FeedItem } from "@/features/feed/types/feed-types";
-import type { EventItem } from "@/features/events/types/event-types";
+import type { FeedItem, FeedReply } from "@/features/feed/types/feed-types";
+import type { SellerProductRow } from "@/features/shop/types/shop-types";
 
-export type ProfileTabKey =
-  | "posts"
-  | "media"
-  | "polls"
-  | "events";
+export type ProfileTabKey = "posts" | "replies" | "listings";
 
 export type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -22,13 +17,9 @@ export interface ProfileTabDef {
   key: ProfileTabKey;
   label: string;
   icon: IconName;
-  /** Content section header. */
-  sectionTitle: string;
-  /** Existing "manage all" screen for this feature, when one exists. */
-  seeAllRoute?: string;
   emptyTitle: string;
   emptyMessage: string;
-  /** Existing creation flow, surfaced only when it already exists. */
+  /** Existing creation flow, offered from the empty state. */
   createLabel?: string;
   createRoute?: string;
 }
@@ -38,47 +29,38 @@ export const PROFILE_TABS: readonly ProfileTabDef[] = [
     key: "posts",
     label: "Posts",
     icon: "create-outline",
-    sectionTitle: "My Posts",
     emptyTitle: "No posts yet",
     emptyMessage: "Posts you share with your communities appear here.",
     createLabel: "Create a post",
     createRoute: "/(app)/posts/create",
   },
   {
-    key: "media",
-    label: "Media",
-    icon: "images-outline",
-    sectionTitle: "My Media",
-    emptyTitle: "No media yet",
-    emptyMessage: "Photos and videos from your posts appear here.",
-    createLabel: "Create a post",
-    createRoute: "/(app)/posts/create",
+    key: "replies",
+    label: "Replies",
+    icon: "chatbubble-outline",
+    emptyTitle: "No replies yet",
+    emptyMessage: "Your comments on community posts appear here.",
   },
   {
-    key: "polls",
-    label: "Polls",
-    icon: "stats-chart-outline",
-    sectionTitle: "My Polls",
-    emptyTitle: "No polls yet",
-    emptyMessage: "You haven't created any polls yet.",
-    createLabel: "Create a poll",
-    createRoute: "/(app)/posts/create?categoryCode=POLL",
-  },
-  {
-    key: "events",
-    label: "Events",
-    icon: "calendar-outline",
-    sectionTitle: "My Events",
-    seeAllRoute: "/(app)/events/my",
-    emptyTitle: "No events yet",
-    emptyMessage: "Events you create or manage appear here.",
-    createLabel: "Create an event",
-    createRoute: "/(app)/events/create",
+    key: "listings",
+    label: "Listings",
+    icon: "pricetag-outline",
+    emptyTitle: "No listings yet",
+    emptyMessage: "Products you sell in Shop appear here.",
+    createLabel: "Open Sell",
+    createRoute: "/(app)/shop/seller",
   },
 ] as const;
 
-/** Row union consumed by the profile FlatList. */
+/** A product from one of the member's shops. */
+export interface ProfileListing {
+  shopId: string;
+  shopName: string;
+  product: SellerProductRow;
+}
+
+/** Row union consumed by the profile list. */
 export type ProfileRow =
   | { key: string; kind: "post"; post: FeedItem }
-  | { key: string; kind: "media"; post: FeedItem; mediaId: string }
-  | { key: string; kind: "event"; item: EventItem };
+  | { key: string; kind: "reply"; reply: FeedReply }
+  | { key: string; kind: "listing"; listing: ProfileListing };

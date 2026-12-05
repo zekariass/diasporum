@@ -1,3 +1,3 @@
-import CampaignListScreen from "@/features/ads/screens/campaign-list-screen";
+import AdsManagerScreen from "@/features/ads/screens/ads-manager-screen";
 
-export default CampaignListScreen;
+export default AdsManagerScreen;

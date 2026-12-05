@@ -127,8 +127,11 @@ public class CartService {
             }
             total += subtotal;
             Line first = shopLines.getFirst();
+            Money deliveryFrom = ListedDeliveryPrices
+                    .forShop(jdbc, first.shopId(), market.countryId(), currency, subtotal).values().stream()
+                    .min(Long::compare).map(amount -> Money.of(amount, currency)).orElse(null);
             groups.add(new CartGroup(first.shopId(), first.shopName(), first.logoId(), urls.get(first.logoId()), items,
-                    Money.of(subtotal, currency)));
+                    Money.of(subtotal, currency), deliveryFrom));
         }
         List<CurrencyCount> others = jdbc.query("SELECT c.currency_code,COALESCE(sum(ci.quantity),0) FROM shopping_carts c "
                 + "JOIN shopping_cart_items ci ON ci.cart_id=c.id WHERE c.user_id=? AND c.status='ACTIVE' AND c.currency_code<>? "

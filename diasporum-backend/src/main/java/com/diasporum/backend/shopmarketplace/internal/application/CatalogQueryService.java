@@ -357,7 +357,7 @@ public class CatalogQueryService {
                 + "ON t.id=ta.tag_id WHERE ta.product_id=? ORDER BY ta.sort_order", String.class, productId);
         return new ProductDetail(p.id(), badge, category(p.categoryId()), p.name(), p.slug(), p.description(), p.brand(),
                 p.condition(), productAttributes, media, variants, new ArrayList<>(axes.values()), availability,
-                policies(p.shopId()), shipping(p.shopId(), market.countryId()), rating[1] > 0 ? rating[0] : null,
+                policies(p.shopId()), shipping(p.shopId(), market.countryId(), currency), rating[1] > 0 ? rating[0] : null,
                 (long) rating[1], favourites, favourited, p.status(), tags, p.publishedAt());
     }
 
@@ -446,16 +446,25 @@ public class CatalogQueryService {
         return policies;
     }
 
-    ShippingSummary shipping(UUID shopId, UUID marketCountryId) {
+    ShippingSummary shipping(UUID shopId, UUID marketCountryId, String currency) {
+        Map<UUID, Long> listed = ListedDeliveryPrices.forShop(jdbc, shopId, marketCountryId, currency, 0);
         Integer[] handling = jdbc.query("SELECT handling_time_min_days,handling_time_max_days FROM shop_shipping_profiles "
                 + "WHERE shop_id=? AND status='ACTIVE' ORDER BY is_default DESC LIMIT 1",
                 rs -> rs.next() ? new Integer[] {rs.getInt(1), rs.getInt(2)} : new Integer[] {null, null}, shopId);
-        List<ShippingMethodSummary> methods = jdbc.query("SELECT m.method_name,m.method_type,EXISTS(SELECT 1 FROM "
+        List<ShippingMethodSummary> methods = jdbc.query("SELECT m.method_name,m.method_type,m.id,EXISTS(SELECT 1 FROM "
                 + "shipping_zone_countries zc WHERE zc.shipping_zone_id=z.id AND zc.country_id=?) AS ships "
                 + "FROM shipping_methods m JOIN shipping_zones z ON z.id=m.shipping_zone_id AND z.status='ACTIVE' "
                 + "WHERE m.shop_id=? AND m.status='ACTIVE' ORDER BY ships DESC,m.method_name", (rs, i) ->
-                        new ShippingMethodSummary(rs.getString(1), rs.getString(2), rs.getBoolean(3)), marketCountryId, shopId);
-        return new ShippingSummary(handling[0], handling[1], methods);
+                {
+                    Long price = listed.get(rs.getObject("id", UUID.class));
+                    return new ShippingMethodSummary(rs.getString(1), rs.getString(2), rs.getBoolean("ships"),
+                            price == null ? null : Money.of(price, currency));
+                }, marketCountryId, shopId);
+        String originTown = jdbc.query("SELECT a.city FROM shop_shipping_profiles p JOIN shops s ON s.id=p.shop_id "
+                + "JOIN addresses a ON a.id=p.origin_address_id WHERE p.shop_id=? AND p.status='ACTIVE' "
+                + "AND s.show_origin_town ORDER BY p.is_default DESC LIMIT 1",
+                rs -> rs.next() ? rs.getString(1) : null, shopId);
+        return new ShippingSummary(handling[0], handling[1], methods, originTown);
     }
 
     // ------------------------------------------------------------------ shop detail / reviews

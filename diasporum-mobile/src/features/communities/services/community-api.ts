@@ -6,6 +6,7 @@ import type { ApiClient } from "@/core/api/api-client";
 import type {
   CommunityActionEligibility,
   CommunityActionKey,
+  CommunityOverview,
   CommunityPreviewResponse,
   CommunityPulse,
   CommunityView,
@@ -59,6 +60,14 @@ export function createCommunityApi(client: ApiClient) {
       return client.put<{ communityId: string }>(
         "/api/v1/me/active-community",
         { communityId },
+        { authenticated: true },
+      );
+    },
+
+    /** Card and page data for up to 50 communities: size, countries, followed members. */
+    overview(ids: string[]) {
+      return client.get<{ items: CommunityOverview[] }>(
+        `/api/v1/communities/overview?ids=${ids.map(encodeURIComponent).join(",")}`,
         { authenticated: true },
       );
     },

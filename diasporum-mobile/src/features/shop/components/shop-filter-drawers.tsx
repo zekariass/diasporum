@@ -41,6 +41,8 @@ const MENU: { key: string; label: string; icon: IconName; route: string; prefix:
   { key: "wishlist", label: "Wishlist", icon: "heart-outline", route: "/(app)/shop/wishlist", prefix: "/shop/wishlist" },
   { key: "cart", label: "Cart", icon: "cart-outline", route: "/(app)/shop/cart", prefix: "/shop/cart" },
   { key: "orders", label: "My orders", icon: "receipt-outline", route: "/(app)/shop/orders", prefix: "/shop/orders" },
+  { key: "sell", label: "Sell", icon: "add-circle-outline", route: "/(app)/shop/sell", prefix: "/shop/sell" },
+  { key: "inbox", label: "Shop inbox", icon: "mail-outline", route: "/(app)/shop/inbox", prefix: "/shop/inbox" },
   { key: "seller", label: "Seller dashboard", icon: "storefront-outline", route: "/(app)/shop/seller", prefix: "/shop/seller" },
 ];
 

@@ -189,17 +189,22 @@ export default function ExploreScreen() {
     [joining, joined, joinCommunity, setActiveCommunity],
   );
 
+  const memberships = session?.memberships;
   const filtered = useMemo(() => {
+    // Communities already joined are not suggested; one joined just now stays
+    // listed so it can offer to switch.
+    const mine = new Set((memberships ?? []).map((m) => m.communityId));
+    const suggested = communities.filter((c) => !mine.has(c.id) || joined.has(c.id));
     const q = search.trim().toLowerCase();
-    if (!q) return { people, communities, posts, reels };
+    if (!q) return { people, communities: suggested, posts, reels };
     const has = (s?: string | null) => !!s && s.toLowerCase().includes(q);
     return {
       people: people.filter((p) => has(p.displayName) || has(p.username)),
-      communities: communities.filter((c) => has(c.name) || has(c.description)),
+      communities: suggested.filter((c) => has(c.name) || has(c.description)),
       posts: posts.filter((p) => has(p.title) || has(p.body)),
       reels: reels.filter((r) => has(r.title) || has(r.body)),
     };
-  }, [search, people, communities, posts, reels]);
+  }, [search, people, communities, posts, reels, memberships, joined]);
 
   const renderPerson = useCallback(
     (item: ProfileSummary) => (

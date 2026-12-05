@@ -100,7 +100,7 @@ export default async function EventDetailPage({ params }: PageProps<"/events/[id
                   `${item.organizer.displayName} invites you to ${event.title} — a ${item.category?.displayName?.toLowerCase() ?? "community"} gathering hosted by ${item.communityName}.`}
               </p>
               <p>
-                {attendeesLabel(item.counts.going)} so far — bring friends and family. Doors open 30 minutes
+                {attendeesLabel(item.counts.attending)} so far — bring friends and family. Doors open 30 minutes
                 before start; please arrive early for registration.
               </p>
             </div>
@@ -205,7 +205,7 @@ export default async function EventDetailPage({ params }: PageProps<"/events/[id
                   </button>
                   <span className="ml-auto inline-flex items-center gap-1.5 text-[13px] text-[#6f7287]">
                     <CheckIcon className="size-4 text-[#2f855a]" />
-                    {attendeesLabel(item.counts.going)}
+                    {attendeesLabel(item.counts.attending)}
                   </span>
                 </div>
               </div>

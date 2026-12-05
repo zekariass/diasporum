@@ -1,5 +1,6 @@
 /**
- * Avatar — circular profile picture with a neutral initial fallback.
+ * Avatar — profile picture with a coloured two-initial fallback (Figma "Avatar").
+ * Circular for people; `shape="rounded"` for communities and advertisers.
  * Spec: docs/design/social/SOCIAL_COMPONENT_GUIDELINES.md §1.
  *
  * - `userId` resolves other users' photos via the block-checked avatar endpoint.
@@ -15,7 +16,8 @@ import Animated, { ZoomOut, useReducedMotion } from "react-native-reanimated";
 import { ThemedText } from "@/components/themed-text";
 import { MediaImage } from "@/features/feed/components/media-image";
 import { useTheme } from "@/hooks/use-theme";
-import { firstGrapheme } from "@/shared/utils/intl";
+import { BorderRadius } from "@/shared/theme/spacing";
+import { accentFor, twoInitials } from "@/shared/utils/identity-accent";
 
 export interface AvatarProps {
   name?: string | null;
@@ -33,6 +35,7 @@ export interface AvatarProps {
    * remounting the photo (set on rows where the badge may toggle).
    */
   badgeSlot?: boolean;
+  shape?: "circle" | "rounded";
 }
 
 const BADGE = 18;
@@ -47,10 +50,13 @@ export function Avatar({
   badgeLabel,
   ring = false,
   badgeSlot = false,
+  shape: kind = "circle",
 }: AvatarProps) {
   const theme = useTheme();
   const reduceMotion = useReducedMotion();
-  const shape = { width: size, height: size, borderRadius: size / 2 };
+  const radius = kind === "rounded" ? (size >= 40 ? BorderRadius.md : BorderRadius.sm) : size / 2;
+  const shape = { width: size, height: size, borderRadius: radius };
+  const accent = accentFor(theme, userId ?? name);
   const ringStyle = ring
     ? { borderWidth: 2, borderColor: theme.background }
     : null;
@@ -70,19 +76,18 @@ export function Avatar({
       style={[
         styles.fallback,
         shape,
-        { backgroundColor: theme.backgroundSelected },
+        { backgroundColor: accent.bg },
         ringStyle,
       ]}
     >
       <ThemedText
         style={[
           styles.initial,
-          { fontSize: Math.round(size * 0.42), lineHeight: Math.round(size * 0.56) },
+          { color: accent.fg, fontSize: Math.round(size * 0.375), lineHeight: Math.round(size * 0.5) },
         ]}
-        themeColor="textSecondary"
         allowFontScaling={false}
       >
-        {firstGrapheme(name).toLocaleUpperCase() || "?"}
+        {twoInitials(name)}
       </ThemedText>
     </View>
   );

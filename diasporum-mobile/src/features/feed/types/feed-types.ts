@@ -70,7 +70,16 @@ export interface FeedPage {
   nextCursor: string | null;
 }
 
-/** GET /api/v1/feed/mine — own posts plus a total count for profile stats. */
+/** One of the viewer's own comments; `post` is null once the post can't be read. */
+export interface FeedReply {
+  id: string;
+  postId: string;
+  body: string;
+  createdAt: string;
+  post: { authorName: string | null; excerpt: string | null } | null;
+}
+
+/** GET /api/v1/feed/mine — own posts plus a total count. */
 export interface MinePage {
   items: FeedItem[];
   nextCursor: string | null;
@@ -118,6 +127,8 @@ export interface EventSummary {
   rsvpCount: number;
   /** INTERESTED rsvp total — absent on older backends. */
   interestedCount?: number;
+  /** RSVPs and ticket holders together — absent on older backends. */
+  attendingCount?: number;
   ticketsAvailable: boolean;
   /** Ticketed event with nothing currently purchasable. Absent on older backends. */
   soldOut?: boolean;

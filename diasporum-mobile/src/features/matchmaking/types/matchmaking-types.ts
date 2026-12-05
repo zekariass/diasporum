@@ -157,6 +157,8 @@ export interface PublicMatchmakingProfile {
    */
   online?: boolean;
   lastActiveAt?: string | null;
+  /** The dating community a discovery result was found in. */
+  communityName?: string | null;
 }
 
 export interface MatchView {

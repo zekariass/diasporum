@@ -78,6 +78,15 @@ export interface SubscriptionView {
   renewalReminderSentAt: string | null;
 }
 
+/** The price option that paid for the current term, as it was sold. */
+export interface PurchasedPrice {
+  planDisplayName: string;
+  currencyCode: string;
+  amount: number;
+  billingInterval: BillingInterval | string;
+  intervalCount: number;
+}
+
 export interface ProofRequest {
   proofReference?: string | null;
   mediaObjectId?: string | null;

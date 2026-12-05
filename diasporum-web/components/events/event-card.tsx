@@ -47,7 +47,7 @@ export function EventCard({ item, compact = false }: { item: EventView; compact?
         <p className="truncate text-[13px] text-[#6f7287]">{item.organizer.displayName}</p>
         {!compact && (
           <div className="mt-auto flex items-center gap-2 pt-1 text-[12px] text-[#6f7287]">
-            <span>{attendeesLabel(item.counts.going)}</span>
+            <span>{attendeesLabel(item.counts.attending)}</span>
             {item.almostFull && (
               <span className="rounded bg-[#fdf0e8] px-1.5 py-0.5 font-semibold text-[#d1410c]">
                 Almost full

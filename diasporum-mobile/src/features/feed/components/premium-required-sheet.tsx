@@ -1,7 +1,7 @@
 /**
- * PremiumRequiredSheet (Figma "Create Post - Premium required"): shown when
- * publishing is refused for plan reasons. Price is not shown - the app has no
- * price data on this screen.
+ * PremiumRequiredSheet (Figma "Create Post - Premium required"): shown when a
+ * community needs Premium to post in. The price is the cheapest monthly plan
+ * the member can buy; it is left out when billing has none to quote.
  */
 import React from "react";
 import { Modal, Pressable, StyleSheet, View } from "react-native";
@@ -14,18 +14,20 @@ import { TextStyles } from "@/shared/theme/text-styles";
 
 const PERKS = [
   "Post to any joined community, or several at once",
-  "Choose communities for dating discovery",
-  "Cancel anytime from Settings",
+  "A monthly allowance for posting outside your default community",
+  "Manage or cancel your plan any time",
 ];
 
 interface Props {
   visible: boolean;
   communityName?: string | null;
+  /** e.g. "£3.99" for a monthly plan. */
+  monthlyPrice?: string | null;
   onStart: () => void;
   onDismiss: () => void;
 }
 
-export function PremiumRequiredSheet({ visible, communityName, onStart, onDismiss }: Props) {
+export function PremiumRequiredSheet({ visible, communityName, monthlyPrice, onStart, onDismiss }: Props) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   return (
@@ -55,10 +57,18 @@ export function PremiumRequiredSheet({ visible, communityName, onStart, onDismis
             {PERKS.map((p) => (
               <View key={p} style={styles.perk}>
                 <Ionicons name="checkmark-circle" size={18} color={theme.success} />
-                <ThemedText style={TextStyles.secondary}>{p}</ThemedText>
+                <ThemedText style={[TextStyles.secondary, styles.perkText]}>{p}</ThemedText>
               </View>
             ))}
           </View>
+          {monthlyPrice ? (
+            <ThemedText style={TextStyles.title}>
+              {monthlyPrice}
+              <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
+                {" "}/ month
+              </ThemedText>
+            </ThemedText>
+          ) : null}
           <Pressable
             onPress={onStart}
             accessibilityRole="button"
@@ -70,7 +80,7 @@ export function PremiumRequiredSheet({ visible, communityName, onStart, onDismis
             </ThemedText>
           </Pressable>
           <Pressable onPress={onDismiss} accessibilityRole="button" hitSlop={8}>
-            <ThemedText style={[TextStyles.button, { color: theme.textBrand }]}>
+            <ThemedText style={[TextStyles.button, styles.center, { color: theme.textBrand }]}>
               {communityName ? `Post only to ${communityName}` : "Not now"}
             </ThemedText>
           </Pressable>
@@ -102,6 +112,7 @@ const styles = StyleSheet.create({
   center: { textAlign: "center" },
   perks: { alignSelf: "stretch", gap: Space.sm },
   perk: { flexDirection: "row", alignItems: "center", gap: Space.sm },
+  perkText: { flex: 1 },
   cta: {
     alignSelf: "stretch",
     alignItems: "center",

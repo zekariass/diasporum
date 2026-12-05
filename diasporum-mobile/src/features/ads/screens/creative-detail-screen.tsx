@@ -5,6 +5,7 @@ import { ActivityIndicator, Image, StyleSheet, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
+import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
@@ -13,7 +14,7 @@ import { CreativeStatusBadge } from "../components/ad-manager-cards";
 import { AdsShell, InfoRow, PillButton, Section } from "../components/ads-ui";
 import { SponsoredCard } from "../components/sponsored-card";
 import { useAdvertiserApi } from "../hooks/use-advertiser-api";
-import type { AdSlot } from "../types/ads-types";
+import { usePreviewSlot } from "../hooks/use-preview-slot";
 import type { CampaignView } from "../types/advertiser-types";
 import { friendlyAdsMessage } from "../utils/ads-errors";
 import { canEditCreative } from "../utils/campaign-status";
@@ -22,6 +23,7 @@ export default function CreativeDetailScreen() {
   const api = useAdvertiserApi();
   const router = useRouter();
   const theme = useTheme();
+  const { session } = useSession();
   const params = useLocalSearchParams<{ id: string; campaignId?: string }>();
   const creativeId = typeof params.id === "string" ? params.id : "";
   const campaignId = typeof params.campaignId === "string" ? params.campaignId : "";
@@ -38,33 +40,14 @@ export default function CreativeDetailScreen() {
   }, [api, campaignId]);
   useFocusEffect(useCallback(() => void load(), [load]));
 
+  const creative = campaign?.creatives.find((item) => item.id === creativeId) ?? null;
+  const preview = usePreviewSlot(campaign, creative, campaign?.businessAccountId ? "Business" : (session?.profile?.displayName ?? "You"));
+
   if (error) return <AdsShell title="Creative details"><View style={styles.state}><ErrorState message={error} onRetry={load} /></View></AdsShell>;
   if (!campaign) return <AdsShell title="Creative details"><ActivityIndicator style={styles.loading} accessibilityLabel="Loading creative" color={theme.primary} /></AdsShell>;
-  const creative = campaign.creatives.find((item) => item.id === creativeId);
-  if (!creative) return <AdsShell title="Creative details"><View style={styles.state}><ErrorState message="This creative is no longer available." onRetry={load} /></View></AdsShell>;
+  if (!creative || !preview) return <AdsShell title="Creative details"><View style={styles.state}><ErrorState message="This creative is no longer available." onRetry={load} /></View></AdsShell>;
 
-  const primaryImage = creative.assets.find((asset) => asset.role === "PRIMARY_IMAGE" || asset.role === "CAROUSEL_IMAGE" || asset.role === "THUMBNAIL");
-  const preview: AdSlot = {
-    // Previews are never reported, so they carry no serve token.
-    serveToken: "",
-    campaignId: campaign.id,
-    creativeId: creative.id,
-    placementCode: campaign.placements[0] ?? "FEED_NATIVE",
-    communityId: "",
-    format: creative.format,
-    advertiserName: campaign.businessAccountId ? "Business" : "You",
-    headline: creative.headline ?? creative.name,
-    primaryText: creative.primaryText ?? null,
-    description: creative.description ?? null,
-    callToActionCode: creative.callToActionCode ?? null,
-    callToActionLabel: creative.callToActionCode ?? null,
-    callToActionUrl: creative.callToActionUrl ?? null,
-    sourceType: creative.sourceType ?? null,
-    sourceId: creative.sourceId ?? null,
-    assets: creative.assets.map((asset) => ({ ...asset, url: asset.url ?? null })),
-    attributes: {},
-    engagementPostId: creative.sourceType === "FEED_POST" ? creative.sourceId : null,
-  };
+  const primaryImage = preview.assets.find((asset) => asset.role === "PRIMARY_IMAGE" || asset.role === "CAROUSEL_IMAGE" || asset.role === "THUMBNAIL");
 
   return (
     <AdsShell title="Creative details" subtitle={creative.name}>

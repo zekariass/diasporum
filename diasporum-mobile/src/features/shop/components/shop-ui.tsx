@@ -19,6 +19,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "@/hooks/use-theme";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
+import { TextStyles } from "@/shared/theme/text-styles";
 import type { Money, ProductCard } from "../types/shop-types";
 import { StaticColors } from '@/constants/theme';
 
@@ -167,6 +168,12 @@ export function SellerTypeBadge({
 
 // ------------------------------------------------------------------ product card (grid)
 
+/** The shop, plus the condition when the item is not new. */
+function sellerLine(product: ProductCard): string {
+  const used = product.condition && product.condition !== "NEW" ? conditionLabel(product.condition) : null;
+  return used ? `${product.shopName} · ${used}` : product.shopName;
+}
+
 export function ShopProductCard({
   product,
   onPress,
@@ -186,11 +193,11 @@ export function ShopProductCard({
       accessibilityLabel={`${product.name}, ${formatMoney(product.price)}`}
       style={({ pressed }) => [styles.card, { width }, pressed && styles.cardPressed]}
     >
-      <View style={[styles.cardImageWrap, { backgroundColor: theme.backgroundElement }]}>
+      <View style={[styles.cardImageWrap, { backgroundColor: theme.categoryShopSubtle }]}>
         {product.imageUrl ? (
           <Image source={{ uri: product.imageUrl }} style={styles.cardImage} resizeMode="cover" />
         ) : (
-          <Ionicons name="image-outline" size={28} color={theme.textMuted} style={styles.cardIcon} />
+          <Ionicons name="image-outline" size={28} color={theme.categoryShop} style={styles.cardIcon} />
         )}
         {onFavourite ? (
           <Pressable
@@ -202,7 +209,7 @@ export function ShopProductCard({
           >
             <Ionicons
               name={product.favourited ? "heart" : "heart-outline"}
-              size={16}
+              size={18}
               color={product.favourited ? theme.error : theme.text}
             />
           </Pressable>
@@ -214,12 +221,12 @@ export function ShopProductCard({
         ) : null}
       </View>
       <View style={styles.cardBody}>
-        <ThemedText numberOfLines={2} style={[styles.cardName, { color: theme.text }]}>
+        <ThemedText numberOfLines={2} style={[TextStyles.secondary, { color: theme.text }]}>
           {product.name}
         </ThemedText>
         <PriceText money={product.price} compareAt={product.compareAtPrice} />
-        <ThemedText numberOfLines={1} style={[styles.cardTitle, { color: theme.textSecondary }]}>
-          {product.brand ? `${product.brand} · ` : ""}{conditionLabel(product.condition)}
+        <ThemedText numberOfLines={1} style={[TextStyles.caption, { color: theme.textSecondary }]}>
+          {sellerLine(product)}
         </ThemedText>
       </View>
     </Pressable>
@@ -385,7 +392,7 @@ export function RatingStars({ rating, count }: { rating: number | null; count?: 
 export function SectionTitle({ title, style }: { title: string; style?: StyleProp<ViewStyle> }) {
   const theme = useTheme();
   return (
-    <ThemedText type="subtitle" style={[styles.section, { color: theme.text }, style]}>
+    <ThemedText style={[TextStyles.headline, styles.section, { color: theme.text }, style]}>
       {title}
     </ThemedText>
   );
@@ -400,7 +407,7 @@ export const shopStyles = StyleSheet.create({
 
 const styles = StyleSheet.create({
   priceRow: { flexDirection: "row", alignItems: "baseline", gap: 6 },
-  price: { fontSize: 15, fontWeight: "700" },
+  price: { ...TextStyles.name },
   compareAt: { fontSize: 12, textDecorationLine: "line-through" },
   pill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, alignSelf: "flex-start" },
   pillText: { fontSize: 11, fontWeight: "700", letterSpacing: 0.3, textTransform: "capitalize" },
@@ -410,7 +417,7 @@ const styles = StyleSheet.create({
   cardImage: { width: "100%", height: "100%" },
   cardIcon: { alignSelf: "center" },
   heart: {
-    position: "absolute", top: 8, right: 8, width: 30, height: 30, borderRadius: 15,
+    position: "absolute", top: 8, right: 8, width: 32, height: 32, borderRadius: 16,
     alignItems: "center", justifyContent: "center", shadowOpacity: 0.15, shadowRadius: 4,
     shadowOffset: { width: 0, height: 1 }, elevation: 2,
   },
@@ -420,8 +427,6 @@ const styles = StyleSheet.create({
   },
   soldOutText: { color: StaticColors.white, fontSize: 10, fontWeight: "700" },
   cardBody: { paddingTop: 8, gap: 2 },
-  cardTitle: { fontSize: 13, lineHeight: 18 },
-  cardName: { fontSize: 15, lineHeight: 20 },
   chip: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 8 },
   chipText: { fontSize: 13, fontWeight: "600" },
   segmentedTrack: {
