@@ -189,6 +189,14 @@ public class CommunityService {
                             + " AND status='ACTIVE' AND community_id<>?",
                     userId, communityId);
         }
+        var membership = addMembership(userId, communityId, membershipType);
+        if (isPrimary) {
+            identity.setDefaultCommunity(userId, communityId);
+        }
+        return membership;
+    }
+
+    private MembershipView addMembership(UUID userId, UUID communityId, String membershipType) {
         var existing = membershipOf(userId, communityId);
         if (existing.isPresent()) {
             var m = existing.get();
@@ -230,18 +238,45 @@ public class CommunityService {
         if (m == null || "LEFT".equals(m.status())) {
             return;                                 // idempotent no-op
         }
+        // Otherwise leaving and rejoining would lift the suspension.
+        if ("SUSPENDED".equals(m.status())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "MEMBERSHIP_SUSPENDED");
+        }
+        requireNotHome(m);
+        endMembership(userId, communityId);
+    }
+
+    /** The home community changes only when the user's countries change. */
+    private static void requireNotHome(MembershipView membership) {
+        if ("PRIMARY".equals(membership.membershipType())
+                && "ACTIVE".equals(membership.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "DEFAULT_COMMUNITY_REQUIRED");
+        }
+    }
+
+    /** Ends a membership. Someone viewing that community moves to their home,
+     * or without one to the community they joined most recently. */
+    private void endMembership(UUID userId, UUID communityId) {
+        // Read first: a database trigger clears the selection with the membership.
+        boolean viewing = identity.activeCommunityId(userId)
+                .filter(communityId::equals).isPresent();
         jdbc.update("UPDATE community_memberships SET status='LEFT',"
                 + " left_at=now(), updated_at=now() WHERE community_id=?"
                 + " AND user_id=?", communityId, userId);
-        // Leaving the active community clears the persisted selection.
-        identity.activeCommunityId(userId)
-                .filter(communityId::equals)
-                .ifPresent(c -> identity.setActiveCommunity(userId, null));
-        // Leaving the PRIMARY membership means the user no longer has a
-        // default community (the unique index guarantees this was it).
-        if ("PRIMARY".equals(m.membershipType())) {
-            identity.setDefaultCommunity(userId, null);
+        if (viewing) {
+            identity.setActiveCommunity(userId, fallbackCommunityId(userId).orElse(null));
         }
+    }
+
+    /** Where to point someone with no current selection: home first. */
+    Optional<UUID> fallbackCommunityId(UUID userId) {
+        return jdbc.query("SELECT m.community_id FROM community_memberships m"
+                        + " JOIN communities c ON c.id=m.community_id"
+                        + " WHERE m.user_id=? AND m.status='ACTIVE' AND c.is_active"
+                        + " ORDER BY (m.membership_type='PRIMARY') DESC, m.joined_at DESC,"
+                        + " m.community_id LIMIT 1",
+                (rs, i) -> rs.getObject(1, UUID.class), userId).stream().findFirst();
     }
 
     // ---- active community ----
@@ -317,7 +352,6 @@ public class CommunityService {
      * The last COMMUNITY_ADMIN cannot be removed. */
     @Transactional
     public void removeMember(UUID actorId, UUID communityId, UUID targetId) {
-        requireNotDefault(targetId, communityId);
         if (!isCommunityAdmin(actorId, communityId)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "ADMIN_REQUIRED");
         }
@@ -327,16 +361,12 @@ public class CommunityService {
         var target = membershipOf(targetId, communityId).orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "MEMBERSHIP_NOT_FOUND"));
+        requireNotHome(target);
         if ("COMMUNITY_ADMIN".equals(target.role())
                 && countByRole(communityId, "COMMUNITY_ADMIN") <= 1) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "LAST_ADMIN");
         }
-        jdbc.update("UPDATE community_memberships SET status='LEFT',"
-                + " left_at=now(), updated_at=now() WHERE community_id=?"
-                + " AND user_id=?", communityId, targetId);
-        identity.activeCommunityId(targetId)
-                .filter(communityId::equals)
-                .ifPresent(c -> identity.setActiveCommunity(targetId, null));
+        endMembership(targetId, communityId);
     }
 
     /** COMMUNITY_ADMIN-only role change; last COMMUNITY_ADMIN cannot be demoted. */
@@ -366,13 +396,6 @@ public class CommunityService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_ROLE");
         }
         return membershipOf(targetId, communityId).orElseThrow();
-    }
-
-    private void requireNotDefault(UUID userId, UUID communityId) {
-        identity.defaultCommunityId(userId).filter(communityId::equals).ifPresent(id -> {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "DEFAULT_COMMUNITY_REQUIRED");
-        });
     }
 
     private int countByRole(UUID communityId, String role) {
