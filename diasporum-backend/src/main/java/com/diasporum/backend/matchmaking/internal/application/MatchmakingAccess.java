@@ -24,16 +24,23 @@ public class MatchmakingAccess {
 
     /**
      * The community pools the member browses: the dating communities they selected
-     * and still belong to, or their active community when there are none. The same
-     * rule decides where their own profile is visible.
+     * and still belong to, or their active community when there are none. Only
+     * communities sharing their origin or residence country count. The same rule
+     * decides where their own profile is visible.
      */
     public List<UUID> discoveryCommunities(UUID actor) {
         List<UUID> selected = repository.preferenceCommunityIds(actor).stream()
-                .filter(id -> community.isActiveMember(actor, id)).toList();
+                .filter(id -> opensDating(actor, id)).toList();
         if (!selected.isEmpty()) {
             return selected;
         }
-        return community.activeCommunityId(actor).map(List::of).orElse(List.of());
+        return community.activeCommunityId(actor).filter(id -> opensDating(actor, id))
+                .map(List::of).orElse(List.of());
+    }
+
+    private boolean opensDating(UUID actor, UUID communityId) {
+        return community.isActiveMember(actor, communityId)
+                && community.sharesCountry(actor, communityId);
     }
 
     public void requireAdult(UUID userId) {

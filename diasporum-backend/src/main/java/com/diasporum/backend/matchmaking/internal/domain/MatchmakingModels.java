@@ -74,6 +74,12 @@ public final class MatchmakingModels {
             String hasChildrenPreference, String wantsChildrenPreference,
             List<UUID> religionIds, List<UUID> languageIds,
             List<UUID> communityIds) {
+
+        public PreferenceView withCommunities(List<UUID> ids) {
+            return new PreferenceView(userId, minAge, maxAge, maxDistanceKm,
+                    showVerifiedOnly, hasChildrenPreference, wantsChildrenPreference,
+                    religionIds, languageIds, ids);
+        }
     }
 
     /**

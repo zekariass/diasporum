@@ -196,8 +196,9 @@ public class CommunityController {
     @GetMapping("/communities/{communityId}/members/{userId}")
     public MembershipView member(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID communityId, @PathVariable UUID userId) {
-        if (!service.isActiveMember(principal.userId(), communityId)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "NOT_A_MEMBER");
+        // Asking about someone else is reading the member list one name at a time.
+        if (!principal.userId().equals(userId)) {
+            service.requireMemberList(principal.userId(), communityId);
         }
         return service.membershipOf(userId, communityId).orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND,

@@ -100,8 +100,10 @@ public class CommunityPulseService {
                 recent.stream().map(NewMemberRow::userId).toList());
         var visible = recent.stream()
                 .filter(r -> !hidden.contains(r.userId())).toList();
+        // Counts are for every member; names only for those who see the member list.
+        boolean names = community.seesMembers(viewerId, communityId);
         var newMembers = identity.profileSummaries(
-                        visible.stream().limit(NEW_MEMBER_PREVIEW_LIMIT)
+                        visible.stream().limit(names ? NEW_MEMBER_PREVIEW_LIMIT : 0)
                                 .map(NewMemberRow::userId).toList())
                 .stream()
                 .map(s -> new PulseMember(s.id(), s.username(), s.displayName(),
@@ -129,7 +131,7 @@ public class CommunityPulseService {
         return new CommunityPulse(community.activeMemberCount(communityId),
                 visible.size(), newMembers, nextEvent,
                 openHelp == null ? 0 : openHelp,
-                suggestedMembers(viewerId, communityId, excludedIds));
+                names ? suggestedMembers(viewerId, communityId, excludedIds) : List.of());
     }
 
     /**

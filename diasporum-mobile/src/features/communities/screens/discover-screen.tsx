@@ -27,6 +27,7 @@ import { FEATURE_FLAGS } from "@/core/config/feature-flags";
 import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
 import { JoinedSheet } from "../components/joined-sheet";
 import { createCommunityApi } from "../services/community-api";
+import { sharesCountry } from "../utils/shared-country";
 import { useCommunityOverviews } from "../hooks/use-community-overviews";
 import type { CommunityView } from "../types/community-types";
 import { summaryLine } from "../utils/community-format";
@@ -94,7 +95,8 @@ export default function DiscoverScreen() {
     const detail = details.get(c.id) ?? c;
     if (filter === "NEAR") return detail.destinationCountryId === current;
     if (filter === "ORIGIN") return detail.originCountryId === origin;
-    return true;
+    // Communities sharing neither country are not suggested, only searchable.
+    return q !== "" || sharesCountry(detail, session?.profile);
   });
   const shown = showAll || q !== "" ? suggested : suggested.slice(0, SUGGESTION_PREVIEW);
   const { byId } = useCommunityOverviews(shown.slice(0, 50).map((c) => c.id), !loading);
@@ -288,9 +290,11 @@ export default function DiscoverScreen() {
             </View>
           ) : null}
 
-          {joined.length === 0 && suggested.length === 0 ? (
+          {suggested.length === 0 && (joined.length === 0 || (filter === "ALL" && q === "")) ? (
             <ThemedText style={styles.empty} themeColor="textSecondary">
-              {q || filter !== "ALL" ? "No communities match your search." : "No communities found for your origin country yet."}
+              {q || filter !== "ALL"
+                ? "No communities match your search."
+                : "No other communities share your countries. Search to find the rest."}
             </ThemedText>
           ) : null}
 

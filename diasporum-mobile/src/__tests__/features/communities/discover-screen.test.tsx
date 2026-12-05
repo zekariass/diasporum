@@ -99,7 +99,11 @@ describe("Discover", () => {
     mockModules = {};
     await mount();
     await screen.findByText("Habesha in London");
+    // Shares neither of the viewer's countries: found only by searching.
+    expect(screen.queryByText("Eritreans in Germany")).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText("Search communities"), "eritrea");
     expect(screen.getByText("Eritreans in Germany")).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Search communities"), "");
 
     await fireEvent.press(screen.getByLabelText("Near you"));
     expect(screen.queryByText("Eritreans in Germany")).toBeNull();

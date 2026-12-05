@@ -6,8 +6,11 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-li
 import { getViewingAll, setViewingAll } from "@/core/session/feed-scope";
 import { HomeNotice } from "@/features/communities/components/home-notice";
 import { confirmCountryMove, moveMessage } from "@/features/communities/utils/confirm-country-move";
+import { postingRule } from "@/features/communities/utils/posting-rule";
+import { sharesCountry } from "@/features/communities/utils/shared-country";
+import { joinedCommunities } from "@/features/matchmaking/utils/dating-communities";
 import { useFeed } from "@/features/feed/hooks/use-feed";
-import { byRelevance, toggleChoice } from "@/features/onboarding/utils/starting-communities";
+import { byRelevance, listedCommunities, toggleChoice } from "@/features/onboarding/utils/starting-communities";
 
 const mockClient = { get: jest.fn(), post: jest.fn(), put: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 const mockJoin = jest.fn(async (_id: string) => undefined);
@@ -115,9 +118,48 @@ describe("starting communities", () => {
     expect(byRelevance(list, "et", "it").map((i) => i.id)).toEqual(["kin", "near", "other"]);
   });
 
+  it("shows communities sharing neither country only when searched for", () => {
+    const list = [c("kin", "et", "y"), c("other", "x", "y")];
+    const me = { originCountryId: "et", currentCountryId: "it" };
+    expect(listedCommunities(list, [], "", me).map((i) => i.id)).toEqual(["kin"]);
+    expect(listedCommunities(list, [], "oth", me).map((i) => i.id)).toEqual(["other"]);
+    expect(listedCommunities(list, ["other"], "", me).map((i) => i.id)).toEqual(["kin", "other"]);
+  });
+
   it("stops at ten", () => {
     const ten = Array.from({ length: 10 }, (_, i) => String(i));
     expect(toggleChoice(ten, "more")).toHaveLength(10);
     expect(toggleChoice(ten, "3")).toHaveLength(9);
+  });
+});
+
+describe("sharing no country", () => {
+  const me = { originCountryId: "et", currentCountryId: "de" };
+
+  it("counts either the origin or the residence country", () => {
+    expect(sharesCountry({ originCountryId: "et", destinationCountryId: "fr" }, me)).toBe(true);
+    expect(sharesCountry({ originCountryId: "er", destinationCountryId: "de" }, me)).toBe(true);
+    expect(sharesCountry({ originCountryId: "er", destinationCountryId: "fr" }, me)).toBe(false);
+  });
+
+  it("says that dating and the member list stay closed", () => {
+    expect(postingRule(false, false)).toContain("Dating and the member list stay closed");
+    expect(postingRule(false, true)).not.toContain("Dating");
+  });
+
+  it("cannot be chosen for dating", () => {
+    const access = {
+      defaultCommunityId: "a",
+      activeCommunityId: "a",
+      communities: [
+        { communityId: "a", communityName: "Home", sharesCountry: true },
+        { communityId: "b", communityName: "Elsewhere", sharesCountry: false },
+      ],
+    };
+    const memberships = [
+      { communityId: "a", status: "ACTIVE" },
+      { communityId: "b", status: "ACTIVE" },
+    ];
+    expect(joinedCommunities({ access, memberships } as never).map((i) => i.id)).toEqual(["a"]);
   });
 });

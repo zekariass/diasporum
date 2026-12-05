@@ -22,6 +22,8 @@ export function JoinedSheet({
 }) {
   const { session } = useSession();
   const isHome = community != null && community.id === session?.access?.defaultCommunityId;
+  const shares =
+    session?.access?.communities?.find((c) => c.communityId === community?.id)?.sharesCountry !== false;
 
   return (
     <Sheet
@@ -30,7 +32,7 @@ export function JoinedSheet({
       onClose={onClose}
     >
       <ThemedText style={TextStyles.body} themeColor="textSecondary">
-        {postingRule(isHome)}
+        {postingRule(isHome, shares)}
       </ThemedText>
       <PrimaryButton label="View its feed" onPress={() => community && onView(community.id)} />
       <PrimaryButton label="Not now" variant="ghost" onPress={onClose} />

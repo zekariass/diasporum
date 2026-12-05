@@ -28,6 +28,7 @@ import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 import { displayNameOf, PersonRow } from '@/features/people/components/person-row';
 import { useRelationships } from '@/features/people/hooks/use-relationships';
 import { JoinedSheet } from '@/features/communities/components/joined-sheet';
+import { sharesCountry } from '@/features/communities/utils/shared-country';
 import { FEATURE_FLAGS } from '@/core/config/feature-flags';
 import { createExploreApi } from '../services/explore-api';
 import { createFeedApi } from '../services/feed-api';
@@ -61,6 +62,8 @@ export default function ExploreScreen() {
 
   const myId = session?.me.id ?? '';
   const communityId = session?.activeCommunityId ?? '';
+  const membersClosed =
+    session?.access?.communities?.find((c) => c.communityId === communityId)?.sharesCountry === false;
 
   const [cat, setCat] = useState<Cat>('people');
   const [search, setSearch] = useState('');
@@ -90,7 +93,9 @@ export default function ExploreScreen() {
     const emptyReelPage = { items: [] as FeedItem[], nextCursor: null };
     const [community, members, available, postPage, reelPage] = await Promise.all([
       exploreApi.getCommunity(communityId).catch(() => null),
-      soft(exploreApi.communityMembers(communityId), { items: [] as ProfileSummary[] }),
+      membersClosed
+        ? Promise.resolve({ items: [] as ProfileSummary[] })
+        : soft(exploreApi.communityMembers(communityId), { items: [] as ProfileSummary[] }),
       soft(exploreApi.availableCommunities(), { items: [] as CommunitySummary[] }),
       soft(exploreApi.communityPosts(communityId), { items: [] as FeedItem[], nextCursor: null }),
       FEATURE_FLAGS.clips
@@ -116,7 +121,7 @@ export default function ExploreScreen() {
     }
     setLoading(false);
     setRefreshing(false);
-  }, [exploreApi, communityId, myId, loadRels]);
+  }, [exploreApi, communityId, membersClosed, myId, loadRels]);
 
   useEffect(() => {
     void Promise.resolve().then(load);
@@ -199,7 +204,14 @@ export default function ExploreScreen() {
     const mine = new Set((memberships ?? []).map((m) => m.communityId));
     const suggested = communities.filter((c) => !mine.has(c.id) || joined.has(c.id));
     const q = search.trim().toLowerCase();
-    if (!q) return { people, communities: suggested, posts, reels };
+    // Communities sharing neither country are not suggested, only searchable.
+    if (!q)
+      return {
+        people,
+        communities: suggested.filter((c) => joined.has(c.id) || sharesCountry(c, session?.profile)),
+        posts,
+        reels,
+      };
     const has = (s?: string | null) => !!s && s.toLowerCase().includes(q);
     return {
       people: people.filter((p) => has(p.displayName) || has(p.username)),
@@ -207,7 +219,7 @@ export default function ExploreScreen() {
       posts: posts.filter((p) => has(p.title) || has(p.body)),
       reels: reels.filter((r) => has(r.title) || has(r.body)),
     };
-  }, [search, people, communities, posts, reels, memberships, joined]);
+  }, [search, people, communities, posts, reels, memberships, joined, session?.profile]);
 
   const renderPerson = useCallback(
     (item: ProfileSummary) => (
@@ -327,7 +339,13 @@ export default function ExploreScreen() {
   );
 
   const data = filtered[cat];
-  const meta = VISIBLE_CATS.find((c) => c.key === cat)!;
+  const found = VISIBLE_CATS.find((c) => c.key === cat)!;
+  const meta =
+    cat === 'people' && membersClosed
+      ? { ...found, empty: 'Member list closed here', emptyBody: 'It opens only in communities that share your origin or residence country.' }
+      : cat === 'communities'
+        ? { ...found, emptyBody: 'No others share your countries. Search to find the rest.' }
+        : found;
   const searching = search.trim().length > 0;
 
   let body: React.ReactElement;

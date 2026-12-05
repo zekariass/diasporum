@@ -735,6 +735,52 @@ class CommunityModuleIntegrationTest {
     }
 
     @Test
+    void aCommunitySharingNoCountryIsReadableButWithoutDatingOrItsMemberList() throws Exception {
+        jdbc.update("INSERT INTO countries(name,iso2,iso3) VALUES"
+                + "('Eritrea','ER','ERI'),('France','FR','FRA')");
+        jdbc.update("INSERT INTO communities(name,slug,origin_country_id,destination_country_id)"
+                + " SELECT 'ER in FR','er-in-fr',o.id,d.id FROM countries o, countries d"
+                + " WHERE o.iso2='ER' AND d.iso2='FR'");
+        jdbc.update("INSERT INTO communities(name,slug,origin_country_id,destination_country_id)"
+                + " SELECT 'ER in DE','er-in-de',id,? FROM countries WHERE iso2='ER'", dest);
+        UUID unrelated = jdbc.queryForObject("SELECT id FROM communities WHERE slug='er-in-fr'", UUID.class);
+        UUID neighbours = jdbc.queryForObject("SELECT id FROM communities WHERE slug='er-in-de'", UUID.class);
+        service.completeOnboarding(u1);
+        service.join(u1, neighbours);                       // shares the residence country
+        service.join(u2, unrelated);
+        jdbc.update("INSERT INTO user_follows(follower_user_id,followed_user_id) VALUES(?,?)", u1, u2);
+        service.join(u1, unrelated);
+        service.setActiveCommunity(u1, unrelated);
+
+        var context = api.activeContext(u1);
+        assertFalse(context.sharesCountry());
+        assertTrue(context.moduleEnabled("FEED"));
+        assertFalse(context.moduleEnabled("MATCHMAKING"));
+        assertTrue(api.context(u1, neighbours).sharesCountry());
+        assertTrue(api.context(u1, neighbours).moduleEnabled("MATCHMAKING"));
+        assertEquals("MEMBER_LIST_RESTRICTED", assertThrows(ResponseStatusException.class,
+                () -> service.members(u1, unrelated, 0, 20)).getReason());
+        assertEquals(1, service.members(u1, neighbours, 0, 20).size());
+        mvc.perform(get("/api/v1/communities/" + unrelated + "/members/" + u2).with(as(u1)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("MEMBER_LIST_RESTRICTED"));
+        mvc.perform(get("/api/v1/communities/" + unrelated + "/members/" + u1).with(as(u1)))
+                .andExpect(status().isOk());                // their own membership
+        var pulse = pulseService.pulse(u1, unrelated);
+        assertEquals(2, pulse.memberCount());
+        assertTrue(pulse.newMembers().isEmpty());
+        assertTrue(pulse.suggestedMembers().isEmpty());
+        var card = overviews.overviews(u1, List.of(unrelated)).get(0);
+        assertTrue(card.followedPreview().isEmpty());
+        assertEquals(0, card.followedCount());
+
+        // Its moderators still need the list.
+        jdbc.update("UPDATE community_memberships SET role='MODERATOR'"
+                + " WHERE user_id=? AND community_id=?", u1, unrelated);
+        assertEquals(2, service.members(u1, unrelated, 0, 20).size());
+    }
+
+    @Test
     void theHomeCommunityCannotBeLeft() {
         service.completeOnboarding(u1);
 

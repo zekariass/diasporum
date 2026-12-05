@@ -3,7 +3,7 @@
  * read in the meantime, and optionally be told when yours opens.
  */
 import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { ApiError } from "@/core/api/api-error";
@@ -15,8 +15,9 @@ import { useTheme } from "@/hooks/use-theme";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { Toggle } from "@/shared/components/toggle";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
-import { MAX_STARTING_COMMUNITIES, byRelevance, toggleChoice } from "../utils/starting-communities";
+import { MAX_STARTING_COMMUNITIES, byRelevance, listedCommunities, toggleChoice } from "../utils/starting-communities";
 import { CommunityChoiceList } from "./community-choice-list";
+import { CommunitySearchField } from "./community-search-field";
 
 /** Rows shown before searching. */
 const PREVIEW = 6;
@@ -48,11 +49,7 @@ export function NoCommunityYet({ onStarted, onEditDetails }: { onStarted: () => 
     void load();
   }, [load]);
 
-  const q = query.trim().toLowerCase();
-  // Ticked rows stay listed whatever is searched for.
-  const shown = (items ?? []).filter(
-    (c, index) => chosen.includes(c.id) || (q ? c.name.toLowerCase().includes(q) : index < PREVIEW),
-  );
+  const shown = listedCommunities(items ?? [], chosen, query, session?.profile, PREVIEW);
 
   async function start() {
     setSaving(true);
@@ -77,18 +74,18 @@ export function NoCommunityYet({ onStarted, onEditDetails }: { onStarted: () => 
           Nobody has opened one for your two countries. Choose up to {MAX_STARTING_COMMUNITIES} to
           read in the meantime. Reading and replying are free; posting needs Premium until yours opens.
         </ThemedText>
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Search communities"
-          placeholderTextColor={theme.textSecondary}
-          accessibilityLabel="Search communities"
-          style={[styles.search, { borderColor: theme.border, color: theme.text }]}
-        />
+        <CommunitySearchField value={query} onChange={setQuery} />
         {items === null && !error ? (
           <ActivityIndicator color={theme.primary} />
         ) : (
-          <CommunityChoiceList items={shown} chosen={chosen} onToggle={(id) => setChosen((c) => toggleChoice(c, id))} />
+          <>
+            <CommunityChoiceList items={shown} chosen={chosen} onToggle={(id) => setChosen((c) => toggleChoice(c, id))} />
+            {items && shown.length === 0 ? (
+              <ThemedText style={styles.subtitle} themeColor="textSecondary">
+                {query.trim() ? "No community matches that." : "None share your countries. Search to find others."}
+              </ThemedText>
+            ) : null}
+          </>
         )}
         <View style={[styles.notify, { borderColor: theme.border }]}>
           <ThemedText style={styles.notifyText}>Tell me when mine opens</ThemedText>
@@ -126,7 +123,6 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 28, lineHeight: 34, fontWeight: "800", letterSpacing: -0.6 },
   subtitle: { fontSize: 15, lineHeight: 22 },
-  search: { borderWidth: 1, borderRadius: BorderRadius.full, paddingHorizontal: Spacing.three, minHeight: 44, fontSize: 15 },
   notify: {
     flexDirection: "row",
     alignItems: "center",

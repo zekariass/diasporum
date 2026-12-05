@@ -322,13 +322,42 @@ public class CommunityService {
         return n == null ? 0 : n;
     }
 
-    /** Members visible to {@code viewer}: ACTIVE members only, minus users
-     * blocked in either direction (viewer must itself be an active member). */
-    public List<MembershipView> members(UUID viewerId, UUID communityId,
-            int page, int size) {
+    /** Whether the community is tied to the user by origin or residence country.
+     * Anyone may join and read any community; dating and the member list are
+     * open only in these. */
+    public boolean sharesCountry(UUID userId, UUID communityId) {
+        var profile = identity.profileSummary(userId).orElse(null);
+        var community = taxonomy.findCommunityById(communityId).orElse(null);
+        return profile != null && community != null && sharesCountry(profile, community);
+    }
+
+    static boolean sharesCountry(ProfileSummary profile, CommunityView community) {
+        return community.originCountryId().equals(profile.originCountryId())
+                || community.destinationCountryId().equals(profile.currentCountryId());
+    }
+
+    /** Who may see who is in a community: members who share a country with it,
+     * and its moderators, who need the list to do their work. */
+    public boolean seesMembers(UUID viewerId, UUID communityId) {
+        return isActiveMember(viewerId, communityId)
+                && (sharesCountry(viewerId, communityId)
+                        || isModeratorOrAbove(viewerId, communityId));
+    }
+
+    public void requireMemberList(UUID viewerId, UUID communityId) {
         if (!isActiveMember(viewerId, communityId)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "NOT_A_MEMBER");
         }
+        if (!seesMembers(viewerId, communityId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "MEMBER_LIST_RESTRICTED");
+        }
+    }
+
+    /** Members visible to {@code viewer}: ACTIVE members only, minus users
+     * blocked in either direction (viewer must itself see the member list). */
+    public List<MembershipView> members(UUID viewerId, UUID communityId,
+            int page, int size) {
+        requireMemberList(viewerId, communityId);
         return jdbc.query(SELECT + " WHERE community_id=? AND status='ACTIVE'"
                         + " ORDER BY joined_at LIMIT ? OFFSET ?",
                 CommunityService::row, communityId, size, page * size);

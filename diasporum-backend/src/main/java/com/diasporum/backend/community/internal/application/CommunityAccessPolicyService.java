@@ -95,9 +95,12 @@ public class CommunityAccessPolicyService {
         // trigger-enforced) rather than recomputed from country matching.
         String accessType = "PRIMARY".equals(membership.membershipType())
                 ? "DEFAULT" : "ORIGIN_EXTENDED";
+        boolean sharesCountry = "DEFAULT".equals(accessType)
+                || CommunityService.sharesCountry(profile, community);
         return new CommunityContext(community.id(), community.name(), accessType,
                 community.originCountryId(), community.destinationCountryId(),
-                modulesFor(community, accessType), membership.membershipType());
+                modulesFor(community, accessType, sharesCountry), membership.membershipType(),
+                sharesCountry);
     }
 
     public CommunityContext activeContext(UUID userId) {
@@ -231,10 +234,12 @@ public class CommunityAccessPolicyService {
         }
     }
 
-    private Map<String, Boolean> modulesFor(CommunityView community, String accessType) {
+    private Map<String, Boolean> modulesFor(CommunityView community, String accessType,
+            boolean sharesCountry) {
         var result = new LinkedHashMap<String, Boolean>();
         for (String module : MODULES) {
-            boolean base = "DEFAULT".equals(accessType) || EXTENDED_MODULES.contains(module);
+            boolean base = "DEFAULT".equals(accessType) || EXTENDED_MODULES.contains(module)
+                    && (sharesCountry || !MATCHMAKING.equals(module));
             result.put(module, base && rolloutEnabled(community, module));
         }
         return Map.copyOf(result);

@@ -906,6 +906,37 @@ class MatchmakingModuleIntegrationTest {
         assertEquals(1, discovery.discover(u1, null, 20).items().size());
     }
 
+    @Test
+    void datingStaysOutOfCommunitiesSharingNeitherCountry() {
+        activate(u1, "FEMALE");
+        activate(u2, "MALE");
+        jdbc.update("INSERT INTO countries(name,iso2,iso3) VALUES('Fiji','FJ','FJI'),"
+                + "('Samoa','WS','WSM') ON CONFLICT(iso2) DO NOTHING");
+        jdbc.update("INSERT INTO communities(name,slug,origin_country_id,destination_country_id)"
+                + " SELECT 'Matchmaking pool elsewhere','mm-pool-elsewhere',o.id,d.id"
+                + " FROM countries o, countries d WHERE o.iso2='FJ' AND d.iso2='WS'"
+                + " ON CONFLICT(slug) DO NOTHING");
+        UUID elsewhere = jdbc.queryForObject(
+                "SELECT id FROM communities WHERE slug='mm-pool-elsewhere'", UUID.class);
+        communityService.join(u1, elsewhere);
+        communityService.join(u2, elsewhere);
+
+        assertEquals("COMMUNITY_MODULE_NOT_AVAILABLE", assertThrows(ResponseStatusException.class,
+                () -> preferences.replace(u1, preferenceIn(elsewhere))).getReason());
+
+        // A selection made before the rule is neither used nor handed back.
+        preferences.replace(u2, preferenceIn(communityService.activeCommunityId(u2).orElseThrow()));
+        jdbc.update("UPDATE matchmaking_preference_communities SET community_id=? WHERE user_id=?",
+                elsewhere, u2);
+        assertTrue(preferences.preferences(u2).communityIds().isEmpty());
+        assertEquals(1, discovery.discover(u1, null, 20).items().size()); // found at home instead
+
+        // Viewing that community closes dating, and hides the viewer from it.
+        communityService.setActiveCommunity(u2, elsewhere);
+        assertThrows(ResponseStatusException.class, () -> discovery.discover(u2, null, 20));
+        assertTrue(discovery.discover(u1, null, 20).items().isEmpty());
+    }
+
     private static PreferenceCommand preferenceIn(UUID communityId) {
         return new PreferenceCommand(18, 110, null, false, "ANY", "ANY",
                 List.of(), List.of(), List.of(communityId));

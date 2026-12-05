@@ -16,8 +16,9 @@ import { useSession } from '@/core/session/session-provider';
 import { ApiError } from '@/core/api/api-error';
 import { createCommunityApi } from '@/features/communities/services/community-api';
 import type { CommunityView } from '@/features/communities/types/community-types';
-import { byRelevance } from '../utils/starting-communities';
+import { byRelevance, listedCommunities } from '../utils/starting-communities';
 import { CommunityChoiceList } from './community-choice-list';
+import { CommunitySearchField } from './community-search-field';
 
 export function OtherCommunitiesSheet({
   visible,
@@ -38,6 +39,7 @@ export function OtherCommunitiesSheet({
   const current = session?.profile?.currentCountryId;
   const [items, setItems] = useState<CommunityView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
 
   const load = useCallback(async () => {
     setError(null);
@@ -81,7 +83,19 @@ export function OtherCommunitiesSheet({
           </ThemedText>
         </View>
       ) : (
-        <CommunityChoiceList items={items} chosen={chosen} onToggle={onToggle} />
+        <>
+          <CommunitySearchField value={query} onChange={setQuery} />
+          <CommunityChoiceList
+            items={listedCommunities(items, chosen, query, session?.profile)}
+            chosen={chosen}
+            onToggle={onToggle}
+          />
+          {listedCommunities(items, chosen, query, session?.profile).length === 0 ? (
+            <ThemedText themeColor="textSecondary" style={styles.center}>
+              {query.trim() ? 'No community matches that.' : 'None share your countries. Search to find others.'}
+            </ThemedText>
+          ) : null}
+        </>
       )}
     </Sheet>
   );

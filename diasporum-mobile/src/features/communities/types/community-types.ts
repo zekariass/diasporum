@@ -83,6 +83,9 @@ export interface CommunityAccessContext {
   readonly originCountryId: string;
   readonly destinationCountryId: string;
   readonly modules: Partial<Record<CommunityModuleKey, boolean>>;
+  /** False when it matches neither the viewer's origin nor residence country:
+   *  dating and the member list are then closed. */
+  readonly sharesCountry?: boolean;
 }
 
 /** GET /api/v1/communities/my-access. */
