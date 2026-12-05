@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { createFeedApi } from "../services/feed-api";
+import { useViewingAll } from "./use-viewing-all";
 import { useSession } from "@/core/session/session-provider";
 import type {
   CategoryView,
@@ -69,6 +70,9 @@ export function useFeed() {
   const requestRef = useRef(false);
   const queuedFetch = useRef<(() => void) | null>(null);
   const communityId = session?.activeCommunityId ?? "";
+  const viewingAll = useViewingAll();
+  /** What the timeline lists; a change of it starts the feed over. */
+  const scope = viewingAll ? "*" : communityId;
 
   const fetch = useCallback(
     async (query: FeedQuery, cursor: string | null, append: boolean) => {
@@ -99,7 +103,12 @@ export function useFeed() {
         const page =
           mode === "FOLLOWING" && !postType
             ? await feedApi.followingFeed(cursor ?? undefined)
-            : await feedApi.communityFeed(
+            : viewingAll && !postType
+              ? await feedApi.allCommunitiesFeed(
+                  mode === "FOLLOWING" ? "FOR_YOU" : mode,
+                  cursor ?? undefined,
+                )
+              : await feedApi.communityFeed(
                 communityId,
                 mode === "FOLLOWING" ? "FOR_YOU" : mode,
                 postType ? undefined : (categoryId ?? undefined),
@@ -141,7 +150,7 @@ export function useFeed() {
         queued?.();
       }
     },
-    [communityId, feedApi],
+    [communityId, viewingAll, feedApi],
   );
 
   const loadMore = useCallback(() => {
@@ -234,19 +243,20 @@ export function useFeed() {
     };
   }, [communityId, feedApi]);
 
-  // Reload when community changes
-  const prevCommunityId = useRef(communityId);
+  // Start over when the community, or the all-communities view, changes
+  const prevScope = useRef(scope);
   useEffect(() => {
-    if (communityId !== prevCommunityId.current) {
-      prevCommunityId.current = communityId;
-      setState({ ...initial });
+    if (scope !== prevScope.current) {
+      prevScope.current = scope;
+      // Categories belong to the community, so they survive a view change.
+      setState((s) => ({ ...initial, categories: s.categories }));
       void fetch(
         { mode: "FOR_YOU", categoryId: null, postType: null },
         null,
         false,
       );
     }
-  }, [communityId, fetch]);
+  }, [scope, fetch]);
 
   // Initial load
   useEffect(() => {

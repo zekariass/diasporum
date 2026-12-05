@@ -160,7 +160,7 @@ export default function SettingsScreen() {
           <GroupLabel>ACCOUNT</GroupLabel>
           <SettingsRow
             icon="home-outline"
-            title="Default community"
+            title="Home community"
             value={defaultCommunity?.communityName ?? "Not set"}
             onPress={defaultCommunity ? go(`/(app)/community/${defaultCommunity.communityId}`) : undefined}
           />

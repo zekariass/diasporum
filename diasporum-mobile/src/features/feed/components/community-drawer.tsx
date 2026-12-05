@@ -1,7 +1,8 @@
 /**
  * CommunityDrawer — Figma "Community Switcher": a bottom sheet listing the
- * communities the viewer belongs to ("Default · 24.1k members"), the browsed
- * one ticked, with a way on to Discover. Opened via openCommunity().
+ * communities the viewer belongs to ("Home · 24.1k members"), the viewed one
+ * ticked, with all of them at once on top and a way on to Discover. Opened via
+ * openCommunity().
  */
 import React, { useEffect, useState } from "react";
 import {
@@ -19,12 +20,15 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { activeCommunityContext } from "@/core/session/community-capabilities";
+import { setViewingAll } from "@/core/session/feed-scope";
 import { useSession } from "@/core/session/session-provider";
+import { HomeNotice } from "@/features/communities/components/home-notice";
 import { useCommunityOverviews } from "@/features/communities/hooks/use-community-overviews";
 import { membersLabel } from "@/features/communities/utils/community-format";
 import { Avatar } from "@/shared/components/social/avatar";
 import { BorderRadius, Elevation, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
+import { useViewingAll } from "../hooks/use-viewing-all";
 
 interface Props {
   visible: boolean;
@@ -45,7 +49,10 @@ export function CommunityDrawer({ visible, onClose }: Props) {
   const [slide] = useState(() => new Animated.Value(PANEL_HEIGHT));
   const [switchingId, setSwitchingId] = useState<string | null>(null);
 
-  // The browsed community first, then the rest in membership order.
+  const viewingAll = useViewingAll();
+  const noHome = session?.access != null && defaultId == null;
+
+  // The viewed community first, then the rest in membership order.
   const ids = (session?.memberships ?? [])
     .map((m) => m.communityId)
     .sort((a, b) => Number(b === activeId) - Number(a === activeId));
@@ -74,8 +81,15 @@ export function CommunityDrawer({ visible, onClose }: Props) {
     }
   }, [visible, slide]);
 
+  const pickAll = () => {
+    onClose();
+    setViewingAll(true);
+    router.navigate("/(app)/(tabs)" as never);
+  };
+
   const pick = async (id: string) => {
     onClose();
+    setViewingAll(false);
     if (id === activeId) return;
     setSwitchingId(id);
     try {
@@ -134,7 +148,7 @@ export function CommunityDrawer({ visible, onClose }: Props) {
             />
           </View>
           <View style={styles.head}>
-            <ThemedText style={TextStyles.headline}>Browse community</ThemedText>
+            <ThemedText style={TextStyles.headline}>Viewing</ThemedText>
             <Pressable
               onPress={onClose}
               hitSlop={10}
@@ -145,12 +159,31 @@ export function CommunityDrawer({ visible, onClose }: Props) {
           </View>
 
           <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
+            {ids.length > 1 ? (
+              <Pressable
+                onPress={pickAll}
+                style={styles.option}
+                accessibilityRole="button"
+                accessibilityLabel={viewingAll ? "All my communities, viewing" : "View all my communities"}
+              >
+                <View style={[styles.allIcon, { backgroundColor: theme.brand }]}>
+                  <Ionicons name="layers-outline" size={20} color={theme.textOnBrand} />
+                </View>
+                <View style={styles.optionText}>
+                  <ThemedText style={TextStyles.name}>All my communities</ThemedText>
+                  <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                    One feed from {ids.length} communities
+                  </ThemedText>
+                </View>
+                {viewingAll ? <Ionicons name="checkmark-circle" size={22} color={theme.brand} /> : null}
+              </Pressable>
+            ) : null}
             {ids.map((id) => {
               const name = nameFor(id);
-              const current = id === activeId;
+              const current = id === activeId && !viewingAll;
               const overview = byId.get(id);
               const sub = [
-                id === defaultId ? "Default" : "Joined",
+                id === defaultId ? "Home" : "Joined",
                 overview ? membersLabel(overview.memberCount) : null,
               ]
                 .filter(Boolean)
@@ -161,7 +194,7 @@ export function CommunityDrawer({ visible, onClose }: Props) {
                   onPress={() => void pick(id)}
                   style={styles.option}
                   accessibilityRole="button"
-                  accessibilityLabel={current ? `${name}, current community` : `Switch to ${name}`}
+                  accessibilityLabel={current ? `${name}, viewing` : `View ${name}`}
                 >
                   <Avatar name={name} userId={id} size={40} shape="rounded" />
                   <View style={styles.optionText}>
@@ -185,6 +218,7 @@ export function CommunityDrawer({ visible, onClose }: Props) {
                 No communities yet.
               </ThemedText>
             ) : null}
+            {noHome && visible ? <HomeNotice /> : null}
           </ScrollView>
 
           <View style={styles.footer}>
@@ -249,6 +283,7 @@ const styles = StyleSheet.create({
     paddingVertical: Space.md,
   },
   optionText: { flex: 1, gap: Space.xxs },
+  allIcon: { width: 40, height: 40, borderRadius: BorderRadius.md, alignItems: "center", justifyContent: "center" },
   none: { paddingHorizontal: Space.lg, paddingVertical: Space.lg },
   footer: { paddingHorizontal: Space.lg, paddingTop: Space.sm },
   discover: {

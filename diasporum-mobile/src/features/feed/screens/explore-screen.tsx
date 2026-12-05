@@ -27,6 +27,7 @@ import { RowSkeleton, StateView } from '@/shared/components/screen-states';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 import { displayNameOf, PersonRow } from '@/features/people/components/person-row';
 import { useRelationships } from '@/features/people/hooks/use-relationships';
+import { JoinedSheet } from '@/features/communities/components/joined-sheet';
 import { FEATURE_FLAGS } from '@/core/config/feature-flags';
 import { createExploreApi } from '../services/explore-api';
 import { createFeedApi } from '../services/feed-api';
@@ -74,6 +75,7 @@ export default function ExploreScreen() {
   const [reels, setReels] = useState<FeedItem[]>([]);
   const [joining, setJoining] = useState<string | null>(null);
   const [joined, setJoined] = useState<Set<string>>(new Set());
+  const [welcome, setWelcome] = useState<{ id: string; name: string } | null>(null);
 
   const load = useCallback(async () => {
     // Each section degrades independently; the screen only errors when
@@ -177,6 +179,7 @@ export default function ExploreScreen() {
         }
         await joinCommunity(c.id);
         setJoined((prev) => new Set(prev).add(c.id));
+        setWelcome({ id: c.id, name: c.name });
       } catch (e) {
         Alert.alert(
           joined.has(c.id) ? "Couldn't switch community" : "Couldn't join",
@@ -463,6 +466,16 @@ export default function ExploreScreen() {
         </View>
 
         {body}
+        <JoinedSheet
+          community={welcome}
+          onClose={() => setWelcome(null)}
+          onView={(id) => {
+            setWelcome(null);
+            void setActiveCommunity(id)
+              .then(() => router.navigate("/(app)/(tabs)" as never))
+              .catch(() => Alert.alert("Couldn't switch community", "Please try again."));
+          }}
+        />
       </SafeAreaView>
     </ThemedView>
   );

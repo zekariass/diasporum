@@ -150,6 +150,22 @@ export interface CommunityActionEligibility {
   readonly reason: string;
 }
 
+export interface CommunityRef {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** GET /api/v1/me/community-move — what saving a pair of countries does to the
+ *  home community. A null home means posting needs Premium everywhere. */
+export interface HomeMovePreview {
+  readonly homeChanges: boolean;
+  readonly currentHome: CommunityRef | null;
+  readonly newHome: CommunityRef | null;
+  readonly allowed: boolean;
+  readonly nextChangeAllowedAt: string | null;
+  readonly cooldownDays: number;
+}
+
 export interface CommunityCountry {
   readonly id: string;
   readonly name: string;

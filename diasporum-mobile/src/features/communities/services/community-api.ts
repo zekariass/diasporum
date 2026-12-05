@@ -10,6 +10,7 @@ import type {
   CommunityPreviewResponse,
   CommunityPulse,
   CommunityView,
+  HomeMovePreview,
   MembershipView,
   MyCommunityAccess,
   OnboardingCompleteResponse,
@@ -124,6 +125,44 @@ export function createCommunityApi(client: ApiClient) {
         "/api/v1/me/community-preview",
         { authenticated: true },
       );
+    },
+
+    /** What saving these countries would do; omitted ones stay as they are. */
+    previewMove(
+      countries: { originCountryId?: string; currentCountryId?: string } = {},
+    ) {
+      const query = Object.entries(countries)
+        .filter(([, id]) => id)
+        .map(([key, id]) => `${key}=${encodeURIComponent(id as string)}`)
+        .join("&");
+      return client.get<HomeMovePreview>(
+        `/api/v1/me/community-move${query ? `?${query}` : ""}`,
+        { authenticated: true },
+      );
+    },
+
+    /** Onboarding when the pair of countries has no community yet. */
+    startWithoutHome(communityIds: string[], notifyMe: boolean) {
+      return client.post<void>(
+        "/api/v1/me/onboarding/read-only",
+        { communityIds, notifyMe },
+        { authenticated: true },
+      );
+    },
+
+    waitlist() {
+      return client.get<{ waiting: boolean }>("/api/v1/me/community-waitlist", {
+        authenticated: true,
+      });
+    },
+
+    /** Ask to be told when a community for my countries opens, or stop asking. */
+    setWaiting(waiting: boolean) {
+      return waiting
+        ? client.put<{ waiting: boolean }>("/api/v1/me/community-waitlist", undefined, {
+            authenticated: true,
+          })
+        : client.delete<void>("/api/v1/me/community-waitlist", { authenticated: true });
     },
 
     /** Completes onboarding: creates membership + sets default/active community. Idempotent. */

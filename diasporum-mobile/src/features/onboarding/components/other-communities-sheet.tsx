@@ -1,34 +1,41 @@
 /**
- * "Explore other communities" — read-only list of the other communities the
- * user's origin makes them eligible for. Joining extra communities happens
- * from the Communities tab once the home community is set up.
+ * "Add other communities" — optional extras to read alongside the home
+ * community, which is chosen from the user's countries. They are joined once
+ * onboarding completes.
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
 import { Sheet } from '@/shared/components/sheet';
 import { PrimaryButton } from '@/shared/components/primary-button';
-import { BorderRadius, Spacing } from '@/shared/theme/spacing';
+import { Spacing } from '@/shared/theme/spacing';
 import { useSession } from '@/core/session/session-provider';
 import { ApiError } from '@/core/api/api-error';
 import { createCommunityApi } from '@/features/communities/services/community-api';
 import type { CommunityView } from '@/features/communities/types/community-types';
+import { byRelevance } from '../utils/starting-communities';
+import { CommunityChoiceList } from './community-choice-list';
 
 export function OtherCommunitiesSheet({
   visible,
   onClose,
   homeCommunityId,
+  chosen,
+  onToggle,
 }: {
   visible: boolean;
   onClose: () => void;
   homeCommunityId: string;
+  chosen: readonly string[];
+  onToggle: (id: string) => void;
 }) {
   const theme = useTheme();
-  const { apiClient } = useSession();
+  const { apiClient, session } = useSession();
+  const origin = session?.profile?.originCountryId;
+  const current = session?.profile?.currentCountryId;
   const [items, setItems] = useState<CommunityView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,11 +43,11 @@ export function OtherCommunitiesSheet({
     setError(null);
     try {
       const res = await createCommunityApi(apiClient).availableCommunities();
-      setItems(res.items.filter((c) => c.active && c.id !== homeCommunityId));
+      setItems(byRelevance(res.items.filter((c) => c.active && c.id !== homeCommunityId), origin, current));
     } catch (e) {
       setError(ApiError.isApiError(e) ? e.userMessage : 'Could not load communities.');
     }
-  }, [apiClient, homeCommunityId]);
+  }, [apiClient, homeCommunityId, origin, current]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -48,10 +55,15 @@ export function OtherCommunitiesSheet({
   }, [visible, items, load]);
 
   return (
-    <Sheet visible={visible} title="Other communities" onClose={onClose}>
+    <Sheet
+      visible={visible}
+      title="Add other communities"
+      onClose={onClose}
+      footer={<PrimaryButton label="Done" onPress={onClose} />}
+    >
       <ThemedText style={styles.intro} themeColor="textSecondary">
-        Your home community is chosen from your countries. Once you&apos;ve joined,
-        you can add any of these from the Communities tab.
+        Your home community is chosen from your countries. Tick any others you want to
+        follow too: reading and replying are free, posting there needs Premium.
       </ThemedText>
       {error ? (
         <View style={styles.state}>
@@ -69,23 +81,7 @@ export function OtherCommunitiesSheet({
           </ThemedText>
         </View>
       ) : (
-        <View style={styles.list}>
-          {items.map((c) => (
-            <View key={c.id} style={[styles.row, { borderColor: theme.border }]}>
-              <View style={[styles.icon, { backgroundColor: theme.primarySurface }]}>
-                <Ionicons name="people-outline" size={18} color={theme.primary} />
-              </View>
-              <View style={styles.rowText}>
-                <ThemedText style={styles.name}>{c.name}</ThemedText>
-                {c.description ? (
-                  <ThemedText numberOfLines={2} style={styles.desc} themeColor="textSecondary">
-                    {c.description}
-                  </ThemedText>
-                ) : null}
-              </View>
-            </View>
-          ))}
-        </View>
+        <CommunityChoiceList items={items} chosen={chosen} onToggle={onToggle} />
       )}
     </Sheet>
   );
@@ -95,17 +91,4 @@ const styles = StyleSheet.create({
   intro: { fontSize: 14, lineHeight: 20 },
   state: { paddingVertical: Spacing.four, alignItems: 'center', gap: Spacing.three },
   center: { textAlign: 'center' },
-  list: { gap: Spacing.two },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three - 4,
-    borderWidth: 1,
-    borderRadius: BorderRadius.md,
-    padding: Spacing.three - 4,
-  },
-  icon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  rowText: { flex: 1, gap: 2 },
-  name: { fontSize: 15, fontWeight: '700', lineHeight: 20 },
-  desc: { fontSize: 13, lineHeight: 18 },
 });

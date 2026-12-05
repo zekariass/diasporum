@@ -33,6 +33,7 @@ import { ComposerBar } from "../components/composer-bar";
 import { FeedModeTabs } from "../components/feed-controls";
 import { FeedSkeleton, FeedEmpty, FeedError } from "../components/feed-states";
 import { useFeed } from "../hooks/use-feed";
+import { useViewingAll } from "../hooks/use-viewing-all";
 import { createFeedApi } from "../services/feed-api";
 import { openPostDetail } from "../utils/post-detail-seed";
 import { useSession } from "@/core/session/session-provider";
@@ -125,6 +126,7 @@ export default function HomeFeedScreen() {
   const router = useRouter();
   const { session, apiClient } = useSession();
   const feed = useFeed();
+  const viewingAll = useViewingAll();
   const feedApi = React.useMemo(() => createFeedApi(apiClient), [apiClient]);
 
 
@@ -234,6 +236,7 @@ export default function HomeFeedScreen() {
 
   // ── Community pulse ───────────────────────────────────────────────────────
   const showPulse = feed.postType == null;
+  // The pulse describes one community, so it has no place in the merged view.
   const {
     pulse,
     refreshing,
@@ -243,7 +246,7 @@ export default function HomeFeedScreen() {
     follow,
   } = useCommunityPulse(session?.activeCommunityId, {
     reloadKey: adsReloadKey,
-    enabled: showPulse,
+    enabled: showPulse && !viewingAll,
   });
   // ── Feature previews ──────────────────────────────────────────────────────
   // "Upcoming events" / "Jobs for you" cards, same gate as pulse.
@@ -267,7 +270,7 @@ export default function HomeFeedScreen() {
     next = insertAfterContent(next, PULSE_AFTER_ITEMS, { kind: "home-time", key: "home-time" });
     // Pulse lands after the first content row — right below the top post,
     // whatever the feed length (never past a pulse-less empty list).
-    if (pulse != null) {
+    if (pulse != null && !viewingAll) {
       next = insertAfterContent(next, PULSE_AFTER_ITEMS, {
         kind: "pulse",
         key: "pulse",
@@ -283,7 +286,7 @@ export default function HomeFeedScreen() {
       }
     }
     return next;
-  }, [feed.items, feed.postType, ads.slots, showPulse, pulse, previews]);
+  }, [feed.items, feed.postType, ads.slots, showPulse, pulse, previews, viewingAll]);
 
   // Rows currently ≥50% visible — drives muted video autoplay in PostItem.
   const [viewableIds, setViewableIds] = useState<ReadonlySet<string>>(
@@ -387,9 +390,21 @@ export default function HomeFeedScreen() {
       if (row.kind === "preview") {
         return <FeaturePreviewCard preview={row.preview} />;
       }
-      return row.kind === "content" ? renderPost(row.item) : null;
+      if (row.kind !== "content") return null;
+      const source = viewingAll ? row.item.payload.viaCommunity?.name : undefined;
+      if (!source) return renderPost(row.item);
+      return (
+        <View>
+          <ThemedText style={styles.source} themeColor="textSecondary" numberOfLines={1}>
+            In {source}
+          </ThemedText>
+          {renderPost(row.item)}
+        </View>
+      );
     },
     [
+      viewingAll,
+      styles,
       openAd,
       renderPost,
       pulse,
@@ -450,13 +465,18 @@ export default function HomeFeedScreen() {
   // Chips and composer scroll with the feed; header and feed modes stay fixed.
   const feedListHeader = (
     <View>
-      <PremiumPostingBanner />
-      <CategoryFilterBar
-        categories={feed.categories}
-        loading={feed.loading && feed.categories.length === 0}
-        selectedCategoryId={feed.categoryId}
-        onSelect={feed.setCategory}
-      />
+      {/* Posting rules and categories belong to one community. */}
+      {viewingAll ? null : (
+        <>
+          <PremiumPostingBanner />
+          <CategoryFilterBar
+            categories={feed.categories}
+            loading={feed.loading && feed.categories.length === 0}
+            selectedCategoryId={feed.categoryId}
+            onSelect={feed.setCategory}
+          />
+        </>
+      )}
       {intro ? (
         <View
           style={[
@@ -594,6 +614,12 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   safeArea: { flex: 1 },
   content: { flex: 1 },
   feedList: { flex: 1 },
+  source: {
+    fontSize: 12,
+    fontWeight: "700",
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.two,
+  },
   feedContent: { paddingBottom: Spacing.six, flexGrow: 1 },
   footer: { paddingVertical: Spacing.four },
   footerText: {

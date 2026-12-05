@@ -226,7 +226,7 @@ describe("ProfileScreen", () => {
     expect(mockRouter.push).toHaveBeenCalledWith("/(app)/settings");
     await fireEvent.press(screen.getByLabelText("Edit profile"));
     expect(mockRouter.push).toHaveBeenCalledWith("/(app)/profile/edit");
-    await fireEvent.press(screen.getByLabelText("Eritreans in Germany, default community"));
+    await fireEvent.press(screen.getByLabelText("Eritreans in Germany, home community"));
     expect(mockRouter.push).toHaveBeenCalledWith("/(app)/community/community-1");
   });
 

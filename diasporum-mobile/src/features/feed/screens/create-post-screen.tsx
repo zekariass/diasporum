@@ -1074,7 +1074,7 @@ export default function CreatePostScreen() {
                 {usesPremium ? (
                   <ThemedText style={[TextStyles.caption, { color: lacksPremium ? theme.premium : theme.success }]}>
                     {lacksPremium
-                      ? "Posting outside your default community needs Premium"
+                      ? "Posting outside your home community needs Premium"
                       : broadcast
                         ? "Included with your Premium plan"
                         : `Posting to ${mode === "poll" ? 1 : chosen.length} ${chosen.length === 1 || mode === "poll" ? "community" : "communities"} · included with your Premium plan`}

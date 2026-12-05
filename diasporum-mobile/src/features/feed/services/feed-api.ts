@@ -11,6 +11,7 @@ import type {
   CommentRow,
   CreatePollRequest,
   CreatePostRequest,
+  FeedMode,
   FeedPage,
   FeedPostFilter,
   MinePage,
@@ -45,6 +46,13 @@ export function createFeedApi(client: ApiClient) {
     ) =>
       client.get<FeedPage>(
         `/api/v1/feed/community?communityId=${communityId}&mode=${mode}${categoryId ? `&categoryId=${categoryId}` : ""}${tag ? `&tag=${encodeURIComponent(tag)}` : ""}${postType ? `&postType=${postType}` : ""}&size=${size}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+        { authenticated: true },
+      ),
+
+    /** Every joined community in one stream; items name theirs in payload.viaCommunity. */
+    allCommunitiesFeed: (mode: FeedMode = "FOR_YOU", cursor?: string, size = 20) =>
+      client.get<FeedPage>(
+        `/api/v1/feed/all-communities?mode=${mode}&size=${size}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
         { authenticated: true },
       ),
 

@@ -36,7 +36,7 @@ export function ProfileCommunities({ communities, memberCounts = {}, onOpen, onD
             key={c.communityId}
             onPress={() => onOpen(c.communityId)}
             accessibilityRole="button"
-            accessibilityLabel={`${c.communityName}, ${isDefault ? "default community" : "joined"}`}
+            accessibilityLabel={`${c.communityName}, ${isDefault ? "home community" : "joined"}`}
             style={({ pressed }) => [styles.row, pressed && styles.pressed]}
           >
             <Avatar name={c.communityName} userId={c.communityId} size={40} shape="rounded" />
@@ -51,7 +51,7 @@ export function ProfileCommunities({ communities, memberCounts = {}, onOpen, onD
               <ThemedText
                 style={[TextStyles.tabLabel, { color: isDefault ? theme.textOnBrandSubtle : theme.textSecondary }]}
               >
-                {isDefault ? "Default" : "Joined"}
+                {isDefault ? "Home" : "Joined"}
               </ThemedText>
             </View>
           </Pressable>

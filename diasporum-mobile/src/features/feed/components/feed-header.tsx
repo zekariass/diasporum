@@ -1,5 +1,5 @@
 /**
- * FeedHeader — Figma "Top App Bar / Home": the community being browsed on the
+ * FeedHeader — Figma "Top App Bar / Home": what is being viewed on the
  * left (opens the community switcher), search and notifications on the right.
  * The feature drawer stays reachable by swiping from the left edge; every
  * destination in it is also on the Discover tab.
@@ -17,6 +17,7 @@ import { Avatar } from "@/shared/components/social/avatar";
 import { BorderRadius, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { useActiveCommunityName } from "../hooks/use-active-community-name";
+import { useViewingAll } from "../hooks/use-viewing-all";
 
 export function FeedHeader() {
   const theme = useTheme();
@@ -24,7 +25,9 @@ export function FeedHeader() {
   const { openCommunity } = useNavigationDrawers();
   const { notificationsUnread } = useActivity();
   const { session } = useSession();
-  const name = useActiveCommunityName() ?? "Your community";
+  const viewingAll = useViewingAll();
+  const activeName = useActiveCommunityName() ?? "Your community";
+  const name = viewingAll ? "All my communities" : activeName;
 
   return (
     <View style={styles.row}>
@@ -35,10 +38,16 @@ export function FeedHeader() {
         accessibilityLabel="Switch community"
         accessibilityValue={{ text: name }}
       >
-        <Avatar name={name} userId={session?.activeCommunityId ?? undefined} size={32} shape="rounded" />
+        {viewingAll ? (
+          <View style={[styles.allIcon, { backgroundColor: theme.brand }]}>
+            <Ionicons name="layers-outline" size={18} color={theme.textOnBrand} />
+          </View>
+        ) : (
+          <Avatar name={name} userId={session?.activeCommunityId ?? undefined} size={32} shape="rounded" />
+        )}
         <View style={styles.copy}>
           <ThemedText style={TextStyles.badge} themeColor="textSecondary">
-            Browsing
+            Viewing
           </ThemedText>
           <View style={styles.nameRow}>
             <ThemedText style={[TextStyles.headline, styles.name]} numberOfLines={1}>
@@ -93,6 +102,7 @@ const styles = StyleSheet.create({
   },
   switcher: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: Space.sm },
   copy: { flexShrink: 1, minWidth: 0 },
+  allIcon: { width: 32, height: 32, borderRadius: BorderRadius.md, alignItems: "center", justifyContent: "center" },
   nameRow: { flexDirection: "row", alignItems: "center", gap: Space.xs },
   name: { flexShrink: 1 },
   actions: { flexDirection: "row", alignItems: "center", gap: 2 },

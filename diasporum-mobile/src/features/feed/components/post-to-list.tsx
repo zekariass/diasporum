@@ -1,6 +1,6 @@
 /**
  * "Post to" (Figma "Create Post"): the author's communities as a checklist.
- * The default community is free to post in; every other one is marked Premium.
+ * The home community is free to post in; every other one is marked Premium.
  * Polls live in one community, so `single` turns the boxes into a choice.
  */
 import React from "react";
@@ -35,7 +35,7 @@ export function PostToList({ targets, selected, single, disabled, onToggle }: Pr
       {targets.map((t, index) => {
         const checked = selected.includes(t.id);
         const sub = t.isDefault
-          ? "Your default · free to post"
+          ? "Your home · free to post"
           : ["Joined", t.memberCount != null ? membersLabel(t.memberCount) : null].filter(Boolean).join(" · ");
         return (
           <Pressable
