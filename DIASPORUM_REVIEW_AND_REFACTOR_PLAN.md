@@ -524,6 +524,11 @@ category sheet, add sheet and poll. Implemented on `feat/new-post-redesign`: cat
 attachments, hashtags and the button link moved into bottom sheets; the text field styles formatting
 as the author types (stored text is unchanged markdown-lite). Not yet tried on a device.
 
+**12 Discover** (added 2026-12-06, light): default, search results and no results. Implemented on
+`feat/discover-redesign`: Explore shortcuts (Events, Shop, Dating, Businesses, People, Clips) moved to the
+top; "Suggested for you" shows at most three communities of the member's own origin; every other community
+(including ones already joined) is found by search. Mobile-only, no backend change. Not yet tried on a device.
+
 **13 Ads** (added 2026-12-06, light; Figma section "13 · Ads"): Ads Manager home and empty state, campaign steps 1-4, performance and the submitted screen. Implemented on `feat/ads-redesign`: step 1 is now name, goal chips with a one-line explanation, advertise-as and type, with notes hidden until asked for; pricing options read in plain words (per 1,000 views, per click); review is a total-cost card plus tappable summary rows instead of a long list of internal values; the submitted screen explains what happens next; Ads Manager lists a Campaigns heading with a count. Mobile only, no pricing or billing rules changed. Not tried on a device; creatives and performance screens were only lightly touched.
 
 **Design system decisions the mobile implementation should follow**
