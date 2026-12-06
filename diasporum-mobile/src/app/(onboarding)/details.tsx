@@ -1,9 +1,9 @@
 /**
- * "Create your profile": a four-question wizard, one question per screen.
- *   1. Your name  2. Your username  3. Country of origin  4. Where you live now
- * Answers are kept locally and saved together in a single PATCH /me/profile
- * on the last step, which completes the profile; the two countries then
- * determine the default community shown on the next screen (step 5).
+ * The first two onboarding steps:
+ *   1. About you (name and username)  2. Your two countries
+ * Answers are kept locally and saved together in a single PATCH /me/profile,
+ * which completes the profile; the two countries then determine the home
+ * community shown on the next screen (step 3).
  * Photo, bio and date of birth are optional and live in Edit profile.
  */
 
@@ -31,19 +31,16 @@ import { authStyles, ErrorBanner } from '@/features/authentication/components/au
 import { OnboardingTopBar } from '@/features/onboarding/components/onboarding-top-bar';
 import { CountrySelectField } from '@/features/onboarding/components/country-select-field';
 import {
-  InfoPill,
-  OnboardingBackdrop,
-  StepHero,
+  JourneyBand,
+  StepHeading,
   SuggestionChip,
 } from '@/features/onboarding/components/onboarding-ui';
 import { useOnboarding } from '@/features/onboarding/hooks/use-onboarding';
 import { createTaxonomyApi } from '@/features/onboarding/services/taxonomy-api';
 import {
-  clearRegistrationName,
-  pendingRegistrationName,
   suggestUsername,
   usernameSuggestions,
-} from '@/features/onboarding/utils/pending-registration';
+} from '@/features/onboarding/utils/username-suggestions';
 import { createProfileApi } from '@/features/profile/services/profile-api';
 import type { UpdateProfileRequest } from '@/features/profile/types/profile-types';
 import type { CountryView } from '@/features/communities/types/community-types';
@@ -55,7 +52,12 @@ const USERNAME_PATTERN = /^[a-z0-9_]{3,20}$/;
 
 type UsernameStatus = 'idle' | 'checking' | 'available' | 'taken' | 'invalid' | 'reserved';
 type Question = 'name' | 'username' | 'origin' | 'current';
-const QUESTIONS: readonly Question[] = ['name', 'username', 'origin', 'current'];
+type Page = 'about' | 'countries';
+const PAGES: readonly Page[] = ['about', 'countries'];
+const PAGE_QUESTIONS: Record<Page, readonly Question[]> = {
+  about: ['name', 'username'],
+  countries: ['origin', 'current'],
+};
 
 export default function OnboardingDetailsScreen() {
   const router = useRouter();
@@ -66,13 +68,13 @@ export default function OnboardingDetailsScreen() {
 
   // Wizard position + direction (for the slide-in animation).
   const [nav, setNav] = useState({ index: 0, dir: 1 });
-  const question = QUESTIONS[nav.index];
+  const page = PAGES[nav.index];
   const [attempted, setAttempted] = useState(false);
 
-  const [displayName, setDisplayName] = useState(
-    profile?.displayName ?? pendingRegistrationName() ?? '',
+  const [displayName, setDisplayName] = useState(profile?.displayName ?? '');
+  const [username, setUsername] = useState(
+    profile?.username ?? suggestUsername(profile?.displayName ?? ''),
   );
-  const [username, setUsername] = useState(profile?.username ?? '');
   const [usernameEdited, setUsernameEdited] = useState(Boolean(profile?.username));
   const [usernameStatus, setUsernameStatus] = useState<UsernameStatus>('idle');
   const [originId, setOriginId] = useState<string | null>(profile?.originCountryId ?? null);
@@ -109,7 +111,7 @@ export default function OnboardingDetailsScreen() {
 
   const isFirstStep = useRef(true);
 
-  // Slide the new question in whenever the step changes.
+  // Slide the new page in whenever the step changes.
   // Skip the animation on the very first mount so the name field is
   // immediately visible and focusable (enter starts at 1).
   useEffect(() => {
@@ -121,16 +123,13 @@ export default function OnboardingDetailsScreen() {
     Animated.timing(enter, { toValue: 1, duration: 260, useNativeDriver: false }).start();
   }, [nav.index, enter]);
 
-  // Focus the text field for the current step after the slide animation
-  // finishes. We use a small timeout (slightly longer than the 260 ms
-  // animation) rather than autoFocus so there is no race with any in-progress
-  // keyboard dismiss from the previous step.
+  // Focus the name field while it is still empty. A short delay (just longer
+  // than the 260 ms slide) rather than autoFocus, so there is no race with a
+  // keyboard still being dismissed.
+  const nameEmpty = useRef(!displayName);
   useEffect(() => {
-    const id = setTimeout(() => {
-      const q = QUESTIONS[nav.index];
-      if (q === 'name') nameRef.current?.focus();
-      else if (q === 'username') usernameRef.current?.focus();
-    }, 300);
+    if (nav.index !== 0 || !nameEmpty.current) return;
+    const id = setTimeout(() => nameRef.current?.focus(), 300);
     return () => clearTimeout(id);
   }, [nav.index]);
 
@@ -167,6 +166,12 @@ export default function OnboardingDetailsScreen() {
     if (debounceRef.current) clearTimeout(debounceRef.current);
   }, []);
 
+  // A username offered from a name we already had (social sign-in) needs checking too.
+  const initialUsername = useRef(username);
+  useEffect(() => {
+    if (initialUsername.current) scheduleCheck(initialUsername.current);
+  }, [scheduleCheck]);
+
   const applyUsername = (value: string, edited: boolean) => {
     setUsername(value);
     setUsernameEdited(edited);
@@ -176,6 +181,14 @@ export default function OnboardingDetailsScreen() {
 
   const handleUsernameChange = (value: string) =>
     applyUsername(value.toLowerCase().replace(/\s+/g, ''), true);
+
+  /** The username follows the name until the user types their own. */
+  const handleNameChange = (value: string) => {
+    setDisplayName(value);
+    if (usernameEdited) return;
+    const suggestion = suggestUsername(value);
+    if (suggestion !== username) applyUsername(suggestion, false);
+  };
 
   const errors: Record<Question, string | null> = {
     name: !displayName.trim()
@@ -201,7 +214,7 @@ export default function OnboardingDetailsScreen() {
     setNav((prev) => ({ index: Math.max(0, prev.index - 1), dir: -1 }));
   }, []);
 
-  // Android hardware back steps through the questions before leaving.
+  // Android hardware back returns to the previous step before leaving.
   useEffect(() => {
     if (nav.index === 0) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -224,12 +237,11 @@ export default function OnboardingDetailsScreen() {
     setSaveError(null);
     try {
       if (Object.keys(patch).length > 0) await updateProfile(patch);
-      clearRegistrationName();
       router.push('/(onboarding)/community-preview' as never);
     } catch (err) {
       if (ApiError.isApiError(err) && err.httpStatus === 409) {
         setUsernameStatus('taken');
-        goTo(QUESTIONS.indexOf('username'));
+        goTo(PAGES.indexOf('about'));
       } else {
         setSaveError(ApiError.isApiError(err) ? err.userMessage : 'Could not save your details. Please try again.');
       }
@@ -240,17 +252,12 @@ export default function OnboardingDetailsScreen() {
 
   function handleContinue() {
     if (saving) return;
-    if (errors[question]) {
+    if (PAGE_QUESTIONS[page].some((q) => errors[q])) {
       setAttempted(true);
       return;
     }
-    if (question === 'name') {
-      // Offer a username derived from the name until the user types their own.
-      const suggestion = suggestUsername(displayName);
-      if (!usernameEdited && suggestion && suggestion !== username) applyUsername(suggestion, false);
-    }
-    if (question === 'username' && usernameStatus === 'checking') return;
-    if (nav.index < QUESTIONS.length - 1) goTo(nav.index + 1);
+    if (page === 'about' && usernameStatus === 'checking') return;
+    if (nav.index < PAGES.length - 1) goTo(nav.index + 1);
     else void save();
   }
 
@@ -259,159 +266,107 @@ export default function OnboardingDetailsScreen() {
   const showError = (q: Question) => (attempted ? errors[q] : null);
 
   let body: React.ReactNode;
-  switch (question) {
-    case 'name':
-      body = (
-        <>
-          <StepHero
-            icon="person"
-            title="What should we call you?"
-            subtitle="This is the name your community will see on your posts and profile."
-          />
-          <AuthField
-            ref={nameRef}
-            label="Your name"
-            icon="person-outline"
-            value={displayName}
-            onChangeText={setDisplayName}
-            autoCapitalize="words"
-            autoComplete="name"
-            maxLength={80}
-            returnKeyType="next"
-            onSubmitEditing={handleContinue}
-            error={showError('name')}
-            hint="Use your real name so friends and family can recognise you."
-          />
-        </>
+  if (page === 'about') {
+    const suggestions = usernameSuggestions(displayName).filter((s) => s !== username);
+    const usernameError =
+      attempted || ['taken', 'reserved', 'invalid'].includes(usernameStatus) ? errors.username : null;
+    const usernameHint =
+      usernameStatus === 'checking' ? (
+        <View style={styles.hintRow}>
+          <ActivityIndicator size="small" color={theme.textSecondary} />
+          <ThemedText style={styles.hint} themeColor="textSecondary">Checking availability…</ThemedText>
+        </View>
+      ) : usernameStatus === 'available' ? (
+        <View style={styles.hintRow}>
+          <Ionicons name="checkmark-circle" size={14} color={theme.success} />
+          <ThemedText style={[styles.hint, { color: theme.success }]}>@{username} is available</ThemedText>
+        </View>
+      ) : (
+        'Lowercase letters, numbers and underscores.'
       );
-      break;
-
-    case 'username': {
-      const suggestions = usernameSuggestions(displayName).filter((s) => s !== username);
-      const usernameError =
-        attempted || ['taken', 'reserved', 'invalid'].includes(usernameStatus) ? errors.username : null;
-      const usernameHint =
-        usernameStatus === 'checking' ? (
-          <View style={styles.hintRow}>
-            <ActivityIndicator size="small" color={theme.textSecondary} />
-            <ThemedText style={styles.hint} themeColor="textSecondary">Checking availability…</ThemedText>
+    body = (
+      <>
+        <StepHeading title="About you" subtitle="How your community will see you." />
+        <AuthField
+          ref={nameRef}
+          label="Your name"
+          value={displayName}
+          onChangeText={handleNameChange}
+          autoCapitalize="words"
+          autoComplete="name"
+          maxLength={80}
+          returnKeyType="next"
+          onSubmitEditing={() => usernameRef.current?.focus()}
+          error={showError('name')}
+        />
+        <AuthField
+          ref={usernameRef}
+          label="Username"
+          value={username}
+          onChangeText={handleUsernameChange}
+          autoCapitalize="none"
+          autoCorrect={false}
+          autoComplete="username"
+          maxLength={20}
+          returnKeyType="go"
+          onSubmitEditing={handleContinue}
+          error={usernameError}
+          hint={usernameHint}
+        />
+        {suggestions.length > 0 ? (
+          <View style={styles.chips}>
+            {suggestions.map((s) => (
+              <SuggestionChip
+                key={s}
+                label={`@${s}`}
+                accessibilityLabel={`Use @${s}`}
+                onPress={() => applyUsername(s, true)}
+              />
+            ))}
           </View>
-        ) : usernameStatus === 'available' ? (
-          <View style={styles.hintRow}>
-            <Ionicons name="checkmark-circle" size={14} color={theme.success} />
-            <ThemedText style={[styles.hint, { color: theme.success }]}>@{username} is available</ThemedText>
-          </View>
-        ) : (
-          'Lowercase letters, numbers and underscores.'
-        );
-      body = (
-        <>
-          <StepHero
-            icon="at"
-            title="Pick your username"
-            subtitle="People can find and mention you with it. You can change it later."
-          />
-          <AuthField
-            ref={usernameRef}
-            label="username"
-            icon="at-outline"
-            value={username}
-            onChangeText={handleUsernameChange}
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="username"
-            maxLength={20}
-            returnKeyType="next"
-            onSubmitEditing={handleContinue}
-            error={usernameError}
-            hint={usernameHint}
-          />
-          {suggestions.length > 0 ? (
-            <View style={styles.suggestions}>
-              <ThemedText style={styles.suggestionsLabel} themeColor="textSecondary">
-                Suggestions
-              </ThemedText>
-              <View style={styles.chips}>
-                {suggestions.map((s) => (
-                  <SuggestionChip
-                    key={s}
-                    label={`@${s}`}
-                    accessibilityLabel={`Use @${s}`}
-                    onPress={() => applyUsername(s, true)}
-                  />
-                ))}
-              </View>
-            </View>
-          ) : null}
-        </>
-      );
-      break;
-    }
-
-    case 'origin':
-      body = (
-        <>
-          <StepHero
-            icon="flag"
-            flag={originCountry?.flagEmoji}
-            title="Where are your roots?"
-            subtitle="We'll connect you with people who share your heritage, language and culture."
-          />
-          <CountrySelectField
-            caption="Country of origin"
-            placeholder="Choose your country of origin"
-            sheetSubtitle="Where your family and roots come from"
-            icon="flag-outline"
-            countries={countries}
-            value={originId}
-            onChange={setOriginId}
-            loading={countriesLoading}
-            loadError={countriesError}
-            onRetry={() => void loadCountries()}
-            error={showError('origin')}
-          />
-        </>
-      );
-      break;
-
-    case 'current':
-      body = (
-        <>
-          <StepHero
-            icon="home"
-            flag={currentCountry?.flagEmoji}
-            title="Where do you live now?"
-            subtitle="Together with your roots, this finds your home community nearby."
-          />
-          {originCountry ? (
-            <InfoPill icon="flag-outline">
-              Your roots: {originCountry.flagEmoji ? `${originCountry.flagEmoji} ` : ''}{originCountry.name}
-            </InfoPill>
-          ) : null}
-          <CountrySelectField
-            caption="Where you live now"
-            placeholder="Choose your current country"
-            sheetSubtitle="The country you call home today"
-            icon="home-outline"
-            countries={countries}
-            value={currentId}
-            onChange={setCurrentId}
-            loading={countriesLoading}
-            loadError={countriesError}
-            onRetry={() => void loadCountries()}
-            error={showError('current')}
-          />
-        </>
-      );
-      break;
+        ) : null}
+      </>
+    );
+  } else {
+    body = (
+      <>
+        <StepHeading title="Your two countries" subtitle="Together they find your home community." />
+        <JourneyBand originFlag={originCountry?.flagEmoji} currentFlag={currentCountry?.flagEmoji} />
+        <CountrySelectField
+          caption="I’m from"
+          placeholder="Choose your country of origin"
+          sheetSubtitle="Where your family and roots come from"
+          icon="flag-outline"
+          countries={countries}
+          value={originId}
+          onChange={setOriginId}
+          loading={countriesLoading}
+          loadError={countriesError}
+          onRetry={() => void loadCountries()}
+          error={showError('origin')}
+        />
+        <CountrySelectField
+          caption="I live in"
+          placeholder="Choose your current country"
+          sheetSubtitle="The country you call home today"
+          icon="home-outline"
+          countries={countries}
+          value={currentId}
+          onChange={setCurrentId}
+          loading={countriesLoading}
+          loadError={countriesError}
+          onRetry={() => void loadCountries()}
+          error={showError('current')}
+        />
+      </>
+    );
   }
 
-  const isLast = nav.index === QUESTIONS.length - 1;
+  const isLast = nav.index === PAGES.length - 1;
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.background }]}>
+    <View style={[styles.root, { backgroundColor: theme.canvas }]}>
       <StatusBar style="auto" />
-      <OnboardingBackdrop />
       <SafeAreaView style={styles.flex}>
         <OnboardingTopBar step={nav.index} onBack={nav.index > 0 ? goBack : undefined} />
         <KeyboardAvoidingView
@@ -423,7 +378,7 @@ export default function OnboardingDetailsScreen() {
             showsVerticalScrollIndicator={false}>
             {saveError ? <ErrorBanner message={saveError} onDismiss={() => setSaveError(null)} /> : null}
             <Animated.View
-              key={question}
+              key={page}
               style={[
                 styles.step,
                 {
@@ -443,23 +398,23 @@ export default function OnboardingDetailsScreen() {
           </ScrollView>
 
           <View style={styles.footer}>
+            {isLast ? (
+              <ThemedText style={styles.note} themeColor="textTertiary">
+                If you move, your home community can change once every 30 days.
+              </ThemedText>
+            ) : null}
             <PrimaryButton
               label="Continue"
               onPress={handleContinue}
               loading={saving}
-              disabled={saving || (question === 'username' && usernameStatus === 'checking')}
+              disabled={saving || (page === 'about' && usernameStatus === 'checking')}
               style={authStyles.cta}
             />
-            <View style={styles.noteRow}>
-              <Ionicons
-                name={isLast ? 'lock-closed-outline' : 'create-outline'}
-                size={14}
-                color={theme.textSecondary}
-              />
-              <ThemedText style={styles.note} themeColor="textSecondary">
-                {isLast ? 'Your details are only used to find your community' : 'You can update these details later'}
+            {isLast ? null : (
+              <ThemedText style={styles.note} themeColor="textTertiary">
+                You can change both later.
               </ThemedText>
-            </View>
+            )}
           </View>
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -473,18 +428,16 @@ const styles = StyleSheet.create({
   scroll: {
     flexGrow: 1,
     paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.five,
+    paddingTop: Spacing.three,
     paddingBottom: Spacing.four,
     gap: Spacing.three,
     width: '100%',
     maxWidth: 480,
     alignSelf: 'center',
   },
-  step: { gap: Spacing.four },
+  step: { gap: Spacing.four - 4 },
   hintRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 2 },
   hint: { fontSize: 12, lineHeight: 16 },
-  suggestions: { gap: Spacing.two },
-  suggestionsLabel: { fontSize: 13, fontWeight: '600' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
   footer: {
     paddingHorizontal: Spacing.four,
@@ -495,6 +448,5 @@ const styles = StyleSheet.create({
     maxWidth: 480,
     alignSelf: 'center',
   },
-  noteRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  note: { fontSize: 13, lineHeight: 18 },
+  note: { fontSize: 13, lineHeight: 18, textAlign: 'center' },
 });

@@ -1,60 +1,67 @@
 /**
- * Visual building blocks shared by the onboarding screens: the soft brand
- * gradient behind the header, the per-step hero (icon or flag, title,
- * subtitle) and tappable suggestion chips.
+ * Visual building blocks shared by the onboarding screens: the step heading,
+ * the roots-to-now journey band and tappable suggestion chips.
  */
 
 import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
+import Svg, { Path } from 'react-native-svg';
 
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
-import { BorderRadius, Spacing } from '@/shared/theme/spacing';
-import { StaticColors } from '@/constants/theme';
+import { BorderRadius, Elevation, Spacing } from '@/shared/theme/spacing';
 
-type IconName = React.ComponentProps<typeof Ionicons>['name'];
-
-/** Brand-tinted wash that fades into the page behind the onboarding header. */
-export function OnboardingBackdrop({ height = 300 }: { height?: number }) {
-  const theme = useTheme();
+export function StepHeading({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
-    <LinearGradient
-      pointerEvents="none"
-      colors={[theme.primarySurface, theme.background]}
-      style={[styles.backdrop, { height }]}
-    />
+    <View style={styles.heading}>
+      <ThemedText style={styles.title} accessibilityRole="header">{title}</ThemedText>
+      {subtitle ? (
+        <ThemedText style={styles.subtitle} themeColor="textSecondary">{subtitle}</ThemedText>
+      ) : null}
+    </View>
   );
 }
 
-/** Large icon (or flag) badge with the step's question and explanation. */
-export function StepHero({
-  icon,
-  flag,
-  title,
-  subtitle,
+function Stop({ flag, caption }: { flag: string | null | undefined; caption: string }) {
+  const theme = useTheme();
+  return (
+    <View style={styles.stop}>
+      <View style={[styles.disc, { backgroundColor: theme.surfaceRaised }]}>
+        <ThemedText style={styles.discFlag}>{flag ?? '🌍'}</ThemedText>
+      </View>
+      <ThemedText style={styles.stopCaption} themeColor="textSecondary">{caption}</ThemedText>
+    </View>
+  );
+}
+
+/** The two chosen countries joined by a travel arc. Decorative: the fields say the same. */
+export function JourneyBand({
+  originFlag,
+  currentFlag,
 }: {
-  icon: IconName;
-  /** When set, the badge shows this flag emoji instead of the icon. */
-  flag?: string | null;
-  title: string;
-  subtitle: string;
+  originFlag: string | null | undefined;
+  currentFlag: string | null | undefined;
 }) {
   const theme = useTheme();
   return (
-    <View style={styles.hero}>
-      <View style={[styles.badgeRing, { backgroundColor: theme.primarySurface }]}>
-        <View style={[styles.badge, { backgroundColor: flag ? theme.background : theme.primary }]}>
-          {flag ? (
-            <ThemedText style={styles.badgeFlag}>{flag}</ThemedText>
-          ) : (
-            <Ionicons name={icon} size={30} color={StaticColors.white} />
-          )}
-        </View>
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[styles.band, { backgroundColor: theme.primarySurface }]}>
+      <Stop flag={originFlag} caption="Roots" />
+      <View style={styles.arc}>
+        <Svg width="100%" height={44} viewBox="0 0 170 44" preserveAspectRatio="none">
+          <Path
+            d="M2 42C45 -10 125 -10 168 42"
+            fill="none"
+            stroke={theme.primary}
+            strokeWidth={2}
+            strokeDasharray="2 6"
+            strokeLinecap="round"
+          />
+        </Svg>
       </View>
-      <ThemedText style={styles.title} accessibilityRole="header">{title}</ThemedText>
-      <ThemedText style={styles.subtitle} themeColor="textSecondary">{subtitle}</ThemedText>
+      <Stop flag={currentFlag} caption="Now" />
     </View>
   );
 }
@@ -76,51 +83,39 @@ export function SuggestionChip({
       accessibilityLabel={accessibilityLabel ?? label}
       style={({ pressed }) => [
         styles.chip,
-        { backgroundColor: pressed ? theme.primarySurface : theme.background, borderColor: theme.primaryLight },
+        { backgroundColor: pressed ? theme.primarySurface : theme.canvas, borderColor: theme.border },
       ]}>
-      <ThemedText style={[styles.chipText, { color: theme.primary }]}>{label}</ThemedText>
+      <ThemedText style={styles.chipText}>{label}</ThemedText>
     </Pressable>
   );
 }
 
-/** Small rounded pill with a leading icon, e.g. "Your roots: 🇪🇹 Ethiopia". */
-export function InfoPill({ icon, children }: { icon: IconName; children: React.ReactNode }) {
-  const theme = useTheme();
-  return (
-    <View style={[styles.pill, { backgroundColor: theme.backgroundElement }]}>
-      <Ionicons name={icon} size={14} color={theme.textSecondary} />
-      <ThemedText style={styles.pillText} themeColor="textSecondary" numberOfLines={1}>
-        {children}
-      </ThemedText>
-    </View>
-  );
-}
-
-const BADGE = 72;
+const DISC = 64;
 
 const styles = StyleSheet.create({
-  backdrop: { position: 'absolute', top: 0, left: 0, right: 0 },
-
-  hero: { gap: Spacing.two },
-  badgeRing: {
-    width: BADGE + 16,
-    height: BADGE + 16,
-    borderRadius: (BADGE + 16) / 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: Spacing.two,
-  },
-  badge: {
-    width: BADGE,
-    height: BADGE,
-    borderRadius: BADGE / 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  badgeFlag: { fontSize: 44, lineHeight: 54 },
+  heading: { gap: Spacing.two },
   title: { fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6 },
   subtitle: { fontSize: 15, lineHeight: 22 },
+
+  band: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: BorderRadius.xl,
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.four,
+  },
+  stop: { alignItems: 'center', gap: Spacing.two, width: DISC },
+  disc: {
+    width: DISC,
+    height: DISC,
+    borderRadius: DISC / 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...Elevation[2],
+  },
+  discFlag: { fontSize: 32, lineHeight: 42 },
+  stopCaption: { fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  arc: { flex: 1, marginBottom: Spacing.five },
 
   chip: {
     borderWidth: 1,
@@ -128,17 +123,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: 7,
   },
-  chipText: { fontSize: 14, lineHeight: 18, fontWeight: '600' },
-
-  pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 6,
-    paddingHorizontal: Spacing.three - 4,
-    paddingVertical: 6,
-    borderRadius: BorderRadius.full,
-    maxWidth: '100%',
-  },
-  pillText: { fontSize: 13, lineHeight: 18, fontWeight: '600', flexShrink: 1 },
+  chipText: { fontSize: 13, lineHeight: 18, fontWeight: '600' },
 });

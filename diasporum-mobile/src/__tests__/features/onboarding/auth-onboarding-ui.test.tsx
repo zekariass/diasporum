@@ -1,7 +1,7 @@
 /**
- * Redesigned auth + onboarding screens against mocked auth flow, session
- * and API client: register → auto sign-in, login, the step-by-step
- * onboarding (name → username → origin → home → community) and completion.
+ * Auth + onboarding screens against mocked auth flow, session and API client:
+ * welcome, register → verify email, login, the three onboarding steps
+ * (about you → your two countries → your community) and completion.
  */
 
 import React from "react";
@@ -14,12 +14,8 @@ import WelcomeScreen from "@/app/(auth)/welcome";
 import DetailsScreen from "@/app/(onboarding)/details";
 import CommunityPreviewScreen from "@/app/(onboarding)/community-preview";
 import CompleteScreen from "@/app/(onboarding)/complete";
+import VerifyEmailScreen from "@/app/(auth)/verify-email";
 import { StepIndicator } from "@/features/onboarding/components/onboarding-top-bar";
-import {
-  clearRegistrationName,
-  pendingRegistrationName,
-  rememberRegistrationName,
-} from "@/features/onboarding/utils/pending-registration";
 import { ApiError } from "@/core/api/api-error";
 
 const mockRouter = {
@@ -50,17 +46,24 @@ jest.mock("@/global.css", () => ({}));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
-  router: mockRouter,
+  get router() {
+    return mockRouter;
+  },
   useLocalSearchParams: () => mockParams,
 }));
 jest.mock("@/features/authentication/hooks/use-auth-flow", () => ({
   useAuthFlow: () => mockFlow,
 }));
+jest.mock("@/core/auth/auth-provider", () => ({ useAuth: () => ({}) }));
+jest.mock("@/core/api/api-client", () => ({ createApiClient: () => ({}) }));
+jest.mock("@/features/authentication/services/auth-api", () => ({
+  createAuthApi: () => ({ verifyEmail: jest.fn(), resendVerification: jest.fn() }),
+}));
 jest.mock("@/features/authentication/services/provider-signin", () => ({
   isAppleSignInAvailable: async () => false,
 }));
 jest.mock("@/core/session/session-provider", () => ({
-  useSession: () => ({ apiClient: mockClient, refresh: mockRefresh }),
+  useSession: () => ({ apiClient: mockClient, refresh: mockRefresh, session: { profile: mockProfile } }),
 }));
 jest.mock("@/features/onboarding/hooks/use-onboarding", () => ({
   useOnboarding: () => ({
@@ -91,45 +94,54 @@ beforeEach(() => {
   mockParams = {};
   mockProfile = null;
   mockFlow.state = { isLoading: false, error: null };
-  clearRegistrationName();
 });
 
 describe("Welcome", () => {
-  it("routes to register and login", async () => {
+  it("offers email, Google and log in", async () => {
     await wrap(<WelcomeScreen />);
-    expect(screen.getByText(/Your world\./)).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("Create account"));
+    expect(screen.getByText(/Find your people/)).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Sign up with email"));
     expect(mockRouter.push).toHaveBeenCalledWith("/(auth)/register");
-    await fireEvent.press(screen.getByLabelText("Log in"));
+    await fireEvent.press(screen.getByLabelText("Already have an account? Log in"));
     expect(mockRouter.push).toHaveBeenCalledWith("/(auth)/login");
     await fireEvent.press(screen.getByLabelText("Continue with Google"));
     expect(mockFlow.loginWithGoogle).toHaveBeenCalled();
   });
+
+  it("keeps the example communities away from screen readers", async () => {
+    await wrap(<WelcomeScreen />);
+    expect(screen.queryByText("Ethiopians in the UK")).toBeNull();
+    expect(screen.getByText("Ethiopians in the UK", { includeHiddenElements: true })).toBeTruthy();
+  });
 });
 
 describe("Register", () => {
-  async function fill(name: string, email: string, password: string) {
-    await fireEvent.changeText(screen.getByLabelText("Full name"), name);
+  async function fill(email: string, password: string) {
     await fireEvent.changeText(screen.getByLabelText("Email address"), email);
     await fireEvent.changeText(screen.getByLabelText("Password"), password);
   }
 
+  it("asks only for an email and a password", async () => {
+    await wrap(<RegisterScreen />);
+    expect(screen.queryByLabelText("Full name")).toBeNull();
+    expect(screen.queryByLabelText("Continue with Google")).toBeNull();
+  });
+
   it("blocks weak passwords and shows the checklist state", async () => {
     await wrap(<RegisterScreen />);
-    await fill("Abel Tesfaye", "abel@example.com", "password");
+    await fill("abel@example.com", "password");
     await fireEvent.press(screen.getByLabelText("Create account"));
     expect(mockFlow.register).not.toHaveBeenCalled();
     expect(screen.getByLabelText("A number: not met")).toBeTruthy();
     expect(screen.getByLabelText("A letter: met")).toBeTruthy();
   });
 
-  it("registers, remembers the name and asks the user to verify their email", async () => {
+  it("registers and asks the user to verify their email", async () => {
     mockFlow.register.mockResolvedValue(true);
     await wrap(<RegisterScreen />);
-    await fill("Abel Tesfaye", " abel@example.com ", "secret123");
+    await fill(" abel@example.com ", "secret123");
     await fireEvent.press(screen.getByLabelText("Create account"));
     expect(mockFlow.register).toHaveBeenCalledWith(" abel@example.com ", "secret123");
-    expect(pendingRegistrationName()).toBe("Abel Tesfaye");
     // Email verification is mandatory: no automatic sign-in.
     expect(mockFlow.loginWithPassword).not.toHaveBeenCalled();
     expect(mockRouter.replace).toHaveBeenCalledWith({
@@ -141,9 +153,20 @@ describe("Register", () => {
   it("stays on the form when registration fails", async () => {
     mockFlow.register.mockResolvedValue(false);
     await wrap(<RegisterScreen />);
-    await fill("Abel", "abel@example.com", "secret123");
+    await fill("abel@example.com", "secret123");
     await fireEvent.press(screen.getByLabelText("Create account"));
     expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("Verify email", () => {
+  it("leads to log in once the link has been opened", async () => {
+    mockParams = { email: "abel@example.com" };
+    await wrap(<VerifyEmailScreen />);
+    expect(screen.getByText(/abel@example.com/)).toBeTruthy();
+    expect(screen.getByLabelText("Resend email")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("I\u2019ve verified \u2014 log in"));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/(auth)/login");
   });
 });
 
@@ -175,7 +198,7 @@ describe("Login", () => {
   });
 });
 
-describe("Onboarding details wizard (steps 1-4)", () => {
+describe("Onboarding details (steps 1-2)", () => {
   beforeEach(() => {
     mockClient.get.mockImplementation(async (path: string) => {
       if (path.includes("/countries")) return { items: COUNTRIES };
@@ -187,57 +210,56 @@ describe("Onboarding details wizard (steps 1-4)", () => {
     });
   });
 
-  const step = (n: number, label: string) => screen.getByLabelText(`Step ${n} of 5: ${label}`);
+  const step = (n: number, label: string) => screen.getByLabelText(`Step ${n} of 3: ${label}`);
   const pressContinue = () => fireEvent.press(screen.getByLabelText("Continue"));
   const waitAvailable = (username: string) =>
     waitFor(() => expect(screen.getByText(`@${username} is available`)).toBeTruthy(), { timeout: 2000 });
+  const choose = async (field: string, country: string) => {
+    await fireEvent.press(screen.getByLabelText(`${field}: not selected`));
+    await fireEvent.press(await screen.findByText(country));
+  };
 
-  it("asks one question per screen and saves everything in one PATCH at the end", async () => {
-    rememberRegistrationName("Abel Tesfaye");
+  it("asks name and username, then both countries, and saves them in one PATCH", async () => {
     mockUpdateProfile.mockResolvedValue(undefined);
     await wrap(<DetailsScreen />);
     await waitFor(() => expect(mockClient.get).toHaveBeenCalled());
 
-    // 1 — name (prefilled from registration); nothing else on screen.
-    expect(step(1, "Your name")).toBeTruthy();
-    expect(screen.getByLabelText("Your name").props.value).toBe("Abel Tesfaye");
-    expect(screen.queryByLabelText("username")).toBeNull();
+    // 1 — the username follows the name, with alternative chips.
+    expect(step(1, "About you")).toBeTruthy();
     expect(screen.queryByLabelText("Go back")).toBeNull();
-    await pressContinue();
-
-    // 2 — username, suggested from the name, with alternative chips.
-    expect(step(2, "Your username")).toBeTruthy();
-    expect(screen.getByLabelText("username").props.value).toBe("abel_tesfaye");
-    expect(screen.queryByLabelText("Your name")).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText("Your name"), "Abel Tesfaye");
+    expect(screen.getByLabelText("Username").props.value).toBe("abel_tesfaye");
     await waitAvailable("abel_tesfaye");
     await fireEvent.press(screen.getByLabelText("Use @abeltesfaye"));
-    expect(screen.getByLabelText("username").props.value).toBe("abeltesfaye");
     await waitAvailable("abeltesfaye");
+    // A username the user picked no longer follows the name.
+    await fireEvent.changeText(screen.getByLabelText("Your name"), "Abel T Tesfaye");
+    expect(screen.getByLabelText("Username").props.value).toBe("abeltesfaye");
     await pressContinue();
 
-    // 3 — country of origin via the bottom sheet.
-    expect(step(3, "Your roots")).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("Country of origin: not selected"));
-    await fireEvent.press(await screen.findByText("Ethiopia"));
-    await pressContinue();
-
-    // 4 — where you live now, with the chosen roots shown as context.
-    expect(step(4, "Where you live")).toBeTruthy();
-    expect(screen.getByText(/Your roots: .*Ethiopia/)).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("Where you live now: not selected"));
-    await fireEvent.press(await screen.findByText("United Kingdom"));
+    // 2 — both countries on one screen.
+    expect(step(2, "Your countries")).toBeTruthy();
+    expect(screen.getByText(/once every 30 days/)).toBeTruthy();
+    await choose("I\u2019m from", "Ethiopia");
+    await choose("I live in", "United Kingdom");
     expect(mockUpdateProfile).not.toHaveBeenCalled();
     await pressContinue();
 
     expect(mockUpdateProfile).toHaveBeenCalledTimes(1);
     expect(mockUpdateProfile).toHaveBeenCalledWith({
-      displayName: "Abel Tesfaye",
+      displayName: "Abel T Tesfaye",
       username: "abeltesfaye",
       originCountryId: "et",
       currentCountryId: "gb",
     });
     expect(mockRouter.push).toHaveBeenCalledWith("/(onboarding)/community-preview");
-    expect(pendingRegistrationName()).toBeNull();
+  });
+
+  it("offers and checks a username for a name that is already known", async () => {
+    mockProfile = { displayName: "Abel Tesfaye", username: null, originCountryId: null, currentCountryId: null };
+    await wrap(<DetailsScreen />);
+    expect(screen.getByLabelText("Username").props.value).toBe("abel_tesfaye");
+    await waitAvailable("abel_tesfaye");
   });
 
   it("blocks each step until it is answered and goes back without losing answers", async () => {
@@ -246,22 +268,21 @@ describe("Onboarding details wizard (steps 1-4)", () => {
 
     await pressContinue();
     expect(screen.getByText("Tell us what to call you.")).toBeTruthy();
-    expect(step(1, "Your name")).toBeTruthy();
+    expect(screen.getByText("Choose a username.")).toBeTruthy();
+    expect(step(1, "About you")).toBeTruthy();
 
     await fireEvent.changeText(screen.getByLabelText("Your name"), "Abel Tesfaye");
-    await pressContinue();
     await waitAvailable("abel_tesfaye");
     await pressContinue();
 
     await pressContinue();
     expect(screen.getByText("Select your country of origin.")).toBeTruthy();
-    expect(step(3, "Your roots")).toBeTruthy();
+    expect(screen.getByText("Select where you live now.")).toBeTruthy();
+    expect(step(2, "Your countries")).toBeTruthy();
 
     await fireEvent.press(screen.getByLabelText("Go back"));
-    expect(step(2, "Your username")).toBeTruthy();
-    expect(screen.getByLabelText("username").props.value).toBe("abel_tesfaye");
-    await fireEvent.press(screen.getByLabelText("Go back"));
     expect(screen.getByLabelText("Your name").props.value).toBe("Abel Tesfaye");
+    expect(screen.getByLabelText("Username").props.value).toBe("abel_tesfaye");
     expect(mockUpdateProfile).not.toHaveBeenCalled();
   });
 
@@ -270,9 +291,8 @@ describe("Onboarding details wizard (steps 1-4)", () => {
     await wrap(<DetailsScreen />);
     await waitFor(() => expect(mockClient.get).toHaveBeenCalled());
     await pressContinue();
-    await pressContinue();
 
-    await fireEvent.press(screen.getByLabelText("Country of origin: not selected"));
+    await fireEvent.press(screen.getByLabelText("I\u2019m from: not selected"));
     await fireEvent.changeText(screen.getByLabelText("Search country"), "british");
     expect(screen.getByText("United Kingdom")).toBeTruthy();
     expect(screen.queryByText("Ethiopia")).toBeNull();
@@ -282,9 +302,9 @@ describe("Onboarding details wizard (steps 1-4)", () => {
 
     await fireEvent.changeText(screen.getByLabelText("Search country"), "eth");
     await fireEvent.press(screen.getByText("Ethiopia"));
-    expect(screen.getByLabelText("Country of origin: Ethiopia")).toBeTruthy();
+    expect(screen.getByLabelText("I\u2019m from: Ethiopia")).toBeTruthy();
 
-    await fireEvent.press(screen.getByLabelText("Country of origin: Ethiopia"));
+    await fireEvent.press(screen.getByLabelText("I\u2019m from: Ethiopia"));
     expect(screen.getByText("Your selection")).toBeTruthy();
     expect(screen.getByLabelText("Search country").props.value).toBe("");
   });
@@ -295,31 +315,30 @@ describe("Onboarding details wizard (steps 1-4)", () => {
     };
     await wrap(<DetailsScreen />);
     await waitFor(() => expect(mockClient.get).toHaveBeenCalled());
-    for (let i = 0; i < 4; i++) await pressContinue();
+    await pressContinue();
+    await pressContinue();
     expect(mockUpdateProfile).not.toHaveBeenCalled();
     expect(mockRouter.push).toHaveBeenCalledWith("/(onboarding)/community-preview");
   });
 
-  it("returns to the username step when the save reports it was taken", async () => {
+  it("returns to the first step when the save reports the username was taken", async () => {
     mockProfile = { displayName: "Abel", username: null, originCountryId: "et", currentCountryId: "gb" };
     mockUpdateProfile.mockRejectedValue(
       ApiError.fromHttpResponse(409, { code: "USERNAME_TAKEN", message: "taken" }),
     );
     await wrap(<DetailsScreen />);
     await waitFor(() => expect(mockClient.get).toHaveBeenCalled());
-    await pressContinue();
-    await fireEvent.changeText(screen.getByLabelText("username"), "abel_t");
+    await fireEvent.changeText(screen.getByLabelText("Username"), "abel_t");
     await waitAvailable("abel_t");
-    await pressContinue();
     await pressContinue();
     await pressContinue();
 
     expect(await screen.findByText("This username is taken.")).toBeTruthy();
-    expect(step(2, "Your username")).toBeTruthy();
+    expect(step(1, "About you")).toBeTruthy();
   });
 });
 
-describe("Onboarding community (step 5)", () => {
+describe("Onboarding community (step 3)", () => {
   it("shows the home community and continues to completion", async () => {
     mockClient.get.mockResolvedValue({
       community: {
@@ -336,7 +355,7 @@ describe("Onboarding community (step 5)", () => {
     await fireEvent.press(screen.getByLabelText("Join community"));
     expect(mockRouter.push).toHaveBeenCalledWith({
       pathname: "/(onboarding)/complete",
-      params: { dest: "GB" },
+      params: { dest: "GB", from: "🇪🇹", to: "🇬🇧" },
     });
   });
 
@@ -344,15 +363,22 @@ describe("Onboarding community (step 5)", () => {
     mockClient.get.mockImplementation(async (path: string) => {
       if (path === "/api/v1/me/community-preview")
         throw ApiError.fromHttpResponse(404, { code: "COMMUNITY_NOT_FOUND" });
-      return { items: [{ id: "c9", name: "Ethiopians in Germany", description: null, active: true }] };
+      if (path.includes("/countries")) return { items: COUNTRIES };
+      return {
+        items: [
+          { id: "c9", name: "Ethiopians in Germany", originCountryId: "et", destinationCountryId: "de", description: null, active: true },
+        ],
+      };
     });
+    mockProfile = { originCountryId: "et", currentCountryId: "gb" };
     mockClient.post.mockResolvedValue(undefined);
     mockRefresh.mockResolvedValue(undefined);
     await wrap(<CommunityPreviewScreen />);
-    expect(await screen.findByText("No community for you here yet")).toBeTruthy();
+    expect(await screen.findByText("Yours isn\u2019t open yet")).toBeTruthy();
     expect(screen.getByLabelText("Start reading").props.accessibilityState.disabled).toBe(true);
 
-    await fireEvent.press(await screen.findByLabelText("Ethiopians in Germany"));
+    expect(await screen.findByText("Your roots: Ethiopia")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Ethiopians in Germany"));
     await fireEvent.press(screen.getByLabelText("Start reading"));
     await waitFor(() =>
       expect(mockClient.post).toHaveBeenCalledWith(
@@ -370,24 +396,35 @@ describe("Onboarding community (step 5)", () => {
       return { items: [] };
     });
     await wrap(<CommunityPreviewScreen />);
-    expect(await screen.findByText("No community for you here yet")).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("Edit my details"));
+    expect(await screen.findByText("Yours isn\u2019t open yet")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Change my countries"));
     expect(mockRouter.replace).toHaveBeenCalledWith("/(onboarding)/details");
   });
 });
 
 describe("Onboarding completion", () => {
-  it("joins on mount and lands in the app or Edit profile", async () => {
+  beforeEach(() => {
     mockClient.post.mockResolvedValue({
       membership: {},
       community: { id: "c1", name: "Ethiopians in the United Kingdom" },
     });
     mockRefresh.mockResolvedValue(undefined);
-    await wrap(<CompleteScreen />);
-    expect(await screen.findByText(/right place/)).toBeTruthy();
-    expect(mockClient.post).toHaveBeenCalledTimes(1);
+  });
 
-    await fireEvent.press(screen.getByLabelText("Personalise my profile"));
+  it("joins on mount and shows both countries", async () => {
+    mockParams = { from: "🇪🇹", to: "🇬🇧" };
+    await wrap(<CompleteScreen />);
+    expect(await screen.findByText("You're in!")).toBeTruthy();
+    expect(screen.getByText("🇪🇹")).toBeTruthy();
+    expect(screen.getByText("🇬🇧")).toBeTruthy();
+    expect(mockClient.post).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByLabelText("Explore my community"));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/(tabs)");
+  });
+
+  it("can go straight to Edit profile", async () => {
+    await wrap(<CompleteScreen />);
+    await fireEvent.press(await screen.findByLabelText("Add a photo and bio"));
     expect(mockRefresh).toHaveBeenCalled();
     expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/profile/edit");
   });
@@ -395,7 +432,7 @@ describe("Onboarding completion", () => {
 
 describe("StepIndicator", () => {
   it("announces the current step", async () => {
-    await render(<StepIndicator current={4} />);
-    expect(screen.getByLabelText("Step 5 of 5: Your community")).toBeTruthy();
+    await render(<StepIndicator current={2} />);
+    expect(screen.getByLabelText("Step 3 of 3: Your community")).toBeTruthy();
   });
 });

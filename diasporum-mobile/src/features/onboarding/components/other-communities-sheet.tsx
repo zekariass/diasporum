@@ -16,6 +16,7 @@ import { useSession } from '@/core/session/session-provider';
 import { ApiError } from '@/core/api/api-error';
 import { createCommunityApi } from '@/features/communities/services/community-api';
 import type { CommunityView } from '@/features/communities/types/community-types';
+import { useCountriesById } from '../hooks/use-countries-by-id';
 import { byRelevance, listedCommunities } from '../utils/starting-communities';
 import { CommunityChoiceList } from './community-choice-list';
 import { CommunitySearchField } from './community-search-field';
@@ -40,6 +41,7 @@ export function OtherCommunitiesSheet({
   const [items, setItems] = useState<CommunityView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const countries = useCountriesById(apiClient);
 
   const load = useCallback(async () => {
     setError(null);
@@ -61,11 +63,15 @@ export function OtherCommunitiesSheet({
       visible={visible}
       title="Add other communities"
       onClose={onClose}
-      footer={<PrimaryButton label="Done" onPress={onClose} />}
+      footer={
+        <PrimaryButton
+          label={chosen.length === 0 ? 'Done' : `Add ${chosen.length} ${chosen.length === 1 ? 'community' : 'communities'}`}
+          onPress={onClose}
+        />
+      }
     >
       <ThemedText style={styles.intro} themeColor="textSecondary">
-        Your home community is chosen from your countries. Tick any others you want to
-        follow too: reading and replying are free, posting there needs Premium.
+        Free to read and reply. Posting there needs Premium.
       </ThemedText>
       {error ? (
         <View style={styles.state}>
@@ -89,6 +95,8 @@ export function OtherCommunitiesSheet({
             items={listedCommunities(items, chosen, query, session?.profile)}
             chosen={chosen}
             onToggle={onToggle}
+            countries={countries}
+            member={session?.profile}
           />
           {listedCommunities(items, chosen, query, session?.profile).length === 0 ? (
             <ThemedText themeColor="textSecondary" style={styles.center}>

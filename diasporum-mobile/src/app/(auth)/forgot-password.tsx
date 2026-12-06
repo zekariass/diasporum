@@ -55,6 +55,7 @@ export default function ForgotPasswordScreen() {
         <View style={styles.sent}>
           <StatusIllustration icon="mail-unread-outline" />
           <AuthHeading
+            centered
             title="Check your inbox"
             subtitle={`If an account exists for ${email.trim()}, a reset link is on its way. Open it on this device.`}
           />
@@ -70,7 +71,6 @@ export default function ForgotPasswordScreen() {
           <View style={authStyles.form}>
             <AuthField
               label="Email address"
-              icon="mail-outline"
               value={email}
               onChangeText={setEmail}
               autoCapitalize="none"

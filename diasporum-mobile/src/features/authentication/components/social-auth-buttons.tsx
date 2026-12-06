@@ -31,12 +31,14 @@ function SocialButton({
   onPress,
 }: {
   provider: 'apple' | 'google';
+  /** Shares a row, so shows the provider name alone. */
   compact: boolean;
   disabled?: boolean;
   onPress: () => void;
 }) {
   const theme = useTheme();
-  const label = `Continue with ${provider === 'apple' ? 'Apple' : 'Google'}`;
+  const name = provider === 'apple' ? 'Apple' : 'Google';
+  const label = `Continue with ${name}`;
   return (
     <Pressable
       onPress={onPress}
@@ -47,19 +49,17 @@ function SocialButton({
       style={({ pressed }) => [
         styles.button,
         compact ? styles.compact : styles.full,
-        { borderColor: theme.border, backgroundColor: theme.background },
+        { borderColor: theme.border, backgroundColor: theme.canvas },
         pressed && { backgroundColor: theme.backgroundElement },
         disabled && styles.disabled,
       ]}>
       {provider === 'apple' ? (
-        <Ionicons name="logo-apple" size={compact ? 17 : 20} color={theme.text} />
+        <Ionicons name="logo-apple" size={18} color={theme.text} />
       ) : (
-        <GoogleGlyph size={compact ? 15 : 18} />
+        <GoogleGlyph size={18} />
       )}
-      <ThemedText
-        numberOfLines={1}
-        style={[styles.label, compact && styles.labelCompact]}>
-        {label}
+      <ThemedText numberOfLines={1} style={styles.label}>
+        {compact ? name : label}
       </ThemedText>
     </Pressable>
   );
@@ -76,20 +76,21 @@ export function SocialAuthButtons({
   onApple: () => void;
   onGoogle: () => void;
   disabled?: boolean;
-  /** Side-by-side small buttons (welcome screen). */
+  /** Side by side (welcome screen); a lone button keeps its full wording. */
   compact?: boolean;
 }) {
+  const shared = compact && appleAvailable;
   return (
-    <View style={compact ? styles.row : styles.column}>
+    <View style={shared ? styles.row : styles.column}>
       {appleAvailable ? (
-        <SocialButton provider="apple" compact={compact} disabled={disabled} onPress={onApple} />
+        <SocialButton provider="apple" compact={shared} disabled={disabled} onPress={onApple} />
       ) : null}
-      <SocialButton provider="google" compact={compact} disabled={disabled} onPress={onGoogle} />
+      <SocialButton provider="google" compact={shared} disabled={disabled} onPress={onGoogle} />
     </View>
   );
 }
 
-export function OrDivider({ label = 'or continue with' }: { label?: string }) {
+export function OrDivider({ label = 'or' }: { label?: string }) {
   const theme = useTheme();
   return (
     <View style={styles.dividerRow} accessibilityElementsHidden importantForAccessibility="no">
@@ -108,13 +109,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderRadius: BorderRadius.md,
+    borderRadius: BorderRadius.full,
+    minHeight: 52,
+    gap: 10,
   },
-  full: { minHeight: 50, gap: Spacing.three, paddingHorizontal: Spacing.three },
-  compact: { flex: 1, minHeight: 42, gap: 6, paddingHorizontal: Spacing.two },
+  full: { paddingHorizontal: Spacing.three },
+  compact: { flex: 1, paddingHorizontal: Spacing.two },
   disabled: { opacity: 0.55 },
-  label: { fontSize: 15, fontWeight: '600' },
-  labelCompact: { fontSize: 12, flexShrink: 1 },
+  label: { fontSize: 15, fontWeight: '600', flexShrink: 1 },
   dividerRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
   line: { flex: 1, height: StyleSheet.hairlineWidth },
   dividerText: { fontSize: 13, fontWeight: '500' },

@@ -63,6 +63,7 @@ export default function ResetPasswordScreen() {
       <AuthScreen onBack={toLogin}>
         <StatusIllustration icon="link-outline" tone="error" />
         <AuthHeading
+          centered
           title="This link is incomplete"
           subtitle="It's missing its reset token. Open the link from your email on this device, or request a new one."
         />
@@ -86,7 +87,6 @@ export default function ResetPasswordScreen() {
       <View style={authStyles.form}>
         <AuthField
           label="New password"
-          icon="lock-closed-outline"
           password
           value={password}
           onChangeText={setPassword}
@@ -100,7 +100,6 @@ export default function ResetPasswordScreen() {
         <AuthField
           ref={confirmRef}
           label="Confirm new password"
-          icon="lock-closed-outline"
           password
           value={confirm}
           onChangeText={setConfirm}
