@@ -31,12 +31,17 @@ public class NotificationInboxService {
 
     /**
      * Hides notifications whose actor is blocked with the recipient in either
-     * direction (block applied after the notification was created).
+     * direction (block applied after the notification was created), or whose
+     * actor account was suspended or closed since — tapping those would open a
+     * profile or thread that is no longer available.
      */
-    private static final String VISIBLE = " AND (n.actor_user_id IS NULL OR NOT EXISTS ("
+    private static final String VISIBLE = " AND (n.actor_user_id IS NULL OR (NOT EXISTS ("
             + "SELECT 1 FROM user_blocks b WHERE (b.blocker_user_id=n.recipient_user_id"
             + " AND b.blocked_user_id=n.actor_user_id) OR (b.blocker_user_id=n.actor_user_id"
-            + " AND b.blocked_user_id=n.recipient_user_id)))";
+            + " AND b.blocked_user_id=n.recipient_user_id))"
+            + " AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id=n.actor_user_id"
+            + " AND (u.deleted_at IS NOT NULL OR u.account_status IN"
+            + " ('SUSPENDED','DELETION_PENDING','DELETED')))))";
 
     private final JdbcTemplate jdbc;
 

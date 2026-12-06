@@ -504,7 +504,7 @@ public class OrderService {
         UUID sellerId = jdbc.queryForObject("SELECT seller_id FROM seller_orders WHERE id=?", UUID.class, sellerOrderId);
         for (UUID recipient : policy.sellerRecipients(sellerId)) {
             support.notify(recipient, "MARKETPLACE_RETURN_UPDATE", "Return requested",
-                    "A customer requested a return.", "SHOP_ORDER", sellerOrderId,
+                    "A customer requested a return.", "SELLER_ORDER", sellerOrderId,
                     "return-requested:" + returnId + ":" + recipient);
         }
         lifecycle.refreshParentStatus(jdbc.queryForObject("SELECT order_id FROM seller_orders WHERE id=?", UUID.class,

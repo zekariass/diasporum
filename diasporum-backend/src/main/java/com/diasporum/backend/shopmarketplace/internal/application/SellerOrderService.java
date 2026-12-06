@@ -598,7 +598,7 @@ public class SellerOrderService {
         UUID customer = jdbc.queryForObject("SELECT o.customer_user_id FROM orders o JOIN seller_orders so "
                 + "ON so.order_id=o.id WHERE so.id=?", UUID.class, sellerOrderId);
         support.notify(customer, "MARKETPLACE_SHIPMENT_UPDATE", "Order shipped",
-                "Your order is on its way.", "SHOP_ORDER", sellerOrderId, "dispatched:" + shipmentId);
+                "Your order is on its way.", "SHOP_ORDER", parentOrderId(sellerOrderId), "dispatched:" + shipmentId);
         return detail(actor, shopId, sellerOrderId);
     }
 
@@ -665,7 +665,8 @@ public class SellerOrderService {
                 UUID customer = jdbc.queryForObject("SELECT o.customer_user_id FROM orders o JOIN seller_orders so "
                         + "ON so.order_id=o.id WHERE so.id=?", UUID.class, sellerOrderId);
                 support.notify(customer, "MARKETPLACE_SHIPMENT_UPDATE", "Order delivered",
-                        "Your order was delivered.", "SHOP_ORDER", sellerOrderId, "delivered:" + shipmentId);
+                        "Your order was delivered.", "SHOP_ORDER", parentOrderId(sellerOrderId),
+                        "delivered:" + shipmentId);
             }
         }
         return orders.shipments(List.of(sellerOrderId)).getOrDefault(sellerOrderId, List.of()).stream()
@@ -714,7 +715,8 @@ public class SellerOrderService {
                 UUID customer = jdbc.queryForObject("SELECT o.customer_user_id FROM orders o JOIN seller_orders so "
                         + "ON so.order_id=o.id WHERE so.id=?", UUID.class, sellerOrderId);
                 support.notify(customer, "MARKETPLACE_SHIPMENT_UPDATE", "Order delivered",
-                        "Your order was delivered.", "SHOP_ORDER", sellerOrderId, "delivered:" + shipmentId);
+                        "Your order was delivered.", "SHOP_ORDER", parentOrderId(sellerOrderId),
+                        "delivered:" + shipmentId);
             }
         }
     }
@@ -757,7 +759,7 @@ public class SellerOrderService {
         UUID customer = jdbc.queryForObject("SELECT customer_user_id FROM return_requests WHERE id=?", UUID.class, returnId);
         support.notify(customer, "MARKETPLACE_RETURN_UPDATE", approve ? "Return approved" : "Return rejected",
                 approve ? "Your return was approved." : "Your return was rejected.",
-                "SHOP_ORDER", sellerOrderId, "return-decision:" + returnId);
+                "SHOP_ORDER", parentOrderId(sellerOrderId), "return-decision:" + returnId);
         return returnsOf(sellerOrderId).stream().filter(v -> v.id().equals(returnId)).findFirst().orElseThrow();
     }
 
@@ -806,7 +808,8 @@ public class SellerOrderService {
                 UUID.class, sellerOrderId));
         UUID customer = jdbc.queryForObject("SELECT customer_user_id FROM return_requests WHERE id=?", UUID.class, returnId);
         support.notify(customer, "MARKETPLACE_RETURN_UPDATE", "Return refunded",
-                "Your return was received and refunded.", "SHOP_ORDER", sellerOrderId, "return-refunded:" + returnId);
+                "Your return was received and refunded.", "SHOP_ORDER", parentOrderId(sellerOrderId),
+                "return-refunded:" + returnId);
         return returnsOf(sellerOrderId).stream().filter(v -> v.id().equals(returnId)).findFirst().orElseThrow();
     }
 
@@ -827,5 +830,13 @@ public class SellerOrderService {
     public Page<Review> shopReviews(UUID actor, UUID shopId, String cursor, Integer size) {
         policy.requireShop(actor, shopId, null);
         return catalog.shopReviews(shopId, true, cursor, size);
+    }
+
+    /**
+     * Buyer-facing notifications point at the parent order (what the buyer's order screen
+     * opens); seller-facing ones use the {@code SELLER_ORDER} target with the seller order id.
+     */
+    private UUID parentOrderId(UUID sellerOrderId) {
+        return jdbc.queryForObject("SELECT order_id FROM seller_orders WHERE id=?", UUID.class, sellerOrderId);
     }
 }
