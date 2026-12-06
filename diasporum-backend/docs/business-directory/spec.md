@@ -107,7 +107,7 @@ A business has ≥0 branches; the public detail shows all **active** branches.
 | `phone` | text | O | ≤30 chars — branch-specific contact |
 | `is_primary` | bool | O | **Exactly one per business** — unique partial index; set on another branch demotes the previous |
 | `active` | bool | O | Inactive branches hidden publicly but kept for history |
-| `timezone` | text | O | ≤100 chars — IANA zone used to render opening hours in branch-local time |
+| `timezone` | text | O | ≤100 chars — IANA region id (`Europe/Berlin`, `UTC`) used to render opening hours in branch-local time; offsets such as `+05:00` / `GMT+3` are refused (`INVALID_TIMEZONE`). At most 50 active branches per business (`BRANCH_LIMIT_REACHED`, 409) |
 
 ### Address (nested `AddressRequest` on branch create/update)
 
@@ -143,6 +143,8 @@ Shared `addresses` table fields:
 | `sort_order` | int 0–10000 | R | Unique per business; display order in the gallery |
 | `is_cover` | bool | O | **One cover per business** — unique partial index |
 | `role` | text | O | `logo` / `cover` / gallery — resolves `logoMediaId`/`coverMediaId` on the view |
+
+At most 30 attachments per business (`BUSINESS_MEDIA_LIMIT`, 409).
 
 Media files live in `media_objects`; clients get URLs via
 `POST .../media/{id}/download-url` (auth-checked), never public links.
@@ -241,7 +243,7 @@ Query params (all optional):
 | `verifiedOnly`, `sponsoredOnly`, `openNow` | bool | Trust/status filters; `openNow=false` = has hours and currently closed |
 | `minRating` | double | Minimum `average_rating` |
 | `latitude`, `longitude`, `radiusMeters` | double/int | PostGIS proximity; enables `distanceMeters` |
-| `sort` | `relevant` (default) \| `newest` \| `distance` | `distance` requires coordinates |
+| `sort` | `relevant` \| `newest` (default when omitted) \| `distance` | `distance` requires coordinates; the mobile app always sends it |
 | `cursor`, `size` | opaque/int | Keyset pagination |
 
 Response `DiscoverPage`: `{items: BusinessView[], nextCursor: string|null, totalCount: int}`

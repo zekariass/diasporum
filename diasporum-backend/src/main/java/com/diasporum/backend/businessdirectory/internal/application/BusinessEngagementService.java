@@ -120,10 +120,13 @@ public class BusinessEngagementService extends DirectorySupport {
     @Transactional
     public ReviewView createReview(UUID reviewer, UUID businessId, int rating, String body) {
         var business = directory.requirePubliclyViewable(reviewer, businessId);
-        if (directory.canManage(reviewer, business)) {
+        if (directory.isAffiliated(reviewer, business)) {
             throw forbidden("BUSINESS_MANAGER_CANNOT_REVIEW");
         }
         validateReview(rating, body);
+        // The rating summary trigger recomputes from a snapshot taken before it waits for the
+        // listing row; without this lock two concurrent reviews can each overwrite the other.
+        directory.lockListing(businessId);
         UUID id = UUID.randomUUID();
         try {
             jdbc.update("INSERT INTO business_reviews(id,business_id,reviewer_user_id,rating,"
@@ -144,6 +147,7 @@ public class BusinessEngagementService extends DirectorySupport {
             throw forbidden("NOT_REVIEW_OWNER");
         }
         validateReview(rating, body);
+        directory.lockListing(businessId);
         jdbc.update("UPDATE business_reviews SET rating=?,body=?,updated_at=now() WHERE id=?",
                 rating, BusinessDirectoryService.clean(body), reviewId);
         return ownReview(reviewer, businessId, reviewId);
@@ -155,6 +159,7 @@ public class BusinessEngagementService extends DirectorySupport {
         if (!reviewer.equals(current.reviewerUserId())) {
             throw forbidden("NOT_REVIEW_OWNER");
         }
+        directory.lockListing(businessId);
         jdbc.update("DELETE FROM business_reviews WHERE id=?", reviewId);
     }
 
@@ -167,6 +172,7 @@ public class BusinessEngagementService extends DirectorySupport {
             throw bad("REVIEW_RESPONSE_TOO_LONG");
         }
         String cleaned = BusinessDirectoryService.clean(response);
+        directory.lockListing(businessId);
         jdbc.update("UPDATE business_reviews SET owner_response=?,owner_responded_at=?,"
                         + "updated_at=now() WHERE id=?", cleaned,
                 cleaned == null ? null : Timestamp.from(Instant.now()), reviewId);
@@ -298,9 +304,14 @@ public class BusinessEngagementService extends DirectorySupport {
             throw conflict("REPORT_DUPLICATE");
         }
         UUID id = UUID.randomUUID();
-        jdbc.update("INSERT INTO reports(id,reporter_id,country_id,community_id,target_type,"
-                        + "target_id,reason,details) VALUES(?,?,?,?,?::report_target_type,?,?,?)",
-                id, reporter, countryId, communityId, targetType, targetId, reason, details);
+        try {
+            jdbc.update("INSERT INTO reports(id,reporter_id,country_id,community_id,target_type,"
+                            + "target_id,reason,details) VALUES(?,?,?,?,?::report_target_type,?,?,?)",
+                    id, reporter, countryId, communityId, targetType, targetId, reason, details);
+        } catch (DuplicateKeyException e) {
+            // Two concurrent identical reports: the open-report unique index wins.
+            throw conflict("REPORT_DUPLICATE");
+        }
         return id;
     }
 }

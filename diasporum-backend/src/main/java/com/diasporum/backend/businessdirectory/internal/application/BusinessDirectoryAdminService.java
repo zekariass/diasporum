@@ -4,6 +4,7 @@ import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.Ca
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -124,9 +125,13 @@ public class BusinessDirectoryAdminService extends DirectorySupport {
             throw bad("INVALID_CATEGORY");
         }
         UUID id = UUID.randomUUID();
-        jdbc.update("INSERT INTO business_categories(id,country_id,name,slug,icon_key)"
-                + " VALUES(?,?,?,?,?)", id, countryId, name.trim(), slug,
-                BusinessDirectoryService.clean(iconKey));
+        try {
+            jdbc.update("INSERT INTO business_categories(id,country_id,name,slug,icon_key)"
+                    + " VALUES(?,?,?,?,?)", id, countryId, name.trim(), slug,
+                    BusinessDirectoryService.clean(iconKey));
+        } catch (DuplicateKeyException e) {
+            throw conflict("CATEGORY_SLUG_EXISTS");
+        }
         audit(actor, "BUSINESS_CATEGORY_CREATED", "BUSINESS_CATEGORY", id);
         return category(id);
     }

@@ -25,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class BusinessBranchService extends DirectorySupport {
 
+    public static final int MAX_ACTIVE_BRANCHES = 50;
     private static final Pattern PHONE = Pattern.compile(
             "^\\+?[0-9][0-9 ()-]{6,24}$");
     private static final String SELECT = "SELECT bl.id,bl.business_id,bl.address_id,"
@@ -120,6 +121,11 @@ public class BusinessBranchService extends DirectorySupport {
         String timezone = timezone(command.timezone());
         validatePhone(command.phone());
         validateAddress(command.address(), true);
+        // Serializes concurrent creates (branch cap, single primary) for this business.
+        directory.lockListing(businessId);
+        if (command.active() == null || command.active()) {
+            requireBranchCapacity(businessId);
+        }
         UUID id = UUID.randomUUID();
         UUID addressId = UUID.randomUUID();
         insertAddress(actor, business.countryId(), addressId, command.address());
@@ -158,6 +164,9 @@ public class BusinessBranchService extends DirectorySupport {
         validatePhone(phone);
         boolean active = command.active() == null ? current.active() : command.active();
         boolean primary = command.primary() == null ? current.primary() : command.primary();
+        if (active && !current.active()) {
+            requireBranchCapacity(businessId);
+        }
         if (!active) {
             primary = false;
         }
@@ -313,14 +322,29 @@ public class BusinessBranchService extends DirectorySupport {
         }
     }
 
-    private static String timezone(String value) {
+    private void requireBranchCapacity(UUID businessId) {
+        Integer active = jdbc.queryForObject("SELECT count(*) FROM business_locations"
+                + " WHERE business_id=? AND is_active", Integer.class, businessId);
+        if (active != null && active >= MAX_ACTIVE_BRANCHES) {
+            throw conflict("BRANCH_LIMIT_REACHED");
+        }
+    }
+
+    /**
+     * Only IANA region ids (and UTC) are accepted. Java also parses fixed offsets such as
+     * "+05:00" or "GMT+3", but PostgreSQL reads those as POSIX strings with the sign
+     * inverted, so the open-now filter would disagree with the card, and a zone Postgres
+     * does not know would make every open-now query fail.
+     */
+    private String timezone(String value) {
         String timezone = value == null || value.isBlank() ? "UTC" : value.trim();
-        try {
-            ZoneId.of(timezone);
-            return timezone;
-        } catch (RuntimeException e) {
+        if (!ZoneId.getAvailableZoneIds().contains(timezone)
+                || !Boolean.TRUE.equals(jdbc.queryForObject(
+                        "SELECT EXISTS(SELECT 1 FROM pg_timezone_names WHERE name=?)",
+                        Boolean.class, timezone))) {
             throw bad("INVALID_TIMEZONE");
         }
+        return timezone;
     }
 
     private static void validatePhone(String phone) {
