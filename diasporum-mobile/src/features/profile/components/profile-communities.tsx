@@ -5,9 +5,9 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import type { CommunityAccessContext } from "@/features/communities/types/community-types";
 import { membersLabel } from "@/features/communities/utils/community-format";
-import { Avatar } from "@/shared/components/social/avatar";
 import { BorderRadius, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
+import { CommunityAvatar } from "@/features/communities/components/community-avatar";
 
 interface Props {
   communities: readonly CommunityAccessContext[];
@@ -39,7 +39,7 @@ export function ProfileCommunities({ communities, memberCounts = {}, onOpen, onD
             accessibilityLabel={`${c.communityName}, ${isDefault ? "home community" : "joined"}`}
             style={({ pressed }) => [styles.row, pressed && styles.pressed]}
           >
-            <Avatar name={c.communityName} userId={c.communityId} size={40} shape="rounded" />
+            <CommunityAvatar communityId={c.communityId} name={c.communityName} size={40} shape="rounded" />
             <View style={styles.copy}>
               <ThemedText style={TextStyles.name} numberOfLines={1}>{c.communityName}</ThemedText>
               {count === undefined ? null : (

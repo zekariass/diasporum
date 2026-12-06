@@ -9,9 +9,9 @@ import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { membersLabel } from "@/features/communities/utils/community-format";
 import { useTheme } from "@/hooks/use-theme";
-import { Avatar } from "@/shared/components/social/avatar";
 import { BorderRadius, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
+import { CommunityAvatar } from "@/features/communities/components/community-avatar";
 
 export interface PostTarget {
   id: string;
@@ -47,7 +47,7 @@ export function PostToList({ targets, selected, single, disabled, onToggle }: Pr
             accessibilityState={{ checked, disabled: !!disabled }}
             style={[styles.row, index > 0 && { borderTopWidth: 1, borderTopColor: theme.divider }]}
           >
-            <Avatar name={t.name} userId={t.id} size={32} shape="rounded" />
+            <CommunityAvatar communityId={t.id} name={t.name} size={32} shape="rounded" />
             <View style={styles.copy}>
               <ThemedText style={TextStyles.name} numberOfLines={2}>
                 {t.name}

@@ -13,11 +13,11 @@ import { useTheme } from "@/hooks/use-theme";
 import { useNavigationDrawers } from "@/core/navigation/drawer-context";
 import { useSession } from "@/core/session/session-provider";
 import { useActivity } from "@/features/notifications/hooks/use-activity";
-import { Avatar } from "@/shared/components/social/avatar";
 import { BorderRadius, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { useActiveCommunityName } from "../hooks/use-active-community-name";
 import { useViewingAll } from "../hooks/use-viewing-all";
+import { CommunityAvatar } from "@/features/communities/components/community-avatar";
 
 export function FeedHeader() {
   const theme = useTheme();
@@ -43,7 +43,7 @@ export function FeedHeader() {
             <Ionicons name="layers-outline" size={18} color={theme.textOnBrand} />
           </View>
         ) : (
-          <Avatar name={name} userId={session?.activeCommunityId ?? undefined} size={32} shape="rounded" />
+          <CommunityAvatar communityId={session?.activeCommunityId} name={name} size={32} shape="rounded" />
         )}
         <View style={styles.copy}>
           <ThemedText style={TextStyles.badge} themeColor="textSecondary">

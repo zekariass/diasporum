@@ -63,17 +63,3 @@ export function useCommunityName(id: string | null | undefined): string | null {
 
   return fromSession ?? resolved;
 }
-
-/**
- * Community mark text: "ET·GB" from the seed slug pattern
- * `{origin}-diaspora-in-{destination}`; falls back to the first letter.
- * (COMMUNITY_SOCIAL_EXPERIENCE.md §2 — no community images exist.)
- */
-export function communityMonogram(
-  slug: string | null | undefined,
-  name: string | null | undefined,
-): string {
-  const m = slug?.match(/^([a-z]{2})-diaspora-in-([a-z]{2})$/i);
-  if (m) return `${m[1].toUpperCase()}·${m[2].toUpperCase()}`;
-  return (name?.trim()[0] ?? "?").toUpperCase();
-}

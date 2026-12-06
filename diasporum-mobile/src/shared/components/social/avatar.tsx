@@ -21,6 +21,8 @@ import { accentFor, twoInitials } from "@/shared/utils/identity-accent";
 
 export interface AvatarProps {
   name?: string | null;
+  /** Shown instead of the name's initials, e.g. a community's country codes. */
+  letters?: string | null;
   mediaId?: string | null;
   /** Profile owner — required for other users' photos (owner URLs 403). */
   userId?: string | null;
@@ -42,6 +44,7 @@ const BADGE = 18;
 
 export function Avatar({
   name,
+  letters,
   mediaId,
   userId,
   size = 40,
@@ -83,11 +86,17 @@ export function Avatar({
       <ThemedText
         style={[
           styles.initial,
-          { color: accent.fg, fontSize: Math.round(size * 0.375), lineHeight: Math.round(size * 0.5) },
+          {
+            color: accent.fg,
+            // Longer than two initials needs smaller type to stay inside the shape.
+            fontSize: Math.round(size * (letters && letters.length > 2 ? 0.27 : 0.375)),
+            lineHeight: Math.round(size * 0.5),
+          },
         ]}
         allowFontScaling={false}
+        numberOfLines={1}
       >
-        {twoInitials(name)}
+        {letters || twoInitials(name)}
       </ThemedText>
     </View>
   );
