@@ -103,6 +103,8 @@ function intlSupportsTimeZones(): boolean {
 export function validTimezone(value: string): boolean {
   const zone = value.trim();
   if (!zone) return false;
+  // Newer runtimes accept fixed offsets ("+05:00"); the directory stores IANA ids only.
+  if (/^[+-]\d{1,2}(?::?\d{2})?$/.test(zone)) return false;
   if (intlSupportsTimeZones()) {
     try {
       new Intl.DateTimeFormat("en", { timeZone: zone }).format();

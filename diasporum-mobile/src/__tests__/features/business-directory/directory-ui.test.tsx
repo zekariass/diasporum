@@ -65,6 +65,7 @@ jest.mock("expo-router", () => {
   return {
     useRouter: () => mockRouter,
     useLocalSearchParams: () => mockParams,
+    usePreventRemove: jest.fn(),
     useFocusEffect: (effect: () => void) =>
       actualReact.useEffect(effect, [effect]),
   };
@@ -291,9 +292,9 @@ describe("Business Directory discovery", () => {
     await renderScreen(<BusinessesScreen />);
     await waitFor(() => expect(pending).toHaveLength(1));
 
-    await fireEvent.press(screen.getByLabelText("Verified only"));
+    await fireEvent.press(await screen.findByLabelText("Restaurants"));
     await waitFor(() => expect(pending).toHaveLength(2));
-    expect(pending[1].path).toContain("verifiedOnly=true");
+    expect(pending[1].path).toContain("categoryId=category-1");
 
     await act(async () => {
       pending[1].resolve({ items: [business({ id: "b2", name: "Verified Shop" })], nextCursor: null });
@@ -328,6 +329,10 @@ describe("Business Directory discovery", () => {
     await fireEvent.press(screen.getByLabelText(/Sort: Most relevant/));
     await fireEvent.press(await screen.findByLabelText("Sort by Nearest"));
     expect(await screen.findByText(/Location access is off/)).toBeTruthy();
+    // A refused permission points at Settings first; coordinates stay opt-in.
+    expect(screen.getByLabelText("Open Settings")).toBeTruthy();
+    expect(screen.queryByLabelText("Latitude")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Enter coordinates instead"));
 
     await fireEvent.changeText(screen.getByLabelText("Latitude"), "-33,8688");
     await fireEvent.changeText(screen.getByLabelText("Longitude"), "151.2093");
@@ -351,6 +356,7 @@ describe("Business Directory discovery", () => {
     await fireEvent.press(screen.getByLabelText(/Sort: Most relevant/));
     await fireEvent.press(await screen.findByLabelText("Sort by Nearest"));
     await screen.findByText(/Location access is off/);
+    await fireEvent.press(screen.getByLabelText("Enter coordinates instead"));
 
     await fireEvent.changeText(screen.getByLabelText("Latitude"), "95");
     await fireEvent.changeText(screen.getByLabelText("Longitude"), "13.4");
@@ -359,6 +365,45 @@ describe("Business Directory discovery", () => {
 
     expect(screen.getByText("Latitude must be a number from -90 to 90.")).toBeTruthy();
     expect(discoverCalls()).toHaveLength(callsBefore);
+  });
+
+  it("has no navigation hamburger in the header and keeps back, saved and owner entries", async () => {
+    await renderScreen(<BusinessesScreen />);
+    await screen.findByText("Habesha Cafe");
+
+    expect(screen.queryByLabelText("Open navigation menu")).toBeNull();
+    expect(screen.getByLabelText("Go back")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Saved businesses"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/businesses/saved");
+
+    await fireEvent.press(screen.getByLabelText("Your business"));
+    await fireEvent.press(await screen.findByLabelText("My business profiles"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/businesses/manage");
+
+    await fireEvent.press(screen.getByLabelText("Your business"));
+    await fireEvent.press(await screen.findByLabelText("Create a business profile"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/businesses/create");
+  });
+
+  it("applies filters from the sheet, including the checkboxes under Only show", async () => {
+    await renderScreen(<BusinessesScreen />);
+    await screen.findByText("Habesha Cafe");
+
+    await fireEvent.press(screen.getByLabelText("Filters"));
+    await fireEvent.press(await screen.findByLabelText("Verified businesses"));
+    expect(screen.queryByText("All businesses")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Open now"));
+    await fireEvent.press(screen.getByLabelText(/^Show .*business/));
+
+    await waitFor(() =>
+      expect(
+        discoverCalls().some(
+          (path) => path.includes("verifiedOnly=true") && path.includes("openNow=true"),
+        ),
+      ).toBe(true),
+    );
+    expect(screen.getByLabelText("Filters (2 active)")).toBeTruthy();
   });
 
   it("shows a friendly error with retry when discovery fails", async () => {
@@ -378,6 +423,21 @@ describe("Business Directory collections", () => {
     await renderScreen(<BusinessCollectionScreen mode="saved" />);
 
     expect(await screen.findByText("No saved businesses")).toBeTruthy();
+  });
+
+  it("lets people unsave from the saved list and restores the bookmark if that fails", async () => {
+    mockClient.get.mockImplementation((path: string) =>
+      path.startsWith("/api/v1/me/businesses/saved")
+        ? Promise.resolve({ items: [business({ saved: true })], nextCursor: null })
+        : Promise.resolve({ items: [], nextCursor: null }),
+    );
+    mockClient.delete.mockRejectedValueOnce(apiError(500, "INTERNAL"));
+    await renderScreen(<BusinessCollectionScreen mode="saved" />);
+
+    await fireEvent.press(await screen.findByLabelText("Unsave Habesha Cafe"));
+    expect(mockClient.delete).toHaveBeenCalled();
+    // The failed request flips the bookmark back.
+    expect(await screen.findByLabelText("Unsave Habesha Cafe")).toBeTruthy();
   });
 
   it("shows account-scoped managed results and opens management", async () => {
@@ -420,8 +480,13 @@ describe("Business Directory detail", () => {
     await fireEvent.press(screen.getByLabelText(/^Opening hours/));
     expect(screen.getByText("9:00 AM – 5:00 PM")).toBeTruthy();
 
-    // Branch selection lives behind the Branches tab.
-    await fireEvent.press(screen.getByLabelText("Branches tab"));
+    // Every contact row now lives on Overview — there is no separate About tab.
+    expect(screen.getByLabelText("Email hello@example.com")).toBeTruthy();
+    expect(screen.queryByLabelText("About tab")).toBeNull();
+    expect(screen.queryByLabelText(/^Follow /)).toBeNull();
+
+    // Branch selection lives behind the Locations tab.
+    await fireEvent.press(screen.getByLabelText("Locations tab"));
     expect(screen.getByText("Main branch")).toBeTruthy();
 
     // Photos are behind the Photos tab.
@@ -497,6 +562,18 @@ describe("Business Directory forms", () => {
       ),
     );
     expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/businesses/business-1/manage");
+  });
+
+  it("guards leaving the create form only once something was typed", async () => {
+    const { usePreventRemove } = jest.requireMock("expo-router") as {
+      usePreventRemove: jest.Mock;
+    };
+    await renderScreen(<BusinessFormScreen />);
+    const latest = () => usePreventRemove.mock.calls.at(-1)?.[0];
+    expect(latest()).toBe(false);
+
+    await fireEvent.changeText(screen.getByLabelText("Business name"), "Selam Hair");
+    expect(latest()).toBe(true);
   });
 
   it("validates fields inline and never submits an invalid profile", async () => {

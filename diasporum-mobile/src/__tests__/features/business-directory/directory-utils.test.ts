@@ -11,9 +11,10 @@ import {
 import {
   cardOpenStatus,
   formatClock,
+  branchStatus,
   formatDistance,
-  openStatus,
   statusLabel,
+  telUrl,
 } from "@/features/business-directory/utils/directory-format";
 import {
   businessFieldErrors,
@@ -200,13 +201,37 @@ describe("directory copy", () => {
       { dayOfWeek: 1, openTime: "18:00:00", closeTime: "02:00:00", closed: false },
       { dayOfWeek: 2, openTime: "09:00:00", closeTime: "17:00:00", closed: false },
     ];
-    expect(openStatus({ hours, timezone: "UTC" }, monday)?.open).toBe(true);
+    expect(branchStatus({ hours, timezone: "UTC" }, monday)?.open).toBe(true);
     // Tuesday 01:00 UTC: still inside Monday's overnight period.
-    expect(openStatus({ hours, timezone: "UTC" }, new Date("2026-11-17T01:00:00Z"))?.open).toBe(true);
-    // Tuesday 08:00 UTC: closed until 09:00 — the label previews the next opening.
-    expect(openStatus({ hours, timezone: "UTC" }, new Date("2026-11-17T08:00:00Z"))?.label).toBe(
-      "Closed now · opens 09:00",
-    );
-    expect(openStatus({ hours: [], timezone: "UTC" }, monday)).toBeNull();
+    expect(branchStatus({ hours, timezone: "UTC" }, new Date("2026-11-17T01:00:00Z"))?.open).toBe(true);
+    // Tuesday 08:00 UTC: closed until 09:00 — the status previews the next opening.
+    expect(branchStatus({ hours, timezone: "UTC" }, new Date("2026-11-17T08:00:00Z"))).toMatchObject({
+      open: false,
+      time: "09:00",
+      dayOffset: 0,
+    });
+    expect(branchStatus({ hours: [], timezone: "UTC" }, monday)).toBeNull();
+  });
+
+  it("gives friendly copy for the limits and time-zone rules", () => {
+    const code = (backendCode: string) =>
+      directoryErrorMessage(new ApiError({ code: "CONFLICT", httpStatus: 409, backendCode }), "fallback");
+    expect(code("BUSINESS_MEDIA_LIMIT")).toMatch(/30 photos/);
+    expect(code("BRANCH_LIMIT_REACHED")).toMatch(/50 active branches/);
+    expect(code("INVALID_TIMEZONE")).toMatch(/Europe\/Berlin/);
+    expect(code("INVALID_MIN_RATING")).toMatch(/minimum rating/);
+    expect(code("REPORT_DUPLICATE")).toMatch(/already reported/);
+    expect(code("BUSINESS_MANAGER_CANNOT_REVIEW")).toMatch(/can't review/);
+  });
+
+  it("dials only the dialable characters of a phone number", () => {
+    expect(telUrl("+49 30 123-4567")).toBe("tel:+49301234567");
+    expect(telUrl(" (0113) 496 0123 ")).toBe("tel:01134960123");
+  });
+
+  it("rejects fixed-offset time zones the backend no longer stores", () => {
+    expect(validTimezone("+05:00")).toBe(false);
+    expect(validTimezone("-0330")).toBe(false);
+    expect(validTimezone("Europe/Berlin")).toBe(true);
   });
 });

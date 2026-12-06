@@ -8,13 +8,13 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { Business } from "../types/directory-types";
 import { cardOpenStatus, formatDistance } from "../utils/directory-format";
 import { BusinessImage } from "./business-image";
-import { cardShadow, StatusBadge } from "./directory-ui";
+import { cardShadow, StatusBadge, useBrandFill } from "./directory-ui";
 import { blackAlpha, StaticColors } from '@/constants/theme';
 
 const IMAGE_WIDTH = 112;
 
 /**
- * Discovery card: cover image with a save heart on the left, business info on
+ * Discovery card: cover image with a save bookmark on the left, business info on
  * the right — sponsored badge, name + verified mark, category, rating +
  * distance, and the server-computed opening status. `showStatus` keeps the
  * lifecycle badges for manager lists.
@@ -27,11 +27,12 @@ export function BusinessCard({
 }: {
   business: Business;
   onPress: () => void;
-  /** Heart tap — save/unsave; when absent the heart is hidden. */
+  /** Bookmark tap — save/unsave; when absent the bookmark is hidden. */
   onToggleSave?: () => void;
   showStatus?: boolean;
 }) {
   const theme = useTheme();
+  const brandFill = useBrandFill();
   // Distance when a search origin is set; otherwise the storefront city.
   const place = formatDistance(business.distanceMeters) ?? business.primaryCity?.trim() ?? null;
   const verified = business.verificationStatus === "VERIFIED";
@@ -67,15 +68,15 @@ export function BusinessCard({
               onToggleSave();
             }}
             style={({ pressed }) => [
-              styles.heart,
-              { backgroundColor: blackAlpha(0.42) },
-              pressed && styles.heartPressed,
+              styles.save,
+              { backgroundColor: business.saved ? brandFill : blackAlpha(0.42) },
+              pressed && styles.savePressed,
             ]}
           >
             <Ionicons
-              name={business.saved ? "heart" : "heart-outline"}
-              size={17}
-              color={business.saved ? theme.error : StaticColors.white}
+              name={business.saved ? "bookmark" : "bookmark-outline"}
+              size={16}
+              color={StaticColors.white}
             />
           </Pressable>
         ) : null}
@@ -115,15 +116,14 @@ export function BusinessCard({
               <>
                 <Ionicons name="star" size={13} color={theme.warning} />
                 <ThemedText style={styles.metaText}>
-                  {Number(business.averageRating ?? 0).toFixed(1)} ({business.reviewCount}{" "}
-                  {business.reviewCount === 1 ? "review" : "reviews"})
+                  {Number(business.averageRating ?? 0).toFixed(1)} ({business.reviewCount})
                 </ThemedText>
               </>
             ) : null}
             {place ? (
               <>
                 <Ionicons name="location-outline" size={13} color={theme.textSecondary} />
-                <ThemedText style={styles.metaText} themeColor="textSecondary" numberOfLines={1}>
+                <ThemedText style={[styles.metaText, styles.metaPlace]} themeColor="textSecondary" numberOfLines={1}>
                   {place}
                 </ThemedText>
               </>
@@ -174,7 +174,7 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.9, transform: [{ scale: 0.995 }] },
   imageWrap: { width: IMAGE_WIDTH, minHeight: 118 },
   image: { flex: 1, width: "100%", height: "100%" },
-  heart: {
+  save: {
     position: "absolute",
     top: Spacing.two,
     right: Spacing.two,
@@ -184,7 +184,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  heartPressed: { opacity: 0.75 },
+  savePressed: { opacity: 0.75 },
   copy: {
     flex: 1,
     paddingHorizontal: Spacing.three,
@@ -208,6 +208,7 @@ const styles = StyleSheet.create({
   category: { fontSize: 13, lineHeight: 18 },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 4 },
   metaText: { fontSize: 12, lineHeight: 17, fontWeight: "600" },
+  metaPlace: { flexShrink: 1 },
   statusDot: { width: 6, height: 6, borderRadius: 3 },
   statusText: { fontSize: 11, lineHeight: 15, fontWeight: "700", flexShrink: 1 },
   badges: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 2 },

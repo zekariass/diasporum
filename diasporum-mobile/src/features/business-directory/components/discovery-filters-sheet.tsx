@@ -1,8 +1,8 @@
 /**
- * "Filter Businesses" bottom sheet matching the reference design: settings
- * rows (category, location, distance), a discrete distance slider, a status
- * segmented control, verification + listing-type checkboxes, rating chips and
- * a fixed "Show N Businesses" button whose count previews the draft live.
+ * "Filters" bottom sheet: settings rows (category, location), a discrete
+ * distance slider, a status segmented control, minimum-rating chips, an
+ * "Only show" checklist (verified, my community, sponsored) and a fixed
+ * "Show N businesses" button whose count previews the draft live.
  * Nothing is applied until the button; Reset restores the defaults.
  * Mount it only while open so the draft starts from the applied filters.
  */
@@ -48,7 +48,6 @@ export function DiscoveryFiltersSheet({
   const theme = useTheme();
   const [draft, setDraft] = useState<DiscoveryFilterState>(applied);
   const [picker, setPicker] = useState<Picker>(null);
-  const [distanceOpen, setDistanceOpen] = useState(true);
   const [count, setCount] = useState<number | null>(null);
   const sequenceRef = useRef(0);
 
@@ -91,33 +90,37 @@ export function DiscoveryFiltersSheet({
     patch({ radiusKm: RADIUS_OPTIONS_KM[index] });
   };
 
-  const listingTypeRows: {
+  const onlyShowRows: {
     key: string;
     icon: React.ComponentProps<typeof Ionicons>["name"];
+    iconColor: string;
     label: string;
     active: boolean;
     onPress: () => void;
   }[] = [
     {
-      key: "sponsored",
-      icon: "ribbon-outline",
-      label: "Sponsored (featured)",
-      active: draft.sponsoredOnly,
-      onPress: () => patch({ sponsoredOnly: !draft.sponsoredOnly }),
+      key: "verified",
+      icon: "checkmark-circle",
+      iconColor: theme.info,
+      label: "Verified businesses",
+      active: draft.verifiedOnly,
+      onPress: () => patch({ verifiedOnly: !draft.verifiedOnly }),
     },
     {
       key: "community",
-      icon: "business-outline",
-      label: "Businesses in my community",
+      icon: "people-outline",
+      iconColor: theme.textSecondary,
+      label: "In my community",
       active: draft.communityOnly,
       onPress: () => patch({ communityOnly: !draft.communityOnly }),
     },
     {
-      key: "all",
-      icon: "earth-outline",
-      label: "All businesses",
-      active: !draft.communityOnly,
-      onPress: () => patch({ communityOnly: false }),
+      key: "sponsored",
+      icon: "ribbon-outline",
+      iconColor: theme.warning,
+      label: "Sponsored",
+      active: draft.sponsoredOnly,
+      onPress: () => patch({ sponsoredOnly: !draft.sponsoredOnly }),
     },
   ];
 
@@ -125,7 +128,7 @@ export function DiscoveryFiltersSheet({
     <>
       <Sheet
         visible
-        title="Filter Businesses"
+        title="Filters"
         onClose={onClose}
         closeSide="left"
         trailing={
@@ -163,25 +166,15 @@ export function DiscoveryFiltersSheet({
           value={locationLabel}
           onPress={() => setPicker("location")}
         />
-        <FilterRow
-          icon="navigate-circle-outline"
-          label="Distance"
-          value={
-            draft.radiusKm === null ? "Any distance" : radiusLabel(draft.radiusKm)
-          }
-          open={distanceOpen}
-          onPress={() => setDistanceOpen((open) => !open)}
+        <SectionHeader label="Distance" />
+        <DistanceSlider
+          selected={selectedStop}
+          originReady={Boolean(draft.origin)}
+          onSelect={chooseDistance}
+          onNeedOrigin={() => setPicker("location")}
         />
-        {distanceOpen ? (
-          <DistanceSlider
-            selected={selectedStop}
-            originReady={Boolean(draft.origin)}
-            onSelect={chooseDistance}
-            onNeedOrigin={() => setPicker("location")}
-          />
-        ) : null}
 
-        <SectionHeader icon="person-outline" label="Status" />
+        <SectionHeader label="Status" />
         <View style={styles.segmented}>
           {(
             [
@@ -193,6 +186,7 @@ export function DiscoveryFiltersSheet({
             <Pressable
               key={option.label}
               accessibilityRole="button"
+              accessibilityLabel={option.label}
               accessibilityState={{ selected: draft.openNow === option.value }}
               onPress={() => patch({ openNow: option.value })}
               style={[
@@ -222,33 +216,15 @@ export function DiscoveryFiltersSheet({
           ))}
         </View>
 
-        <SectionHeader icon="shield-checkmark-outline" label="Verification" />
-        <CheckRow
-          icon="checkmark-circle"
-          label="Verified businesses only"
-          checked={draft.verifiedOnly}
-          onPress={() => patch({ verifiedOnly: !draft.verifiedOnly })}
-        />
-
-        <SectionHeader icon="briefcase-outline" label="Listing type" />
-        {listingTypeRows.map((row) =>
-          row.key === "community" && !hasCommunity ? null : (
-            <CheckRow
-              key={row.key}
-              icon={row.icon}
-              label={row.label}
-              checked={row.active}
-              onPress={row.onPress}
-            />
-          ),
-        )}
-
-        <SectionHeader icon="star-outline" label="Rating" />
+        <SectionHeader label="Minimum rating" />
         <View style={styles.ratingRow}>
           {RATING_OPTIONS.map((rating) => (
             <Pressable
               key={rating ?? "any"}
               accessibilityRole="button"
+              accessibilityLabel={
+                rating === null ? "Any rating" : `${rating.toFixed(1)} stars and up`
+              }
               accessibilityState={{ selected: draft.minRating === rating }}
               onPress={() => patch({ minRating: rating })}
               style={[
@@ -277,6 +253,20 @@ export function DiscoveryFiltersSheet({
             </Pressable>
           ))}
         </View>
+
+        <SectionHeader label="Only show" />
+        {onlyShowRows.map((row) =>
+          row.key === "community" && !hasCommunity ? null : (
+            <CheckRow
+              key={row.key}
+              icon={row.icon}
+              iconColor={row.iconColor}
+              label={row.label}
+              checked={row.active}
+              onPress={row.onPress}
+            />
+          ),
+        )}
       </Sheet>
 
       {picker === "category" ? (
@@ -310,13 +300,11 @@ function FilterRow({
   icon,
   label,
   value,
-  open,
   onPress,
 }: {
   icon: React.ComponentProps<typeof Ionicons>["name"];
   label: string;
   value: string;
-  open?: boolean;
   onPress: () => void;
 }) {
   const theme = useTheme();
@@ -340,39 +328,29 @@ function FilterRow({
       >
         {value}
       </ThemedText>
-      <Ionicons
-        name={open === undefined ? "chevron-forward" : open ? "chevron-up" : "chevron-down"}
-        size={16}
-        color={theme.textMuted}
-      />
+      <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
     </Pressable>
   );
 }
 
-function SectionHeader({
-  icon,
-  label,
-}: {
-  icon: React.ComponentProps<typeof Ionicons>["name"];
-  label: string;
-}) {
-  const theme = useTheme();
+function SectionHeader({ label }: { label: string }) {
   return (
-    <View style={styles.sectionHeader}>
-      <Ionicons name={icon} size={18} color={theme.textSecondary} />
-      <ThemedText style={styles.sectionTitle}>{label}</ThemedText>
-    </View>
+    <ThemedText style={styles.sectionTitle} accessibilityRole="header">
+      {label}
+    </ThemedText>
   );
 }
 
-/** Square-checkbox option row (verification, listing type). */
+/** Square-checkbox option row ("Only show"). */
 function CheckRow({
   icon,
+  iconColor,
   label,
   checked,
   onPress,
 }: {
   icon: React.ComponentProps<typeof Ionicons>["name"];
+  iconColor: string;
   label: string;
   checked: boolean;
   onPress: () => void;
@@ -381,6 +359,7 @@ function CheckRow({
   return (
     <Pressable
       accessibilityRole="checkbox"
+      accessibilityLabel={label}
       accessibilityState={{ checked }}
       onPress={onPress}
       style={({ pressed }) => [styles.checkRow, pressed && styles.rowPressed]}
@@ -396,7 +375,7 @@ function CheckRow({
       >
         {checked ? <Ionicons name="checkmark" size={14} color={StaticColors.white} /> : null}
       </View>
-      <Ionicons name={icon} size={16} color={theme.warning} />
+      <Ionicons name={icon} size={18} color={iconColor} />
       <ThemedText style={styles.checkLabel}>{label}</ThemedText>
     </Pressable>
   );
@@ -434,13 +413,9 @@ function DistanceSlider({
           ]}
         />
         {stops.map((stop, index) => (
-          <Pressable
+          <View
             key={stop}
-            accessibilityRole="button"
-            accessibilityLabel={index === last ? "Any distance" : `Within ${stop}`}
-            onPress={() =>
-              index === last || originReady ? onSelect(index) : onNeedOrigin()
-            }
+            pointerEvents="none"
             style={[
               styles.stop,
               {
@@ -466,6 +441,9 @@ function DistanceSlider({
         {stops.map((stop, index) => (
           <Pressable
             key={stop}
+            accessibilityRole="button"
+            accessibilityLabel={index === last ? "Any distance" : `Within ${stop}`}
+            accessibilityState={{ selected: index === selected }}
             onPress={() =>
               index === last || originReady ? onSelect(index) : onNeedOrigin()
             }
@@ -570,13 +548,7 @@ const styles = StyleSheet.create({
   rowPressed: { opacity: 0.85 },
   rowLabel: { fontSize: 15, fontWeight: "700" },
   rowValue: { flex: 1, textAlign: "right", fontSize: 14 },
-  sectionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
-    marginTop: Spacing.one,
-  },
-  sectionTitle: { fontSize: 16, fontWeight: "800" },
+  sectionTitle: { fontSize: 16, fontWeight: "800", marginTop: Spacing.two },
   segmented: { flexDirection: "row", gap: Spacing.two },
   segment: {
     flex: 1,
@@ -586,7 +558,7 @@ const styles = StyleSheet.create({
     gap: 6,
     borderWidth: 1,
     borderRadius: BorderRadius.md,
-    paddingVertical: Spacing.two + 2,
+    minHeight: 44,
   },
   segmentText: { fontSize: 14, fontWeight: "700" },
   dot: { width: 8, height: 8, borderRadius: 4 },
@@ -594,7 +566,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two + 2,
-    paddingVertical: Spacing.two,
+    minHeight: 44,
   },
   checkbox: {
     width: 22,
@@ -614,7 +586,7 @@ const styles = StyleSheet.create({
     gap: 4,
     borderWidth: 1,
     borderRadius: BorderRadius.md,
-    paddingVertical: Spacing.two + 2,
+    minHeight: 44,
   },
   ratingText: { fontSize: 14, fontWeight: "700" },
   track: {
@@ -645,7 +617,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
   },
-  stopLabelWrap: { minHeight: 32, justifyContent: "center" },
+  stopLabelWrap: { minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" },
   stopLabel: { fontSize: 12, fontWeight: "600" },
   hint: { fontSize: 12, lineHeight: 17, marginTop: Spacing.one },
   pickRow: {

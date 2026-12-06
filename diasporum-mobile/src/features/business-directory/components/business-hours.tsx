@@ -74,7 +74,7 @@ export function HoursRow({
     ? "No published hours"
     : status.open
       ? `Open now · Closes ${formatClock(status.time) ?? status.time ?? ""}`
-      : `Closed${status.time ? ` · Opens ${status.dayPrefix}${formatClock(status.time) ?? status.time}` : ""}`;
+      : `Closed now${status.time ? ` · Opens ${status.dayPrefix}${formatClock(status.time) ?? status.time}` : ""}`;
   return (
     <View>
       <Pressable

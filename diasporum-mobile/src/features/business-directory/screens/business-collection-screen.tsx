@@ -117,6 +117,20 @@ export default function BusinessCollectionScreen({ mode }: { mode: "saved" | "ma
     }, [load]),
   );
 
+  /** Bookmark tap on the saved list: flips optimistically, restores on failure. */
+  const toggleSave = useCallback(
+    (business: Business) => {
+      const next = !business.saved;
+      const flip = (value: boolean) =>
+        setItems((previous) =>
+          previous.map((item) => (item.id === business.id ? { ...item, saved: value } : item)),
+        );
+      flip(next);
+      (next ? api.save(business.id) : api.unsave(business.id)).catch(() => flip(!next));
+    },
+    [api],
+  );
+
   const createRoute = `/(app)/businesses/create${accountId ? `?accountId=${accountId}` : ""}`;
   const openCreate = () => router.push(createRoute as never);
 
@@ -170,6 +184,7 @@ export default function BusinessCollectionScreen({ mode }: { mode: "saved" | "ma
             <BusinessCard
               business={item}
               showStatus={!saved}
+              onToggleSave={saved ? () => toggleSave(item) : undefined}
               onPress={() =>
                 router.push(
                   (saved ? `/(app)/businesses/${item.id}` : `/(app)/businesses/${item.id}/manage`) as never,

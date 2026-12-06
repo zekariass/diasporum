@@ -19,6 +19,7 @@ import {
   OptionSheetField,
 } from "@/shared/components/option-sheet";
 import { SelectField } from "@/shared/components/select-field";
+import { useDiscardGuard } from "../hooks/use-discard-guard";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import {
   BottomActionBar,
@@ -103,6 +104,10 @@ export default function BusinessFormScreen() {
   const [attempted, setAttempted] = useState(false);
   const [serverErrors, setServerErrors] = useState<BusinessFieldErrors>({});
   const submittingRef = useRef(false);
+  /** Snapshot of the form as loaded/blank — "dirty" means it differs from this. */
+  const [initialSnapshot, setInitialSnapshot] = useState(() =>
+    JSON.stringify(emptyBusinessForm(params.accountId)),
+  );
   const countryId = session?.profile?.currentCountryId ?? undefined;
   const memberships = session?.memberships;
 
@@ -164,7 +169,7 @@ export default function BusinessFormScreen() {
         setBusinessCountryId(business.countryId);
         setCurrentCategory(business.category);
         loadCategories(business.countryId);
-        setState({
+        const loaded: BusinessFormState = {
           name: business.name,
           description: business.description,
           categoryId: business.category?.id ?? null,
@@ -179,7 +184,9 @@ export default function BusinessFormScreen() {
               ? (business.selectedCommunityIds ?? [])
               : [],
           businessAccountId: null,
-        });
+        };
+        setInitialSnapshot(JSON.stringify(loaded));
+        setState(loaded);
       })
       .catch((cause) => setLoadError(directoryErrorMessage(cause, "This business profile couldn't be loaded.")))
       .finally(() => setLoading(false));
@@ -278,6 +285,8 @@ export default function BusinessFormScreen() {
       setSubmitting(false);
     }
   };
+
+  useDiscardGuard(!loading && JSON.stringify(state) !== initialSnapshot, submitting);
 
   const title = editing ? "Edit business" : "Create business";
 
