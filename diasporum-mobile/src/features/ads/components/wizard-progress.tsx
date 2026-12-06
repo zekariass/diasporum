@@ -15,11 +15,14 @@ export function WizardProgress({
   step,
   total,
   title,
+  heading,
   subtitle,
 }: {
   step: number;
   total: number;
   title: string;
+  /** Large question or name of the step, shown under the progress bar. */
+  heading?: string;
   subtitle?: string;
 }) {
   const theme = useTheme();
@@ -43,8 +46,9 @@ export function WizardProgress({
       <ThemedText style={TextStyles.secondary} themeColor="textSecondary" accessibilityRole="header">
         {`Step ${step} of ${total} · ${title}`}
       </ThemedText>
+      {heading ? <ThemedText style={TextStyles.title}>{heading}</ThemedText> : null}
       {subtitle ? (
-        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+        <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
           {subtitle}
         </ThemedText>
       ) : null}

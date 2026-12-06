@@ -13,6 +13,8 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
+import { ChoiceChip } from "@/shared/components/social/choice-chip";
+import { SegmentedControl } from "@/shared/components/segmented-control";
 import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
 import { ScreenBar } from "@/shared/components/settings-row";
 import { Sheet } from "@/shared/components/sheet";
@@ -25,11 +27,11 @@ import { useTheme } from "@/hooks/use-theme";
 import { timeZoneOptions } from "@/shared/utils/time-zones";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
-import { AdsShell, ChipGroup, DateField, InfoRow, Section, TimeField } from "../components/ads-ui";
+import { AdsShell, DateField, Section, TimeField } from "../components/ads-ui";
 import { CreativeStatusBadge } from "../components/ad-manager-cards";
 import { CreativeEditorForm } from "../components/creative-editor-form";
 import { PlacementSelector } from "../components/placement-selector";
-import { PricingStep, type SummaryRow } from "../components/pricing-step";
+import { budgetEstimate, PricingStep, type SummaryRow } from "../components/pricing-step";
 import { TargetingEditor } from "../components/targeting-editor";
 import { WizardProgress } from "../components/wizard-progress";
 import { useAdsAccountFilter, ALL_AD_ACCOUNTS, PERSONAL_AD_ACCOUNT } from "../hooks/ads-account-context";
@@ -56,11 +58,16 @@ import {
   type CampaignFormErrors,
   type CampaignFormState,
 } from "../utils/campaign-form";
-import { chargeModelLabel, placementLabel } from "../utils/ad-labels";
-
-const ME = "__me__";
+import { placementLabel } from "../utils/ad-labels";
 
 const STEPS = ["Campaign", "Budget & pricing", "Creative", "Review"] as const;
+const STEP_HEADINGS = ["What are you promoting?", "Budget and reach", "Your ad", "Review and submit"] as const;
+const STEP_SUBTITLES = [
+  "Name it and pick the goal. You can change these until you submit.",
+  "Choose how you pay, then who sees your ad and when.",
+  "Add the ad people will see.",
+  "Check everything. You can still edit until you submit.",
+] as const;
 const CREATIVE_STEP = 2;
 const REVIEW_STEP = 3;
 
@@ -86,50 +93,6 @@ const OBJECTIVE_HINTS: Record<string, string> = {
   LEADS: "Encourage prospective customers to contact or enquire.",
   CONVERSIONS: "Encourage a defined conversion action.",
 };
-
-function SelectCard({
-  title,
-  text,
-  selected,
-  onPress,
-}: {
-  title: string;
-  text: string;
-  /** Kept for call-site compatibility; the Figma pricing card shows a radio instead. */
-  icon?: React.ComponentProps<typeof Ionicons>["name"];
-  selected: boolean;
-  onPress: () => void;
-}) {
-  const theme = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      accessibilityLabel={title}
-      style={({ pressed }) => [
-        styles.selectCard,
-        {
-          borderColor: selected ? theme.brand : theme.borderDefault,
-          backgroundColor: selected ? theme.brandSubtle : theme.surface,
-        },
-        pressed && styles.pressed,
-      ]}
-    >
-      <Ionicons
-        name={selected ? "radio-button-on" : "radio-button-off"}
-        size={22}
-        color={selected ? theme.brand : theme.textMuted}
-      />
-      <View style={styles.flex}>
-        <ThemedText style={styles.selectTitle}>{title}</ThemedText>
-        <ThemedText style={styles.selectText} themeColor="textSecondary">
-          {text}
-        </ThemedText>
-      </View>
-    </Pressable>
-  );
-}
 
 function stepFields(step: number): (keyof CampaignFormState)[] {
   switch (step) {
@@ -157,6 +120,7 @@ export default function CampaignEditorScreen() {
   const [step, setStep] = useState(0);
   const [sheet, setSheet] = useState<SheetKind>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   const [form, setForm] = useState<CampaignFormState | null>(null);
   const [campaign, setCampaign] = useState<CampaignView | null>(null);
   const [creatives, setCreatives] = useState<CreativeView[]>([]);
@@ -408,32 +372,41 @@ export default function CampaignEditorScreen() {
   }
 
   if (submitted) {
-    const status = submitted.status.replace(/_/g, " ").toLowerCase();
     return (
       <AdsShell title="Campaign submitted" backFallback="/(app)/ads">
-        <View style={[styles.confirmation, { backgroundColor: theme.background, borderColor: theme.border }]}
-        >
-          <View style={[styles.confirmIcon, { backgroundColor: theme.primarySurface }]}
-          >
-            <Ionicons name="checkmark-circle" size={44} color={theme.primary} />
+        <View style={styles.confirmation}>
+          <View style={[styles.confirmIcon, { backgroundColor: theme.successSubtle }]}>
+            <Ionicons name="checkmark" size={44} color={theme.success} />
           </View>
-          <ThemedText style={TextStyles.title}>{submitted.name}</ThemedText>
-          <ThemedText style={TextStyles.body} themeColor="textSecondary">
-            Submitted successfully. Current status: {status}.
+          <ThemedText style={[TextStyles.title, styles.center]}>Sent for review</ThemedText>
+          <ThemedText style={[TextStyles.body, styles.center]} themeColor="textSecondary">
+            {submitted.name} is with our team. We’ll let you know when it’s approved.
           </ThemedText>
-          <ThemedText style={TextStyles.caption} themeColor="textSecondary">
-            The campaign is not shown as active until the backend moves it through review,
-            payment and delivery eligibility.
-          </ThemedText>
-          <PrimaryButton
-            label="View campaign"
-            onPress={() => router.replace(`/(app)/ads/campaigns/${submitted.id}` as never)}
-          />
-          <PrimaryButton
-            label="Back to Ad Manager"
-            variant="secondary"
-            onPress={() => router.replace("/(app)/ads" as never)}
-          />
+          <View style={[styles.summary, styles.stretch, { backgroundColor: theme.surface, borderColor: theme.borderDefault }]}>
+            {[
+              ["1  Review", "Usually within a day"],
+              ["2  Payment", "We contact you with payment details"],
+              ["3  Live", "Starts on your chosen date"],
+            ].map(([head, note], index) => (
+              <View key={head} style={[styles.nextRow, index > 0 && { borderTopWidth: 1, borderTopColor: theme.divider }]}>
+                <ThemedText style={TextStyles.name}>{head}</ThemedText>
+                <ThemedText style={TextStyles.caption} themeColor="textSecondary">{note}</ThemedText>
+              </View>
+            ))}
+          </View>
+          <View style={styles.stretch}>
+            <PrimaryButton
+              label="View campaign"
+              onPress={() => router.replace(`/(app)/ads/campaigns/${submitted.id}` as never)}
+            />
+          </View>
+          <View style={styles.stretch}>
+            <PrimaryButton
+              label="Back to Ads Manager"
+              variant="secondary"
+              onPress={() => router.replace("/(app)/ads" as never)}
+            />
+          </View>
         </View>
       </AdsShell>
     );
@@ -472,6 +445,28 @@ export default function CampaignEditorScreen() {
       onPress: () => setSheet("limit"),
     },
   ];
+  const rateText = selectedRate
+    ? `${formatMinor(selectedRate.rateMinor, selectedRate.currencyCode)} ${form.chargeModel === "CPC" ? "per click" : form.chargeModel === "CPM" ? "per 1,000 views" : "per day"}`
+    : "—";
+  const totalLabel = fixed
+    ? (campaign ? formatMinor(campaign.fixedFeeAmountMinor, campaign.currencyCode) : feeEstimate !== null ? formatMinor(feeEstimate, currency) : "—")
+    : (form.budget.trim() ? `${form.budget.trim()} ${currency}` : "—");
+  const totalNote = fixed
+    ? (days !== null ? `Fixed fee for ${days} day${days === 1 ? "" : "s"}` : "Fixed fee")
+    : (budgetEstimate(form, pricing) ?? "Total budget");
+  const audienceText = form.targets.length
+    ? `${targetSummary("COMMUNITY")}${form.targets.some((t) => t.dimension !== "COMMUNITY") ? " + more" : ""}`
+    : "Everyone";
+  const reviewRows = [
+    { key: "goal", title: "Goal", value: OBJECTIVES.find((o) => o.value === form.objective)?.label ?? form.objective, step: 0 },
+    { key: "pay", title: "How you pay", value: rateText, step: 1 },
+    ...(!fixed && form.dailyBudget.trim() ? [{ key: "cap", title: "Daily cap", value: `${form.dailyBudget.trim()} ${currency}`, step: 1 }] : []),
+    { key: "audience", title: "Audience", value: audienceText, step: 1 },
+    { key: "schedule", title: "Schedule", value: `${shortDate(form.startDate)} – ${shortDate(form.endDate)} · ${form.timezone}`, step: 1 },
+    { key: "placements", title: "Where it shows", value: form.placements.map((code) => placementNames[code] ?? placementLabel(code)).join(", ") || "None", step: 1 },
+    ...(form.frequencyCapCount.trim() ? [{ key: "limit", title: "Viewer limit", value: `${form.frequencyCapCount} per ${form.frequencyCapWindowHours} h`, step: 1 }] : []),
+    { key: "ads", title: "Ads", value: creativeSummaryText, step: CREATIVE_STEP },
+  ];
   const done = <PrimaryButton label="Done" onPress={() => setSheet(null)} />;
   const primary =
     step === REVIEW_STEP
@@ -483,72 +478,86 @@ export default function CampaignEditorScreen() {
       <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
         <ScreenBar title={title} onBack={back} onMore={step <= CREATIVE_STEP ? () => setMenuOpen(true) : undefined} />
         <KeyboardAwareScrollView style={styles.root} contentContainerStyle={styles.content}>
-          <WizardProgress step={step + 1} total={STEPS.length} title={STEPS[step]} />
+          <WizardProgress step={step + 1} total={STEPS.length} title={STEPS[step]} heading={STEP_HEADINGS[step]} subtitle={STEP_SUBTITLES[step]} />
 
           {step === 0 ? (
             <>
-          {!editing && accounts.length > 0 ? (
-            <Section
-              title="Advertise as"
-              subtitle="This can't be changed after the campaign is created."
-              icon="person-circle-outline"
-            >
-              <ChipGroup
-                accessibilityLabel="Advertise as"
-                options={[
-                  { value: ME, label: "Myself", icon: "person-outline" as const },
-                  ...accounts.map((account) => ({
-                    value: account.id,
-                    label: account.label,
-                    icon: "storefront-outline" as const,
-                  })),
-                ]}
-                selected={[form.businessAccountId ?? ME]}
-                onToggle={(value) => update({ businessAccountId: value === ME ? null : value })}
+              <FormInput
+                label="Campaign name"
+                value={form.name}
+                onChangeText={(name) => update({ name })}
+                error={errors.name}
+                maxLength={200}
+                required
               />
-            </Section>
-          ) : null}
-          <Section title="Campaign details" icon="create-outline">
-            <FormInput
-              label="Campaign name"
-              value={form.name}
-              onChangeText={(name) => update({ name })}
-              error={errors.name}
-              maxLength={200}
-              required
-            />
-            <FormInput
-              label="Description"
-              value={form.description}
-              onChangeText={(description) => update({ description })}
-              error={errors.description}
-              multiline
-              hint="Internal notes and context for this campaign."
-            />
-            <ThemedText style={styles.label}>Campaign kind</ThemedText>
-            {CAMPAIGN_KINDS.map((kind) => (
-              <SelectCard
-                key={kind.value}
-                title={kind.label}
-                text={kind.hint}
-                icon={kind.value === "MARKETPLACE_AD" ? "bag-handle-outline" : "megaphone-outline"}
-                selected={form.campaignKind === kind.value}
-                onPress={() => update({ campaignKind: kind.value })}
-              />
-            ))}
-          </Section>
-          <Section title="Objective" subtitle="Choose the goal for your campaign." icon="flag-outline">
-            {OBJECTIVES.map((objective) => (
-              <SelectCard
-                key={objective.value}
-                title={objective.label}
-                text={OBJECTIVE_HINTS[objective.value]}
-                icon={OBJECTIVE_ICONS[objective.value]}
-                selected={form.objective === objective.value}
-                onPress={() => update({ objective: objective.value })}
-              />
-            ))}
-          </Section>
+              <View style={styles.field}>
+                <ThemedText style={styles.label}>Goal</ThemedText>
+                <View style={styles.chipWrap}>
+                  {OBJECTIVES.map((objective) => (
+                    <ChoiceChip
+                      key={objective.value}
+                      label={objective.label}
+                      selected={form.objective === objective.value}
+                      onPress={() => update({ objective: objective.value })}
+                    />
+                  ))}
+                </View>
+                <View style={[styles.hint, { backgroundColor: theme.brandSubtle }]}>
+                  <Ionicons name={OBJECTIVE_ICONS[form.objective]} size={16} color={theme.brand} />
+                  <ThemedText style={[TextStyles.secondary, styles.flex, { color: theme.brand }]}>
+                    {OBJECTIVE_HINTS[form.objective]}
+                  </ThemedText>
+                </View>
+              </View>
+              {!editing && accounts.length > 0 ? (
+                <View style={styles.field}>
+                  <ThemedText style={styles.label}>Advertise as</ThemedText>
+                  <View style={styles.chipWrap} accessibilityLabel="Advertise as">
+                    <ChoiceChip label="Myself" icon="person-outline" selected={form.businessAccountId === null}
+                      onPress={() => update({ businessAccountId: null })} />
+                    {accounts.map((account) => (
+                      <ChoiceChip key={account.id} label={account.label} icon="storefront-outline"
+                        selected={form.businessAccountId === account.id}
+                        onPress={() => update({ businessAccountId: account.id })} />
+                    ))}
+                  </View>
+                  <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                    This can’t be changed after the campaign is created.
+                  </ThemedText>
+                </View>
+              ) : null}
+              <View style={styles.field}>
+                <ThemedText style={styles.label}>Type</ThemedText>
+                <SegmentedControl
+                  options={CAMPAIGN_KINDS.map((kind) => ({ value: kind.value, label: kind.label }))}
+                  value={form.campaignKind}
+                  onChange={(campaignKind) => update({ campaignKind })}
+                />
+                <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                  {CAMPAIGN_KINDS.find((kind) => kind.value === form.campaignKind)?.hint}
+                </ThemedText>
+              </View>
+              {notesOpen || form.description.trim() ? (
+                <FormInput
+                  label="Private notes (optional)"
+                  value={form.description}
+                  onChangeText={(description) => update({ description })}
+                  error={errors.description}
+                  multiline
+                  hint="Only you see these."
+                />
+              ) : (
+                <Pressable
+                  onPress={() => setNotesOpen(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add private notes"
+                  style={({ pressed }) => [styles.notesRow, { borderColor: theme.borderDefault }, pressed && styles.pressed]}
+                >
+                  <Ionicons name="create-outline" size={18} color={theme.text} />
+                  <ThemedText style={[TextStyles.name, styles.flex]}>Add private notes</ThemedText>
+                  <ThemedText style={TextStyles.secondary} themeColor="textSecondary">Optional</ThemedText>
+                </Pressable>
+              )}
             </>
           ) : null}
 
@@ -628,64 +637,43 @@ export default function CampaignEditorScreen() {
 
           {step === REVIEW_STEP ? (
             <>
-          <Section title="Campaign summary" icon="document-text-outline">
-            <InfoRow label="Name" value={form.name.trim() || "—"} />
-            {form.description.trim() ? <InfoRow label="Description" value={form.description.trim()} /> : null}
-            <InfoRow label="Kind" value={CAMPAIGN_KINDS.find((kind) => kind.value === form.campaignKind)?.label ?? form.campaignKind} />
-            <InfoRow label="Objective" value={OBJECTIVES.find((objective) => objective.value === form.objective)?.label ?? form.objective} />
-            <InfoRow label="Pricing" value={fixed ? "Fixed fee" : "Prepaid budget"} />
-            <InfoRow label="How you pay" value={chargeModelLabel(fixed ? "FLAT" : form.chargeModel)} />
-            <InfoRow label="Currency" value={campaign?.currencyCode ?? currency} />
-            {fixed ? (
-              <InfoRow
-                label="Fixed fee"
-                value={campaign ? formatMinor(campaign.fixedFeeAmountMinor, campaign.currencyCode) : feeEstimate !== null ? `~${formatMinor(feeEstimate, currency)}` : "—"}
-              />
-            ) : (
-              <>
-                <InfoRow
-                  label="Price"
-                  value={campaign ? `${formatMinor(campaign.bidAmountMinor, campaign.currencyCode)} ${campaign.chargeModel === "CPC" ? "per click" : "per 1,000 impressions"}` : selectedRate ? `${formatMinor(selectedRate.rateMinor, selectedRate.currencyCode)} ${form.chargeModel === "CPC" ? "per click" : "per 1,000 impressions"}` : "—"}
-                />
-                <InfoRow label="Total budget" value={form.budget ? `${form.budget} ${currency}` : "—"} />
-                {form.dailyBudget.trim() ? <InfoRow label="Daily cap" value={`${form.dailyBudget} ${currency}`} /> : null}
-              </>
-            )}
-            <InfoRow label="Schedule" value={`${form.startDate} ${form.startTime} – ${form.endDate} ${form.endTime}`} />
-            <InfoRow label="Timezone" value={form.timezone} />
-            {form.frequencyCapCount.trim() ? (
-              <InfoRow label="Viewer limit" value={`at most ${form.frequencyCapCount} times per ${form.frequencyCapWindowHours} hours per person`} />
-            ) : null}
-          </Section>
-
-          <Section title="Audience" icon="people-outline">
-            {form.targets.length === 0 ? <InfoRow label="Rules" value="None" /> : null}
-            {form.targets.map((target) => (
-              <InfoRow
-                key={`${target.dimension}:${target.id}`}
-                label={`${target.mode === "INCLUDE" ? "Include" : "Exclude"} · ${target.dimension.replace(/_/g, " ").toLowerCase()}`}
-                value={labels[target.id] ?? "Loading…"}
-              />
-            ))}
-          </Section>
-
-          <Section title="Placements" icon="apps-outline">
-            {form.placements.map((code) => (
-              <InfoRow key={code} label={placementNames[code] ?? placementLabel(code)} value={code} />
-            ))}
-          </Section>
-
-          <Section title="Creatives" icon="images-outline">
-            <InfoRow label="Ready" value={creativeSummaryText} />
-            {liveCreatives.map((creative) => (
-              <InfoRow key={creative.id} label={creative.name} value={creative.format.replace(/_/g, " ").toLowerCase()} />
-            ))}
-            {liveCreatives.length === 0 ? (
-              <ThemedText style={[styles.errorText, { color: theme.error }]} accessibilityRole="alert">
-                Add at least one creative before submitting.
+              <View style={[styles.hero, { backgroundColor: theme.brandSubtle }]}>
+                <ThemedText style={[TextStyles.labelSmall, { color: theme.brand }]} numberOfLines={1}>
+                  {form.name.trim() || "Campaign"}
+                </ThemedText>
+                <ThemedText style={[TextStyles.largeTitle, { color: theme.brand }]}>{totalLabel}</ThemedText>
+                <ThemedText style={[TextStyles.secondary, { color: theme.brand }]}>{totalNote}</ThemedText>
+              </View>
+              <View style={[styles.summary, { backgroundColor: theme.surface, borderColor: theme.borderDefault }]}>
+                {reviewRows.map((row, index) => (
+                  <Pressable
+                    key={row.key}
+                    onPress={() => setStep(row.step)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${row.title}, ${row.value}. Edit`}
+                    style={({ pressed }) => [
+                      styles.summaryRow,
+                      index > 0 && { borderTopWidth: 1, borderTopColor: theme.divider },
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <ThemedText style={[TextStyles.name, styles.summaryTitle]}>{row.title}</ThemedText>
+                    <ThemedText style={[TextStyles.secondary, styles.value]} themeColor="textSecondary">{row.value}</ThemedText>
+                    <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
+                  </Pressable>
+                ))}
+              </View>
+              <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                {fixed
+                  ? "The fixed fee covers the whole schedule."
+                  : "You’re charged only for delivery, up to your total budget."}{" "}
+                Your campaign goes live after our team approves it.
               </ThemedText>
-            ) : null}
-          </Section>
+              {liveCreatives.length === 0 ? (
+                <ThemedText style={[styles.errorText, { color: theme.error }]} accessibilityRole="alert">
+                  Add at least one creative before submitting.
+                </ThemedText>
+              ) : null}
             </>
           ) : null}
 
@@ -828,6 +816,18 @@ const styles = StyleSheet.create({
   state: { minHeight: 320 },
   flex: { flex: 1 },
   label: { fontSize: 14, lineHeight: 20, fontWeight: "600" },
+  field: { gap: Spacing.two },
+  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
+  hint: { flexDirection: "row", alignItems: "center", gap: Spacing.two, borderRadius: BorderRadius.md, paddingHorizontal: 12, paddingVertical: 10 },
+  notesRow: { flexDirection: "row", alignItems: "center", gap: 12, borderWidth: 1, borderRadius: BorderRadius.md, padding: 14 },
+  hero: { borderRadius: BorderRadius.lg, padding: Spacing.three, gap: 2 },
+  summary: { borderWidth: 1, borderRadius: BorderRadius.lg, overflow: "hidden" },
+  summaryRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 14 },
+  summaryTitle: { flexShrink: 0 },
+  value: { flex: 1, textAlign: "right" },
+  nextRow: { paddingHorizontal: 14, paddingVertical: 12, gap: 2 },
+  center: { textAlign: "center" },
+  stretch: { alignSelf: "stretch" },
   row: { flexDirection: "row", gap: Spacing.three },
   pressed: { opacity: 0.78 },
   selectCard: {
@@ -857,13 +857,7 @@ const styles = StyleSheet.create({
   footer: { flexDirection: "row", gap: 12, borderTopWidth: 1, paddingHorizontal: Spacing.three, paddingTop: 12, paddingBottom: Spacing.two },
   footerButton: { flex: 1 },
   backButton: { minHeight: 52, alignItems: "center", justifyContent: "center", borderWidth: 1, borderRadius: BorderRadius.full },
-  confirmation: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: BorderRadius.xl,
-    alignItems: "center",
-    gap: Spacing.three,
-    padding: Spacing.four,
-  },
+  confirmation: { alignItems: "center", gap: Spacing.three, paddingTop: Spacing.four },
   confirmIcon: {
     width: 82,
     height: 82,

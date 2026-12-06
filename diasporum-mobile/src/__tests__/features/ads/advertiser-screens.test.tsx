@@ -244,6 +244,17 @@ describe("CampaignEditorScreen", () => {
     expect(mockApiClient.post).not.toHaveBeenCalled();
   });
 
+  it("keeps the first step short: a goal chip explains itself and notes stay hidden until asked for", async () => {
+    routeGets(campaign());
+    await mount(<CampaignEditorScreen />);
+
+    await fireEvent.press(await screen.findByLabelText("Traffic"));
+    expect(screen.getByText("Encourage people to visit a destination.")).toBeTruthy();
+    expect(screen.queryByLabelText(/Private notes/)).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Add private notes"));
+    expect(screen.getByLabelText(/Private notes/)).toBeTruthy();
+  });
+
   it("loads an existing campaign for editing and saves it before the creative step", async () => {
     mockParams = { id: "c1" };
     routeGets(campaign({ pricingModel: "FIXED_FEE", chargeModel: "FLAT", bidAmountMinor: null, fixedFeeAmountMinor: 2500, budgetLimitMinor: null, endsAt: "2099-01-01T00:00:00Z" }));
@@ -279,7 +290,7 @@ describe("Campaign pricing step", () => {
     await fireEvent.changeText(await screen.findByLabelText(/Campaign name/), "Pantry");
     await fireEvent.press(screen.getByLabelText("Continue"));
 
-    await fireEvent.press(await screen.findByLabelText(/^CPM, .*5\.00 \/ 1k$/));
+    await fireEvent.press(await screen.findByLabelText(/^Per 1,000 views, .*5\.00 \/ 1k$/));
     await fireEvent.changeText(screen.getByLabelText(/Total budget/), "150");
     expect(screen.getByText(/≈ 30,000 impressions · over 7 days/)).toBeTruthy();
 

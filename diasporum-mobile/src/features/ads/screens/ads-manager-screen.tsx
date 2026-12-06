@@ -184,8 +184,8 @@ export default function AdsManagerScreen() {
               <View style={styles.pad}>
                 <EmptyCard
                   icon="megaphone-outline"
-                  title="Grow your reach"
-                  message="Create campaigns, choose relevant diaspora communities, and monitor advertising performance from one place."
+                  title="Reach your community"
+                  message="Promote a post or a business to the diaspora communities you choose, and see how it performs."
                 >
                   <View style={styles.emptyActions}>
                     <PillButton label="Create your first campaign" icon="add" onPress={create} />
@@ -235,6 +235,12 @@ export default function AdsManagerScreen() {
                   </ThemedText>
                 ) : null}
 
+                <View style={styles.listHead}>
+                  <ThemedText style={[TextStyles.headline, styles.flex]} accessibilityRole="header">Campaigns</ThemedText>
+                  <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
+                    {`${campaigns.length} total`}
+                  </ThemedText>
+                </View>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filters} contentContainerStyle={styles.filterRow}>
                   {HOME_FILTERS.map((f) => (
                     <ChoiceChip key={f.value} label={f.label} selected={filter === f.value} onPress={() => setFilter(f.value)} />
@@ -302,7 +308,8 @@ const styles = StyleSheet.create({
   accountRow: { flexDirection: "row", alignItems: "center", gap: 4 },
   outline: { minHeight: 36, justifyContent: "center", paddingHorizontal: 14, borderWidth: 1, borderRadius: BorderRadius.full },
   stats: { flexDirection: "row", gap: 12, paddingHorizontal: Spacing.three },
+  listHead: { flexDirection: "row", alignItems: "center", paddingHorizontal: Spacing.three, paddingTop: Spacing.four },
   filters: { flexGrow: 0, flexShrink: 0 },
-  filterRow: { gap: Spacing.two, paddingHorizontal: Spacing.three, paddingTop: Spacing.three, paddingBottom: 4 },
+  filterRow: { gap: Spacing.two, paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.two },
   pressed: { opacity: 0.7 },
 });

@@ -19,8 +19,8 @@ import { billableDays, type CampaignFormErrors, type CampaignFormState } from ".
 
 const OPTIONS: { charge: ChargeModel; title: string; description: string; unit: string }[] = [
   { charge: "FLAT", title: "Fixed daily", description: "A set price for each day of the schedule.", unit: "/ day" },
-  { charge: "CPM", title: "CPM", description: "Pay per 1,000 verified impressions.", unit: "/ 1k" },
-  { charge: "CPC", title: "CPC", description: "Pay only when someone taps through.", unit: "/ click" },
+  { charge: "CPM", title: "Per 1,000 views", description: "Pay for verified views (CPM).", unit: "/ 1k" },
+  { charge: "CPC", title: "Per click", description: "Pay only when someone taps through (CPC).", unit: "/ click" },
 ];
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
@@ -74,7 +74,7 @@ export function PricingStep({
   return (
     <View style={styles.root}>
       <View style={styles.group} accessibilityRole="radiogroup">
-        <ThemedText style={TextStyles.overline} themeColor="textSecondary">PRICING MODEL</ThemedText>
+        <ThemedText style={TextStyles.overline} themeColor="textSecondary">HOW YOU PAY</ThemedText>
         {offered.length === 0 ? (
           <ThemedText style={TextStyles.body} themeColor="textSecondary">
             Advertising pricing isn’t available in your market yet.
