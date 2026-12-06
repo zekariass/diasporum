@@ -1,5 +1,5 @@
 /**
- * Community name resolution for context lines ("In Eritrean community in
+ * Community name resolution for context lines ("From Eritreans in
  * Germany"). Names come from the session's access snapshot first; unknown
  * communities resolve ONCE per id via the taxonomy detail endpoint and are
  * cached for the session (per community — never per post).

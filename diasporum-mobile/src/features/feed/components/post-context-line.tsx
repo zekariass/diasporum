@@ -64,7 +64,7 @@ export function selectContext(
     return { icon: "film-outline", text: "Clip" };
   }
   if (opts.showCommunity && opts.communityName) {
-    return { icon: "people-outline", text: `In ${opts.communityName}` };
+    return { icon: "people-outline", text: `From ${opts.communityName}` };
   }
   if (opts.canSeeReach && item.targetMode !== "SINGLE_COMMUNITY") {
     const text =

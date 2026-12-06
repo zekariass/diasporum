@@ -187,7 +187,7 @@ public class CommunityHomeService {
                 (rs, i) -> new Opening(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getString(3)), NOTIFY_BATCH);
         for (var o : openings) {
-            notifications.notify(o.userId(), "SYSTEM", o.name() + " is now open",
+            notifications.notify(o.userId(), "SYSTEM", "Now open: " + o.name(),
                     "Join it to make it your home community, where posting is free.",
                     "COMMUNITY", o.communityId(),
                     "community-opened:" + o.communityId() + ":" + o.userId());

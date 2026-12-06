@@ -110,8 +110,8 @@ describe("Welcome", () => {
 
   it("keeps the example communities away from screen readers", async () => {
     await wrap(<WelcomeScreen />);
-    expect(screen.queryByText("Ethiopians in the UK")).toBeNull();
-    expect(screen.getByText("Ethiopians in the UK", { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.queryByText("Ethiopians in UK")).toBeNull();
+    expect(screen.getByText("Ethiopians in UK", { includeHiddenElements: true })).toBeTruthy();
   });
 });
 

@@ -396,7 +396,7 @@ export default function HomeFeedScreen() {
       return (
         <View>
           <ThemedText style={styles.source} themeColor="textSecondary" numberOfLines={1}>
-            In {source}
+            From {source}
           </ThemedText>
           {renderPost(row.item)}
         </View>

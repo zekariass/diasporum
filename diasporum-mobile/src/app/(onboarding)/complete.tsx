@@ -182,7 +182,7 @@ export default function CompleteScreen() {
               You&apos;re in!
             </ThemedText>
             <ThemedText style={[styles.white, styles.line]}>
-              {result.community.name} is ready for you.
+              Welcome to {result.community.name}.
             </ThemedText>
           </View>
 
