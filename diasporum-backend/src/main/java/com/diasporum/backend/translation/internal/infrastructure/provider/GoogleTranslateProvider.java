@@ -32,6 +32,14 @@ public class GoogleTranslateProvider implements TranslationProvider {
         return apiKey != null && !apiKey.isBlank();
     }
 
+    /**
+     * {@code format=text} is deliberate: post text is plain markdown-lite, not
+     * HTML. The v2 default ({@code html}) would HTML-escape the response
+     * ({@code &#39;}, {@code &amp;}) and treat {@code <} in a post as markup.
+     * Do not add an unescape step: with {@code text} the response is not
+     * escaped, so unescaping would corrupt a post that literally contains
+     * {@code &amp;}.
+     */
     @Override
     public ProviderResult translate(String text, String targetLanguageCode) {
         var res = TranslationHttp.postJson(

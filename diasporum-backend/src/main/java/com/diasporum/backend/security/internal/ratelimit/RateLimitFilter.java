@@ -55,6 +55,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
             new Rule("profile-lookup", "GET", "/api/v1/social/profiles/*", 600, Duration.ofHours(1), Key.USER),
             new Rule("profile-lookup", "GET", "/api/v1/feed/authors", 300, Duration.ofHours(1), Key.USER),
             new Rule("account-deletion", "POST", "/api/v1/me/account-deletion", 5, Duration.ofHours(1), Key.USER),
+            // On-demand translation calls a paid provider on every cache miss; the
+            // text length is capped separately (diasporum.translation.max-chars).
+            new Rule("translate", "POST", "/api/v1/translations", 100, Duration.ofHours(1), Key.USER),
             // Holding inventory: tickets and shop stock (PAY-P2-7; caps on live holds also apply).
             new Rule("inventory-hold", "POST", "/api/v1/events/*/tickets/reserve", 30, Duration.ofHours(1), Key.USER),
             new Rule("inventory-hold", "POST", "/api/v1/ticket-orders", 30, Duration.ofHours(1), Key.USER),
