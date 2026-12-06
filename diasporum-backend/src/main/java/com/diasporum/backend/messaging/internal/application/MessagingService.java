@@ -300,7 +300,7 @@ public class MessagingService {
             UUID participantBBizId, String contextType, UUID contextId,
             String status, UUID createdBy, long lastMessageSeq,
             Instant lastMessageAt, String lastMessagePreview,
-            Instant createdAt) {
+            Instant createdAt, boolean matchLinked) {
 
         /** Side ('A'/'B') this endpoint occupies, or null. */
         String sideOf(Endpoint e) {
@@ -345,13 +345,14 @@ public class MessagingService {
                 rs.getString("status"), rs.getObject("created_by", UUID.class),
                 rs.getLong("last_message_seq"),
                 ts(rs, "last_message_at"), rs.getString("last_message_preview"),
-                ts(rs, "created_at"));
+                ts(rs, "created_at"), rs.getBoolean("match_linked"));
     }
 
     private static final String CONV_COLS = "id,participant_a_id,participant_b_id,"
             + "participant_a_business_account_id,participant_b_business_account_id,"
             + "context_type,context_id,status::text,created_by,last_message_seq,"
-            + "last_message_at,last_message_preview,created_at";
+            + "last_message_at,last_message_preview,created_at,"
+            + "(matchmaking_match_id IS NOT NULL) AS match_linked";
 
     private static Instant ts(java.sql.ResultSet rs, String col)
             throws java.sql.SQLException {
@@ -384,7 +385,9 @@ public class MessagingService {
             long lastMessageSeq, Instant lastMessageAt,
             String lastMessagePreview, long unreadCount, Instant archivedAt,
             Instant mutedUntil, UUID pendingRequestId,
-            String pendingRequestDirection, Instant createdAt) {
+            String pendingRequestDirection, Instant createdAt,
+            String section, String marketplaceKind, String contextTitle,
+            String contextSubtitle) {
     }
 
     /** M4: metadata for one attachment (no download URL embedded - use the
@@ -463,22 +466,36 @@ public class MessagingService {
                     "dc.context_type IN ('SPARE_BAG_CONTACT','SPARE_BAG_SENDER_REQUEST')"));
 
     /**
-     * Parsed {@code mailbox}/{@code excludeMailbox} filter — normalized,
-     * deduplicated mailbox names. {@link #NONE} when neither was supplied.
-     * Unknown names are rejected with INVALID_MAILBOX so a client typo can
-     * never silently widen the inbox.
+     * Parsed {@code mailbox}/{@code excludeMailbox}/{@code section} filter —
+     * normalized, deduplicated mailbox names. {@link #NONE} when nothing was
+     * supplied. Unknown names are rejected with INVALID_MAILBOX /
+     * INVALID_SECTION so a client typo can never silently widen the inbox.
+     * {@code section} (SOCIAL|MARKETPLACE) expands to the mailboxes of that
+     * section via {@link ConversationSections}.
      */
     public record MailboxFilter(List<String> mailbox,
-            List<String> excludeMailbox) {
+            List<String> excludeMailbox, String section) {
         public static final MailboxFilter NONE =
-                new MailboxFilter(List.of(), List.of());
+                new MailboxFilter(List.of(), List.of(), null);
 
         /** Parses the CSV query params into a validated filter. */
         public static MailboxFilter of(String mailbox, String excludeMailbox) {
+            return of(mailbox, excludeMailbox, null);
+        }
+
+        public static MailboxFilter of(String mailbox, String excludeMailbox,
+                String section) {
             var include = names(mailbox);
             var exclude = names(excludeMailbox);
-            return include.isEmpty() && exclude.isEmpty()
-                    ? NONE : new MailboxFilter(include, exclude);
+            String sec = null;
+            if (section != null && !section.isBlank()) {
+                sec = section.trim().toUpperCase();
+                if (!ConversationSections.isSection(sec)) {
+                    throw bad("INVALID_SECTION");
+                }
+            }
+            return include.isEmpty() && exclude.isEmpty() && sec == null
+                    ? NONE : new MailboxFilter(include, exclude, sec);
         }
 
         private static List<String> names(String csv) {
@@ -501,7 +518,7 @@ public class MessagingService {
             return out;
         }
 
-        /** WHERE fragment: union of included mailboxes, minus excluded. */
+        /** WHERE fragment: union of included mailboxes, minus excluded, within the section. */
         String clause() {
             var sb = new StringBuilder();
             if (!mailbox.isEmpty()) {
@@ -509,6 +526,10 @@ public class MessagingService {
             }
             if (!excludeMailbox.isEmpty()) {
                 sb.append(" AND NOT (").append(orGroup(excludeMailbox)).append(')');
+            }
+            if (section != null) {
+                sb.append(" AND (").append(orGroup(ConversationSections
+                        .mailboxesOf(section, MAILBOX_SQL.keySet()))).append(')');
             }
             return sb.toString();
         }
@@ -1149,17 +1170,34 @@ public class MessagingService {
             next = sort.toEpochMilli() + "_" + last.id();
         }
 
-        var identities = identityResolver.resolveIdentities(page.stream()
-                .map(r -> (ConversationRow) r[0]).toList());
+        var pageRows = page.stream().map(r -> (ConversationRow) r[0]).toList();
+        var identities = identityResolver.resolveIdentities(pageRows);
+        var contexts = identityResolver.contextSummaries(pageRows);
+        // One profile lookup and one presign call per page (not per row).
+        var baseProfiles = baseProfiles(pageRows);
+        var profilesByConv = new java.util.HashMap<UUID,
+                Map<UUID, IdentityApi.ProfileSummary>>();
+        var mediaIds = new ArrayList<UUID>();
+        for (ConversationRow c : pageRows) {
+            var profiles = withMatchAliases(c, baseProfiles);
+            profilesByConv.put(c.id(), profiles);
+            mediaIds.addAll(sideMediaIds(c, profiles, identities));
+        }
+        var urls = mediaUrls(mediaIds);
         var items = page.stream()
                 .filter(r -> serviceConversationAccessible(actor, (ConversationRow) r[0])
                         && shopConversationAccessible(actor, (ConversationRow) r[0]))
-                .map(r -> toView((ConversationRow) r[0],
-                        actor, null, (Long) r[1], (Instant) r[2], (Instant) r[3],
-                        (long) r[4], (UUID) r[5],
-                        requestDirection(actor, resolveSide((ConversationRow) r[0],
-                                actor, null), (UUID) r[6], (UUID) r[7]),
-                        identities)).toList();
+                .map(r -> {
+                    var c = (ConversationRow) r[0];
+                    return toView(c, actor, null, (Long) r[1], (Instant) r[2],
+                        (Instant) r[3], (long) r[4], (UUID) r[5],
+                        requestDirection(actor, resolveSide(c, actor, null),
+                                (UUID) r[6], (UUID) r[7]),
+                        identities,
+                        contexts.get(new ConversationIdentityResolver.ContextKey(
+                                c.contextType(), c.contextId())),
+                        profilesByConv.get(c.id()), urls);
+                }).toList();
         return new ConversationPage(items, next);
     }
 
@@ -1307,12 +1345,34 @@ public class MessagingService {
 
     private Map<UUID, IdentityApi.ProfileSummary> profilesOf(
             ConversationRow c) {
-        var ids = new ArrayList<UUID>();
-        ids.add(c.participantAId());
-        ids.add(c.participantBId());
-        var profiles = identity.profileSummaries(ids).stream()
+        return withMatchAliases(c, baseProfiles(List.of(c)));
+    }
+
+    /** Profile summaries of every participant across the rows - one lookup. */
+    private Map<UUID, IdentityApi.ProfileSummary> baseProfiles(
+            java.util.Collection<ConversationRow> rows) {
+        var ids = new java.util.LinkedHashSet<UUID>();
+        for (ConversationRow c : rows) {
+            ids.add(c.participantAId());
+            ids.add(c.participantBId());
+        }
+        return identity.profileSummaries(List.copyOf(ids)).stream()
                 .collect(java.util.stream.Collectors.toMap(
-                        IdentityApi.ProfileSummary::id, p -> p));
+                        IdentityApi.ProfileSummary::id, p -> p,
+                        (x, y) -> x));
+    }
+
+    /**
+     * Matchmaking threads show the anonymous alias until the match opens the
+     * name; only those rows pay for the alias query and get their own copy of
+     * the (otherwise shared, read-only) profile map.
+     */
+    private Map<UUID, IdentityApi.ProfileSummary> withMatchAliases(
+            ConversationRow c, Map<UUID, IdentityApi.ProfileSummary> base) {
+        if (!c.matchLinked()) {
+            return base;
+        }
+        var profiles = new java.util.HashMap<>(base);
         var aliases = jdbc.query("SELECT mp.user_id,CASE WHEN m.status='MATCHED'"
                         + " OR mp.hide_name_until_match=false"
                         + " THEN p.display_name ELSE mp.anonymous_alias END AS display_name"
@@ -1372,17 +1432,43 @@ public class MessagingService {
             Instant mutedUntil, long unread, UUID pendingRequestId,
             String direction,
             ConversationIdentityResolver.Identities identities) {
+        return toView(c, actor, known, lastReadSeq, archivedAt, mutedUntil,
+                unread, pendingRequestId, direction, identities, null);
+    }
+
+    private ConversationView toView(ConversationRow c, UUID actor,
+            Endpoint known, Long lastReadSeq, Instant archivedAt,
+            Instant mutedUntil, long unread, UUID pendingRequestId,
+            String direction,
+            ConversationIdentityResolver.Identities identities,
+            ConversationIdentityResolver.ContextSummary ctx) {
+        var profiles = profilesOf(c);
+        var urls = mediaUrls(sideMediaIds(c, profiles, identities));
+        return toView(c, actor, known, lastReadSeq, archivedAt, mutedUntil,
+                unread, pendingRequestId, direction, identities, ctx,
+                profiles, urls);
+    }
+
+    /** Final projection with profiles/media urls resolved by the caller, so a
+     * whole inbox page can share one profile lookup and one presign call. */
+    private ConversationView toView(ConversationRow c, UUID actor,
+            Endpoint known, Long lastReadSeq, Instant archivedAt,
+            Instant mutedUntil, long unread, UUID pendingRequestId,
+            String direction,
+            ConversationIdentityResolver.Identities identities,
+            ConversationIdentityResolver.ContextSummary ctx,
+            Map<UUID, IdentityApi.ProfileSummary> profiles,
+            Map<UUID, String> urls) {
         Endpoint self = known != null ? known : resolveSide(c, actor, null);
         if (self == null) {
             throw notFound("CONVERSATION_NOT_FOUND");
         }
         String mySide = c.sideOf(self);
         Endpoint other = "A".equals(mySide) ? c.endpointB() : c.endpointA();
-        var profiles = profilesOf(c);
-        var urls = mediaUrls(sideMediaIds(c, profiles, identities));
         if (unread < 0) {
             unread = unreadFor(c, actor, self, lastReadSeq);
         }
+        boolean hasContext = ctx != null && ctx.available();
         return new ConversationView(c.id(), c.contextType(), c.contextId(),
                 c.status(), participantView(mySide, self, c, profiles,
                         identities, urls),
@@ -1390,7 +1476,12 @@ public class MessagingService {
                         profiles, identities, urls),
                 c.lastMessageSeq(), c.lastMessageAt(), c.lastMessagePreview(),
                 unread, archivedAt, mutedUntil, pendingRequestId, direction,
-                c.createdAt());
+                c.createdAt(),
+                ConversationSections.sectionOf(c.contextType(), c.matchLinked()),
+                ConversationSections.marketplaceKindOf(c.contextType(),
+                        c.matchLinked()),
+                hasContext ? ctx.title() : null,
+                hasContext ? ctx.subtitle() : null);
     }
 
     private long unreadFor(ConversationRow c, UUID actor, Endpoint self,
@@ -1433,7 +1524,7 @@ public class MessagingService {
         var out = new LinkedHashMap<String, Object>();
         out.put("conversation",
                 toView(c, actor, self, null, null, null, -1, null, null,
-                        identities));
+                        identities, ctx, profiles, urls));
         out.put("participants", participants);
         if (ctx != null) {
             out.put("context", new ContextView(ctx.title(), ctx.subtitle(),
@@ -2208,7 +2299,7 @@ public class MessagingService {
                         + " FROM direct_conversations dc"
                         + " LEFT JOIN direct_conversation_participants p"
                         + "  ON p.conversation_id=dc.id AND p.user_id=?"
-                        + " WHERE dc.status='ACCEPTED'"
+                        + " WHERE dc.status='ACCEPTED' AND p.archived_at IS NULL"
                         + " AND matchmaking_chat_is_accessible(dc.matchmaking_match_id) AND "
                         + mySidesSql("dc", actor, bizIds)
                         + filter.clause() + ") cnt",

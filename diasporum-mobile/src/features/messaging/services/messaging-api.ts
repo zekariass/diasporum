@@ -17,7 +17,8 @@ function filterQuery(filter?: MailboxFilter): string {
     ? `&mailbox=${filter.mailbox.join(',')}` : '';
   const exclude = filter.excludeMailbox?.length
     ? `&excludeMailbox=${filter.excludeMailbox.join(',')}` : '';
-  return mailbox + exclude;
+  const section = filter.section ? `&section=${filter.section}` : '';
+  return mailbox + exclude + section;
 }
 
 export function createMessagingApi(client: ApiClient) {

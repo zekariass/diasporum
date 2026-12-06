@@ -474,68 +474,116 @@ public class ConversationIdentityResolver {
      * removed or is otherwise gone — the conversation still opens.
      */
     public ContextSummary contextSummary(String contextType, UUID contextId) {
-        if (contextId == null) {
-            return null;
-        }
-        return switch (contextType) {
-            case "PROPERTY_LISTING" -> first(
-                    "SELECT title,price_amount::text||' '||currency_code AS subtitle,"
+        var key = new ContextKey(contextType, contextId);
+        return summariesFor(new LinkedHashSet<>(List.of(key))).get(key);
+    }
+
+    /** Identifies the resource a conversation is about. */
+    public record ContextKey(String contextType, UUID contextId) {
+    }
+
+    /**
+     * SQL per context type: {@code ctx_id,title,subtitle,image,status}
+     * for {@code ids}. One query per distinct type on the page, never one per
+     * conversation. Aliased tables keep the correlated image subqueries
+     * unambiguous.
+     */
+    private static final Map<String, String> CONTEXT_SQL = Map.ofEntries(
+            Map.entry("PROPERTY_LISTING",
+                    "SELECT x.id AS ctx_id,x.title,x.price_amount::text||' '||x.currency_code AS subtitle,"
                             + "(SELECT m.media_id FROM property_listing_media m"
-                            + " WHERE m.property_listing_id=id ORDER BY sort_order LIMIT 1) AS image,"
-                            + "status FROM property_listings WHERE id=?", contextId);
-            case "VEHICLE_LISTING" -> first(
-                    "SELECT title,price_amount::text||' '||currency_code AS subtitle,"
+                            + " WHERE m.property_listing_id=x.id ORDER BY m.sort_order LIMIT 1) AS image,"
+                            + "x.status::text AS status FROM property_listings x WHERE x.id IN (%s)"),
+            Map.entry("VEHICLE_LISTING",
+                    "SELECT x.id AS ctx_id,x.title,x.price_amount::text||' '||x.currency_code AS subtitle,"
                             + "(SELECT m.media_id FROM vehicle_listing_media m"
-                            + " WHERE m.vehicle_listing_id=id AND m.is_cover LIMIT 1) AS image,"
-                            + "status FROM vehicle_listings WHERE id=?", contextId);
-            case "BUSINESS_PROFILE" -> first(
-                    "SELECT name AS title,NULL AS subtitle,"
+                            + " WHERE m.vehicle_listing_id=x.id AND m.is_cover LIMIT 1) AS image,"
+                            + "x.status::text AS status FROM vehicle_listings x WHERE x.id IN (%s)"),
+            Map.entry("BUSINESS_PROFILE",
+                    "SELECT x.id AS ctx_id,x.name AS title,NULL AS subtitle,"
                             + "(SELECT m.media_id FROM business_media m"
-                            + " WHERE m.business_id=id AND m.is_cover LIMIT 1) AS image,"
-                            + "status::text AS status FROM business_listings"
-                            + " WHERE id=? AND deleted_at IS NULL", contextId);
-            case "EVENT" -> first(
-                    "SELECT title,location_name AS subtitle,"
+                            + " WHERE m.business_id=x.id AND m.is_cover LIMIT 1) AS image,"
+                            + "x.status::text AS status FROM business_listings x"
+                            + " WHERE x.id IN (%s) AND x.deleted_at IS NULL"),
+            Map.entry("EVENT",
+                    "SELECT x.id AS ctx_id,x.title,x.location_name AS subtitle,"
                             + "(SELECT m.media_id FROM event_media m"
-                            + " WHERE m.event_id=id AND m.is_cover LIMIT 1) AS image,"
-                            + "status::text AS status FROM events WHERE id=?", contextId);
-            case "JOB_LISTING" -> first(
-                    "SELECT title,employer_name AS subtitle,NULL AS image,"
-                            + "status::text AS status FROM job_listings WHERE id=?", contextId);
-            case "SERVICE_REQUEST" -> first(
-                    "SELECT title,NULL AS subtitle,NULL AS image,status"
-                            + " FROM service_requests WHERE id=? AND deleted_at IS NULL", contextId);
-            case "COMMUNITY_HELP_POST" -> first(
-                    "SELECT left(body,140) AS title,NULL AS subtitle,NULL AS image,"
-                            + "status::text AS status FROM feed_posts"
-                            + " WHERE id=? AND deleted_at IS NULL", contextId);
-            case "SHOP" -> first(
-                    "SELECT name AS title,NULL AS subtitle,"
+                            + " WHERE m.event_id=x.id AND m.is_cover LIMIT 1) AS image,"
+                            + "x.status::text AS status FROM events x WHERE x.id IN (%s)"),
+            Map.entry("JOB_LISTING",
+                    "SELECT x.id AS ctx_id,x.title,x.employer_name AS subtitle,NULL AS image,"
+                            + "x.status::text AS status FROM job_listings x WHERE x.id IN (%s)"),
+            Map.entry("SERVICE_REQUEST",
+                    "SELECT x.id AS ctx_id,x.title,NULL AS subtitle,NULL AS image,x.status::text AS status"
+                            + " FROM service_requests x WHERE x.id IN (%s) AND x.deleted_at IS NULL"),
+            Map.entry("COMMUNITY_HELP_POST",
+                    "SELECT x.id AS ctx_id,left(x.body,140) AS title,NULL AS subtitle,NULL AS image,"
+                            + "x.status::text AS status FROM feed_posts x"
+                            + " WHERE x.id IN (%s) AND x.deleted_at IS NULL"),
+            Map.entry("SHOP",
+                    "SELECT x.id AS ctx_id,x.name AS title,NULL AS subtitle,"
                             + "(SELECT m.media_id FROM shop_media m"
-                            + " WHERE m.shop_id=id AND m.media_role='LOGO' LIMIT 1) AS image,"
-                            + "status FROM shops WHERE id=?", contextId);
-            case "SHOP_PRODUCT" -> first(
-                    "SELECT p.name AS title,s.name AS subtitle,"
+                            + " WHERE m.shop_id=x.id AND m.media_role='LOGO' LIMIT 1) AS image,"
+                            + "x.status::text AS status FROM shops x WHERE x.id IN (%s)"),
+            Map.entry("SHOP_PRODUCT",
+                    "SELECT p.id AS ctx_id,p.name AS title,s.name AS subtitle,"
                             + "(SELECT m.media_id FROM product_media m"
                             + " WHERE m.product_id=p.id AND m.media_role='IMAGE'"
                             + " ORDER BY m.display_order LIMIT 1) AS image,"
-                            + "p.status FROM products p JOIN shops s ON s.id=p.shop_id"
-                            + " WHERE p.id=? AND p.deleted_at IS NULL", contextId);
-            case "SHOP_ORDER" -> first(
-                    "SELECT 'Order '||seller_order_number AS title,"
-                            + "s.name AS subtitle,NULL AS image,status"
-                            + " FROM seller_orders WHERE id=?", contextId);
-            default -> null;
-        };
+                            + "p.status::text AS status FROM products p JOIN shops s ON s.id=p.shop_id"
+                            + " WHERE p.id IN (%s) AND p.deleted_at IS NULL"),
+            // The seller-order card names its shop - the shop join was
+            // missing, so the thread detail failed for every order thread.
+            Map.entry("SHOP_ORDER",
+                    "SELECT o.id AS ctx_id,'Order '||o.seller_order_number AS title,"
+                            + "s.name AS subtitle,NULL AS image,o.status::text AS status"
+                            + " FROM seller_orders o JOIN shops s ON s.id=o.shop_id"
+                            + " WHERE o.id IN (%s)"));
+
+    /**
+     * Batched context cards for a page of conversations. Types without a
+     * card (GENERAL, SPARE_BAG_*) are absent from the result; a context whose
+     * resource is gone maps to a card with {@code available=false}.
+     */
+    public Map<ContextKey, ContextSummary> contextSummaries(
+            Collection<ConversationRow> rows) {
+        var keys = new LinkedHashSet<ContextKey>();
+        for (ConversationRow c : rows) {
+            keys.add(new ContextKey(c.contextType(), c.contextId()));
+        }
+        return summariesFor(keys);
     }
 
-    private ContextSummary first(String sql, UUID contextId) {
-        return jdbc.query(sql, (rs, i) -> new ContextSummary(
-                        rs.getString("title"), rs.getString("subtitle"),
-                        rs.getObject("image", UUID.class),
-                        rs.getString("status"), true),
-                contextId).stream().findFirst()
-                .orElse(new ContextSummary(null, null, null, null, false));
+    private Map<ContextKey, ContextSummary> summariesFor(
+            Set<ContextKey> keys) {
+        var byType = new LinkedHashMap<String, Set<UUID>>();
+        for (ContextKey k : keys) {
+            if (k.contextId() != null && k.contextType() != null
+                    && CONTEXT_SQL.containsKey(k.contextType())) {
+                byType.computeIfAbsent(k.contextType(),
+                        t -> new LinkedHashSet<>()).add(k.contextId());
+            }
+        }
+        var result = new LinkedHashMap<ContextKey, ContextSummary>();
+        byType.forEach((type, ids) -> {
+            var found = new LinkedHashMap<UUID, ContextSummary>();
+            jdbc.query(CONTEXT_SQL.get(type).formatted(inClause(ids)),
+                    rs -> {
+                        while (rs.next()) {
+                            found.put(rs.getObject("ctx_id", UUID.class),
+                                    new ContextSummary(rs.getString("title"),
+                                            rs.getString("subtitle"),
+                                            rs.getObject("image", UUID.class),
+                                            rs.getString("status"), true));
+                        }
+                        return null;
+                    }, ids.toArray());
+            for (UUID id : ids) {
+                result.put(new ContextKey(type, id), found.getOrDefault(id,
+                        new ContextSummary(null, null, null, null, false)));
+            }
+        });
+        return result;
     }
 
     /**
