@@ -1,4 +1,4 @@
-/** Discover tab: explore entries are gated by community module, tab set is the Figma one. */
+/** Discover tab: explore first, a few same-origin suggestions, everything else by search. */
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -22,6 +22,10 @@ jest.mock("@/features/communities/services/community-api", () => ({
       items: [
         { id: "c2", name: "Habesha in London", description: "Events and food spots.", originCountryId: "et", destinationCountryId: "gb" },
         { id: "c3", name: "Eritreans in Germany", description: null, originCountryId: "er", destinationCountryId: "de" },
+        { id: "c4", name: "Ethiopians in Canada", description: null, originCountryId: "et", destinationCountryId: "ca" },
+        { id: "c5", name: "Ethiopians in USA", description: null, originCountryId: "et", destinationCountryId: "us" },
+        { id: "c6", name: "Ethiopians in Germany", description: null, originCountryId: "et", destinationCountryId: "de" },
+        { id: "c7", name: "Somalis in UK", description: null, originCountryId: "so", destinationCountryId: "gb" },
       ],
     }),
     overview: async (ids: string[]) => ({
@@ -84,40 +88,53 @@ function mount() {
 beforeEach(() => mockPush.mockClear());
 
 describe("Discover", () => {
-  it("shows my communities as pills and suggestions as cards with size and route", async () => {
+  it("suggests only same-origin communities, a few of them, with size and route", async () => {
     mockModules = {};
     await mount();
-    expect(await screen.findByLabelText("Ethiopians in the UK, viewing")).toBeTruthy();
+    expect(await screen.findByText("Habesha in London")).toBeTruthy();
     expect(await screen.findByText(/8\.2K members · Ethiopia → United Kingdom/i)).toBeTruthy();
-    expect(screen.getByText("Events and food spots.")).toBeTruthy();
+    // Capped at three; other origins (Eritrea, Somalia) are never suggested, even sharing my country.
+    expect(screen.getByText("Ethiopians in Canada")).toBeTruthy();
+    expect(screen.getByText("Ethiopians in USA")).toBeTruthy();
+    expect(screen.queryByText("Ethiopians in Germany")).toBeNull();
+    expect(screen.queryByText("Eritreans in Germany")).toBeNull();
+    expect(screen.queryByText("Somalis in UK")).toBeNull();
+    // Communities I already belong to are not suggested.
+    expect(screen.queryByText("Ethiopians in the UK")).toBeNull();
 
-    await fireEvent.press(screen.getByLabelText("Ethiopians in the UK, viewing"));
-    expect(mockPush).toHaveBeenCalledWith("/(app)/community/c1");
+    await fireEvent.press(screen.getByLabelText("Open Habesha in London"));
+    expect(mockPush).toHaveBeenCalledWith("/(app)/community/c2");
   });
 
-  it("filters suggestions by where I live and where I come from, and joins", async () => {
+  it("finds communities that are not suggested by searching, and joins from the results", async () => {
     mockModules = {};
     await mount();
     await screen.findByText("Habesha in London");
-    // Shares neither of the viewer's countries: found only by searching.
-    expect(screen.queryByText("Eritreans in Germany")).toBeNull();
     await fireEvent.changeText(screen.getByLabelText("Search communities"), "eritrea");
     expect(screen.getByText("Eritreans in Germany")).toBeTruthy();
-    await fireEvent.changeText(screen.getByLabelText("Search communities"), "");
-
-    await fireEvent.press(screen.getByLabelText("Near you"));
-    expect(screen.queryByText("Eritreans in Germany")).toBeNull();
-    await fireEvent.press(screen.getByLabelText("By origin"));
-    expect(screen.getByText("Habesha in London")).toBeTruthy();
+    expect(screen.queryByText("Habesha in London")).toBeNull();
+    // Explore and suggestions give way to the results.
+    expect(screen.queryByText("Explore")).toBeNull();
 
     await fireEvent.press(screen.getByLabelText("Join"));
-    expect(mockJoin).toHaveBeenCalledWith("c2");
-    // Joining says what posting costs and offers the way to its feed.
-    expect(await screen.findByText("You joined Habesha in London")).toBeTruthy();
-    expect(screen.getByText("Reading and replying are free. Posting here needs Premium.")).toBeTruthy();
+    expect(mockJoin).toHaveBeenCalledWith("c3");
+    expect(await screen.findByText("You joined Eritreans in Germany")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("View its feed"));
-    expect(mockView).toHaveBeenCalledWith("c2");
+    expect(mockView).toHaveBeenCalledWith("c3");
     expect(mockNavigate).toHaveBeenCalledWith("/(app)/(tabs)");
+  });
+
+  it("searches communities I already joined and says so; shows an empty state", async () => {
+    mockModules = {};
+    await mount();
+    await screen.findByText("Habesha in London");
+    await fireEvent.changeText(screen.getByLabelText("Search communities"), "the uk");
+    expect(screen.getByText("Ethiopians in the UK")).toBeTruthy();
+    expect(screen.getByText("Joined")).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Search communities"), "zzzz");
+    expect(screen.getByText("No communities found")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Clear search"));
+    expect(screen.getByText("Explore")).toBeTruthy();
   });
 
   it("navigates to enabled explore entries and disables gated ones", async () => {
@@ -129,7 +146,8 @@ describe("Discover", () => {
     await fireEvent.press(screen.getByLabelText("Shop"));
     await fireEvent.press(screen.getByLabelText("Business Directory"));
     expect(mockPush).toHaveBeenCalledTimes(1);
-    expect(screen.getAllByText("Not available in this community")).toHaveLength(2);
+    expect(screen.getByLabelText("Shop").props.accessibilityState).toMatchObject({ disabled: true });
+    expect(screen.getByLabelText("Business Directory").props.accessibilityState).toMatchObject({ disabled: true });
   });
 
   it("covers every destination the feature drawer offers beyond the tabs", () => {
