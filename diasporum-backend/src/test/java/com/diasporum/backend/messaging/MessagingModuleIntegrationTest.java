@@ -84,6 +84,7 @@ class MessagingModuleIntegrationTest {
 
     @BeforeEach
     void clean() {
+        jdbc.update("DELETE FROM business_listings WHERE slug='msg-test-kitchen'");
         // Help-metadata for published posts can't be hard-deleted; a
         // soft-deleted parent post unblocks the cascade from feed_posts.
         jdbc.update("UPDATE feed_posts SET deleted_at=now()"
@@ -545,6 +546,150 @@ class MessagingModuleIntegrationTest {
                         .param("excludeMailbox", "DATING"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(0));
+    }
+
+    // =================== inbox sections (Social / Marketplace) ===================
+
+    private UUID businessProfileConversation(UUID customer, UUID owner) {
+        UUID country = jdbc.queryForObject(
+                "SELECT id FROM countries WHERE iso2='DE'", UUID.class);
+        UUID listing = jdbc.queryForObject("INSERT INTO business_listings("
+                + "country_id,owner_user_id,name,slug,description,status)"
+                + " VALUES(?,?,'Habesha Kitchen','msg-test-kitchen','Home cooking',"
+                + "'PUBLISHED') RETURNING id", UUID.class, country, owner);
+        return service.createConversation(customer,
+                new CreateConversationCommand("BUSINESS_PROFILE", listing, owner,
+                        null, null, "Do you cater?", null)).id();
+    }
+
+    @Test
+    void sectionsSplitSocialFromMarketplaceWithLabelsAndCounts() {
+        setDmPermission(u2, "EVERYONE", true);
+        // SOCIAL: direct chat, dating chat, community help chat.
+        var direct = service.createConversation(u1, general(u2, "hey"));
+        UUID matchId = matchedPair(u1, u3, "FEMALE", "MALE");
+        UUID datingConv = jdbc.queryForObject("SELECT id FROM direct_conversations"
+                + " WHERE matchmaking_match_id=?", UUID.class, matchId);
+        service.sendMessage(u3, datingConv, "hi match", null, null);
+        var help = feedService.createHelpPost(u2, community, category,
+                "REQUEST", "Need boxes", "moving next week", null);
+        var postRow = (FeedService.PostRow) help.get("post");
+        var helpConv = service.createConversation(u1,
+                new CreateConversationCommand("COMMUNITY_HELP_POST", postRow.id(),
+                        null, null, null, "I can help", null));
+        // MARKETPLACE: u1 enquires about u2's business listing.
+        UUID bizConv = businessProfileConversation(u1, u2);
+        service.sendMessage(u2, bizConv, "yes we cater", null, null);
+        service.sendMessage(u2, bizConv, "any date works", null, null);
+
+        var social = service.conversations(u1, null, 20, false, null,
+                MessagingService.MailboxFilter.of(null, null, "SOCIAL")).items();
+        var market = service.conversations(u1, null, 20, false, null,
+                MessagingService.MailboxFilter.of(null, null, "marketplace")).items();
+        assertEquals(java.util.Set.of(direct.id(), datingConv, helpConv.id()),
+                social.stream().map(ConversationView::id)
+                        .collect(java.util.stream.Collectors.toSet()));
+        assertTrue(social.stream().allMatch(c -> "SOCIAL".equals(c.section())
+                && c.marketplaceKind() == null));
+        assertEquals(1, market.size());
+        var row = market.get(0);
+        assertEquals(bizConv, row.id());
+        assertEquals("MARKETPLACE", row.section());
+        assertEquals("BUSINESS", row.marketplaceKind());
+        assertEquals("Habesha Kitchen", row.contextTitle());
+        assertEquals(2, row.unreadCount());
+
+        // Per-section unread: dating message counts for SOCIAL, business for MARKETPLACE.
+        assertEquals(0, service.unreadCount(u1,
+                MessagingService.MailboxFilter.of(null, "DATING", "SOCIAL")).total());
+        assertEquals(2, service.unreadCount(u1,
+                MessagingService.MailboxFilter.of(null, null, "MARKETPLACE")).messages());
+        assertEquals(1, service.unreadCount(u1,
+                MessagingService.MailboxFilter.of(null, null, "SOCIAL")).messages());
+        // Tab-bar total (everything but dating) = social-without-dating + marketplace.
+        var all = service.unreadCount(u1,
+                MessagingService.MailboxFilter.of(null, "DATING", null)).total();
+        var tabs = service.unreadCount(u1,
+                MessagingService.MailboxFilter.of(null, "DATING", "SOCIAL")).total()
+                + service.unreadCount(u1,
+                MessagingService.MailboxFilter.of(null, "DATING", "MARKETPLACE")).total();
+        assertEquals(all, tabs);
+    }
+
+    @Test
+    void sectionParamReachesRestAndRejectsUnknownValues() throws Exception {
+        setDmPermission(u2, "EVERYONE", true);
+        service.createConversation(u1, general(u2, "hey"));
+        businessProfileConversation(u1, u2);
+        var asU1 = authentication(auth(u1));
+
+        mvc.perform(get("/api/v1/conversations").with(asU1).param("section", "SOCIAL"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].section").value("SOCIAL"))
+                .andExpect(jsonPath("$.items[0].marketplaceKind").doesNotExist());
+        mvc.perform(get("/api/v1/conversations").with(asU1).param("section", "marketplace"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].section").value("MARKETPLACE"))
+                .andExpect(jsonPath("$.items[0].marketplaceKind").value("BUSINESS"))
+                .andExpect(jsonPath("$.items[0].contextTitle").value("Habesha Kitchen"));
+        // Without the param the list is unchanged (older app builds).
+        mvc.perform(get("/api/v1/conversations").with(asU1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2));
+        mvc.perform(get("/api/v1/conversations").with(asU1).param("section", "NOPE"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_SECTION"));
+        mvc.perform(get("/api/v1/conversations/unread-count").with(asU1)
+                        .param("section", "MARKETPLACE"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/message-requests").with(asU1)
+                        .param("section", "MARKETPLACE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void incomingRequestsBelongToTheSocialSection() {
+        var req = service.createConversation(u1, general(u2, "hi there"));
+        assertEquals("REQUESTED", req.status());
+        assertEquals("SOCIAL", req.section());
+        assertEquals(1, service.incomingRequests(u2, null,
+                MessagingService.MailboxFilter.of(null, null, "SOCIAL")).size());
+        assertEquals(0, service.incomingRequests(u2, null,
+                MessagingService.MailboxFilter.of(null, null, "MARKETPLACE")).size());
+        assertEquals(1, service.unreadCount(u2,
+                MessagingService.MailboxFilter.of(null, null, "SOCIAL")).pendingRequests());
+        assertEquals(0, service.unreadCount(u2,
+                MessagingService.MailboxFilter.of(null, null, "MARKETPLACE")).pendingRequests());
+    }
+
+    @Test
+    void archivedConversationsDoNotInflateTheUnreadBadge() {
+        setDmPermission(u2, "EVERYONE", true);
+        var v = service.createConversation(u1, general(u2, "hey"));
+        assertEquals(1, service.unreadCount(u2).messages());
+        service.setArchived(u2, v.id(), true);
+        // Archived threads are hidden from the list, so they must not light the badge.
+        assertEquals(0, service.unreadCount(u2).messages());
+        service.setArchived(u2, v.id(), false);
+        assertEquals(1, service.unreadCount(u2).messages());
+    }
+
+    @Test
+    void contextCardsResolveInOneBatchForEveryContextType() {
+        var resolver = ctx.getBean(
+                com.diasporum.backend.messaging.internal.application.ConversationIdentityResolver.class);
+        // Random ids: every per-type query must be valid SQL and report "gone".
+        for (String type : new String[]{"PROPERTY_LISTING", "VEHICLE_LISTING",
+                "BUSINESS_PROFILE", "EVENT", "JOB_LISTING", "SERVICE_REQUEST",
+                "COMMUNITY_HELP_POST", "SHOP", "SHOP_PRODUCT", "SHOP_ORDER"}) {
+            var card = resolver.contextSummary(type, UUID.randomUUID());
+            assertFalse(card.available(), type);
+        }
+        assertNull(resolver.contextSummary("GENERAL", null));
+        assertNull(resolver.contextSummary("SPARE_BAG_CONTACT", UUID.randomUUID()));
     }
 
     // =================== business participants ===================
