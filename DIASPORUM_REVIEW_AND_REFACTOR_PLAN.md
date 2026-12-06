@@ -510,6 +510,15 @@ picker, premium-required sheet, poll composer) · 05 Events (discovery, detail w
 preferences) · 08 Ads (campaigns and wallet, Fixed/CPM/CPC pricing step, creatives, performance) ·
 09 Profile & Settings (subscription, memberships, System/Light/Dark theme, Delete account).
 
+**10 Splash & Onboarding** (added 2026-12-05, light and dark): launch screen, splash, app icon,
+welcome, sign up, email verification, log in, the three onboarding steps, country picker, community
+sheet, no-community state and completion. Welcome shows fixed example communities (nothing is listed
+before sign-in); three alternative welcome designs are kept beside it. Implemented in the app on
+`feat/onboarding-redesign`: sign-up no longer asks for a name, the four profile questions became two
+screens, and the Expo placeholder icon and launch image were replaced (native projects need
+`npx expo prebuild`). Still open: Terms of Service and Privacy Policy text is not linked anywhere,
+and the slow-boot loading screen was not redesigned.
+
 **Design system decisions the mobile implementation should follow**
 - Brand violet #7C3AED (light, 5.7:1) / #A78BFA (dark, 7.2:1); text on brand is white in light and
   #160B33 in dark. Warm neutrals (#F6F5F2 / #E3E0DB); dark background #0D0C11 with surfaces
