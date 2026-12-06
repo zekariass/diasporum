@@ -1,5 +1,5 @@
 /**
- * One community row in the picker list: flag/monogram badge, name, secondary
+ * One community row in the picker list: country-code badge, name, secondary
  * line (description or access hint) and a selection indicator. Only renders
  * data the API actually supplies — no invented counts or descriptions.
  */
@@ -15,9 +15,9 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { CommunityRef } from "../types/community-targeting.types";
 import {
   communityBadgeText,
-  communityFlagPair,
   communitySubLabel,
 } from "../utils/community-format";
+import { useCommunityCode } from "../hooks/use-community-code";
 
 export function CommunityListItem({
   community,
@@ -36,7 +36,7 @@ export function CommunityListItem({
 }) {
   
   const theme = useTheme();
-  const flags = communityFlagPair(community.slug);
+  const code = useCommunityCode(community.id);
   const subLabel = communitySubLabel(community);
   const interactive = onPress != null && !disabled;
 
@@ -52,18 +52,15 @@ export function CommunityListItem({
           },
         ]}
       >
-        {flags ? (
-          <ThemedText style={styles.flagText}>{flags}</ThemedText>
-        ) : (
-          <ThemedText
-            style={[
-              styles.badgeText,
-              { color: selected ? theme.textOnBrand : theme.primary },
-            ]}
-          >
-            {communityBadgeText(community.slug, community.name)}
-          </ThemedText>
-        )}
+        <ThemedText
+          style={[
+            styles.badgeText,
+            { color: selected ? theme.textOnBrand : theme.primary },
+          ]}
+          numberOfLines={1}
+        >
+          {code ?? communityBadgeText(community.slug, community.name)}
+        </ThemedText>
       </View>
       <View style={styles.texts}>
         <ThemedText
@@ -158,7 +155,6 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   badgeText: { fontSize: 13, fontWeight: "800" },
-  flagText: { fontSize: 11 },
   texts: { flex: 1, gap: 2 },
   name: { fontSize: 14, lineHeight: 19, fontWeight: "700" },
   sub: { fontSize: 11, lineHeight: 15 },

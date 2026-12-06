@@ -24,7 +24,6 @@ import { ScreenBar, SettingsRow } from "@/shared/components/settings-row";
 import { Sheet } from "@/shared/components/sheet";
 import { Toggle } from "@/shared/components/toggle";
 import { ActionSheet } from "@/shared/components/social/action-sheet";
-import { Avatar } from "@/shared/components/social/avatar";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { profileRequestFrom } from "../components/profile-form";
@@ -45,6 +44,7 @@ import {
   joinedCommunities,
   preferencesRequest,
 } from "../utils/dating-communities";
+import { CommunityAvatar } from "@/features/communities/components/community-avatar";
 
 const MIN_AGE = 18;
 const MAX_AGE = 110;
@@ -241,7 +241,7 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
                       <Pressable key={c.id} onPress={() => toggleCommunity(c.id)}
                         accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={c.name}
                         style={[styles.community, index > 0 && { borderTopWidth: 1, borderTopColor: theme.borderSubtle }]}>
-                        <Avatar name={c.name} size={32} shape="rounded" />
+                        <CommunityAvatar communityId={c.id} name={c.name} size={32} shape="rounded" />
                         <View style={styles.flex}>
                           <ThemedText style={TextStyles.name} numberOfLines={1}>{c.name}</ThemedText>
                           <ThemedText style={TextStyles.caption} themeColor="textSecondary">

@@ -21,23 +21,16 @@ import { router } from "expo-router";
 import { openBrowserAsync } from "expo-web-browser";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-
-const INLINE = new RegExp(
-  "(\\[[^\\]\\n]+\\]\\((?:https?:\\/\\/|www\\.)[^)\\s]+\\))" + // link
-  "|(\\*\\*[^*\\n]+\\*\\*)" + // bold
-  "|(~~[^~\\n]+~~)" + // strikethrough
-  "|(`[^`\\n]+`)" + // code
-  "|(\\*[^*\\n]+\\*|_[^\\n_]+_)" + // italic
-  "|(#[\\p{L}\\p{N}_]{2,50})", // hashtag
-  "gu",
-);
-const LINK = /^\[([^\]]+)\]\(([^)]+)\)$/;
-const INDENT = /^(\s{2,}|\t)/;
-const CHECKBOX = /^[-•]\s*\[([ xX])\]\s+/;
-const HEADING = /^(#{1,3})\s+/;
-const NUMBERED = /^(\d+)[.)]\s+/;
-const BULLET = /^[-•]\s+/;
-const QUOTE = /^>\s?/;
+import {
+  BULLET,
+  CHECKBOX,
+  HEADING,
+  INDENT,
+  INLINE,
+  LINK,
+  NUMBERED,
+  QUOTE,
+} from "../utils/markdown-syntax";
 
 interface Part {
   key: number;

@@ -34,7 +34,10 @@ import {
   updatePollRequest,
   validatePollForm,
 } from '../components/poll-form';
-import { FormattingToolbar, continueList } from '../components/formatting-toolbar';
+import { FormatBar } from '../components/composer/format-bar';
+import { InlineLinkSheet } from '../components/composer/composer-sheets';
+import { initialRichTextState, movedCursor, RichTextInput } from '../components/composer/rich-text-input';
+import { insertLink } from '../utils/markdown-edit';
 import { MultiSelectField } from '@/shared/components/multi-select-field';
 import { friendlyTargetModeMessage } from '../utils/target-mode-errors';
 
@@ -55,7 +58,8 @@ export default function EditPostScreen() {
 
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
-  const [bodySel, setBodySel] = useState({ start: 0, end: 0 });
+  const [editor, setEditor] = useState(initialRichTextState);
+  const [linking, setLinking] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -242,32 +246,37 @@ export default function EditPostScreen() {
                   maxLength={200}
                 />
                 <ThemedText style={styles.label}>Body</ThemedText>
-                <FormattingToolbar
+                <FormatBar
                   text={body}
-                  selection={bodySel}
+                  selection={editor.selection}
                   disabled={saving}
-                  onChange={({ text, selection }) => {
-                    setBody(text.slice(0, 4000));
-                    setBodySel(selection);
+                  onPatch={(patch) => {
+                    setBody(patch.text.slice(0, 4000));
+                    setEditor(movedCursor(patch));
                   }}
+                  onLink={() => setLinking(true)}
                 />
-                <TextInput
+                <RichTextInput
                   style={[styles.input, styles.bodyInput, { backgroundColor: theme.backgroundElement, borderColor: theme.border, color: theme.text }]}
                   value={body}
-                  onChangeText={(t) => {
-                    const cont = continueList(body, bodySel, t);
-                    if (cont) {
-                      setBody(cont.text);
-                      setBodySel(cont.selection);
-                    } else {
-                      setBody(t);
-                    }
-                  }}
-                  selection={bodySel}
-                  onSelectionChange={(e) => setBodySel(e.nativeEvent.selection)}
+                  onChangeText={setBody}
+                  state={editor}
+                  onStateChange={setEditor}
                   placeholder="What's on your mind?" placeholderTextColor={theme.textSecondary}
-                  multiline numberOfLines={6} maxLength={4000}
+                  numberOfLines={6} maxLength={4000}
+                  accessibilityLabel="Post text"
                 />
+                {linking ? (
+                  <InlineLinkSheet
+                    text={body.slice(editor.selection.start, editor.selection.end)}
+                    onSave={(text, url) => {
+                      const patch = insertLink(body, editor.selection, text, url);
+                      setBody(patch.text.slice(0, 4000));
+                      setEditor(movedCursor(patch));
+                    }}
+                    onClose={() => setLinking(false)}
+                  />
+                ) : null}
                 <ThemedText style={styles.label}>Link URL</ThemedText>
                 <TextInput
                   style={[styles.input, { backgroundColor: theme.backgroundElement, borderColor: theme.border, color: theme.text }]}

@@ -25,10 +25,10 @@ import { useSession } from "@/core/session/session-provider";
 import { HomeNotice } from "@/features/communities/components/home-notice";
 import { useCommunityOverviews } from "@/features/communities/hooks/use-community-overviews";
 import { membersLabel } from "@/features/communities/utils/community-format";
-import { Avatar } from "@/shared/components/social/avatar";
 import { BorderRadius, Elevation, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { useViewingAll } from "../hooks/use-viewing-all";
+import { CommunityAvatar } from "@/features/communities/components/community-avatar";
 
 interface Props {
   visible: boolean;
@@ -196,7 +196,7 @@ export function CommunityDrawer({ visible, onClose }: Props) {
                   accessibilityRole="button"
                   accessibilityLabel={current ? `${name}, viewing` : `View ${name}`}
                 >
-                  <Avatar name={name} userId={id} size={40} shape="rounded" />
+                  <CommunityAvatar communityId={id} name={name} size={40} shape="rounded" />
                   <View style={styles.optionText}>
                     <ThemedText style={TextStyles.name} numberOfLines={1}>
                       {name}

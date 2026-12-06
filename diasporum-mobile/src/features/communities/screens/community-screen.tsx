@@ -39,6 +39,7 @@ import { sharesCountry } from "../utils/shared-country";
 import { useCommunityPosts } from "../hooks/use-community-posts";
 import { createCommunityApi } from "../services/community-api";
 import { membersLabel, routeLabel, summaryLine } from "../utils/community-format";
+import { CommunityAvatar } from "@/features/communities/components/community-avatar";
 
 type Tab = "POSTS" | "EVENTS" | "MEMBERS" | "ABOUT";
 const TABS: { key: Tab; label: string }[] = [
@@ -200,7 +201,7 @@ export default function CommunityScreen() {
             ) : null}
             {overview ? <FollowedFacepile overview={overview} /> : null}
           </View>
-          <Avatar name={name} userId={id} size={72} shape="rounded" />
+          <CommunityAvatar communityId={id} name={name} size={72} shape="rounded" />
         </View>
         {overview?.description ? <ThemedText style={TextStyles.body}>{overview.description}</ThemedText> : null}
         <View style={styles.actions}>

@@ -15,7 +15,6 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { ErrorState } from "@/shared/components/error-state";
 import { LoadingScreen } from "@/shared/components/loading-screen";
-import { Avatar } from "@/shared/components/social/avatar";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
@@ -32,6 +31,7 @@ import { useCommunityOverviews } from "../hooks/use-community-overviews";
 import type { CommunityView } from "../types/community-types";
 import { summaryLine } from "../utils/community-format";
 import { EXPLORE_ENTRIES } from "../utils/explore-entries";
+import { CommunityAvatar } from "@/features/communities/components/community-avatar";
 
 const SUGGESTION_PREVIEW = 4;
 
@@ -222,7 +222,7 @@ export default function DiscoverScreen() {
                       accessibilityLabel={isActive ? `${c.name}, viewing` : c.name}
                       style={[styles.pill, { borderColor: isActive ? theme.brand : theme.border }]}
                     >
-                      <Avatar name={c.name} userId={c.id} size={32} />
+                      <CommunityAvatar communityId={c.id} name={c.name} size={32} />
                       <ThemedText style={[TextStyles.labelSmall, styles.pillName]} numberOfLines={1}>
                         {c.name}
                       </ThemedText>
@@ -253,7 +253,7 @@ export default function DiscoverScreen() {
                       style={({ pressed }) => [styles.card, { borderColor: theme.border }, pressed && styles.pressed]}
                     >
                       <View style={styles.cardTop}>
-                        <Avatar name={c.name} userId={c.id} size={48} shape="rounded" />
+                        <CommunityAvatar communityId={c.id} name={c.name} size={48} shape="rounded" />
                         <View style={styles.cardText}>
                           <ThemedText style={TextStyles.name} numberOfLines={2}>
                             {c.name}
