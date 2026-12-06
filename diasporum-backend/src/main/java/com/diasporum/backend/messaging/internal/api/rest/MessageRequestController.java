@@ -39,9 +39,11 @@ public class MessageRequestController {
             @AuthenticationPrincipal DiasporumUserPrincipal principal,
             @RequestParam(required = false) UUID businessAccountId,
             @RequestParam(required = false) String mailbox,
-            @RequestParam(required = false) String excludeMailbox) {
+            @RequestParam(required = false) String excludeMailbox,
+            @RequestParam(required = false) String section) {
         return service.incomingRequests(principal.userId(), businessAccountId,
-                MessagingService.MailboxFilter.of(mailbox, excludeMailbox));
+                MessagingService.MailboxFilter.of(mailbox, excludeMailbox,
+                        section));
     }
 
     /** Accept — the conversation becomes ACCEPTED via the schema trigger. */

@@ -45,12 +45,30 @@ export type ConversationMailbox =
   | 'DIRECT' | 'DATING' | 'SHOP'
   | 'SERVICE' | 'EVENT' | 'BUSINESS' | 'COMMUNITY' | 'SPARE_BAG';
 
+/**
+ * Inbox tab a conversation belongs to. SOCIAL = people talking to people
+ * (direct chats, message requests, dating, community help); MARKETPLACE =
+ * anything about buying, selling, events or businesses.
+ */
+export type ConversationSection = 'SOCIAL' | 'MARKETPLACE';
+
+/**
+ * Where a MARKETPLACE conversation comes from (the mailbox name). SHOP covers
+ * shop, product and order threads; PROPERTY/VEHICLE/JOB/SPARE_BAG are retired
+ * marketplaces whose old threads stay readable.
+ */
+export type MarketplaceKind =
+  | 'SHOP' | 'EVENT' | 'BUSINESS' | 'SERVICE'
+  | 'PROPERTY' | 'VEHICLE' | 'JOB' | 'SPARE_BAG';
+
 /** Inbox filter passed to conversations / message-requests / unread-count. */
 export interface MailboxFilter {
   /** Only these mailboxes; omitted = all. */
   mailbox?: ConversationMailbox[];
   /** These mailboxes are removed from the result. */
   excludeMailbox?: ConversationMailbox[];
+  /** Narrow to one inbox tab; combines with the mailbox params. */
+  section?: ConversationSection;
 }
 
 export interface ConversationView {
@@ -70,6 +88,13 @@ export interface ConversationView {
   pendingRequestId: string | null;
   pendingRequestDirection: 'INCOMING' | 'OUTGOING' | null;
   createdAt: string;
+  /** Backend classification — absent on older servers (derive from contextType). */
+  section?: ConversationSection;
+  /** Source of a MARKETPLACE conversation; null/absent for SOCIAL. */
+  marketplaceKind?: MarketplaceKind | null;
+  /** Product / event / business / order name when the list resolved it. */
+  contextTitle?: string | null;
+  contextSubtitle?: string | null;
 }
 
 export interface ConversationPage {

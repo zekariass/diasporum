@@ -26,16 +26,18 @@ import { createMessagingApi } from '../services/messaging-api';
 import { createMediaApi } from '../services/media-api';
 import { useThread, type ThreadItem } from '../hooks/use-thread';
 import { useAttachments } from '../hooks/use-attachments';
-import { timeAgo } from '@/features/feed/utils/time-ago';
 import { TypingIndicator } from '../components/typing-indicator';
 import { PresenceDot } from '../components/presence-dot';
 import { ImageBubble } from '../components/image-bubble';
 import { DocumentBubble } from '../components/document-bubble';
 import { AttachmentPreviewBar } from '../components/attachment-preview-bar';
+import { SourceChip } from '../components/source-chip';
+import { formatMessageTime, marketplaceKindOf } from '../utils/conversation-section';
 import type {
   AttachmentView,
   ConversationContextView,
   ConversationView,
+  MarketplaceKind,
   MessageView,
 } from '../types/messaging-types';
 
@@ -57,7 +59,11 @@ function roleLabel(role: string): string {
 }
 
 /** Compact card describing the resource this conversation is about. */
-function ContextCard({ context }: { context: ConversationContextView }) {
+function ContextCard({ context, kind }: {
+  context: ConversationContextView;
+  /** Marketplace source label — which marketplace this thread is about. */
+  kind: MarketplaceKind | null;
+}) {
   const theme = useTheme();
   if (!context.title && !context.available) return null;
   return (
@@ -70,6 +76,7 @@ function ContextCard({ context }: { context: ConversationContextView }) {
         </View>
       )}
       <View style={styles.contextBody}>
+        {kind ? <SourceChip kind={kind} /> : null}
         <ThemedText style={styles.contextTitle} numberOfLines={1}>
           {context.title ?? 'Listing unavailable'}
         </ThemedText>
@@ -166,7 +173,7 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
             </ThemedText>
           ) : null}
           <ThemedText style={[styles.bubbleMeta, { color: mine ? theme.textOnBrand : theme.textSecondary }]}>
-            {timeAgo(m.createdAt)}
+            {formatMessageTime(m.createdAt)}
           </ThemedText>
           {mine && (
             <ThemedText style={[styles.readTick, { color: theme.textOnBrand, opacity: isRead ? 1 : 0.5 }]}
@@ -286,7 +293,7 @@ export default function ConversationScreen() {
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
-          <Pressable onPress={safeBack} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Back">
+          <Pressable onPress={safeBack} style={styles.backBtn} hitSlop={4} accessibilityRole="button" accessibilityLabel="Back">
             <Ionicons name="chevron-back" size={24} color={theme.text} />
           </Pressable>
           {conversation ? (
@@ -321,7 +328,7 @@ export default function ConversationScreen() {
           </View>
         </View>
 
-        {context ? <ContextCard context={context} /> : null}
+        {context ? <ContextCard context={context} kind={conversation ? marketplaceKindOf(conversation) : null} /> : null}
 
         <KeyboardAvoidingView style={styles.flex}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0}>
@@ -348,6 +355,9 @@ export default function ConversationScreen() {
               <Pressable
                 disabled={item.kind !== 'pending' || item.pending.status !== 'failed'}
                 onPress={() => item.kind === 'pending' && retry(item.pending.localId)}
+                accessibilityRole={item.kind === 'pending' && item.pending.status === 'failed' ? 'button' : undefined}
+                accessibilityLabel={item.kind === 'pending' && item.pending.status === 'failed'
+                  ? 'Message failed to send. Tap to retry' : undefined}
               >
                 <Bubble
                   item={item}
@@ -396,10 +406,10 @@ export default function ConversationScreen() {
         />
           {canSend ? (
             <View style={[styles.composer, { borderTopColor: theme.border }]}>
-              <Pressable onPress={atts.addImageFromGallery} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Add image">
+              <Pressable onPress={atts.addImageFromGallery} style={styles.iconBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel="Add image">
                 <Ionicons name="image-outline" size={22} color={theme.textSecondary} />
               </Pressable>
-              <Pressable onPress={atts.addDocument} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Add document">
+              <Pressable onPress={atts.addDocument} style={styles.iconBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel="Add document">
                 <Ionicons name="document-outline" size={22} color={theme.textSecondary} />
               </Pressable>
               <TextInput
@@ -444,7 +454,7 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1 },
   flex: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, paddingHorizontal: Spacing.two, paddingVertical: Spacing.two, borderBottomWidth: StyleSheet.hairlineWidth },
-  backBtn: { padding: Spacing.two },
+  backBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   headerBody: { flex: 1 },
   headerNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   headerTitle: { fontSize: 17, fontWeight: '700' },
@@ -479,7 +489,7 @@ const styles = StyleSheet.create({
   banner: { margin: Spacing.two, borderRadius: 12, padding: Spacing.three },
   bannerText: { fontSize: 13, fontWeight: '600', textAlign: 'center' },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: Spacing.two, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, borderTopWidth: StyleSheet.hairlineWidth },
-  iconBtn: { padding: 6 },
+  iconBtn: { minWidth: 36, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
   input: { flex: 1, borderRadius: 20, paddingHorizontal: Spacing.four, paddingVertical: 10, maxHeight: 120, fontSize: 15 },
   sendBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   closedNote: { flex: 1, textAlign: 'center', fontSize: 13, paddingVertical: Spacing.two },

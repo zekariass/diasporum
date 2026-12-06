@@ -25,6 +25,8 @@ jest.mock('ably');
 jest.mock('expo-router', () => ({
   router: { push: jest.fn(), back: jest.fn() },
   useLocalSearchParams: () => ({ id: 'conv-1' }),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  useFocusEffect: (cb: () => void) => { require('react').useEffect(cb, [cb]); },
 }));
 
 jest.mock('@/core/session/session-provider', () => ({
@@ -72,6 +74,9 @@ describe('MessagesScreen', () => {
         return Promise.resolve({ items: [conversation()], nextCursor: null });
       }
       if (path.startsWith('/api/v1/message-requests')) return Promise.resolve([]);
+      if (path.startsWith('/api/v1/conversations/unread-count')) {
+        return Promise.resolve({ messages: 0, pendingRequests: 0, total: 0 });
+      }
       return Promise.reject(new Error('unexpected ' + path));
     });
     await mount(<MessagesScreen />);
@@ -96,7 +101,7 @@ describe('MessagesScreen', () => {
         ? Promise.resolve([])
         : Promise.resolve({ items: [], nextCursor: null }));
     await mount(<MessagesScreen />);
-    expect(await screen.findByText('No conversations yet')).toBeTruthy();
+    expect(await screen.findByText('No social messages yet')).toBeTruthy();
   });
 
   it('renders error state with retry', async () => {
@@ -122,8 +127,11 @@ describe('MessagesScreen', () => {
         : Promise.resolve({ items: [], nextCursor: null }));
     mockClient.post.mockResolvedValue({});
     await mount(<MessagesScreen />);
+    // Requests sit behind one entry card at the top of the Social tab.
     expect(await screen.findByText('Message requests')).toBeTruthy();
-    expect(screen.getByText('Saw your post!')).toBeTruthy();
+    expect(screen.getByText('Grace Hopper wants to message you')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Message requests, 1 pending'));
+    expect(await screen.findByText('Saw your post!')).toBeTruthy();
     await fireEvent.press(screen.getByLabelText('Accept request from Grace Hopper'));
     await waitFor(() => expect(mockClient.post).toHaveBeenCalledWith(
       '/api/v1/message-requests/req-1/accept', {}, expect.anything()));
@@ -135,7 +143,7 @@ describe('MessagesScreen', () => {
         ? Promise.resolve([])
         : Promise.resolve({ items: [conversation()], nextCursor: null }));
     await mount(<MessagesScreen />);
-    await fireEvent.press(await screen.findByLabelText('Conversation with Ada Lovelace'));
+    await fireEvent.press(await screen.findByLabelText(/^Conversation with Ada Lovelace/));
     expect(jest.mocked(router.push)).toHaveBeenCalledWith('/messages/conv-1');
   });
 });

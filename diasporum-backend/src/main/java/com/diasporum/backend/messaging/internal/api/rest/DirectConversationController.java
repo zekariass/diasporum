@@ -59,7 +59,9 @@ public class DirectConversationController {
      * {@code mailbox} narrows the list to derived mailboxes (CSV — e.g.
      * {@code DATING} or {@code DIRECT,COMMUNITY}); {@code excludeMailbox}
      * drops mailboxes from the full inbox (e.g. {@code DATING} so dating
-     * chats stay out of the main Messages tab).
+     * chats stay out of the main Messages tab). {@code section}
+     * ({@code SOCIAL} or {@code MARKETPLACE}) narrows to one inbox tab; it
+     * combines with the mailbox params.
      */
     @GetMapping
     public ConversationResponse.Page conversations(
@@ -69,10 +71,12 @@ public class DirectConversationController {
             @RequestParam(defaultValue = "false") boolean archived,
             @RequestParam(required = false) UUID businessAccountId,
             @RequestParam(required = false) String mailbox,
-            @RequestParam(required = false) String excludeMailbox) {
+            @RequestParam(required = false) String excludeMailbox,
+            @RequestParam(required = false) String section) {
         var page = service.conversations(principal.userId(), cursor, size,
                 archived, businessAccountId,
-                MessagingService.MailboxFilter.of(mailbox, excludeMailbox));
+                MessagingService.MailboxFilter.of(mailbox, excludeMailbox,
+                        section));
         var ids = page.items().stream().map(ConversationView::id).toList();
         var matched = matches.matchedFor(ids);
         return new ConversationResponse.Page(page.items().stream()
@@ -84,15 +88,18 @@ public class DirectConversationController {
     /**
      * Aggregate unread: unread messages + incoming pending requests.
      * {@code mailbox}/{@code excludeMailbox} scope the count to a mailbox —
-     * per-section badges count their own mailboxes only.
+     * per-section badges count their own mailboxes only; {@code section}
+     * gives the per-tab (SOCIAL / MARKETPLACE) counts.
      */
     @GetMapping("/unread-count")
     public UnreadCountView unreadCount(
             @AuthenticationPrincipal DiasporumUserPrincipal principal,
             @RequestParam(required = false) String mailbox,
-            @RequestParam(required = false) String excludeMailbox) {
+            @RequestParam(required = false) String excludeMailbox,
+            @RequestParam(required = false) String section) {
         return service.unreadCount(principal.userId(),
-                MessagingService.MailboxFilter.of(mailbox, excludeMailbox));
+                MessagingService.MailboxFilter.of(mailbox, excludeMailbox,
+                        section));
     }
 
     /** Conversation detail with both participant side identities. */

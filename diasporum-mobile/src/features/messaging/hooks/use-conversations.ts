@@ -1,6 +1,16 @@
 /**
  * Conversation list hook — cursor pagination, refresh, and the incoming
  * message-request inbox (accept/decline).
+ *
+ * Three ways to (re)load the first page, so the list never jumps or storms:
+ *  - `refresh`     pull-to-refresh / first mount: full reset to page one;
+ *  - `revalidate`  realtime events, screen focus, becoming the visible tab:
+ *                  merges page one into what is already loaded (older pages
+ *                  the user scrolled through stay), skipped when a fetch
+ *                  just finished;
+ *  - `loadMore`    next page.
+ * A hook with `enabled: false` (the hidden tab) neither fetches nor reacts to
+ * realtime; it only remembers it went stale and catches up when enabled.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -11,6 +21,7 @@ import { createMessagingApi } from '../services/messaging-api';
 import { useMessagingRealtime } from './use-realtime';
 import type {
   ConversationMailbox,
+  ConversationSection,
   ConversationView,
   MailboxFilter,
   MessageRequestView,
@@ -20,6 +31,8 @@ interface ConversationsState {
   items: ConversationView[];
   cursor: string | null;
   loading: boolean;
+  /** True once the first page request has settled (success or error). */
+  loaded: boolean;
   refreshing: boolean;
   loadingMore: boolean;
   error: string | null;
@@ -30,23 +43,58 @@ interface ConversationsState {
 }
 
 const initial: ConversationsState = {
-  items: [], cursor: null, loading: false, refreshing: false,
+  items: [], cursor: null, loading: false, loaded: false, refreshing: false,
   loadingMore: false, error: null, hasMore: true,
   requests: [], requestsLoading: false, actingOnRequest: null,
 };
+
+/** Minimum gap between two background revalidations. */
+const REVALIDATE_MIN_GAP_MS = 2000;
+
+type FetchMode = 'append' | 'reset' | 'revalidate';
 
 function message(err: unknown, fallback: string): string {
   return ApiError.isApiError(err) ? err.userMessage : fallback;
 }
 
+const activityAt = (c: ConversationView) => Date.parse(c.lastMessageAt ?? c.createdAt) || 0;
+
+/**
+ * Folds a freshly fetched first page into the loaded list: the fresh page
+ * wins, and already-loaded items that are older than its last row stay (with
+ * the cursor that continues after them).
+ */
+export function mergeFirstPage(
+  prev: ConversationView[], fresh: ConversationView[],
+  prevCursor: string | null, freshCursor: string | null,
+): { items: ConversationView[]; cursor: string | null } {
+  if (prev.length <= fresh.length || fresh.length === 0 || freshCursor === null) {
+    return { items: fresh, cursor: freshCursor };
+  }
+  const ids = new Set(fresh.map(c => c.id));
+  const tailTime = activityAt(fresh[fresh.length - 1]);
+  const tail = prev.filter(c => !ids.has(c.id) && activityAt(c) < tailTime);
+  return tail.length > 0
+    ? { items: [...fresh, ...tail], cursor: prevCursor }
+    : { items: fresh, cursor: freshCursor };
+}
+
+export interface UseConversationsOptions {
+  /** false for a hidden tab: no fetching or realtime handling until enabled. */
+  enabled?: boolean;
+  /** Load the incoming message-request list too (default true). */
+  requests?: boolean;
+}
+
 /**
  * Conversation inbox. `businessAccountId` scopes the list to one business's
  * workspace inbox — server-side enforces messaging-capable membership.
- * `filter` selects derived mailboxes server-side (e.g. DATING for the
- * dating section, excludeMailbox:['DATING'] for the main inbox).
+ * `filter` selects derived mailboxes / a section server-side (e.g. DATING for
+ * the dating section, `section: 'MARKETPLACE'` for the marketplace tab).
  */
 export function useConversations(businessAccountId?: string,
-    filter?: MailboxFilter) {
+    filter?: MailboxFilter, options: UseConversationsOptions = {}) {
+  const { enabled = true, requests: withRequests = true } = options;
   const { apiClient } = useSession();
   const realtime = useMessagingRealtime();
   const api = useMemo(() => createMessagingApi(apiClient), [apiClient]);
@@ -55,50 +103,71 @@ export function useConversations(businessAccountId?: string,
   // A first-page reload requested while a page is in flight (realtime burst,
   // reconnect) runs right after it instead of being silently dropped.
   const reloadQueued = useRef(false);
+  const lastFetchEnd = useRef(0);
+  const stale = useRef(false);
+  const loadedKey = useRef<string | null>(null);
 
   // Array props arrive unstable every render — key the filter on its CSV so
   // fetchPage/fetchRequests stay referentially stable between renders.
   const mailboxCsv = filter?.mailbox?.join(',');
   const excludeCsv = filter?.excludeMailbox?.join(',');
+  const section: ConversationSection | undefined = filter?.section;
   const stableFilter = useMemo<MailboxFilter | undefined>(() => (
-    mailboxCsv || excludeCsv ? {
+    mailboxCsv || excludeCsv || section ? {
       mailbox: mailboxCsv?.split(',') as ConversationMailbox[],
       excludeMailbox: excludeCsv?.split(',') as ConversationMailbox[],
+      section,
     } : undefined
-  ), [mailboxCsv, excludeCsv]);
+  ), [mailboxCsv, excludeCsv, section]);
+  const fetchKey = `${businessAccountId ?? ''}|${mailboxCsv ?? ''}|${excludeCsv ?? ''}|${section ?? ''}`;
 
-  const fetchPage = useCallback(async (cursor: string | null, append: boolean) => {
+  const fetchPage = useCallback(async (cursor: string | null, mode: FetchMode) => {
     if (requestRef.current) {
-      if (!append) reloadQueued.current = true;
+      if (mode !== 'append') reloadQueued.current = true;
       return;
     }
     requestRef.current = true;
-    setState(s => ({ ...s, loading: !append, loadingMore: append, error: null }));
+    // Counts from the start so a focus/tab revalidation right after the first
+    // load does not fetch the same page twice.
+    lastFetchEnd.current = Date.now();
+    const append = mode === 'append';
+    setState(s => ({ ...s, loading: mode === 'reset', loadingMore: append, error: null }));
     try {
       const page = await api.conversations(cursor ?? undefined, 20, false,
         businessAccountId, stableFilter);
-      setState(s => ({
-        ...s,
-        items: append
-          ? [...s.items, ...page.items.filter(i => !s.items.some(e => e.id === i.id))]
-          : page.items,
-        cursor: page.nextCursor,
-        hasMore: page.nextCursor !== null,
-        loading: false, loadingMore: false, refreshing: false,
-      }));
+      setState(s => {
+        if (append) {
+          return {
+            ...s,
+            items: [...s.items, ...page.items.filter(i => !s.items.some(e => e.id === i.id))],
+            cursor: page.nextCursor, hasMore: page.nextCursor !== null,
+            loading: false, loaded: true, loadingMore: false, refreshing: false,
+          };
+        }
+        const merged = mode === 'revalidate'
+          ? mergeFirstPage(s.items, page.items, s.cursor, page.nextCursor)
+          : { items: page.items, cursor: page.nextCursor };
+        return {
+          ...s, items: merged.items, cursor: merged.cursor,
+          hasMore: merged.cursor !== null,
+          loading: false, loaded: true, loadingMore: false, refreshing: false,
+        };
+      });
     } catch (err) {
-      setState(s => ({ ...s, loading: false, loadingMore: false,
+      setState(s => ({ ...s, loading: false, loaded: true, loadingMore: false,
         refreshing: false, error: message(err, 'Failed to load conversations.') }));
     } finally {
       requestRef.current = false;
+      lastFetchEnd.current = Date.now();
       if (reloadQueued.current) {
         reloadQueued.current = false;
-        void fetchPage(null, false);
+        void fetchPage(null, 'revalidate');
       }
     }
   }, [api, businessAccountId, stableFilter]);
 
   const fetchRequests = useCallback(async () => {
+    if (!withRequests) return;
     setState(s => ({ ...s, requestsLoading: true }));
     try {
       const requests = await api.incomingRequests(businessAccountId,
@@ -107,17 +176,25 @@ export function useConversations(businessAccountId?: string,
     } catch {
       setState(s => ({ ...s, requestsLoading: false }));
     }
-  }, [api, businessAccountId, stableFilter]);
+  }, [api, businessAccountId, stableFilter, withRequests]);
 
   const refresh = useCallback(() => {
     setState(s => ({ ...s, refreshing: true, cursor: null, hasMore: true }));
-    void fetchPage(null, false);
+    void fetchPage(null, 'reset');
     void fetchRequests();
   }, [fetchPage, fetchRequests]);
 
+  /** Quiet catch-up: realtime, focus, tab switch. No spinner, no scroll jump. */
+  const revalidate = useCallback((force = false) => {
+    if (loadedKey.current !== fetchKey) return;          // first load not done yet
+    if (!force && Date.now() - lastFetchEnd.current < REVALIDATE_MIN_GAP_MS) return;
+    void fetchPage(null, 'revalidate');
+    void fetchRequests();
+  }, [fetchKey, fetchPage, fetchRequests]);
+
   const loadMore = useCallback(() => {
-    if (state.hasMore && !state.loadingMore && !state.loading) {
-      void fetchPage(state.cursor, true);
+    if (state.hasMore && !state.loadingMore && !state.loading && state.cursor) {
+      void fetchPage(state.cursor, 'append');
     }
   }, [state, fetchPage]);
 
@@ -130,8 +207,9 @@ export function useConversations(businessAccountId?: string,
       } else {
         await api.declineRequest(requestId);
       }
-      setState(s => ({ ...s, actingOnRequest: null }));
-      void fetchPage(null, false);
+      setState(s => ({ ...s, actingOnRequest: null,
+        requests: s.requests.filter(r => r.id !== requestId) }));
+      void fetchPage(null, 'revalidate');
       void fetchRequests();
     } catch (err) {
       setState(s => ({ ...s, actingOnRequest: null,
@@ -142,14 +220,25 @@ export function useConversations(businessAccountId?: string,
   /**
    * Realtime inbox updates — a new message or status transition refreshes
    * the first page + request inbox (debounced so bursts coalesce), and a
-   * reconnect triggers a reconcile since events may have been missed.
+   * reconnect triggers a reconcile since events may have been missed. A
+   * hidden tab only records that it is stale.
    */
   useEffect(() => {
+    if (!enabled) {
+      const mark = () => { stale.current = true; };
+      const offs = [
+        realtime.on('MESSAGE_CREATED', mark),
+        realtime.on('CONVERSATION_UPDATED', mark),
+        realtime.on('MATCHMAKING_MATCHED', mark),
+        realtime.on('MATCHMAKING_UNMATCHED', mark),
+      ];
+      return () => offs.forEach(off => off());
+    }
     let timer: ReturnType<typeof setTimeout> | null = null;
     const schedule = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
-        void fetchPage(null, false);
+        void fetchPage(null, 'revalidate');
         void fetchRequests();
       }, 400);
     };
@@ -166,9 +255,22 @@ export function useConversations(businessAccountId?: string,
       if (timer) clearTimeout(timer);
       offs.forEach(off => off());
     };
-  }, [realtime, fetchPage, fetchRequests]);
+  }, [enabled, realtime, fetchPage, fetchRequests]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  // First load (and reload when the scope changes); a tab that was hidden
+  // while events arrived catches up when it becomes visible again.
+  useEffect(() => {
+    if (!enabled) return;
+    if (loadedKey.current !== fetchKey) {
+      loadedKey.current = fetchKey;
+      stale.current = false;
+      refresh();
+    } else if (stale.current) {
+      stale.current = false;
+      void fetchPage(null, 'revalidate');
+      void fetchRequests();
+    }
+  }, [enabled, fetchKey, refresh, fetchPage, fetchRequests]);
 
-  return { ...state, refresh, loadMore, respondToRequest };
+  return { ...state, refresh, revalidate, loadMore, respondToRequest };
 }
