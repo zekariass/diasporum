@@ -60,7 +60,7 @@ export function HomeNotice({ onJoined }: { onJoined?: () => void }) {
     }
   }
 
-  const title = open ? `${open.name} is open` : "No home community yet";
+  const title = open ? `Now open: ${open.name}` : "No home community yet";
   const body = open
     ? "Join it to make it your home, where posting is free."
     : waiting

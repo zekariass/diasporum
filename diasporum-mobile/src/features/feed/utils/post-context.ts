@@ -5,7 +5,7 @@
  *   1. Reposted               [Needs backend — never produced here]
  *   2. Announcement · {community}
  *   3. Asking/Offering help · {category} (· {status} when not OPEN)
- *   4. In {community}         when the post's community ≠ the one being viewed
+ *   4. From {community}       when the post's community ≠ the one being viewed
  *   5. Shared to … reach      only for the author or a moderator
  *
  * Replaces the stacked type + target pill badges.

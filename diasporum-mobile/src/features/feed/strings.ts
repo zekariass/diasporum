@@ -34,7 +34,7 @@ export const FeedStrings = {
     announcement: "Announcement",
     askingHelp: "Asking for help",
     offeringHelp: "Offering help",
-    inCommunity: (name: string) => `In ${name}`,
+    inCommunity: (name: string) => `From ${name}`,
     sharedTo: (n: number) => `Shared to ${n} communities`,
     sharedOrigin: "Shared to all origin communities",
     sharedCountry: "Shared to all communities in this country",
