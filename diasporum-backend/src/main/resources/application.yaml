@@ -107,6 +107,11 @@ diasporum:
   # 503 TRANSLATION_UNAVAILABLE — keys are server-side only.
   translation:
     provider: ${DIASPORUM_TRANSLATION_PROVIDER:openai} # google | openai | none/unset = disabled
+    # Longest source text (characters) sent to the paid provider; longer text is
+    # refused with 400 TEXT_TOO_LONG. Posts may be up to 20000 characters, so this
+    # is a cost cap, not a storage limit. Requests are also limited per user by
+    # RateLimitFilter (bucket "translate").
+    max-chars: ${DIASPORUM_TRANSLATION_MAX_CHARS:5000}
     google:
       # Google Cloud Translation API v2 (basic) key.
       api-key: ${GOOGLE_TRANSLATE_API_KEY:}

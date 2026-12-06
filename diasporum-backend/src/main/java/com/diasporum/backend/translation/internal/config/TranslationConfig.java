@@ -1,5 +1,6 @@
 package com.diasporum.backend.translation.internal.config;
 
+import com.diasporum.backend.translation.internal.application.TranslationSettings;
 import com.diasporum.backend.translation.internal.infrastructure.provider.GoogleTranslateProvider;
 import com.diasporum.backend.translation.internal.infrastructure.provider.OpenAiTranslationProvider;
 import com.diasporum.backend.translation.internal.infrastructure.provider.TranslationProvider;
@@ -18,6 +19,13 @@ import org.springframework.context.annotation.Configuration;
 public class TranslationConfig {
 
     @Bean
+    TranslationSettings translationSettings(
+            @Value("${diasporum.translation.max-chars:5000}") int maxChars,
+            @Value("${diasporum.translation.provider:}") String provider) {
+        return new TranslationSettings(maxChars, provider);
+    }
+
+    @Bean
     @ConditionalOnProperty(name = "diasporum.translation.provider",
             havingValue = "google")
     TranslationProvider googleTranslateProvider(
@@ -32,7 +40,7 @@ public class TranslationConfig {
     TranslationProvider openAiTranslationProvider(
             @Value("${diasporum.translation.openai.api-key:}") String apiKey,
             @Value("${diasporum.translation.openai.api-base:https://api.openai.com}") String apiBase,
-            @Value("${diasporum.translation.openai.model:gpt-4o-mini}") String model) {
+            @Value("${diasporum.translation.openai.model:}") String model) {
         return new OpenAiTranslationProvider(apiKey, apiBase, model);
     }
 }

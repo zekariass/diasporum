@@ -20,8 +20,9 @@ public interface TranslationApi {
      *
      * @throws org.springframework.web.server.ResponseStatusException
      *         CONTENT_TYPE_UNSUPPORTED / FIELD_UNSUPPORTED /
-     *         LANGUAGE_NOT_SUPPORTED / NOTHING_TO_TRANSLATE (400),
-     *         POST_NOT_FOUND (404), TRANSLATION_UNAVAILABLE (503),
+     *         LANGUAGE_NOT_SUPPORTED / NOTHING_TO_TRANSLATE / TEXT_TOO_LONG (400),
+     *         POST_NOT_FOUND (404), TRANSLATION_UNAVAILABLE / TRANSLATION_BUSY (503),
+     *         TRANSLATION_TIMEOUT (504),
      *         TRANSLATION_FAILED (502)
      */
     TranslationView translate(UUID viewerId, String contentType, UUID contentId,
