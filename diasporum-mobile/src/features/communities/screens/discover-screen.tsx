@@ -97,13 +97,14 @@ export default function DiscoverScreen() {
     [everything, q, searching],
   );
   // The communities the member is in, in the order their session lists them.
-  const yours = useMemo(
-    () =>
-      memberships
-        .map((m) => everything.find((c) => c.id === m.communityId))
-        .filter((c): c is CommunityView => !!c),
-    [everything, memberships],
-  );
+  const homeId = session?.access?.defaultCommunityId;
+  const yours = useMemo(() => {
+    const list = memberships
+      .map((m) => everything.find((c) => c.id === m.communityId))
+      .filter((c): c is CommunityView => !!c);
+    // The home community leads the list.
+    return [...list.filter((c) => c.id === homeId), ...list.filter((c) => c.id !== homeId)];
+  }, [everything, memberships, homeId]);
   const shown = searching ? results : [...yours, ...suggested];
   const { byId } = useCommunityOverviews(shown.map((c) => c.id), !loading);
 
@@ -162,19 +163,31 @@ export default function DiscoverScreen() {
   const communityRow = (c: CommunityView) => {
     const overview = byId.get(c.id);
     const isMember = joinedIds.has(c.id);
+    const isHome = c.id === homeId;
     return (
       <Pressable
         key={c.id}
         onPress={() => open(c.id)}
         accessibilityRole="button"
         accessibilityLabel={`Open ${c.name}`}
-        style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+        style={({ pressed }) => [
+          styles.row,
+          isHome && { backgroundColor: theme.brandSubtle },
+          pressed && styles.pressed,
+        ]}
       >
         <CommunityAvatar communityId={c.id} name={c.name} size={44} shape="rounded" />
         <View style={styles.rowText}>
-          <ThemedText style={TextStyles.name} numberOfLines={1}>
-            {c.name}
-          </ThemedText>
+          <View style={styles.nameLine}>
+            <ThemedText style={[TextStyles.name, styles.nameText]} numberOfLines={1}>
+              {c.name}
+            </ThemedText>
+            {isHome ? (
+              <View style={[styles.homeChip, { backgroundColor: theme.brand }]}>
+                <ThemedText style={[TextStyles.labelSmall, { color: theme.textOnBrand }]}>Home</ThemedText>
+              </View>
+            ) : null}
+          </View>
           {overview ? (
             <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
               {summaryLine(overview)}
@@ -339,6 +352,9 @@ const styles = StyleSheet.create({
     paddingVertical: Space.sm,
   },
   rowText: { flex: 1, minWidth: 0, gap: 2 },
+  nameLine: { flexDirection: "row", alignItems: "center", gap: Space.sm },
+  nameText: { flexShrink: 1 },
+  homeChip: { paddingHorizontal: Space.sm, paddingVertical: 2, borderRadius: BorderRadius.full },
   join: {
     minWidth: 64,
     height: 34,
