@@ -15,32 +15,31 @@ import { useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
-import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
+import { NavBackButton } from "@/core/navigation/nav-drawer-button";
 import { AppTabBar } from "@/core/navigation/app-tab-bar";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { Sheet } from "@/shared/components/sheet";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { BusinessCard } from "../components/business-card";
-import { DirectoryRightDrawer } from "../components/directory-right-drawer";
+import { DirectoryMenuSheet } from "../components/directory-menu-sheet";
 import { DiscoveryFiltersSheet } from "../components/discovery-filters-sheet";
 import { LocationSheet } from "../components/location-sheet";
 import {
   DirectoryChip,
   EmptyState,
   ErrorView,
+  IconButton,
   ListFooterLoader,
   Notice,
   SearchBar,
   SkeletonCards,
+  useBrandFill,
 } from "../components/directory-ui";
 import { createDirectoryApi } from "../services/directory-api";
 import type { Business, BusinessCategory } from "../types/directory-types";
-import { categoryIcon } from "../utils/directory-category-icons";
 import {
   EMPTY_DISCOVERY,
-  NEAR_ME_KM,
   activeFilterCount,
   sortLabel,
   toDiscoveryFilters,
@@ -53,12 +52,19 @@ import {
   getDeviceLocationQuietly,
   locationFailureMessage,
 } from "../utils/directory-location";
-import { StaticColors } from '@/constants/theme';
 
 const PAGE_SIZE = 20;
+const LOCATE_WAIT_MS = 1200;
+
+interface LocationNotice {
+  message: string;
+  /** Permission was refused — offer a shortcut to the system settings. */
+  denied: boolean;
+}
 
 export default function BusinessesScreen() {
   const theme = useTheme();
+  const brandFill = useBrandFill();
   const router = useRouter();
   const { apiClient, session } = useSession();
   const api = useMemo(() => createDirectoryApi(apiClient), [apiClient]);
@@ -81,8 +87,10 @@ export default function BusinessesScreen() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [locationOpen, setLocationOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
-  const [locating, setLocating] = useState(false);
-  const [locationNotice, setLocationNotice] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  /** Ambient location lookup finished (or gave up) — the first fetch waits for it. */
+  const [locateSettled, setLocateSettled] = useState(false);
+  const [locationNotice, setLocationNotice] = useState<LocationNotice | null>(null);
   /** Sort chosen before a location existed — applied once the user supplies one. */
   const [sortIntent, setSortIntent] = useState<DiscoverySort | null>(null);
 
@@ -102,9 +110,16 @@ export default function BusinessesScreen() {
   useEffect(() => {
     if (autoLocateRef.current) return;
     autoLocateRef.current = true;
+    // Waiting briefly for the fix avoids a second fetch (and a list reflow) a
+    // moment after the first; a slow fix still applies whenever it arrives.
+    const settleTimer = setTimeout(() => setLocateSettled(true), LOCATE_WAIT_MS);
     void (async () => {
       const result = await getDeviceLocationQuietly(4);
-      if (!result.ok) return;
+      clearTimeout(settleTimer);
+      if (!result.ok) {
+        setLocateSettled(true);
+        return;
+      }
       // Never override a location the user picked while the fix was in flight.
       setApplied((previous) =>
         previous.origin
@@ -118,6 +133,7 @@ export default function BusinessesScreen() {
               },
             },
       );
+      setLocateSettled(true);
     })();
   }, []);
 
@@ -224,8 +240,9 @@ export default function BusinessesScreen() {
   }, [loadFirstPage]);
 
   useEffect(() => {
+    if (!locateSettled) return;
     void loadFirstPage("replace");
-  }, [loadFirstPage]);
+  }, [loadFirstPage, locateSettled]);
 
   const loadMore = useCallback(async () => {
     const next = cursorRef.current;
@@ -282,34 +299,6 @@ export default function BusinessesScreen() {
     [api],
   );
 
-  /** "Near me": radius filter around a location (device fix or saved origin). */
-  const toggleNearMe = useCallback(async () => {
-    if (applied.origin && applied.radiusKm != null) {
-      patchApplied({ radiusKm: null });
-      return;
-    }
-    if (applied.origin) {
-      patchApplied({ radiusKm: NEAR_ME_KM });
-      return;
-    }
-    if (locatingRef.current) return;
-    locatingRef.current = true;
-    setLocating(true);
-    const result = await getDeviceLocation(4);
-    locatingRef.current = false;
-    setLocating(false);
-    if (result.ok) {
-      patchApplied({
-        radiusKm: NEAR_ME_KM,
-        origin: { latitude: result.latitude, longitude: result.longitude, source: "device" },
-      });
-      setLocationNotice(null);
-    } else {
-      setLocationNotice(locationFailureMessage(result.reason));
-      setLocationOpen(true);
-    }
-  }, [applied.origin, applied.radiusKm, patchApplied]);
-
   const pickSort = useCallback(
     async (sort: DiscoverySort) => {
       setSortOpen(false);
@@ -324,10 +313,8 @@ export default function BusinessesScreen() {
       }
       if (locatingRef.current) return;
       locatingRef.current = true;
-      setLocating(true);
       const result = await getDeviceLocation(4);
       locatingRef.current = false;
-      setLocating(false);
       if (result.ok) {
         patchApplied({
           sort,
@@ -336,9 +323,12 @@ export default function BusinessesScreen() {
         setLocationNotice(null);
       } else {
         // No fix — open the location picker carrying the pending sort intent
-        // so typed coordinates still land on distance sorting.
+        // so a typed city or coordinates still land on the right sort.
         setSortIntent(sort);
-        setLocationNotice(locationFailureMessage(result.reason));
+        setLocationNotice({
+          message: locationFailureMessage(result.reason),
+          denied: result.reason === "denied",
+        });
         setLocationOpen(true);
       }
     },
@@ -347,30 +337,6 @@ export default function BusinessesScreen() {
 
   const filterCount = activeFilterCount(applied);
   const hasCommunity = Boolean(activeCommunityId);
-
-  // Directory's feature drawer stays registered — the design's header has no
-  // menu button, but the drawer remains reachable from the feature surface.
-  const drawer = useMemo(
-    () => (
-      <DirectoryRightDrawer
-        discovery={{
-          sort: applied.sort,
-          onSort: (value) => void pickSort(value),
-          communityOnly: hasCommunity ? applied.communityOnly : null,
-          onCommunityOnly: (communityOnly) => patchApplied({ communityOnly }),
-          verifiedOnly: applied.verifiedOnly,
-          onVerifiedOnly: (verifiedOnly) => patchApplied({ verifiedOnly }),
-          categories,
-          categoryId: applied.categoryId,
-          onCategory: (categoryId) => patchApplied({ categoryId }),
-          onOpenFilters: () => setFiltersOpen(true),
-          activeFilterCount: filterCount,
-        }}
-      />
-    ),
-    [applied, categories, filterCount, hasCommunity, patchApplied, pickSort],
-  );
-  useFeatureRightDrawer(drawer);
 
   const searching = Boolean(debouncedSearch);
   const narrowed = filterCount > 0 || searching;
@@ -396,7 +362,7 @@ export default function BusinessesScreen() {
       title="No businesses match"
       hint={
         searching
-          ? `Nothing found for “${debouncedSearch}”. Try another word or clear your filters.`
+          ? `Nothing found for “${debouncedSearch}”. Try another word, a wider distance or fewer filters.`
           : "Try a wider distance, another category or fewer filters."
       }
       actionLabel="Clear search and filters"
@@ -418,22 +384,29 @@ export default function BusinessesScreen() {
       <StatusBar style="auto" />
       <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
         <View style={styles.header}>
-          <NavBackCluster />
-          <View style={styles.headerCopy}>
-            <ThemedText style={styles.title}>Business Directory</ThemedText>
-          </View>
+          <NavBackButton />
+          <ThemedText style={styles.title} numberOfLines={1} accessibilityRole="header">
+            Businesses
+          </ThemedText>
+          <IconButton
+            icon="bookmark-outline"
+            label="Saved businesses"
+            onPress={() => router.push("/(app)/businesses/saved" as never)}
+          />
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Add a business"
-            onPress={() => router.push("/(app)/businesses/create" as never)}
+            accessibilityLabel="Your business"
+            onPress={() => setMenuOpen(true)}
             style={({ pressed }) => [
-              styles.addButton,
-              { backgroundColor: theme.primary },
+              styles.ownerButton,
+              { backgroundColor: brandFill },
               pressed && styles.pressed,
             ]}
           >
-            <Ionicons name="add" size={16} color={StaticColors.white} />
-            <ThemedText style={styles.addButtonText}>Add Business</ThemedText>
+            <Ionicons name="briefcase-outline" size={15} color={theme.textOnBrand} />
+            <ThemedText style={[styles.ownerButtonText, { color: theme.textOnBrand }]}>
+              Your business
+            </ThemedText>
           </Pressable>
         </View>
 
@@ -448,42 +421,31 @@ export default function BusinessesScreen() {
                 onSubmit={() => setDebouncedSearch(search.trim())}
               />
             </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Search location: ${locationLabel}`}
-              onPress={() => {
-                setLocationNotice(null);
-                setLocationOpen(true);
-              }}
-              style={({ pressed }) => [
-                styles.locationChip,
-                { borderColor: theme.border, backgroundColor: theme.elevated },
-                pressed && styles.pressed,
-              ]}
-            >
-              <Ionicons name="location" size={15} color={theme.primary} />
-              <ThemedText style={styles.locationText} numberOfLines={1}>
-                {locationLabel}
-              </ThemedText>
-              <Ionicons name="chevron-down" size={14} color={theme.textMuted} />
-            </Pressable>
+            <IconButton
+              icon="options-outline"
+              label="Filters"
+              size={46}
+              badge={filterCount}
+              color={filterCount ? theme.textOnBrand : undefined}
+              background={filterCount ? brandFill : undefined}
+              onPress={() => setFiltersOpen(true)}
+            />
           </View>
 
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.categories}
+            keyboardShouldPersistTaps="handled"
           >
-            <CategoryCard
-              icon="apps"
+            <DirectoryChip
               label="All"
               active={applied.categoryId === null}
               onPress={() => patchApplied({ categoryId: null })}
             />
             {categories.map((category) => (
-              <CategoryCard
+              <DirectoryChip
                 key={category.id}
-                icon={categoryIcon(category)}
                 label={category.name}
                 active={applied.categoryId === category.id}
                 onPress={() =>
@@ -495,63 +457,32 @@ export default function BusinessesScreen() {
             ))}
           </ScrollView>
 
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.quickFilters}
-          >
-            <DirectoryChip
-              label="Filters"
-              icon="options-outline"
-              count={filterCount}
-              active={filterCount > 0}
-              accessibilityLabel={
-                filterCount ? `Filters, ${filterCount} active` : "Filters"
-              }
-              onPress={() => setFiltersOpen(true)}
-            />
-            <DirectoryChip
-              label="Open now"
-              icon="ellipse"
-              iconColor={theme.success}
-              active={applied.openNow === true}
-              accessibilityLabel="Open now only"
-              onPress={() =>
-                patchApplied({ openNow: applied.openNow === true ? null : true })
-              }
-            />
-            <DirectoryChip
-              label="Verified"
-              icon="checkmark-circle"
-              iconColor={theme.info}
-              active={applied.verifiedOnly}
-              accessibilityLabel="Verified only"
-              onPress={() => patchApplied({ verifiedOnly: !applied.verifiedOnly })}
-            />
-            <DirectoryChip
-              label={locating ? "Locating…" : "Near me"}
-              icon="location-outline"
-              active={Boolean(applied.origin && applied.radiusKm != null)}
-              disabled={locating}
-              accessibilityLabel="Businesses near me"
-              onPress={() => void toggleNearMe()}
-            />
-          </ScrollView>
-
-          <View style={styles.countRow}>
-            <ThemedText style={styles.countText}>
-              {totalCount === null
-                ? "…"
-                : `${totalCount} ${totalCount === 1 ? "business" : "businesses"}`}
-            </ThemedText>
+          <View style={styles.metaRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Location: ${locationLabel}`}
+              onPress={() => {
+                setLocationNotice(null);
+                setLocationOpen(true);
+              }}
+              hitSlop={{ top: 8, bottom: 8, right: 8 }}
+              style={({ pressed }) => [styles.metaButton, pressed && styles.pressed]}
+            >
+              <Ionicons name="location" size={15} color={theme.primary} />
+              <ThemedText style={styles.locationText} numberOfLines={1}>
+                {locationLabel}
+              </ThemedText>
+              <Ionicons name="chevron-down" size={14} color={theme.textMuted} />
+            </Pressable>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Sort: ${sortLabel(applied.sort)}`}
               onPress={() => setSortOpen(true)}
-              style={({ pressed }) => [styles.sortButton, pressed && styles.pressed]}
+              hitSlop={{ top: 8, bottom: 8, left: 8 }}
+              style={({ pressed }) => [styles.metaButton, pressed && styles.pressed]}
             >
               <ThemedText style={styles.sortText} themeColor="textSecondary">
-                Sort: {sortLabel(applied.sort)}
+                {sortLabel(applied.sort)}
               </ThemedText>
               <Ionicons name="chevron-down" size={14} color={theme.textMuted} />
             </Pressable>
@@ -582,8 +513,19 @@ export default function BusinessesScreen() {
           onEndReached={() => void loadMore()}
           onEndReachedThreshold={0.4}
           ListHeaderComponent={
-            items.length > 0 && (loading || error) ? (
+            items.length > 0 ? (
               <View style={styles.listHeader}>
+                {!loading && totalCount !== null ? (
+                  <ThemedText
+                    style={styles.countText}
+                    themeColor="textMuted"
+                    accessibilityLiveRegion="polite"
+                  >
+                    {`${totalCount} ${totalCount === 1 ? "business" : "businesses"}${
+                      applied.origin ? " near you" : ""
+                    }`}
+                  </ThemedText>
+                ) : null}
                 {loading ? (
                   <View style={styles.updating} accessibilityLiveRegion="polite">
                     <ActivityIndicator size="small" color={theme.primary} />
@@ -646,7 +588,8 @@ export default function BusinessesScreen() {
         <LocationSheet
           city={applied.city}
           origin={applied.origin}
-          initialNotice={locationNotice}
+          initialNotice={locationNotice?.message ?? null}
+          initialDenied={locationNotice?.denied ?? false}
           onApply={({ city, origin }) => {
             patchApplied({
               city,
@@ -664,6 +607,15 @@ export default function BusinessesScreen() {
           onClose={() => setLocationOpen(false)}
         />
       ) : null}
+      {menuOpen ? (
+        <DirectoryMenuSheet
+          onClose={() => setMenuOpen(false)}
+          onSelect={(route) => {
+            setMenuOpen(false);
+            router.push(route as never);
+          }}
+        />
+      ) : null}
       {sortOpen ? (
         <SortSheet
           selected={applied.sort}
@@ -672,53 +624,6 @@ export default function BusinessesScreen() {
         />
       ) : null}
     </ThemedView>
-  );
-}
-
-/** Icon-over-label card in the horizontally scrolling category strip. */
-function CategoryCard({
-  icon,
-  label,
-  active,
-  onPress,
-}: {
-  icon: React.ComponentProps<typeof Ionicons>["name"];
-  label: string;
-  active: boolean;
-  onPress: () => void;
-}) {
-  const theme = useTheme();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ selected: active }}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.categoryCard,
-        {
-          borderColor: active ? theme.primary : theme.border,
-          backgroundColor: theme.elevated,
-        },
-        pressed && styles.pressed,
-      ]}
-    >
-      <Ionicons
-        name={icon}
-        size={22}
-        color={active ? theme.primary : theme.textSecondary}
-      />
-      <ThemedText
-        style={[
-          styles.categoryLabel,
-          active && { color: theme.primary, fontWeight: "700" },
-        ]}
-        themeColor={active ? undefined : "textSecondary"}
-        numberOfLines={2}
-      >
-        {label}
-      </ThemedText>
-    </Pressable>
   );
 }
 
@@ -779,7 +684,7 @@ function SortSheet({
   );
 }
 
-const GUTTER = Spacing.two;
+const GUTTER = Spacing.three;
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
@@ -792,18 +697,17 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.two,
     paddingBottom: Spacing.three,
   },
-  headerCopy: { flex: 1 },
-  title: { fontSize: 22, lineHeight: 28, fontWeight: "800" },
-  addButton: {
+  title: { flex: 1, fontSize: 22, lineHeight: 28, fontWeight: "800" },
+  ownerButton: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    gap: 6,
+    minHeight: 40,
     borderRadius: BorderRadius.full,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: Spacing.one + 4,
+    paddingHorizontal: Spacing.three,
   },
-  addButtonText: { color: StaticColors.white, fontSize: 13, fontWeight: "700" },
-  controls: { gap: Spacing.two + 2, paddingBottom: Spacing.two },
+  ownerButtonText: { fontSize: 13, fontWeight: "700" },
+  controls: { gap: Spacing.two + 2, paddingBottom: Spacing.one },
   searchRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -811,45 +715,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: GUTTER,
   },
   searchWrap: { flex: 1 },
-  locationChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    borderWidth: 1,
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: Spacing.two,
-    maxWidth: 150,
-  },
-  locationText: { flexShrink: 1, fontSize: 13, fontWeight: "600" },
   categories: { gap: Spacing.two, paddingHorizontal: GUTTER },
-  categoryCard: {
-    width: 76,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: Spacing.one + 2,
-    borderWidth: 1.5,
-    borderRadius: BorderRadius.md,
-    paddingVertical: Spacing.two + 2,
-    paddingHorizontal: Spacing.one,
-  },
-  categoryLabel: { fontSize: 11, lineHeight: 14, textAlign: "center" },
-  quickFilters: { gap: Spacing.two, paddingHorizontal: GUTTER },
-  countRow: {
+  metaRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: Spacing.two,
     paddingHorizontal: GUTTER,
-    paddingTop: Spacing.one,
   },
-  countText: { fontSize: 15, fontWeight: "800" },
-  sortButton: {
+  metaButton: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    minHeight: 32,
+    gap: 5,
+    minHeight: 36,
+    flexShrink: 1,
   },
+  locationText: { flexShrink: 1, fontSize: 14, fontWeight: "700" },
   sortText: { fontSize: 13, fontWeight: "600" },
+  countText: { fontSize: 13, lineHeight: 18 },
   list: {
     paddingHorizontal: GUTTER,
     paddingTop: Spacing.two,

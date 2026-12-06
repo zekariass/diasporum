@@ -491,7 +491,7 @@ const styles = StyleSheet.create({
   },
   responseTitle: { fontSize: 12, lineHeight: 16, fontWeight: "800" },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.four },
-  textAction: { paddingVertical: 2 },
+  textAction: { minHeight: 44, justifyContent: "center" },
   pressed: { opacity: 0.6 },
   ratingBlock: { alignItems: "center", gap: Spacing.two, paddingVertical: Spacing.two },
 });

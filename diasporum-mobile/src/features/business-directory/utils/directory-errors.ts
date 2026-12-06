@@ -48,15 +48,17 @@ const MESSAGES: Record<string, string> = {
   POSTAL_CODE_INVALID: "The postal code can be up to 40 characters.",
   ADDRESS_INVALID: "The full address can be up to 1,000 characters.",
   COORDINATES_REQUIRED: "Enter both latitude and longitude, or leave both empty.",
-  INVALID_COORDINATES: "Those coordinates are out of range.",
+  INVALID_COORDINATES: "Those coordinates aren't valid. Latitude runs from -90 to 90 and longitude from -180 to 180.",
   COORDINATES_CONFLICT: "Remove the map pin or enter new coordinates, not both.",
-  INVALID_TIMEZONE: "Enter a valid time zone, such as Europe/Berlin.",
+  INVALID_TIMEZONE: "Choose a time zone by name, such as Europe/Berlin. Offsets like +05:00 aren't supported.",
+  BRANCH_LIMIT_REACHED: "This business has reached the limit of 50 active branches. Remove one to add another.",
   OPEN_CLOSE_TIME_REQUIRED: "Add opening and closing times for every open day.",
   INVALID_OPENING_HOURS: "Those opening hours couldn't be saved. Check each day.",
   INVALID_DAY_OF_WEEK: "Those opening hours couldn't be saved. Check each day.",
   BRANCH_NOT_FOUND: "This branch is no longer available.",
   // discovery
   INVALID_RADIUS: "Choose a search radius of up to 100 km.",
+  INVALID_MIN_RATING: "Choose a minimum rating from 1 to 5 stars.",
   INVALID_CURSOR: "The list changed while you were scrolling. Pull down to refresh.",
   INVALID_SORT: "That sort option isn't available.",
   // media
@@ -67,8 +69,10 @@ const MESSAGES: Record<string, string> = {
   BUSINESS_MEDIA_NOT_FOUND: "That image is no longer attached to this business.",
   INVALID_MEDIA_ROLE: "That image role isn't supported.",
   INVALID_SORT_ORDER: "That image position isn't supported.",
+  BUSINESS_MEDIA_LIMIT: "This profile has reached the limit of 30 photos. Remove one to add another.",
   // engagement
-  BUSINESS_MANAGER_CANNOT_REVIEW: "You manage this business, so you can't review it.",
+  BUSINESS_MANAGER_CANNOT_REVIEW:
+    "You're part of the account that runs this business, so you can't review it.",
   REVIEW_ALREADY_EXISTS:
     "You've already reviewed this business. Edit your existing review instead.",
   RATING_INVALID: "Choose a rating from 1 to 5 stars.",

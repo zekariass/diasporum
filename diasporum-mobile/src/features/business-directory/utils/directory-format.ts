@@ -135,6 +135,12 @@ export function formatAddress(address: BusinessAddress): string | null {
   );
 }
 
+/** `tel:` link with only the dialable characters (spaces and dashes break some dialers). */
+export function telUrl(phone: string): string {
+  const dialable = phone.trim().replace(/[^\d+*#]/g, "");
+  return `tel:${dialable || phone.trim()}`;
+}
+
 /** Maps search URL for a branch: coordinates when present, else the address. */
 export function mapsUrl(address: BusinessAddress): string | null {
   const query =
@@ -176,24 +182,6 @@ export function nowInZone(
   } catch {
     return null;
   }
-}
-
-/**
- * "Open now · closes 17:00" / "Closed now" for a branch, or null when the
- * branch has no hours or the runtime can't resolve its time zone.
- */
-export function openStatus(
-  branch: Pick<BusinessBranch, "hours" | "timezone">,
-  now: Date = new Date(),
-): { open: boolean; label: string } | null {
-  const status = branchStatus(branch, now);
-  if (!status) return null;
-  return {
-    open: status.open,
-    label: status.open
-      ? `Open now${status.time ? ` · closes ${status.time}` : ""}`
-      : `Closed now${status.time ? ` · opens ${status.dayPrefix}${status.time}` : ""}`,
-  };
 }
 
 /**

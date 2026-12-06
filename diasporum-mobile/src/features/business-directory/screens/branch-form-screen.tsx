@@ -10,6 +10,7 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
 import { SelectField } from "@/shared/components/select-field";
+import { useDiscardGuard } from "../hooks/use-discard-guard";
 
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import {
@@ -126,6 +127,8 @@ export default function BranchFormScreen() {
   const [locationNotice, setLocationNotice] = useState<string | null>(null);
   const savingRef = useRef(false);
   const locatingRef = useRef(false);
+  /** Snapshot of the form as loaded/blank — "dirty" means it differs from this. */
+  const [initialSnapshot, setInitialSnapshot] = useState(() => JSON.stringify(emptyBranch()));
   const device = useMemo(() => deviceTimezone(), []);
   const zoneOptions = useMemo(() => timeZoneOptions([device, state.timezone]), [device, state.timezone]);
 
@@ -151,7 +154,7 @@ export default function BranchFormScreen() {
           latitude: branch.address.latitude,
           longitude: branch.address.longitude,
         });
-        setState({
+        const loaded: BranchFormState = {
           locationName: branch.locationName ?? "",
           phone: branch.phone ?? "",
           timezone: branch.timezone,
@@ -176,7 +179,9 @@ export default function BranchFormScreen() {
               closed: hour.closed,
             };
           }),
-        });
+        };
+        setInitialSnapshot(JSON.stringify(loaded));
+        setState(loaded);
       })
       .catch((cause) => setLoadError(directoryErrorMessage(cause, "This location couldn't be loaded.")))
       .finally(() => setLoading(false));
@@ -284,6 +289,8 @@ export default function BranchFormScreen() {
   };
 
   const title = editing ? "Edit Location and Hours" : "Add Location and Hours";
+
+  useDiscardGuard(!loading && JSON.stringify(state) !== initialSnapshot, saving);
 
   if (loading || forbidden || loadError) {
     return (

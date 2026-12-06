@@ -6,7 +6,7 @@
  * fallback when the device fix isn't available. Applies on "Done".
  */
 import React, { useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Linking, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { Sheet } from "@/shared/components/sheet";
@@ -33,6 +33,7 @@ export function LocationSheet({
   city,
   origin,
   initialNotice,
+  initialDenied = false,
   onApply,
   onClose,
 }: {
@@ -40,15 +41,17 @@ export function LocationSheet({
   origin: DiscoveryOrigin | null;
   /** Shown above the location section (e.g. why a fix was needed). */
   initialNotice?: string | null;
+  /** The notice is a refused permission — offer the system settings. */
+  initialDenied?: boolean;
   /** City may be empty (no city filter); origin may be null (no fix). */
   onApply: (next: { city: string; origin: DiscoveryOrigin | null }) => void;
   onClose: () => void;
 }) {
   const [draftCity, setDraftCity] = useState(city);
   const [draftOrigin, setDraftOrigin] = useState<DiscoveryOrigin | null>(origin);
-  const [manualOpen, setManualOpen] = useState(
-    origin?.source === "manual" || Boolean(initialNotice),
-  );
+  // Coordinates stay tucked away unless the person already typed some; a
+  // refused permission points at Settings and the city field first.
+  const [manualOpen, setManualOpen] = useState(origin?.source === "manual");
   const [latText, setLatText] = useState(
     origin?.source === "manual" ? String(origin.latitude) : "",
   );
@@ -57,6 +60,7 @@ export function LocationSheet({
   );
   const [locating, setLocating] = useState(false);
   const [notice, setNotice] = useState<string | null>(initialNotice ?? null);
+  const [denied, setDenied] = useState(initialDenied);
   const [showErrors, setShowErrors] = useState(false);
   const locatingRef = useRef(false);
 
@@ -73,6 +77,7 @@ export function LocationSheet({
     locatingRef.current = true;
     setLocating(true);
     setNotice(null);
+    setDenied(false);
     const result = await getDeviceLocation(4);
     locatingRef.current = false;
     setLocating(false);
@@ -87,14 +92,20 @@ export function LocationSheet({
       setLonText("");
     } else {
       setNotice(locationFailureMessage(result.reason));
-      setManualOpen(true);
+      setDenied(result.reason === "denied");
     }
   };
 
   const apply = () => {
     setShowErrors(true);
     if (manualErrors.latitude || manualErrors.longitude) return;
-    onApply({ city: draftCity.trim(), origin: manualOpen ? manualOrigin : draftOrigin });
+    // Empty coordinate fields mean "no typed location" — keep any device fix.
+    onApply({
+      city: draftCity.trim(),
+      origin: manualOpen
+        ? (manualOrigin ?? (origin?.source === "manual" ? null : draftOrigin))
+        : draftOrigin,
+    });
   };
 
   return (
@@ -104,7 +115,14 @@ export function LocationSheet({
       onClose={onClose}
       footer={<DirectoryButton label="Done" onPress={apply} />}
     >
-      {notice ? <Notice tone="warning" body={notice} /> : null}
+      {notice ? (
+        <Notice
+          tone="warning"
+          body={notice}
+          actionLabel={denied ? "Open Settings" : undefined}
+          onAction={denied ? () => void Linking.openSettings() : undefined}
+        />
+      ) : null}
       <DirectoryButton
         label={
           draftOrigin && !manualOpen
@@ -168,7 +186,7 @@ export function LocationSheet({
         />
       )}
       <TextField
-        label="Branch city"
+        label="City"
         value={draftCity}
         onChangeText={setDraftCity}
         placeholder="e.g. Leeds"
@@ -176,8 +194,8 @@ export function LocationSheet({
         maxLength={120}
       />
       <ThemedText style={styles.hint} themeColor="textSecondary">
-        A city filters where businesses have branches; your location enables
-        distance display and near-me results.
+        Shows businesses with a branch in this city. Your location adds
+        distances and lets you sort by nearest.
       </ThemedText>
     </Sheet>
   );

@@ -1,11 +1,11 @@
 /**
  * BusinessDetailCover — edge-to-edge cover image with floating circular
- * controls (back / save / share / more) and a gallery counter that opens the
+ * controls (back / more) and a gallery counter that opens the
  * shared PhotoViewerModal. The white content panel overlaps the image bottom
  * via negative margin on the screen side, matching the detail design.
  */
 import React, { useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -26,29 +26,21 @@ function FloatButton({
   label,
   onPress,
   color = StaticColors.black,
-  disabled,
 }: {
   icon: React.ComponentProps<typeof Ionicons>["name"];
   label: string;
   onPress: () => void;
   color?: string;
-  disabled?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
       onPress={onPress}
       hitSlop={6}
       style={({ pressed }) => [styles.float, pressed && styles.floatPressed]}
     >
-      {disabled ? (
-        <ActivityIndicator size={17} color={color} />
-      ) : (
-        <Ionicons name={icon} size={20} color={color} />
-      )}
+      <Ionicons name={icon} size={20} color={color} />
     </Pressable>
   );
 }
@@ -58,20 +50,12 @@ export function BusinessDetailCover({
   name,
   coverMediaId,
   media,
-  saved,
-  saveBusy,
-  onToggleSave,
-  onShare,
   onMore,
 }: {
   businessId: string;
   name: string;
   coverMediaId: string | null;
   media: BusinessMedia[];
-  saved: boolean;
-  saveBusy: boolean;
-  onToggleSave: () => void;
-  onShare: () => void;
   onMore: () => void;
 }) {
   const theme = useTheme();
@@ -111,18 +95,19 @@ export function BusinessDetailCover({
       </Pressable>
 
       <View style={[styles.topRow, { paddingTop: insets.top + 10 }]} pointerEvents="box-none">
-        <FloatButton icon="chevron-back" label="Go back" onPress={() => router.back()} />
-        <View style={styles.topActions}>
-          <FloatButton
-            icon={saved ? "heart" : "heart-outline"}
-            label={saved ? `Unsave ${name}` : `Save ${name}`}
-            color={saved ? theme.error : theme.text}
-            disabled={saveBusy}
-            onPress={onToggleSave}
-          />
-          <FloatButton icon="share-social-outline" label={`Share ${name}`} onPress={onShare} />
-          <FloatButton icon="ellipsis-horizontal" label="More actions" onPress={onMore} />
-        </View>
+        <FloatButton
+          icon="chevron-back"
+          label="Go back"
+          onPress={() => {
+            // A shared link can open the profile with no history behind it.
+            if (typeof router.canGoBack === "function" && !router.canGoBack()) {
+              router.replace("/(app)/businesses" as never);
+            } else {
+              router.back();
+            }
+          }}
+        />
+        <FloatButton icon="ellipsis-horizontal" label="More actions" onPress={onMore} />
       </View>
 
       {slides.length > 1 ? (
@@ -163,7 +148,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
   },
-  topActions: { flexDirection: "row", gap: 10 },
   float: {
     width: 42,
     height: 42,

@@ -1,13 +1,14 @@
 /**
- * BusinessDetailScreen — five-tab business profile per the detail design:
- * edge-to-edge cover gallery with floating controls, overlapping identity
- * panel (logo, sponsored badge, name + verification, Follow = save), quick
- * action tiles, then Overview / Branches / Reviews / Photos / About.
+ * BusinessDetailScreen — four-tab business profile: edge-to-edge cover
+ * gallery with floating back / more controls, overlapping identity panel
+ * (logo, sponsored badge, name + verification, rating, opening status), one
+ * row of action tiles (Call / Message / Directions / Save / Share), then
+ * Overview / Locations / Reviews / Photos. Overview carries the description,
+ * address, hours and every contact row.
  *
- * Missing model capabilities used by the design: a real business "follow"
- * relationship (the Follow button drives the existing save/bookmark model),
- * category "services" pills (no field exists), a booking flow (the Book
- * tile is hidden), and per-branch distances (listing-level aggregate only).
+ * Missing model capabilities: category "services" pills (no field exists), a
+ * booking flow (no Book tile) and per-branch distances (listing-level
+ * aggregate only).
  */
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
@@ -39,7 +40,6 @@ import { HoursRow, OpenStatusLine, WeeklyHours } from "../components/business-ho
 import { BusinessRatingSummary } from "../components/business-rating-summary";
 import { BusinessReviews } from "../components/business-reviews";
 import {
-  ActionRow,
   DirectoryHeader,
   EmptyState,
   ErrorView,
@@ -58,10 +58,11 @@ import {
   formatDistance,
   mapsUrl,
   plural,
+  telUrl,
 } from "../utils/directory-format";
 import { StaticColors } from '@/constants/theme';
 
-type Tab = "overview" | "branches" | "reviews" | "photos" | "about";
+type Tab = "overview" | "branches" | "reviews" | "photos";
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
 const GUTTER = Spacing.two;
@@ -242,10 +243,9 @@ export default function BusinessDetailScreen() {
 
   const TABS: { key: Tab; label: string }[] = [
     { key: "overview", label: "Overview" },
-    { key: "branches", label: "Branches" },
+    { key: "branches", label: "Locations" },
     { key: "reviews", label: hasReviews ? `Reviews (${reviewCount})` : "Reviews" },
     { key: "photos", label: "Photos" },
-    { key: "about", label: "About" },
   ];
 
   return (
@@ -269,10 +269,6 @@ export default function BusinessDetailScreen() {
             name={business.name}
             coverMediaId={business.coverMediaId}
             media={media}
-            saved={business.saved}
-            saveBusy={busy === "save"}
-            onToggleSave={toggleSave}
-            onShare={shareBusiness}
             onMore={() => setMenuOpen(true)}
           />
 
@@ -317,28 +313,6 @@ export default function BusinessDetailScreen() {
                   ) : null}
                 </View>
               </View>
-              {/* Follow maps to the save/bookmark relationship — no follow model exists. */}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={business.saved ? `Following ${business.name}` : `Follow ${business.name}`}
-                accessibilityState={{ selected: business.saved }}
-                disabled={busy === "save"}
-                onPress={toggleSave}
-                style={({ pressed }) => [
-                  styles.follow,
-                  { borderColor: theme.primary },
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Ionicons
-                  name={business.saved ? "person-remove-outline" : "person-add-outline"}
-                  size={15}
-                  color={theme.primary}
-                />
-                <ThemedText style={[styles.followText, { color: theme.primary }]}>
-                  {business.saved ? "Following" : "Follow"}
-                </ThemedText>
-              </Pressable>
             </View>
 
             <ThemedText style={styles.categories} themeColor="textSecondary">
@@ -387,25 +361,23 @@ export default function BusinessDetailScreen() {
             ) : null}
           </View>
 
-          <View>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.actionsRow}
-            >
-              {branchPhone ? (
-                <ActionTile icon="call-outline" label="Call" onPress={() => open(`tel:${branchPhone}`, "the phone app")} />
-              ) : null}
-              <ActionTile icon="chatbubble-ellipses-outline" label="Message" busy={busy === "contact"} onPress={contact} />
-              {branch ? (
-                <ActionTile icon="navigate-outline" label="Directions" onPress={directions} />
-              ) : null}
-              {website ? (
-                <ActionTile icon="globe-outline" label="Website" onPress={() => open(website, "the website")} />
-              ) : null}
-              {/* Book hidden: the directory model has no booking destination. */}
-              <ActionTile icon="share-social-outline" label="Share" onPress={shareBusiness} />
-            </ScrollView>
+          <View style={styles.actionsRow}>
+            {branchPhone ? (
+              <ActionTile icon="call-outline" label="Call" onPress={() => open(telUrl(branchPhone), "the phone app")} />
+            ) : null}
+            <ActionTile icon="chatbubble-ellipses-outline" label="Message" busy={busy === "contact"} onPress={contact} />
+            {branch ? (
+              <ActionTile icon="navigate-outline" label="Directions" onPress={directions} />
+            ) : null}
+            <ActionTile
+              icon={business.saved ? "bookmark" : "bookmark-outline"}
+              label={business.saved ? "Saved" : "Save"}
+              accessibilityLabel={business.saved ? `Unsave ${business.name}` : `Save ${business.name}`}
+              active={business.saved}
+              busy={busy === "save"}
+              onPress={toggleSave}
+            />
+            <ActionTile icon="share-social-outline" label="Share" onPress={shareBusiness} />
           </View>
 
           {/* Sticky tab bar. */}
@@ -519,11 +491,24 @@ export default function BusinessDetailScreen() {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Call ${branchPhone}`}
-                    onPress={() => open(`tel:${branchPhone}`, "the phone app")}
+                    onPress={() => open(telUrl(branchPhone), "the phone app")}
                     style={({ pressed }) => [styles.infoRow, pressed && { backgroundColor: theme.backgroundElement }]}
                   >
                     <Ionicons name="call-outline" size={20} color={theme.primary} style={styles.infoLeading} />
                     <ThemedText style={styles.infoLabel}>{branchPhone}</ThemedText>
+                    <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
+                  </Pressable>
+                ) : null}
+
+                {business.email ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Email ${business.email}`}
+                    onPress={() => open(`mailto:${business.email}`, "your email app")}
+                    style={({ pressed }) => [styles.infoRow, pressed && { backgroundColor: theme.backgroundElement }]}
+                  >
+                    <Ionicons name="mail-outline" size={20} color={theme.primary} style={styles.infoLeading} />
+                    <ThemedText style={styles.infoLabel} numberOfLines={1}>{business.email}</ThemedText>
                     <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
                   </Pressable>
                 ) : null}
@@ -589,7 +574,7 @@ export default function BusinessDetailScreen() {
                         const url = mapsUrl(item.address);
                         if (url) open(url, "maps");
                       }}
-                      onCall={(phone) => open(`tel:${phone}`, "the phone app")}
+                      onCall={(phone) => open(telUrl(phone), "the phone app")}
                     />
                   ))
                 )}
@@ -629,68 +614,6 @@ export default function BusinessDetailScreen() {
                     media={media}
                   />
                 )}
-              </View>
-            ) : null}
-
-            {tab === "about" ? (
-              <View style={styles.tabBody}>
-                {business.description ? (
-                  <ThemedText style={styles.body}>{business.description}</ThemedText>
-                ) : null}
-
-                <View>
-                  <ThemedText style={styles.heading} accessibilityRole="header">Business information</ThemedText>
-                  <InfoLine label="Name" value={business.name} />
-                  <InfoLine label="Category" value={business.category?.name ?? "Uncategorised"} />
-                  <InfoLine
-                    label="Verification"
-                    value={
-                      verified
-                        ? "Verified business"
-                        : business.verificationStatus === "PENDING"
-                          ? "Verification pending"
-                          : "Not verified"
-                    }
-                  />
-                  {business.businessAccountName ? (
-                    <InfoLine label="Account" value={business.businessAccountName} />
-                  ) : null}
-                </View>
-
-                {branchPhone || business.email || website ? (
-                  <View>
-                    <ThemedText style={styles.heading} accessibilityRole="header">Contact</ThemedText>
-                    {branchPhone ? (
-                      <ActionRow icon="call-outline" label={branchPhone} onPress={() => open(`tel:${branchPhone}`, "the phone app")} />
-                    ) : null}
-                    {business.email ? (
-                      <ActionRow icon="mail-outline" label={business.email} onPress={() => open(`mailto:${business.email}`, "your email app")} />
-                    ) : null}
-                    {website ? (
-                      <ActionRow icon="globe-outline" label={websiteLabel ?? website} trailingIcon="open-outline" onPress={() => open(website, "the website")} />
-                    ) : null}
-                  </View>
-                ) : null}
-
-                {branch ? (
-                  <View>
-                    <ThemedText style={styles.heading} accessibilityRole="header">Opening hours</ThemedText>
-                    <WeeklyHours branch={branch} />
-                  </View>
-                ) : null}
-
-                {branch && branchAddress ? (
-                  <View>
-                    <ThemedText style={styles.heading} accessibilityRole="header">Location</ThemedText>
-                    <ActionRow
-                      icon="location-outline"
-                      label={branchAddress}
-                      detail={distance ? `${distance} from you` : undefined}
-                      onPress={directions}
-                    />
-                  </View>
-                ) : null}
-
               </View>
             ) : null}
           </View>
@@ -759,41 +682,39 @@ function ActionTile({
   label,
   onPress,
   busy = false,
+  active = false,
+  accessibilityLabel,
 }: {
   icon: IconName;
   label: string;
   onPress: () => void;
   busy?: boolean;
+  active?: boolean;
+  accessibilityLabel?: string;
 }) {
   const theme = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ busy }}
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ busy, selected: active }}
       disabled={busy}
       onPress={onPress}
       style={({ pressed }) => [
         styles.actionTile,
-        { backgroundColor: theme.elevated, borderColor: theme.border },
+        {
+          backgroundColor: active ? theme.primarySurface : theme.elevated,
+          borderColor: active ? theme.primary : theme.border,
+        },
         cardShadow,
-        pressed && styles.pressed,
+        (pressed || busy) && styles.pressed,
       ]}
     >
       <Ionicons name={icon} size={21} color={theme.primary} />
-      <ThemedText style={styles.actionLabel}>{label}</ThemedText>
-    </Pressable>
-  );
-}
-
-function InfoLine({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.infoLine}>
-      <ThemedText type="small" themeColor="textSecondary" style={styles.infoLineLabel}>
+      <ThemedText style={styles.actionLabel} numberOfLines={1}>
         {label}
       </ThemedText>
-      <ThemedText style={styles.infoLineValue}>{value}</ThemedText>
-    </View>
+    </Pressable>
   );
 }
 
@@ -831,16 +752,6 @@ const styles = StyleSheet.create({
   sponsoredText: { fontSize: 10, lineHeight: 14, fontWeight: "800" },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
   name: { fontSize: 20, lineHeight: 26, fontWeight: "800", flexShrink: 1 },
-  follow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    borderWidth: 1.5,
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  followText: { fontSize: 13, lineHeight: 17, fontWeight: "800" },
   categories: { fontSize: 13, lineHeight: 18 },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start" },
   metaText: { fontSize: 13, lineHeight: 18, fontWeight: "600" },
@@ -853,7 +764,8 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two + 2,
   },
   actionTile: {
-    width: 72,
+    flex: 1,
+    minHeight: 64,
     alignItems: "center",
     justifyContent: "center",
     gap: 5,
@@ -864,7 +776,7 @@ const styles = StyleSheet.create({
   actionLabel: { fontSize: 11, lineHeight: 14, fontWeight: "600" },
   tabBar: { borderBottomWidth: StyleSheet.hairlineWidth },
   tabRow: { flexDirection: "row", paddingHorizontal: GUTTER + Spacing.three, gap: Spacing.four },
-  tab: { alignItems: "center", paddingTop: Spacing.two },
+  tab: { alignItems: "center", justifyContent: "flex-end", minHeight: 44, paddingTop: Spacing.two },
   tabLabel: { fontSize: 14, lineHeight: 20, fontWeight: "600" },
   tabLabelActive: { fontWeight: "800" },
   tabUnderline: { height: 3, borderRadius: 2, marginTop: 5, alignSelf: "stretch" },
@@ -891,8 +803,4 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   reviewButtonText: { color: StaticColors.white, fontSize: 15, fontWeight: "800" },
-  infoLine: { flexDirection: "row", gap: Spacing.three, paddingVertical: 3 },
-  infoLineLabel: { width: 92 },
-  infoLineValue: { flex: 1, fontSize: 13, lineHeight: 19, fontWeight: "600" },
-  listings: { gap: 2 },
 });
