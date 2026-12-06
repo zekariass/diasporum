@@ -267,7 +267,7 @@ public class OrderLifecycleService {
                         rs.getObject(2, UUID.class)}, orderId)) {
             for (UUID recipient : policy.sellerRecipients((UUID) so[1])) {
                 support.notify(recipient, "MARKETPLACE_ORDER_UPDATE", "New order",
-                        "You have a new order to fulfil.", "SHOP_ORDER", (UUID) so[0],
+                        "You have a new order to fulfil.", "SELLER_ORDER", (UUID) so[0],
                         "new-order:" + so[0] + ":" + recipient);
             }
         }
@@ -436,13 +436,13 @@ public class OrderLifecycleService {
         for (UUID recipient : policy.sellerRecipients((UUID) so[2])) {
             support.notify(recipient, "MARKETPLACE_ORDER_UPDATE", "Order delivered",
                     buyer ? "The customer confirmed they received the order." : "Delivery was confirmed automatically.",
-                    "SHOP_ORDER", sellerOrderId, "delivered:" + sellerOrderId + ":" + recipient);
+                    "SELLER_ORDER", sellerOrderId, "delivered:" + sellerOrderId + ":" + recipient);
         }
         if (!buyer) {
             UUID customer = jdbc.queryForObject("SELECT customer_user_id FROM orders WHERE id=?", UUID.class, so[1]);
             support.notify(customer, "MARKETPLACE_SHIPMENT_UPDATE", "Order marked delivered",
                     "We marked your order as delivered. You can now review it or request a return.", "SHOP_ORDER",
-                    sellerOrderId, "auto-delivered:" + sellerOrderId);
+                    (UUID) so[1], "auto-delivered:" + sellerOrderId);
         }
         return true;
     }
@@ -1062,7 +1062,7 @@ public class OrderLifecycleService {
             for (UUID recipient : policy.sellerRecipients(p.sellerId())) {
                 support.notify(recipient, "MARKETPLACE_ORDER_UPDATE", "Payment disputed",
                         "The buyer's bank disputed a payment for this order. The disputed amount is on hold until "
-                                + "the dispute is decided.", "SHOP_ORDER", p.id(),
+                                + "the dispute is decided.", "SELLER_ORDER", p.id(),
                         "chargeback-open:" + allocationId + ":" + recipient);
             }
         }
@@ -1113,7 +1113,7 @@ public class OrderLifecycleService {
                 support.notify(recipient, "MARKETPLACE_ORDER_UPDATE", won ? "Dispute won" : "Dispute lost",
                         won ? "The payment dispute was decided in your favour; the held amount is yours again."
                                 : "The buyer's bank decided the dispute for the buyer. The disputed amount was deducted "
-                                        + "from your earnings.", "SHOP_ORDER", sellerOrderId,
+                                        + "from your earnings.", "SELLER_ORDER", sellerOrderId,
                         "chargeback-" + (won ? "won:" : "lost:") + allocationId + ":" + recipient);
             }
         }
@@ -1498,7 +1498,7 @@ public class OrderLifecycleService {
         UUID sellerId = jdbc.queryForObject("SELECT seller_id FROM seller_orders WHERE id=?", UUID.class, sellerOrderId);
         for (UUID recipient : policy.sellerRecipients(sellerId)) {
             support.notify(recipient, "MARKETPLACE_PAYOUT_UPDATE", "Transfer failed",
-                    "A seller transfer failed and will be reviewed.", "SHOP_ORDER", sellerOrderId,
+                    "A seller transfer failed and will be reviewed.", "SELLER_ORDER", sellerOrderId,
                     "transfer-failed:" + sellerOrderId);
         }
     }

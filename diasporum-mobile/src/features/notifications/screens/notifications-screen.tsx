@@ -1,12 +1,21 @@
 /**
- * NotificationsScreen — the in-app inbox for social activity (follows,
- * comments, replies, reactions, messages) and other module notifications.
- * Tapping a row marks it read and opens its target; "Mark all read" clears
- * the badge. Live: a new notification refreshes the list.
+ * NotificationsScreen — the in-app inbox, grouped by day (Today / Yesterday /
+ * This week / Earlier). Unread rows carry a soft tint and a dot; tapping a row
+ * marks it read and opens its target, long-press opens a small action sheet.
+ * "Mark all read" lives in the header, and an All / Unread filter narrows the
+ * list on the server. Live: a new notification merges onto the top.
+ * Design: Figma section "17 · Notifications".
  */
 
-import React, { useCallback } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
+import React, { useCallback, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  SectionList,
+  StyleSheet,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
@@ -14,65 +23,142 @@ import { router } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
+import { Fonts } from "@/constants/theme";
+import { NavBackButton } from "@/core/navigation/nav-drawer-button";
 import { timeAgo } from "@/features/feed/utils/time-ago";
 import { useTheme } from "@/hooks/use-theme";
-import { RowSkeleton, StateView } from "@/shared/components/screen-states";
+import { ActionSheet } from "@/shared/components/social/action-sheet";
+import { CountBadge, RowSkeleton, StateView } from "@/shared/components/screen-states";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 
-import { Spacing } from "@/shared/theme/spacing";
 import { useNotifications } from "../hooks/use-notifications";
 import type { NotificationView } from "../types/notification-types";
-import { notificationIcon, notificationRoute } from "../utils/notification-route";
+import { groupNotifications } from "../utils/group-notifications";
+import {
+  notificationIcon,
+  notificationRoute,
+  notificationTone,
+  toneColors,
+} from "../utils/notification-route";
 
 function NotificationRow({
   item,
   onPress,
+  onLongPress,
+  onMarkRead,
 }: {
   item: NotificationView;
   onPress: (n: NotificationView) => void;
+  onLongPress: (n: NotificationView) => void;
+  onMarkRead: (n: NotificationView) => void;
 }) {
-  
   const theme = useTheme();
+  const tone = toneColors(notificationTone(item.type), theme);
+  const time = timeAgo(item.createdAt);
   return (
     <Pressable
       onPress={() => onPress(item)}
+      onLongPress={() => onLongPress(item)}
+      delayLongPress={350}
       style={({ pressed }) => [
         styles.row,
-        { borderBottomColor: theme.border },
-        !item.read && { backgroundColor: theme.primarySurface },
-        pressed && styles.pressed,
+        { borderBottomColor: theme.borderSubtle },
+        pressed && { backgroundColor: theme.pressed },
       ]}
       accessibilityRole="button"
-      accessibilityLabel={`${item.read ? "" : "Unread. "}${item.title}`}
+      accessibilityLabel={`${item.read ? "" : "Unread. "}${item.title}.${item.body ? ` ${item.body}.` : ""} ${time}`}
+      accessibilityActions={item.read ? undefined : [{ name: "activate", label: "Open" }, { name: "markRead", label: "Mark as read" }]}
+      onAccessibilityAction={(e) => {
+        if (e.nativeEvent.actionName === "markRead") onMarkRead(item);
+        else onPress(item);
+      }}
       testID={`notification-${item.id}`}
     >
-      <View style={[styles.icon, { backgroundColor: item.read ? theme.backgroundElement : theme.background }]}>
-        <Ionicons name={notificationIcon(item.type)} size={20} color={theme.primary} />
+      {!item.read ? (
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, styles.tint, { backgroundColor: theme.brandSubtle }]}
+        />
+      ) : null}
+      <View style={[styles.icon, { backgroundColor: tone.bg }]}>
+        <Ionicons name={notificationIcon(item.type)} size={22} color={tone.fg} />
       </View>
       <View style={styles.body}>
-        <ThemedText style={[styles.title, !item.read && styles.titleUnread]} numberOfLines={2}>
+        <ThemedText
+          style={[TextStyles.body, item.read ? styles.titleRead : styles.titleUnread]}
+          numberOfLines={2}
+        >
           {item.title}
         </ThemedText>
         {item.body ? (
-          <ThemedText style={styles.preview} themeColor="textSecondary" numberOfLines={2}>
+          <ThemedText style={TextStyles.secondary} themeColor="textSecondary" numberOfLines={1}>
             {item.body}
           </ThemedText>
         ) : null}
-        <ThemedText style={styles.time} themeColor="textSecondary">
-          {timeAgo(item.createdAt)}
-        </ThemedText>
       </View>
-      {!item.read ? (
-        <View style={[styles.dot, { backgroundColor: theme.brand }]} testID="unread-dot" />
+      <View style={styles.meta}>
+        <ThemedText style={TextStyles.caption} themeColor="textTertiary">
+          {time}
+        </ThemedText>
+        {!item.read ? (
+          <View style={[styles.dot, { backgroundColor: theme.brand }]} testID="unread-dot" />
+        ) : (
+          <View style={styles.dot} />
+        )}
+      </View>
+    </Pressable>
+  );
+}
+
+function FilterChip({
+  label,
+  selected,
+  count,
+  onPress,
+  testID,
+}: {
+  label: string;
+  selected: boolean;
+  count?: number;
+  onPress: () => void;
+  testID?: string;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+      accessibilityRole="tab"
+      accessibilityState={{ selected }}
+      accessibilityLabel={count ? `${label}, ${count}` : label}
+      testID={testID}
+      style={({ pressed }) => [
+        styles.chip,
+        { backgroundColor: selected ? theme.brand : theme.backgroundElement },
+        pressed && styles.pressed,
+      ]}
+    >
+      <ThemedText
+        style={[TextStyles.labelSmall, { color: selected ? theme.textOnBrand : theme.text }]}
+      >
+        {label}
+      </ThemedText>
+      {count ? (
+        <CountBadge
+          count={count}
+          style={selected ? { backgroundColor: theme.textOnBrand } : undefined}
+          testID={`chip-count-${label.toLowerCase()}`}
+        />
       ) : null}
     </Pressable>
   );
 }
 
 export default function NotificationsScreen() {
-  
   const theme = useTheme();
   const n = useNotifications();
+  const [sheetItem, setSheetItem] = useState<NotificationView | null>(null);
 
   const open = useCallback(
     (item: NotificationView) => {
@@ -83,31 +169,82 @@ export default function NotificationsScreen() {
     [n],
   );
 
+  const sections = useMemo(() => groupNotifications(n.items), [n.items]);
+  const sheetRoute = sheetItem ? notificationRoute(sheetItem) : null;
+  const sheetGroups = sheetItem
+    ? [
+        [
+          ...(sheetItem.read
+            ? []
+            : [
+                {
+                  key: "read",
+                  label: "Mark as read",
+                  icon: "checkmark" as const,
+                  onPress: () => void n.markRead(sheetItem.id),
+                },
+              ]),
+          ...(sheetRoute
+            ? [
+                {
+                  key: "open",
+                  label: "Open",
+                  icon: "open-outline" as const,
+                  onPress: () => open(sheetItem),
+                },
+              ]
+            : []),
+        ],
+      ]
+    : [];
+
+  const showFilters = n.filter === "unread" || n.items.length > 0 || n.unreadCount > 0;
+
   return (
     <ThemedView style={styles.root}>
       <StatusBar style="auto" />
       <SafeAreaView style={styles.root} edges={["top"]}>
         <View style={styles.header}>
-          <NavBackCluster />
-          <ThemedText style={styles.headerTitle} accessibilityRole="header">
+          <NavBackButton />
+          <ThemedText style={[TextStyles.title, styles.headerTitle]} accessibilityRole="header">
             Notifications
           </ThemedText>
           {n.unread ? (
             <Pressable
               onPress={() => void n.markAllRead()}
-              hitSlop={8}
+              hitSlop={4}
               style={({ pressed }) => [styles.markAll, pressed && styles.pressed]}
               accessibilityRole="button"
+              accessibilityLabel="Mark all notifications as read"
             >
-              <ThemedText style={[styles.markAllText, { color: theme.primary }]}>
+              <Ionicons name="checkmark-done" size={18} color={theme.primary} />
+              <ThemedText style={[TextStyles.labelSmall, { color: theme.primary }]}>
                 Mark all read
               </ThemedText>
             </Pressable>
           ) : null}
         </View>
 
+        {showFilters ? (
+          <View style={styles.chips} accessibilityRole="tablist">
+            <FilterChip
+              label="All"
+              selected={n.filter === "all"}
+              onPress={() => n.setFilter("all")}
+              testID="filter-all"
+            />
+            <FilterChip
+              label="Unread"
+              selected={n.filter === "unread"}
+              count={n.unreadCount}
+              onPress={() => n.setFilter("unread")}
+              testID="filter-unread"
+            />
+          </View>
+        ) : null}
+
         {n.loading && n.items.length === 0 ? (
-          <RowSkeleton rows={7} avatarSize={40} label="Loading notifications" />
+          <RowSkeleton rows={7} avatarSize={44} label="Loading notifications" />
         ) : n.error && n.items.length === 0 ? (
           <StateView
             icon="cloud-offline-outline"
@@ -119,10 +256,29 @@ export default function NotificationsScreen() {
             onAction={n.refresh}
           />
         ) : (
-          <FlatList
-            data={n.items}
+          <SectionList
+            sections={sections}
             keyExtractor={(i) => i.id}
-            renderItem={({ item }) => <NotificationRow item={item} onPress={open} />}
+            stickySectionHeadersEnabled={false}
+            renderSectionHeader={({ section }) => (
+              <View style={[styles.groupHeader, { backgroundColor: theme.background }]}>
+                <ThemedText
+                  style={TextStyles.labelSmall}
+                  themeColor="textSecondary"
+                  accessibilityRole="header"
+                >
+                  {section.title}
+                </ThemedText>
+              </View>
+            )}
+            renderItem={({ item }) => (
+              <NotificationRow
+                item={item}
+                onPress={open}
+                onLongPress={setSheetItem}
+                onMarkRead={(i) => void n.markRead(i.id)}
+              />
+            )}
             onEndReached={n.loadMore}
             onEndReachedThreshold={0.4}
             refreshControl={
@@ -135,12 +291,23 @@ export default function NotificationsScreen() {
             }
             contentContainerStyle={n.items.length === 0 ? styles.emptyContent : styles.content}
             ListEmptyComponent={
-              <StateView
-                icon="notifications-outline"
-                tone="primary"
-                title="You're all caught up"
-                body="New followers, comments, reactions and messages will show up here."
-              />
+              n.filter === "unread" ? (
+                <StateView
+                  icon="checkmark-done-outline"
+                  tone="primary"
+                  title="No unread notifications"
+                  body="You've seen everything. Older notifications are in All."
+                  secondaryLabel="Show all"
+                  onSecondary={() => n.setFilter("all")}
+                />
+              ) : (
+                <StateView
+                  icon="notifications-outline"
+                  tone="primary"
+                  title="You're all caught up"
+                  body="New followers, comments, reactions, messages and updates will show up here."
+                />
+              )
             }
             ListFooterComponent={
               n.loadingMore ? (
@@ -154,6 +321,13 @@ export default function NotificationsScreen() {
           />
         )}
       </SafeAreaView>
+      <ActionSheet
+        visible={sheetItem !== null && sheetGroups[0].length > 0}
+        onClose={() => setSheetItem(null)}
+        title={sheetItem?.title}
+        groups={sheetGroups}
+        testID="notification-actions"
+      />
     </ThemedView>
   );
 }
@@ -168,32 +342,57 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two,
     minHeight: 56,
   },
-  headerTitle: { flex: 1, fontSize: 22, lineHeight: 28, fontWeight: "800" },
-  markAll: { paddingHorizontal: Spacing.two, paddingVertical: Spacing.one },
-  markAllText: { fontSize: 13, fontWeight: "700" },
+  headerTitle: { flex: 1 },
+  markAll: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.one,
+    minHeight: 44,
+    paddingHorizontal: Spacing.two,
+  },
+  chips: {
+    flexDirection: "row",
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingBottom: Spacing.two,
+  },
+  chip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.two,
+    minHeight: 36,
+    paddingHorizontal: 14,
+    borderRadius: BorderRadius.full,
+  },
   content: { paddingBottom: Spacing.five },
   emptyContent: { flexGrow: 1 },
+  groupHeader: {
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.three,
+    paddingBottom: Spacing.two,
+  },
   row: {
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 12,
+    minHeight: 64,
     paddingHorizontal: Spacing.three,
     paddingVertical: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  tint: { opacity: 0.55 },
   icon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
   },
   body: { flex: 1, minWidth: 0, gap: 2 },
-  title: { fontSize: 15, lineHeight: 20, fontWeight: "500" },
-  titleUnread: { fontWeight: "700" },
-  preview: { fontSize: 14, lineHeight: 19 },
-  time: { fontSize: 12, lineHeight: 16, marginTop: 2 },
-  dot: { width: 9, height: 9, borderRadius: 5, marginTop: 6 },
+  titleUnread: { fontFamily: Fonts.semiBold },
+  titleRead: { fontFamily: Fonts.regular },
+  meta: { alignItems: "flex-end", gap: Spacing.two },
+  dot: { width: 8, height: 8, borderRadius: 4 },
   pressed: { opacity: 0.7 },
   footer: { padding: Spacing.four },
   footerText: { textAlign: "center", padding: Spacing.three, fontSize: 13 },
