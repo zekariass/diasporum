@@ -99,8 +99,11 @@ describe("Discover", () => {
     expect(screen.queryByText("Ethiopians in Germany")).toBeNull();
     expect(screen.queryByText("Eritreans in Germany")).toBeNull();
     expect(screen.queryByText("Somalis in UK")).toBeNull();
-    // Communities I already belong to are not suggested.
-    expect(screen.queryByText("Ethiopians in the UK")).toBeNull();
+    // Communities I already belong to are listed under "Your communities", once,
+    // and not suggested. The home community carries a label.
+    expect(screen.getByText("Your communities")).toBeTruthy();
+    expect(screen.getAllByText("Ethiopians in the UK")).toHaveLength(1);
+    expect(screen.getByText("Home")).toBeTruthy();
 
     await fireEvent.press(screen.getByLabelText("Open Habesha in London"));
     expect(mockPush).toHaveBeenCalledWith("/(app)/community/c2");
