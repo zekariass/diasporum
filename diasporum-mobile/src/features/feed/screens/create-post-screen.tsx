@@ -1,5 +1,7 @@
 /**
- * CreatePostScreen — X/Threads-style composer.
+ * CreatePostScreen — the composer: where it goes and its category as two
+ * pickers, a text field that shows formatting, and one toolbar. Everything
+ * else opens in a bottom sheet.
  * Route: /(app)/posts/create
  * Supports GENERAL, POLL, COMMUNITY_HELP (REQUEST/OFFER).
  * ANNOUNCEMENT shown only for MODERATOR/ADMIN roles.
@@ -8,12 +10,13 @@
 import React, { useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
-  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -38,16 +41,32 @@ import { type ThemeTokens } from '@/constants/theme';
 import { Spacing, BorderRadius } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
-import { ChoiceChip } from "@/shared/components/social/choice-chip";
 import { PremiumRequiredSheet } from "../components/premium-required-sheet";
-import { PostToList, type PostTarget } from "../components/post-to-list";
+import { PostToCheck, PostToList, type PostTarget } from "../components/post-to-list";
 import { useLacksPremium } from "../components/premium-posting-banner";
 import { useMonthlyPremiumPrice } from "../hooks/use-monthly-premium-price";
 import { useCommunityOverviews } from "@/features/communities/hooks/use-community-overviews";
-import { Avatar } from "@/shared/components/social/avatar";
-import { CATEGORY_ICON, categoryAccent } from "@/shared/components/social/category-badge";
+import { CommunityAvatar } from "@/features/communities/components/community-avatar";
+import { PrimaryButton } from "@/shared/components/primary-button";
 import { TextStyles } from "@/shared/theme/text-styles";
-import { FormattingToolbar, continueList } from "../components/formatting-toolbar";
+import { ComposerSheet } from "../components/composer/composer-sheet";
+import {
+  AddSheet,
+  ButtonLinkSheet,
+  CategorySheet,
+  categoryLook,
+  InlineLinkSheet,
+  TagChips,
+  TagsSheet,
+  type AddOption,
+} from "../components/composer/composer-sheets";
+import { FormatBar } from "../components/composer/format-bar";
+import {
+  initialRichTextState,
+  movedCursor,
+  RichTextInput,
+} from "../components/composer/rich-text-input";
+import { insertLink } from "../utils/markdown-edit";
 import type {
   CategoryView,
   CreatePostRequest,
@@ -69,6 +88,7 @@ import { MAX_TAGS, normalizeTag } from "../utils/hashtags";
 import { confirmCommunityAction } from "@/core/session/community-actions";
 
 type ComposerMode = "general" | "poll" | "announcement";
+type OpenSheet = "audience" | "category" | "add" | "tags" | "button" | "link" | null;
 type AttachmentKind = "image" | "video" | "document" | "audio";
 
 
@@ -149,6 +169,9 @@ function mimeTypeFor(name: string | null | undefined, fallback: string) {
   return extension ? (EXTENSION_MIME_TYPES[extension] ?? fallback) : fallback;
 }
 
+/** Stamps a picked batch; only ever called from the pickers' event handlers. */
+const pickedAt = () => Date.now();
+
 function formatDuration(ms: number) {
   const s = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -178,10 +201,12 @@ export default function CreatePostScreen() {
     requestedCategoryCode === "POLL" ? "poll" : "general",
   );
   const [body, setBody] = useState("");
-  const [bodySel, setBodySel] = useState({ start: 0, end: 0 });
+  const [editor, setEditor] = useState(initialRichTextState);
+  const [sheet, setSheet] = useState<OpenSheet>(null);
+  const [formatting, setFormatting] = useState(false);
   const [poll, setPoll] = useState(emptyPollFormValue);
   const [categories, setCategories] = useState<CategoryView[]>([]);
-  const [categoriesLoading, setCategoriesLoading] = useState(false);
+  const [categoriesLoading, setCategoriesLoading] = useState(true);
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState("");
@@ -194,9 +219,6 @@ export default function CreatePostScreen() {
   // null = just the community being browsed.
   const [selected, setSelected] = useState<string[] | null>(null);
   const [broadcast, setBroadcast] = useState<BroadcastMode | null>(null);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const scrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const postToY = React.useRef(0);
   const [ctaLabel, setCtaLabel] = useState("");
   const [ctaUrl, setCtaUrl] = useState("");
   const pendingPublication = React.useRef<PendingPublication | null>(null);
@@ -271,28 +293,34 @@ export default function CreatePostScreen() {
     const next = mode === "poll" ? [id] : has ? chosen.filter((c) => c !== id) : [...chosen, id];
     if (next.length === 0) return;
     setSelected(next);
-    if (!has && lacksPremium && needsPremiumFor([id])) setPremiumSheet(true);
   }
 
   function toggleBroadcast(value: BroadcastMode) {
     const next = broadcast === value ? null : value;
     setBroadcast(next);
-    if (next && lacksPremium) setPremiumSheet(true);
   }
-  const broadcastHint =
-    targetMode === "ALL_SAME_ORIGIN"
-      ? `Posts to every community you've joined that shares your origin country${
-          activeCommunityContext
-            ? ` (${targetableCommunities.filter((c) => c.originCountryId === activeCommunityContext.originCountryId).length} of yours)`
-            : ""
-        }.`
-      : targetMode === "ALL_SAME_CURRENT_COUNTRY"
-        ? `Posts to every community you've joined in your current country${
-            activeCommunityContext
-              ? ` (${targetableCommunities.filter((c) => c.destinationCountryId === activeCommunityContext.destinationCountryId).length} of yours)`
-              : ""
-          }.`
-        : null;
+
+  function openSheet(next: OpenSheet) {
+    Keyboard.dismiss();
+    setSheet(next);
+  }
+
+  /** Premium is offered once the choice is made, after the picker has closed. */
+  function closeAudience() {
+    setSheet(null);
+    if (lacksPremium && usesPremium) setTimeout(() => setPremiumSheet(true), 250);
+  }
+  /** How many of the author's communities each broadcast reaches. */
+  function broadcastReach(value: BroadcastMode) {
+    const description =
+      value === "ALL_SAME_ORIGIN"
+        ? "Communities you've joined that share your origin"
+        : "Communities you've joined in your current country";
+    if (!activeCommunityContext) return description;
+    const field = value === "ALL_SAME_ORIGIN" ? "originCountryId" : "destinationCountryId";
+    const count = targetableCommunities.filter((c) => c[field] === activeCommunityContext[field]).length;
+    return `${description} (${count})`;
+  }
 
   // Categories are required for every post — v10.17 canonical set, FEED module.
   const categoryModule = "FEED";
@@ -366,12 +394,6 @@ export default function CreatePostScreen() {
   // tags hold the author's display form (e.g. "StudentLife"); the normalized
   // key is derived per entry for dedupe/validation. The backend preserves the
   // submitted display casing in feed_tags.display_name.
-  const draftTagKey = normalizeTag(tagInput);
-  const tagDuplicate =
-    draftTagKey !== null && tags.some((t) => normalizeTag(t) === draftTagKey);
-  const tagCanAdd =
-    draftTagKey !== null && !tagDuplicate && tags.length < MAX_TAGS;
-
   function addTag(raw: string) {
     const key = normalizeTag(raw);
     if (!key) return;
@@ -444,7 +466,7 @@ export default function CreatePostScreen() {
         quality: 1,
       });
       if (result.canceled) return;
-      const now = Date.now();
+      const now = pickedAt();
       addAttachments(
         result.assets.map((asset, index) => {
           const name = asset.fileName ?? `${kind}-${now + index}`;
@@ -474,7 +496,7 @@ export default function CreatePostScreen() {
         copyToCacheDirectory: true,
       });
       if (result.canceled) return;
-      const now = Date.now();
+      const now = pickedAt();
       addAttachments(
         result.assets.map((asset, index) => ({
           id: `${now}-${index}-${asset.uri}`,
@@ -500,7 +522,7 @@ export default function CreatePostScreen() {
         copyToCacheDirectory: true,
       });
       if (result.canceled) return;
-      const now = Date.now();
+      const now = pickedAt();
       addAttachments(
         result.assets.map((asset, index) => ({
           id: `${now}-${index}-${asset.uri}`,
@@ -767,15 +789,96 @@ export default function CreatePostScreen() {
     }
   }
 
+  const selectedCategoryId = mode === "poll" ? poll.categoryId : categoryId;
+  const category = categories.find((c) => c.id === selectedCategoryId);
+  const look = categoryLook(theme, category?.name ?? "General");
+  const audienceName = targets.find((t) => t.id === communityId)?.name ?? "Community";
+  const audienceLabel = broadcast
+    ? BROADCAST_OPTIONS.find((o) => o.value === broadcast)!.label
+    : chosen.length > 1 && mode !== "poll"
+      ? `${chosen.length} communities`
+      : audienceName;
+  const postingTo = mode === "poll" ? 1 : chosen.length;
+  const premiumNote = !usesPremium
+    ? null
+    : lacksPremium
+      ? "Posting outside your home community needs Premium"
+      : broadcast
+        ? "Included with your Premium plan"
+        : `Posting to ${postingTo} ${postingTo === 1 ? "community" : "communities"} · included with your Premium plan`;
+  const full = attachments.length >= MAX_ATTACHMENTS;
+  const media = attachments.filter((a) => a.kind !== "audio");
+  const sounds = attachments.filter((a) => a.kind === "audio");
+  const charsLeft = BODY_LIMIT - body.length;
+  const removeAttachment = (id: string) =>
+    setAttachments((current) => current.filter((a) => a.id !== id));
+
+  function close() {
+    const drafted = body.trim() || attachments.length > 0 || tags.length > 0 || poll.question.trim();
+    if (!drafted) {
+      safeBack();
+      return;
+    }
+    Alert.alert("Discard this post?", "What you've written will be lost.", [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: () => safeBack() },
+    ]);
+  }
+
+  const togglePoll = () => {
+    setFormatting(false);
+    setMode(mode === "poll" ? "general" : "poll");
+  };
+
+  const addOptions: AddOption[] = [
+    { label: "Photo", title: "Photo", icon: "image-outline", disabled: full, run: () => void pickMedia("image") },
+    { label: "Video", title: "Video", icon: "videocam-outline", disabled: full, run: () => void pickMedia("video") },
+    { label: "Add documents", title: "Document", icon: "document-text-outline", disabled: full, run: () => void pickDocument() },
+    { label: "Record voice message", title: "Voice", icon: "mic-outline", disabled: full || recording, run: () => setRecording(true) },
+    { label: "Add audio file", title: "Audio file", icon: "musical-notes-outline", disabled: full, run: () => void pickAudio() },
+    { label: "Turn into a poll", title: "Poll", icon: "stats-chart-outline", run: togglePoll },
+    { label: "Add button link", title: "Button link", icon: "link-outline", run: () => setSheet("button") },
+    ...(canAnnounce
+      ? [{
+          label: "Create announcement",
+          title: "Announce",
+          icon: "megaphone-outline" as const,
+          run: () => setMode(mode === "announcement" ? "general" : "announcement"),
+        }]
+      : []),
+  ];
+
+  const tool = (
+    label: string,
+    onPress: () => void,
+    content: (color: string) => React.ReactNode,
+    options: { selected?: boolean; disabled?: boolean } = {},
+  ) => (
+    <Pressable
+      onPress={onPress}
+      disabled={submitting || options.disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: !!options.selected, disabled: submitting || !!options.disabled }}
+      style={({ pressed }) => [
+        styles.tool,
+        options.selected && { backgroundColor: theme.brandSubtle },
+        (pressed || options.disabled) && styles.dim,
+      ]}
+    >
+      {content(options.selected ? theme.brand : theme.textSecondary)}
+    </Pressable>
+  );
+
   return (
     <ThemedView style={styles.root}>
       <StatusBar style="auto" />
-      <SafeAreaView style={styles.safeArea}>
-        <View style={[styles.navBar, { borderBottomColor: theme.divider }]}>
-          <Pressable onPress={() => safeBack()} hitSlop={8} accessibilityRole="button" accessibilityLabel="Cancel" style={styles.navSide}>
-            <ThemedText style={TextStyles.body}>Cancel</ThemedText>
+      <SafeAreaView style={styles.flex}>
+        <View style={styles.navBar}>
+          <Pressable onPress={close} hitSlop={10} accessibilityRole="button" accessibilityLabel="Cancel" style={styles.navSide}>
+            <Ionicons name="close" size={26} color={theme.textPrimary} />
           </Pressable>
-          <ThemedText style={[TextStyles.headline, styles.navTitle]}>New post</ThemedText>
+          <ThemedText style={[TextStyles.headline, styles.navTitle]} accessibilityRole="header">New post</ThemedText>
           <View style={[styles.navSide, styles.navEnd]}>
             <Pressable
               onPress={handleSubmit}
@@ -783,7 +886,11 @@ export default function CreatePostScreen() {
               accessibilityLabel={mode === "poll" ? "Publish poll" : "Publish post"}
               disabled={!canPost}
               accessibilityState={{ disabled: !canPost, busy: submitting }}
-              style={[styles.postBtn, { backgroundColor: canPost ? theme.brand : theme.brandSubtle }]}
+              style={({ pressed }) => [
+                styles.postBtn,
+                { backgroundColor: canPost || submitting ? theme.brand : theme.brandSubtle },
+                pressed && styles.dim,
+              ]}
             >
               {submitting ? (
                 <ActivityIndicator size="small" color={theme.textOnBrand} />
@@ -796,229 +903,154 @@ export default function CreatePostScreen() {
           </View>
         </View>
 
-        <KeyboardAvoidingView
-          style={styles.flex}
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-        >
-          <ScrollView
-            ref={scrollRef}
-            contentContainerStyle={styles.scroll}
-            keyboardShouldPersistTaps="handled"
-          >
-            {/* Author row: who is posting, and where to */}
-            <View style={styles.authorRow}>
-              <Avatar name={session?.profile?.displayName ?? "You"} mediaId={session?.profile?.avatarMediaId} size={40} />
-              <View style={styles.authorCopy}>
-                <ThemedText style={TextStyles.name}>{session?.profile?.displayName ?? "You"}</ThemedText>
-                {targets.length > 0 ? (
-                  <Pressable
-                    onPress={() => scrollRef.current?.scrollTo({ y: postToY.current, animated: true })}
-                    accessibilityRole="button"
-                    accessibilityLabel="Choose where to post"
-                    style={[styles.audience, { borderColor: theme.border }]}
-                  >
-                    <Ionicons name="people-outline" size={14} color={theme.text} />
-                    <ThemedText style={[TextStyles.labelSmall, styles.audienceText]} numberOfLines={1}>
-                      {broadcast
-                        ? BROADCAST_OPTIONS.find((o) => o.value === broadcast)!.label
-                        : chosen.length > 1 && mode !== "poll"
-                          ? `${chosen.length} communities`
-                          : (targets.find((t) => t.id === communityId)?.name ?? "Community")}
-                    </ThemedText>
-                    <Ionicons name="chevron-down" size={14} color={theme.text} />
-                  </Pressable>
-                ) : null}
-              </View>
-            </View>
-
-            {/* Poll form / text input */}
-            {mode === "poll" ? (
-              <PollForm
-                value={poll}
-                onChange={setPoll}
-                categories={categories}
-                loadingCategories={categoriesLoading}
-                showCategory
+        <View style={[styles.selectors, { borderBottomColor: theme.borderSubtle }]}>
+          <View style={styles.selectorRow}>
+            {targets.length > 0 ? (
+              <Pressable
+                onPress={() => openSheet("audience")}
                 disabled={submitting}
-              />
-            ) : (
-              <View>
-                <TextInput
-                  style={[styles.textInput, { color: theme.text }]}
-                  placeholder="What's happening in your community?"
-                  placeholderTextColor={theme.textMuted}
-                  value={body}
-                  onChangeText={(t) => {
-                    const cont = continueList(body, bodySel, t);
-                    if (cont) {
-                      setBody(cont.text);
-                      setBodySel(cont.selection);
-                    } else {
-                      setBody(t);
-                    }
-                  }}
-                  selection={bodySel}
-                  onSelectionChange={(e) => setBodySel(e.nativeEvent.selection)}
-                  multiline
-                  autoFocus
-                  maxLength={BODY_LIMIT}
-                  accessibilityLabel="Post text"
-                />
+                accessibilityRole="button"
+                accessibilityLabel={`Post to: ${audienceLabel}`}
+                style={({ pressed }) => [styles.selector, styles.audience, { backgroundColor: theme.surface }, pressed && styles.dim]}
+              >
+                {broadcast ? (
+                  <View style={[styles.selectorIcon, { backgroundColor: theme.brandSubtle }]}>
+                    <Ionicons name="globe-outline" size={14} color={theme.brand} />
+                  </View>
+                ) : (
+                  <CommunityAvatar communityId={communityId} name={audienceName} size={24} shape="rounded" />
+                )}
+                <ThemedText style={[TextStyles.labelSmall, styles.selectorText]} numberOfLines={1}>{audienceLabel}</ThemedText>
+                <Ionicons name="chevron-down" size={14} color={theme.textSecondary} />
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={() => openSheet("category")}
+              disabled={submitting}
+              accessibilityRole="combobox"
+              accessibilityLabel={`Category: ${category?.name ?? "not chosen"}`}
+              style={({ pressed }) => [styles.selector, { backgroundColor: theme.surface }, pressed && styles.dim]}
+            >
+              <View style={[styles.selectorIcon, { backgroundColor: look.tint }]}>
+                {categoriesLoading ? (
+                  <ActivityIndicator size="small" color={theme.brand} />
+                ) : (
+                  <Ionicons name={look.icon} size={14} color={look.color} />
+                )}
               </View>
+              <ThemedText style={[TextStyles.labelSmall, styles.selectorText]} numberOfLines={1}>
+                {category?.name ?? "Category"}
+              </ThemedText>
+              <Ionicons name="chevron-down" size={14} color={theme.textSecondary} />
+            </Pressable>
+          </View>
+          {premiumNote ? (
+            <ThemedText style={[TextStyles.caption, { color: lacksPremium ? theme.premium : theme.success }]}>
+              {premiumNote}
+            </ThemedText>
+          ) : null}
+          {!categoriesLoading && communityId && categories.length === 0 ? (
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+              No active FEED categories are available.
+            </ThemedText>
+          ) : null}
+        </View>
+
+        <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+          <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+            {mode === "announcement" ? (
+              <Pressable
+                onPress={() => setMode("general")}
+                accessibilityRole="button"
+                accessibilityLabel="Remove announcement"
+                style={[styles.flag, { backgroundColor: theme.brandSubtle }]}
+              >
+                <Ionicons name="megaphone-outline" size={14} color={theme.brand} />
+                <ThemedText style={[TextStyles.labelSmall, { color: theme.textBrand }]}>Announcement</ThemedText>
+                <Ionicons name="close" size={14} color={theme.brand} />
+              </Pressable>
+            ) : null}
+
+            {mode === "poll" ? (
+              <PollForm value={poll} onChange={setPoll} disabled={submitting} />
+            ) : (
+              <RichTextInput
+                style={[styles.textInput, { color: theme.textPrimary }]}
+                placeholder="What's happening in your community?"
+                placeholderTextColor={theme.textMuted}
+                value={body}
+                onChangeText={setBody}
+                state={editor}
+                onStateChange={setEditor}
+                autoFocus
+                maxLength={BODY_LIMIT}
+                editable={!submitting}
+                accessibilityLabel="Post text"
+              />
             )}
 
-            {/* Voice / audio attachments — compact rows */}
-            {supportsAttachments &&
-              attachments
-                .filter((a) => a.kind === "audio")
-                .map((attachment) => {
-                  const meta = [
-                    attachment.durationMs
-                      ? formatDuration(attachment.durationMs)
-                      : null,
-                    formatFileSize(attachment.size),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ");
-                  return (
-                    <View
-                      key={attachment.id}
-                      style={[
-                        styles.audioRow,
-                        { backgroundColor: theme.backgroundElement },
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.audioIcon,
-                          { backgroundColor: theme.brandSubtle },
-                        ]}
-                      >
+            {supportsAttachments && media.length > 0 ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mediaList}>
+                {media.map((attachment) => (
+                  <View key={attachment.id} style={[styles.media, { backgroundColor: theme.surface }]}>
+                    {attachment.kind === "image" ? (
+                      <Image source={{ uri: attachment.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                    ) : (
+                      <View style={styles.mediaFile}>
                         <Ionicons
-                          name="mic"
-                          size={18}
+                          name={attachment.kind === "video" ? "videocam-outline" : "document-text-outline"}
+                          size={30}
                           color={theme.brand}
                         />
-                      </View>
-                      <View style={styles.flex}>
-                        <ThemedText
-                          style={styles.attachmentName}
-                          numberOfLines={1}
-                        >
-                          {attachment.name}
+                        <ThemedText style={TextStyles.caption} numberOfLines={1}>{attachment.name}</ThemedText>
+                        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                          {formatFileSize(attachment.size)}
                         </ThemedText>
-                        {meta ? (
-                          <ThemedText
-                            style={styles.attachmentSize}
-                            themeColor="textSecondary"
-                          >
-                            {meta}
-                          </ThemedText>
-                        ) : null}
                       </View>
-                      <Pressable
-                        onPress={() =>
-                          setAttachments((current) =>
-                            current.filter((a) => a.id !== attachment.id),
-                          )
-                        }
-                        disabled={submitting}
-                        hitSlop={8}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Remove ${attachment.name}`}
-                      >
-                        <Ionicons
-                          name="close-circle"
-                          size={22}
-                          color={theme.textSecondary}
-                        />
-                      </Pressable>
+                    )}
+                    <Pressable
+                      onPress={() => removeAttachment(attachment.id)}
+                      disabled={submitting}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${attachment.name}`}
+                      style={[styles.mediaRemove, { backgroundColor: theme.mediaScrimStrong }]}
+                    >
+                      <Ionicons name="close" size={14} color={theme.staticWhite} />
+                    </Pressable>
+                  </View>
+                ))}
+              </ScrollView>
+            ) : null}
+
+            {supportsAttachments
+              ? sounds.map((attachment) => (
+                  <View key={attachment.id} style={[styles.card, { backgroundColor: theme.surface }]}>
+                    <View style={[styles.cardIcon, { backgroundColor: theme.brandSubtle }]}>
+                      <Ionicons name="mic" size={18} color={theme.brand} />
                     </View>
-                  );
-                })}
+                    <View style={styles.flex}>
+                      <ThemedText style={TextStyles.labelSmall} numberOfLines={1}>{attachment.name}</ThemedText>
+                      <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                        {[attachment.durationMs ? formatDuration(attachment.durationMs) : null, formatFileSize(attachment.size)]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </ThemedText>
+                    </View>
+                    <Pressable
+                      onPress={() => removeAttachment(attachment.id)}
+                      disabled={submitting}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${attachment.name}`}
+                    >
+                      <Ionicons name="close-circle" size={22} color={theme.textMuted} />
+                    </Pressable>
+                  </View>
+                ))
+              : null}
 
-            {/* Image / video / document previews */}
-            {supportsAttachments &&
-              attachments.some((a) => a.kind !== "audio") && (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.attachmentList}
-                >
-                  {attachments
-                    .filter((a) => a.kind !== "audio")
-                    .map((attachment) => {
-                      const sizeLabel = formatFileSize(attachment.size);
-                      return (
-                        <View
-                          key={attachment.id}
-                          style={[
-                            styles.attachmentCard,
-                            { backgroundColor: theme.backgroundElement },
-                          ]}
-                        >
-                          {attachment.kind === "image" ? (
-                            <Image
-                              source={{ uri: attachment.uri }}
-                              style={styles.attachmentPreview}
-                              contentFit="cover"
-                            />
-                          ) : (
-                            <View style={styles.attachmentPreview}>
-                              <Ionicons
-                                name={
-                                  attachment.kind === "video"
-                                    ? "videocam-outline"
-                                    : "document-text-outline"
-                                }
-                                size={36}
-                                color={theme.brand}
-                              />
-                            </View>
-                          )}
-                          <ThemedText
-                            style={styles.attachmentName}
-                            numberOfLines={1}
-                          >
-                            {attachment.name}
-                          </ThemedText>
-                          {sizeLabel && (
-                            <ThemedText
-                              style={styles.attachmentSize}
-                              themeColor="textSecondary"
-                            >
-                              {sizeLabel}
-                            </ThemedText>
-                          )}
-                          <Pressable
-                            onPress={() =>
-                              setAttachments((current) =>
-                                current.filter((a) => a.id !== attachment.id),
-                              )
-                            }
-                            disabled={submitting}
-                            hitSlop={8}
-                            style={[
-                              styles.removeAttachment,
-                              { backgroundColor: theme.background },
-                            ]}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Remove ${attachment.name}`}
-                          >
-                            <Ionicons
-                              name="close"
-                              size={16}
-                              color={theme.text}
-                            />
-                          </Pressable>
-                        </View>
-                      );
-                    })}
-                </ScrollView>
-              )}
-
-            {/* Voice recorder card */}
-            {supportsAttachments && recording && (
+            {supportsAttachments && recording ? (
               <VoiceRecorder
                 visible={recording}
                 disabled={submitting}
@@ -1026,389 +1058,176 @@ export default function CreatePostScreen() {
                 onCancel={() => setRecording(false)}
                 onError={setError}
               />
-            )}
+            ) : null}
 
-            {/* Category — required for every post (polls pick it in the form) */}
-            {mode !== "poll" && (
-              <View style={styles.block}>
-                <ThemedText style={TextStyles.overline} themeColor="textSecondary">CATEGORY</ThemedText>
-                {categoriesLoading ? (
-                  <ActivityIndicator size="small" color={theme.brand} />
-                ) : (
-                  <View style={styles.chipWrap}>
-                    {categories.map((c) => (
-                      <ChoiceChip
-                        key={c.id}
-                        label={c.name}
-                        icon={CATEGORY_ICON[categoryAccent(c.name)]}
-                        selected={categoryId === c.id}
-                        onPress={() => setCategoryId(c.id)}
-                      />
-                    ))}
-                  </View>
-                )}
-              </View>
-            )}
-
-            {/* Post to — the author's communities */}
-            {targets.length > 0 && (
-              <View style={styles.block} onLayout={(ev) => (postToY.current = ev.nativeEvent.layout.y)}>
-                <ThemedText style={TextStyles.overline} themeColor="textSecondary">POST TO</ThemedText>
-                <PostToList
-                  targets={targets}
-                  selected={broadcast ? [] : mode === "poll" ? [communityId] : chosen}
-                  single={mode === "poll"}
-                  disabled={submitting}
-                  onToggle={toggleTarget}
-                />
-                {mode !== "poll" && targets.length > 1 && (
-                  <View style={styles.chipWrap}>
-                    {BROADCAST_OPTIONS.map((o) => (
-                      <ChoiceChip key={o.value} label={o.label} icon={o.icon} selected={broadcast === o.value} onPress={() => toggleBroadcast(o.value)} />
-                    ))}
-                  </View>
-                )}
-                {broadcastHint ? (
-                  <ThemedText style={TextStyles.caption} themeColor="textSecondary">{broadcastHint}</ThemedText>
-                ) : null}
-                {usesPremium ? (
-                  <ThemedText style={[TextStyles.caption, { color: lacksPremium ? theme.premium : theme.success }]}>
-                    {lacksPremium
-                      ? "Posting outside your home community needs Premium"
-                      : broadcast
-                        ? "Included with your Premium plan"
-                        : `Posting to ${mode === "poll" ? 1 : chosen.length} ${chosen.length === 1 || mode === "poll" ? "community" : "communities"} · included with your Premium plan`}
-                  </ThemedText>
-                ) : null}
-              </View>
-            )}
-
-            {/* Everything the design keeps out of the way */}
-            {(mode as ComposerMode) !== "poll" && (
+            {mode !== "poll" && (ctaLabel || ctaUrl) ? (
               <Pressable
-                onPress={() => setMoreOpen((v) => !v)}
+                onPress={() => openSheet("button")}
                 accessibilityRole="button"
-                accessibilityLabel="Formatting, tags and link"
-                accessibilityState={{ expanded: moreOpen }}
-                style={styles.moreRow}
+                accessibilityLabel="Edit button link"
+                style={[styles.card, { backgroundColor: theme.surface }]}
               >
-                <ThemedText style={[TextStyles.labelSmall, { color: theme.brand }]}>Formatting, tags and link</ThemedText>
-                <Ionicons name={moreOpen ? "chevron-up" : "chevron-down"} size={16} color={theme.brand} />
+                <View style={[styles.cardIcon, { backgroundColor: theme.brandSubtle }]}>
+                  <Ionicons name="link-outline" size={18} color={theme.brand} />
+                </View>
+                <View style={styles.flex}>
+                  <ThemedText style={TextStyles.labelSmall} numberOfLines={1}>{ctaLabel}</ThemedText>
+                  <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>{ctaUrl}</ThemedText>
+                </View>
+                <Ionicons name="create-outline" size={18} color={theme.textMuted} />
               </Pressable>
-            )}
-            {/* Polls have none of these; the cast keeps the inner guards type-checking. */}
-            {(mode as ComposerMode) !== "poll" && moreOpen && (
-              <View style={styles.moreBody}>
-                <FormattingToolbar
-                  text={body}
-                  selection={bodySel}
-                  disabled={submitting}
-                  onChange={({ text, selection }) => {
-                    setBody(text.slice(0, BODY_LIMIT));
-                    setBodySel(selection);
-                  }}
-                />
-            {/* Hashtag entry + suggestions (all modes except poll) */}
-            {mode !== "poll" && (
-              <View style={styles.tagSection}>
-                <ThemedText
-                  style={styles.categoryLabel}
-                  themeColor="textSecondary"
-                >
-                  Tags
-                </ThemedText>
-                <View
-                  style={[
-                    styles.tagInputRow,
-                    { backgroundColor: theme.backgroundElement },
-                  ]}
-                >
-                  <ThemedText
-                    style={[styles.tagPrefix, { color: theme.primary }]}
-                  >
-                    #
-                  </ThemedText>
-                  <TextInput
-                    style={[styles.tagInputField, { color: theme.text }]}
-                    placeholder="Add a tag"
-                    placeholderTextColor={theme.textMuted}
-                    value={tagInput}
-                    onChangeText={(text) =>
-                      setTagInput(text.replace(/^#+/, ""))
-                    }
-                    onSubmitEditing={() => addTag(tagInput)}
-                    returnKeyType="done"
-                    autoCapitalize="none"
-                    maxLength={60}
-                    accessibilityLabel="Tag input"
-                  />
-                  <Pressable
-                    onPress={() => addTag(tagInput)}
-                    disabled={!tagCanAdd}
-                    style={[styles.tagAddBtn, !tagCanAdd && { opacity: 0.4 }]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Add tag"
-                    accessibilityState={{ disabled: !tagCanAdd }}
-                  >
-                    <ThemedText
-                      style={[styles.tagAddText, { color: theme.textOnBrand }]}
-                    >
-                      Add
-                    </ThemedText>
-                  </Pressable>
-                </View>
-                {tagSuggestions.length > 0 && (
-                  <View
-                    style={[
-                      styles.suggestBox,
-                      {
-                        backgroundColor: theme.backgroundElement,
-                        borderColor: theme.border,
-                      },
-                    ]}
-                  >
-                    {tagSuggestions.map((s) => (
-                      <Pressable
-                        key={s.tagKey}
-                        onPress={() => addTag(s.displayName)}
-                        style={styles.suggestItem}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Use tag ${s.displayName}`}
-                      >
-                        <ThemedText style={styles.suggestText}>
-                          #{s.displayName}
-                        </ThemedText>
-                        <ThemedText
-                          style={styles.suggestCount}
-                          themeColor="textSecondary"
-                        >
-                          {s.postCount} posts
-                        </ThemedText>
-                      </Pressable>
-                    ))}
-                  </View>
-                )}
-                {tags.length > 0 && (
-                  <View style={styles.tagChips}>
-                    {tags.map((t) => (
-                      <View
-                        key={t}
-                        style={[
-                          styles.tagChip,
-                          { backgroundColor: theme.primarySurface },
-                        ]}
-                      >
-                        <ThemedText
-                          style={[styles.tagChipText, { color: theme.primary }]}
-                        >
-                          #{t}
-                        </ThemedText>
-                        <Pressable
-                          onPress={() =>
-                            setTags((current) => current.filter((x) => x !== t))
-                          }
-                          hitSlop={6}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Remove tag ${t}`}
-                        >
-                          <ThemedText
-                            style={styles.tagChipRemove}
-                            themeColor="textSecondary"
-                          >
-                            ×
-                          </ThemedText>
-                        </Pressable>
-                      </View>
-                    ))}
-                  </View>
-                )}
-              </View>
-            )}
+            ) : null}
 
-            {/* Call to action — optional button link under the post */}
-            {mode !== "poll" && (
-              <View style={styles.helpFieldWrap}>
-                <ThemedText
-                  style={styles.categoryLabel}
-                  themeColor="textSecondary"
-                >
-                  Call to action (optional)
-                </ThemedText>
-                <View
-                  style={[styles.helpTitleRow, { borderColor: theme.border }]}
-                >
-                  <TextInput
-                    style={[styles.helpTitleInput, { color: theme.text }]}
-                    placeholder="Button label, e.g. Learn more"
-                    placeholderTextColor={theme.textMuted}
-                    value={ctaLabel}
-                    onChangeText={setCtaLabel}
-                    maxLength={60}
-                    accessibilityLabel="Call-to-action button label"
-                  />
-                </View>
-                <View
-                  style={[styles.helpTitleRow, { borderColor: theme.border }]}
-                >
-                  <TextInput
-                    style={[styles.helpTitleInput, { color: theme.text }]}
-                    placeholder="https://example.com"
-                    placeholderTextColor={theme.textMuted}
-                    value={ctaUrl}
-                    onChangeText={setCtaUrl}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    keyboardType="url"
-                    accessibilityLabel="Call-to-action button link"
-                  />
-                </View>
-              </View>
-            )}
-
-              </View>
-            )}
-
-            {uploadProgress && (
-              <View style={styles.uploadStatus}>
-                <ActivityIndicator size="small" color={theme.brand} />
-                <ThemedText
-                  style={styles.uploadStatusText}
-                  themeColor="textSecondary"
-                >
-                  {uploadProgress}
-                </ThemedText>
-              </View>
-            )}
-            {error && <ThemedText style={styles.error}>{error}</ThemedText>}
+            {mode !== "poll" ? (
+              <TagChips tags={tags} onRemove={(tag) => setTags((current) => current.filter((x) => x !== tag))} />
+            ) : null}
           </ScrollView>
-          <View style={[styles.attachmentToolbar, { borderTopColor: theme.divider }]}>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                style={styles.flex}
-                contentContainerStyle={styles.attachmentToolbarContent}
-              >
-                {supportsAttachments && (
-                  <>
-                <Pressable
-                  onPress={() => pickMedia("image")}
-                  disabled={submitting || attachments.length >= MAX_ATTACHMENTS}
-                  style={styles.attachmentAction}
-                  accessibilityRole="button"
-                  accessibilityLabel="Add images"
-                >
-                  <Ionicons
-                    name="image-outline"
-                    size={22}
-                    color={theme.brand}
-                  />
-                </Pressable>
-                <Pressable
-                  onPress={() => pickMedia("video")}
-                  disabled={submitting || attachments.length >= MAX_ATTACHMENTS}
-                  style={styles.attachmentAction}
-                  accessibilityRole="button"
-                  accessibilityLabel="Add videos"
-                >
-                  <Ionicons
-                    name="videocam-outline"
-                    size={22}
-                    color={theme.brand}
-                  />
-                </Pressable>
-                  </>
-                )}
-                <Pressable
-                  onPress={() => setMode(mode === "poll" ? "general" : "poll")}
-                  disabled={submitting}
-                  style={styles.attachmentAction}
-                  accessibilityRole="button"
-                  accessibilityLabel={mode === "poll" ? "Remove poll" : "Add poll"}
-                  accessibilityState={{ selected: mode === "poll" }}
-                >
-                  <Ionicons name={mode === "poll" ? "stats-chart" : "stats-chart-outline"} size={22} color={theme.brand} />
-                </Pressable>
-                {supportsAttachments && (
-                  <>
-                <Pressable
-                  onPress={pickDocument}
-                  disabled={submitting || attachments.length >= MAX_ATTACHMENTS}
-                  style={styles.attachmentAction}
-                  accessibilityRole="button"
-                  accessibilityLabel="Add documents"
-                >
-                  <Ionicons
-                    name="document-text-outline"
-                    size={22}
-                    color={theme.brand}
-                  />
-                </Pressable>
-                <Pressable
-                  onPress={() => setRecording(true)}
-                  disabled={
-                    submitting ||
-                    recording ||
-                    attachments.length >= MAX_ATTACHMENTS
-                  }
-                  style={styles.attachmentAction}
-                  accessibilityRole="button"
-                  accessibilityLabel="Record voice message"
-                >
-                  <Ionicons
-                    name="mic-outline"
-                    size={22}
-                    color={theme.brand}
-                  />
-                </Pressable>
-                <Pressable
-                  onPress={pickAudio}
-                  disabled={submitting || attachments.length >= MAX_ATTACHMENTS}
-                  style={styles.attachmentAction}
-                  accessibilityRole="button"
-                  accessibilityLabel="Add audio file"
-                >
-                  <Ionicons
-                    name="musical-notes-outline"
-                    size={22}
-                    color={theme.brand}
-                  />
-                </Pressable>
-                  </>
-                )}
-                {canAnnounce && (
-                  <Pressable
-                    onPress={() => setMode(mode === "announcement" ? "general" : "announcement")}
-                    disabled={submitting}
-                    style={styles.attachmentAction}
-                    accessibilityRole="button"
-                    accessibilityLabel="Create announcement"
-                    accessibilityState={{ selected: mode === "announcement" }}
-                  >
-                    <Ionicons name={mode === "announcement" ? "megaphone" : "megaphone-outline"} size={22} color={theme.brand} />
-                  </Pressable>
-                )}
-              </ScrollView>
-              {attachments.length > 0 && (
+
+          {uploadProgress ? (
+            <View style={styles.status}>
+              <ActivityIndicator size="small" color={theme.brand} />
+              <ThemedText style={TextStyles.caption} themeColor="textSecondary">{uploadProgress}</ThemedText>
+            </View>
+          ) : null}
+          {error ? (
+            <View style={[styles.errorBar, { backgroundColor: theme.dangerSubtle }]}>
+              <ThemedText style={[TextStyles.caption, { color: theme.danger }]} accessibilityRole="alert">{error}</ThemedText>
+            </View>
+          ) : null}
+
+          {formatting && mode !== "poll" ? (
+            <FormatBar
+              text={body}
+              selection={editor.selection}
+              disabled={submitting}
+              onPatch={(patch) => {
+                setBody(patch.text.slice(0, BODY_LIMIT));
+                setEditor(movedCursor(patch));
+              }}
+              onLink={() => openSheet("link")}
+            />
+          ) : null}
+
+          <View style={[styles.toolbar, { borderTopColor: theme.borderSubtle }, formatting && styles.toolbarPlain]}>
+            {supportsAttachments
+              ? tool("Add images", () => void pickMedia("image"), (c) => <Ionicons name="image-outline" size={23} color={c} />, { disabled: full })
+              : null}
+            {supportsAttachments
+              ? tool("Add videos", () => void pickMedia("video"), (c) => <Ionicons name="videocam-outline" size={23} color={c} />, { disabled: full })
+              : null}
+            {tool(mode === "poll" ? "Remove poll" : "Add poll", togglePoll, (c) => <Ionicons name={mode === "poll" ? "stats-chart" : "stats-chart-outline"} size={22} color={c} />, { selected: mode === "poll" })}
+            {mode !== "poll" ? (
+              <>
+                {tool("Formatting", () => setFormatting((v) => !v), (c) => <ThemedText style={[styles.glyph, { color: c }]}>Aa</ThemedText>, { selected: formatting })}
+                {tool("Hashtags", () => openSheet("tags"), (c) => <ThemedText style={[styles.glyph, styles.hash, { color: c }]}>#</ThemedText>)}
+                {tool("More options", () => openSheet("add"), (c) => <Ionicons name="add-circle-outline" size={25} color={c} />)}
+              </>
+            ) : null}
+            <View style={styles.counts}>
+              {attachments.length > 0 ? (
                 <ThemedText
-                  style={[TextStyles.caption, attachments.length >= MAX_ATTACHMENTS && { color: theme.danger }]}
+                  style={[TextStyles.caption, full && { color: theme.danger }]}
                   themeColor="textSecondary"
                   accessibilityLabel={`${attachments.length} of ${MAX_ATTACHMENTS} attachments`}
                 >
                   {attachments.length}/{MAX_ATTACHMENTS}
                 </ThemedText>
-              )}
-              {mode !== "poll" && (
+              ) : null}
+              {mode !== "poll" && charsLeft <= 500 ? (
                 <ThemedText
-                  style={[TextStyles.caption, body.length >= BODY_LIMIT - 50 && { color: theme.danger }]}
+                  style={[TextStyles.caption, charsLeft <= 50 && { color: theme.danger }]}
                   themeColor="textSecondary"
+                  accessibilityLabel={`${charsLeft} characters left`}
                 >
-                  {body.length.toLocaleString()} / {BODY_LIMIT.toLocaleString()}
+                  {charsLeft}
                 </ThemedText>
-              )}
+              ) : null}
             </View>
+          </View>
         </KeyboardAvoidingView>
       </SafeAreaView>
+
+      <ComposerSheet
+        visible={sheet === "audience"}
+        title="Post to"
+        subtitle="Posting at home is free. Elsewhere needs Premium."
+        onClose={closeAudience}
+        footer={<PrimaryButton label="Done" onPress={closeAudience} />}
+      >
+        <PostToList
+          targets={targets}
+          selected={broadcast ? [] : mode === "poll" ? [communityId] : chosen}
+          single={mode === "poll"}
+          disabled={submitting}
+          onToggle={toggleTarget}
+        />
+        {mode !== "poll" && targets.length > 1 ? (
+          <>
+            <ThemedText style={[TextStyles.overline, styles.overline, { borderTopColor: theme.borderSubtle }]} themeColor="textSecondary">
+              OR REACH EVERYONE
+            </ThemedText>
+            {BROADCAST_OPTIONS.map((o) => (
+              <Pressable
+                key={o.value}
+                onPress={() => toggleBroadcast(o.value)}
+                accessibilityRole="checkbox"
+                accessibilityLabel={o.label}
+                accessibilityState={{ checked: broadcast === o.value }}
+                style={({ pressed }) => [styles.reach, pressed && { backgroundColor: theme.surface }]}
+              >
+                <View style={[styles.reachIcon, { backgroundColor: theme.surface }]}>
+                  <Ionicons name={o.icon} size={20} color={theme.textSecondary} />
+                </View>
+                <View style={styles.flex}>
+                  <ThemedText style={TextStyles.name}>{o.label}</ThemedText>
+                  <ThemedText style={TextStyles.caption} themeColor="textSecondary">{broadcastReach(o.value)}</ThemedText>
+                </View>
+                <PostToCheck checked={broadcast === o.value} round />
+              </Pressable>
+            ))}
+          </>
+        ) : null}
+      </ComposerSheet>
+      <CategorySheet
+        visible={sheet === "category"}
+        categories={categories}
+        selectedId={selectedCategoryId || null}
+        onSelect={(id) => (mode === "poll" ? setPoll((current) => ({ ...current, categoryId: id })) : setCategoryId(id))}
+        onClose={() => setSheet(null)}
+      />
+      <AddSheet visible={sheet === "add"} options={addOptions} onClose={() => setSheet(null)} />
+      <TagsSheet
+        visible={sheet === "tags"}
+        tags={tags}
+        input={tagInput}
+        suggestions={tagSuggestions}
+        onInput={setTagInput}
+        onAdd={addTag}
+        onRemove={(tag) => setTags((current) => current.filter((x) => x !== tag))}
+        onClose={() => setSheet(null)}
+      />
+      {sheet === "button" ? (
+        <ButtonLinkSheet
+          label={ctaLabel}
+          url={ctaUrl}
+          onSave={(label, url) => {
+            setCtaLabel(label);
+            setCtaUrl(url);
+          }}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+      {sheet === "link" ? (
+        <InlineLinkSheet
+          text={body.slice(editor.selection.start, editor.selection.end)}
+          onSave={(text, url) => {
+            const patch = insertLink(body, editor.selection, text, url);
+            setBody(patch.text.slice(0, BODY_LIMIT));
+            setEditor(movedCursor(patch));
+          }}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
       <PremiumRequiredSheet
         visible={premiumSheet}
         communityName={defaultName}
@@ -1428,142 +1247,38 @@ export default function CreatePostScreen() {
 }
 
 const createStyles = (theme: ThemeTokens) => StyleSheet.create({
-  moreBody: { gap: 12 },
-  moreRow: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4 },
-  block: { gap: 8 },
-  audienceText: { flexShrink: 1 },
-  audience: { flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", height: 32, paddingHorizontal: 12, borderWidth: 1, borderRadius: 999 },
-  authorCopy: { flex: 1, minWidth: 0, gap: 6, alignItems: "flex-start" },
-  navEnd: { alignItems: "flex-end" },
-  navSide: { width: 72, justifyContent: "center" },
   root: { flex: 1 },
-  safeArea: { flex: 1 },
   flex: { flex: 1 },
-  navBar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, height: 52, borderBottomWidth: StyleSheet.hairlineWidth },
+  dim: { opacity: 0.5 },
+  navBar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, height: 56 },
+  navSide: { width: 72, justifyContent: "center" },
+  navEnd: { alignItems: "flex-end" },
   navTitle: { flex: 1, textAlign: "center" },
-  cancelBtnText: { fontSize: 13, fontWeight: "600" },
-  postBtn: { minWidth: 60, height: 34, paddingHorizontal: 14, borderRadius: 999, alignItems: "center", justifyContent: "center" },
-  scroll: { padding: 16, gap: 16, paddingBottom: 32 },
-  authorRow: { flexDirection: "row", gap: 12 },
-  helpFieldWrap: { gap: 6 },
-  helpTitleRow: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: BorderRadius.md,
-    paddingHorizontal: Spacing.three,
-  },
-  helpTitleInput: { fontSize: 15, fontWeight: "600", paddingVertical: 10 },
-  categoryLabel: {
-    fontSize: 13,
-    lineHeight: 18,
-    fontWeight: "600",
-    letterSpacing: 0.4,
-    textTransform: "uppercase",
-  },
-  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  tagSection: { gap: Spacing.two },
-  tagChips: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
-  tagInputRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderRadius: 12,
-    paddingLeft: Spacing.three,
-    paddingRight: 4,
-    gap: Spacing.two,
-  },
-  tagPrefix: { fontSize: 15, fontWeight: "700" },
-  tagInputField: { flex: 1, fontSize: 14, paddingVertical: 9 },
-  tagAddBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 10,
-    backgroundColor: theme.brand,
-  },
-  tagAddText: { fontSize: 13, fontWeight: "600" },
-  tagChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  tagChipText: { fontSize: 13, fontWeight: "600" },
-  tagChipRemove: { fontSize: 14, fontWeight: "600" },
-  suggestBox: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: BorderRadius.md,
-    overflow: "hidden",
-  },
-  suggestItem: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 10,
-  },
-  suggestText: { fontSize: 14, fontWeight: "600", color: theme.brand },
-  suggestCount: { fontSize: 12 },
-  helpKindBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    borderWidth: 1,
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 6,
-  },
-  textInput: { fontFamily: TextStyles.postBodyFocus.fontFamily, fontSize: 17, lineHeight: 25, minHeight: 100, textAlignVertical: "top", paddingVertical: 4 },
-  attachmentList: { gap: Spacing.two, paddingVertical: Spacing.one },
-  attachmentCard: {
-    width: 132,
-    borderRadius: BorderRadius.md,
-    padding: Spacing.two,
-  },
-  attachmentPreview: {
-    width: "100%",
-    height: 104,
-    borderRadius: BorderRadius.sm,
-    overflow: "hidden",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  attachmentName: { fontSize: 12, fontWeight: "500", marginTop: Spacing.one },
-  attachmentSize: { fontSize: 11, marginTop: 2 },
-  removeAttachment: {
-    position: "absolute",
-    top: 4,
-    right: 4,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  attachmentToolbar: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, minHeight: 52, borderTopWidth: StyleSheet.hairlineWidth },
-  attachmentToolbarContent: { gap: Spacing.four, alignItems: "center" },
-  audioRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
-    borderRadius: BorderRadius.md,
-    paddingVertical: Spacing.two,
-    paddingHorizontal: Spacing.three,
-  },
-  audioIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  attachmentAction: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
-  attachmentActionText: { fontSize: 12, fontWeight: "500" },
-  uploadStatus: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: Spacing.two,
-  },
-  uploadStatusText: { fontSize: 13 },
-  error: { fontSize: 13, color: theme.danger, textAlign: "center" },
+  postBtn: { minWidth: 68, height: 36, paddingHorizontal: 18, borderRadius: 999, alignItems: "center", justifyContent: "center" },
+  selectors: { paddingHorizontal: 16, paddingBottom: 12, gap: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  selectorRow: { flexDirection: "row", gap: 8 },
+  selector: { flexDirection: "row", alignItems: "center", gap: 8, height: 40, paddingLeft: 8, paddingRight: 12, borderRadius: 999, maxWidth: "62%" },
+  audience: { flexShrink: 1 },
+  selectorIcon: { width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  selectorText: { flexShrink: 1 },
+  scroll: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24, gap: 12 },
+  textInput: { fontFamily: TextStyles.postBodyFocus.fontFamily, fontSize: 18, lineHeight: 27, minHeight: 140, textAlignVertical: "top", padding: 0 },
+  flag: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6, paddingHorizontal: 12, height: 32, borderRadius: 999 },
+  mediaList: { gap: 10 },
+  media: { width: 104, height: 104, borderRadius: BorderRadius.lg - 2, overflow: "hidden" },
+  mediaFile: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2, paddingHorizontal: 8 },
+  mediaRemove: { position: "absolute", top: 6, right: 6, width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center" },
+  card: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderRadius: BorderRadius.lg - 2 },
+  cardIcon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  status: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: Spacing.two, paddingVertical: 6 },
+  errorBar: { marginHorizontal: 12, paddingHorizontal: 14, paddingVertical: 8, borderRadius: BorderRadius.md },
+  toolbar: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, minHeight: 56, borderTopWidth: StyleSheet.hairlineWidth, marginTop: 8 },
+  toolbarPlain: { borderTopWidth: 0, marginTop: 0 },
+  tool: { width: 44, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  glyph: { fontSize: 18, lineHeight: 24, fontWeight: "700" },
+  hash: { fontSize: 22, lineHeight: 28 },
+  counts: { marginLeft: "auto", flexDirection: "row", gap: 10 },
+  overline: { marginTop: 8, paddingTop: 14, paddingHorizontal: 8, borderTopWidth: StyleSheet.hairlineWidth },
+  reach: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 64, paddingHorizontal: 8, paddingVertical: 8, borderRadius: BorderRadius.lg },
+  reachIcon: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
 });

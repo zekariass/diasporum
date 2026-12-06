@@ -1,5 +1,5 @@
 /**
- * Create Post "Post to": the checklist decides the post's home community and
+ * Create Post "Post to": the picker decides the post's home community and
  * targets, and a member without Premium is told before posting elsewhere.
  */
 import React from "react";
@@ -82,8 +82,15 @@ function mount() {
 }
 
 async function write() {
-  await screen.findByLabelText("General");
+  await screen.findByLabelText("Category: General");
   await fireEvent.changeText(screen.getByLabelText("Post text"), "Hello");
+}
+
+/** Opens the community picker, ticks or unticks the named ones, and closes it. */
+async function choose(...names: string[]) {
+  await fireEvent.press(screen.getByLabelText(/^Post to: /));
+  for (const name of names) await fireEvent.press(screen.getByLabelText(name));
+  await fireEvent.press(screen.getByText("Done"));
 }
 
 beforeEach(() => {
@@ -106,7 +113,7 @@ describe("Create Post targeting", () => {
   it("keeps the default community as home when more are ticked", async () => {
     await mount();
     await write();
-    await fireEvent.press(screen.getByLabelText("Habesha in London"));
+    await choose("Habesha in London");
     expect(screen.getByText("2 communities")).toBeTruthy();
     expect(screen.getByText("Posting to 2 communities · included with your Premium plan")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Publish post"));
@@ -120,10 +127,9 @@ describe("Create Post targeting", () => {
   it("posts only in the other community when the default one is unticked", async () => {
     await mount();
     await write();
-    await fireEvent.press(screen.getByLabelText("Habesha in London"));
-    await fireEvent.press(screen.getByLabelText("Ethiopians in the UK"));
+    await choose("Habesha in London", "Ethiopians in the UK");
     await waitFor(() => expect(mockFeedApi.communityDetail).toHaveBeenCalledWith("second"));
-    await screen.findByLabelText("General");
+    await screen.findByLabelText("Category: General");
     await fireEvent.press(screen.getByLabelText("Publish post"));
     await waitFor(() =>
       expect(mockFeedApi.createPost).toHaveBeenCalledWith(
@@ -136,10 +142,40 @@ describe("Create Post targeting", () => {
     mockSubscription = null;
     await mount();
     await write();
-    await fireEvent.press(screen.getByLabelText("Habesha in London"));
+    await choose("Habesha in London");
     expect(await screen.findByLabelText("Start Premium")).toBeTruthy();
     expect(await screen.findByText(/3\.99/)).toBeTruthy();
     await fireEvent.press(screen.getByText("Post only to Ethiopians in the UK"));
     expect(screen.queryByText("2 communities")).toBeNull();
+  });
+
+  it("keeps the text field plain until the other choosers are asked for", async () => {
+    await mount();
+    await write();
+    expect(screen.queryByLabelText("Tag input")).toBeNull();
+    expect(screen.queryByLabelText("Habesha in London")).toBeNull();
+  });
+
+  it("sends the category, tags and button link chosen in their sheets", async () => {
+    await mount();
+    await write();
+    await fireEvent.press(screen.getByLabelText("Hashtags"));
+    await fireEvent.changeText(screen.getByLabelText("Tag input"), "Meetup");
+    await fireEvent.press(screen.getByLabelText("Add tag"));
+    await fireEvent.press(screen.getByText("Done"));
+    await fireEvent.press(screen.getByLabelText("More options"));
+    await fireEvent.press(screen.getByLabelText("Add button link"));
+    await fireEvent.changeText(await screen.findByLabelText("Call-to-action button label"), "Learn more");
+    await fireEvent.changeText(screen.getByLabelText("Call-to-action button link"), "https://example.com");
+    await fireEvent.press(screen.getByLabelText("Save button"));
+    await fireEvent.press(screen.getByLabelText("Publish post"));
+    await waitFor(() =>
+      expect(mockFeedApi.createPost).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: "Hello", categoryId: "cat-1", tags: ["Meetup"],
+          ctaLabel: "Learn more", ctaUrl: "https://example.com",
+        }),
+      ),
+    );
   });
 });

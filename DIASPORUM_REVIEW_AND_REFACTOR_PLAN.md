@@ -519,6 +519,11 @@ screens, and the Expo placeholder icon and launch image were replaced (native pr
 `npx expo prebuild`). Still open: Terms of Service and Privacy Policy text is not linked anywhere,
 and the slow-boot loading screen was not redesigned.
 
+**11 New post** (added 2026-12-06, light): empty composer, writing with formatting, Post to sheet,
+category sheet, add sheet and poll. Implemented on `feat/new-post-redesign`: category, audience,
+attachments, hashtags and the button link moved into bottom sheets; the text field styles formatting
+as the author types (stored text is unchanged markdown-lite). Not yet tried on a device.
+
 **Design system decisions the mobile implementation should follow**
 - Brand violet #7C3AED (light, 5.7:1) / #A78BFA (dark, 7.2:1); text on brand is white in light and
   #160B33 in dark. Warm neutrals (#F6F5F2 / #E3E0DB); dark background #0D0C11 with surfaces

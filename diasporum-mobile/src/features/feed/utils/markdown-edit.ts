@@ -1,14 +1,8 @@
 /**
- * FormattingToolbar — composer toolbar that inserts markdown-lite markers
- * (**bold**, *italic*, ~~strike~~, `code`, - bullets, 1. numbered, - [ ]
- * checkboxes, > quotes, # headings, [text](url) links, leading-space indents)
- * into a plain TextInput around the current selection. HashtagText renders
- * them as styled text everywhere the post appears.
+ * Editing actions for the composer: each takes the text and selection and
+ * returns the new text with where the cursor should go.
  */
-import React from "react";
-import { Pressable, ScrollView, StyleSheet } from "react-native";
-import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { useTheme } from "@/hooks/use-theme";
+import { highlight } from "./markdown-highlight";
 
 export interface TextRange {
   start: number;
@@ -18,28 +12,6 @@ export interface TextRange {
 export interface TextPatch {
   text: string;
   selection: TextRange;
-}
-
-/** Wrap the selection in `marker`; unwraps when it's already wrapped. */
-export function wrapMarker(text: string, sel: TextRange, marker: string): TextPatch {
-  const selected = text.slice(sel.start, sel.end);
-  const before = text.slice(Math.max(0, sel.start - marker.length), sel.start);
-  const after = text.slice(sel.end, sel.end + marker.length);
-  if (before === marker && after === marker) {
-    const next =
-      text.slice(0, sel.start - marker.length) +
-      selected +
-      text.slice(sel.end + marker.length);
-    return {
-      text: next,
-      selection: { start: sel.start - marker.length, end: sel.end - marker.length },
-    };
-  }
-  const next = text.slice(0, sel.start) + marker + selected + marker + text.slice(sel.end);
-  const cursor = selected
-    ? sel.end + marker.length * 2
-    : sel.start + marker.length;
-  return { text: next, selection: { start: cursor, end: cursor } };
 }
 
 /** Start/end offsets of every line the selection touches. */
@@ -179,89 +151,128 @@ export function continueList(
   return { text: patched, selection: { start: pos, end: pos } };
 }
 
-/** Wrap the selection as [label](url); placeholders are pre-selected for typing over. */
-export function linkify(text: string, sel: TextRange): TextPatch {
-  const selected = text.slice(sel.start, sel.end);
-  if (selected) {
-    const insert = `[${selected}](https://)`;
-    const next = text.slice(0, sel.start) + insert + text.slice(sel.end);
-    const urlStart = sel.start + selected.length + 3;
-    return { text: next, selection: { start: urlStart, end: urlStart + 8 } };
-  }
-  const insert = "[label](https://)";
+/** Insert a link, replacing the selection. A missing scheme becomes https. */
+export function insertLink(text: string, sel: TextRange, label: string, url: string): TextPatch {
+  const target = /^(https?:\/\/|www\.)/i.test(url.trim()) ? url.trim() : `https://${url.trim()}`;
+  const insert = `[${(label.trim() || target).replace(/[[\]]/g, "")}](${target.replace(/[()\s]/g, "")})`;
   const next = text.slice(0, sel.start) + insert + text.slice(sel.end);
-  return { text: next, selection: { start: sel.start + 1, end: sel.start + 6 } };
+  const at = sel.start + insert.length;
+  return { text: next, selection: { start: at, end: at } };
 }
 
-export function FormattingToolbar({
-  text,
-  selection,
-  onChange,
-  disabled = false,
-}: {
-  text: string;
-  selection: TextRange;
-  onChange: (patch: TextPatch) => void;
-  disabled?: boolean;
-}) {
-  const theme = useTheme();
-  const tools: {
-    icon: keyof typeof MaterialCommunityIcons.glyphMap;
-    label: string;
-    run: () => TextPatch;
-  }[] = [
-    { icon: "format-header-pound", label: "Heading", run: () => cycleHeading(text, selection) },
-    { icon: "format-bold", label: "Bold", run: () => wrapMarker(text, selection, "**") },
-    { icon: "format-italic", label: "Italic", run: () => wrapMarker(text, selection, "*") },
-    { icon: "format-strikethrough-variant", label: "Strikethrough", run: () => wrapMarker(text, selection, "~~") },
-    { icon: "code-tags", label: "Code", run: () => wrapMarker(text, selection, "`") },
-    { icon: "link-variant", label: "Link", run: () => linkify(text, selection) },
-    { icon: "format-list-bulleted", label: "Bullet list", run: () => prefixLine(text, selection, "- ") },
-    { icon: "format-list-numbered", label: "Numbered list", run: () => numberLines(text, selection) },
-    { icon: "format-list-checkbox", label: "Checklist", run: () => checkboxLines(text, selection) },
-    { icon: "format-quote-close", label: "Quote", run: () => prefixLine(text, selection, "> ") },
-    { icon: "format-indent-increase", label: "Indent", run: () => indentLines(text, selection, 1) },
-    { icon: "format-indent-decrease", label: "Outdent", run: () => indentLines(text, selection, -1) },
-  ];
+export type InlineFormat = "bold" | "italic" | "strike" | "code";
 
-  return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={styles.row}
-      accessibilityRole="toolbar"
-    >
-      {tools.map((tool) => (
-        <Pressable
-          key={tool.icon}
-          onPress={() => onChange(tool.run())}
-          disabled={disabled}
-          accessibilityRole="button"
-          accessibilityLabel={tool.label}
-          hitSlop={4}
-          style={({ pressed }) => [
-            styles.tool,
-            { borderColor: theme.border, backgroundColor: theme.backgroundElement },
-            pressed && { opacity: 0.7 },
-            disabled && { opacity: 0.4 },
-          ]}
-        >
-          <MaterialCommunityIcons name={tool.icon} size={16} color={theme.textSecondary} />
-        </Pressable>
-      ))}
-    </ScrollView>
-  );
+const MARKERS: Record<InlineFormat, string> = { bold: "**", italic: "*", strike: "~~", code: "`" };
+
+interface Span {
+  open: [number, number];
+  close: [number, number];
 }
 
-const styles = StyleSheet.create({
-  row: { flexDirection: "row", gap: 6, marginBottom: 6 },
-  tool: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 8,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-});
+/** The formatted run of this kind around the selection, with its marker offsets. */
+function enclosing(text: string, sel: TextRange, format: InlineFormat): Span | null {
+  let at = 0;
+  const open: [number, number][] = [];
+  for (const segment of highlight(text)) {
+    const range: [number, number] = [at, at + segment.text.length];
+    at = range[1];
+    if (segment.marker !== format) continue;
+    if (segment.opens) {
+      open.push(range);
+      continue;
+    }
+    const start = open.pop();
+    if (start && sel.start >= start[1] && sel.end <= range[0]) return { open: start, close: range };
+  }
+  return null;
+}
+
+/** An empty pair of markers with the cursor between them, ready to type into. */
+function emptyPair(text: string, sel: TextRange, marker: string): boolean {
+  if (sel.start !== sel.end) return false;
+  const before = text.slice(Math.max(0, sel.start - marker.length), sel.start);
+  const after = text.slice(sel.end, sel.end + marker.length);
+  if (before !== marker || after !== marker) return false;
+  // "**|**" is an empty bold pair, not two italic ones.
+  return marker !== "*" || (text[sel.start - 2] !== "*" && text[sel.end + 1] !== "*");
+}
+
+/** The word the cursor sits inside, if it is inside one. */
+function wordAt(text: string, at: number): TextRange | null {
+  const letter = /[\p{L}\p{N}_']/u;
+  if (!letter.test(text[at - 1] ?? "") || !letter.test(text[at] ?? "")) return null;
+  let start = at;
+  let end = at;
+  while (start > 0 && letter.test(text[start - 1])) start -= 1;
+  while (end < text.length && letter.test(text[end])) end += 1;
+  return { start, end };
+}
+
+/** Turn a format on or off for the selection, or for the word at the cursor. */
+export function toggleInline(text: string, sel: TextRange, format: InlineFormat): TextPatch {
+  const marker = MARKERS[format];
+  const span = enclosing(text, sel, format);
+  if (span) {
+    const next =
+      text.slice(0, span.open[0]) +
+      text.slice(span.open[1], span.close[0]) +
+      text.slice(span.close[1]);
+    const shift = span.open[1] - span.open[0];
+    return { text: next, selection: { start: sel.start - shift, end: sel.end - shift } };
+  }
+  if (emptyPair(text, sel, marker)) {
+    const at = sel.start - marker.length;
+    return {
+      text: text.slice(0, at) + text.slice(sel.end + marker.length),
+      selection: { start: at, end: at },
+    };
+  }
+  const word = sel.start === sel.end ? wordAt(text, sel.start) : null;
+  if (word) {
+    const at = sel.start + marker.length;
+    const next =
+      text.slice(0, word.start) + marker + text.slice(word.start, word.end) + marker + text.slice(word.end);
+    return { text: next, selection: { start: at, end: at } };
+  }
+  // Leave surrounding spaces outside the markers, or the run would not render.
+  let { start, end } = sel;
+  while (start < end && /\s/.test(text[start])) start += 1;
+  while (end > start && /\s/.test(text[end - 1])) end -= 1;
+  const selected = text.slice(start, end);
+  const next = text.slice(0, start) + marker + selected + marker + text.slice(end);
+  const cursor = selected ? end + marker.length * 2 : start + marker.length;
+  return { text: next, selection: { start: cursor, end: cursor } };
+}
+
+export interface ActiveFormats {
+  bold: boolean;
+  italic: boolean;
+  strike: boolean;
+  code: boolean;
+  heading: boolean;
+  bullet: boolean;
+  numbered: boolean;
+  checklist: boolean;
+  quote: boolean;
+}
+
+/** What applies where the cursor is, to light up the matching tools. */
+export function activeFormats(text: string, sel: TextRange): ActiveFormats {
+  const { lineStart, lineEnd } = lineBounds(text, sel);
+  const line = text.slice(lineStart, lineEnd).replace(/^\s+/, "");
+  const inline = (format: InlineFormat) =>
+    enclosing(text, sel, format) !== null || emptyPair(text, sel, MARKERS[format]);
+  const checklist = /^[-•]\s*\[[ xX]\]\s/.test(line);
+  return {
+    bold: inline("bold"),
+    italic: inline("italic"),
+    strike: inline("strike"),
+    code: inline("code"),
+    heading: /^#{1,3}\s/.test(line),
+    bullet: !checklist && /^[-•]\s/.test(line),
+    numbered: /^\d+[.)]\s/.test(line),
+    checklist,
+    quote: /^>\s?/.test(line),
+  };
+}
+

@@ -1,7 +1,7 @@
 /**
- * "Post to" (Figma "Create Post"): the author's communities as a checklist.
- * The home community is free to post in; every other one is marked Premium.
- * Polls live in one community, so `single` turns the boxes into a choice.
+ * "Post to" rows: the author's communities, then (optionally) the two ways to
+ * reach everyone. The home community is free to post in; every other one is
+ * marked Premium. Polls live in one community, so `single` makes it a choice.
  */
 import React from "react";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -28,15 +28,29 @@ interface Props {
   onToggle: (id: string) => void;
 }
 
+export function PostToCheck({ checked, round }: { checked: boolean; round?: boolean }) {
+  const theme = useTheme();
+  return (
+    <View
+      style={[
+        styles.box,
+        round && styles.radio,
+        { borderColor: checked ? theme.brand : theme.borderDefault, backgroundColor: checked ? theme.brand : "transparent" },
+      ]}
+    >
+      {checked ? <Ionicons name="checkmark" size={15} color={theme.textOnBrand} /> : null}
+    </View>
+  );
+}
+
 export function PostToList({ targets, selected, single, disabled, onToggle }: Props) {
   const theme = useTheme();
   return (
-    <View style={[styles.list, { borderColor: theme.border }]}>
-      {targets.map((t, index) => {
+    <View>
+      {targets.map((t) => {
         const checked = selected.includes(t.id);
-        const sub = t.isDefault
-          ? "Your home · free to post"
-          : ["Joined", t.memberCount != null ? membersLabel(t.memberCount) : null].filter(Boolean).join(" · ");
+        const members = t.memberCount != null ? membersLabel(t.memberCount) : "Joined";
+        const sub = t.isDefault ? "Your home · free to post" : `Premium · ${members}`;
         return (
           <Pressable
             key={t.id}
@@ -45,34 +59,25 @@ export function PostToList({ targets, selected, single, disabled, onToggle }: Pr
             accessibilityRole={single ? "radio" : "checkbox"}
             accessibilityLabel={t.name}
             accessibilityState={{ checked, disabled: !!disabled }}
-            style={[styles.row, index > 0 && { borderTopWidth: 1, borderTopColor: theme.divider }]}
+            style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surface }]}
           >
-            <CommunityAvatar communityId={t.id} name={t.name} size={32} shape="rounded" />
+            <CommunityAvatar communityId={t.id} name={t.name} size={40} shape="rounded" />
             <View style={styles.copy}>
               <ThemedText style={TextStyles.name} numberOfLines={2}>
                 {t.name}
               </ThemedText>
               <View style={styles.subRow}>
-                {t.isDefault ? null : (
-                  <View style={[styles.premium, { backgroundColor: theme.premiumSubtle }]}>
-                    <Ionicons name="diamond-outline" size={11} color={theme.premium} />
-                    <ThemedText style={[TextStyles.badge, { color: theme.premium }]}>Premium</ThemedText>
-                  </View>
-                )}
-                <ThemedText style={[TextStyles.caption, styles.sub]} themeColor="textSecondary" numberOfLines={2}>
+                {t.isDefault ? null : <Ionicons name="diamond-outline" size={12} color={theme.premium} />}
+                <ThemedText
+                  style={[TextStyles.caption, styles.sub, !t.isDefault && { color: theme.premium }]}
+                  themeColor={t.isDefault ? "textSecondary" : undefined}
+                  numberOfLines={2}
+                >
                   {sub}
                 </ThemedText>
               </View>
             </View>
-            <View
-              style={[
-                styles.box,
-                single && styles.radio,
-                { borderColor: checked ? theme.brand : theme.border, backgroundColor: checked ? theme.brand : "transparent" },
-              ]}
-            >
-              {checked ? <Ionicons name="checkmark" size={14} color={theme.textOnBrand} /> : null}
-            </View>
+            <PostToCheck checked={checked} round={single} />
           </Pressable>
         );
       })}
@@ -81,19 +86,18 @@ export function PostToList({ targets, selected, single, disabled, onToggle }: Pr
 }
 
 const styles = StyleSheet.create({
-  list: { borderWidth: 1, borderRadius: BorderRadius.md, overflow: "hidden" },
-  row: { flexDirection: "row", alignItems: "center", gap: Space.md, paddingHorizontal: Space.md, paddingVertical: Space.sm },
-  copy: { flex: 1, minWidth: 0, gap: 2 },
-  subRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: Space.sm },
-  sub: { flexShrink: 1 },
-  premium: {
+  row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 3,
+    gap: Space.md,
+    minHeight: 64,
     paddingHorizontal: Space.sm,
-    paddingVertical: 1,
-    borderRadius: BorderRadius.full,
+    paddingVertical: Space.sm,
+    borderRadius: BorderRadius.lg,
   },
-  box: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
-  radio: { borderRadius: 11 },
+  copy: { flex: 1, minWidth: 0, gap: 2 },
+  subRow: { flexDirection: "row", alignItems: "center", gap: Space.xs },
+  sub: { flexShrink: 1 },
+  box: { width: 24, height: 24, borderRadius: 7, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
+  radio: { borderRadius: 12 },
 });
