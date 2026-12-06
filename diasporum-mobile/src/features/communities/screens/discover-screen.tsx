@@ -1,7 +1,8 @@
 /**
  * DiscoverScreen — Figma "12 · Discover": a search field, "Explore" shortcuts to
  * the rest of the app (modules that are off in the active community render
- * disabled) and a few suggested communities from the member's own origin.
+ * disabled), the member's own communities and a few suggested communities from
+ * their own origin.
  * Every other community is found by searching; typing replaces the page with
  * the matching communities.
  */
@@ -95,7 +96,15 @@ export default function DiscoverScreen() {
     () => (searching ? everything.filter((c) => c.name.toLowerCase().includes(q)).slice(0, 50) : []),
     [everything, q, searching],
   );
-  const shown = searching ? results : suggested;
+  // The communities the member is in, in the order their session lists them.
+  const yours = useMemo(
+    () =>
+      memberships
+        .map((m) => everything.find((c) => c.id === m.communityId))
+        .filter((c): c is CommunityView => !!c),
+    [everything, memberships],
+  );
+  const shown = searching ? results : [...yours, ...suggested];
   const { byId } = useCommunityOverviews(shown.map((c) => c.id), !loading);
 
   const open = (id: string) => router.push(`/(app)/community/${id}` as never);
@@ -268,6 +277,13 @@ export default function DiscoverScreen() {
                   })}
                 </View>
               </View>
+
+              {yours.length > 0 ? (
+                <View>
+                  {heading("Your communities")}
+                  {yours.map(communityRow)}
+                </View>
+              ) : null}
 
               {suggested.length > 0 ? (
                 <View>
