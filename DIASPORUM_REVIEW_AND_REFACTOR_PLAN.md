@@ -524,6 +524,11 @@ category sheet, add sheet and poll. Implemented on `feat/new-post-redesign`: cat
 attachments, hashtags and the button link moved into bottom sheets; the text field styles formatting
 as the author types (stored text is unchanged markdown-lite). Not yet tried on a device.
 
+**12 Discover** (added 2026-12-06, light): default, search results and no results. Implemented on
+`feat/discover-redesign`: Explore shortcuts (Events, Shop, Dating, Businesses, People, Clips) moved to the
+top; "Suggested for you" shows at most three communities of the member's own origin; every other community
+(including ones already joined) is found by search. Mobile-only, no backend change. Not yet tried on a device.
+
 **Design system decisions the mobile implementation should follow**
 - Brand violet #7C3AED (light, 5.7:1) / #A78BFA (dark, 7.2:1); text on brand is white in light and
   #160B33 in dark. Warm neutrals (#F6F5F2 / #E3E0DB); dark background #0D0C11 with surfaces
