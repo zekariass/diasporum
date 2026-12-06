@@ -79,6 +79,35 @@ class TaxonomyIntegrationTest {
     }
 
     @Test
+    void seededCommunitiesAreNamedInTheShortForm() throws Exception {
+        ctx.getBean("taxonomyStartupSeeder", org.springframework.boot.ApplicationRunner.class)
+                .run(new org.springframework.boot.DefaultApplicationArguments());
+        var names = jdbc.queryForList("SELECT name FROM communities", String.class);
+        assertFalse(names.isEmpty());
+        assertTrue(names.contains("Ethiopians in UK"));
+        assertEquals(java.util.List.of(), names.stream()
+                .filter(n -> !n.matches("[A-Z][a-z]+ in [A-Z][A-Za-z ]+") || n.contains(" the "))
+                .toList());
+    }
+
+    @Test
+    void shortNameMigrationLeavesAdministratorNamesAlone() throws Exception {
+        seedAll();
+        UUID pt = api.findCountryByIso2("PT").orElseThrow().id();
+        UUID de = api.findCountryByIso2("DE").orElseThrow().id();
+        jdbc.update("INSERT INTO communities(name,slug,origin_country_id,destination_country_id)"
+                + " VALUES('Brazilian community in Portugal','br-diaspora-in-pt',?,?),"
+                + " ('Our own name','et-diaspora-in-gb',?,?)", pt, de, de, pt);
+        jdbc.execute(new org.springframework.core.io.ClassPathResource(
+                "db/migration/V83__short_community_names.sql")
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals("Brazilians in Portugal", jdbc.queryForObject(
+                "SELECT name FROM communities WHERE slug='br-diaspora-in-pt'", String.class));
+        assertEquals("Our own name", jdbc.queryForObject(
+                "SELECT name FROM communities WHERE slug='et-diaspora-in-gb'", String.class));
+    }
+
+    @Test
     void lookupsAndValidationWork() {
         seedAll();
         var pt = api.findCountryByIso2("pt").orElseThrow();   // case-insensitive input

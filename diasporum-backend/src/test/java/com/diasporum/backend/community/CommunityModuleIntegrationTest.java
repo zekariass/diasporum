@@ -700,7 +700,7 @@ class CommunityModuleIntegrationTest {
         assertEquals(1, homes.notifyOpenedCommunities());
         assertEquals(0, homes.notifyOpenedCommunities());       // told once
         assertFalse(homes.isWaiting(u1));
-        assertEquals("ET in IT is now open", jdbc.queryForObject(
+        assertEquals("Now open: ET in IT", jdbc.queryForObject(
                 "SELECT title FROM notifications WHERE recipient_user_id=?", String.class, u1));
         assertThrows(ResponseStatusException.class, () -> homes.joinWaitlist(u1));
     }
