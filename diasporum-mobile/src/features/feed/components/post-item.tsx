@@ -45,11 +45,15 @@ import { timeAgo } from "../utils/time-ago";
 import { AudioAttachment } from "./audio-attachment";
 import { Avatar } from "./avatar";
 import { HashtagText } from "./hashtag-text";
-import { LanguagePickerSheet } from "./language-picker-sheet";
 import { usePostTranslation } from "../hooks/use-post-translation";
+import {
+  TranslateGlyph,
+  TranslationSheet,
+  TranslationStatus,
+  translateButtonProps,
+} from "./translation-status";
 
 import { MediaImage } from "./media-image";
-import { AppAlert } from "@/shared/components/app-alert";
 import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
 import { PollCard } from "./poll-card";
 import { IdentityLine } from "@/shared/components/social/identity-line";
@@ -445,7 +449,7 @@ export const PostItem = React.memo(function PostItem({
   const { apiClient, session } = useSession();
   const socialApi = React.useMemo(() => createSocialApi(apiClient), [apiClient]);
   const feedApi = React.useMemo(() => createFeedApi(apiClient), [apiClient]);
-  const tx = usePostTranslation(item.sourceId, item.body);
+  const tx = usePostTranslation(item.sourceId, item.body, item.title);
   const typeLabel = TYPE_LABEL[item.contentType];
   const helpKind = item.payload?.helpKind as string | undefined;
   const helpStatus = item.payload?.helpStatus as string | undefined;
@@ -496,14 +500,6 @@ export const PostItem = React.memo(function PostItem({
       })
       .finally(() => setFollowBusy(false));
   }, [socialApi, authorId, following, followBusy]);
-
-  // Source language display name — resolved from the loaded languages list once
-  // the user has translated the post. Falls back to the raw code (e.g. "AM").
-  const sourceLanguageName = tx.translation?.sourceLanguageCode
-    ? (tx.languages?.find(
-        (l) => l.languageCode === tx.translation!.sourceLanguageCode,
-      )?.displayName ?? tx.translation.sourceLanguageCode.toUpperCase())
-    : null;
 
   const share = () => {
     // Track the share so the count updates in place via feed-updates; the
@@ -644,58 +640,15 @@ export const PostItem = React.memo(function PostItem({
         {!helpKind && showsCategoryBadge(categoryName) ? <CategoryBadge name={categoryName} /> : null}
 
         {/* Title + body */}
-        {item.title ? (
+        {tx.shownTitle ? (
           <ThemedText style={styles.title} numberOfLines={3}>
-            {item.title}
+            {tx.shownTitle}
           </ThemedText>
         ) : null}
         {tx.shownBody && !poll ? (
           <HashtagText body={tx.shownBody} style={styles.text} />
         ) : null}
-        {tx.translation ? (
-          // Language badge — prominent pill that shows what language the post
-          // was originally written in and lets the user toggle back.
-          <Pressable
-            onPress={tx.toggleOriginal}
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel={
-              tx.showOriginal
-                ? `Show ${tx.languageName} translation`
-                : "Show original post"
-            }
-            style={[
-              styles.langBadge,
-              {
-                backgroundColor: tx.showOriginal
-                  ? theme.backgroundElement
-                  : theme.primarySurface,
-              },
-            ]}
-          >
-            <Ionicons
-              name="language"
-              size={13}
-              color={tx.showOriginal ? theme.textSecondary : theme.primary}
-            />
-            <ThemedText
-              style={[
-                styles.langBadgeText,
-                {
-                  color: tx.showOriginal
-                    ? theme.textSecondary
-                    : theme.primary,
-                },
-              ]}
-            >
-              {tx.showOriginal
-                ? `Show ${tx.languageName} translation`
-                : sourceLanguageName
-                  ? `Posted in ${sourceLanguageName} · Original`
-                  : `Translated · Show original`}
-            </ThemedText>
-          </Pressable>
-        ) : null}
+        {!poll ? <TranslationStatus tx={tx} /> : null}
         {poll ? (
           <PollCard
             poll={poll}
@@ -975,33 +928,19 @@ export const PostItem = React.memo(function PostItem({
             </ThemedText>
           </Pressable>
 
-          {item.body ? (
-            // Ghost icon inline with the other actions — highlighted in
-            // brand colour while a translation is shown.
-            <>
-              <Pressable
-                onPress={tx.openSheet}
-                disabled={tx.busy}
-                style={({ pressed }) => [
-                  styles.action,
-                  (pressed || tx.busy) && styles.actionPressed,
-                ]}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Translate post"
-                testID="translate-button"
-              >
-                <Ionicons
-                  name="language"
-                  size={20}
-                  color={
-                    tx.translation && !tx.showOriginal
-                      ? theme.primary
-                      : theme.textSecondary
-                  }
-                />
-              </Pressable>
-            </>
+          {item.body && !isPoll ? (
+            // Ghost icon inline with the other actions — one tap translates
+            // into the member's language, long-press chooses another.
+            <Pressable
+              {...translateButtonProps(tx)}
+              style={({ pressed }) => [
+                styles.action,
+                pressed && styles.actionPressed,
+              ]}
+              hitSlop={8}
+            >
+              <TranslateGlyph tx={tx} />
+            </Pressable>
           ) : null}
           {/* Save/Bookmark — pinned to the right edge. */}
           <Pressable
@@ -1023,17 +962,7 @@ export const PostItem = React.memo(function PostItem({
           </Pressable>
         </View>
 
-        <LanguagePickerSheet
-          visible={tx.sheetOpen}
-          languages={tx.languages ?? []}
-          selectedCode={tx.selected}
-          onSelect={tx.select}
-          onClose={tx.closeSheet}
-          loading={tx.listLoading}
-          error={tx.listError}
-          onRetry={tx.loadLanguages}
-        />
-        <AppAlert {...tx.alertProps} />
+        <TranslationSheet tx={tx} />
       </View>
     </Pressable>
   );
@@ -1085,18 +1014,6 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   },
   ctaButtonText: { fontSize: 14, fontWeight: "700" },
   text: { fontSize: 15, fontWeight: "400", lineHeight: 22 },
-  // Language badge — replaces the old plain txCaption
-  langBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    marginTop: 6,
-    alignSelf: "flex-start",
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: BorderRadius.full,
-  },
-  langBadgeText: { fontSize: 12, fontWeight: "600", lineHeight: 16 },
   mediaWrap: { marginTop: 10, width: "100%" },
   videoWrap: { marginTop: 10, width: "100%", alignItems: "flex-start" },
   video: {

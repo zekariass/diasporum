@@ -9,12 +9,17 @@
  */
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Pressable, Share, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Pressable, Share, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
 import { useSession } from "@/core/session/session-provider";
+import {
+  TranslateGlyph,
+  translateButtonProps,
+} from "@/features/feed/components/translation-status";
+import type { PostTranslation } from "@/features/feed/hooks/use-post-translation";
 import { createFeedApi } from "@/features/feed/services/feed-api";
 import { openPostDetail } from "@/features/feed/utils/post-detail-seed";
 import type {
@@ -47,7 +52,7 @@ export function SponsoredPostActions({
    * Translate button for the backing post body, in PostItem's position
    * (between share and save) — omitted when the slot can't translate.
    */
-  translate?: { onPress: () => void; active: boolean; disabled: boolean };
+  translate?: PostTranslation;
 }) {
   const theme = useTheme();
   const { apiClient } = useSession();
@@ -199,49 +204,44 @@ export function SponsoredPostActions({
         </ThemedText>
       </Pressable>
 
-      {translate && post.body && asPost ? (
+      {translate && post.body && !isPoll && asPost ? (
         // Ghost icon, as in PostItem's action row.
         <Pressable
-          onPress={translate.onPress}
-          disabled={translate.disabled}
-          style={({ pressed }) => [styles.action, (pressed || translate.disabled) && styles.actionPressed]}
+          {...translateButtonProps(translate)}
+          style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
           hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Translate post"
-          testID="translate-button"
         >
-          <Ionicons name="language" size={20} color={translate.active ? theme.primary : theme.textSecondary} />
+          <TranslateGlyph tx={translate} />
         </Pressable>
-      ) : translate && post.body ? (
+      ) : translate && post.body && !isPoll ? (
         // Branded pill on marketplace cards: primarySurface at rest, solid
         // primary while a translation is shown.
         <Pressable
-          onPress={translate.onPress}
-          disabled={translate.disabled}
+          {...translateButtonProps(translate)}
           style={({ pressed }) => [
             styles.action,
             styles.translateAction,
             {
-              backgroundColor: translate.active
-                ? theme.primary
-                : theme.primarySurface,
+              backgroundColor:
+                translate.phase === "translated" ? theme.primary : theme.primarySurface,
             },
-            (pressed || translate.disabled) && styles.actionPressed,
+            pressed && styles.actionPressed,
           ]}
           hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Translate post"
-          testID="translate-button"
         >
-          <Ionicons
-            name="language"
-            size={18}
-            color={translate.active ? theme.onPrimary : theme.primary}
-          />
+          {translate.busy ? (
+            <ActivityIndicator size="small" color={theme.primary} />
+          ) : (
+            <Ionicons
+              name="language"
+              size={18}
+              color={translate.phase === "translated" ? theme.onPrimary : theme.primary}
+            />
+          )}
           <ThemedText
             style={[
               styles.count,
-              { color: translate.active ? theme.onPrimary : theme.primary },
+              { color: translate.phase === "translated" ? theme.onPrimary : theme.primary },
             ]}
           >
             Translate

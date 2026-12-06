@@ -48,8 +48,12 @@ import { PollCard } from "../components/poll-card";
 import { PostMedia } from "../components/post-item";
 import { HashtagText } from "../components/hashtag-text";
 import { Avatar } from "../components/avatar";
-import { LanguagePickerSheet } from "../components/language-picker-sheet";
-import { AppAlert } from "@/shared/components/app-alert";
+import {
+  TranslateGlyph,
+  TranslationSheet,
+  TranslationStatus,
+  translateButtonProps,
+} from "../components/translation-status";
 import { usePostTranslation } from "../hooks/use-post-translation";
 import { consumePostDetailSeed } from "../utils/post-detail-seed";
 import { publishFeedUpdate } from "../utils/feed-updates";
@@ -114,7 +118,7 @@ export default function PostDetailScreen({
 
   // Translation — same per-post state as the feed card so the language
   // pill, caption and picker behave identically here.
-  const tx = usePostTranslation(id ?? "", post?.body ?? null);
+  const tx = usePostTranslation(id ?? "", post?.body ?? null, post?.title ?? null);
 
   // Post options (···) dropdown — anchored to the nav button like the card's.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -540,43 +544,15 @@ export default function PostDetailScreen({
                       ) : null}
                     </View>
                   </Pressable>
-                  {post.title ? (
+                  {tx.shownTitle ? (
                     <ThemedText style={styles.postTitle}>
-                      {post.title}
+                      {tx.shownTitle}
                     </ThemedText>
                   ) : null}
                   {tx.shownBody && !poll ? (
                     <HashtagText body={tx.shownBody} style={styles.postBody} />
                   ) : null}
-                  {tx.translation ? (
-                    <Pressable
-                      onPress={tx.toggleOriginal}
-                      hitSlop={6}
-                      accessibilityRole="button"
-                      accessibilityLabel={
-                        tx.showOriginal
-                          ? `Show ${tx.languageName} translation`
-                          : "Show original post"
-                      }
-                      style={styles.txCaption}
-                    >
-                      <Ionicons
-                        name="language"
-                        size={13}
-                        color={theme.textSecondary}
-                      />
-                      <ThemedText
-                        style={[
-                          styles.txCaptionText,
-                          { color: theme.textSecondary },
-                        ]}
-                      >
-                        {tx.showOriginal
-                          ? `Show ${tx.languageName} translation`
-                          : `Translated to ${tx.languageName} · Show original`}
-                      </ThemedText>
-                    </Pressable>
-                  ) : null}
+                  {!poll ? <TranslationStatus tx={tx} /> : null}
                   {poll ? (
                     <PollCard
                       poll={poll}
@@ -713,32 +689,20 @@ export default function PostDetailScreen({
                         }
                       />
                     </Pressable>
-                    {post.body ? (
+                    {post.body && !poll ? (
                       // Ghost icon, same as the feed card.
                       <>
                         <View style={styles.actionSpacer} />
                         <Pressable
-                          onPress={tx.openSheet}
-                          disabled={tx.busy}
+                          {...translateButtonProps(tx)}
                           style={({ pressed }) => [
                             styles.action,
-                            (pressed || tx.busy) && styles.actionPressed,
+                            pressed && styles.actionPressed,
                           ]}
-                        hitSlop={8}
-                        accessibilityRole="button"
-                        accessibilityLabel="Translate post"
-                        testID="translate-button"
-                      >
-                        <Ionicons
-                          name="language"
-                          size={21}
-                          color={
-                            tx.translation && !tx.showOriginal
-                              ? theme.primary
-                              : theme.textSecondary
-                          }
-                        />
-                      </Pressable>
+                          hitSlop={8}
+                        >
+                          <TranslateGlyph tx={tx} size={21} />
+                        </Pressable>
                       </>
                     ) : null}
                   </View>
@@ -937,17 +901,7 @@ export default function PostDetailScreen({
             </View>
           </Modal>
 
-          <LanguagePickerSheet
-            visible={tx.sheetOpen}
-            languages={tx.languages ?? []}
-            selectedCode={tx.selected}
-            onSelect={tx.select}
-            onClose={tx.closeSheet}
-            loading={tx.listLoading}
-            error={tx.listError}
-            onRetry={tx.loadLanguages}
-          />
-          <AppAlert {...tx.alertProps} />
+          <TranslationSheet tx={tx} />
         </KeyboardAvoidingView>
       </SafeAreaView>
     </ThemedView>
@@ -1121,14 +1075,6 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   actionSpacer: { width: 16, flexShrink: 1 },
   action: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 28, flexShrink: 0 },
   actionPressed: { opacity: 0.55 },
-  txCaption: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    alignSelf: "flex-start",
-    marginTop: Spacing.two,
-  },
-  txCaptionText: { fontSize: 12, lineHeight: 17, fontWeight: "600" },
   moreBtn: { padding: 4 },
   menuBackdrop: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   menu: {

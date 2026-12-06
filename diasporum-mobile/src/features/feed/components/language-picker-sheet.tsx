@@ -1,105 +1,140 @@
 /**
- * Language picker bottom sheet — same Modal + spring + drag-to-dismiss pattern
- * as CountryPickerSheet, simplified to a flat searchable list of the active
- * taxonomy languages. Used by the post translate action; the viewer's last
- * choice is preselected via `selectedCode`.
+ * Language sheet for the post translate action — the composer sheets' look
+ * (`ComposerSheet`) with a search field and the member's own languages first:
+ * "Your language" (from Settings), "Recent" (last pick), then every other
+ * active language. The current choice carries a check.
  */
 
-import React, { memo, useCallback, useEffect, useMemo, useState } from "react";
+import React, { memo, useMemo, useState } from "react";
 import {
-  Animated,
-  FlatList,
-  Modal,
-  PanResponder,
   Pressable,
   StyleSheet,
   TextInput,
   useWindowDimensions,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { BorderRadius } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import type { LanguageView } from "@/features/communities/types/community-types";
-import { StaticColors, blackAlpha } from '@/constants/theme';
+import { ComposerSheet } from "./composer/composer-sheet";
 
 const LanguageRow = memo(function LanguageRow({
   language,
   selected,
+  caption,
   onPress,
 }: {
   language: LanguageView;
   selected: boolean;
+  caption?: string;
   onPress: (language: LanguageView) => void;
 }) {
   const theme = useTheme();
   return (
     <Pressable
       onPress={() => onPress(language)}
-      accessibilityRole="button"
+      accessibilityRole="radio"
       accessibilityLabel={language.displayName}
-      accessibilityState={{ selected }}
+      accessibilityHint={caption}
+      accessibilityState={{ checked: selected }}
       style={({ pressed }) => [
         styles.row,
-        selected && { backgroundColor: theme.primarySurface },
-        pressed && !selected && { backgroundColor: theme.backgroundSelected },
+        (selected || pressed) && { backgroundColor: theme.surface },
       ]}
     >
       <View
         style={[
-          styles.codeBadge,
-          { backgroundColor: theme.backgroundSelected },
-          selected && { backgroundColor: theme.primarySurface },
+          styles.code,
+          { backgroundColor: selected ? theme.brandSubtle : theme.surface },
         ]}
       >
         <ThemedText
-          style={[styles.codeBadgeText, selected && { color: theme.primary }]}
+          style={[
+            TextStyles.labelSmall,
+            { color: selected ? theme.textOnBrandSubtle : theme.textSecondary },
+          ]}
         >
           {language.languageCode.toUpperCase()}
         </ThemedText>
       </View>
-      <ThemedText
-        numberOfLines={1}
-        style={[styles.rowName, selected && { color: theme.primary }]}
-      >
-        {language.displayName}
-      </ThemedText>
-      <View
-        style={[
-          styles.radio,
-          { borderColor: selected ? theme.primary : theme.border },
-          selected && { backgroundColor: theme.primary },
-        ]}
-      >
-        {selected ? (
-          <Ionicons name="checkmark" size={14} color={StaticColors.white} />
+      <View style={styles.flex}>
+        <ThemedText style={TextStyles.name} numberOfLines={1}>
+          {language.displayName}
+        </ThemedText>
+        {caption ? (
+          <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+            {caption}
+          </ThemedText>
         ) : null}
       </View>
+      {selected ? (
+        <Ionicons name="checkmark" size={22} color={theme.brand} />
+      ) : null}
     </Pressable>
   );
 });
 
+function SectionLabel({ children }: { children: string }) {
+  return (
+    <ThemedText
+      style={[TextStyles.labelSmall, styles.section]}
+      themeColor="textMuted"
+      accessibilityRole="header"
+    >
+      {children}
+    </ThemedText>
+  );
+}
+
 function SkeletonRows() {
   const theme = useTheme();
   return (
-    <View style={styles.skeleton} accessibilityLabel="Loading languages">
-      {Array.from({ length: 7 }, (_, i) => (
+    <View accessibilityLabel="Loading languages">
+      {Array.from({ length: 6 }, (_, i) => (
         <View key={i} style={styles.row}>
-          <View
-            style={[styles.skelBadge, { backgroundColor: theme.backgroundSelected }]}
-          />
+          <View style={[styles.code, { backgroundColor: theme.surface }]} />
           <View
             style={[
-              styles.skelLine,
-              { width: `${42 + ((i * 19) % 38)}%`, backgroundColor: theme.backgroundSelected },
+              styles.skeletonLine,
+              { width: `${40 + ((i * 17) % 35)}%`, backgroundColor: theme.surface },
             ]}
           />
         </View>
       ))}
+    </View>
+  );
+}
+
+function Notice({
+  icon,
+  title,
+  body,
+  action,
+}: {
+  icon: React.ComponentProps<typeof Ionicons>["name"];
+  title: string;
+  body: string;
+  action?: React.ReactNode;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={styles.notice}>
+      <View style={[styles.noticeIcon, { backgroundColor: theme.surface }]}>
+        <Ionicons name={icon} size={24} color={theme.textSecondary} />
+      </View>
+      <ThemedText style={[TextStyles.headline, styles.center]}>{title}</ThemedText>
+      <ThemedText
+        style={[TextStyles.secondary, styles.center]}
+        themeColor="textSecondary"
+      >
+        {body}
+      </ThemedText>
+      {action}
     </View>
   );
 }
@@ -109,6 +144,7 @@ export function LanguagePickerSheet({
   title = "Translate to",
   languages,
   selectedCode,
+  preferredCode = null,
   onSelect,
   onClose,
   loading = false,
@@ -118,7 +154,10 @@ export function LanguagePickerSheet({
   visible: boolean;
   title?: string;
   languages: readonly LanguageView[];
+  /** Language the post is currently translated into (checked). */
   selectedCode: string | null;
+  /** The member's language from Settings — listed first. */
+  preferredCode?: string | null;
   onSelect: (language: LanguageView) => void;
   onClose: () => void;
   loading?: boolean;
@@ -126,378 +165,192 @@ export function LanguagePickerSheet({
   onRetry?: () => void;
 }) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
-  const sheetHeight = Math.min(windowHeight * 0.82, 680);
-  const [translateY] = useState(() => new Animated.Value(sheetHeight));
+  const { height } = useWindowDimensions();
   const [query, setQuery] = useState("");
 
-  useEffect(() => {
-    if (!visible) return;
-    translateY.setValue(sheetHeight);
-    Animated.spring(translateY, {
-      toValue: 0,
-      damping: 24,
-      stiffness: 240,
-      mass: 0.9,
-      useNativeDriver: true,
-    }).start();
-  }, [visible, sheetHeight, translateY]);
-
-  const close = useCallback(() => {
+  const close = () => {
     setQuery("");
     onClose();
-  }, [onClose]);
+  };
+  const pick = (language: LanguageView) => {
+    onSelect(language);
+    close();
+  };
 
-  const pick = useCallback(
-    (language: LanguageView) => {
-      onSelect(language);
-      close();
-    },
-    [onSelect, close],
-  );
-
-  const dragToDismiss = useMemo(
+  const sorted = useMemo(
     () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_, g) =>
-          g.dy > 4 && Math.abs(g.dy) > Math.abs(g.dx),
-        onPanResponderMove: (_, g) => translateY.setValue(Math.max(0, g.dy)),
-        onPanResponderRelease: (_, g) => {
-          if (g.dy > 120 || g.vy > 1.2) {
-            Animated.timing(translateY, {
-              toValue: sheetHeight,
-              duration: 180,
-              useNativeDriver: true,
-            }).start(close);
-          } else {
-            Animated.spring(translateY, {
-              toValue: 0,
-              damping: 20,
-              stiffness: 260,
-              useNativeDriver: true,
-            }).start();
-          }
-        },
-      }),
-    [translateY, sheetHeight, close],
+      [...languages].sort((a, b) => a.displayName.localeCompare(b.displayName)),
+    [languages],
   );
 
-  const backdropOpacity = translateY.interpolate({
-    inputRange: [0, sheetHeight],
-    outputRange: [1, 0],
-    extrapolate: "clamp",
-  });
+  const q = query.trim().toLowerCase();
+  const matches = useMemo(
+    () =>
+      q
+        ? sorted.filter(
+            (l) =>
+              l.displayName.toLowerCase().includes(q) ||
+              l.languageCode.toLowerCase().startsWith(q),
+          )
+        : [],
+    [sorted, q],
+  );
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = q
-      ? languages.filter(
-          (l) =>
-            l.displayName.toLowerCase().includes(q) ||
-            l.languageCode.toLowerCase().startsWith(q),
-        )
-      : languages;
-    // Selected language pinned to the top, rest alphabetical by name.
-    return [...list].sort((a, b) => {
-      const sa = a.languageCode === selectedCode ? 0 : 1;
-      const sb = b.languageCode === selectedCode ? 0 : 1;
-      return sa - sb || a.displayName.localeCompare(b.displayName);
-    });
-  }, [languages, query, selectedCode]);
+  const mine = preferredCode
+    ? sorted.find((l) => l.languageCode === preferredCode)
+    : undefined;
+  const recent =
+    selectedCode && selectedCode !== preferredCode
+      ? sorted.find((l) => l.languageCode === selectedCode)
+      : undefined;
+  const rest = sorted.filter((l) => l !== mine && l !== recent);
+
+  const renderRow = (l: LanguageView, caption?: string) => (
+    <LanguageRow
+      key={l.id}
+      language={l}
+      selected={l.languageCode === selectedCode}
+      caption={caption}
+      onPress={pick}
+    />
+  );
 
   let content: React.ReactNode;
   if (loading) {
     content = <SkeletonRows />;
   } else if (error) {
     content = (
-      <View style={styles.state}>
-        <View
-          style={[styles.stateIcon, { backgroundColor: theme.errorSurface }]}
-        >
-          <Ionicons name="cloud-offline-outline" size={26} color={theme.error} />
-        </View>
-        <ThemedText style={styles.stateTitle}>
-          Couldn&apos;t load languages
-        </ThemedText>
-        <ThemedText style={styles.stateBody} themeColor="textSecondary">
-          {error}
-        </ThemedText>
-        {onRetry ? (
-          <PrimaryButton label="Try again" onPress={onRetry} style={styles.retry} />
-        ) : null}
-      </View>
-    );
-  } else {
-    content = (
-      <FlatList<LanguageView>
-        data={filtered}
-        keyExtractor={(item) => item.id}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        showsVerticalScrollIndicator={false}
-        initialNumToRender={20}
-        contentContainerStyle={[
-          styles.listContent,
-          { paddingBottom: Math.max(insets.bottom, Spacing.three) + Spacing.three },
-        ]}
-        renderItem={({ item }) => (
-          <LanguageRow
-            language={item}
-            selected={item.languageCode === selectedCode}
-            onPress={pick}
-          />
-        )}
-        ListEmptyComponent={
-          <View style={styles.state}>
-            <View
-              style={[
-                styles.stateIcon,
-                { backgroundColor: theme.primarySurface },
-              ]}
-            >
-              <Ionicons name="search" size={24} color={theme.primary} />
-            </View>
-            <ThemedText style={styles.stateTitle}>
-              No languages match “{query.trim()}”
-            </ThemedText>
-            <ThemedText style={styles.stateBody} themeColor="textSecondary">
-              Try a different spelling or a language code.
-            </ThemedText>
-          </View>
+      <Notice
+        icon="cloud-offline-outline"
+        title="Couldn’t load languages"
+        body={error}
+        action={
+          onRetry ? (
+            <PrimaryButton
+              label="Try again"
+              onPress={onRetry}
+              style={styles.retry}
+            />
+          ) : undefined
         }
       />
+    );
+  } else if (q) {
+    content =
+      matches.length > 0 ? (
+        matches.map((l) => renderRow(l))
+      ) : (
+        <Notice
+          icon="search"
+          title={`No languages match “${query.trim()}”`}
+          body="Try a different spelling or a language code."
+        />
+      );
+  } else {
+    content = (
+      <>
+        {mine ? (
+          <>
+            <SectionLabel>Your language</SectionLabel>
+            {renderRow(mine, "From your settings")}
+          </>
+        ) : null}
+        {recent ? (
+          <>
+            <SectionLabel>Recent</SectionLabel>
+            {renderRow(recent)}
+          </>
+        ) : null}
+        {mine || recent ? <SectionLabel>All languages</SectionLabel> : null}
+        {rest.map((l) => renderRow(l))}
+      </>
     );
   }
 
   return (
-    <Modal
+    <ComposerSheet
       visible={visible}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={close}
+      title={title}
+      subtitle="Choose a language for this post."
+      onClose={close}
     >
-      <View style={styles.root}>
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFill,
-            styles.backdrop,
-            { opacity: backdropOpacity },
-          ]}
-        >
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={close}
-            accessibilityRole="button"
-            accessibilityLabel={`Close ${title}`}
+      {/* A steady height so the sheet doesn't jump while filtering. */}
+      <View style={{ minHeight: height * 0.5 }}>
+        <View style={[styles.search, { backgroundColor: theme.surface }]}>
+          <Ionicons name="search" size={18} color={theme.textMuted} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search languages"
+            placeholderTextColor={theme.textMuted}
+            accessibilityLabel="Search languages"
+            autoCorrect={false}
+            autoCapitalize="none"
+            returnKeyType="search"
+            style={[styles.searchInput, { color: theme.textPrimary }]}
           />
-        </Animated.View>
-
-        <Animated.View
-          accessibilityViewIsModal
-          style={[
-            styles.sheet,
-            {
-              height: sheetHeight,
-              backgroundColor: theme.backgroundElement,
-              borderColor: theme.border,
-              transform: [{ translateY }],
-            },
-          ]}
-        >
-          {/* Brand-tinted header band so the translate sheet reads as its
-              own surface, not a generic bottom sheet. */}
-          <View
-            {...dragToDismiss.panHandlers}
-            style={{ backgroundColor: theme.primarySurface }}
-          >
-            <View style={styles.handleArea}>
-              <View
-                style={[
-                  styles.handle,
-                  { backgroundColor: theme.primaryLight },
-                ]}
-              />
-            </View>
-            <View style={styles.header}>
-              <View
-                style={[
-                  styles.headerIcon,
-                  { backgroundColor: theme.elevated },
-                ]}
-              >
-                <Ionicons name="language" size={22} color={theme.primary} />
-              </View>
-              <View style={styles.headerText}>
-                <ThemedText style={styles.title} accessibilityRole="header">
-                  {title}
-                </ThemedText>
-                <ThemedText style={styles.subtitle} themeColor="textSecondary">
-                  Choose a language
-                </ThemedText>
-              </View>
-              <Pressable
-                onPress={close}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Close"
-                style={({ pressed }) => [
-                  styles.closeButton,
-                  { backgroundColor: theme.elevated },
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Ionicons name="close" size={18} color={theme.text} />
-              </Pressable>
-            </View>
-          </View>
-
-          <View
-            style={[styles.search, { backgroundColor: theme.backgroundSelected }]}
-          >
-            <Ionicons name="search" size={18} color={theme.textSecondary} />
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search languages"
-              placeholderTextColor={theme.textSecondary}
-              accessibilityLabel="Search languages"
-              autoCorrect={false}
-              autoCapitalize="none"
-              returnKeyType="search"
-              style={[styles.searchInput, { color: theme.text }]}
-            />
-            {query ? (
-              <Pressable
-                onPress={() => setQuery("")}
-                hitSlop={10}
-                accessibilityRole="button"
-                accessibilityLabel="Clear search"
-              >
-                <Ionicons
-                  name="close-circle"
-                  size={18}
-                  color={theme.textSecondary}
-                />
-              </Pressable>
-            ) : null}
-          </View>
-
-          <View style={styles.body}>{content}</View>
-        </Animated.View>
+          {query ? (
+            <Pressable
+              onPress={() => setQuery("")}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
+              <Ionicons name="close-circle" size={18} color={theme.textMuted} />
+            </Pressable>
+          ) : null}
+        </View>
+        {content}
       </View>
-    </Modal>
+    </ComposerSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, justifyContent: "flex-end" },
-  backdrop: { backgroundColor: blackAlpha(0.72) },
-  sheet: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    borderWidth: 1,
-    overflow: "hidden",
-    shadowColor: StaticColors.black,
-    shadowOpacity: 0.35,
-    shadowRadius: 32,
-    shadowOffset: { width: 0, height: -10 },
-    elevation: 32,
-  },
-  handleArea: {
-    alignItems: "center",
-    paddingTop: Spacing.two + 2,
-    paddingBottom: Spacing.one,
-  },
-  handle: { width: 48, height: 6, borderRadius: 3 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.three - 4,
-    paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.two,
-    paddingBottom: Spacing.three,
-  },
-  headerIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerText: { flex: 1, gap: 2 },
-  title: { fontSize: 19, lineHeight: 24, fontWeight: "800", letterSpacing: -0.3 },
-  subtitle: { fontSize: 13, lineHeight: 17 },
-  closeButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  pressed: { opacity: 0.6 },
+  flex: { flex: 1 },
+  center: { textAlign: "center" },
   search: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.two,
-    marginHorizontal: Spacing.four,
-    marginBottom: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    minHeight: 48,
+    gap: 8,
+    minHeight: 44,
+    marginHorizontal: 8,
+    marginBottom: 4,
+    paddingHorizontal: 14,
     borderRadius: BorderRadius.full,
   },
-  searchInput: { flex: 1, fontSize: 15, paddingVertical: Spacing.two },
-  body: { flex: 1 },
-  listContent: { paddingHorizontal: Spacing.three },
+  searchInput: { flex: 1, fontSize: 16, paddingVertical: 8 },
+  section: { paddingHorizontal: 12, paddingTop: 14, paddingBottom: 4 },
   row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.three - 4,
+    gap: 14,
     minHeight: 56,
-    paddingHorizontal: Spacing.two,
-    paddingVertical: Spacing.two,
-    borderRadius: BorderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: BorderRadius.lg,
   },
-  codeBadge: {
+  code: {
     width: 40,
     height: 40,
-    borderRadius: 20,
+    borderRadius: BorderRadius.md,
     alignItems: "center",
     justifyContent: "center",
   },
-  codeBadgeText: { fontSize: 13, fontWeight: "800", letterSpacing: 0.4 },
-  rowName: { flex: 1, fontSize: 16, fontWeight: "600" },
-  radio: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 2,
+  skeletonLine: { height: 12, borderRadius: 6 },
+  notice: {
     alignItems: "center",
-    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 32,
+    paddingTop: 40,
   },
-  skeleton: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two },
-  skelBadge: { width: 40, height: 40, borderRadius: 20 },
-  skelLine: { height: 12, borderRadius: 6 },
-  state: {
-    alignItems: "center",
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.five,
-    paddingTop: Spacing.six,
-  },
-  stateIcon: {
+  noticeIcon: {
     width: 56,
     height: 56,
     borderRadius: 28,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: Spacing.one,
+    marginBottom: 4,
   },
-  stateTitle: { fontSize: 16, fontWeight: "700", textAlign: "center" },
-  stateBody: { fontSize: 14, lineHeight: 20, textAlign: "center" },
-  retry: {
-    marginTop: Spacing.two,
-    alignSelf: "stretch",
-    borderRadius: BorderRadius.md,
-  },
+  retry: { marginTop: 8, alignSelf: "stretch" },
 });

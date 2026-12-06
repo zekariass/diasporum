@@ -89,7 +89,7 @@ export default function SettingsScreen() {
     setError(null);
     try {
       await updatePreferredLanguage(code);
-      setPreferredTranslationLanguage(code);
+      setPreferredTranslationLanguage(code, session?.me?.id ?? null);
     } catch (cause) {
       setLanguage(before);
       setError(message(cause, "Could not change your language."));
