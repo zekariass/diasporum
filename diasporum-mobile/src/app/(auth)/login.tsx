@@ -66,7 +66,6 @@ export default function LoginScreen() {
       <View style={authStyles.form}>
         <AuthField
           label="Email address"
-          icon="mail-outline"
           value={email}
           onChangeText={setEmail}
           autoCapitalize="none"
@@ -79,7 +78,6 @@ export default function LoginScreen() {
         <AuthField
           ref={passwordRef}
           label="Password"
-          icon="lock-closed-outline"
           password
           value={password}
           onChangeText={setPassword}

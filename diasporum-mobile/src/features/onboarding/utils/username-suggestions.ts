@@ -1,24 +1,4 @@
-/**
- * The register endpoint accepts only email + password, but the sign-up form
- * asks for a full name so onboarding can pre-fill the display name. The
- * name is held in memory for this app session only (never persisted) and
- * cleared once the profile is saved.
- */
-
-let pendingName: string | null = null;
-
-export function rememberRegistrationName(name: string): void {
-  const trimmed = name.trim();
-  pendingName = trimmed.length > 0 ? trimmed : null;
-}
-
-export function pendingRegistrationName(): string | null {
-  return pendingName;
-}
-
-export function clearRegistrationName(): void {
-  pendingName = null;
-}
+/** Username ideas offered while the user types their name in onboarding. */
 
 /** Username suggestion from a display name: lowercase a–z, 0–9 and _, 3–20 chars. */
 export function suggestUsername(displayName: string): string {

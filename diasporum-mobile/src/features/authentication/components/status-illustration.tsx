@@ -3,10 +3,11 @@ import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { useTheme } from '@/hooks/use-theme';
+import { StaticColors } from '@/constants/theme';
 
 type Tone = 'brand' | 'success' | 'error';
 
-/** Large ringed icon used on status screens (email sent, verified, failed). */
+/** Large centred disc and halo used on status screens (email sent, verified, failed). */
 export function StatusIllustration({
   icon,
   tone = 'brand',
@@ -21,8 +22,12 @@ export function StatusIllustration({
   return (
     <View style={styles.wrap} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <View style={[styles.ring, { backgroundColor: surface }]}>
-        <View style={[styles.core, { backgroundColor: theme.background }]}>
-          <Ionicons name={icon} size={34} color={color} />
+        <View style={[styles.core, { backgroundColor: color }]}>
+          <Ionicons
+            name={icon}
+            size={44}
+            color={tone === 'brand' ? theme.textOnBrand : StaticColors.white}
+          />
         </View>
       </View>
     </View>
@@ -30,7 +35,7 @@ export function StatusIllustration({
 }
 
 const styles = StyleSheet.create({
-  wrap: { alignItems: 'flex-start' },
-  ring: { width: 88, height: 88, borderRadius: 44, alignItems: 'center', justifyContent: 'center' },
-  core: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
+  wrap: { alignItems: 'center' },
+  ring: { width: 160, height: 160, borderRadius: 80, alignItems: 'center', justifyContent: 'center' },
+  core: { width: 108, height: 108, borderRadius: 54, alignItems: 'center', justifyContent: 'center' },
 });

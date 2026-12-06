@@ -8,12 +8,9 @@ import {
   passwordRules,
 } from "@/features/authentication/utils/password-rules";
 import {
-  clearRegistrationName,
-  pendingRegistrationName,
-  rememberRegistrationName,
   suggestUsername,
   usernameSuggestions,
-} from "@/features/onboarding/utils/pending-registration";
+} from "@/features/onboarding/utils/username-suggestions";
 import { communityArtwork } from "@/features/onboarding/utils/community-artwork";
 import {
   filterCountries,
@@ -59,22 +56,6 @@ describe("suggestUsername", () => {
     const u = suggestUsername(name);
     expect(u).toBe(expected);
     if (u) expect(u).toMatch(/^[a-z0-9_]{3,20}$/);
-  });
-});
-
-describe("pending registration name", () => {
-  afterEach(() => clearRegistrationName());
-
-  it("keeps a trimmed name until cleared", () => {
-    rememberRegistrationName("  Abel Tesfaye ");
-    expect(pendingRegistrationName()).toBe("Abel Tesfaye");
-    clearRegistrationName();
-    expect(pendingRegistrationName()).toBeNull();
-  });
-
-  it("ignores blank names", () => {
-    rememberRegistrationName("   ");
-    expect(pendingRegistrationName()).toBeNull();
   });
 });
 

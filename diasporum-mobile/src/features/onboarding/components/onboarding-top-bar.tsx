@@ -1,7 +1,6 @@
 /**
- * Onboarding header: round back button, centred "Create your profile" title
- * with a "Step N of 5" caption, and a segmented progress bar covering the
- * whole flow (name → username → origin → home → community).
+ * Onboarding header: back chevron, a bar per step and "n of 3" (about you →
+ * your two countries → your community).
  */
 
 import React from 'react';
@@ -12,13 +11,7 @@ import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
 import { Spacing } from '@/shared/theme/spacing';
 
-export const ONBOARDING_STEP_LABELS = [
-  'Your name',
-  'Your username',
-  'Your roots',
-  'Where you live',
-  'Your community',
-] as const;
+export const ONBOARDING_STEP_LABELS = ['About you', 'Your countries', 'Your community'] as const;
 
 export const ONBOARDING_STEP_COUNT = ONBOARDING_STEP_LABELS.length;
 
@@ -28,82 +21,61 @@ export function StepIndicator({ current }: { current: number }) {
   return (
     <View
       style={styles.segments}
+      accessible
       accessibilityRole="progressbar"
       accessibilityLabel={`Step ${current + 1} of ${total}: ${ONBOARDING_STEP_LABELS[current]}`}
       accessibilityValue={{ min: 1, max: total, now: current + 1 }}>
       {ONBOARDING_STEP_LABELS.map((label, i) => (
         <View
           key={label}
-          style={[
-            styles.segment,
-            { backgroundColor: i <= current ? theme.primary : theme.primarySurface },
-            i === current && styles.segmentActive,
-          ]}
+          style={[styles.segment, { backgroundColor: i <= current ? theme.primary : theme.primarySurface }]}
         />
       ))}
     </View>
   );
 }
 
-export function OnboardingTopBar({
-  step,
-  onBack,
-  title = 'Create your profile',
-}: {
-  step: number;
-  onBack?: () => void;
-  title?: string;
-}) {
+export function OnboardingTopBar({ step, onBack }: { step: number; onBack?: () => void }) {
   const theme = useTheme();
   return (
     <View style={styles.container}>
-      <View style={styles.titleRow}>
-        <View style={styles.side}>
-          {onBack ? (
-            <Pressable
-              onPress={onBack}
-              hitSlop={8}
-              style={({ pressed }) => [
-                styles.back,
-                { backgroundColor: theme.background, borderColor: theme.border },
-                pressed && styles.pressed,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Go back">
-              <Ionicons name="arrow-back" size={20} color={theme.text} />
-            </Pressable>
-          ) : null}
-        </View>
-        <View style={styles.center}>
-          <ThemedText style={styles.title} accessibilityRole="header">{title}</ThemedText>
-          <ThemedText style={styles.caption} themeColor="textSecondary">
-            Step {step + 1} of {ONBOARDING_STEP_COUNT}
-          </ThemedText>
-        </View>
-        <View style={styles.side} />
+      <View style={styles.side}>
+        {onBack ? (
+          <Pressable
+            onPress={onBack}
+            hitSlop={12}
+            style={({ pressed }) => [styles.back, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Go back">
+            <Ionicons name="chevron-back" size={24} color={theme.text} />
+          </Pressable>
+        ) : null}
       </View>
-      <StepIndicator current={step} />
+      <View style={styles.center}>
+        <StepIndicator current={step} />
+      </View>
+      <View style={[styles.side, styles.count]}>
+        <ThemedText style={styles.caption} themeColor="textTertiary">
+          {step + 1} of {ONBOARDING_STEP_COUNT}
+        </ThemedText>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { paddingHorizontal: Spacing.four, paddingTop: Spacing.two, gap: Spacing.three },
-  titleRow: { flexDirection: 'row', alignItems: 'center' },
-  side: { width: 40 },
-  back: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
+  container: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    minHeight: 56,
+    paddingHorizontal: Spacing.three,
   },
-  pressed: { opacity: 0.6 },
+  side: { width: 48 },
+  back: { alignSelf: 'flex-start', padding: Spacing.one },
+  pressed: { opacity: 0.5 },
   center: { flex: 1, alignItems: 'center' },
-  title: { fontSize: 16, lineHeight: 21, fontWeight: '700' },
-  caption: { fontSize: 12, lineHeight: 16 },
+  count: { alignItems: 'flex-end' },
+  caption: { fontSize: 13, lineHeight: 18 },
   segments: { flexDirection: 'row', gap: 6 },
-  segment: { flex: 1, height: 6, borderRadius: 3 },
-  segmentActive: { flex: 1.6 },
+  segment: { width: 48, height: 6, borderRadius: 3 },
 });

@@ -15,9 +15,11 @@ import { useTheme } from "@/hooks/use-theme";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { Toggle } from "@/shared/components/toggle";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { useCountriesById } from "../hooks/use-countries-by-id";
 import { MAX_STARTING_COMMUNITIES, byRelevance, listedCommunities, toggleChoice } from "../utils/starting-communities";
 import { CommunityChoiceList } from "./community-choice-list";
 import { CommunitySearchField } from "./community-search-field";
+import { StepHeading } from "./onboarding-ui";
 
 /** Rows shown before searching. */
 const PREVIEW = 6;
@@ -33,6 +35,7 @@ export function NoCommunityYet({ onStarted, onEditDetails }: { onStarted: () => 
   const [notifyMe, setNotifyMe] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const countries = useCountriesById(apiClient);
 
   const load = useCallback(async () => {
     setError(null);
@@ -67,19 +70,22 @@ export function NoCommunityYet({ onStarted, onEditDetails }: { onStarted: () => 
   return (
     <>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <ThemedText style={styles.title} accessibilityRole="header">
-          No community for you here yet
-        </ThemedText>
-        <ThemedText style={styles.subtitle} themeColor="textSecondary">
-          Nobody has opened one for your two countries. Choose up to {MAX_STARTING_COMMUNITIES} to
-          read in the meantime. Reading and replying are free; posting needs Premium until yours opens.
-        </ThemedText>
+        <StepHeading
+          title="Yours isn’t open yet"
+          subtitle={`Pick up to ${MAX_STARTING_COMMUNITIES} to read until it opens.`}
+        />
         <CommunitySearchField value={query} onChange={setQuery} />
         {items === null && !error ? (
           <ActivityIndicator color={theme.primary} />
         ) : (
           <>
-            <CommunityChoiceList items={shown} chosen={chosen} onToggle={(id) => setChosen((c) => toggleChoice(c, id))} />
+            <CommunityChoiceList
+              items={shown}
+              chosen={chosen}
+              onToggle={(id) => setChosen((c) => toggleChoice(c, id))}
+              countries={countries}
+              member={session?.profile}
+            />
             {items && shown.length === 0 ? (
               <ThemedText style={styles.subtitle} themeColor="textSecondary">
                 {query.trim() ? "No community matches that." : "None share your countries. Search to find others."}
@@ -87,7 +93,7 @@ export function NoCommunityYet({ onStarted, onEditDetails }: { onStarted: () => 
             ) : null}
           </>
         )}
-        <View style={[styles.notify, { borderColor: theme.border }]}>
+        <View style={[styles.notify, { backgroundColor: theme.surface }]}>
           <ThemedText style={styles.notifyText}>Tell me when mine opens</ThemedText>
           <Toggle value={notifyMe} onValueChange={setNotifyMe} accessibilityLabel="Tell me when mine opens" />
         </View>
@@ -99,6 +105,9 @@ export function NoCommunityYet({ onStarted, onEditDetails }: { onStarted: () => 
         ) : null}
       </ScrollView>
       <View style={styles.footer}>
+        <ThemedText style={styles.note} themeColor="textTertiary">
+          Reading and replying are free. Posting needs Premium until yours opens.
+        </ThemedText>
         <PrimaryButton
           label="Start reading"
           onPress={() => void start()}
@@ -106,7 +115,7 @@ export function NoCommunityYet({ onStarted, onEditDetails }: { onStarted: () => 
           disabled={saving || chosen.length === 0}
           style={authStyles.cta}
         />
-        <PrimaryButton label="Edit my details" variant="ghost" onPress={onEditDetails} style={authStyles.cta} />
+        <PrimaryButton label="Change my countries" variant="ghost" onPress={onEditDetails} style={authStyles.cta} />
       </View>
     </>
   );
@@ -121,16 +130,15 @@ const styles = StyleSheet.create({
     maxWidth: 480,
     alignSelf: "center",
   },
-  title: { fontSize: 28, lineHeight: 34, fontWeight: "800", letterSpacing: -0.6 },
   subtitle: { fontSize: 15, lineHeight: 22 },
+  note: { fontSize: 12, lineHeight: 16, textAlign: "center" },
   notify: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: Spacing.three,
-    borderWidth: 1,
-    borderRadius: BorderRadius.md,
-    padding: Spacing.three - 4,
+    borderRadius: BorderRadius.lg,
+    padding: Spacing.three,
   },
   notifyText: { flex: 1, fontSize: 15, fontWeight: "700" },
   error: { gap: Spacing.two },

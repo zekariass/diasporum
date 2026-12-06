@@ -25,7 +25,6 @@ function ThemedNavigation() {
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <AuthProvider>
         <SessionProvider>
-          <AnimatedSplashOverlay />
           <Stack
             screenOptions={{
               headerShown: false,
@@ -35,6 +34,8 @@ function ThemedNavigation() {
               headerTintColor: tokens.textPrimary,
             }}
           />
+          {/* After the navigator, so its light status bar wins while it is up. */}
+          <AnimatedSplashOverlay />
         </SessionProvider>
       </AuthProvider>
     </NavigationThemeProvider>

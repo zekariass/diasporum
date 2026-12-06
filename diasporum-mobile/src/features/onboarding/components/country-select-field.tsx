@@ -1,6 +1,6 @@
 /**
- * Large country field (flag, label, name, chevron) that opens the
- * `CountryPickerSheet` bottom sheet. Used by the two country steps.
+ * Country field (label, then flag, name and chevron) that opens the
+ * `CountryPickerSheet` bottom sheet.
  */
 
 import React, { useState } from 'react';
@@ -51,6 +51,7 @@ export function CountrySelectField({
 
   return (
     <View style={styles.container}>
+      <ThemedText style={styles.caption} themeColor="textSecondary">{caption}</ThemedText>
       <Pressable
         onPress={() => setOpen(true)}
         accessibilityRole="button"
@@ -59,37 +60,18 @@ export function CountrySelectField({
         style={({ pressed }) => [
           styles.field,
           {
-            borderColor: error ? theme.error : selected ? theme.primary : theme.border,
-            backgroundColor: pressed ? theme.backgroundElement : theme.background,
+            borderColor: error ? theme.error : theme.border,
+            backgroundColor: pressed ? theme.backgroundElement : theme.canvas,
           },
-          selected && !error && { shadowColor: theme.primary, ...styles.selectedShadow },
         ]}>
-        {selected ? (
-          <CountryFlag emoji={selected.flagEmoji} size={48} />
-        ) : (
-          <View
-            style={[
-              styles.placeholderIcon,
-              { backgroundColor: error ? theme.errorSurface : theme.primarySurface },
-            ]}>
-            <Ionicons name={icon} size={22} color={error ? theme.error : theme.primary} />
-          </View>
-        )}
-        <View style={styles.text}>
-          <ThemedText style={styles.caption} themeColor="textSecondary">{caption}</ThemedText>
-          <ThemedText
-            numberOfLines={1}
-            style={[styles.value, !selected && { color: theme.textSecondary, fontWeight: '500' }]}>
-            {selected?.name ?? placeholder}
-          </ThemedText>
-        </View>
-        <View style={[styles.chevron, { backgroundColor: selected ? theme.primarySurface : theme.backgroundElement }]}>
-          <Ionicons
-            name={selected ? 'swap-vertical' : 'chevron-down'}
-            size={16}
-            color={selected ? theme.primary : theme.textSecondary}
-          />
-        </View>
+        <ThemedText style={styles.flag}>{selected?.flagEmoji ?? '🌍'}</ThemedText>
+        <ThemedText
+          numberOfLines={1}
+          style={styles.value}
+          themeColor={selected ? 'text' : 'textTertiary'}>
+          {selected?.name ?? placeholder}
+        </ThemedText>
+        <Ionicons name="chevron-down" size={20} color={theme.textSecondary} />
       </Pressable>
       {error ? (
         <View style={styles.errorRow}>
@@ -118,28 +100,19 @@ export function CountrySelectField({
 }
 
 const styles = StyleSheet.create({
-  container: { gap: Spacing.two },
+  container: { gap: 6 },
+  caption: { fontSize: 13, lineHeight: 18, fontWeight: '600' },
   field: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.three - 4,
-    minHeight: 76,
-    borderWidth: 1.5,
+    minHeight: 60,
+    borderWidth: 1,
     borderRadius: BorderRadius.lg,
     paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.three - 2,
   },
-  selectedShadow: {
-    shadowOpacity: 0.14,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 2,
-  },
-  placeholderIcon: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  text: { flex: 1, gap: 2 },
-  caption: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
-  value: { fontSize: 17, lineHeight: 23, fontWeight: '700' },
-  chevron: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  flag: { fontSize: 22, lineHeight: 30 },
+  value: { flex: 1, fontSize: 17, lineHeight: 23 },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 2 },
   error: { fontSize: 12, lineHeight: 16 },
 });

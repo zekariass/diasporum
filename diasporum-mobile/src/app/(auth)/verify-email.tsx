@@ -11,7 +11,6 @@ import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
 import { PrimaryButton } from '@/shared/components/primary-button';
 import {
-  AuthFooterLink,
   AuthHeading,
   AuthScreen,
   authStyles,
@@ -100,7 +99,7 @@ export default function VerifyEmailScreen() {
     return (
       <AuthScreen>
         <StatusIllustration icon="checkmark" tone="success" />
-        <AuthHeading title="Email verified" subtitle="Your email is confirmed. You can log in now." />
+        <AuthHeading centered title="Email verified" subtitle="Your email is confirmed. You can log in now." />
         <PrimaryButton label="Continue to log in" onPress={toLogin} style={authStyles.cta} />
       </AuthScreen>
     );
@@ -108,10 +107,11 @@ export default function VerifyEmailScreen() {
 
   return (
     <AuthScreen onBack={toLogin}>
-      <StatusIllustration icon="mail-unread-outline" tone={verifyError && token ? 'error' : 'brand'} />
+      <StatusIllustration icon="paper-plane-outline" tone={verifyError && token ? 'error' : 'brand'} />
       <AuthHeading
+        centered
         title={verifyError && token ? 'Link not valid' : 'Check your email'}
-        subtitle={`We sent a verification link${email ? ` to ${email}` : ''}. Open it on this device to activate your account.`}
+        subtitle={`We sent a verification link${email ? ` to ${email}` : ''}. Open it on this phone to activate your account.`}
       />
       {verifyError ? <ErrorBanner message={verifyError} /> : null}
       {resent ? (
@@ -119,17 +119,19 @@ export default function VerifyEmailScreen() {
           Verification email resent.
         </ThemedText>
       ) : null}
-      {email ? (
-        <PrimaryButton
-          label={cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend email'}
-          onPress={() => void resend()}
-          loading={sending}
-          disabled={cooldown > 0 || sending}
-          variant="secondary"
-          style={authStyles.cta}
-        />
-      ) : null}
-      <AuthFooterLink prompt="Already verified?" action="Log in" onPress={toLogin} />
+      <View style={styles.actions}>
+        <PrimaryButton label="I’ve verified — log in" onPress={toLogin} style={authStyles.cta} />
+        {email ? (
+          <PrimaryButton
+            label={cooldown > 0 ? `Resend email in ${cooldown}s` : 'Resend email'}
+            onPress={() => void resend()}
+            loading={sending}
+            disabled={cooldown > 0 || sending}
+            variant="ghost"
+            style={authStyles.cta}
+          />
+        ) : null}
+      </View>
     </AuthScreen>
   );
 }
@@ -137,5 +139,6 @@ export default function VerifyEmailScreen() {
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, paddingVertical: 64 },
   centerText: { fontSize: 15, textAlign: 'center' },
-  resent: { fontSize: 14, fontWeight: '600' },
+  resent: { fontSize: 14, fontWeight: '600', textAlign: 'center' },
+  actions: { marginTop: 'auto', gap: 8 },
 });
