@@ -91,6 +91,16 @@ public class BusinessDirectoryService extends DirectorySupport {
             + " - interval '1 day')::int AND h.open_time>=h.close_time"
             + " AND (now() AT TIME ZONE bl.timezone)::time<h.close_time)))";
 
+    /**
+     * Profiles owned by a business account are public only while that account is
+     * ACTIVE: closing or suspending a workspace must take its profiles out of
+     * discovery, detail, saved lists, reviews and contact.
+     */
+    private static final String ACCOUNT_ACTIVE =
+            " AND (b.business_account_id IS NULL OR EXISTS (SELECT 1 FROM business_accounts ba"
+            + " WHERE ba.id=b.business_account_id AND ba.status='ACTIVE'))";
+    public static final int MAX_MEDIA = 30;
+
     private final BusinessAccountsApi businessAccounts;
     private final CommunityApi community;
     private final IdentityApi identity;
@@ -239,8 +249,26 @@ public class BusinessDirectoryService extends DirectorySupport {
                 businessAccounts.membership(actor, b.businessAccountId()).orElse(null));
     }
 
+    /**
+     * The owner or any accepted member of the owning account, whatever the role.
+     * Wider than {@link #canManage}: a LISTING_MANAGER or BILLING_MANAGER cannot edit
+     * the profile but still works for the business and must not rate it.
+     */
+    public boolean isAffiliated(UUID actor, ListingRow b) {
+        if (actor.equals(b.ownerUserId())) {
+            return true;
+        }
+        return b.businessAccountId() != null
+                && businessAccounts.membership(actor, b.businessAccountId()).isPresent();
+    }
+
     public boolean canView(UUID viewer, ListingRow b) {
         if (b.deletedAt() != null || "DELETED".equals(b.status())) {
+            return false;
+        }
+        if (b.businessAccountId() != null && !businessAccounts
+                .accountSummary(b.businessAccountId())
+                .map(a -> "ACTIVE".equals(a.status())).orElse(false)) {
             return false;
         }
         if (canManage(viewer, b)) {
@@ -370,25 +398,44 @@ public class BusinessDirectoryService extends DirectorySupport {
         validateProfile(name, description, phone, email, website);
         UUID category = command.clearCategory() ? null
                 : command.categoryId() == null ? b.categoryId() : command.categoryId();
-        if (category != null) {
+        // Only a category being set must still be active: re-checking the stored one would
+        // block every edit of a profile whose category was later deactivated.
+        if (category != null && !category.equals(b.categoryId())) {
             requireCategory(category, b.countryId());
         }
         String visibility = command.visibilityScope() == null ? b.visibilityScope()
                 : command.visibilityScope();
         UUID communityId = command.visibilityScope() == null && command.communityId() == null
                 ? b.communityId() : command.communityId();
+        List<UUID> stored = "SELECTED_COMMUNITIES".equals(b.visibilityScope())
+                ? jdbc.queryForList("SELECT community_id FROM business_listing_communities"
+                        + " WHERE business_listing_id=?", UUID.class, id)
+                : List.of();
         List<UUID> selected = command.selectedCommunityIds();
         if (selected == null && "SELECTED_COMMUNITIES".equals(visibility)) {
-            selected = jdbc.queryForList("SELECT community_id"
-                            + " FROM business_listing_communities WHERE business_listing_id=?",
-                    UUID.class, id);
+            selected = stored;
         }
-        validateVisibility(actor, b.countryId(), visibility, communityId, selected);
-        jdbc.update("UPDATE business_listings SET category_id=?,name=?,description=?,"
+        // Membership is only re-checked when the audience actually changes; otherwise a
+        // manager who has since left the community could no longer edit the profile.
+        boolean sameAudience = visibility.equals(b.visibilityScope())
+                && java.util.Objects.equals(communityId, b.communityId())
+                && (!"SELECTED_COMMUNITIES".equals(visibility)
+                        || new HashSet<>(selected == null ? List.<UUID>of() : selected)
+                                .equals(new HashSet<>(stored)));
+        if (!sameAudience) {
+            validateVisibility(actor, b.countryId(), visibility, communityId, selected);
+        }
+        // category_id stays out of the SET list when unchanged: the category trigger fires on
+        // "UPDATE OF category_id" and would reject a profile whose category was deactivated.
+        boolean categoryChanged = !java.util.Objects.equals(category, b.categoryId());
+        jdbc.update("UPDATE business_listings SET "
+                        + (categoryChanged ? "category_id=?," : "") + "name=?,description=?,"
                         + "phone=?,email=?,website_url=?,visibility_scope=?::visibility_scope,"
                         + "community_id=?,updated_at=now() WHERE id=?",
-                category, name.trim(), description.trim(), phone, email, website,
-                visibility, "COMMUNITY".equals(visibility) ? communityId : null, id);
+                java.util.stream.Stream.of(categoryChanged ? new Object[]{category} : new Object[0],
+                        new Object[]{name.trim(), description.trim(), phone, email, website,
+                                visibility, "COMMUNITY".equals(visibility) ? communityId : null,
+                                id}).flatMap(java.util.Arrays::stream).toArray());
         if (selected != null || !"SELECTED_COMMUNITIES".equals(visibility)) {
             replaceSelectedCommunities(id, visibility, selected);
         }
@@ -542,7 +589,7 @@ public class BusinessDirectoryService extends DirectorySupport {
                 ? jdbc.queryForList("SELECT community_id FROM business_listing_communities"
                         + " WHERE business_listing_id=? ORDER BY community_id", UUID.class, id)
                 : null;
-        return view(item, manager, accountName, null, selected);
+        return view(item, manager, accountName, openStatuses(List.of(item)).get(id), selected);
     }
 
     public Page<BusinessView> managed(UUID actor, UUID businessAccountId,
@@ -579,7 +626,7 @@ public class BusinessDirectoryService extends DirectorySupport {
                         + " LEFT JOIN business_saves s ON s.business_id=b.id AND s.user_id=?"
                         + where + " ORDER BY b.created_at DESC,b.id DESC LIMIT ?",
                 BusinessDirectoryService::listed, args.toArray());
-        return businessPage(rows, actor, accounts, limit, "newest", true);
+        return businessPage(rows, actor, accounts, limit, "newest", true, openStatuses(rows));
     }
 
     // =================== discovery ===================
@@ -594,7 +641,10 @@ public class BusinessDirectoryService extends DirectorySupport {
                 || (command.radiusMeters() != null && !hasLatitude)) {
             throw bad("COORDINATES_REQUIRED");
         }
-        if (hasLatitude && (command.latitude() < -90 || command.latitude() > 90
+        // "NaN" parses as a Double and slips past every range comparison below.
+        if (hasLatitude && (!Double.isFinite(command.latitude())
+                || !Double.isFinite(command.longitude())
+                || command.latitude() < -90 || command.latitude() > 90
                 || command.longitude() < -180 || command.longitude() > 180)) {
             throw bad("INVALID_COORDINATES");
         }
@@ -606,8 +656,8 @@ public class BusinessDirectoryService extends DirectorySupport {
                 && !"newest".equalsIgnoreCase(command.sort())) {
             throw bad("INVALID_SORT");
         }
-        if (command.minRating() != null
-                && (command.minRating() < 1 || command.minRating() > 5)) {
+        if (command.minRating() != null && (!Double.isFinite(command.minRating())
+                || command.minRating() < 1 || command.minRating() > 5)) {
             throw bad("INVALID_MIN_RATING");
         }
         Set<UUID> manageable = manageableAccounts(viewer);
@@ -628,7 +678,7 @@ public class BusinessDirectoryService extends DirectorySupport {
         } else {
             lateral = " CROSS JOIN (SELECT NULL::double precision AS distance_m) d";
         }
-        String where = " WHERE b.status='PUBLISHED' AND b.deleted_at IS NULL";
+        String where = " WHERE b.status='PUBLISHED' AND b.deleted_at IS NULL" + ACCOUNT_ACTIVE;
         if (command.communityId() != null) {
             if (!community.canAccess(viewer, command.communityId())) {
                 throw forbidden("NOT_A_MEMBER");
@@ -953,7 +1003,7 @@ public class BusinessDirectoryService extends DirectorySupport {
         var args = new ArrayList<Object>();
         args.add(viewer);
         String where = " WHERE sv.user_id=? AND b.status='PUBLISHED'"
-                + " AND b.deleted_at IS NULL";
+                + " AND b.deleted_at IS NULL" + ACCOUNT_ACTIVE;
         var profileCountry = identity.profileSummary(viewer)
                 .map(ProfileSummary::currentCountryId).orElse(null);
         String countryVisibility = profileCountry == null ? "FALSE"
@@ -993,12 +1043,13 @@ public class BusinessDirectoryService extends DirectorySupport {
             var last = rows.get(rows.size() - 1);
             next = encodeTimeCursor(last.savedAt(), last.item().listing().id());
         }
+        var statuses = openStatuses(rows.stream().map(SavedListed::item).toList());
         return new Page<>(rows.stream().map(row -> {
             var item = row.item();
             var b = item.listing();
             boolean canManage = viewer.equals(b.ownerUserId())
                     || b.businessAccountId() != null && manageable.contains(b.businessAccountId());
-            return view(item, canManage, null);
+            return view(item, canManage, null, statuses.get(b.id()), null);
         }).toList(), next);
     }
 
@@ -1023,7 +1074,12 @@ public class BusinessDirectoryService extends DirectorySupport {
         String role = requestedRole == null ? "GALLERY" : requestedRole;
         validateRole(role);
         validateBusinessMedia(actor, mediaId);
-        lockMedia(businessId);
+        lockListing(businessId);
+        Integer attached = jdbc.queryForObject("SELECT count(*) FROM business_media"
+                + " WHERE business_id=? AND media_id<>?", Integer.class, businessId, mediaId);
+        if (attached != null && attached >= MAX_MEDIA) {
+            throw conflict("BUSINESS_MEDIA_LIMIT");
+        }
         int order = sortOrderTaken(businessId, mediaId, sortOrder)
                 ? jdbc.queryForObject("SELECT COALESCE(MAX(sort_order),-1)+1 FROM business_media"
                         + " WHERE business_id=? AND media_id<>?", Integer.class, businessId, mediaId)
@@ -1047,7 +1103,7 @@ public class BusinessDirectoryService extends DirectorySupport {
     public MediaView updateMedia(UUID actor, UUID businessId, UUID mediaId,
             Integer sortOrder, String requestedRole) {
         requireManaged(actor, businessId);
-        lockMedia(businessId);
+        lockListing(businessId);
         var current = media(actor, businessId).stream()
                 .filter(m -> m.mediaId().equals(mediaId)).findFirst()
                 .orElseThrow(() -> notFound("BUSINESS_MEDIA_NOT_FOUND"));
@@ -1101,8 +1157,11 @@ public class BusinessDirectoryService extends DirectorySupport {
         return media.authorizedDownloadUrl(mediaId);
     }
 
-    /** Serializes media writes per business so sort-order checks and swaps don't race. */
-    private void lockMedia(UUID businessId) {
+    /**
+     * Serializes writes per business: media sort-order checks and swaps, branch counts and
+     * the review aggregates all read-then-write and would otherwise race.
+     */
+    void lockListing(UUID businessId) {
         jdbc.query("SELECT id FROM business_listings WHERE id=? FOR UPDATE",
                 (rs, i) -> rs.getObject(1, UUID.class), businessId);
     }

@@ -17,15 +17,22 @@ import com.diasporum.backend.businessdirectory.internal.application.BusinessBran
 import com.diasporum.backend.businessdirectory.internal.application.BusinessDirectoryAdminService;
 import com.diasporum.backend.businessdirectory.internal.application.BusinessDirectoryService;
 import com.diasporum.backend.businessdirectory.internal.application.BusinessEngagementService;
+import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes;
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.BusinessView;
 import com.diasporum.backend.community.internal.application.CommunityService;
+import com.diasporum.backend.identity.IdentityApi;
 import com.diasporum.backend.identity.IdentityTestSupport;
 import com.diasporum.backend.media.internal.infrastructure.integration.storage.StorageClient;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import java.math.BigDecimal;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -755,6 +762,252 @@ class BusinessDirectoryModuleIntegrationTest {
                 + "mime_type,status,size_bytes) VALUES(?,?,'test',?,'BUSINESS','image/png',"
                 + "'READY',10)", id, ownerId, key);
         return id;
+    }
+
+    private BusinessView accountProfile(UUID actor, UUID accountId, String name) {
+        var created = directory.create(actor, new BusinessDirectoryService.CreateCommand(
+                destination, accountId, category, name, "Business-owned directory profile",
+                null, null, null, "COUNTRY", null, null));
+        return directory.publish(actor, created.id());
+    }
+
+    private static boolean listed(DirectoryTypes.DiscoverPage<BusinessView> page, UUID id) {
+        return page.items().stream().anyMatch(b -> b.id().equals(id));
+    }
+
+    private DirectoryTypes.DiscoverPage<BusinessView> everything(UUID viewer) {
+        return directory.discover(viewer, new BusinessDirectoryService.SearchCommand(null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, 50));
+    }
+
+    @Test
+    void profilesOfSuspendedOrClosedAccountsLeaveEveryPublicSurface() {
+        var workspace = accounts.create(owner, "Closing Group");
+        var profile = accountProfile(owner, workspace.id(), "Account Cafe");
+        engagement.save(reviewer, profile.id());
+        assertTrue(listed(everything(reviewer), profile.id()));
+        assertEquals(1, engagement.saved(reviewer, null, 20).items().size());
+
+        jdbc.update("UPDATE business_accounts SET status='SUSPENDED' WHERE id=?", workspace.id());
+        assertFalse(listed(everything(reviewer), profile.id()));
+        assertTrue(engagement.saved(reviewer, null, 20).items().isEmpty());
+        assertThrows(ResponseStatusException.class, () -> directory.detail(reviewer, profile.id()));
+        assertThrows(ResponseStatusException.class,
+                () -> engagement.reviews(reviewer, profile.id(), null, 20));
+        assertThrows(ResponseStatusException.class, () -> directory.contact(reviewer, profile.id()));
+        assertThrows(ResponseStatusException.class,
+                () -> directory.unpublish(owner, profile.id()));
+
+        jdbc.update("UPDATE business_accounts SET status='ACTIVE' WHERE id=?", workspace.id());
+        assertTrue(listed(everything(reviewer), profile.id()));
+
+        accounts.close(owner, workspace.id(), "Winding down");
+        assertFalse(listed(everything(reviewer), profile.id()));
+        assertTrue(engagement.saved(reviewer, null, 20).items().isEmpty());
+        assertThrows(ResponseStatusException.class, () -> directory.detail(reviewer, profile.id()));
+        assertThrows(ResponseStatusException.class, () -> directory.detail(owner, profile.id()));
+    }
+
+    @Test
+    void anyMemberOfTheOwningAccountIsBarredFromReviewingItsBusiness() {
+        var workspace = accounts.create(owner, "Review Group");
+        jdbc.update("INSERT INTO business_account_members(business_account_id,user_id,role_key,"
+                        + "invited_by_user_id,updated_by_user_id,accepted_at)"
+                        + " VALUES(?,?,'LISTING_MANAGER',?,?,now())", workspace.id(), reviewer2,
+                owner, owner);
+        jdbc.update("INSERT INTO business_account_members(business_account_id,user_id,role_key,"
+                        + "invited_by_user_id,updated_by_user_id,accepted_at)"
+                        + " VALUES(?,?,'BILLING_MANAGER',?,?,now())", workspace.id(), outsider,
+                owner, owner);
+        var profile = accountProfile(owner, workspace.id(), "Rated Cafe");
+        for (UUID member : new UUID[]{owner, reviewer2, outsider}) {
+            var error = assertThrows(ResponseStatusException.class,
+                    () -> engagement.createReview(member, profile.id(), 5, "Best in town"));
+            assertEquals("BUSINESS_MANAGER_CANNOT_REVIEW", error.getReason());
+        }
+        assertNotNull(engagement.createReview(reviewer, profile.id(), 4, "Fine"));
+        assertEquals(1, engagement.rating(reviewer, profile.id()).reviewCount());
+    }
+
+    @Test
+    void concurrentReviewsNeverLeaveTheRatingSummaryBehindThePublishedReviews()
+            throws Exception {
+        var business = published(owner, "Busy Restaurant");
+        int raters = 8;
+        var users = new ArrayList<UUID>();
+        for (int i = 0; i < raters; i++) {
+            UUID user = user("bd-rater-" + i);
+            jdbc.update("UPDATE profiles SET origin_country_id=?,current_country_id=?"
+                    + " WHERE id=?", origin, destination, user);
+            users.add(user);
+        }
+        var pool = Executors.newFixedThreadPool(raters);
+        try {
+            var start = new CountDownLatch(1);
+            var futures = new ArrayList<Future<?>>();
+            for (int i = 0; i < raters; i++) {
+                UUID user = users.get(i);
+                int rating = i % 5 + 1;
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    return engagement.createReview(user, business.id(), rating, "Concurrent");
+                }));
+            }
+            start.countDown();
+            for (var future : futures) {
+                future.get(60, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        var summary = engagement.rating(reviewer, business.id());
+        assertEquals(raters, summary.reviewCount());
+        assertEquals(0, summary.averageRating().compareTo(jdbc.queryForObject(
+                "SELECT round(avg(rating)::numeric,2) FROM business_reviews"
+                        + " WHERE business_id=?", BigDecimal.class, business.id())));
+        assertEquals(raters, summary.distribution().values().stream()
+                .mapToInt(Integer::intValue).sum());
+    }
+
+    @Test
+    void editingStillWorksAfterTheCategoryIsDeactivatedAndTheManagerLeftTheAudience() {
+        var created = directory.create(owner, new BusinessDirectoryService.CreateCommand(
+                destination, null, category, "Community Cafe", "Scoped to one community", null,
+                null, null, "COMMUNITY", community, null));
+        directory.publish(owner, created.id());
+        admin.setCategoryActive(administrator, category, false);
+        jdbc.update("UPDATE community_memberships SET status='LEFT',left_at=now()"
+                + " WHERE user_id=? AND community_id=?", owner, community);
+
+        var edited = directory.update(owner, created.id(),
+                new BusinessDirectoryService.UpdateCommand(null, false, null,
+                        "Now with a longer description", "+49 30 7654321", null, null, null,
+                        null, null));
+        assertEquals("Now with a longer description", edited.description());
+        // The same audience sent back unchanged (a full edit form) must not be re-checked either.
+        directory.update(owner, created.id(), new BusinessDirectoryService.UpdateCommand(null,
+                false, null, null, null, null, null, "COMMUNITY", community, null));
+        // Widening or moving the audience still requires membership; so does picking a
+        // deactivated category.
+        assertThrows(ResponseStatusException.class, () -> directory.update(owner, created.id(),
+                new BusinessDirectoryService.UpdateCommand(null, false, null, null, null, null,
+                        null, "SELECTED_COMMUNITIES", null, List.of(community))));
+        var otherCategory = UUID.randomUUID();
+        jdbc.update("INSERT INTO business_categories(id,country_id,name,slug,is_active)"
+                + " VALUES(?,NULL,'Closed','closed',false)", otherCategory);
+        assertThrows(ResponseStatusException.class, () -> directory.update(owner, created.id(),
+                new BusinessDirectoryService.UpdateCommand(otherCategory, false, null, null,
+                        null, null, null, null, null, null)));
+    }
+
+    @Test
+    void branchTimezonesMustBeRegionIdsPostgresUnderstands() {
+        var business = published(owner, "Zone Cafe");
+        for (String bad : new String[]{"+05:00", "GMT+3", "UTC+01:00", "Mars/Base", "Z"}) {
+            var error = assertThrows(ResponseStatusException.class, () -> branches.create(owner,
+                    business.id(), new BusinessBranchService.BranchCommand("Zone", null, null,
+                            true, bad, address("Berlin", 52.5, 13.4))), bad);
+            assertEquals("INVALID_TIMEZONE", error.getReason(), bad);
+        }
+        assertEquals("Africa/Addis_Ababa", branches.create(owner, business.id(),
+                new BusinessBranchService.BranchCommand("Addis", null, null, true,
+                        "Africa/Addis_Ababa", address("Berlin", 52.5, 13.4))).timezone());
+        assertEquals("UTC", branches.create(owner, business.id(),
+                new BusinessBranchService.BranchCommand("Default", null, null, true, null,
+                        address("Berlin", 52.6, 13.5))).timezone());
+    }
+
+    @Test
+    void nonFiniteQueryNumbersAreRejectedInsteadOfReachingPostgis() {
+        var nan = Double.NaN;
+        var coordinates = assertThrows(ResponseStatusException.class,
+                () -> directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                        null, null, null, null, null, null, null, null, null, nan, 13.0, null,
+                        null, null, 20)));
+        assertEquals("INVALID_COORDINATES", coordinates.getReason());
+        var rating = assertThrows(ResponseStatusException.class,
+                () -> directory.discover(reviewer, new BusinessDirectoryService.SearchCommand(
+                        null, null, null, null, null, null, null, nan, null, null, null, null,
+                        null, null, 20)));
+        assertEquals("INVALID_MIN_RATING", rating.getReason());
+    }
+
+    @Test
+    void duplicateCategorySlugIsAConflictNotAServerError() {
+        admin.createCategory(administrator, null, "Bakery", "bakery", null);
+        var error = assertThrows(ResponseStatusException.class,
+                () -> admin.createCategory(administrator, null, "Another Bakery", "bakery", null));
+        assertEquals("CATEGORY_SLUG_EXISTS", error.getReason());
+    }
+
+    @Test
+    void galleryAndBranchCountsAreCapped() {
+        var business = published(owner, "Capped Cafe");
+        for (int i = 0; i < BusinessDirectoryService.MAX_MEDIA; i++) {
+            directory.attachMedia(owner, business.id(),
+                    businessImage(owner, "business/cap-" + i), i, "GALLERY");
+        }
+        var extra = businessImage(owner, "business/cap-extra");
+        var media = assertThrows(ResponseStatusException.class,
+                () -> directory.attachMedia(owner, business.id(), extra, 99, "GALLERY"));
+        assertEquals("BUSINESS_MEDIA_LIMIT", media.getReason());
+        // Re-sending an attached photo (role or order change) is not "one more".
+        UUID attached = directory.media(owner, business.id()).get(0).mediaId();
+        assertEquals("COVER", directory.attachMedia(owner, business.id(), attached, 0, "COVER")
+                .role());
+
+        for (int i = 0; i < BusinessBranchService.MAX_ACTIVE_BRANCHES; i++) {
+            branches.create(owner, business.id(), branch("Branch " + i, 52.0 + i / 1000.0,
+                    13.0 + i / 1000.0, false));
+        }
+        var branch = assertThrows(ResponseStatusException.class, () -> branches.create(owner,
+                business.id(), branch("One too many", 53.0, 14.0, false)));
+        assertEquals("BRANCH_LIMIT_REACHED", branch.getReason());
+    }
+
+    @Test
+    void erasingAUserTakesTheirPersonalDirectoryFootprintOffline() {
+        var mine = published(owner, "Erased Owner Cafe");
+        var other = published(reviewer2, "Neighbour Cafe");
+        engagement.createReview(reviewer, mine.id(), 5, "Loved it");
+        engagement.createReview(reviewer, other.id(), 2, "Not great");
+        engagement.save(reviewer, mine.id());
+        assertEquals(1, engagement.rating(outsider, other.id()).reviewCount());
+
+        ctx.publishEvent(new IdentityApi.AccountErasedEvent(reviewer));
+        assertEquals(0, engagement.rating(outsider, other.id()).reviewCount());
+        assertNull(engagement.rating(outsider, other.id()).averageRating());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM business_saves WHERE user_id=?",
+                Integer.class, reviewer));
+
+        ctx.publishEvent(new IdentityApi.AccountErasedEvent(owner));
+        assertFalse(listed(everything(outsider), mine.id()));
+        assertTrue(listed(everything(outsider), other.id()));
+        assertEquals("DELETED", jdbc.queryForObject(
+                "SELECT status::text FROM business_listings WHERE id=?", String.class, mine.id()));
+    }
+
+    @Test
+    void openingStatusIsReturnedOnDetailSavedAndManagedReadsToo() {
+        var business = published(owner, "Always Shut Cafe");
+        var location = branches.create(owner, business.id(),
+                branch("Main", 52.52, 13.405, true));
+        branches.replaceHours(owner, business.id(), location.id(), List.of(
+                new BusinessBranchService.HourCommand(1, null, null, true),
+                new BusinessBranchService.HourCommand(2, null, null, true),
+                new BusinessBranchService.HourCommand(3, null, null, true),
+                new BusinessBranchService.HourCommand(4, null, null, true),
+                new BusinessBranchService.HourCommand(5, null, null, true),
+                new BusinessBranchService.HourCommand(6, null, null, true),
+                new BusinessBranchService.HourCommand(7, null, null, true)));
+        engagement.save(reviewer, business.id());
+        assertEquals(Boolean.FALSE, directory.detail(reviewer, business.id()).openNow());
+        assertEquals(Boolean.FALSE, engagement.saved(reviewer, null, 20).items().get(0).openNow());
+        assertEquals(Boolean.FALSE, directory.managed(owner, null, null, 20).items().get(0)
+                .openNow());
+        // No branch hours on file stays null instead of guessing.
+        var plain = published(owner, "No Hours Cafe");
+        assertNull(directory.detail(reviewer, plain.id()).openNow());
     }
 
     @Test
