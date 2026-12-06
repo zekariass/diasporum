@@ -35,7 +35,10 @@ import type { AdSlot } from "../types/ads-types";
 import { adDestination, logoUrl, primaryImageUrl } from "../utils/ad-destination";
 import { AppAlert } from "@/shared/components/app-alert";
 import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
-import { LanguagePickerSheet } from "@/features/feed/components/language-picker-sheet";
+import {
+  TranslationSheet,
+  TranslationStatus,
+} from "@/features/feed/components/translation-status";
 import { usePostTranslation } from "@/features/feed/hooks/use-post-translation";
 import { SponsoredPostActions } from "./sponsored-post-actions";
 import { TextStyles } from "@/shared/theme/text-styles";
@@ -246,28 +249,7 @@ function SponsoredPostSlot({ slot, onPress, style }: SlotProps) {
         {tx.shownBody ? (
           <ThemedText style={styles.postText}>{tx.shownBody}</ThemedText>
         ) : null}
-        {tx.translation ? (
-          <Pressable
-            onPress={tx.toggleOriginal}
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel={
-              tx.showOriginal
-                ? `Show ${tx.languageName} translation`
-                : "Show original post"
-            }
-            style={styles.txCaption}
-          >
-            <Ionicons name="language" size={13} color={theme.textSecondary} />
-            <ThemedText
-              style={[styles.txCaptionText, { color: theme.textSecondary }]}
-            >
-              {tx.showOriginal
-                ? `Show ${tx.languageName} translation`
-                : `Translated to ${tx.languageName} · Show original`}
-            </ThemedText>
-          </Pressable>
-        ) : null}
+        <TranslationStatus tx={tx} />
 
         {image ? (
           <Pressable
@@ -357,15 +339,7 @@ function SponsoredPostSlot({ slot, onPress, style }: SlotProps) {
           <SponsoredPostActions
             postId={engagementPostId}
             variant="post"
-            translate={
-              slot.primaryText
-                ? {
-                    onPress: tx.openSheet,
-                    active: !!tx.translation && !tx.showOriginal,
-                    disabled: tx.busy,
-                  }
-                : undefined
-            }
+            translate={slot.primaryText ? tx : undefined}
           />
         ) : (
           // A creative with no backing post has nothing to like, reply to or
@@ -381,17 +355,7 @@ function SponsoredPostSlot({ slot, onPress, style }: SlotProps) {
           </View>
         )}
 
-        <LanguagePickerSheet
-          visible={tx.sheetOpen}
-          languages={tx.languages ?? []}
-          selectedCode={tx.selected}
-          onSelect={tx.select}
-          onClose={tx.closeSheet}
-          loading={tx.listLoading}
-          error={tx.listError}
-          onRetry={tx.loadLanguages}
-        />
-        <AppAlert {...tx.alertProps} />
+        <TranslationSheet tx={tx} />
         <AppAlert
           visible={menuOpen}
           title="Sponsored"
@@ -491,28 +455,7 @@ function SponsoredCardSlot({ slot, onPress, style }: SlotProps) {
           {tx.shownBody}
         </ThemedText>
       ) : null}
-      {tx.translation ? (
-        <Pressable
-          onPress={tx.toggleOriginal}
-          hitSlop={6}
-          accessibilityRole="button"
-          accessibilityLabel={
-            tx.showOriginal
-              ? `Show ${tx.languageName} translation`
-              : "Show original post"
-          }
-          style={[styles.txCaption, styles.txCaptionCard]}
-        >
-          <Ionicons name="language" size={13} color={theme.textSecondary} />
-          <ThemedText
-            style={[styles.txCaptionText, { color: theme.textSecondary }]}
-          >
-            {tx.showOriginal
-              ? `Show ${tx.languageName} translation`
-              : `Translated to ${tx.languageName} · Show original`}
-          </ThemedText>
-        </Pressable>
-      ) : null}
+      <TranslationStatus tx={tx} style={styles.statusCard} />
 
       {image ? (
         <View
@@ -575,29 +518,11 @@ function SponsoredCardSlot({ slot, onPress, style }: SlotProps) {
       {engagementPostId ? (
         <SponsoredPostActions
           postId={engagementPostId}
-          translate={
-            slot.primaryText
-              ? {
-                  onPress: tx.openSheet,
-                  active: !!tx.translation && !tx.showOriginal,
-                  disabled: tx.busy,
-                }
-              : undefined
-          }
+          translate={slot.primaryText ? tx : undefined}
         />
       ) : null}
       {!image && !showFooter && !engagementPostId ? <View style={styles.endSpacer} /> : null}
-      <LanguagePickerSheet
-        visible={tx.sheetOpen}
-        languages={tx.languages ?? []}
-        selectedCode={tx.selected}
-        onSelect={tx.select}
-        onClose={tx.closeSheet}
-        loading={tx.listLoading}
-        error={tx.listError}
-        onRetry={tx.loadLanguages}
-      />
-      <AppAlert {...tx.alertProps} />
+      <TranslationSheet tx={tx} />
     </Pressable>
   );
 }
@@ -707,15 +632,7 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.md,
   },
   destinationCopy: { flex: 1, minWidth: 0, gap: 2 },
-  txCaption: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    marginTop: 4,
-    alignSelf: "flex-start",
-  },
-  txCaptionCard: { paddingHorizontal: Spacing.two + Spacing.one },
-  txCaptionText: { fontSize: 12, fontWeight: "600", lineHeight: 16 },
+  statusCard: { paddingHorizontal: Spacing.two + Spacing.one },
   ctaButton: {
     alignItems: "center",
     justifyContent: "center",
