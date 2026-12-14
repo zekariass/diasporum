@@ -89,10 +89,14 @@ public class MarketplaceFinanceAdminService {
         out.put("failedRefunds", jdbc.queryForList("SELECT id,payment_id,seller_order_id,currency_code::text AS currency,"
                 + "amount_minor,failure_code,updated_at FROM marketplace_refunds WHERE status='FAILED' "
                 + "OR transfer_reversal_status='FAILED' OR (status='PENDING' AND provider_refund_id IS NULL "
-                + "AND created_at<now()-interval '20 hours') ORDER BY updated_at DESC LIMIT 200"));
+                + "AND created_at<now()-interval '20 hours') OR (transfer_reversal_status='PENDING' "
+                + "AND transfer_reversal_amount_minor IS NOT NULL AND created_at<now()-interval '20 hours') "
+                + "ORDER BY updated_at DESC LIMIT 200"));
+        // Reversals still unknown after the provider's retry window need a person too.
         out.put("failedChargebackRecoveries", jdbc.queryForList("SELECT ca.id,ca.dispute_id,ca.seller_order_id,"
                 + "ca.marketplace_seller_id AS seller_id,ca.currency_code::text AS currency,ca.seller_share_minor,"
                 + "ca.updated_at FROM marketplace_chargeback_allocations ca WHERE ca.transfer_reversal_status='FAILED' "
+                + "OR (ca.transfer_reversal_status='PENDING' AND ca.resolved_at<now()-interval '20 hours') "
                 + "ORDER BY ca.updated_at DESC LIMIT 200"));
         out.put("sellerReceivables",jdbc.queryForList("SELECT e.seller_id,e.currency_code::text AS currency,"
                 + "sum(CASE e.entry_side WHEN 'CREDIT' THEN e.amount_minor ELSE -e.amount_minor END) AS available_minor "

@@ -7979,8 +7979,10 @@ CREATE TABLE public.marketplace_chargeback_allocations (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     resolved_at timestamp with time zone,
+    transfer_reversal_amount_minor bigint,
     CONSTRAINT ck_marketplace_chargeback_allocations_resolved CHECK (((status = 'HELD'::text) = (resolved_at IS NULL))),
-    CONSTRAINT marketplace_chargeback_allocatio_transfer_reversal_status_check CHECK ((transfer_reversal_status = ANY (ARRAY['NOT_REQUIRED'::text, 'SUCCEEDED'::text, 'FAILED'::text]))),
+    CONSTRAINT ck_marketplace_chargeback_allocations_reversal_status CHECK ((transfer_reversal_status = ANY (ARRAY['NOT_REQUIRED'::text, 'PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text]))),
+    CONSTRAINT marketplace_chargeback_alloc_transfer_reversal_amount_min_check CHECK (((transfer_reversal_amount_minor IS NULL) OR (transfer_reversal_amount_minor > 0))),
     CONSTRAINT marketplace_chargeback_allocations_allocated_amount_minor_check CHECK ((allocated_amount_minor >= 0)),
     CONSTRAINT marketplace_chargeback_allocations_check CHECK (((seller_share_minor >= 0) AND (seller_share_minor <= allocated_amount_minor))),
     CONSTRAINT marketplace_chargeback_allocations_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
@@ -8493,6 +8495,7 @@ CREATE TABLE public.marketplace_refunds (
     seller_share_minor bigint,
     failure_code text,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    transfer_reversal_amount_minor bigint,
     CONSTRAINT ck_marketplace_refunds_item_needs_seller_order CHECK (((order_item_id IS NULL) OR (seller_order_id IS NOT NULL))),
     CONSTRAINT ck_marketplace_refunds_shares CHECK (((seller_share_minor IS NULL) OR ((seller_share_minor + commission_reversal_minor) = amount_minor))),
     CONSTRAINT marketplace_refunds_amount_minor_check CHECK ((amount_minor > 0)),
@@ -8500,6 +8503,7 @@ CREATE TABLE public.marketplace_refunds (
     CONSTRAINT marketplace_refunds_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT marketplace_refunds_seller_share_minor_check CHECK (((seller_share_minor IS NULL) OR (seller_share_minor >= 0))),
     CONSTRAINT marketplace_refunds_status_check CHECK ((status = ANY (ARRAY['REQUESTED'::text, 'PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'CANCELLED'::text]))),
+    CONSTRAINT marketplace_refunds_transfer_reversal_amount_minor_check CHECK (((transfer_reversal_amount_minor IS NULL) OR (transfer_reversal_amount_minor > 0))),
     CONSTRAINT marketplace_refunds_transfer_reversal_status_check CHECK (((transfer_reversal_status IS NULL) OR (transfer_reversal_status = ANY (ARRAY['NOT_REQUIRED'::text, 'PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text]))))
 );
 
@@ -18415,6 +18419,13 @@ CREATE INDEX ix_marketplace_chargeback_allocations_seller_order ON public.market
 
 
 --
+-- Name: ix_marketplace_chargeback_allocations_uncertain_reversal; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_marketplace_chargeback_allocations_uncertain_reversal ON public.marketplace_chargeback_allocations USING btree (resolved_at) WHERE (transfer_reversal_status = 'PENDING'::text);
+
+
+--
 -- Name: ix_marketplace_collection_routes_account; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -18748,6 +18759,13 @@ CREATE INDEX ix_marketplace_refunds_payment ON public.marketplace_refunds USING 
 --
 
 CREATE INDEX ix_marketplace_refunds_seller_order ON public.marketplace_refunds USING btree (seller_order_id) WHERE (seller_order_id IS NOT NULL);
+
+
+--
+-- Name: ix_marketplace_refunds_uncertain_reversal; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_marketplace_refunds_uncertain_reversal ON public.marketplace_refunds USING btree (created_at) WHERE ((transfer_reversal_status = 'PENDING'::text) AND (transfer_reversal_amount_minor IS NOT NULL));
 
 
 --

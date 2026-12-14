@@ -240,6 +240,9 @@ public class StripePaymentProvider implements PaymentProvider {
             return new TransferResult(str(reversal.get("id")), "SUCCEEDED", null);
         } catch (ProviderException e) {
             return new TransferResult(null, "FAILED", transferFailureCode(e));
+        } catch (ResponseStatusException e) {
+            // Transport error: Stripe may have executed it; the caller resends with the same key.
+            return new TransferResult(null, "FAILED", StripeErrors.UNCERTAIN);
         }
     }
 

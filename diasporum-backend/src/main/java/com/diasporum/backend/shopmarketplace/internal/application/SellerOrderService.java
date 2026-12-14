@@ -248,8 +248,9 @@ public class SellerOrderService {
         if (so == null) {
             throw notFound("SELLER_ORDER_NOT_FOUND");
         }
+        // A parcel that failed, came back or was lost does not stop the seller cancelling and refunding.
         boolean shipped = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM shipments WHERE seller_order_id=? "
-                + "AND status NOT IN ('CANCELLED','FAILED'))", Boolean.class, sellerOrderId);
+                + "AND status NOT IN " + UNDELIVERABLE + ")", Boolean.class, sellerOrderId);
         if (shipped || !Set.of("PLACED", "ACCEPTED", "PROCESSING").contains(so[0])) {
             throw conflict("SELLER_ORDER_NOT_CANCELLABLE");
         }
@@ -302,7 +303,8 @@ public class SellerOrderService {
             }
             Integer remaining = jdbc.query("SELECT oi.quantity-COALESCE((SELECT sum(si.quantity) FROM shipment_items si "
                     + "JOIN shipments sh ON sh.id=si.shipment_id WHERE si.order_item_id=oi.id "
-                    + "AND sh.status<>'CANCELLED'),0) FROM order_items oi WHERE oi.id=? AND oi.seller_order_id=?",
+                    + "AND sh.status NOT IN " + UNDELIVERABLE + "),0) FROM order_items oi WHERE oi.id=? "
+                    + "AND oi.seller_order_id=?",
                     rs -> rs.next() ? rs.getInt(1) : null, line.orderItemId(), sellerOrderId);
             if (remaining == null) {
                 throw notFound("ORDER_ITEM_NOT_FOUND");
@@ -602,10 +604,26 @@ public class SellerOrderService {
         return detail(actor, shopId, sellerOrderId);
     }
 
+    /**
+     * Shipment states in which the parcel will not reach the buyer. Its items count as unshipped
+     * again (the seller can reship them, or cancel and refund), and it never counts as delivered.
+     */
+    static final String UNDELIVERABLE = "('CANCELLED','FAILED','RETURNED_TO_SENDER','LOST')";
+
+    /**
+     * Derives the seller order's fulfilment state from its shipments. The order becomes DELIVERED
+     * only when every item is in a live shipment and every live shipment was delivered as confirmed
+     * by a carrier integration; that starts the short payout hold. A delivery the seller reported
+     * on an untracked shipment leaves the order DISPATCHED: it is settled by the buyer's
+     * confirmation or by the longer untracked auto-confirm window. When parcels fail, are returned
+     * or are lost, their items are unshipped again and the order goes back to PARTIALLY_DISPATCHED
+     * or PROCESSING with its dispatch clock cleared, so no payout runs until it is reshipped,
+     * delivered and confirmed (the buyer can open a case meanwhile).
+     */
     private void refreshDispatchState(UUID sellerOrderId) {
         Integer unshipped = jdbc.queryForObject("SELECT COALESCE(sum(oi.quantity),0)-COALESCE((SELECT sum(si.quantity) "
                 + "FROM shipment_items si JOIN shipments sh ON sh.id=si.shipment_id WHERE si.order_item_id IN "
-                + "(SELECT id FROM order_items WHERE seller_order_id=?) AND sh.status NOT IN ('CANCELLED','FAILED')),0) "
+                + "(SELECT id FROM order_items WHERE seller_order_id=?) AND sh.status NOT IN " + UNDELIVERABLE + "),0) "
                 + "FROM order_items oi WHERE oi.seller_order_id=?", Integer.class, sellerOrderId, sellerOrderId);
         boolean anyShipped = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM shipments WHERE seller_order_id=? "
                 + "AND status IN ('IN_TRANSIT','OUT_FOR_DELIVERY','DELIVERED'))", Boolean.class, sellerOrderId);
@@ -614,15 +632,18 @@ public class SellerOrderService {
             return;
         }
         if (unshipped != null && unshipped <= 0) {
-            String next = jdbc.queryForObject("SELECT NOT EXISTS(SELECT 1 FROM shipments WHERE seller_order_id=? "
-                    + "AND status NOT IN ('DELIVERED','CANCELLED','FAILED','RETURNED_TO_SENDER'))",
-                    Boolean.class, sellerOrderId) ? "DELIVERED" : "DISPATCHED";
+            boolean carrierDelivered = jdbc.queryForObject("SELECT NOT EXISTS(SELECT 1 FROM shipments "
+                    + "WHERE seller_order_id=? AND status NOT IN " + UNDELIVERABLE + " AND (status<>'DELIVERED' "
+                    + "OR provider_key IS DISTINCT FROM 'SHIPPO'))", Boolean.class, sellerOrderId);
+            String next = carrierDelivered ? "DELIVERED" : "DISPATCHED";
             jdbc.update("UPDATE seller_orders SET status=?,dispatched_at=COALESCE(dispatched_at,now()),"
                     + "delivered_at=CASE WHEN ?='DELIVERED' THEN now() ELSE delivered_at END,updated_at=now() WHERE id=?",
                     next, next, sellerOrderId);
-        } else if (anyShipped) {
-            jdbc.update("UPDATE seller_orders SET status='PARTIALLY_DISPATCHED',updated_at=now() WHERE id=?",
-                    sellerOrderId);
+        } else if (anyShipped || Set.of("PARTIALLY_DISPATCHED", "DISPATCHED").contains(current)) {
+            // Not everything is on its way (any more): no dispatch clock, so nothing is released.
+            jdbc.update("UPDATE seller_orders SET status=?,dispatched_at=NULL,funds_release_eligible_at=NULL,"
+                    + "updated_at=now() WHERE id=? AND delivered_at IS NULL", anyShipped ? "PARTIALLY_DISPATCHED"
+                            : "PROCESSING", sellerOrderId);
         }
         jdbc.update("INSERT INTO seller_order_status_history(seller_order_id,from_status,to_status) "
                 + "SELECT ?,?,status FROM seller_orders WHERE id=? AND status<>?", sellerOrderId, current,
@@ -647,11 +668,14 @@ public class SellerOrderService {
         jdbc.update("INSERT INTO shipping_tracking_events(shipment_id,provider_key,provider_event_id,event_code,"
                 + "description,occurred_at) VALUES(?,'MANUAL',?,?,?,now())", shipmentId,
                 "manual-" + UUID.randomUUID(), code, description == null ? code : description);
+        // A seller-reported DELIVERED marks the parcel only: refreshDispatchState keeps the seller
+        // order DISPATCHED until the buyer confirms or the untracked auto-confirm window passes.
         String mapped = switch (code) {
             case "IN_TRANSIT" -> "IN_TRANSIT";
             case "OUT_FOR_DELIVERY" -> "OUT_FOR_DELIVERY";
             case "DELIVERED" -> "DELIVERED";
-            case "RETURNED" -> "RETURNED_TO_SENDER";
+            case "RETURNED", "RETURNED_TO_SENDER" -> "RETURNED_TO_SENDER";
+            case "FAILED", "FAILURE" -> "FAILED";
             case "LOST" -> "LOST";
             default -> null;
         };
@@ -665,8 +689,8 @@ public class SellerOrderService {
                 UUID customer = jdbc.queryForObject("SELECT o.customer_user_id FROM orders o JOIN seller_orders so "
                         + "ON so.order_id=o.id WHERE so.id=?", UUID.class, sellerOrderId);
                 support.notify(customer, "MARKETPLACE_SHIPMENT_UPDATE", "Order delivered",
-                        "Your order was delivered.", "SHOP_ORDER", parentOrderId(sellerOrderId),
-                        "delivered:" + shipmentId);
+                        "The seller says your order was delivered. Please confirm once you have received it.",
+                        "SHOP_ORDER", parentOrderId(sellerOrderId), "delivered:" + shipmentId);
             }
         }
         return orders.shipments(List.of(sellerOrderId)).getOrDefault(sellerOrderId, List.of()).stream()
@@ -698,7 +722,10 @@ public class SellerOrderService {
             case "TRANSIT" -> "IN_TRANSIT";
             case "DELIVERED" -> "DELIVERED";
             case "OUT_FOR_DELIVERY" -> "OUT_FOR_DELIVERY";
-            case "FAILURE", "RETURNED", "RETURNED_TO_SENDER" -> "RETURNED_TO_SENDER";
+            // Shippo FAILURE: not delivered (lost, damaged, undeliverable); RETURNED: on its way back.
+            // Neither counts as delivered, and their items can be reshipped.
+            case "FAILURE" -> "FAILED";
+            case "RETURNED", "RETURNED_TO_SENDER" -> "RETURNED_TO_SENDER";
             case "UNKNOWN" -> null;
             default -> null;
         };

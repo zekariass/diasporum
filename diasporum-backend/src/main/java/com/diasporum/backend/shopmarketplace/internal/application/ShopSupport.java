@@ -25,6 +25,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
@@ -38,13 +43,17 @@ public class ShopSupport {
     private final IdentityApi identity;
     private final MediaApi media;
     private final NotificationsApi notifications;
+    /** Each notification in its own transaction (also when sent from afterCommit). */
+    private final TransactionTemplate notificationTx;
 
     public ShopSupport(JdbcTemplate jdbc, IdentityApi identity, MediaApi media,
-            NotificationsApi notifications) {
+            NotificationsApi notifications, PlatformTransactionManager transactionManager) {
         this.jdbc = jdbc;
         this.identity = identity;
         this.media = media;
         this.notifications = notifications;
+        this.notificationTx = new TransactionTemplate(transactionManager);
+        this.notificationTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     public JdbcTemplate jdbc() {
@@ -100,15 +109,35 @@ public class ShopSupport {
         }
     }
 
+    /**
+     * Sends a notification once the caller's work is safe. Inside a transaction it is sent after
+     * commit (and not at all on rollback), each in its own transaction, so a failing notification
+     * can never mark the caller's transaction rollback-only — for example after a provider refund
+     * has already gone out. Without a transaction it is sent at once. Failures are only logged.
+     */
     public void notify(UUID recipient, String type, String title, String body, String targetType,
             UUID targetId, String dedupeKey) {
         if (recipient == null) {
             return;
         }
-        try {
-            notifications.notify(recipient, type, title, body, targetType, targetId, dedupeKey);
-        } catch (RuntimeException e) {
-            log.warn("marketplace notification {} failed: {}", type, e.getMessage());
+        Runnable send = () -> {
+            try {
+                notificationTx.executeWithoutResult(s -> notifications.notify(recipient, type, title, body,
+                        targetType, targetId, dedupeKey));
+            } catch (RuntimeException e) {
+                log.warn("marketplace notification {} failed: {}", type, e.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    send.run();
+                }
+            });
+        } else {
+            send.run();
         }
     }
 

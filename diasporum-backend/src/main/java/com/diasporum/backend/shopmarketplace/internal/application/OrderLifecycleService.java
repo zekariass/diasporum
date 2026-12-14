@@ -88,11 +88,27 @@ public class OrderLifecycleService {
      * integration, the longer untracked window otherwise (PAY-P2-16).
      */
     static final String AUTO_CONFIRM_DAYS_SQL = "(CASE WHEN EXISTS(SELECT 1 FROM shipments sh "
-            + "WHERE sh.seller_order_id=so.id AND sh.shipment_type='OUTBOUND' AND sh.status<>'CANCELLED') "
+            + "WHERE sh.seller_order_id=so.id AND sh.shipment_type='OUTBOUND' AND sh.status NOT IN "
+            + SellerOrderService.UNDELIVERABLE + ") "
             + "AND NOT EXISTS(SELECT 1 FROM shipments sh WHERE sh.seller_order_id=so.id "
-            + "AND sh.shipment_type='OUTBOUND' AND sh.status<>'CANCELLED' AND (sh.provider_key IS NULL "
+            + "AND sh.shipment_type='OUTBOUND' AND sh.status NOT IN " + SellerOrderService.UNDELIVERABLE
+            + " AND (sh.provider_key IS NULL "
             + "OR sh.provider_key='MANUAL' OR sh.tracking_number IS NULL)) THEN m.auto_confirm_delivery_days "
             + "ELSE m.untracked_auto_confirm_days END)";
+
+    /**
+     * The seller of seller order {@code alias} may be paid: the seller is ACTIVE and the shop not
+     * SUSPENDED. Otherwise release, payout queueing and transfers wait (nothing is cancelled) and
+     * resume through the normal jobs once the seller is reinstated.
+     */
+    static String sellerPayable(String alias) {
+        return "EXISTS(SELECT 1 FROM marketplace_sellers pms JOIN shops pss ON pss.seller_id=pms.id WHERE pms.id="
+                + alias + ".seller_id AND pss.id=" + alias + ".shop_id AND pms.status='ACTIVE' "
+                + "AND pss.status<>'SUSPENDED')";
+    }
+
+    /** Blocked-payout reason while the seller (or the shop) is not allowed to be paid. */
+    static final String SELLER_NOT_PAYABLE = "SELLER_NOT_ACTIVE";
 
     /** The only seller-order status a delivery can be confirmed from (everything has shipped). */
     static final String DELIVERY_CONFIRMABLE = "DISPATCHED";
@@ -373,8 +389,10 @@ public class OrderLifecycleService {
         // An open dispute keeps the earnings held until resolved: a buyer case linked to the seller
         // order, or a chargeback on the order's payment (PAY-P1-4), which holds every seller order
         // that payment funded.
+        // A suspended or restricted seller's earnings stay held until reinstated.
         String due = "funds_released_at IS NULL AND funds_release_eligible_at<=now() "
-                + "AND status NOT IN ('PAYMENT_PENDING','CANCELLED') AND NOT EXISTS(SELECT 1 FROM marketplace_disputes d "
+                + "AND status NOT IN ('PAYMENT_PENDING','CANCELLED') AND " + sellerPayable("seller_orders")
+                + " AND NOT EXISTS(SELECT 1 FROM marketplace_disputes d "
                 + "WHERE d.status IN ('OPEN','NEEDS_RESPONSE','UNDER_REVIEW') AND (d.seller_order_id=seller_orders.id "
                 + "OR (d.seller_order_id IS NULL AND d.payment_id IN (SELECT mp.id FROM marketplace_payments mp "
                 + "WHERE mp.order_id=seller_orders.order_id))))";
@@ -534,7 +552,12 @@ public class OrderLifecycleService {
         if (due <= 0) {
             return;
         }
-        PayoutResolution route = payment[2] == null
+        // A suspended seller's payout waits as a visible BLOCKED payout; retryBlockedPayouts queues it
+        // once the seller is reinstated.
+        boolean sellerPayable = Boolean.TRUE.equals(jdbc.queryForObject("SELECT " + sellerPayable("so")
+                + " FROM seller_orders so WHERE so.id=?", Boolean.class, sellerOrderId));
+        PayoutResolution route = !sellerPayable ? PayoutResolution.blocked(SELLER_NOT_PAYABLE)
+                : payment[2] == null
                 ? PayoutResolution.blocked("PAYMENT_HAS_NO_COLLECTION_ROUTE")
                 : payments.resolvePayout(new PayeeRef(PaymentsApi.PAYEE_MARKETPLACE_SELLER, sellerId, (UUID) so[7]),
                         (UUID) payment[2], currency, due);
@@ -580,6 +603,9 @@ public class OrderLifecycleService {
         jdbc.update("INSERT INTO marketplace_payout_items(payout_id,seller_order_id,amount_minor) VALUES(?,?,?) "
                 + "ON CONFLICT (payout_id,seller_order_id) DO UPDATE SET amount_minor=EXCLUDED.amount_minor",
                 payoutId, sellerOrderId, due);
+        if (SELLER_NOT_PAYABLE.equals(reason)) {
+            return; // nothing the seller can fix in their payout settings
+        }
         for (UUID recipient : policy.sellerRecipients(sellerId)) {
             support.notify(recipient, "MARKETPLACE_ACCOUNT_ACTION_REQUIRED", "Payout on hold",
                     "Earnings are ready but cannot be paid out yet. Check your payout settings.", "SHOP", null,
@@ -629,7 +655,7 @@ public class OrderLifecycleService {
                     + "WHERE id=?", refundId);
             return; // stays visible to admins via the FAILED refund + settled payment on a cancelled order
         }
-        RefundResult result = paymentProvider.refund("refund-" + key, paymentIntent, amount, "duplicate");
+        RefundResult result = sendRefund(paymentProvider, "refund-" + key, paymentIntent, amount, "duplicate");
         boolean uncertain = uncertain(result);
         boolean ok = "SUCCEEDED".equals(result.status()) || "PENDING".equals(result.status()) || uncertain;
         jdbc.update("UPDATE marketplace_refunds SET provider_refund_id=?,status=?,failure_code=?,processed_at=now(),"
@@ -876,7 +902,7 @@ public class OrderLifecycleService {
         if (paymentProvider == null) {
             throw conflict("PAYMENT_PROVIDER_UNAVAILABLE"); // rolls back the REQUESTED row; nothing was sent
         }
-        RefundResult result = paymentProvider.refund("refund-" + logicalKey, (String) payment[1], amountMinor,
+        RefundResult result = sendRefund(paymentProvider, "refund-" + logicalKey, (String) payment[1], amountMinor,
                 "requested_by_customer");
         boolean uncertain = uncertain(result);
         if (!"SUCCEEDED".equals(result.status()) && !"PENDING".equals(result.status()) && !uncertain) {
@@ -897,10 +923,10 @@ public class OrderLifecycleService {
                 List.of(Entry.seller(sellerAccount, "DEBIT", sellerId, sellerShare), Entry.debit(COMMISSION, commissionShare),
                         Entry.credit(CASH, amountMinor)));
 
-        String reversalStatus = applySellerShareToTransfer(refundId.toString(), "refund-" + refundId,
+        Reversal reversal = applySellerShareToTransfer(refundId.toString(), "refund-" + refundId,
                 "refund " + refundId, logicalKey, sellerOrderId, paymentId, sellerId, orderId, currency, sellerShare);
-        jdbc.update("UPDATE marketplace_refunds SET transfer_reversal_status=?,updated_at=now() WHERE id=?",
-                reversalStatus, refundId);
+        jdbc.update("UPDATE marketplace_refunds SET transfer_reversal_status=?,transfer_reversal_amount_minor=?,"
+                + "updated_at=now() WHERE id=?", reversal.status(), reversal.amountOrNull(), refundId);
 
         long totalRefunded = alreadyRefunded + amountMinor;
         String refundStatus = totalRefunded >= gross ? "REFUNDED" : "PARTIALLY_REFUNDED";
@@ -936,15 +962,18 @@ public class OrderLifecycleService {
      * @param ref ledger key suffix of the reversal ({@code reversal-<ref>})
      * @param cause reservation-release cause for a reduced unsent transfer
      * @param label human description ("refund …", "chargeback …")
-     * @return NOT_REQUIRED, SUCCEEDED or FAILED (the seller then has a receivable)
+     * @return the reversal: NOT_REQUIRED, SUCCEEDED, PENDING (outcome unknown; resent by
+     *     {@link #retryUncertainReversals()} with the same key and amount) or FAILED (the seller then
+     *     has a receivable), with the amount sent to the provider (0 when nothing was sent)
      */
-    private String applySellerShareToTransfer(String ref, String cause, String label, String logicalKey,
+    private Reversal applySellerShareToTransfer(String ref, String cause, String label, String logicalKey,
             UUID sellerOrderId, UUID paymentId, UUID sellerId, UUID orderId, String currency, long sellerShare) {
         Object[] transfer = jdbc.query("SELECT id,transfer_amount_minor,reversed_amount_minor,provider_transfer_id,status,"
                 + "adjustment_amount_minor,ledger_reserved FROM seller_transfers WHERE seller_order_id=? AND payment_id=? "
                 + "FOR UPDATE", rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getLong(2), rs.getLong(3),
                         rs.getString(4), rs.getString(5), rs.getLong(6), rs.getBoolean(7)} : null, sellerOrderId, paymentId);
         String reversalStatus = "NOT_REQUIRED";
+        long reversalAmount = 0;
         if (transfer != null && sellerShare > 0) {
             UUID transferId = (UUID) transfer[0];
             long transferAmount = (Long) transfer[1];
@@ -966,27 +995,124 @@ public class OrderLifecycleService {
                 long reversal = Math.min(sellerShare, transferAmount - reversed);
                 if (reversal > 0) {
                     PaymentProvider collector = providers.availableForPayment(paymentId);
-                    TransferResult r = collector == null ? new TransferResult(null, "FAILED", "PROVIDER_UNAVAILABLE")
-                            : collector.reverseTransfer("reversal-" + logicalKey, providerTransferId, reversal);
-                    if ("SUCCEEDED".equals(r.status())) {
-                        long newReversed = reversed + reversal;
-                        jdbc.update("UPDATE seller_transfers SET reversed_amount_minor=?,status=?,updated_at=now() "
-                                + "WHERE id=?", newReversed, newReversed >= transferAmount ? "REVERSED"
-                                : "PARTIALLY_REVERSED", transferId);
-                        ledger.post("TRANSFER_REVERSAL", "reversal-" + ref, orderId, sellerOrderId, paymentId,
-                                currency, "Transfer reversal for " + label,
-                                List.of(Entry.debit(CASH, reversal), Entry.seller("CREDIT", sellerId, reversal)));
-                        reversalStatus = "SUCCEEDED";
-                    } else {
-                        // Seller now owes the platform (negative SELLER.PAYABLE); surfaced to admins.
-                        log.warn("Transfer reversal failed for {} ({}); seller {} has a receivable",
-                                label, r.failureCode(), sellerId);
-                        reversalStatus = "FAILED";
-                    }
+                    reversalStatus = collector == null ? "FAILED" : sendReversal(collector, "reversal-" + logicalKey,
+                            transferId, providerTransferId, reversal, ref, label, orderId, sellerOrderId, paymentId,
+                            sellerId, currency);
+                    reversalAmount = collector == null ? 0 : reversal;
                 }
             }
         }
-        return reversalStatus;
+        return new Reversal(reversalStatus, reversalAmount);
+    }
+
+    /** Outcome of reversing a seller share from a sent transfer; {@code amount} is what was sent. */
+    private record Reversal(String status, long amount) {
+        Long amountOrNull() {
+            return amount > 0 ? amount : null;
+        }
+    }
+
+    /**
+     * Asks the collecting provider to reverse {@code amount} of a sent transfer and books it when it
+     * succeeds. A transport error or a 409/429/5xx answer leaves the outcome unknown: nothing is
+     * booked (the seller share stays a receivable) and PENDING is returned, so the reversal is resent
+     * with the same key and amount; it never propagates and never rolls back the caller's work.
+     *
+     * @return SUCCEEDED, PENDING or FAILED
+     */
+    private String sendReversal(PaymentProvider collector, String key, UUID transferId, String providerTransferId,
+            long amount, String ref, String label, UUID orderId, UUID sellerOrderId, UUID paymentId, UUID sellerId,
+            String currency) {
+        TransferResult r;
+        try {
+            r = collector.reverseTransfer(key, providerTransferId, amount);
+        } catch (RuntimeException e) {
+            log.warn("Transfer reversal for {} outcome uncertain: {}", label, e.toString());
+            r = new TransferResult(null, "FAILED", StripeErrors.UNCERTAIN);
+        }
+        if ("SUCCEEDED".equals(r.status())) {
+            jdbc.update("UPDATE seller_transfers SET reversed_amount_minor=reversed_amount_minor+?,status=CASE WHEN "
+                    + "reversed_amount_minor+?>=transfer_amount_minor THEN 'REVERSED' ELSE 'PARTIALLY_REVERSED' END,"
+                    + "updated_at=now() WHERE id=?", amount, amount, transferId);
+            ledger.post("TRANSFER_REVERSAL", "reversal-" + ref, orderId, sellerOrderId, paymentId,
+                    currency, "Transfer reversal for " + label,
+                    List.of(Entry.debit(CASH, amount), Entry.seller("CREDIT", sellerId, amount)));
+            return "SUCCEEDED";
+        }
+        String failure = r.failureCode();
+        if (StripeErrors.UNCERTAIN.equals(failure) || failure != null && failure.startsWith("provider_error_5")) {
+            log.warn("Transfer reversal for {} outcome uncertain; resent later with key {}", label, key);
+            return "PENDING";
+        }
+        // Seller now owes the platform (negative SELLER.PAYABLE); surfaced to admins.
+        log.warn("Transfer reversal failed for {} ({}); seller {} has a receivable", label, failure, sellerId);
+        return "FAILED";
+    }
+
+    /**
+     * Resends transfer reversals whose outcome the provider left open (refunds and lost
+     * chargebacks), with the original idempotency key and amount, while the provider still honours
+     * the key (PAY-P2-14). A success is booked; a definite rejection becomes FAILED (a receivable
+     * netted from later payouts); after the window the reversal stays PENDING for a person
+     * (MarketplaceFinanceAdminService.failures lists it).
+     */
+    public int retryUncertainReversals() {
+        int settled = 0;
+        for (UUID refundId : jdbc.queryForList("SELECT id FROM marketplace_refunds WHERE transfer_reversal_status="
+                + "'PENDING' AND transfer_reversal_amount_minor IS NOT NULL AND created_at>now()-interval '"
+                + RETRY_WINDOW + "' ORDER BY created_at LIMIT 50", UUID.class)) {
+            if (runItem("retry-reversal", refundId, () -> retryUncertainReversal(true, refundId))) {
+                settled++;
+            }
+        }
+        for (UUID allocationId : jdbc.queryForList("SELECT id FROM marketplace_chargeback_allocations WHERE "
+                + "transfer_reversal_status='PENDING' AND transfer_reversal_amount_minor IS NOT NULL AND resolved_at>now()"
+                + "-interval '" + RETRY_WINDOW + "' ORDER BY resolved_at LIMIT 50", UUID.class)) {
+            if (runItem("retry-reversal", allocationId, () -> retryUncertainReversal(false, allocationId))) {
+                settled++;
+            }
+        }
+        return settled;
+    }
+
+    private boolean retryUncertainReversal(boolean refund, UUID id) {
+        String table = refund ? "marketplace_refunds" : "marketplace_chargeback_allocations";
+        Object[] row = jdbc.query(refund
+                ? "SELECT r.seller_order_id,r.payment_id,r.transfer_reversal_amount_minor,so.order_id,so.seller_id,"
+                        + "r.currency_code::text,'reversal-'||r.idempotency_key,r.id::text,'refund '||r.id "
+                        + "FROM marketplace_refunds r JOIN seller_orders so ON so.id=r.seller_order_id WHERE r.id=?"
+                : "SELECT ca.seller_order_id,d.payment_id,ca.transfer_reversal_amount_minor,so.order_id,"
+                        + "ca.marketplace_seller_id,ca.currency_code::text,'reversal-chargeback-'||ca.id,"
+                        + "'chargeback-'||ca.id,'chargeback '||ca.dispute_id FROM marketplace_chargeback_allocations ca "
+                        + "JOIN marketplace_disputes d ON d.id=ca.dispute_id JOIN seller_orders so ON so.id=ca.seller_order_id "
+                        + "WHERE ca.id=?", rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class),
+                        rs.getObject(2, UUID.class), rs.getLong(3), rs.getObject(4, UUID.class), rs.getObject(5, UUID.class),
+                        rs.getString(6).trim(), rs.getString(7), rs.getString(8), rs.getString(9)} : null, id);
+        if (row == null) {
+            return false;
+        }
+        UUID sellerOrderId = (UUID) row[0];
+        UUID paymentId = (UUID) row[1];
+        // Lock order as applyProviderTransferReversal: the transfer first, then the reversal's row.
+        Object[] transfer = jdbc.query("SELECT id,provider_transfer_id FROM seller_transfers WHERE seller_order_id=? "
+                + "AND payment_id=? FOR UPDATE", rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class),
+                        rs.getString(2)} : null, sellerOrderId, paymentId);
+        if (transfer == null || transfer[1] == null || !claim("SELECT id FROM " + table + " WHERE id=? "
+                + "AND transfer_reversal_status='PENDING' FOR UPDATE SKIP LOCKED", id)) {
+            return false;
+        }
+        PaymentProvider collector = providers.availableForPayment(paymentId);
+        if (collector == null) {
+            return false;
+        }
+        String status = sendReversal(collector, (String) row[6], (UUID) transfer[0], (String) transfer[1],
+                (Long) row[2], (String) row[7], (String) row[8], (UUID) row[3], sellerOrderId, paymentId, (UUID) row[4],
+                (String) row[5]);
+        if ("PENDING".equals(status)) {
+            return false; // still unknown
+        }
+        jdbc.update("UPDATE " + table + " SET transfer_reversal_status=?,updated_at=now() WHERE id=?", status, id);
+        return true;
     }
 
     // ------------------------------------------------------------------ chargebacks (seller liable)
@@ -1092,7 +1218,7 @@ public class OrderLifecycleService {
             String heldFrom = (String) h[5];
             UUID paymentId = (UUID) h[6];
             UUID orderId = (UUID) h[7];
-            String reversalStatus = "NOT_REQUIRED";
+            Reversal reversal = new Reversal("NOT_REQUIRED", 0);
             if (won) {
                 if (share > 0) {
                     // An open chargeback blocks release, so a PENDING hold is still unreleased here.
@@ -1102,13 +1228,13 @@ public class OrderLifecycleService {
                                     Entry.seller(heldFrom, "CREDIT", sellerId, share)));
                 }
             } else if (share > 0 && LedgerService.SELLER_PAYABLE.equals(heldFrom)) {
-                reversalStatus = applySellerShareToTransfer("chargeback-" + allocationId, "chargeback-" + allocationId,
+                reversal = applySellerShareToTransfer("chargeback-" + allocationId, "chargeback-" + allocationId,
                         "chargeback " + disputeId, "chargeback-" + allocationId, sellerOrderId, paymentId, sellerId,
                         orderId, currency, share);
             }
             jdbc.update("UPDATE marketplace_chargeback_allocations SET status=?,transfer_reversal_status=?,"
-                    + "resolved_at=now(),updated_at=now() WHERE id=?", won ? "RETURNED" : "CHARGED", reversalStatus,
-                    allocationId);
+                    + "transfer_reversal_amount_minor=?,resolved_at=now(),updated_at=now() WHERE id=?",
+                    won ? "RETURNED" : "CHARGED", reversal.status(), reversal.amountOrNull(), allocationId);
             for (UUID recipient : policy.sellerRecipients(sellerId)) {
                 support.notify(recipient, "MARKETPLACE_ORDER_UPDATE", won ? "Dispute won" : "Dispute lost",
                         won ? "The payment dispute was decided in your favour; the held amount is yours again."
@@ -1126,6 +1252,22 @@ public class OrderLifecycleService {
                 paymentId, currency, "Reservation released (" + cause + ")",
                 List.of(Entry.seller(LedgerService.SELLER_RESERVED, "DEBIT", sellerId, amount),
                         Entry.seller(LedgerService.SELLER_PAYABLE, "CREDIT", sellerId, amount)));
+    }
+
+    /**
+     * Calls the provider refund. An exception (e.g. a network error an adapter did not translate)
+     * may come after the provider executed the refund, so it is an uncertain outcome, never an
+     * error that would roll back the REQUESTED refund row: the row is kept PENDING with its
+     * idempotency key, resent by {@link #retryUncertainRefunds()} and matched by the refund webhook.
+     */
+    private RefundResult sendRefund(PaymentProvider provider, String idempotencyKey, String paymentIntentId,
+            long amountMinor, String reason) {
+        try {
+            return provider.refund(idempotencyKey, paymentIntentId, amountMinor, reason);
+        } catch (RuntimeException e) {
+            log.warn("Refund {} outcome uncertain: {}", idempotencyKey, e.toString());
+            return new RefundResult(null, "FAILED", StripeErrors.UNCERTAIN);
+        }
     }
 
     private static boolean uncertain(RefundResult result) {
@@ -1166,7 +1308,7 @@ public class OrderLifecycleService {
         }
         // Same key and same parameters as the first attempt, so the provider returns that refund.
         String reason = r[2] == null ? "duplicate" : "requested_by_customer";
-        RefundResult result = paymentProvider.refund("refund-" + r[0], (String) r[3], (Long) r[1], reason);
+        RefundResult result = sendRefund(paymentProvider, "refund-" + r[0], (String) r[3], (Long) r[1], reason);
         if (uncertain(result) || result.providerRefundId() == null && !"FAILED".equals(result.status())) {
             return false; // still unknown
         }
@@ -1208,8 +1350,33 @@ public class OrderLifecycleService {
      */
     @Transactional
     public void applyRefundOutcome(String providerRefundId, String outcome, String failureCode) {
+        applyRefundOutcome(providerRefundId, outcome, failureCode, null, null);
+    }
+
+    /**
+     * As {@link #applyRefundOutcome(String, String, String)}; a refund whose provider id was never
+     * learned (the answer to the refund call was lost) is matched by payment intent and amount, when
+     * exactly one such open refund exists, and gets the provider id recorded.
+     */
+    @Transactional
+    public void applyRefundOutcome(String providerRefundId, String outcome, String failureCode,
+            String paymentIntentId, Long amountMinor) {
         UUID id = jdbc.query("SELECT id FROM marketplace_refunds WHERE provider_refund_id=?",
                 rs -> rs.next() ? rs.getObject(1, UUID.class) : null, providerRefundId);
+        if (id == null && paymentIntentId != null && amountMinor != null && providerRefundId != null) {
+            List<Object[]> open = jdbc.query("SELECT r.id,r.payment_id,r.currency_code::text FROM marketplace_refunds r "
+                    + "JOIN marketplace_payments mp ON mp.id=r.payment_id WHERE r.provider_refund_id IS NULL "
+                    + "AND r.status IN ('REQUESTED','PENDING') AND mp.provider_payment_intent_id=? AND r.amount_minor=? "
+                    + "FOR UPDATE OF r", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
+                            rs.getObject(2, UUID.class), rs.getString(3).trim()}, paymentIntentId, amountMinor);
+            if (open.size() == 1) {
+                id = (UUID) open.getFirst()[0];
+                jdbc.update("UPDATE marketplace_refunds SET provider_refund_id=?,failure_code=NULL,updated_at=now() "
+                        + "WHERE id=?", providerRefundId, id);
+                recordRefundTransaction((UUID) open.getFirst()[1], new RefundResult(providerRefundId, outcome,
+                        failureCode), amountMinor, (String) open.getFirst()[2]);
+            }
+        }
         if (id != null) {
             applyRefundOutcome(id, outcome, failureCode);
         }
@@ -1317,11 +1484,17 @@ public class OrderLifecycleService {
      * the provider's key-retention window, so it can never transfer twice.
      */
     public int processPendingTransfers() {
-        // A transfer waits while its seller order has a chargeback hold (decided on win/loss).
+        // A transfer waits while its seller order has a chargeback hold (decided on win/loss), while
+        // the seller is not ACTIVE (or the shop is suspended), and while the payout account it was
+        // resolved to is not verified. It is not cancelled: it goes out once that changes.
         String due = "(status='PENDING' OR (status='FAILED' AND failure_code='PROVIDER_UNCERTAIN' AND attempt_count<"
                 + MAX_TRANSFER_ATTEMPTS + " AND created_at>now()-interval '" + RETRY_WINDOW + "')) AND NOT EXISTS("
                 + "SELECT 1 FROM marketplace_chargeback_allocations ca WHERE ca.seller_order_id=seller_transfers.seller_order_id "
-                + "AND ca.status='HELD')";
+                + "AND ca.status='HELD') AND EXISTS(SELECT 1 FROM seller_orders pso WHERE "
+                + "pso.id=seller_transfers.seller_order_id AND " + sellerPayable("pso") + ") "
+                + "AND (seller_transfers.payee_payout_account_id IS NULL OR EXISTS(SELECT 1 FROM payee_payout_accounts ppa "
+                + "WHERE ppa.id=seller_transfers.payee_payout_account_id AND ppa.verification_status='VERIFIED' "
+                + "AND (ppa.expires_at IS NULL OR ppa.expires_at>now())))";
         int processed = 0;
         for (UUID transferId : jdbc.queryForList("SELECT id FROM seller_transfers WHERE " + due
                 + " ORDER BY created_at LIMIT 25", UUID.class)) {
@@ -1492,6 +1665,23 @@ public class OrderLifecycleService {
         ledger.post("TRANSFER_REVERSAL", "transfer-reversed-" + t[0] + "-" + capped, (UUID) t[6], (UUID) t[4],
                 (UUID) t[7], (String) t[3], "Provider transfer reversal",
                 List.of(Entry.debit(CASH, delta), Entry.seller("CREDIT", (UUID) t[5], delta)));
+        // Reversals of ours whose answer was lost are what this delta reports: they are now booked
+        // (above), so they must not be resent and booked again by retryUncertainReversals.
+        long left = delta;
+        for (Object[] p : jdbc.query("SELECT 'marketplace_refunds',id,transfer_reversal_amount_minor,created_at "
+                + "FROM marketplace_refunds WHERE seller_order_id=? AND payment_id=? AND transfer_reversal_status='PENDING' "
+                + "AND transfer_reversal_amount_minor IS NOT NULL UNION ALL SELECT 'marketplace_chargeback_allocations',"
+                + "ca.id,ca.transfer_reversal_amount_minor,ca.resolved_at FROM marketplace_chargeback_allocations ca "
+                + "JOIN marketplace_disputes d ON d.id=ca.dispute_id WHERE ca.seller_order_id=? AND d.payment_id=? "
+                + "AND ca.transfer_reversal_status='PENDING' AND ca.transfer_reversal_amount_minor IS NOT NULL ORDER BY 4",
+                (rs, i) -> new Object[] {rs.getString(1), rs.getObject(2, UUID.class), rs.getLong(3)},
+                t[4], t[7], t[4], t[7])) {
+            if ((Long) p[2] <= left) {
+                left -= (Long) p[2];
+                jdbc.update("UPDATE " + p[0] + " SET transfer_reversal_status='SUCCEEDED',updated_at=now() WHERE id=?",
+                        p[1]);
+            }
+        }
     }
 
     private void notifyTransferFailed(UUID sellerOrderId) {

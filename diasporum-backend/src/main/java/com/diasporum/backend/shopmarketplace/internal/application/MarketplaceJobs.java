@@ -128,6 +128,7 @@ public class MarketplaceJobs {
     public void transfers() {
         exclusive("transfers", lifecycle::processPendingTransfers);
         exclusive("uncertain-refunds", lifecycle::retryUncertainRefunds);
+        exclusive("uncertain-reversals", lifecycle::retryUncertainReversals);
     }
 
     /** Held earnings → available after delivery + hold, then payout resolution. */

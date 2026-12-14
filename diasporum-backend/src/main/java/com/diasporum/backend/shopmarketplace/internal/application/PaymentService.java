@@ -122,8 +122,12 @@ public class PaymentService {
             default -> null;
         };
         if (outcome != null) {
+            // Payment intent and amount let a refund whose call answer was lost be matched.
+            Object amount = refund.get("amount");
             lifecycle.applyRefundOutcome(String.valueOf(refund.get("id")), outcome,
-                    refund.get("failure_reason") == null ? null : String.valueOf(refund.get("failure_reason")));
+                    refund.get("failure_reason") == null ? null : String.valueOf(refund.get("failure_reason")),
+                    refund.get("payment_intent") == null ? null : String.valueOf(refund.get("payment_intent")),
+                    amount instanceof Number n ? n.longValue() : null);
         }
     }
 

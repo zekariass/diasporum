@@ -241,7 +241,8 @@ public class CheckoutService {
                                 l.unitPrice() * l.quantity() - shares.get(l.itemId()), l.quantity(),
                                 taxCodeFor(l.categoryId())));
                     }
-                    taxShipping.add(new TaxShipping(e.getKey().toString(),
+                    // Must carry the shipping prefix: the provider returns its tax under this reference.
+                    taxShipping.add(new TaxShipping(TaxProvider.shippingReference(e.getKey()),
                             calc.get(e.getKey()).selected().amount().amountMinor()));
                 }
                 try {
@@ -255,8 +256,8 @@ public class CheckoutService {
                         ShopCalc sc = calc.get(shopId);
                         List<com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.CheckoutLine> view =
                                 new ArrayList<>();
-                        long groupShipTax = shipTaxes.getOrDefault(shopId.toString(), new LineTax(0, null, null, null))
-                                .taxMinor();
+                        long groupShipTax = shipTaxes.getOrDefault(TaxProvider.shippingReference(shopId),
+                                new LineTax(0, null, null, null)).taxMinor();
                         long groupTax = groupShipTax;
                         for (Line l : e.getValue()) {
                             long lineDiscount = lineDiscounts.get(l.itemId());
@@ -569,7 +570,7 @@ public class CheckoutService {
         try {
             hosted = provider.createHostedCheckout(new HostedCheckoutRequest(key, (String) pay[5], lines,
                     "order-" + orderId, properties.paymentReturnUrlFor(orderId), properties.paymentCancelUrlFor(orderId),
-                    Instant.now().plus(properties.reservationTtl()), Map.of("orderId", orderId.toString(),
+                    Instant.now().plus(properties.hostedCheckoutTtl()), Map.of("orderId", orderId.toString(),
                             "orderNumber", (String) pay[4])));
         } catch (RuntimeException e) {
             jdbc.update("UPDATE marketplace_payments SET checkout_requested_at=NULL,updated_at=now() WHERE id=?",
@@ -586,6 +587,11 @@ public class CheckoutService {
                     + "provider_transaction_id,amount_minor,currency_code,status,metadata) SELECT id,'AUTHORIZATION',"
                     + "provider_key,?,amount_minor,currency_code,'PENDING',?::jsonb FROM marketplace_payments WHERE id=?",
                     hosted.providerCheckoutId(), ShopSupport.json(Map.of("hostedUrl", hosted.url())), paymentId);
+            // Stock stays held while this page can still be paid (it may be a retry opened later than
+            // the order was placed), plus a grace period.
+            jdbc.update("UPDATE inventory_reservations SET expires_at=GREATEST(expires_at,?) WHERE status='ACTIVE' "
+                    + "AND checkout_session_id=(SELECT checkout_session_id FROM orders WHERE id=?)",
+                    java.sql.Timestamp.from(hosted.expiresAt().plus(ShopProperties.RESERVATION_GRACE)), orderId);
             return true;
         });
         if (!Boolean.TRUE.equals(recorded)) {
@@ -673,7 +679,7 @@ public class CheckoutService {
             for (Object[] t : taken) {
                 jdbc.update("INSERT INTO inventory_reservations(checkout_session_id,checkout_item_id,inventory_item_id,"
                         + "quantity,status,expires_at) VALUES(?,?,?,?,'ACTIVE',now()+? * interval '1 second')", sessionId,
-                        item.checkoutItemId(), t[0], t[1], properties.reservationTtl().toSeconds());
+                        item.checkoutItemId(), t[0], t[1], properties.reservationHold().toSeconds());
             }
         }
     }

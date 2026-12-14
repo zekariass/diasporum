@@ -13,7 +13,10 @@ import com.diasporum.backend.payments.PaymentsApi.PayeeRef;
 import com.diasporum.backend.shopmarketplace.internal.application.BuyerCaseService;
 import com.diasporum.backend.shopmarketplace.internal.application.CartService;
 import com.diasporum.backend.shopmarketplace.internal.application.ShopCommunityService;
+import com.diasporum.backend.shopmarketplace.internal.application.ShopSupport;
+import com.diasporum.backend.shopmarketplace.internal.application.TaxProvider;
 import com.diasporum.backend.shopmarketplace.internal.application.TaxService;
+import com.diasporum.backend.shopmarketplace.internal.application.ShippingProvider.TrackingUpdate;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.BuyerCaseView;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.SearchFilters;
 import com.diasporum.backend.shopmarketplace.internal.application.CatalogQueryService;
@@ -67,6 +70,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -124,6 +129,11 @@ class ShopPaymentLifecycleIntegrationTest {
             return new RecordingTaxProvider();
         }
 
+        @Bean
+        TenPercentTaxProvider tenPercentTaxProvider() {
+            return new TenPercentTaxProvider();
+        }
+
         /** Ordered first so it wins the SHIPPO key lookup; disabled unless a test enables it. */
         @Bean
         @org.springframework.core.annotation.Order(org.springframework.core.Ordered.HIGHEST_PRECEDENCE)
@@ -134,6 +144,44 @@ class ShopPaymentLifecycleIntegrationTest {
 
     @Autowired FakeShippoProvider fakeShippo;
     @Autowired OtherPaymentProvider otherProvider;
+    @Autowired ShopSupport shopSupport;
+    @Autowired PlatformTransactionManager transactionManager;
+
+    /**
+     * Quote-time tax double: 10% of every line, shipping included. Like the Stripe adapter it
+     * returns shipping tax separately, recognised by {@link TaxProvider#isShippingReference}.
+     */
+    static class TenPercentTaxProvider implements TaxProvider {
+        static final String KEY = "TEST_TEN_PERCENT_TAX";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
+
+        @Override
+        public boolean available() {
+            return true;
+        }
+
+        @Override
+        public TaxResult calculate(TaxRequest request, Map<String, Object> configuration) {
+            Map<String, LineTax> lines = new java.util.HashMap<>();
+            Map<String, LineTax> shipping = new java.util.HashMap<>();
+            long total = 0;
+            for (TaxLine line : request.lines()) {
+                total += line.amountMinor() / 10;
+                (TaxProvider.isShippingReference(line.reference()) ? shipping : lines).put(line.reference(),
+                        new LineTax(line.amountMinor() / 10, new BigDecimal("0.10"), "XX", "VAT"));
+            }
+            for (TaxShipping line : request.shipping()) {
+                total += line.amountMinor() / 10;
+                (TaxProvider.isShippingReference(line.reference()) ? shipping : lines).put(line.reference(),
+                        new LineTax(line.amountMinor() / 10, new BigDecimal("0.10"), "XX", "VAT"));
+            }
+            return new TaxResult("ten-" + UUID.randomUUID(), lines, shipping, total, "PROVIDER", "test");
+        }
+    }
 
     static class OtherPaymentProvider extends RecordingPaymentProvider {
         volatile boolean enabled;
@@ -1580,6 +1628,278 @@ class ShopPaymentLifecycleIntegrationTest {
                 String.class, refundId));
         assertEquals(0, taxes.recordRefundReversals());
         assertEquals(1, taxProvider.reversals.size());
+    }
+
+    // ------------------------------------------------------------------ shop overhaul fixes
+
+    private String soStatus(UUID sellerOrderId) {
+        return jdbc.queryForObject("SELECT status FROM seller_orders WHERE id=?", String.class, sellerOrderId);
+    }
+
+    private UUID onlyShipment(UUID sellerOrderId) {
+        return jdbc.queryForObject("SELECT id FROM shipments WHERE seller_order_id=? ORDER BY created_at LIMIT 1",
+                UUID.class, sellerOrderId);
+    }
+
+    @Test
+    void aFailedCarrierParcelIsNeverDeliveredOrPaidAndCanBeReshipped() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        UUID first = onlyShipment(so);
+        jdbc.update("UPDATE shipments SET provider_key='SHIPPO' WHERE id=?", first); // carrier-tracked parcel
+        sellerOrders.applyTrackingUpdate(new TrackingUpdate("TRK-1", "Test Carrier", "FAILURE", List.of()));
+
+        assertEquals("FAILED", jdbc.queryForObject("SELECT status FROM shipments WHERE id=?", String.class, first));
+        assertEquals("PROCESSING", soStatus(so)); // not delivered; its items are unshipped again
+        assertNull(jdbc.queryForObject("SELECT delivered_at FROM seller_orders WHERE id=?", java.sql.Timestamp.class, so));
+        assertNull(jdbc.queryForObject("SELECT dispatched_at FROM seller_orders WHERE id=?", java.sql.Timestamp.class, so));
+        assertEquals(0, lifecycle.autoConfirmDeliveries());
+        assertEquals(0, lifecycle.releaseDueEarnings());
+        assertEquals(4500, balance("SELLER.PENDING"));
+
+        // The seller reships the item; only a carrier-confirmed delivery makes the order DELIVERED.
+        UUID itemId = jdbc.queryForObject("SELECT id FROM order_items WHERE seller_order_id=?", UUID.class, so);
+        Shipment second = sellerOrders.createShipment(sellerUser, shopId, so, new ShipmentInput("EXTERNAL",
+                List.of(new ShipmentLineInput(itemId, 1)), List.of(), "Test Carrier", null, "TRK-2", null, null));
+        jdbc.update("UPDATE shipments SET provider_key='SHIPPO' WHERE id=?", second.id());
+        sellerOrders.dispatch(sellerUser, shopId, so, second.id());
+        assertEquals("DISPATCHED", soStatus(so));
+        sellerOrders.applyTrackingUpdate(new TrackingUpdate("TRK-2", "Test Carrier", "DELIVERED", List.of()));
+        assertEquals("DELIVERED", soStatus(so));
+        assertNotNull(jdbc.queryForObject("SELECT delivered_at FROM seller_orders WHERE id=?", java.sql.Timestamp.class, so));
+    }
+
+    @Test
+    void aParcelReturnedToTheSellerLetsTheSellerCancelAndRefundInsteadOfBeingPaid() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        sellerOrders.addTrackingEvent(sellerUser, shopId, so, onlyShipment(so), "RETURNED", "Back at the shop");
+        assertEquals("RETURNED_TO_SENDER", jdbc.queryForObject("SELECT status FROM shipments WHERE seller_order_id=?",
+                String.class, so));
+        assertEquals("PROCESSING", soStatus(so));
+        assertEquals(0, lifecycle.releaseDueEarnings());
+
+        sellerOrders.cancel(sellerUser, shopId, so, "cannot reship");
+        assertEquals("CANCELLED", soStatus(so));
+        assertEquals(4500L, provider.refundAmountByKey.get("refund-so-cancel:" + so));
+        assertEquals(0, balance("SELLER.PENDING"));
+    }
+
+    @Test
+    void aSellerReportedDeliveryOfAnUntrackedParcelDoesNotStartTheShortHold() {
+        UUID orderId = dispatchedOrder(); // manual carrier
+        UUID so = sellerOrder(orderId);
+        UUID shipment = onlyShipment(so);
+        sellerOrders.addTrackingEvent(sellerUser, shopId, so, shipment, "DELIVERED", null);
+        assertEquals("DELIVERED", jdbc.queryForObject("SELECT status FROM shipments WHERE id=?", String.class,
+                shipment));
+        assertEquals("DISPATCHED", soStatus(so)); // the buyer still has to confirm
+        assertNull(jdbc.queryForObject("SELECT delivered_at FROM seller_orders WHERE id=?", java.sql.Timestamp.class, so));
+
+        // Past the 7-day hold, but the untracked window (45 + 7 days) still applies.
+        jdbc.update("UPDATE seller_orders SET dispatched_at=now()-interval '10 days' WHERE id=?", so);
+        assertEquals(0, lifecycle.releaseDueEarnings());
+        assertEquals(0, lifecycle.autoConfirmDeliveries());
+        assertEquals(4500, balance("SELLER.PENDING"));
+
+        // The buyer's confirmation starts the normal hold.
+        orders.confirmDelivery(buyerUser, so);
+        assertEquals("DELIVERED", soStatus(so));
+        deliveredDaysAgo(so, 8);
+        jdbc.update("UPDATE seller_orders SET funds_release_eligible_at=NULL WHERE id=?", so);
+        assertEquals(1, lifecycle.releaseDueEarnings());
+    }
+
+    @Test
+    void aSuspendedSellerIsNotPaidUntilReinstatedAndNothingIsCancelled() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        deliveredDaysAgo(so, 8);
+        UUID moderator = moderator();
+        admin.moderateSeller(moderator, sellerId, "SUSPEND", "Fraud review");
+
+        assertEquals(0, lifecycle.releaseDueEarnings()); // release waits
+        assertEquals(4500, balance("SELLER.PENDING"));
+
+        // An admin early release while suspended: the payout waits as a visible BLOCKED payout.
+        lifecycle.releaseSellerOrder(so);
+        assertEquals("BLOCKED", jdbc.queryForObject("SELECT status FROM marketplace_payouts", String.class));
+        assertEquals("SELLER_NOT_ACTIVE", jdbc.queryForObject("SELECT blocked_reason FROM marketplace_payouts",
+                String.class));
+        assertEquals(0, (int) jdbc.queryForObject("SELECT count(*) FROM seller_transfers", Integer.class));
+        assertEquals(0, notifications(sellerUser, "MARKETPLACE_ACCOUNT_ACTION_REQUIRED", "Payout on hold"));
+
+        admin.moderateSeller(moderator, sellerId, "REINSTATE", "Cleared");
+        lifecycle.retryBlockedPayouts();
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM marketplace_payouts", String.class));
+        assertEquals(4500, balance("SELLER.RESERVED"));
+
+        // Suspended again before the transfer went out: it waits, PENDING, and is not cancelled.
+        admin.moderateSeller(moderator, sellerId, "SUSPEND", "Second review");
+        assertEquals(0, lifecycle.processPendingTransfers());
+        assertEquals(0, provider.transferCalls.get());
+        assertEquals("PENDING", jdbc.queryForObject("SELECT status FROM seller_transfers", String.class));
+
+        admin.moderateSeller(moderator, sellerId, "REINSTATE", "Cleared again");
+        // A payout account that is no longer verified also holds the transfer.
+        jdbc.update("UPDATE payee_payout_accounts SET verification_status='SUSPENDED',status_reason='test' WHERE id=?",
+                payeeAccountId);
+        assertEquals(0, lifecycle.processPendingTransfers());
+        jdbc.update("UPDATE payee_payout_accounts SET verification_status='VERIFIED',status_reason=NULL WHERE id=?",
+                payeeAccountId);
+        assertEquals(1, lifecycle.processPendingTransfers());
+        assertEquals(1, provider.transferCalls.get());
+        assertEquals(0, balance("SELLER.RESERVED"));
+    }
+
+    @Test
+    void shippingTaxIsChargedToTheBuyerNotOnlyFiled() {
+        jdbc.update("UPDATE tax_provider_configurations SET provider_key=?,non_secret_configuration='{}'::jsonb "
+                + "WHERE country_id=?", TenPercentTaxProvider.KEY, marketCountryId);
+        CheckoutQuote quote = quote(1); // item 4000 + shipping 500, both taxed at 10%
+        assertTrue(quote.canPlaceOrder(), () -> "blocking=" + quote.blockingIssues());
+
+        long charged = quote.groups().stream().mapToLong(g -> g.tax().amountMinor()).sum();
+        long calculated = jdbc.queryForObject("SELECT total_tax_minor FROM tax_calculations WHERE checkout_session_id=?",
+                Long.class, quote.checkoutSessionId());
+        assertEquals(450, calculated);
+        assertEquals(calculated, charged);
+        assertEquals(450, quote.totals().tax().amountMinor());
+        assertEquals(4950, quote.totals().total().amountMinor());
+
+        UUID orderId = checkout.place(buyerUser, quote.checkoutSessionId(),
+                quote.paymentMethods().getFirst().optionKey()).orderId();
+        assertEquals(450L, jdbc.queryForObject("SELECT tax_amount_minor FROM seller_orders WHERE order_id=?",
+                Long.class, orderId));
+        assertEquals(4950L, jdbc.queryForObject("SELECT amount_minor FROM marketplace_payments WHERE order_id=?",
+                Long.class, orderId));
+    }
+
+    @Test
+    void aFailingNotificationNeverRollsBackTheCallersWork() {
+        new TransactionTemplate(transactionManager).executeWithoutResult(s -> {
+            jdbc.update("UPDATE shops SET description='kept after a failed notification' WHERE id=?", shopId);
+            // An unknown type makes the notification insert fail in the database.
+            shopSupport.notify(buyerUser, "NOT_A_NOTIFICATION_TYPE", "Broken", "Broken", "SHOP", null,
+                    "broken:" + UUID.randomUUID());
+            shopSupport.notify(buyerUser, "MARKETPLACE_ORDER_UPDATE", "Sent after commit", "Body", "SHOP", null,
+                    "after-commit:" + UUID.randomUUID());
+            jdbc.update("UPDATE shops SET name='Pay Shop Renamed' WHERE id=?", shopId); // still usable
+            assertEquals(0, notifications(buyerUser, "MARKETPLACE_ORDER_UPDATE", "Sent after commit"));
+        });
+        assertEquals("kept after a failed notification", jdbc.queryForObject("SELECT description FROM shops WHERE id=?",
+                String.class, shopId));
+        assertEquals("Pay Shop Renamed", jdbc.queryForObject("SELECT name FROM shops WHERE id=?", String.class, shopId));
+        assertEquals(1, notifications(buyerUser, "MARKETPLACE_ORDER_UPDATE", "Sent after commit"));
+
+        // Work that rolls back sends nothing.
+        assertThrows(IllegalStateException.class, () -> new TransactionTemplate(transactionManager)
+                .executeWithoutResult(s -> {
+                    shopSupport.notify(buyerUser, "MARKETPLACE_ORDER_UPDATE", "Rolled back", "Body", "SHOP", null,
+                            "rolled-back:" + UUID.randomUUID());
+                    throw new IllegalStateException("caller failed");
+                }));
+        assertEquals(0, notifications(buyerUser, "MARKETPLACE_ORDER_UPDATE", "Rolled back"));
+    }
+
+    @Test
+    void aReversalWhoseAnswerIsLostKeepsTheRefundAndIsResentWithTheSameKey() {
+        tenPercentCommission();
+        UUID orderId = placeOrder(1); // gross 4500, commission 450, net 4050
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        lifecycle.releaseSellerOrder(so);
+        lifecycle.processPendingTransfers();
+        provider.reversalTransportErrors.set(1); // reversed at the provider, answer lost
+        sellerOrders.cancel(sellerUser, shopId, so, null); // must not throw or roll back the refund
+
+        assertEquals("SUCCEEDED", jdbc.queryForObject("SELECT status FROM marketplace_refunds", String.class));
+        assertEquals("PENDING", jdbc.queryForObject("SELECT transfer_reversal_status FROM marketplace_refunds",
+                String.class));
+        assertEquals(4050L, jdbc.queryForObject("SELECT transfer_reversal_amount_minor FROM marketplace_refunds",
+                Long.class));
+        assertEquals("CANCELLED", soStatus(so));
+        assertEquals(-4050, balance("SELLER.PAYABLE")); // not booked yet
+
+        assertEquals(1, lifecycle.retryUncertainReversals());
+        assertEquals(0, lifecycle.retryUncertainReversals());
+        assertEquals(2, provider.reversalCalls.get());
+        assertEquals(1, provider.reversalAmountByKey.size()); // one key, one reversal at the provider
+        assertEquals(4050L, provider.reversalAmountByKey.get("reversal-so-cancel:" + so));
+        assertEquals("SUCCEEDED", jdbc.queryForObject("SELECT transfer_reversal_status FROM marketplace_refunds",
+                String.class));
+        assertEquals("REVERSED", jdbc.queryForObject("SELECT status FROM seller_transfers", String.class));
+        assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions "
+                + "WHERE event_type='TRANSFER_REVERSAL'", Integer.class));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertEquals(0, balance("PLATFORM.CASH"));
+    }
+
+    @Test
+    void aReversalWhoseAnswerIsLostIsSettledByTheProvidersTransferWebhook() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        lifecycle.releaseSellerOrder(so);
+        lifecycle.processPendingTransfers();
+        String transfer = jdbc.queryForObject("SELECT provider_transfer_id FROM seller_transfers", String.class);
+        provider.reversalTransportErrors.set(1);
+        sellerOrders.cancel(sellerUser, shopId, so, null);
+
+        provider.registerEvent("evt_tr_rev", "transfer.reversed", null, Map.of("id", transfer,
+                "amount_reversed", 4500));
+        payments.handleWebhook("evt_tr_rev", "valid");
+        assertEquals("SUCCEEDED", jdbc.queryForObject("SELECT transfer_reversal_status FROM marketplace_refunds",
+                String.class));
+        assertEquals(0, lifecycle.retryUncertainReversals()); // booked once, by the webhook
+        assertEquals(1, provider.reversalCalls.get());
+        assertEquals(0, balance("SELLER.PAYABLE"));
+    }
+
+    @Test
+    void aRefundWhoseCallFailsInTransitIsKeptPendingAndMatchedByItsWebhook() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        provider.refundTransportErrors.set(1); // refunded at the provider, network error on the way back
+        sellerOrders.cancel(sellerUser, shopId, so, "out of stock");
+
+        assertEquals("PENDING", jdbc.queryForObject("SELECT status FROM marketplace_refunds", String.class));
+        assertEquals("so-cancel:" + so, jdbc.queryForObject("SELECT idempotency_key FROM marketplace_refunds",
+                String.class));
+        assertNull(jdbc.queryForObject("SELECT provider_refund_id FROM marketplace_refunds", String.class));
+
+        provider.registerEvent("evt_lost_refund", "charge.refund.updated", null, Map.of("id", "re_from_webhook",
+                "status", "succeeded", "amount", 4500, "payment_intent", "pi_" + checkoutId(orderId)));
+        payments.handleWebhook("evt_lost_refund", "valid");
+        assertEquals("SUCCEEDED", jdbc.queryForObject("SELECT status FROM marketplace_refunds", String.class));
+        assertEquals("re_from_webhook", jdbc.queryForObject("SELECT provider_refund_id FROM marketplace_refunds",
+                String.class));
+        assertEquals(0, lifecycle.retryUncertainRefunds());
+        assertEquals(1, provider.refundCalls.get());
+        assertEquals(0, balance("SELLER.PENDING"));
+    }
+
+    @Test
+    void theHostedCheckoutOutlivesStripesMinimumAndStockOutlivesTheCheckout() {
+        Instant before = Instant.now();
+        UUID orderId = placeOrder(1);
+        Instant expires = provider.checkoutExpiries.getFirst();
+        assertTrue(!expires.isBefore(before.plus(java.time.Duration.ofMinutes(31))), () -> "expires " + expires);
+        Instant held = jdbc.queryForObject("SELECT min(r.expires_at) FROM inventory_reservations r JOIN orders o "
+                + "ON o.checkout_session_id=r.checkout_session_id WHERE o.id=?", java.sql.Timestamp.class, orderId)
+                .toInstant();
+        // The database keeps microseconds.
+        assertTrue(held.plusMillis(1).isAfter(expires.plus(ShopProperties.RESERVATION_GRACE)), () -> "held " + held);
+
+        ShopProperties longer = new ShopProperties(null, false, java.time.Duration.ofMinutes(60), null, null, null,
+                null, null, null, null, null, null);
+        assertEquals(java.time.Duration.ofMinutes(60), longer.hostedCheckoutTtl());
+        ShopProperties shorter = new ShopProperties(null, false, java.time.Duration.ofMinutes(10), null, null, null,
+                null, null, null, null, null, null);
+        assertEquals(java.time.Duration.ofMinutes(31), shorter.hostedCheckoutTtl());
+        assertEquals(java.time.Duration.ofMinutes(36), shorter.reservationHold());
     }
 
     // ------------------------------------------------------------------ community targeting
