@@ -55,6 +55,9 @@ diasporum:
     # Time between a deletion request and erasure; signing in before then cancels it.
     grace-period: ${DIASPORUM_ACCOUNT_DELETION_GRACE_PERIOD:P30D}
   auth:
+    # Password accounts must confirm their email before signing in (decision Q5).
+    # May be false only with the local, dev or test profile.
+    require-email-verification: ${DIASPORUM_REQUIRE_EMAIL_VERIFICATION:true}
     jwt:
       issuer: ${DIASPORUM_JWT_ISSUER:https://api.diasporum.local}
       audience: ${DIASPORUM_JWT_AUDIENCE:diasporum-api}

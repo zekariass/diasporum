@@ -25,12 +25,22 @@ public class AuthService {
     private final long sessionTtlSeconds;
 
     private final AccountDeletionService accountDeletion;
+    /** False only for local testing: registration then needs no email link. */
+    private final boolean requireEmailVerification;
 
     public AuthService(JdbcTemplate db, PasswordEncoder passwordEncoder,
             SessionService sessionService, TokenService tokenService,
             EmailService emailService, AccountDeletionService accountDeletion,
             @org.springframework.beans.factory.annotation.Value("${diasporum.auth.jwt.refresh-token-ttl:P30D}") java.time.Duration refreshTtl,
-            @org.springframework.beans.factory.annotation.Value("${diasporum.auth.jwt.absolute-session-ttl:P90D}") java.time.Duration sessionTtl) {
+            @org.springframework.beans.factory.annotation.Value("${diasporum.auth.jwt.absolute-session-ttl:P90D}") java.time.Duration sessionTtl,
+            @org.springframework.beans.factory.annotation.Value("${diasporum.auth.require-email-verification:true}") boolean requireEmailVerification,
+            org.springframework.core.env.Environment environment) {
+        if (!requireEmailVerification
+                && !environment.acceptsProfiles(org.springframework.core.env.Profiles.of("local", "dev", "test"))) {
+            throw new IllegalStateException(
+                    "diasporum.auth.require-email-verification=false is only allowed with the local, dev or test profile");
+        }
+        this.requireEmailVerification = requireEmailVerification;
         this.db = db;
         this.passwordEncoder = passwordEncoder;
         this.sessionService = sessionService;
@@ -57,9 +67,12 @@ public class AuthService {
         // Email verification is mandatory (owner decision Q5): the account stays
         // PENDING_VERIFICATION and cannot sign in with a password until the emailed link
         // is confirmed. Google/Apple sign-in proves the address and activates it.
-        db.update("INSERT INTO users(id,email,account_status) VALUES(?,?,'PENDING_VERIFICATION')", userId, normalized);
+        db.update("INSERT INTO users(id,email,account_status) VALUES(?,?,CAST(? AS account_status))", userId, normalized,
+                requireEmailVerification ? "PENDING_VERIFICATION" : "ACTIVE");
         db.update("INSERT INTO user_credentials(user_id,password_hash) VALUES(?,?)", userId, passwordEncoder.encode(password));
-        sendVerificationToken(userId, normalized);
+        // With verification off the address stays unverified (email_verified_at is
+        // null), so a later Google/Apple sign-in still takes the account over safely.
+        if (requireEmailVerification) sendVerificationToken(userId, normalized);
         return userId;
     }
 
@@ -83,8 +96,11 @@ public class AuthService {
         if (hash.isEmpty() || !passwordEncoder.matches(password, hash.get()))
             throw new IllegalArgumentException("INVALID_CREDENTIALS");
         // Checked after the password so the account state is never revealed to a guesser.
-        if ("PENDING_VERIFICATION".equals(status))
-            throw new IllegalArgumentException("EMAIL_NOT_VERIFIED");
+        if ("PENDING_VERIFICATION".equals(status)) {
+            if (requireEmailVerification) throw new IllegalArgumentException("EMAIL_NOT_VERIFIED");
+            // Registered while verification was on: let the tester in now.
+            db.update("UPDATE users SET account_status='ACTIVE' WHERE id=?", user.get().id());
+        }
         // Signing in during the deletion grace period cancels the deletion.
         if (deletionPending && !accountDeletion.cancelIfPending(user.get().id()))
             throw new IllegalArgumentException("ACCOUNT_RESTRICTED");
