@@ -70,7 +70,7 @@ export default function AddressesScreen() {
       line2: address.line2 ?? "",
       city: address.city,
       region: address.region ?? "",
-      postalCode: address.postalCode,
+      postalCode: address.postalCode ?? "",
     } : emptyAddressDraft());
     setFormOpen(true);
   };
@@ -78,7 +78,7 @@ export default function AddressesScreen() {
   const save = async () => {
     const input = addressDraftToInput(draft);
     if (!input) {
-      Alert.alert("Address", "Complete country, street, city and postal code.");
+      Alert.alert("Address", "Complete country, street and city. Add a postcode if your area uses one.");
       return;
     }
     setSaving(true);

@@ -21,10 +21,14 @@ import { createShopApi } from "../services/shop-api";
 import { openOrderPayment } from "../services/payment-session";
 import { formatMoney, ShopEmpty } from "../components/shop-ui";
 import type { AddressView, CheckoutQuote } from "../types/shop-types";
-import { checkoutIssueMessage, paymentMethodLabel } from "../utils/payment-labels";
+import { checkoutErrorMessage, checkoutIssueMessage, paymentMethodLabel } from "../utils/payment-labels";
+import { useResolvedMarketId } from "../services/use-market";
+import { parsePhone } from "../utils/phone";
 
 export default function CheckoutScreen() {
-  const { market, code: cartCode } = useLocalSearchParams<{ market?: string; code?: string }>();
+  const { market: marketParam, code: cartCode } = useLocalSearchParams<{ market?: string; code?: string }>();
+  // A missing ?market= falls back to the buyer's own market.
+  const { marketId: market } = useResolvedMarketId(marketParam);
   const router = useRouter();
   const theme = useTheme();
   const { apiClient, session } = useSession();
@@ -36,6 +40,11 @@ export default function CheckoutScreen() {
   const [form, setForm] = useState({ line1: "", line2: "", city: "", region: "", postalCode: "" });
   // The backend needs a recipient on every quote, saved address or not.
   const [recipient, setRecipient] = useState(session?.profile?.displayName ?? "");
+  // Optional, but couriers may call it. Sent as E.164 with the quote.
+  const [phone, setPhone] = useState("");
+  const parsedPhone = parsePhone(phone);
+  const phoneError = "error" in parsedPhone ? parsedPhone.error : null;
+  const phoneValue = "phone" in parsedPhone ? parsedPhone.phone : null;
   const [quote, setQuote] = useState<CheckoutQuote | null>(null);
   const [selections, setSelections] = useState<Record<string, string>>({});
   const [discountCode, setDiscountCode] = useState("");
@@ -67,7 +76,7 @@ export default function CheckoutScreen() {
 
   const requote = useCallback(async (nextAddressId: string | null, nextSelections?: Record<string, string>, codes?: string[]) => {
     if (!market || !nextAddressId) return;
-    if (!recipient.trim()) {
+    if (!recipient.trim() || phoneError) {
       setQuote(null);
       setError(null);
       return;
@@ -77,6 +86,7 @@ export default function CheckoutScreen() {
     const price = (discountCodes: string[]) => api.quote({
       marketCountryId: market, shippingAddressId: nextAddressId,
       recipientName: recipient.trim(),
+      ...(phoneValue ? { phone: phoneValue } : {}),
       shippingSelections: nextSelections ?? selections,
       discountCodes,
     });
@@ -96,20 +106,26 @@ export default function CheckoutScreen() {
       setError(null);
     } catch (cause) {
       setQuote(null);
-      setError(ApiError.isApiError(cause) ? cause.userMessage : "Could not price your order.");
+      const fallback = ApiError.isApiError(cause) ? cause.userMessage : "Could not price your order.";
+      setError(checkoutErrorMessage(ApiError.isApiError(cause) ? cause.backendCode : null, fallback));
     } finally {
       setQuoting(false);
     }
-  }, [api, market, recipient, selections, appliedCodes]);
+  }, [api, market, recipient, phoneValue, phoneError, selections, appliedCodes]);
 
   useEffect(() => { queueMicrotask(() => { if (addressId) void requote(addressId); }); }, [addressId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveAddress = useCallback(async () => {
-    if (!market || !form.line1 || !form.city || !form.postalCode) return;
+    // Street and city are required; many countries have no postcode, so it is optional.
+    if (!market || !form.line1.trim() || !form.city.trim()) {
+      Alert.alert("Address", "Add the street and city. Add a postcode if your area uses one.");
+      return;
+    }
     try {
       const created = await api.createAddress({
-        countryId: market, line1: form.line1, line2: form.line2 || null,
-        city: form.city, region: form.region || null, postalCode: form.postalCode,
+        countryId: market, line1: form.line1.trim(), line2: form.line2.trim() || null,
+        city: form.city.trim(), region: form.region.trim() || null,
+        postalCode: form.postalCode.trim() || null,
       });
       setAddresses((list) => [...list, created]);
       setAddressId(created.id);
@@ -145,7 +161,11 @@ export default function CheckoutScreen() {
       // Whatever the browser result, land on the order — it refetches and shows payment state.
       router.replace(`/(app)/shop/orders/${placed.orderId}${outcome ? `?payment=${outcome}` : ""}` as never);
     } catch (cause) {
-      Alert.alert("Order failed", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      Alert.alert("Order failed", checkoutErrorMessage(
+        ApiError.isApiError(cause) ? cause.backendCode : null,
+        ApiError.isApiError(cause) ? cause.userMessage : "Try again.",
+        quote.groups.map((g) => g.shopName),
+      ));
     } finally {
       setPlacing(false);
     }
@@ -201,7 +221,7 @@ export default function CheckoutScreen() {
                   <TextInput key={key} value={form[key]}
                     onChangeText={(v) => setForm((f) => ({ ...f, [key]: v }))}
                     placeholder={key === "line2" ? "Address line 2 (optional)"
-                      : { line1: "Address line 1", city: "City", region: "Region/state", postalCode: "Postal code" }[key]}
+                      : { line1: "Address line 1", city: "City", region: "Region/state", postalCode: "Postcode (if any)" }[key]}
                     placeholderTextColor={theme.textMuted} style={inputStyle} />
                 ))}
                 <PrimaryButton label="Save address" onPress={() => void saveAddress()} />
@@ -225,6 +245,18 @@ export default function CheckoutScreen() {
                 Add the recipient’s name to price your order.
               </ThemedText>
             ) : null}
+          </View>
+
+          <View style={{ gap: 8 }}>
+            <ThemedText type="smallBold" style={{ color: theme.text }}>Phone number (optional)</ThemedText>
+            <TextInput value={phone} onChangeText={setPhone}
+              onEndEditing={() => { if (addressId) void requote(addressId); }}
+              placeholder="+44 7700 900123" placeholderTextColor={theme.textMuted}
+              keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel"
+              maxLength={24} accessibilityLabel="Phone number" style={inputStyle} />
+            <ThemedText type="small" style={{ color: phoneError ? theme.error : theme.textSecondary }}>
+              {phoneError ?? "Couriers may call this number if there is a problem delivering."}
+            </ThemedText>
           </View>
 
           {error ? <ErrorState message={error} onRetry={() => addressId && void requote(addressId)} /> : null}
@@ -368,7 +400,7 @@ export default function CheckoutScreen() {
                   )}
                 </View>
               ) : null}
-              {Array.from(new Set(quote.blockingIssues.map(checkoutIssueMessage))).map((issue) => (
+              {Array.from(new Set(quote.blockingIssues.map((issue) => checkoutIssueMessage(issue, quote.groups.map((g) => g.shopName))))).map((issue) => (
                 <ThemedText key={issue} type="small" style={{ color: theme.error }}>• {issue}</ThemedText>
               ))}
             </>

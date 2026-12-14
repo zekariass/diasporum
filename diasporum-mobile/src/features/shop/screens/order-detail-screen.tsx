@@ -202,7 +202,7 @@ export default function OrderDetailScreen() {
               <ThemedText style={{ color: theme.textSecondary }}>
                 {[
                   address.recipientName, address.line1, address.line2,
-                  `${address.city}${address.region ? `, ${address.region}` : ""} ${address.postalCode}`,
+                  `${address.city}${address.region ? `, ${address.region}` : ""}${address.postalCode ? ` ${address.postalCode}` : ""}`,
                   address.countryCode,
                 ].filter(Boolean).join("\n")}
               </ThemedText>
