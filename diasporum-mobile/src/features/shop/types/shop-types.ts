@@ -312,7 +312,7 @@ export interface AddressView {
   line2: string | null;
   city: string;
   region: string | null;
-  postalCode: string;
+  postalCode: string | null;
   formatted: string;
 }
 
@@ -322,7 +322,7 @@ export interface AddressInput {
   line2?: string | null;
   city: string;
   region?: string | null;
-  postalCode: string;
+  postalCode?: string | null;
 }
 
 export interface ShippingProfile {
@@ -873,7 +873,7 @@ export interface OrderAddress {
   line2: string | null;
   city: string;
   region: string | null;
-  postalCode: string;
+  postalCode: string | null;
   countryCode: string;
   phone: string | null;
 }
@@ -1016,8 +1016,10 @@ export interface DiscountCode {
   id: string;
   shopId: string;
   code: string;
+  /** PERCENTAGE | FIXED_AMOUNT | FREE_SHIPPING. */
   discountType: string;
-  discountValue: number;
+  /** Percent for PERCENTAGE, currency minor units for FIXED_AMOUNT, null for FREE_SHIPPING. */
+  discountValue: number | null;
   currencyCode: string | null;
   minimumOrderAmountMinor: number | null;
   totalUsageLimit: number | null;
@@ -1031,7 +1033,8 @@ export interface DiscountCode {
 export interface DiscountCodeInput {
   code: string;
   discountType: string;
-  discountValue: number;
+  /** Omitted/null for FREE_SHIPPING (the backend rejects a value there). */
+  discountValue: number | null;
   currencyCode?: string | null;
   minimumOrderAmountMinor?: number | null;
   totalUsageLimit?: number | null;

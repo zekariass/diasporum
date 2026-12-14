@@ -12,12 +12,16 @@ export function currencyExponent(currencyCode: string | null | undefined): numbe
   }
 }
 
-/** "12,50" → 1250 (exponent 2). Returns NaN for blank/invalid input. */
+/**
+ * "12,50" → 1250 (exponent 2), "500" → 500 (exponent 0), "1.005" → 101 (half-up, no float drift).
+ * Returns NaN for blank/invalid input (including exponent notation).
+ */
 export function toMinor(text: string, exponent: number): number {
   const trimmed = text.trim().replace(",", ".");
-  if (!trimmed) return Number.NaN;
-  const value = Number(trimmed);
-  return Number.isFinite(value) ? Math.round(value * 10 ** exponent) : Number.NaN;
+  if (!/^-?(\d+\.?\d*|\.\d+)$/.test(trimmed)) return Number.NaN;
+  // Shifting the decimal point in the string keeps 1.005 exact; multiplying doubles would not.
+  const shifted = Math.round(Number(`${trimmed}e${exponent}`));
+  return Number.isSafeInteger(shifted) ? shifted : Number.NaN;
 }
 
 /** 1250 → "12.50" (exponent 2). */

@@ -28,7 +28,8 @@ import {
   needsOptionSheet,
   OptionSheetField,
 } from "@/shared/components/option-sheet";
-import { Chip, formatMoney } from "../components/shop-ui";
+import { Chip, formatMinorIn } from "../components/shop-ui";
+import { currencyExponent, fromMinor, toMinor } from "../utils/money-input";
 import {
   AddressFields,
   CountryPickerModal,
@@ -55,9 +56,15 @@ const METHOD_TYPES: { key: string; label: string }[] = [
   { key: "SHIPPO_CALCULATED", label: "Live rates" },
 ];
 
-function minorOf(text: string): number | null {
-  const parsed = parseFloat(text.replace(",", "."));
-  return Number.isFinite(parsed) ? Math.round(parsed * 100) : null;
+/** Seller-typed price → minor units of the currency (JPY 0 digits, KWD 3), or null when not a number. */
+function minorOf(text: string, exponent: number): number | null {
+  const minor = toMinor(text, exponent);
+  return Number.isFinite(minor) ? minor : null;
+}
+
+/** Minor units → the editable text a seller typed (inverse of minorOf). */
+function textOf(minor: number | null | undefined, exponent: number): string {
+  return minor != null ? fromMinor(minor, exponent) : "";
 }
 
 function intOf(text: string): number | null {
@@ -67,7 +74,7 @@ function intOf(text: string): number | null {
 
 function methodSummary(m: ShippingMethodView, fallbackCurrency: string): string {
   const money = (minor: number) =>
-    formatMoney({ amountMinor: minor, currencyCode: m.currencyCode ?? fallbackCurrency, exponent: 2 });
+    formatMinorIn(minor, m.currencyCode ?? fallbackCurrency);
   if (m.methodType === "FREE") return "Free";
   if (m.methodType === "SHIPPO_CALCULATED") return "Live carrier rates";
   const parts: string[] = [];
@@ -150,7 +157,7 @@ export default function SellerShippingScreen() {
           line2: cfg.profile.origin.line2 ?? "",
           city: cfg.profile.origin.city,
           region: cfg.profile.origin.region ?? "",
-          postalCode: cfg.profile.origin.postalCode,
+          postalCode: cfg.profile.origin.postalCode ?? "",
         });
         setHandlingMin(String(cfg.profile.handlingMinDays));
         setHandlingMax(String(cfg.profile.handlingMaxDays));
@@ -246,9 +253,11 @@ export default function SellerShippingScreen() {
     setMethodEditing(method ?? null);
     setMethodName(method?.name ?? "");
     setMethodType(method?.methodType ?? "FLAT_RATE");
-    setBaseRate(method?.rules.baseRateMinor != null ? (method.rules.baseRateMinor / 100).toString() : "");
-    setPerKg(method?.rules.perKgRateMinor != null ? (method.rules.perKgRateMinor / 100).toString() : "");
-    setFreeAbove(method?.rules.freeAboveMinor != null ? (method.rules.freeAboveMinor / 100).toString() : "");
+    // Edit in the method own currency so a stored 500 yen re-opens as 500, not 5.
+    const digits = currencyExponent(method?.currencyCode ?? currency);
+    setBaseRate(textOf(method?.rules.baseRateMinor, digits));
+    setPerKg(textOf(method?.rules.perKgRateMinor, digits));
+    setFreeAbove(textOf(method?.rules.freeAboveMinor, digits));
     setMaxWeight(method?.rules.maxWeightGrams?.toString() ?? "");
     setTransitMin(method?.rules.transitMinDays?.toString() ?? "");
     setTransitMax(method?.rules.transitMaxDays?.toString() ?? "");
@@ -264,12 +273,13 @@ export default function SellerShippingScreen() {
       if (!methodName.trim() || !methodZoneId) throw new Error("Name the shipping method.");
       const priced = methodType !== "FREE" && methodType !== "SHIPPO_CALCULATED";
       if (priced && !currency) throw new Error("Your shop's market currency hasn't loaded yet. Try again.");
-      const base = minorOf(baseRate);
+      const digits = currencyExponent(currency);
+      const base = minorOf(baseRate, digits);
       if (priced && base == null) throw new Error(`Set a base price in ${currency}.`);
-      if (methodType === "WEIGHT_BASED" && minorOf(perKg) == null) {
+      if (methodType === "WEIGHT_BASED" && minorOf(perKg, digits) == null) {
         throw new Error(`Set a per-kg rate in ${currency}.`);
       }
-      if (methodType === "FREE_ABOVE_THRESHOLD" && minorOf(freeAbove) == null) {
+      if (methodType === "FREE_ABOVE_THRESHOLD" && minorOf(freeAbove, digits) == null) {
         throw new Error(`Set the free-shipping threshold in ${currency}.`);
       }
       const input: ShippingMethodInput = {
@@ -278,8 +288,8 @@ export default function SellerShippingScreen() {
         currencyCode: priced ? currency : null,
         rules: {
           baseRateMinor: base,
-          perKgRateMinor: methodType === "WEIGHT_BASED" ? minorOf(perKg) : null,
-          freeAboveMinor: methodType === "FREE_ABOVE_THRESHOLD" ? minorOf(freeAbove) : null,
+          perKgRateMinor: methodType === "WEIGHT_BASED" ? minorOf(perKg, digits) : null,
+          freeAboveMinor: methodType === "FREE_ABOVE_THRESHOLD" ? minorOf(freeAbove, digits) : null,
           maxWeightGrams: intOf(maxWeight),
           transitMinDays: intOf(transitMin),
           transitMaxDays: intOf(transitMax),

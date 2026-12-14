@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Pressable, TextInput, View } from "react-native";
+import { Alert, Pressable, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -16,13 +16,15 @@ import { ApiError } from "@/core/api/api-error";
 import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
 import type { CountryView } from "@/features/communities/types/community-types";
 import { createShopApi } from "../services/shop-api";
-import { Chip, SegmentedTabs, StatusPill } from "../components/shop-ui";
+import { formatMinorIn, SegmentedTabs } from "../components/shop-ui";
+import { SellerDiscountsPanel } from "../components/seller-discounts-panel";
 import { SellerInventoryPanel } from "../components/seller-inventory-panel";
 import type {
   DiscountCode,
   Earnings,
   InventoryLocation,
   InventoryRow,
+  Market,
   PaymentAccount,
   PayoutMethod,
   PayoutSettings,
@@ -51,12 +53,8 @@ export default function SellerManageScreen() {
   const [payoutSettings, setPayoutSettings] = useState<PayoutSettings | null>(null);
   const [payoutBusy, setPayoutBusy] = useState(false);
   const [discounts, setDiscounts] = useState<DiscountCode[] | null>(null);
-  const [code, setCode] = useState("");
-  const [discountType, setDiscountType] = useState("PERCENTAGE");
-  const [value, setValue] = useState("");
-  const [minOrder, setMinOrder] = useState("");
-  const [usageLimit, setUsageLimit] = useState("");
-  const [saving, setSaving] = useState(false);
+  /** The shop's market: its currency is the default for new discount codes. */
+  const [shopMarket, setShopMarket] = useState<Market | null>(null);
   const [lowOnly, setLowOnly] = useState(false);
   /** Error for the active tab's load; rendered as ErrorState with retry instead of a false empty state. */
   const [tabError, setTabError] = useState<string | null>(null);
@@ -87,7 +85,15 @@ export default function SellerManageScreen() {
         setPaymentAccount(account);
         setPayoutSettings(settings);
       }
-      if (active === "discounts") setDiscounts(await api.discounts(shopId));
+      if (active === "discounts") {
+        const [list, detail, markets] = await Promise.all([
+          api.discounts(shopId),
+          api.shopDetail(shopId).catch(() => null),
+          api.markets().catch(() => [] as Market[]),
+        ]);
+        setShopMarket(markets.find((m) => m.countryId === detail?.shop.primaryMarketCountryId) ?? null);
+        setDiscounts(list);
+      }
     } catch (cause) {
       setTabError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load this section.");
     }
@@ -185,7 +191,7 @@ export default function SellerManageScreen() {
                       <ThemedText type="small" style={{ color: theme.textSecondary }}>{m.name}</ThemedText>
                       <ThemedText type="small" style={{ color: theme.text }}>
                         {m.rules.baseRateMinor != null
-                          ? `${(m.rules.baseRateMinor / 100).toFixed(2)} ${m.currencyCode ?? ""}`
+                          ? formatMinorIn(m.rules.baseRateMinor, m.currencyCode)
                           : m.methodType.replaceAll("_", " ")}
                       </ThemedText>
                     </View>
@@ -204,98 +210,10 @@ export default function SellerManageScreen() {
               onRemove={(id) => void runPayoutAction(() => api.removePayoutAccount(shopId!, id))} />
           ))}
           {!tabError && active === "discounts" && (discounts === null ? <LoadingScreen /> : (
-            <View style={{ gap: 10 }}>
-              <View style={{ backgroundColor: theme.backgroundElement, borderRadius: 12,
-                padding: 12, gap: 8 }}>
-                <ThemedText type="smallBold" style={{ color: theme.text }}>New discount code</ThemedText>
-                <TextInput value={code} onChangeText={setCode} placeholder="Code (e.g. SAVE10)"
-                  autoCapitalize="characters" placeholderTextColor={theme.textMuted}
-                  style={{ borderWidth: 1, borderColor: theme.border, borderRadius: 10,
-                    paddingHorizontal: 12, paddingVertical: 10, color: theme.text }} />
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                  {(["PERCENTAGE", "FIXED", "FREE_SHIPPING"] as const).map((t) => (
-                    <Chip key={t} label={t.replaceAll("_", " ").toLowerCase()}
-                      selected={discountType === t} onPress={() => setDiscountType(t)} />
-                  ))}
-                </View>
-                {discountType !== "FREE_SHIPPING" ? (
-                  <TextInput value={value} onChangeText={setValue}
-                    placeholder={discountType === "PERCENTAGE" ? "Percent off (e.g. 10)" : "Amount off (e.g. 5.00)"}
-                    keyboardType="decimal-pad" placeholderTextColor={theme.textMuted}
-                    style={{ borderWidth: 1, borderColor: theme.border, borderRadius: 10,
-                      paddingHorizontal: 12, paddingVertical: 10, color: theme.text }} />
-                ) : null}
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  <TextInput value={minOrder} onChangeText={setMinOrder} placeholder="Min order (optional)"
-                    keyboardType="decimal-pad" placeholderTextColor={theme.textMuted}
-                    style={{ flex: 1, borderWidth: 1, borderColor: theme.border, borderRadius: 10,
-                      paddingHorizontal: 12, paddingVertical: 10, color: theme.text }} />
-                  <TextInput value={usageLimit} onChangeText={setUsageLimit} placeholder="Usage limit"
-                    keyboardType="number-pad" placeholderTextColor={theme.textMuted}
-                    style={{ flex: 1, borderWidth: 1, borderColor: theme.border, borderRadius: 10,
-                      paddingHorizontal: 12, paddingVertical: 10, color: theme.text }} />
-                </View>
-                <PrimaryButton label="Create code" loading={saving}
-                  onPress={() => {
-                    setSaving(true);
-                    void (async () => {
-                      try {
-                        const minMinor = minOrder.trim()
-                          ? Math.round(parseFloat(minOrder.replace(",", ".")) * 100) : null;
-                        await api.createDiscount(shopId!, {
-                          code: code.trim().toUpperCase(),
-                          discountType,
-                          discountValue: discountType === "FREE_SHIPPING" ? 0
-                            : discountType === "PERCENTAGE" ? parseFloat(value) || 0
-                            : Math.round((parseFloat(value.replace(",", ".")) || 0) * 100),
-                          minimumOrderAmountMinor: Number.isFinite(minMinor) ? minMinor : null,
-                          totalUsageLimit: usageLimit ? parseInt(usageLimit, 10) : null,
-                        });
-                        setCode(""); setValue(""); setMinOrder(""); setUsageLimit("");
-                        setDiscounts(await api.discounts(shopId!));
-                      } catch (cause) {
-                        Alert.alert("Could not create code",
-                          ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
-                      } finally {
-                        setSaving(false);
-                      }
-                    })();
-                  }} />
-              </View>
-              {discounts.map((d) => (
-                <View key={d.id} style={{ backgroundColor: theme.backgroundElement,
-                  borderRadius: 12, padding: 12, gap: 6 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                    <ThemedText type="smallBold" style={{ color: theme.text, flex: 1 }}>{d.code}</ThemedText>
-                    <StatusPill status={d.status} />
-                  </View>
-                  <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                    {d.discountType === "PERCENTAGE" ? `${d.discountValue}% off`
-                      : d.discountType === "FREE_SHIPPING" ? "Free shipping"
-                      : `${(d.discountValue / 100).toFixed(2)} ${d.currencyCode ?? ""} off`}
-                    {d.minimumOrderAmountMinor ? ` · min ${(d.minimumOrderAmountMinor / 100).toFixed(2)}` : ""}
-                    {d.endsAt ? ` · ends ${d.endsAt.slice(0, 10)}` : ""}
-                  </ThemedText>
-                  <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                    Used {d.redemptionCount} time{d.redemptionCount === 1 ? "" : "s"}
-                    {d.totalUsageLimit != null ? ` of ${d.totalUsageLimit}` : ""}
-                  </ThemedText>
-                  {d.status === "ACTIVE" || d.status === "PAUSED" ? (
-                    <PrimaryButton
-                      label={d.status === "ACTIVE" ? "Pause" : "Activate"}
-                      variant="secondary"
-                      onPress={() => void api
-                        .setDiscountStatus(shopId!, d.id, d.status === "ACTIVE" ? "PAUSED" : "ACTIVE")
-                        .then(() => api.discounts(shopId!)).then(setDiscounts)
-                        .catch((cause: unknown) => Alert.alert("Could not update",
-                          ApiError.isApiError(cause) ? cause.userMessage : "Try again."))} />
-                  ) : null}
-                </View>
-              ))}
-              {discounts.length === 0 ? (
-                <ThemedText style={{ color: theme.textSecondary }}>No discount codes yet.</ThemedText>
-              ) : null}
-            </View>
+            <SellerDiscountsPanel api={api} shopId={shopId!} discounts={discounts}
+              currency={shopMarket?.defaultCurrency ?? ""}
+              supportedCurrencies={shopMarket?.supportedCurrencies ?? []}
+              onChange={setDiscounts} />
           ))}
         </KeyboardAwareScrollView>
       </SafeAreaView>

@@ -21,9 +21,16 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { TextStyles } from "@/shared/theme/text-styles";
 import type { Money, ProductCard } from "../types/shop-types";
+import { currencyExponent } from "../utils/money-input";
 import { StaticColors } from '@/constants/theme';
 
 // ------------------------------------------------------------------ money
+
+/** Formats a bare minor-unit amount using the currency's own exponent (JPY 0, KWD 3, …). */
+export function formatMinorIn(amountMinor: number, currencyCode: string | null | undefined): string {
+  const code = currencyCode?.trim() ?? "";
+  return formatMoney({ amountMinor, currencyCode: code, exponent: currencyExponent(code) });
+}
 
 export function formatMoney(money: Money | null | undefined): string {
   if (!money) return "—";
