@@ -26,6 +26,7 @@ import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
 import { formatMoney, ShopEmpty } from "../components/shop-ui";
+import { MarketGate } from "../components/market-picker";
 import { cartDelivery, priceWord } from "../utils/delivery";
 import type { Cart, CartItem } from "../types/shop-types";
 
@@ -48,7 +49,7 @@ export default function CartScreen() {
   const insets = useSafeAreaInsets();
   const { apiClient } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
-  const { market } = useMarket();
+  const { market, loading: marketLoading, error: marketError, reload: reloadMarkets } = useMarket();
   const [cart, setCart] = useState<Cart | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -78,6 +79,15 @@ export default function CartScreen() {
     }
   }, [api, market]);
 
+  if (!market) {
+    return (
+      <ThemedView style={styles.root}>
+        <SafeAreaView style={styles.root}>
+          <MarketGate loading={marketLoading} error={marketError} onRetry={() => void reloadMarkets()} />
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
   if (loading) return <LoadingScreen />;
 
   const count = cart?.groups.reduce((sum, g) => sum + g.items.length, 0) ?? 0;

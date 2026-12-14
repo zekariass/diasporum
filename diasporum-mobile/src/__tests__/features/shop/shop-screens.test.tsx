@@ -23,6 +23,7 @@ jest.mock("@/global.css", () => ({}));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 jest.mock("expo-crypto", () => ({ randomUUID: () => "key-1" }));
 jest.mock("expo-web-browser", () => ({}));
+jest.mock("expo-secure-store", () => ({ getItemAsync: jest.fn(async () => null), setItemAsync: jest.fn(async () => {}), deleteItemAsync: jest.fn(async () => {}) }));
 jest.mock("expo-router", () => {
   const ReactActual = jest.requireActual<typeof import("react")>("react");
   return {
@@ -41,7 +42,7 @@ jest.mock("@/features/shop/services/payment-session", () => ({ openOrderPayment:
 
 const gbp = (amountMinor: number) => ({ amountMinor, currencyCode: "GBP", exponent: 2 });
 
-const MARKET = { countryId: "gb", countryName: "United Kingdom", iso2: "GB", marketStatus: "ACTIVE" };
+const MARKET = { countryId: "gb", countryName: "United Kingdom", iso2: "GB", flagEmoji: null, defaultCurrency: "GBP", marketStatus: "ACTIVE" };
 const CARD = {
   id: "p1", shopId: "s1", shopName: "Tsion Crafts", name: "Habesha kemis", brand: null,
   condition: "NEW", imageMediaId: null, imageUrl: null, price: gbp(8500), compareAtPrice: null,

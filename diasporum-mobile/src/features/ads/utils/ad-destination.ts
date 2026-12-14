@@ -16,6 +16,7 @@ export type AdDestination =
 const SOURCE_ROUTES: Record<string, (id: string) => string> = {
   FEED_POST: (id) => `/(app)/posts/${id}`,
   BUSINESS_PROFILE: (id) => `/(app)/businesses/${id}`,
+  // No ?market=: the product screen falls back to the viewer's own market.
   SHOP_PRODUCT: (id) => `/(app)/shop/product/${id}`,
   EVENT: (id) => `/(app)/events/${id}`,
 };

@@ -12,6 +12,7 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
+import { useResolvedMarketId } from "../services/use-market";
 import { RatingStars, SegmentedTabs, SellerTypeBadge, ShopProductCard } from "../components/shop-ui";
 import { ReviewList } from "../components/review-list";
 import { ReportSheet } from "../components/report-sheet";
@@ -22,7 +23,7 @@ const COVER_HEIGHT = 148;
 const LOGO_SIZE = 64;
 
 export default function ShopPageScreen() {
-  const { id, market } = useLocalSearchParams<{ id: string; market?: string }>();
+  const { id, market: marketParam } = useLocalSearchParams<{ id: string; market?: string }>();
   const router = useRouter();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -30,6 +31,9 @@ export default function ShopPageScreen() {
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
   const { width } = useWindowDimensions();
   const cardWidth = (width - 44) / 2;
+  // A link without ?market= falls back to the buyer's own market instead of waiting forever.
+  const { marketId: market, loading: marketLoading, error: marketError, reload: reloadMarket } =
+    useResolvedMarketId(marketParam);
 
   const [shop, setShop] = useState<ShopDetail | null>(null);
   const [items, setItems] = useState<ProductCard[]>([]);
@@ -65,6 +69,18 @@ export default function ShopPageScreen() {
 
   useEffect(() => { queueMicrotask(() => { setLoading(true); void load(); }); }, [load]);
 
+  if (!market) {
+    if (marketLoading) return <LoadingScreen />;
+    return (
+      <ThemedView style={{ flex: 1 }}>
+        <SafeAreaView style={{ flex: 1 }}>
+          <ErrorState
+            message={marketError ? "We couldn't work out which country to show this shop in. Try again." : "The shop isn't open in your country yet."}
+            onRetry={() => void reloadMarket()} />
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
   if (loading) return <LoadingScreen />;
   if (error || !shop) {
     return (

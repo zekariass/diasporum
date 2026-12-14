@@ -6,7 +6,7 @@
  * inbox); the app tab bar replaces the marketplace one on this screen.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -25,6 +25,7 @@ import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
 import { useShopUnread } from "../hooks/use-shop-unread";
 import { conditionLabel, ShopEmpty, ShopProductCard } from "../components/shop-ui";
+import { MarketChip, MarketGate } from "../components/market-picker";
 import { ShopRightDrawer } from "../components/shop-filter-drawers";
 import { communitySearchFilter } from "../utils/shop-communities";
 import { useNavigationDrawers } from "@/core/navigation/drawer-context";
@@ -56,7 +57,9 @@ export default function BrowseScreen() {
   const theme = useTheme();
   const { apiClient, session } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
-  const { market } = useMarket();
+  const {
+    market, markets, selectMarket, loading: marketLoading, error: marketError, reload: reloadMarkets,
+  } = useMarket();
   // "My community" discovery filter — the user's active community from the session.
   const activeCommunityId = session?.activeCommunityId ?? null;
   const [myCommunity, setMyCommunity] = useState(false);
@@ -109,11 +112,16 @@ export default function BrowseScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const loadingRef = useRef(false);
+  /** Id of the newest request; a response for an older one (outdated filters) is dropped. */
+  const requestRef = useRef(0);
+  const pagingRef = useRef(false);
 
   const load = useCallback(async (nextCursor?: string) => {
-    if (!market || loadingRef.current) return;
-    loadingRef.current = true;
+    if (!market) return;
+    // One "next page" at a time, but a fresh search always goes ahead and supersedes whatever is in flight.
+    if (nextCursor && pagingRef.current) return;
+    const requestId = ++requestRef.current;
+    pagingRef.current = nextCursor != null;
     try {
       const page = await api.search({
         marketCountryId: market.countryId, q: submitted || undefined,
@@ -122,6 +130,7 @@ export default function BrowseScreen() {
         sort: submitted ? sort : (sort === "RELEVANCE" ? "NEWEST" : sort),
         communityId,
       }, nextCursor, 20);
+      if (requestId !== requestRef.current) return;
       setItems((current) => {
         if (!nextCursor) return page.items;
         const ids = new Set(current.map((i) => i.id));
@@ -130,11 +139,14 @@ export default function BrowseScreen() {
       setCursor(page.nextCursor);
       setError(null);
     } catch (cause) {
+      if (requestId !== requestRef.current) return;
       setError(ApiError.isApiError(cause) ? cause.userMessage : "Search failed.");
     } finally {
-      loadingRef.current = false;
-      setLoading(false);
-      setRefreshing(false);
+      if (requestId === requestRef.current) {
+        pagingRef.current = false;
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [api, market, submitted, categoryId, condition, sort, communityId]);
 
@@ -236,6 +248,7 @@ export default function BrowseScreen() {
           contentContainerStyle={styles.chipRow}
           style={styles.chips}
         >
+          {market ? <MarketChip market={market} markets={markets} onSelect={selectMarket} /> : null}
           <ChoiceChip label="All" selected={categoryId === null} onPress={() => setCategoryId(null)} />
           {activeCommunityId ? (
             <ChoiceChip
@@ -274,6 +287,9 @@ export default function BrowseScreen() {
           ))}
         </ScrollView>
 
+        {!market ? (
+          <MarketGate loading={marketLoading} error={marketError} onRetry={() => void reloadMarkets()} />
+        ) : (
         <FlatList
           data={sponsored.rows}
           keyExtractor={sponsoredRowKey}
@@ -299,14 +315,16 @@ export default function BrowseScreen() {
               <View style={styles.pair}>
                 {row.item.map((item) => (
                   <ShopProductCard key={item.id} product={item} width={cardWidth}
-                    onPress={() => router.push(`/(app)/shop/product/${item.id}?market=${market?.countryId}` as never)}
+                    onPress={() => router.push(`/(app)/shop/product/${item.id}?market=${market.countryId}` as never)}
                     onFavourite={() => toggleFavourite(item)} />
                 ))}
               </View>
             )
           }
           ListEmptyComponent={
-            loading ? undefined : error ? (
+            loading ? (
+              <ActivityIndicator color={theme.primary} style={styles.spinner} />
+            ) : error ? (
               <ErrorState message={error} onRetry={() => void load()} />
             ) : (
               <ShopEmpty icon="search" title="No results"
@@ -316,6 +334,7 @@ export default function BrowseScreen() {
             )
           }
         />
+        )}
       </SafeAreaView>
       <AppTabBar active="discover" />
     </ThemedView>
@@ -363,4 +382,5 @@ const styles = StyleSheet.create({
   list: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.four, gap: Spacing.three },
   heading: { ...TextStyles.headline, paddingTop: 20 },
   pair: { flexDirection: "row", gap: 12 },
+  spinner: { marginTop: Spacing.five },
 });

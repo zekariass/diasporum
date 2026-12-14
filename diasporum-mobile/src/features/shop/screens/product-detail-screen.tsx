@@ -31,18 +31,23 @@ import { conditionLabel, formatMoney, SellerTypeBadge } from "../components/shop
 import { ReviewList } from "../components/review-list";
 import { ReportSheet } from "../components/report-sheet";
 import { deliveryLine, dispatchLine, priceWord } from "../utils/delivery";
+import { unavailableLabel, unavailableMessage } from "../utils/availability";
+import { useResolvedMarketId } from "../services/use-market";
 import type { ProductDetail } from "../types/shop-types";
 
 const GALLERY_HEIGHT = 300;
 
 export default function ProductDetailScreen() {
-  const { id, market } = useLocalSearchParams<{ id: string; market?: string }>();
+  const { id, market: marketParam } = useLocalSearchParams<{ id: string; market?: string }>();
   const router = useRouter();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { apiClient } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
   const { width } = useWindowDimensions();
+  // A link without ?market= (e.g. a sponsored product) falls back to the buyer's own market.
+  const { marketId: market, loading: marketLoading, error: marketError, reload: reloadMarket } =
+    useResolvedMarketId(marketParam);
 
   const [product, setProduct] = useState<ProductDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -78,10 +83,10 @@ export default function ProductDetailScreen() {
   const variant = product?.variants.find((v) => v.id === selectedVariant) ?? product?.variants[0];
 
   const addToCart = useCallback(async () => {
-    if (!variant) return;
+    if (!variant || !market || product?.marketAvailability?.purchasable === false) return;
     setAdding(true);
     try {
-      await api.addToCart(variant.id, 1, market!);
+      await api.addToCart(variant.id, 1, market);
       Alert.alert("Added to cart", undefined, [
         { text: "Keep browsing", style: "cancel" },
         { text: "View cart", onPress: () => router.push("/(app)/shop/cart" as never) },
@@ -92,7 +97,7 @@ export default function ProductDetailScreen() {
     } finally {
       setAdding(false);
     }
-  }, [api, variant, router, market]);
+  }, [api, variant, router, market, product]);
 
   const toggleFavourite = useCallback(async () => {
     if (!product) return;
@@ -105,6 +110,18 @@ export default function ProductDetailScreen() {
     }
   }, [api, product, favourited]);
 
+  if (!market) {
+    if (marketLoading) return <LoadingScreen />;
+    return (
+      <ThemedView style={styles.root}>
+        <SafeAreaView style={styles.root}>
+          <ErrorState
+            message={marketError ? "We couldn't work out which country to show this item in. Try again." : "The shop isn't open in your country yet."}
+            onRetry={() => void reloadMarket()} />
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
   if (loading) return <LoadingScreen />;
   if (error || !product) {
     return (
@@ -117,6 +134,11 @@ export default function ProductDetailScreen() {
   }
 
   const soldOut = !variant?.available;
+  // The backend says whether this market can buy it at all (unpublished, no price, checkout closed, …).
+  const availability = product.marketAvailability;
+  const purchasable = availability?.purchasable !== false;
+  const blocked = !purchasable || soldOut;
+  const blockedLabel = !purchasable ? unavailableLabel(availability?.reason) : "Sold out";
   const { shop } = product;
   const openShop = () => router.push(`/(app)/shop/shop/${shop.shopId}?market=${market}` as never);
   const rating = shop.ratingAverage != null
@@ -228,6 +250,15 @@ export default function ProductDetailScreen() {
               </View>
             ) : null}
 
+            {!purchasable ? (
+              <View accessibilityRole="alert" style={[styles.notice, { backgroundColor: theme.errorSurface }]}>
+                <Ionicons name="alert-circle-outline" size={18} color={theme.error} />
+                <ThemedText style={[TextStyles.caption, styles.flex, { color: theme.error }]}>
+                  {unavailableMessage(availability?.reason)}
+                </ThemedText>
+              </View>
+            ) : null}
+
             {product.description ? (
               <ThemedText style={TextStyles.body}>{product.description}</ThemedText>
             ) : null}
@@ -285,22 +316,22 @@ export default function ProductDetailScreen() {
           </Pressable>
           <Pressable
             onPress={() => void addToCart()}
-            disabled={soldOut || adding}
+            disabled={blocked || adding}
             accessibilityRole="button"
-            accessibilityLabel={soldOut ? "Sold out" : "Add to cart"}
-            accessibilityState={{ disabled: soldOut, busy: adding }}
+            accessibilityLabel={blocked ? blockedLabel : "Add to cart"}
+            accessibilityState={{ disabled: blocked, busy: adding }}
             style={({ pressed }) => [
               styles.add,
-              { backgroundColor: soldOut ? theme.selected : theme.brand, opacity: pressed ? 0.9 : 1 },
+              { backgroundColor: blocked ? theme.selected : theme.brand, opacity: pressed ? 0.9 : 1 },
             ]}
           >
             {adding ? (
               <ActivityIndicator size="small" color={theme.textOnBrand} />
             ) : (
               <>
-                <Ionicons name="bag-handle-outline" size={18} color={soldOut ? theme.textSecondary : theme.textOnBrand} />
-                <ThemedText style={[TextStyles.button, { color: soldOut ? theme.textSecondary : theme.textOnBrand }]}>
-                  {soldOut ? "Sold out" : "Add to cart"}
+                <Ionicons name="bag-handle-outline" size={18} color={blocked ? theme.textSecondary : theme.textOnBrand} />
+                <ThemedText style={[TextStyles.button, { color: blocked ? theme.textSecondary : theme.textOnBrand }]}>
+                  {blocked ? blockedLabel : "Add to cart"}
                 </ThemedText>
               </>
             )}
@@ -348,6 +379,7 @@ const styles = StyleSheet.create({
   logo: { width: 32, height: 32, borderRadius: 16 },
   sellerName: { flexDirection: "row", alignItems: "center", gap: 6 },
   options: { gap: Spacing.two },
+  notice: { flexDirection: "row", alignItems: "center", gap: Spacing.two, padding: 12, borderRadius: BorderRadius.md },
   chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: Spacing.three, paddingVertical: 12 },
   rowIcon: { width: 36, height: 36, borderRadius: BorderRadius.sm, alignItems: "center", justifyContent: "center" },

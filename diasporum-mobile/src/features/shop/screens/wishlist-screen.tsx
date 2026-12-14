@@ -14,6 +14,7 @@ import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
 import { ShopEmpty, ShopProductCard } from "../components/shop-ui";
+import { MarketGate } from "../components/market-picker";
 import type { ProductCard } from "../types/shop-types";
 
 export default function WishlistScreen() {
@@ -21,7 +22,7 @@ export default function WishlistScreen() {
   const theme = useTheme();
   const { apiClient } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
-  const { market } = useMarket();
+  const { market, loading: marketLoading, error: marketError, reload: reloadMarkets } = useMarket();
   const { width } = useWindowDimensions();
   const cardWidth = (width - 44) / 2;
   const [items, setItems] = useState<ProductCard[]>([]);
@@ -58,6 +59,15 @@ export default function WishlistScreen() {
     }
   }, [api]);
 
+  if (!market) {
+    return (
+      <ThemedView style={{ flex: 1 }}>
+        <SafeAreaView style={{ flex: 1 }}>
+          <MarketGate loading={marketLoading} error={marketError} onRetry={() => void reloadMarkets()} />
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
   if (loading) return <LoadingScreen />;
 
   return (
@@ -80,7 +90,7 @@ export default function WishlistScreen() {
               onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.primary} />}
             renderItem={({ item }) => (
               <ShopProductCard product={item} width={cardWidth}
-                onPress={() => router.push(`/(app)/shop/product/${item.id}?market=${market?.countryId}` as never)}
+                onPress={() => router.push(`/(app)/shop/product/${item.id}?market=${market.countryId}` as never)}
                 onFavourite={() => void unfavourite(item)} />
             )}
             ListEmptyComponent={<ShopEmpty icon="heart-outline" title="No favourites yet"
