@@ -17,6 +17,7 @@ import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { formatMoney, StatusPill } from "../components/shop-ui";
 import { SellerReturnCard } from "../components/seller-return-card";
+import { manualShipmentInput } from "../utils/manual-shipment";
 import type { RateView, SellerOrderDetail, ShipmentLineInput } from "../types/shop-types";
 
 /** Items still to ship: quantity minus what earlier shipments already covered. */
@@ -170,6 +171,7 @@ export default function SellerOrderDetailScreen() {
               Ship to: {[order.shippingAddress.recipientName, order.shippingAddress.line1,
                 order.shippingAddress.line2, order.shippingAddress.city, order.shippingAddress.postalCode,
                 order.shippingAddress.countryCode].filter(Boolean).join(", ")}
+              {order.shippingAddress.phone ? `\nPhone: ${order.shippingAddress.phone}` : ""}
             </ThemedText>
           ) : null}
 
@@ -205,20 +207,21 @@ export default function SellerOrderDetailScreen() {
               <ThemedText type="small" style={{ color: theme.textSecondary }}>
                 Ships the remaining {remaining.reduce((n, l) => n + l.quantity, 0)} item(s).
               </ThemedText>
-              <TextInput value={carrier} onChangeText={setCarrier} placeholder="Carrier (manual shipping)"
+              <TextInput value={carrier} onChangeText={setCarrier} placeholder="Carrier or courier (required)"
+                accessibilityLabel="Carrier"
                 placeholderTextColor={theme.textMuted} style={inputStyle} />
-              <TextInput value={tracking} onChangeText={setTracking} placeholder="Tracking number"
+              <TextInput value={tracking} onChangeText={setTracking} placeholder="Tracking number (optional)"
+                accessibilityLabel="Tracking number"
                 placeholderTextColor={theme.textMuted} style={inputStyle} autoCapitalize="characters" />
+              <ThemedText type="small" style={{ color: theme.textSecondary }}>
+                Add a tracking number if you have one so the buyer can follow the parcel.
+              </ThemedText>
               <PrimaryButton label="Mark shipped (manual)" variant="secondary" loading={busy}
-                disabled={!tracking.trim()}
+                disabled={!carrier.trim()}
                 onPress={() => void act(async () => {
-                  const shipment = await api.createShipment(shopId!, orderId!, {
-                    mode: "EXTERNAL",
-                    items: remaining,
-                    packages: [],
-                    carrierName: carrier || null,
-                    trackingNumber: tracking.trim(),
-                  });
+                  const built = manualShipmentInput(carrier, tracking, remaining);
+                  if ("error" in built) throw new Error(built.error);
+                  const shipment = await api.createShipment(shopId!, orderId!, built.input);
                   await api.dispatch(shopId!, orderId!, shipment.id);
                   setTracking("");
                   setCarrier("");
