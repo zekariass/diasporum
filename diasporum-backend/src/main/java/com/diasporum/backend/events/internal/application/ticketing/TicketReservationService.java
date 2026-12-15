@@ -7,6 +7,8 @@ import static com.diasporum.backend.events.internal.application.ticketing.EventT
 import com.diasporum.backend.events.internal.application.EventService;
 import com.diasporum.backend.events.internal.application.ticketing.TicketOrderStore.ReservationRow;
 import com.diasporum.backend.events.internal.application.ticketing.TicketingAccess.TicketedEvent;
+import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -70,10 +72,10 @@ public class TicketReservationService {
         events.requireViewer(buyer, eventId);
         TicketedEvent e = access.requireEvent(eventId);
         requireOnSale(e);
-        var type = jdbc.query("SELECT is_active,max_per_order,sales_start_at,sales_end_at"
+        var type = jdbc.query("SELECT is_active,max_per_order,sales_start_at,sales_end_at,price_amount"
                 + " FROM event_ticket_types WHERE id=? AND event_id=?", rs -> rs.next()
                 ? new Object[]{rs.getBoolean(1), rs.getInt(2), rs.getTimestamp(3).toInstant(),
-                    rs.getTimestamp(4).toInstant()} : null, ticketTypeId, eventId);
+                    rs.getTimestamp(4).toInstant(), rs.getBigDecimal(5)} : null, ticketTypeId, eventId);
         if (type == null || !(Boolean) type[0]) {
             throw notFound("TICKET_TYPE_NOT_FOUND");
         }
@@ -83,6 +85,7 @@ public class TicketReservationService {
         if (quantity > (Integer) type[1]) {
             throw bad("MAX_PER_ORDER_EXCEEDED");
         }
+        BigDecimal price = (BigDecimal) type[4];
         Instant now = Instant.now();
         if (now.isBefore((Instant) type[2]) || !now.isBefore((Instant) type[3])) {
             throw conflict("TICKET_SALES_CLOSED");
@@ -102,6 +105,16 @@ public class TicketReservationService {
                 ticketTypeId, buyer);
         if (inCheckout + quantity > (Integer) type[1]) {
             throw conflict("TICKET_HOLD_LIMIT_REACHED");
+        }
+        if (price.signum() == 0) {
+            // Free tickets cost nothing to grab, so one account cannot take more than one order's
+            // worth of a type in total (held, in checkout or already issued).
+            Integer issued = jdbc.queryForObject("SELECT count(*) FROM issued_tickets WHERE"
+                    + " holder_user_id=? AND ticket_type_id=? AND status IN ('VALID','CHECKED_IN')",
+                    Integer.class, buyer, ticketTypeId);
+            if (issued + inCheckout + quantity > (Integer) type[1]) {
+                throw conflict("FREE_TICKET_LIMIT_REACHED");
+            }
         }
         Integer unpaid = jdbc.queryForObject("SELECT count(*) FROM ticket_orders WHERE buyer_user_id=? AND event_id=?"
                 + " AND status IN ('RESERVED','PAYMENT_PENDING')", Integer.class, buyer, eventId);
@@ -166,6 +179,12 @@ public class TicketReservationService {
         }
         if (e.cancelled()) {
             throw conflict("EVENT_CANCELLED");
+        }
+        // Nothing is sold for an event that is over. Without an end time the event is taken to run
+        // for a day, so tickets can still be bought at the door on the day itself.
+        Instant over = e.endsAt() != null ? e.endsAt() : e.startsAt().plus(Duration.ofHours(24));
+        if (!Instant.now().isBefore(over)) {
+            throw conflict("EVENT_ENDED");
         }
     }
 }

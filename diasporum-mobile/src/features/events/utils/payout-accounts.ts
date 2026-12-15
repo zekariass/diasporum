@@ -48,6 +48,15 @@ export function fieldLabel(req: PayoutFieldRequirement | null, key: string): str
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/**
+ * Fields that identify the money account itself (not just a name): they are
+ * typed into masked inputs with a Show/Hide toggle so a glance over the
+ * shoulder doesn't read an IBAN, and they are never logged or echoed in errors.
+ */
+export function isSensitiveField(key: string): boolean {
+  return /iban|account_number|routing|sort_code|card/i.test(key);
+}
+
 /** Numeric keyboards for fields whose pattern is digits-only. */
 export function isNumericField(req: PayoutFieldRequirement | null, key: string): boolean {
   const p = req?.fieldPatterns?.[key];
@@ -102,13 +111,13 @@ export function accountCommand(
   d: PayoutAccountDraft,
   req: PayoutFieldRequirement | null,
   businessAccountId?: string | null,
-): { ok: true; body: PayoutAccountCommand } | { ok: false; error: string } {
-  if (!d.countryId) return { ok: false, error: "Choose the country of the account." };
+): { ok: true; body: PayoutAccountCommand } | { ok: false; error: string; field?: string } {
+  if (!d.countryId) return { ok: false, error: "Choose the country of the account.", field: "country" };
   const currency = d.currency.trim().toUpperCase();
-  if (!/^[A-Z]{3}$/.test(currency)) return { ok: false, error: "Enter the account's currency, like GBP." };
+  if (!/^[A-Z]{3}$/.test(currency)) return { ok: false, error: "Enter the account's currency, like GBP.", field: "currency" };
   const holder = d.holder.trim();
-  if (!holder) return { ok: false, error: "Enter the account holder's name." };
-  if (holder.length > 200) return { ok: false, error: "Keep the name under 200 characters." };
+  if (!holder) return { ok: false, error: "Enter the account holder's name.", field: "holder" };
+  if (holder.length > 200) return { ok: false, error: "Keep the name under 200 characters.", field: "holder" };
 
   const body: PayoutAccountCommand = {
     payoutMethod: d.method,
@@ -121,7 +130,7 @@ export function accountCommand(
 
   if (d.method === "OTHER") {
     const details = d.otherDetails.trim();
-    if (!details) return { ok: false, error: "Describe how you'd like to be paid." };
+    if (!details) return { ok: false, error: "Describe how you'd like to be paid.", field: "other" };
     body.otherDetails = { details };
     return { ok: true, body };
   }
@@ -133,11 +142,11 @@ export function accountCommand(
     const value = normaliseField(key, d.fields[key] ?? "");
     const required = req.requiredFields.includes(key);
     if (!value) {
-      if (required) return { ok: false, error: `Enter the ${fieldLabel(req, key).toLowerCase()}.` };
+      if (required) return { ok: false, error: `Enter the ${fieldLabel(req, key).toLowerCase()}.`, field: key };
       continue;
     }
     if (!matches(req.fieldPatterns?.[key], value)) {
-      return { ok: false, error: `Check the ${fieldLabel(req, key).toLowerCase()} — it doesn't look right.` };
+      return { ok: false, error: `Check the ${fieldLabel(req, key).toLowerCase()}: it doesn't look right.`, field: key };
     }
     const column = TOP_LEVEL[key];
     if (column) (body as unknown as Record<string, string>)[column] = value;
@@ -160,6 +169,20 @@ export function verificationTone(status: string): StatusTone {
   if (status === "REJECTED") return "error";
   return "warning";
 }
+
+/** One plain sentence about what a verification state means for getting paid. */
+export function verificationDetail(status: string, notes?: string | null): string {
+  if (status === "VERIFIED") return "Checked and ready to receive payouts.";
+  if (status === "REJECTED") {
+    return notes
+      ? `We couldn't verify this account: ${notes} Add a corrected account to get paid.`
+      : "We couldn't verify this account. Add a corrected account to get paid.";
+  }
+  return "Diasporum is checking this account. You can request a payout once it's verified.";
+}
+
+export const DELETE_ACCOUNT_NOTE =
+  "Money that was already paid out isn't affected. An account that has had a payout sent to it can't be deleted.";
 
 /** e.g. "Monzo · ****1234" or "Telebirr · ****5678". */
 export function accountSummary(a: PayoutAccount): string {

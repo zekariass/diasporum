@@ -16,9 +16,7 @@ const COLUMNS: { heading: string; links: { label: string; href: string }[] }[] =
     heading: "Events",
     links: [
       { label: "Discover events", href: "/events" },
-      { label: "This weekend", href: "/events?date=weekend" },
-      { label: "Free events", href: "/events?price=free" },
-      { label: "Online events", href: "/events?mode=online" },
+      { label: "RSVP and tickets in the app", href: "/#feature-events" },
     ],
   },
   {

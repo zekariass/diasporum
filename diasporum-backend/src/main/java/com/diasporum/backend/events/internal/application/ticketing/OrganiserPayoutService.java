@@ -104,10 +104,7 @@ public class OrganiserPayoutService {
         FeeConfig config = feeConfigs.forEvent(e);
         BigDecimal balance = ledger.balance(e.id());
         BigDecimal pending = jdbc.queryForObject(PENDING_SUM, BigDecimal.class, e.id()).setScale(2);
-        // Refunds already owed but not yet booked will debit the ledger; never pay them out.
-        BigDecimal owedRefunds = jdbc.queryForObject("SELECT coalesce(sum(r.refund_amount - r.platform_fee_refund),0)"
-                + " FROM ticket_refunds r JOIN ticket_orders o ON o.id=r.order_id WHERE o.event_id=?"
-                + " AND r.status IN ('PENDING','APPROVED','PROCESSING')", BigDecimal.class, e.id()).setScale(2);
+        BigDecimal owedRefunds = owedRefunds(e.id());
         BigDecimal available = balance.subtract(pending).subtract(owedRefunds);
         Instant eligibleAt = e.settlementAnchor().plus(Duration.ofDays(config.payoutDelayDays()));
         String blocked = null;
@@ -122,6 +119,14 @@ public class OrganiserPayoutService {
         }
         return new Eligibility(balance, pending, available, config.minPayoutAmount(),
                 config.payoutDelayDays(), eligibleAt, config.configured(), blocked == null, blocked);
+    }
+
+    /** Refunds already owed but not yet booked will debit the ledger; never pay them out. */
+    private BigDecimal owedRefunds(UUID eventId) {
+        return jdbc.queryForObject("SELECT coalesce(sum(r.refund_amount - r.platform_fee_refund),0)"
+                + " FROM ticket_refunds r JOIN ticket_orders o ON o.id=r.order_id WHERE o.event_id=?"
+                + " AND r.status IN ('PENDING','APPROVED','PROCESSING')", BigDecimal.class, eventId)
+                .setScale(2);
     }
 
     /**
@@ -298,7 +303,7 @@ public class OrganiserPayoutService {
                     + " FROM ticket_organiser_payouts WHERE event_id=?"
                     + " AND status IN ('PENDING','ON_HOLD','PROCESSING') AND id<>?",
                     BigDecimal.class, p.eventId(), payoutId).setScale(2);
-            if (ledger.balance(p.eventId()).subtract(heldByOthers)
+            if (ledger.balance(p.eventId()).subtract(heldByOthers).subtract(owedRefunds(p.eventId()))
                     .compareTo(p.netPayoutAmount()) < 0) {
                 throw conflict("PAYOUT_INSUFFICIENT_BALANCE");
             }

@@ -6,8 +6,8 @@
  * re-opened through POST /ticket-orders/{id}/resume, which asks the provider and confirms the
  * order server-side. Tickets are shown only once the SERVER reports the order PAID.
  */
-import React, { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, BackHandler, Linking, Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -26,6 +26,7 @@ import { Spacing } from "@/shared/theme/spacing";
 import { useTicketApi } from "../hooks/use-ticket-api";
 import type { TicketOrder } from "../types/ticket-types";
 import { friendlyTicketMessage } from "../utils/ticket-errors";
+import { closedOrderMessage } from "../utils/ticket-order-state";
 
 const ATTEMPTS = 5;
 const DELAY_MS = 2000;
@@ -98,10 +99,23 @@ export default function TicketHostedPaymentScreen() {
     else toOrder();
   };
 
+  // Android back asks the server about the payment too, never just drops it.
+  const closeRef = useRef(close);
+  useEffect(() => {
+    closeRef.current = close;
+  });
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      closeRef.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
+
   return (
     <View style={[styles.root, { backgroundColor: theme.background, paddingTop: insets.top }]}>
       <View style={[styles.header, { borderBottomColor: theme.border }]}>
-        <Pressable onPress={close} accessibilityRole="button" accessibilityLabel="Close checkout" hitSlop={12}>
+        <Pressable onPress={close} accessibilityRole="button" accessibilityLabel="Close checkout" style={styles.closeBtn}>
           <Ionicons name="close" size={24} color={theme.text} />
         </Pressable>
         <View style={styles.headerTitle}>
@@ -156,7 +170,7 @@ export default function TicketHostedPaymentScreen() {
         phase.hint === "success" ? (
           <Outcome
             title="Payment processing"
-            body="ArifPay hasn't confirmed your payment yet. Your tickets will appear once it does."
+            body="ArifPay hasn't confirmed your payment yet. You don't need to pay again. Your tickets will appear once it does."
             action="View order"
             onPress={toOrder}
           />
@@ -173,7 +187,7 @@ export default function TicketHostedPaymentScreen() {
       {phase.kind === "done" && !["PAID", "PAYMENT_PENDING"].includes(phase.order.status) ? (
         <Outcome
           title="Order closed"
-          body="This order is no longer open. You can pick tickets again from the event page."
+          body={closedOrderMessage(phase.order.status)}
           action="Back to event"
           onPress={toEvent}
         />
@@ -215,7 +229,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerTitle: { flex: 1, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 6 },
-  headerSpacer: { width: 24 },
+  closeBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  headerSpacer: { width: 44 },
   web: { flex: 1 },
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: Spacing.four, gap: Spacing.three },
   centerText: { textAlign: "center" },

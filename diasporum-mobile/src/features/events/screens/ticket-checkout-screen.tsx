@@ -7,9 +7,10 @@
  * review and reopens that order via POST /ticket-orders/{id}/resume, which
  * returns a fresh clientSecret.
  *
- * 1. Review: ticket type × quantity, promo code, hold countdown (reservation
- *    expiresAt). "Continue" → POST /ticket-orders with a client-generated
- *    idempotencyKey (stable per attempt, regenerated when the promo changes).
+ * 1. Review: ticket type × quantity, the server's price quote, promo code, hold
+ *    countdown (reservation expiresAt). "Continue" → POST /ticket-orders with a
+ *    client-generated idempotencyKey (stable per attempt, regenerated when the
+ *    promo changes).
  * 2. Order summary: subtotal / discount / platform fee / total exactly as
  *    returned by the server — nothing is computed here. Countdown switches to
  *    the order's expiresAt.
@@ -19,6 +20,10 @@
  *    Paid order with a paymentUrl (ArifPay, routed by the event's country): the
  *    provider's page opens in the hosted payment screen, which confirms with the server.
  *    A paid order is never displayed as paid on the client's word alone.
+ *
+ * The action buttons live in a footer that stays on screen at any text size.
+ * Every action is guarded by a ref lock as well as the busy state, so a quick
+ * double tap can never start two payments or two orders.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -41,15 +46,17 @@ import { safeBack } from "@/core/navigation/safe-back";
 import { useTheme } from "@/hooks/use-theme";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { createEventApi } from "../services/event-api";
 import { useTicketApi } from "../hooks/use-ticket-api";
+import { useTicketQuote } from "../hooks/use-ticket-quote";
 import { useCountdown } from "../hooks/use-countdown";
 import { EventsHeader } from "../components/events-header";
-import { CountdownPill, SummaryRow, TicketCard } from "../components/ticket-ui";
+import { CountdownPill, NoticeBanner, SummaryRow, TicketCard } from "../components/ticket-ui";
 import type { TicketOrder, TicketType } from "../types/ticket-types";
 import { formatEventDate } from "../utils/event-time";
 import { friendlyTicketMessage, ticketErrorCode } from "../utils/ticket-errors";
-import { feeNote, formatPrice } from "../utils/ticket-order-state";
+import { closedOrderMessage, feeNote, formatPrice } from "../utils/ticket-order-state";
 import { payWithPaymentSheet, stripeAvailability } from "../utils/stripe-payment";
 import { formatAmount } from "@/features/billing/utils/billing-format";
 import { safePaymentUrl } from "@/shared/payments/hosted-payment";
@@ -102,6 +109,9 @@ export default function TicketCheckoutScreen() {
   const orderRef = useRef<TicketOrder | null>(null);
   const releasedRef = useRef(false);
   const mountedRef = useRef(true);
+  // One action at a time, even for two taps in the same frame (state updates lag).
+  const lockRef = useRef(false);
+  const expiryChecked = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -109,6 +119,19 @@ export default function TicketCheckoutScreen() {
       mountedRef.current = false;
     };
   }, []);
+
+  /** Runs `work` unless another action is in flight; keeps `busy` in step. */
+  const exclusive = async (work: () => Promise<void>) => {
+    if (lockRef.current) return;
+    lockRef.current = true;
+    setBusy(true);
+    try {
+      await work();
+    } finally {
+      lockRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
+  };
 
   const applyOrder = useCallback((o: TicketOrder) => {
     orderRef.current = o;
@@ -156,50 +179,78 @@ export default function TicketCheckoutScreen() {
     };
   }, [params.orderId, ticketApi, applyOrder]);
 
-  // The header back / Cancel buttons release the hold (or cancel the order).
-  // A system back gesture just leaves: the server expires the hold on its
-  // own (reservation TTL), so inventory is never stranded.
+  // The header Cancel button releases the hold (or cancels the order). The back
+  // arrow on an open order only leaves: the buyer can resume from the event
+  // page, and the server expires the hold on its own (reservation TTL).
 
   const expiresAt = order?.expiresAt ?? params.expiresAt;
   const secondsLeft = useCountdown(phase === "review" || phase === "order" ? expiresAt : null);
   const holdExpired =
     (phase === "review" || phase === "order") && expiresAt != null && secondsLeft <= 0;
 
-  const continueToOrder = async () => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    setPromoError(null);
-    try {
-      const code = promo.trim().toUpperCase();
-      const created = await ticketApi.createOrder({
-        reservationId,
-        promoCode: code.length ? code : undefined,
-        idempotencyKey: idempotencyKey.current,
-      });
-      applyOrder(created);
-    } catch (e) {
-      const code = ticketErrorCode(e);
-      if (code === "RESERVATION_EXPIRED") {
-        setPhase("expired");
-      } else if (code === "RESERVATION_IN_CHECKOUT") {
-        // This hold already became an order elsewhere — reopen it.
-        try {
-          const r = await ticketApi.resumeCheckout(eventId);
-          if (r.orderId) applyOrder(await ticketApi.resumeOrder(r.orderId));
-          else setError(friendlyTicketMessage(e, "Couldn't create your order. Please try again."));
-        } catch {
+  // The phone's clock says the order ran out: ask the server before saying so,
+  // because the buyer may have paid on another screen (or the clock is off).
+  useEffect(() => {
+    if (!(phase === "order" && holdExpired) || expiryChecked.current || !orderRef.current) return;
+    expiryChecked.current = true;
+    let live = true;
+    ticketApi
+      .order(orderRef.current.id)
+      .then((fresh) => {
+        if (live && fresh.status !== "PAYMENT_PENDING" && fresh.status !== "RESERVED") applyOrder(fresh);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [phase, holdExpired, ticketApi, applyOrder]);
+
+  const quantity = Number(params.quantity) || order?.quantity || 1;
+  const quoted = useTicketQuote(
+    ticketApi,
+    eventId,
+    phase === "review" ? (ticketType?.id ?? null) : null,
+    quantity,
+    promo,
+  );
+  const quote = typeof quoted.quote?.totalAmount === "number" ? quoted.quote : null;
+  // A code the server refuses is shown at the field as soon as the price is checked.
+  const quoteCode = ticketErrorCode(quoted.error);
+  const quotePromoError = quoteCode && PROMO_ERRORS.has(quoteCode) ? friendlyTicketMessage(quoted.error) : null;
+  const shownPromoError = promoError ?? quotePromoError;
+
+  const continueToOrder = () =>
+    exclusive(async () => {
+      setError(null);
+      setPromoError(null);
+      try {
+        const code = promo.trim().toUpperCase();
+        const created = await ticketApi.createOrder({
+          reservationId,
+          promoCode: code.length ? code : undefined,
+          idempotencyKey: idempotencyKey.current,
+        });
+        applyOrder(created);
+      } catch (e) {
+        const code = ticketErrorCode(e);
+        if (code === "RESERVATION_EXPIRED") {
+          setPhase("expired");
+        } else if (code === "RESERVATION_IN_CHECKOUT") {
+          // This hold already became an order elsewhere — reopen it.
+          try {
+            const r = await ticketApi.resumeCheckout(eventId);
+            if (r.orderId) applyOrder(await ticketApi.resumeOrder(r.orderId));
+            else setError(friendlyTicketMessage(e, "Couldn't create your order. Please try again."));
+          } catch {
+            setError(friendlyTicketMessage(e, "Couldn't create your order. Please try again."));
+          }
+        } else if (code && PROMO_ERRORS.has(code)) {
+          setPromoError(friendlyTicketMessage(e));
+        } else {
           setError(friendlyTicketMessage(e, "Couldn't create your order. Please try again."));
         }
-      } else if (code && PROMO_ERRORS.has(code)) {
-        setPromoError(friendlyTicketMessage(e));
-      } else {
-        setError(friendlyTicketMessage(e, "Couldn't create your order. Please try again."));
       }
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   /** Re-fetch until the server reports PAID (webhook-settled). */
   const confirmPaid = async (orderId: string) => {
@@ -222,18 +273,17 @@ export default function TicketCheckoutScreen() {
     }
     if (mountedRef.current) {
       setNotice(
-        "Payment received by the card provider — we're still confirming your order. " +
-          "It will appear in My orders and your tickets in the wallet once confirmed.",
+        "Your payment went through, and we're still confirming your order with the card provider. " +
+          "You don't need to pay again. Your tickets will appear in your wallet as soon as it's confirmed.",
       );
     }
   };
 
-  const pay = async () => {
-    if (!order?.clientSecret || busy) return;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
+  const pay = () =>
+    exclusive(async () => {
+      if (!order?.clientSecret) return;
+      setError(null);
+      setNotice(null);
       const outcome = await payWithPaymentSheet(order.clientSecret);
       if (outcome.kind === "succeeded") {
         await confirmPaid(order.id);
@@ -242,49 +292,43 @@ export default function TicketCheckoutScreen() {
       } else {
         setError(outcome.message);
       }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
-  };
+    });
 
   const payOnHostedPage = () => {
     const url = safePaymentUrl(order?.paymentUrl);
-    if (!order || !url) return;
+    if (!order || !url || lockRef.current) return;
     const query = new URLSearchParams({ url, eventId });
     if (order.paymentReturnUrlPrefix) query.set("returnUrlPrefix", order.paymentReturnUrlPrefix);
     router.push(`/(app)/events/pay/${order.id}?${query.toString()}` as never);
   };
 
-  const cancelCheckout = async () => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      if (orderRef.current) {
-        await ticketApi.cancelOrder(orderRef.current.id);
-      } else if (!releasedRef.current) {
-        releasedRef.current = true;
-        await ticketApi.releaseReservation(reservationId);
+  const cancelCheckout = () =>
+    exclusive(async () => {
+      setError(null);
+      try {
+        if (orderRef.current) {
+          await ticketApi.cancelOrder(orderRef.current.id);
+        } else if (!releasedRef.current) {
+          releasedRef.current = true;
+          await ticketApi.releaseReservation(reservationId);
+        }
+        safeBack();
+      } catch (e) {
+        if (ticketErrorCode(e) === "ORDER_ALREADY_PAID" && orderRef.current) {
+          await confirmPaid(orderRef.current.id);
+        } else {
+          setError(friendlyTicketMessage(e, "Couldn't cancel. Please try again."));
+        }
       }
-      safeBack();
-    } catch (e) {
-      if (ticketErrorCode(e) === "ORDER_ALREADY_PAID" && orderRef.current) {
-        await confirmPaid(orderRef.current.id);
-      } else {
-        setError(friendlyTicketMessage(e, "Couldn't cancel. Please try again."));
-      }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
-  };
+    });
 
   const backToEvent = () => router.replace(`/(app)/events/${eventId}` as never);
 
-  const quantity = Number(params.quantity) || order?.quantity || 1;
   const stripe = stripeAvailability();
   const hostedUrl = safePaymentUrl(order?.paymentUrl);
   const needsPayment =
     phase === "order" && order != null && order.status === "PAYMENT_PENDING" && order.totalAmount > 0;
+  const promoCode = promo.trim().toUpperCase();
 
   // ---------------- terminal states ----------------
   if (resuming) {
@@ -292,6 +336,9 @@ export default function TicketCheckoutScreen() {
       <Frame title="Checkout" subtitle={eventTitle ?? undefined} onBack={backToEvent}>
         <View style={s.centerBlock}>
           <ActivityIndicator color={theme.primary} />
+          <ThemedText style={s.bodyText} themeColor="textSecondary">
+            Reopening your order…
+          </ThemedText>
         </View>
       </Frame>
     );
@@ -299,13 +346,17 @@ export default function TicketCheckoutScreen() {
 
   if (phase === "expired" || holdExpired) {
     return (
-      <Frame title="Hold expired" onBack={backToEvent}>
+      <Frame
+        title="Hold expired"
+        onBack={backToEvent}
+        footer={<PrimaryButton label="Back to event" onPress={backToEvent} />}
+      >
         <View style={s.centerBlock}>
           <ThemedText style={s.bigText}>Your ticket hold expired</ThemedText>
-          <ThemedText style={s.bodyText} themeColor="textSecondary">
+          <ThemedText style={[s.bodyText, s.centerText]} themeColor="textSecondary">
             The tickets were released so others can buy them. You can pick them again from the event page.
+            {order ? " If you already paid, your tickets will appear in your wallet shortly." : ""}
           </ThemedText>
-          <PrimaryButton label="Back to event" onPress={backToEvent} />
         </View>
       </Frame>
     );
@@ -313,7 +364,20 @@ export default function TicketCheckoutScreen() {
 
   if (phase === "paid" && order) {
     return (
-      <Frame title="You're going!" subtitle={eventTitle ?? undefined} onBack={backToEvent}>
+      <Frame
+        title="You're going!"
+        subtitle={eventTitle ?? undefined}
+        onBack={backToEvent}
+        footer={
+          <>
+            <PrimaryButton
+              label="Open ticket wallet"
+              onPress={() => router.replace("/(app)/events/tickets" as never)}
+            />
+            <PrimaryButton label="Back to event" variant="ghost" onPress={backToEvent} />
+          </>
+        }
+      >
         <ThemedText style={[s.bodyText, s.padH]} themeColor="textSecondary">
           Order {order.orderNumber} is confirmed
           {order.totalAmount > 0 ? ` — ${formatAmount(order.totalAmount, order.currencyCode)} paid.` : "."}
@@ -323,36 +387,87 @@ export default function TicketCheckoutScreen() {
             <TicketCard key={t.id} ticket={t} />
           ))}
         </View>
-        <View style={[s.padH, s.actions]}>
-          <PrimaryButton
-            label="Open ticket wallet"
-            onPress={() => router.replace("/(app)/events/tickets" as never)}
-          />
-          <PrimaryButton label="Back to event" variant="ghost" onPress={backToEvent} />
-        </View>
       </Frame>
     );
   }
 
   if (phase === "closed" && order) {
     return (
-      <Frame title="Order closed" onBack={backToEvent}>
+      <Frame
+        title="Order closed"
+        onBack={backToEvent}
+        footer={<PrimaryButton label="Back to event" onPress={backToEvent} />}
+      >
         <View style={s.centerBlock}>
-          <ThemedText style={s.bodyText} themeColor="textSecondary">
-            Order {order.orderNumber} is no longer open ({order.status.toLowerCase().replace(/_/g, " ")}).
+          <ThemedText style={s.bigText}>Order {order.orderNumber}</ThemedText>
+          <ThemedText style={[s.bodyText, s.centerText]} themeColor="textSecondary">
+            {closedOrderMessage(order.status)}
           </ThemedText>
-          <PrimaryButton label="Back to event" onPress={backToEvent} />
         </View>
       </Frame>
     );
   }
 
+  const reviewFee = quote && quote.platformFeeAmount > 0;
+
   // ---------------- review / order / confirming ----------------
+  const footer = (
+    <>
+      {phase === "review" && (
+        <PrimaryButton label="Continue" onPress={() => void continueToOrder()} loading={busy} />
+      )}
+      {needsPayment && hostedUrl && (
+        <PrimaryButton
+          label={`Pay ${formatAmount(order.totalAmount, order.currencyCode)}`}
+          onPress={payOnHostedPage}
+          disabled={busy}
+        />
+      )}
+      {needsPayment && !hostedUrl && (
+        <>
+          <PrimaryButton
+            label={`Pay ${formatAmount(order.totalAmount, order.currencyCode)}`}
+            onPress={() => void pay()}
+            loading={busy}
+            disabled={stripe !== "ready" || !order.clientSecret}
+          />
+          {stripe !== "ready" && (
+            <ThemedText style={s.hint} themeColor="textSecondary">
+              {stripe === "no-key"
+                ? "Card payments aren't switched on in this version of the app yet."
+                : "Card payments need the latest app build. Please update the app to pay by card."}
+            </ThemedText>
+          )}
+          {!order.clientSecret && (
+            <ThemedText style={s.hint} themeColor="textSecondary">
+              This order can&apos;t be paid from here. Cancel it and pick your tickets again.
+            </ThemedText>
+          )}
+        </>
+      )}
+      {phase === "confirming" && notice && order && (
+        <PrimaryButton
+          label="Go to My orders"
+          onPress={() => router.replace(`/(app)/events/orders/${order.id}` as never)}
+        />
+      )}
+      {(phase === "review" || phase === "order") && (
+        <PrimaryButton
+          label={order ? "Cancel order" : "Cancel"}
+          variant="ghost"
+          onPress={() => void cancelCheckout()}
+          disabled={busy}
+        />
+      )}
+    </>
+  );
+
   return (
     <Frame
       title={phase === "review" ? "Checkout" : "Order summary"}
       subtitle={eventTitle ?? undefined}
-      onBack={() => void cancelCheckout()}
+      onBack={() => (order && phase !== "confirming" ? backToEvent() : void cancelCheckout())}
+      footer={footer}
     >
       <View style={s.padH}>
         {phase !== "confirming" && expiresAt ? (
@@ -373,8 +488,7 @@ export default function TicketCheckoutScreen() {
           ) : null}
           {phase === "review" && ticketType ? (
             <ThemedText style={s.bodyText} themeColor="textSecondary">
-              {formatPrice(ticketType.priceAmount, ticketType.currencyCode)} each · final price
-              shown on the next step
+              {formatPrice(ticketType.priceAmount, ticketType.currencyCode)} each
             </ThemedText>
           ) : null}
         </View>
@@ -400,18 +514,50 @@ export default function TicketCheckoutScreen() {
                 s.input,
                 {
                   color: theme.text,
-                  borderColor: promoError ? theme.error : theme.border,
+                  borderColor: shownPromoError ? theme.error : theme.border,
                   backgroundColor: theme.background,
                 },
               ]}
             />
-            {promoError ? (
+            {shownPromoError ? (
               <ThemedText accessibilityRole="alert" style={[s.inlineError, { color: theme.error }]}>
-                {promoError}
+                {shownPromoError}
               </ThemedText>
             ) : null}
           </View>
         )}
+
+        {phase === "review" && quote ? (
+          <View style={[s.card, { backgroundColor: theme.background, borderColor: theme.border }]}>
+            <ThemedText style={s.cardLabel} themeColor="textSecondary">
+              Price
+            </ThemedText>
+            <SummaryRow label="Tickets" value={formatPrice(quote.subtotalAmount, quote.currencyCode)} />
+            {quote.discountAmount ? (
+              <SummaryRow
+                label="Discount"
+                value={`− ${formatAmount(quote.discountAmount, quote.currencyCode)}`}
+                note={quote.promoCode ? `Promo code ${quote.promoCode}` : null}
+              />
+            ) : null}
+            {reviewFee ? (
+              <SummaryRow
+                label="Service fee"
+                value={formatAmount(quote.platformFeeAmount, quote.currencyCode)}
+                note={feeNote(quote.feePaidBy)}
+              />
+            ) : null}
+            <View style={[s.divider, { backgroundColor: theme.border }]} />
+            <SummaryRow label="Total" value={formatPrice(quote.totalAmount, quote.currencyCode)} emphasis />
+            <ThemedText style={s.cardNote} themeColor="textMuted">
+              {quote.promoCode || quote.discountAmount
+                ? "Your promo code is only used up when you pay."
+                : promoCode
+                  ? "Your promo code is applied when you continue."
+                  : "Promo codes are applied when you continue."}
+            </ThemedText>
+          </View>
+        ) : null}
 
         {order && (
           <View style={[s.card, { backgroundColor: theme.background, borderColor: theme.border }]}>
@@ -423,6 +569,7 @@ export default function TicketCheckoutScreen() {
               <SummaryRow
                 label="Discount"
                 value={`− ${formatAmount(order.discountAmount, order.currencyCode)}`}
+                note={promoCode ? `Promo code ${promoCode}` : null}
               />
             )}
             {order.platformFeeAmount > 0 && (
@@ -448,7 +595,7 @@ export default function TicketCheckoutScreen() {
         {phase === "confirming" && !notice && (
           <View style={s.confirming}>
             <ActivityIndicator color={theme.primary} />
-            <ThemedText style={s.bodyText} themeColor="textSecondary">
+            <ThemedText style={[s.bodyText, s.flexOne]} themeColor="textSecondary">
               Confirming your payment…
             </ThemedText>
           </View>
@@ -459,60 +606,7 @@ export default function TicketCheckoutScreen() {
             {notice}
           </ThemedText>
         ) : null}
-        {error ? (
-          <ThemedText accessibilityRole="alert" style={[s.inlineError, { color: theme.error }]}>
-            {error}
-          </ThemedText>
-        ) : null}
-
-        <View style={s.actions}>
-          {phase === "review" && (
-            <PrimaryButton label="Continue" onPress={() => void continueToOrder()} loading={busy} />
-          )}
-          {needsPayment && hostedUrl && (
-            <PrimaryButton
-              label={`Pay ${formatAmount(order.totalAmount, order.currencyCode)}`}
-              onPress={payOnHostedPage}
-              disabled={busy}
-            />
-          )}
-          {needsPayment && !hostedUrl && (
-            <>
-              <PrimaryButton
-                label={`Pay ${formatAmount(order.totalAmount, order.currencyCode)}`}
-                onPress={() => void pay()}
-                loading={busy}
-                disabled={stripe !== "ready" || !order.clientSecret}
-              />
-              {stripe !== "ready" && (
-                <ThemedText style={s.hint} themeColor="textSecondary">
-                  {stripe === "no-key"
-                    ? "Card payments aren't configured in this build yet."
-                    : "Card payments need the latest app build (development build with Stripe)."}
-                </ThemedText>
-              )}
-              {!order.clientSecret && (
-                <ThemedText style={s.hint} themeColor="textSecondary">
-                  This order can&apos;t be paid from here. Cancel it and pick your tickets again.
-                </ThemedText>
-              )}
-            </>
-          )}
-          {phase === "confirming" && notice && order && (
-            <PrimaryButton
-              label="Go to My orders"
-              onPress={() => router.replace(`/(app)/events/orders/${order.id}` as never)}
-            />
-          )}
-          {(phase === "review" || phase === "order") && (
-            <PrimaryButton
-              label={order ? "Cancel order" : "Cancel"}
-              variant="ghost"
-              onPress={() => void cancelCheckout()}
-              disabled={busy}
-            />
-          )}
-        </View>
+        {error ? <NoticeBanner tone="error" message={error} /> : null}
       </View>
     </Frame>
   );
@@ -522,11 +616,14 @@ function Frame({
   title,
   subtitle,
   onBack,
+  footer,
   children,
 }: {
   title: string;
   subtitle?: string;
   onBack: () => void;
+  /** Buttons pinned under the scrolling content. */
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const theme = useTheme();
@@ -536,12 +633,18 @@ function Frame({
       <SafeAreaView style={s.root} edges={["top", "left", "right", "bottom"]}>
         <EventsHeader title={title} subtitle={subtitle} onBack={onBack} />
         <ScrollView
+          style={s.flexOne}
           contentContainerStyle={s.scroll}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
           {children}
         </ScrollView>
+        {footer ? (
+          <View style={[s.footer, { backgroundColor: theme.background, borderTopColor: theme.borderSubtle }]}>
+            {footer}
+          </View>
+        ) : null}
       </SafeAreaView>
     </ThemedView>
   );
@@ -549,31 +652,41 @@ function Frame({
 
 const s = StyleSheet.create({
   root: { flex: 1 },
-  scroll: { paddingBottom: Spacing.five, gap: Spacing.three },
+  flexOne: { flex: 1 },
+  scroll: { paddingBottom: Spacing.four, gap: Spacing.three },
   padH: { paddingHorizontal: Spacing.three, gap: Spacing.three },
   gapTop: { marginTop: Spacing.two },
+  footer: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.three,
+    paddingBottom: Spacing.two,
+    gap: Spacing.two,
+  },
   card: {
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: BorderRadius.lg,
     padding: Spacing.three,
     gap: 4,
   },
-  cardTitle: { fontSize: 18, fontWeight: "800", lineHeight: 23 },
-  cardLabel: { fontSize: 13, fontWeight: "700", marginBottom: 4 },
-  label: { fontSize: 15, fontWeight: "700" },
+  cardTitle: { ...TextStyles.title, fontSize: 18, lineHeight: 24 },
+  cardLabel: { ...TextStyles.labelSmall, marginBottom: 4 },
+  cardNote: { ...TextStyles.caption, marginTop: 4 },
+  label: { ...TextStyles.name },
   promoBlock: { gap: 6 },
   input: {
     borderWidth: 1,
     borderRadius: BorderRadius.md,
     paddingHorizontal: Spacing.three,
     paddingVertical: 12,
+    minHeight: 48,
     fontSize: 16,
     letterSpacing: 1,
   },
   divider: { height: StyleSheet.hairlineWidth, marginVertical: 6 },
-  actions: { gap: Spacing.two, marginTop: Spacing.two },
   bigText: { fontSize: 22, fontWeight: "800", lineHeight: 28, textAlign: "center" },
   bodyText: { fontSize: 15, lineHeight: 21 },
+  centerText: { textAlign: "center" },
   hint: { fontSize: 13, lineHeight: 18, textAlign: "center" },
   inlineError: { fontSize: 14, lineHeight: 19 },
   notice: {
@@ -584,5 +697,5 @@ const s = StyleSheet.create({
     overflow: "hidden",
   },
   confirming: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  centerBlock: { paddingHorizontal: Spacing.four, paddingTop: Spacing.five, gap: Spacing.three },
+  centerBlock: { paddingHorizontal: Spacing.four, paddingTop: Spacing.five, gap: Spacing.three, alignItems: "stretch" },
 });

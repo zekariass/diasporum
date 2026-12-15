@@ -1,4 +1,4 @@
-/** Minimal stroke icons in the Eventbrite style. */
+/** Minimal stroke icons for the public events pages. */
 import type { SVGProps } from "react";
 
 type P = SVGProps<SVGSVGElement>;

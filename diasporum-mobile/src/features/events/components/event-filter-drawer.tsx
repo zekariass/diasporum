@@ -9,7 +9,7 @@ import type { EventMode, VisibilityScope } from "../types/event-types";
 
 export type ScopeFilter = "ALL" | VisibilityScope;
 export type ModeFilter = "ALL" | EventMode;
-export type DateFilter = "ANY" | "TODAY" | "WEEK" | "MONTH";
+export type DateFilter = "ANY" | "TODAY" | "WEEKEND" | "NEXT7" | "MONTH";
 
 export interface EventFilterSelection {
   scope: ScopeFilter;
@@ -37,7 +37,8 @@ export function activeFilterCount(sel: EventFilterSelection): number {
 export const DATE_OPTIONS: [DateFilter, string][] = [
   ["ANY", "Any day"],
   ["TODAY", "Today"],
-  ["WEEK", "This week"],
+  ["WEEKEND", "This weekend"],
+  ["NEXT7", "Next 7 days"],
   ["MONTH", "This month"],
 ];
 export const MODE_OPTIONS: [ModeFilter, string][] = [

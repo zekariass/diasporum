@@ -7175,7 +7175,10 @@ CREATE TABLE public.events (
     cancellation_reason text,
     target_mode text DEFAULT 'SINGLE_COMMUNITY'::text NOT NULL,
     origin_country_id uuid,
+    public_listing boolean DEFAULT false NOT NULL,
+    reminder_sent_for timestamp with time zone,
     CONSTRAINT ck_event_owner_context CHECK (((((owner_user_id IS NOT NULL))::integer + ((business_account_id IS NOT NULL))::integer) = 1)),
+    CONSTRAINT ck_events_public_listing_country_scope CHECK (((NOT public_listing) OR (visibility_scope = 'COUNTRY'::public.visibility_scope))),
     CONSTRAINT ck_events_refund_cutoff_required CHECK ((((refund_policy)::text <> 'REFUND_UNTIL_CUTOFF'::text) OR (refund_cutoff_hours IS NOT NULL))),
     CONSTRAINT events_cancel_reason_check CHECK (((cancel_reason IS NULL) OR (length(TRIM(BOTH FROM cancel_reason)) <= 1000))),
     CONSTRAINT events_capacity_check CHECK (((capacity IS NULL) OR (capacity > 0))),
@@ -12380,6 +12383,7 @@ CREATE TABLE public.ticket_payment_events (
     error_detail text,
     received_at timestamp with time zone DEFAULT now() NOT NULL,
     processed_at timestamp with time zone,
+    claimed_at timestamp with time zone,
     CONSTRAINT ticket_payment_events_status_check CHECK (((status)::text = ANY ((ARRAY['RECEIVED'::character varying, 'PROCESSING'::character varying, 'PROCESSED'::character varying, 'FAILED'::character varying, 'IGNORED'::character varying])::text[])))
 );
 
@@ -18216,6 +18220,20 @@ CREATE INDEX ix_events_origin_scope ON public.events USING btree (origin_country
 --
 
 CREATE INDEX ix_events_owner_user ON public.events USING btree (owner_user_id, starts_at) WHERE ((status <> 'DELETED'::public.content_status) AND (owner_user_id IS NOT NULL));
+
+
+--
+-- Name: ix_events_public_listing; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_events_public_listing ON public.events USING btree (starts_at, id) WHERE (public_listing AND (status = 'PUBLISHED'::public.content_status) AND (cancelled_at IS NULL));
+
+
+--
+-- Name: ix_events_reminder_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_events_reminder_due ON public.events USING btree (starts_at) WHERE ((status = 'PUBLISHED'::public.content_status) AND (cancelled_at IS NULL));
 
 
 --

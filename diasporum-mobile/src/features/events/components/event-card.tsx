@@ -21,7 +21,13 @@ import { type ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { EventItem, RsvpStatus } from "../types/event-types";
 import { formatAmount } from "@/features/billing/utils/billing-format";
-import { countsSummary, eventDayBadge, formatEventDate, formatEventShort } from "../utils/event-time";
+import {
+  countsSummary,
+  eventDayBadge,
+  eventExpired,
+  formatEventDate,
+  formatEventShortWithZone,
+} from "../utils/event-time";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { EventCover } from "./event-cover";
 
@@ -68,12 +74,35 @@ export function eventPriceLabel(item: EventItem): string | null {
   return t.priceFrom === 0 ? "Free" : `From ${formatAmount(t.priceFrom, t.currencyCode)}`;
 }
 
+/** Cancelled or already over — nothing here can be joined any more. */
+export function eventIsClosed(item: EventItem): boolean {
+  return item.event.cancelledAt !== null || eventExpired(item.event);
+}
+
+/** One sentence for screen readers: what, when, where, price and state. */
+export function eventAccessibilityLabel(item: EventItem): string {
+  const e = item.event;
+  const price = eventIsClosed(item) ? null : eventPriceLabel(item);
+  const status = eventStatus(item);
+  return [
+    `${e.title} event, ${formatEventDate(e.startsAt, e.timezone)}`,
+    placeLabel(e),
+    price,
+    status?.label,
+    item.counts.attending > 0 ? `${item.counts.attending} attending` : null,
+    item.saved ? "Saved" : null,
+  ]
+    .filter(Boolean)
+    .join(". ");
+}
+
 type PillTone = "warning" | "danger" | "neutral" | "brand";
 
 /** The one status worth a pill, most important first. */
 export function eventStatus(item: EventItem): { label: string; tone: PillTone } | null {
   if (item.event.cancelledAt !== null) return { label: "Cancelled", tone: "danger" };
   if (item.event.status === "DRAFT") return { label: "Draft", tone: "neutral" };
+  if (eventExpired(item.event)) return { label: "Ended", tone: "neutral" };
   if (item.soldOut) return { label: "Sold out", tone: "neutral" };
   if (item.myRsvp) return { label: RSVP_LABEL[item.myRsvp], tone: "brand" };
   if (item.tickets?.fewLeft) return { label: "Selling fast", tone: "warning" };
@@ -100,13 +129,21 @@ function StatusPill({ item }: { item: EventItem }) {
   );
 }
 
-function MetaRow({ icon, text }: { icon: React.ComponentProps<typeof Ionicons>["name"]; text: string }) {
+function MetaRow({
+  icon,
+  text,
+  lines = 1,
+}: {
+  icon: React.ComponentProps<typeof Ionicons>["name"];
+  text: string;
+  lines?: number;
+}) {
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={styles.metaRow}>
-      <Ionicons name={icon} size={14} color={theme.textSecondary} />
-      <ThemedText style={[TextStyles.secondary, styles.flexShrink]} themeColor="textSecondary" numberOfLines={1}>
+      <Ionicons name={icon} size={14} color={theme.textSecondary} style={styles.metaIcon} />
+      <ThemedText style={[TextStyles.secondary, styles.flexShrink]} themeColor="textSecondary" numberOfLines={lines}>
         {text}
       </ThemedText>
     </View>
@@ -170,8 +207,9 @@ function Tags({
   const theme = useTheme();
   const cancelled = item.event.cancelledAt !== null;
   const isDraft = item.event.status === "DRAFT";
-  const soldOut = soldOutTag && item.soldOut && !cancelled;
-  if (!item.category && !cancelled && !isDraft && !item.myRsvp && !soldOut) {
+  const ended = !cancelled && !isDraft && eventExpired(item.event);
+  const soldOut = soldOutTag && item.soldOut && !cancelled && !ended;
+  if (!item.category && !cancelled && !isDraft && !ended && !item.myRsvp && !soldOut) {
     return null;
   }
   return (
@@ -192,6 +230,13 @@ function Tags({
         <View style={[styles.tag, { backgroundColor: theme.backgroundSelected }]}>
           <ThemedText style={styles.tagText} themeColor="textSecondary">
             Draft
+          </ThemedText>
+        </View>
+      )}
+      {ended && (
+        <View style={[styles.tag, { backgroundColor: theme.backgroundSelected }]}>
+          <ThemedText style={styles.tagText} themeColor="textSecondary">
+            Ended
           </ThemedText>
         </View>
       )}
@@ -227,7 +272,8 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
       <Pressable
         onPress={() => onPress(e.id)}
         accessibilityRole="button"
-        accessibilityLabel={`${e.title} event, ${when}`}
+        accessibilityLabel={eventAccessibilityLabel(item)}
+        accessibilityHint="Opens the event"
         style={({ pressed }) => [
           styles.compactCard,
           { borderColor: theme.border, backgroundColor: theme.background, opacity: pressed ? 0.92 : 1 },
@@ -259,14 +305,20 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
     );
   }
 
-  const price = eventPriceLabel(item);
-  const short = formatEventShort(e.startsAt, e.timezone);
+  const closed = eventIsClosed(item);
+  // No price claim on an event that is over or cancelled.
+  const price = closed ? null : eventPriceLabel(item);
+  const short = formatEventShortWithZone(e.startsAt, e.timezone);
   const open = () => onPress(e.id);
-  const label = `${e.title} event, ${when}`;
+  const label = eventAccessibilityLabel(item);
+  const dim = closed ? 0.72 : 1;
 
   if (variant === "row") {
     const status = eventStatus(item);
-    const summary = [price, item.counts.attending > 0 || !price ? `${item.counts.attending} attending` : null]
+    const summary = [
+      price,
+      item.counts.attending > 0 || (!price && !closed) ? `${item.counts.attending} attending` : null,
+    ]
       .filter(Boolean)
       .join(" · ");
     return (
@@ -274,7 +326,8 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
         onPress={open}
         accessibilityRole="button"
         accessibilityLabel={label}
-        style={({ pressed }) => [styles.rowCard, { borderColor: theme.borderDefault, opacity: pressed ? 0.92 : 1 }]}
+        accessibilityHint="Opens the event"
+        style={({ pressed }) => [styles.rowCard, { borderColor: theme.borderDefault, opacity: pressed ? 0.92 : dim }]}
       >
         <View style={[styles.rowDate, { backgroundColor: theme.categoryEventsSubtle }]}>
           <ThemedText style={[TextStyles.tabLabel, { color: theme.categoryEvents }]}>{tile.month}</ThemedText>
@@ -282,11 +335,11 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
         </View>
         <View style={styles.rowText}>
           <ThemedText style={TextStyles.name} numberOfLines={2}>{e.title}</ThemedText>
-          <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={2}>
+          <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={3}>
             {short} · {placeLabel(e)}
           </ThemedText>
           <View style={styles.rowSummary}>
-            <ThemedText style={TextStyles.labelSmall}>{summary}</ThemedText>
+            {summary ? <ThemedText style={TextStyles.labelSmall}>{summary}</ThemedText> : null}
             {status ? <StatusPill item={item} /> : null}
           </View>
         </View>
@@ -301,9 +354,10 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
       onPress={open}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint="Opens the event"
       style={({ pressed }) => [
         styles.heroCard,
-        { backgroundColor: theme.background, borderColor: theme.borderDefault, opacity: pressed ? 0.94 : 1 },
+        { backgroundColor: theme.background, borderColor: theme.borderDefault, opacity: pressed ? 0.94 : dim },
       ]}
     >
       <View style={styles.heroCoverWrap}>
@@ -318,6 +372,7 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel={item.saved ? "Remove from saved events" : "Save event"}
+            accessibilityState={{ selected: item.saved }}
             style={[styles.saveButton, { backgroundColor: theme.surfaceRaised }]}
           >
             <Ionicons
@@ -336,11 +391,16 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
         ) : null}
         <ThemedText style={TextStyles.headline} numberOfLines={2}>{e.title}</ThemedText>
         <MetaRow icon="calendar-outline" text={short} />
-        <MetaRow icon={e.eventMode === "ONLINE_EXTERNAL" ? "globe-outline" : "location-outline"} text={placeLabel(e)} />
+        <MetaRow
+          icon={e.eventMode === "ONLINE_EXTERNAL" ? "globe-outline" : "location-outline"}
+          text={placeLabel(e)}
+          lines={2}
+        />
+        {price && item.counts.attending > 0 ? (
+          <MetaRow icon="people-outline" text={`${item.counts.attending} attending`} />
+        ) : null}
         <View style={styles.heroFooter}>
-          <ThemedText style={[TextStyles.name, styles.flexShrink]} numberOfLines={1}>
-            {price ?? counts}
-          </ThemedText>
+          <ThemedText style={[TextStyles.name, styles.flexShrink]}>{price ?? counts}</ThemedText>
           <StatusPill item={item} />
         </View>
       </View>
@@ -381,8 +441,16 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  metaRow: { flexDirection: "row", alignItems: "center", gap: 4 },
-  heroFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingTop: 4 },
+  metaRow: { flexDirection: "row", alignItems: "flex-start", gap: 4 },
+  metaIcon: { marginTop: 3 },
+  heroFooter: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    paddingTop: 4,
+  },
   pill: {
     flexDirection: "row",
     alignItems: "center",

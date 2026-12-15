@@ -10,6 +10,8 @@ import com.diasporum.backend.events.internal.application.ticketing.EventTicketin
 import com.diasporum.backend.events.internal.application.ticketing.OrganiserPayoutService;
 import com.diasporum.backend.events.internal.application.ticketing.OrganiserPayoutService.PayoutView;
 import com.diasporum.backend.events.internal.application.ticketing.OrganiserPayoutService.SalesSummary;
+import com.diasporum.backend.events.internal.application.ticketing.TicketSalesReportService;
+import com.diasporum.backend.events.internal.application.ticketing.TicketSalesReportService.SalesBreakdown;
 import com.diasporum.backend.events.internal.application.ticketing.TicketOrderService;
 import com.diasporum.backend.events.internal.application.ticketing.TicketOrderService.OrderPage;
 import com.diasporum.backend.events.internal.application.ticketing.TicketRefundService;
@@ -45,9 +47,12 @@ public class EventTicketingController {
     private final TicketOrderService orders;
     private final OrganiserPayoutService payouts;
     private final TicketRefundService refunds;
+    private final TicketSalesReportService salesReport;
 
     public EventTicketingController(EventTicketingSetupService setup, TicketOrderService orders,
-            OrganiserPayoutService payouts, TicketRefundService refunds) {
+            OrganiserPayoutService payouts, TicketRefundService refunds,
+            TicketSalesReportService salesReport) {
+        this.salesReport = salesReport;
         this.setup = setup;
         this.orders = orders;
         this.payouts = payouts;
@@ -139,6 +144,13 @@ public class EventTicketingController {
     public SalesSummary summary(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID eventId) {
         return payouts.summary(p.userId(), eventId);
+    }
+
+    /** Per ticket type and per day sales, for the organiser's sales screen. */
+    @GetMapping("/events/{eventId}/ticketing/sales-breakdown")
+    public SalesBreakdown salesBreakdown(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID eventId) {
+        return salesReport.breakdown(p.userId(), eventId);
     }
 
     @GetMapping("/events/{eventId}/ticketing/payouts")

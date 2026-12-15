@@ -58,6 +58,18 @@ public class IdentityApiImpl implements IdentityApi {
     }
 
     @Override
+    public java.util.Set<UUID> usersShowingCity(java.util.Collection<UUID> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return java.util.Set.of();
+        }
+        String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        return new java.util.HashSet<>(jdbc.queryForList(
+                "SELECT user_id FROM user_privacy_settings WHERE show_city"
+                        + " AND user_id IN (" + placeholders + ")",
+                UUID.class, ids.toArray()));
+    }
+
+    @Override
     public Optional<UUID> activeCommunityId(UUID profileId) {
         return jdbc.query("SELECT active_community_id FROM user_settings WHERE user_id=?",
                         (rs, i) -> rs.getObject(1, UUID.class), profileId)

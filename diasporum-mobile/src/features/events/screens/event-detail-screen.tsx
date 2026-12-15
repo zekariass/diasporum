@@ -1,23 +1,24 @@
 /**
- * EventDetailScreen (Figma "Events — Detail & tickets"): hero, facts,
- * organiser, then tickets with inline steppers and a checkout bar, or RSVP for
- * events without tickets. About, attendance, manager actions and report follow.
- * The bar's total is priced by the server; an unfinished checkout is resumed
- * rather than duplicated.
+ * EventDetailScreen (Figma "Events — Detail & tickets"): hero, facts (when,
+ * where, tickets), organiser, then tickets with inline steppers or the RSVP
+ * choice, About, who is attending, manager actions and report. One sticky bar
+ * at the bottom always carries the main action for the event's current state:
+ * Get tickets / Checkout / Resume checkout (ticketed), Going / Join waitlist /
+ * You're going (RSVP), or a plain note when the event is over, cancelled or a
+ * draft. The bar's ticket total is priced by the server; an unfinished
+ * checkout is resumed rather than duplicated.
  * Route: /(app)/events/[id]
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
-  Alert,
   Linking,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
   Share,
   StyleSheet,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -29,7 +30,6 @@ import { safeBack } from "@/core/navigation/safe-back";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { AppAlert, useAppAlert } from "@/shared/components/app-alert";
-import { LoadingScreen } from "@/shared/components/loading-screen";
 import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
 import { createEventApi } from "../services/event-api";
@@ -38,22 +38,40 @@ import { type ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
-import type { EventDetail, RsvpStatus } from "../types/event-types";
-import { deviceTimezone, formatEventDate, formatEventRange } from "../utils/event-time";
+import type { EventDetail, ProfileSummaryLite, RsvpStatus } from "../types/event-types";
+import { deviceTimezone, eventDayBadge, formatEventDate, formatEventRange } from "../utils/event-time";
 import {
   addEventToCalendar,
   hasCalendarEntry,
 } from "../utils/event-calendar";
+import { mapsUrl, mapsWebUrl, safeWebUrl, shortUrl } from "../utils/event-links";
+import { rsvpBarState } from "../utils/event-detail-state";
 import { EventCover } from "../components/event-cover";
 import { effectiveSelection, TicketRows, type TicketSelection } from "../components/ticket-rows";
+import { ReasonSheet, type ReasonPrompt } from "../components/reason-sheet";
+import {
+  ActionBar,
+  AttendeeStack,
+  BarButton,
+  BarText,
+  DateBadge,
+  EventDetailSkeleton,
+  FactRow,
+  HERO_HEIGHT,
+  ManageBtn,
+} from "../components/event-detail-parts";
+import { ReportSheet } from "@/features/shop/components/report-sheet";
 import { useTicketQuote } from "../hooks/use-ticket-quote";
 import { useTicketApi } from "../hooks/use-ticket-api";
 import type { CheckoutResume, Reservation, TicketType } from "../types/ticket-types";
 import {
   allUnavailable,
   buyablePriceSummary,
+  eventPhase,
+  feeIncludedLine,
   formatPrice,
   refundLine,
+  salesOpenLabel,
   unavailableLabel,
 } from "../utils/ticket-order-state";
 import { friendlyTicketMessage, ticketErrorCode } from "../utils/ticket-errors";
@@ -61,17 +79,8 @@ import { createSocialApi } from "@/features/profile/services/social-api";
 import { Avatar } from "@/shared/components/social/avatar";
 import { TextStyles } from "@/shared/theme/text-styles";
 
-// Must stay within the moderation module's accepted reason set
-// (ModerationService.REASONS) or the backend rejects with INVALID_REPORT_REASON.
-const REPORT_REASONS = [
-  "SPAM",
-  "SCAM",
-  "HARASSMENT",
-  "MISINFORMATION",
-  "OTHER",
-] as const;
-
-const HERO_HEIGHT = 200;
+/** About text longer than this is folded behind "Read more". */
+const ABOUT_FOLD = 320;
 
 export default function EventDetailScreen() {
   const s = useThemedStyles(createS);
@@ -79,10 +88,13 @@ export default function EventDetailScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { fontScale } = useWindowDimensions();
   const { apiClient } = useSession();
   const eventApi = React.useMemo(() => createEventApi(apiClient), [apiClient]);
   const ticketApi = useTicketApi();
   const { show: showAlert, alertProps } = useAppAlert();
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const ticketsY = useRef(0);
 
   const [detail, setDetail] = useState<EventDetail | null>(null);
   const [ticketTypes, setTicketTypes] = useState<TicketType[]>([]);
@@ -99,9 +111,14 @@ export default function EventDetailScreen() {
   const [error, setError] = useState<string | null>(null);
   const [rsvpBusy, setRsvpBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [participantNames, setParticipantNames] = useState<string[]>([]);
+  const [people, setPeople] = useState<ProfileSummaryLite[]>([]);
   const [calAdded, setCalAdded] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reasonPrompt, setReasonPrompt] = useState<ReasonPrompt | null>(null);
   const calBusy = useRef(false);
+  const rsvpLock = useRef(false);
+  const checkoutLock = useRef(false);
   // Snapshot at mount: "started" only needs an approximate current time.
   const [now] = useState(() => Date.now());
 
@@ -143,16 +160,14 @@ export default function EventDetailScreen() {
             (t) => t.status === "VALID" || t.status === "CHECKED_IN",
           ).length,
         );
-        setParticipantNames(
-          (participants?.items ?? []).map(
-            (p) => p.profile.displayName ?? p.profile.username,
-          ),
-        );
+        setPeople((participants?.items ?? []).map((p) => p.profile));
         setError(null);
       })
       .catch((e: unknown) => {
         setError(
-          ApiError.isApiError(e) ? e.userMessage : "Failed to load event.",
+          ApiError.isApiError(e) && e.isNotFound
+            ? "This event isn't available any more."
+            : friendlyTicketMessage(e, "We couldn't load this event. Please try again."),
         );
       })
       .finally(() => {
@@ -172,7 +187,8 @@ export default function EventDetailScreen() {
       .catch(() => undefined);
   }, [ticketApi, id]);
 
-  // Coming back from checkout changes stock and any held tickets.
+  // Coming back from checkout changes stock, any held tickets and the tickets
+  // this person now owns.
   const ticketed = ticketTypes.length > 0;
   const ticketedRef = useRef(false);
   useEffect(() => {
@@ -186,6 +202,14 @@ export default function EventDetailScreen() {
         .resumeCheckout(id)
         .then(setResume)
         .catch(() => setResume(null));
+      void ticketApi
+        .myTickets({ eventId: id })
+        .then((mine) =>
+          setMyTicketCount(
+            mine.items.filter((t) => t.status === "VALID" || t.status === "CHECKED_IN").length,
+          ),
+        )
+        .catch(() => undefined);
     }, [ticketApi, id, refreshTicketTypes]),
   );
 
@@ -211,7 +235,8 @@ export default function EventDetailScreen() {
   // An unpaid order, or a hold matching the selection (or no selection), is
   // resumed; otherwise the new selection is reserved.
   const checkout = async () => {
-    if (checkoutBusy) return;
+    if (checkoutLock.current) return;
+    checkoutLock.current = true;
     setCheckoutBusy(true);
     setTicketError(null);
     try {
@@ -242,6 +267,7 @@ export default function EventDetailScreen() {
       const code = ticketErrorCode(e);
       if (code === "TICKETS_SOLD_OUT" || code === "TICKET_SALES_CLOSED") refreshTicketTypes();
     } finally {
+      checkoutLock.current = false;
       setCheckoutBusy(false);
     }
   };
@@ -251,56 +277,37 @@ export default function EventDetailScreen() {
     void load();
   }, [load]);
 
-  const setRsvp = useCallback(
-    async (status: RsvpStatus) => {
-      if (rsvpBusy) return;
+  const changeRsvp = useCallback(
+    async (target: RsvpStatus | "REMOVE") => {
+      if (rsvpLock.current) return;
+      rsvpLock.current = true;
       setRsvpBusy(true);
       setActionError(null);
       try {
-        const r = await eventApi.setRsvp(id, status);
-        setDetail(
-          (prev) =>
-            prev && {
-              ...prev,
-              myRsvp: r.status,
-              counts: r.counts,
-            },
-        );
-        if (r.status === "WAITLISTED") {
-          Alert.alert(
-            "Waitlisted",
-            "This event is full — you were added to the waitlist.",
-          );
+        if (target === "REMOVE") {
+          const r = await eventApi.removeRsvp(id);
+          setDetail((prev) => prev && { ...prev, myRsvp: null, counts: r.counts });
+        } else {
+          const r = await eventApi.setRsvp(id, target);
+          setDetail((prev) => prev && { ...prev, myRsvp: r.status, counts: r.counts });
+          if (target === "GOING" && r.status === "WAITLISTED") {
+            showAlert({
+              tone: "info",
+              title: "You're on the waitlist",
+              message: "This event is full. We'll move you in if a spot opens up.",
+            });
+          }
         }
       } catch (e) {
-        setActionError(
-          ApiError.isApiError(e)
-            ? e.userMessage
-            : "Could not update your RSVP.",
-        );
+        setActionError(friendlyTicketMessage(e, "Couldn't update your RSVP. Please try again."));
       } finally {
+        rsvpLock.current = false;
         setRsvpBusy(false);
         void load();
       }
     },
-    [eventApi, id, rsvpBusy, load],
+    [eventApi, id, load, showAlert],
   );
-
-  const removeRsvp = useCallback(async () => {
-    if (rsvpBusy) return;
-    setRsvpBusy(true);
-    setActionError(null);
-    try {
-      const r = await eventApi.removeRsvp(id);
-      setDetail((prev) => prev && { ...prev, myRsvp: null, counts: r.counts });
-    } catch (e) {
-      setActionError(
-        ApiError.isApiError(e) ? e.userMessage : "Could not remove your RSVP.",
-      );
-    } finally {
-      setRsvpBusy(false);
-    }
-  }, [eventApi, id, rsvpBusy]);
 
   const toggleFollow = async (organizerId: string, following: boolean) => {
     const social = createSocialApi(apiClient);
@@ -309,7 +316,7 @@ export default function EventDetailScreen() {
       await (following ? social.unfollow(organizerId) : social.follow(organizerId));
     } catch {
       setFollowOverride(following);
-      setActionError("Could not update who you follow.");
+      setActionError("Couldn't update who you follow. Please try again.");
     }
   };
 
@@ -322,7 +329,7 @@ export default function EventDetailScreen() {
       else await eventApi.unsaveEvent(id);
     } catch {
       setDetail((prev) => prev && { ...prev, saved: !saving });
-      setActionError("Could not update saved events.");
+      setActionError("Couldn't update your saved events. Please try again.");
     }
   }, [detail, eventApi, id]);
 
@@ -331,110 +338,77 @@ export default function EventDetailScreen() {
       await eventApi.publishEvent(id);
       void load();
     } catch (e) {
-      setActionError(
-        ApiError.isApiError(e) ? e.userMessage : "Could not publish the event.",
-      );
+      setActionError(friendlyTicketMessage(e, "Couldn't publish the event. Please try again."));
     }
   }, [eventApi, id, load]);
 
   const cancelEvent = useCallback(() => {
-    const confirmCancel = (reason?: string) => {
-      eventApi
-        .cancelEvent(id, reason || undefined)
-        .then(() => load())
-        .catch((e) =>
-          setActionError(
-            ApiError.isApiError(e)
-              ? e.userMessage
-              : "Could not cancel the event.",
-          ),
-        );
-    };
-    if (Platform.OS === "ios" && typeof Alert.prompt === "function") {
-      Alert.prompt(
-        "Cancel event",
-        "Attendees will no longer be able to join. Optionally state the reason.",
-        [
-          { text: "Abort", style: "cancel" },
-          {
-            text: "Cancel event",
-            style: "destructive",
-            onPress: (reason?: string) => confirmCancel(reason),
-          },
-        ],
-      );
-    } else {
-      Alert.alert(
-        "Cancel event?",
-        "Attendees will no longer be able to join this event.",
-        [
-          { text: "Abort", style: "cancel" },
-          {
-            text: "Cancel event",
-            style: "destructive",
-            onPress: () => confirmCancel(),
-          },
-        ],
-      );
-    }
+    setReasonPrompt({
+      title: "Cancel this event?",
+      // Same wording as the organiser's ticketing screens (ticketing-setup CANCEL_EVENT_EXPLANATION).
+      description:
+        "If you cancel this event, every paid ticket is refunded to the buyer automatically, and nobody else can book. " +
+        "You don't need to refund anyone by hand. Money already refunded can't be paid out to you.",
+      label: "Reason for attendees (optional)",
+      confirmLabel: "Cancel event",
+      destructive: true,
+      required: false,
+      maxLength: 1000,
+      onSubmit: async (reason) => {
+        try {
+          await eventApi.cancelEvent(id, reason || undefined);
+          void load();
+          return null;
+        } catch (e) {
+          return friendlyTicketMessage(e, "Couldn't cancel the event. Please try again.");
+        }
+      },
+    });
   }, [eventApi, id, load]);
 
   const deleteEvent = useCallback(() => {
-    Alert.alert("Delete event?", "This cannot be undone.", [
-      { text: "Abort", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: () => {
-          eventApi
-            .deleteEvent(id)
-            .then(() => {
-              if (router.canGoBack()) router.back();
-              else router.replace("/(app)/events" as never);
-            })
-            .catch((e) =>
-              setActionError(
-                ApiError.isApiError(e)
-                  ? e.userMessage
-                  : "Could not delete the event.",
-              ),
-            );
+    showAlert({
+      tone: "warning",
+      title: "Delete this event?",
+      message: "This can't be undone.",
+      actions: [
+        { label: "Keep event", style: "cancel" },
+        {
+          label: "Delete",
+          style: "destructive",
+          onPress: () => {
+            eventApi
+              .deleteEvent(id)
+              .then(() => {
+                if (router.canGoBack()) router.back();
+                else router.replace("/(app)/events" as never);
+              })
+              .catch((e) =>
+                setActionError(friendlyTicketMessage(e, "Couldn't delete the event. Please try again.")),
+              );
+          },
         },
-      },
-    ]);
-  }, [eventApi, id, router]);
-
-  const report = useCallback(() => {
-    Alert.alert("Report event", "Why are you reporting this event?", [
-      ...REPORT_REASONS.map((r) => ({
-        text:
-          r === "MISINFORMATION"
-            ? "Misinformation"
-            : r.charAt(0) + r.slice(1).toLowerCase(),
-        onPress: () => {
-          eventApi
-            .reportEvent(id, r)
-            .then(() =>
-              Alert.alert("Reported", "Thanks — our team will review it."),
-            )
-            .catch((e) =>
-              setActionError(
-                ApiError.isApiError(e)
-                  ? e.userMessage
-                  : "Could not report the event.",
-              ),
-            );
-        },
-      })),
-      { text: "Abort", style: "cancel" },
-    ]);
-  }, [eventApi, id]);
+      ],
+    });
+  }, [eventApi, id, router, showAlert]);
 
   const openLink = useCallback(async (url: string) => {
     try {
       await Linking.openURL(url);
     } catch {
-      setActionError("Unable to open the link.");
+      setActionError("Couldn't open that link.");
+    }
+  }, []);
+
+  const openMap = useCallback(async (place: string) => {
+    try {
+      await Linking.openURL(mapsUrl(place));
+    } catch {
+      try {
+        await Linking.openURL(mapsWebUrl(place));
+      } catch {
+        setActionError("Couldn't open your maps app.");
+      }
     }
   }, []);
 
@@ -466,7 +440,7 @@ export default function EventDetailScreen() {
         timezone: e.timezone,
         location:
           e.eventMode === "ONLINE_EXTERNAL" ? null : e.locationName,
-        url: e.eventMode === "ONLINE_EXTERNAL" ? e.externalUrl : null,
+        url: e.eventMode === "ONLINE_EXTERNAL" ? safeWebUrl(e.externalUrl) : null,
         description: e.description,
         force,
       });
@@ -511,23 +485,57 @@ export default function EventDetailScreen() {
           ],
         });
       } else {
-        setActionError("No writable calendar found on this device.");
+        setActionError("No calendar on this device can take events.");
       }
     } finally {
       calBusy.current = false;
     }
   };
 
-  if (loading) return <LoadingScreen />;
-  if (error || !detail)
-    return <ErrorState message={error ?? "Event not found."} onRetry={load} />;
+  const scrollToTickets = () =>
+    scrollRef.current?.scrollTo({ y: Math.max(ticketsY.current - 72, 0), animated: true });
+
+  // The floating back button is the only way out while loading or after an error.
+  const backButton = (
+    <Pressable
+      onPress={safeBack}
+      accessibilityRole="button"
+      accessibilityLabel="Go back"
+      style={[s.navBtn, s.navBtnSolid, { top: insets.top + 12, left: Spacing.three, backgroundColor: theme.backgroundElement }]}
+    >
+      <Ionicons name="chevron-back" size={22} color={theme.text} />
+    </Pressable>
+  );
+
+  if (loading) {
+    return (
+      <ThemedView style={s.root}>
+        <StatusBar style="auto" />
+        <EventDetailSkeleton />
+        {backButton}
+      </ThemedView>
+    );
+  }
+  if (error || !detail) {
+    return (
+      <ThemedView style={s.root}>
+        <StatusBar style="auto" />
+        <ErrorState message={error ?? "This event isn't available any more."} onRetry={load} />
+        {backButton}
+      </ThemedView>
+    );
+  }
 
   const e = detail.event;
-  const cancelled = e.cancelledAt !== null;
-  const isDraft = e.status === "DRAFT";
-  const started = new Date(e.startsAt).getTime() < now;
-  const rsvpBlocked = cancelled || isDraft || started;
+  const phase = eventPhase(e, now);
+  const cancelled = phase === "cancelled";
+  const isDraft = phase === "draft";
+  const ended = phase === "ended";
+  const started = phase === "started";
+  const closed = cancelled || isDraft || ended;
+  const rsvpBlocked = closed || started;
   const isOnline = e.eventMode === "ONLINE_EXTERNAL";
+  const onlineLink = isOnline ? safeWebUrl(e.externalUrl) : null;
   const organizerName = detail.businessAccountName
     ? detail.businessAccountName
     : detail.organizer
@@ -537,23 +545,19 @@ export default function EventDetailScreen() {
   const followed = followOverride ?? detail.organizerStats?.followed ?? null;
   const spotsLeft =
     e.capacity !== null ? Math.max(e.capacity - detail.counts.going, 0) : null;
+  const full = spotsLeft === 0;
   const capacityFill =
     e.capacity !== null && e.capacity > 0
       ? Math.min(detail.counts.going / e.capacity, 1)
       : 0;
   const priceText = buyablePriceSummary(ticketTypes) ?? "";
   const soldOut = ticketed && allUnavailable(ticketTypes);
-  const idleLine = soldOut ? unavailableLabel(ticketTypes) : "Choose your tickets";
-  const navFill = pastHero ? "transparent" : theme.mediaScrim;
-  const navInk = pastHero ? theme.text : theme.staticWhite;
-  const sellable = ticketed && !cancelled && !isDraft;
+  const sellable = ticketed && !closed;
   const resumable = resume?.reservation ?? null;
-  const canCheckout = sellable && (chosen !== null || resumable !== null);
-  const checkoutLabel = !chosen && resumable ? "Resume checkout" : "Checkout";
+  const canCheckout = sellable && !soldOut && (chosen !== null || resumable !== null);
   // Same urgency rule as the list card: nearly full or already waitlisting.
   const fewSpotsLeft =
-    !cancelled &&
-    !isDraft &&
+    !closed &&
     e.capacity !== null &&
     e.capacity > 0 &&
     (detail.counts.waitlisted > 0 || detail.counts.going / e.capacity >= 0.8);
@@ -565,25 +569,10 @@ export default function EventDetailScreen() {
         : null;
   const host =
     e.visibilityScope === "COUNTRY" ? "Country-wide" : (detail.communityName ?? "Community");
-
-  const plural = (n: number) => (n === 1 ? "1 ticket" : `${n} tickets`);
-  let bar = { top: priceText, bottom: idleLine };
-  if (cancelled) bar = { top: priceText, bottom: "Event cancelled" };
-  else if (isDraft) bar = { top: priceText, bottom: "Publish the event to sell tickets" };
-  else if (chosen && quoted.quote) {
-    bar = {
-      top: formatPrice(quoted.quote.totalAmount, quoted.quote.currencyCode),
-      bottom: `${plural(chosen.quantity)} · fees included`,
-    };
-  } else if (chosen && quoted.failed) {
-    bar = {
-      top: `${formatPrice(chosen.type.priceAmount, chosen.type.currencyCode)} each`,
-      bottom: "Total shown at checkout",
-    };
-  } else if (chosen) bar = { top: "…", bottom: plural(chosen.quantity) };
-  else if (resumable) {
-    bar = { top: "Checkout open", bottom: `${plural(resumable.quantity)} held for you` };
-  }
+  const dayBadge = eventDayBadge(e.startsAt, e.timezone);
+  const about = e.description ?? "";
+  const aboutLong = about.length > ABOUT_FOLD;
+  const stackSegments = fontScale > 1.25;
 
   const urgencyPill = (
     <View style={[s.badge, { backgroundColor: theme.warningSubtle }]}>
@@ -591,44 +580,131 @@ export default function EventDetailScreen() {
     </View>
   );
 
-  const rsvpSection = !rsvpBlocked ? (
+  // ---- action bar ---------------------------------------------------------
+  const plural = (n: number) => (n === 1 ? "1 ticket" : `${n} tickets`);
+  let bar: React.ReactNode;
+  if (ticketed) {
+    let top = priceText;
+    let bottom: string | null = "Choose your tickets";
+    let label = "Get tickets";
+    let tone: "neutral" | "success" | "warning" = "neutral";
+    if (cancelled) {
+      top = "Event cancelled";
+      bottom = myTicketCount > 0 ? "Your tickets are refunded automatically." : null;
+      label = "Cancelled";
+      tone = "warning";
+    } else if (isDraft) {
+      bottom = "Publish the event to sell tickets.";
+      label = "Not published";
+    } else if (ended) {
+      top = "This event has ended";
+      bottom = null;
+      label = "Event ended";
+    } else if (soldOut) {
+      const why = unavailableLabel(ticketTypes);
+      const opens = salesOpenLabel(ticketTypes, e.timezone);
+      top = opens ?? why;
+      bottom =
+        opens !== null
+          ? "Tickets aren't on sale yet."
+          : why === "Sold out"
+            ? "Spots can open up if someone doesn't finish paying."
+            : null;
+      label = opens ?? why;
+    } else if (chosen && quoted.quote) {
+      top = formatPrice(quoted.quote.totalAmount, quoted.quote.currencyCode);
+      bottom = feeIncludedLine(chosen.quantity, quoted.quote.platformFeeAmount, quoted.quote.currencyCode);
+      label = "Checkout";
+    } else if (chosen && quoted.failed) {
+      top = `${formatPrice(chosen.type.priceAmount, chosen.type.currencyCode)} each`;
+      bottom = "Total shown at checkout";
+      label = "Checkout";
+    } else if (chosen) {
+      top = "…";
+      bottom = plural(chosen.quantity);
+      label = "Checkout";
+    } else if (resumable) {
+      top = "Checkout open";
+      bottom = `${plural(resumable.quantity)} held for you`;
+      label = "Resume checkout";
+    }
+    const interactive = sellable && !soldOut;
+    bar = (
+      <ActionBar error={ticketError ?? actionError}>
+        <BarText top={top} bottom={bottom} tone={tone} />
+        <BarButton
+          label={label}
+          busy={checkoutBusy}
+          disabled={!interactive}
+          onPress={() => (canCheckout ? void checkout() : scrollToTickets())}
+          accessibilityHint={!canCheckout && interactive ? "Shows the ticket types to choose from" : undefined}
+        />
+      </ActionBar>
+    );
+  } else {
+    const r = rsvpBarState({ phase, myRsvp: detail.myRsvp, full, spotsLeft });
+    bar = (
+      <ActionBar error={actionError}>
+        <BarText top={r.headline} bottom={r.detail} tone={r.tone} />
+        {r.interested ? (
+          <BarButton
+            label={r.interested.selected ? "Interested ✓" : "Interested"}
+            tone="outline"
+            selected={r.interested.selected}
+            busy={rsvpBusy}
+            onPress={() => void changeRsvp(r.interested?.selected ? "REMOVE" : "INTERESTED")}
+          />
+        ) : null}
+        {r.primary ? (
+          <BarButton
+            label={r.primary.label}
+            tone={r.primary.tone}
+            busy={rsvpBusy}
+            onPress={() => void changeRsvp(r.primary!.target)}
+          />
+        ) : null}
+        {!r.primary && myTicketCount > 0 && cancelled ? (
+          <BarButton label="My tickets" tone="outline" onPress={() => router.push("/(app)/events/tickets" as never)} />
+        ) : null}
+      </ActionBar>
+    );
+  }
+
+  // Ticketed events keep RSVP as a lighter secondary choice inside the page.
+  const rsvpSection = ticketed && !rsvpBlocked ? (
     <View style={s.section}>
       <ThemedText style={s.overline} themeColor="textSecondary">ARE YOU GOING?</ThemedText>
-      <View style={[s.segControl, { backgroundColor: theme.backgroundElement }]}>
-        <RsvpBtn
-          active={detail.myRsvp === "GOING"}
-          busy={rsvpBusy}
-          label={detail.myRsvp === "GOING" ? "Going ✓" : "Going"}
-          onPress={() => void setRsvp("GOING")}
-        />
-        <RsvpBtn
-          active={detail.myRsvp === "INTERESTED"}
-          busy={rsvpBusy}
-          label={detail.myRsvp === "INTERESTED" ? "Interested ✓" : "Interested"}
-          onPress={() => void setRsvp("INTERESTED")}
-        />
-        <RsvpBtn
-          active={detail.myRsvp === "NOT_GOING"}
-          busy={rsvpBusy}
-          label="Not going"
-          onPress={() => void setRsvp("NOT_GOING")}
-        />
+      <View style={[s.segControl, stackSegments && s.segControlStacked, { backgroundColor: theme.backgroundElement }]}>
+        {(
+          [
+            ["GOING", full && detail.myRsvp !== "GOING" ? "Join waitlist" : "Going"],
+            ["INTERESTED", "Interested"],
+            ["NOT_GOING", "Not going"],
+          ] as const
+        ).map(([status, label]) => {
+          const active = detail.myRsvp === status || (status === "GOING" && detail.myRsvp === "WAITLISTED");
+          return (
+            <Pressable
+              key={status}
+              onPress={() => void changeRsvp(status)}
+              disabled={rsvpBusy}
+              accessibilityRole="button"
+              accessibilityLabel={label}
+              accessibilityState={{ selected: active, disabled: rsvpBusy }}
+              style={[s.segBtn, active && { backgroundColor: theme.brand }, rsvpBusy && { opacity: 0.6 }]}
+            >
+              <ThemedText style={[s.segBtnText, active && { color: theme.textOnBrand }]}>
+                {detail.myRsvp === "WAITLISTED" && status === "GOING" ? "Waitlisted" : label}
+              </ThemedText>
+            </Pressable>
+          );
+        })}
       </View>
-      {detail.myRsvp === "WAITLISTED" && (
-        <ThemedText style={s.waitlistNote} themeColor="textSecondary">
-          You are on the waitlist — you’ll get a spot if one opens up.
+      {detail.myRsvp === "WAITLISTED" ? (
+        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+          You&apos;re on the waitlist. You&apos;ll get a spot if one opens up.
         </ThemedText>
-      )}
-      {detail.myRsvp && detail.myRsvp !== "NOT_GOING" && (
-        <Pressable
-          onPress={() => void removeRsvp()}
-          disabled={rsvpBusy}
-          accessibilityRole="button"
-          accessibilityLabel="Remove RSVP"
-        >
-          <ThemedText style={s.removeRsvp}>Remove my RSVP</ThemedText>
-        </Pressable>
-      )}
+      ) : null}
     </View>
   ) : null;
 
@@ -637,6 +713,7 @@ export default function EventDetailScreen() {
       <StatusBar style="auto" />
       <View style={{ height: insets.top }} />
       <ScrollView
+        ref={scrollRef}
         style={s.scroll}
         refreshControl={
           <RefreshControl
@@ -648,38 +725,49 @@ export default function EventDetailScreen() {
         showsVerticalScrollIndicator={false}
         onScroll={(event) => setPastHero(event.nativeEvent.contentOffset.y > HERO_HEIGHT - 52)}
         scrollEventThrottle={32}
-        contentContainerStyle={{
-          paddingBottom: Spacing.four + (ticketed ? 0 : insets.bottom),
-        }}
+        contentContainerStyle={{ paddingBottom: Spacing.five }}
       >
         <EventCover eventId={e.id} coverMediaId={e.coverMediaId} style={s.cover} />
 
-        <View style={s.content}>
+        <View style={[s.content, { backgroundColor: theme.background }]}>
           {/* Status banners */}
           {cancelled && (
             <View style={[s.banner, { backgroundColor: theme.dangerSubtle }]}>
-              <Ionicons name="alert-circle" size={18} color={theme.danger} />
+              <Ionicons name="alert-circle" size={20} color={theme.danger} />
               <View style={s.flexOne}>
-                <ThemedText style={[s.bannerTitle, { color: theme.danger }]}>Cancelled</ThemedText>
+                <ThemedText style={[s.bannerTitle, { color: theme.danger }]}>This event was cancelled</ThemedText>
                 {e.cancelReason ? (
                   <ThemedText style={[s.bannerBody, { color: theme.danger }]}>{e.cancelReason}</ThemedText>
+                ) : null}
+                {ticketed ? (
+                  <ThemedText style={[s.bannerBody, { color: theme.danger }]}>
+                    Tickets are refunded in full, fees included. You don&apos;t need to ask.
+                  </ThemedText>
                 ) : null}
               </View>
             </View>
           )}
-          {isDraft && !cancelled && (
+          {isDraft && (
             <View style={[s.banner, { backgroundColor: theme.warningSubtle }]}>
-              <Ionicons name="eye-off-outline" size={18} color={theme.warning} />
+              <Ionicons name="eye-off-outline" size={20} color={theme.warning} />
               <ThemedText style={[s.bannerTitle, s.flexOne, { color: theme.warning }]}>
-                Draft — only you can see this event
+                Draft. Only you can see this event.
               </ThemedText>
             </View>
           )}
-          {started && !cancelled && !isDraft && (
+          {ended && (
             <View style={[s.banner, { backgroundColor: theme.backgroundElement }]}>
-              <Ionicons name="time-outline" size={18} color={theme.textSecondary} />
+              <Ionicons name="checkmark-done-outline" size={20} color={theme.textSecondary} />
               <ThemedText style={[s.bannerTitle, s.flexOne, { color: theme.textSecondary }]}>
-                This event has started — RSVPs are closed
+                This event has ended.
+              </ThemedText>
+            </View>
+          )}
+          {started && (
+            <View style={[s.banner, { backgroundColor: theme.backgroundElement }]}>
+              <Ionicons name="time-outline" size={20} color={theme.textSecondary} />
+              <ThemedText style={[s.bannerTitle, s.flexOne, { color: theme.textSecondary }]}>
+                {ticketed ? "This event is under way." : "This event has started. RSVPs are closed."}
               </ThemedText>
             </View>
           )}
@@ -693,7 +781,7 @@ export default function EventDetailScreen() {
                 </ThemedText>
               </View>
             )}
-            <ThemedText style={[TextStyles.caption, s.flexShrink]} themeColor="textSecondary" numberOfLines={1}>
+            <ThemedText style={[TextStyles.caption, s.flexShrink]} themeColor="textSecondary">
               {host}
             </ThemedText>
             {urgency && !ticketed ? urgencyPill : null}
@@ -701,9 +789,16 @@ export default function EventDetailScreen() {
 
           <ThemedText style={TextStyles.largeTitle} accessibilityRole="header">{e.title}</ThemedText>
 
-          <View style={s.facts}>
-            <InfoRow icon="calendar-outline">
-              <ThemedText style={TextStyles.secondary}>
+          <View style={[s.facts, { backgroundColor: theme.surface }]}>
+            <FactRow
+              badge={<DateBadge day={dayBadge.day} month={dayBadge.month} />}
+              actionLabel={closed ? undefined : calAdded ? "Added to calendar" : "Add to calendar"}
+              actionIcon="calendar-outline"
+              actionDone={calAdded}
+              actionHint={calAdded ? "Adds it again if you removed it" : undefined}
+              onAction={() => void addToCalendar()}
+            >
+              <ThemedText style={TextStyles.name}>
                 {formatEventRange(e.startsAt, e.endsAt, e.timezone)}
               </ThemedText>
               {e.timezone !== deviceTimezone() ? (
@@ -711,39 +806,40 @@ export default function EventDetailScreen() {
                   {e.timezone}
                 </ThemedText>
               ) : null}
-              {!isDraft && (
-                <Pressable
-                  onPress={() => void addToCalendar()}
-                  accessibilityRole="button"
-                  accessibilityLabel={calAdded ? "Already added to calendar" : "Add to calendar"}
-                  hitSlop={8}
-                >
-                  <ThemedText style={[TextStyles.labelSmall, { color: calAdded ? theme.success : theme.brand }]}>
-                    {calAdded ? "Added to calendar" : "Add to calendar"}
+            </FactRow>
+            {isOnline ? (
+              <FactRow
+                icon="videocam-outline"
+                actionLabel={onlineLink ? "Join online" : undefined}
+                actionIcon="open-outline"
+                onAction={onlineLink ? () => void openLink(onlineLink) : undefined}
+              >
+                <ThemedText style={TextStyles.name}>Online event</ThemedText>
+                {onlineLink ? (
+                  <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={2}>
+                    {shortUrl(onlineLink)}
                   </ThemedText>
-                </Pressable>
-              )}
-            </InfoRow>
-            {isOnline && e.externalUrl ? (
-              <InfoRow icon="link-outline">
-                <Pressable onPress={() => void openLink(e.externalUrl as string)} style={s.linkRow}>
-                  <ThemedText style={[TextStyles.secondary, s.link]} numberOfLines={1}>
-                    {e.externalUrl}
-                  </ThemedText>
-                  <Ionicons name="open-outline" size={14} color={theme.brand} />
-                </Pressable>
-              </InfoRow>
+                ) : null}
+              </FactRow>
             ) : e.locationName ? (
-              <InfoRow icon="location-outline">
-                <ThemedText style={TextStyles.secondary}>{e.locationName}</ThemedText>
-              </InfoRow>
+              <FactRow
+                icon="location-outline"
+                actionLabel="Open in Maps"
+                actionIcon="map-outline"
+                onAction={() => void openMap(e.locationName as string)}
+              >
+                <ThemedText style={TextStyles.name}>{e.locationName}</ThemedText>
+              </FactRow>
             ) : null}
             {ticketed ? (
-              <InfoRow icon="ticket-outline">
-                <ThemedText style={TextStyles.secondary}>
-                  {detail.tickets ? `${refundLine(detail.tickets, e.timezone, now)} · ` : ""}E-tickets with QR
-                </ThemedText>
-              </InfoRow>
+              <FactRow icon="ticket-outline">
+                <ThemedText style={TextStyles.name}>E-tickets with QR code</ThemedText>
+                {detail.tickets ? (
+                  <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                    {refundLine(detail.tickets, e.timezone, now)}
+                  </ThemedText>
+                ) : null}
+              </FactRow>
             ) : null}
           </View>
 
@@ -753,11 +849,11 @@ export default function EventDetailScreen() {
               name={organizerName}
               mediaId={detail.businessAccountName ? null : detail.organizer?.avatarMediaId}
               userId={detail.businessAccountName ? null : detail.organizer?.id}
-              size={40}
+              size={44}
               shape={detail.businessAccountName ? "rounded" : "circle"}
             />
-            <View style={s.flexOne}>
-              <ThemedText style={TextStyles.name} numberOfLines={1}>{organizerName}</ThemedText>
+            <View style={s.organiserText}>
+              <ThemedText style={TextStyles.name}>{organizerName}</ThemedText>
               <ThemedText style={TextStyles.caption} themeColor="textSecondary">
                 {published > 0 ? `Organiser · ${published === 1 ? "1 event" : `${published} events`}` : "Organiser"}
               </ThemedText>
@@ -779,9 +875,9 @@ export default function EventDetailScreen() {
               onPress={() => router.push("/(app)/events/tickets" as never)}
               accessibilityRole="button"
               accessibilityLabel="View your tickets"
-              style={[s.banner, { backgroundColor: theme.successSurface }]}
+              style={[s.banner, s.ticketBanner, { backgroundColor: theme.successSurface }]}
             >
-              <Ionicons name="ticket" size={18} color={theme.success} />
+              <Ionicons name="ticket" size={20} color={theme.success} />
               <ThemedText style={[s.bannerTitle, s.flexOne, { color: theme.success }]}>
                 {myTicketCount === 1
                   ? "You have 1 ticket for this event"
@@ -792,7 +888,12 @@ export default function EventDetailScreen() {
           )}
 
           {ticketed ? (
-            <View style={s.section}>
+            <View
+              style={s.section}
+              onLayout={(ev) => {
+                ticketsY.current = ev.nativeEvent.layout.y;
+              }}
+            >
               <View style={s.ticketsHeading}>
                 <ThemedText style={s.overline} themeColor="textSecondary">TICKETS</ThemedText>
                 {urgency ? urgencyPill : null}
@@ -807,20 +908,34 @@ export default function EventDetailScreen() {
                 disabled={!sellable}
               />
               <ThemedText style={TextStyles.caption} themeColor="textSecondary">
-                {ticketTypes.length > 1 ? "One ticket type per order. " : ""}Add a promo code at checkout.
+                {ticketTypes.length > 1 ? "One ticket type per order. " : ""}Service fees and promo codes show at checkout.
               </ThemedText>
             </View>
-          ) : (
-            rsvpSection
-          )}
+          ) : null}
 
           <View style={s.section}>
             <ThemedText style={s.overline} themeColor="textSecondary">ABOUT</ThemedText>
-            <ThemedText style={TextStyles.body}>{e.description}</ThemedText>
+            <ThemedText style={TextStyles.body} numberOfLines={aboutLong && !aboutOpen ? 6 : undefined}>
+              {about}
+            </ThemedText>
+            {aboutLong ? (
+              <Pressable
+                onPress={() => setAboutOpen((v) => !v)}
+                accessibilityRole="button"
+                accessibilityLabel={aboutOpen ? "Show less" : "Read more"}
+                style={s.textAction}
+              >
+                <ThemedText style={[TextStyles.labelSmall, s.link]}>{aboutOpen ? "Show less" : "Read more"}</ThemedText>
+              </Pressable>
+            ) : null}
           </View>
 
           <View style={s.section}>
             <ThemedText style={s.overline} themeColor="textSecondary">WHO’S ATTENDING</ThemedText>
+            <AttendeeStack
+              people={people}
+              total={detail.counts.going + detail.counts.interested + detail.counts.waitlisted}
+            />
             <ThemedText style={TextStyles.secondary}>
               {detail.counts.attending} attending
               {e.capacity !== null && !ticketed ? ` of ${e.capacity}` : ""}
@@ -843,13 +958,14 @@ export default function EventDetailScreen() {
                   />
                 </View>
                 <ThemedText style={TextStyles.caption} themeColor="textSecondary">
-                  {spotsLeft === 0 ? "Event full" : `${spotsLeft} spots left`}
+                  {full ? "Event full" : `${spotsLeft} spots left`}
+                  {full && detail.counts.waitlisted > 0 ? ` · ${detail.counts.waitlisted} on the waitlist` : ""}
                 </ThemedText>
               </View>
             )}
-            {participantNames.length > 0 && (
-              <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
-                {participantNames.join(", ")}
+            {people.length > 0 && (
+              <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                {people.map((p) => p.displayName ?? p.username).join(", ")}
               </ThemedText>
             )}
             {/* The list holds RSVPs only; ticket holders are not named. */}
@@ -858,7 +974,7 @@ export default function EventDetailScreen() {
                 onPress={() => router.push(`/(app)/events/participants/${e.id}` as never)}
                 accessibilityRole="button"
                 accessibilityLabel="View all participants"
-                style={s.seeAllRow}
+                style={s.textAction}
               >
                 <ThemedText style={[TextStyles.labelSmall, s.link]}>View all participants</ThemedText>
                 <Ionicons name="chevron-forward" size={14} color={theme.brand} />
@@ -866,13 +982,7 @@ export default function EventDetailScreen() {
             )}
           </View>
 
-          {ticketed ? rsvpSection : null}
-
-          {actionError ? (
-            <ThemedText accessibilityRole="alert" style={[TextStyles.caption, { color: theme.danger }]}>
-              {actionError}
-            </ThemedText>
-          ) : null}
+          {rsvpSection}
 
           {/* Manager actions */}
           {detail.canManage && (
@@ -908,10 +1018,10 @@ export default function EventDetailScreen() {
                 {isDraft && (
                   <ManageBtn label="Publish" icon="cloud-upload-outline" onPress={() => void publish()} />
                 )}
-                {!cancelled && !isDraft && (
-                  <ManageBtn label="Cancel" icon="close-circle-outline" onPress={cancelEvent} danger />
+                {!cancelled && !isDraft && !ended && (
+                  <ManageBtn label="Cancel event" icon="close-circle-outline" onPress={cancelEvent} danger />
                 )}
-                {!started && (
+                {!started && !ended && (
                   <ManageBtn label="Delete" icon="trash-outline" onPress={deleteEvent} danger />
                 )}
               </View>
@@ -921,12 +1031,12 @@ export default function EventDetailScreen() {
           {/* Report */}
           {!detail.canManage && (
             <Pressable
-              onPress={report}
+              onPress={() => setReportOpen(true)}
               style={s.reportBtn}
               accessibilityRole="button"
               accessibilityLabel="Report event"
             >
-              <Ionicons name="flag-outline" size={14} color={theme.textSecondary} />
+              <Ionicons name="flag-outline" size={16} color={theme.textSecondary} />
               <ThemedText style={TextStyles.caption} themeColor="textSecondary">
                 Report this event
               </ThemedText>
@@ -935,58 +1045,16 @@ export default function EventDetailScreen() {
         </View>
       </ScrollView>
 
-      {/* Checkout bar */}
-      {ticketed && (
-        <View
-          style={[
-            s.ticketBar,
-            {
-              backgroundColor: theme.background,
-              borderTopColor: theme.borderSubtle,
-              paddingBottom: Math.max(insets.bottom, Spacing.two),
-            },
-          ]}
-        >
-          {ticketError ? (
-            <ThemedText accessibilityRole="alert" style={[TextStyles.caption, { color: theme.danger }]}>
-              {ticketError}
-            </ThemedText>
-          ) : null}
-          <View style={s.ticketBarRow}>
-            <View style={s.ticketBarTotal}>
-              <ThemedText style={TextStyles.headline} numberOfLines={1}>{bar.top}</ThemedText>
-              <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={2}>
-                {bar.bottom}
-              </ThemedText>
-            </View>
-            <Pressable
-              onPress={() => void checkout()}
-              disabled={!canCheckout || checkoutBusy}
-              accessibilityRole="button"
-              accessibilityLabel={checkoutLabel}
-              accessibilityState={{ disabled: !canCheckout, busy: checkoutBusy }}
-              style={({ pressed }) => [
-                s.ticketBarBtn,
-                {
-                  backgroundColor: canCheckout ? theme.brand : theme.selected,
-                  opacity: pressed ? 0.9 : 1,
-                },
-              ]}
-            >
-              {checkoutBusy ? (
-                <ActivityIndicator size="small" color={theme.textOnBrand} />
-              ) : (
-                <ThemedText
-                  style={[TextStyles.button, { color: canCheckout ? theme.textOnBrand : theme.textSecondary }]}
-                >
-                  {checkoutLabel}
-                </ThemedText>
-              )}
-            </Pressable>
-          </View>
-        </View>
-      )}
+      {bar}
       <AppAlert {...alertProps} />
+
+      <ReportSheet
+        visible={reportOpen}
+        title="Report this event"
+        onClose={() => setReportOpen(false)}
+        onSubmit={(input) => eventApi.reportEvent(id, input.reason, input.details)}
+      />
+      {reasonPrompt ? <ReasonSheet prompt={reasonPrompt} onClose={() => setReasonPrompt(null)} /> : null}
 
       {/* Floating nav over the hero */}
       <View
@@ -999,130 +1067,39 @@ export default function EventDetailScreen() {
       >
         <Pressable
           onPress={safeBack}
-          hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Go back"
-          style={[s.navBtn, { backgroundColor: navFill }]}
+          style={[s.navBtn, { backgroundColor: pastHero ? "transparent" : theme.mediaScrim }]}
         >
-          <Ionicons name="chevron-back" size={22} color={navInk} />
+          <Ionicons name="chevron-back" size={22} color={pastHero ? theme.text : theme.staticWhite} />
         </Pressable>
         <View style={s.navActions}>
           {!isDraft && (
             <Pressable
               onPress={() => void share()}
-              hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel="Share event"
-              style={[s.navBtn, { backgroundColor: navFill }]}
+              style={[s.navBtn, { backgroundColor: pastHero ? "transparent" : theme.mediaScrim }]}
             >
-              <Ionicons name="paper-plane-outline" size={22} color={navInk} />
+              <Ionicons name="paper-plane-outline" size={22} color={pastHero ? theme.text : theme.staticWhite} />
             </Pressable>
           )}
           <Pressable
             onPress={() => void toggleSave()}
-            hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel={detail.saved ? "Remove from saved events" : "Save event"}
-            style={[s.navBtn, { backgroundColor: navFill }]}
+            accessibilityState={{ selected: detail.saved }}
+            style={[s.navBtn, { backgroundColor: pastHero ? "transparent" : theme.mediaScrim }]}
           >
-            <Ionicons name={detail.saved ? "heart" : "heart-outline"} size={22} color={navInk} />
+            <Ionicons
+              name={detail.saved ? "heart" : "heart-outline"}
+              size={22}
+              color={detail.saved ? theme.like : pastHero ? theme.text : theme.staticWhite}
+            />
           </Pressable>
         </View>
       </View>
     </ThemedView>
-  );
-}
-
-function InfoRow({
-  icon,
-  children,
-}: {
-  icon: React.ComponentProps<typeof Ionicons>["name"];
-  children: React.ReactNode;
-}) {
-  const s = useThemedStyles(createS);
-  const theme = useTheme();
-  return (
-    <View style={s.infoRow}>
-      <Ionicons name={icon} size={18} color={theme.text} style={s.infoIcon} />
-      <View style={s.infoBody}>{children}</View>
-    </View>
-  );
-}
-
-function RsvpBtn({
-  label,
-  active,
-  busy,
-  onPress,
-}: {
-  label: string;
-  active: boolean;
-  busy: boolean;
-  onPress: () => void;
-}) {
-  const theme = useTheme();
-  const s = useThemedStyles(createS);
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={busy}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ selected: active, disabled: busy }}
-      style={[
-        s.segBtn,
-        active && { backgroundColor: theme.brand },
-        busy && { opacity: 0.6 },
-      ]}
-    >
-      <ThemedText
-        style={[s.segBtnText, active && { color: theme.textOnBrand }]}
-      >
-        {busy ? "…" : label}
-      </ThemedText>
-    </Pressable>
-  );
-}
-
-function ManageBtn({
-  label,
-  icon,
-  onPress,
-  danger,
-}: {
-  label: string;
-  icon: React.ComponentProps<typeof Ionicons>["name"];
-  onPress: () => void;
-  danger?: boolean;
-}) {
-  const s = useThemedStyles(createS);
-  const theme = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      style={[
-        s.manageBtn,
-        {
-          backgroundColor: danger
-            ? theme.dangerSubtle
-            : theme.backgroundElement,
-        },
-      ]}
-    >
-      <Ionicons
-        name={icon}
-        size={15}
-        color={danger ? theme.danger : theme.text}
-      />
-      <ThemedText
-        style={[s.manageBtnText, danger && { color: theme.danger }]}
-      >
-        {label}
-      </ThemedText>
-    </Pressable>
   );
 }
 
@@ -1132,13 +1109,20 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
   flexOne: { flex: 1 },
   flexShrink: { flexShrink: 1 },
   cover: { width: "100%", height: HERO_HEIGHT, aspectRatio: undefined, borderRadius: 0 },
-  content: { paddingHorizontal: Spacing.three, paddingTop: Spacing.three, gap: 12 },
+  content: {
+    marginTop: -Spacing.four,
+    borderTopLeftRadius: BorderRadius.xl,
+    borderTopRightRadius: BorderRadius.xl,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.three,
+    gap: Spacing.three,
+  },
   floatingHeader: {
     position: "absolute",
     left: 0,
     right: 0,
     paddingHorizontal: Spacing.three,
-    paddingVertical: 12,
+    paddingVertical: 8,
     zIndex: 10,
     flexDirection: "row",
     alignItems: "center",
@@ -1146,104 +1130,75 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
   },
   navActions: { flexDirection: "row", gap: Spacing.two },
   navBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
   },
+  navBtnSolid: { position: "absolute", zIndex: 20 },
   banner: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     gap: Spacing.two,
     borderRadius: BorderRadius.md,
     padding: Spacing.three,
   },
+  ticketBanner: { alignItems: "center" },
   bannerTitle: { ...TextStyles.labelSmall },
   bannerBody: { ...TextStyles.caption, marginTop: 2 },
-  eyebrow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
+  eyebrow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: Spacing.two },
   badge: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
     borderRadius: BorderRadius.full,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
-  facts: { gap: Spacing.two },
-  infoRow: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.two },
-  infoIcon: { marginTop: 1 },
-  infoBody: { flex: 1, gap: 2 },
-  linkRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+  facts: { gap: Spacing.three, borderRadius: BorderRadius.lg, padding: Spacing.three },
   link: { color: theme.brand, flexShrink: 1 },
   organiser: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 12,
     padding: 12,
-    borderRadius: BorderRadius.md,
+    borderRadius: BorderRadius.lg,
   },
+  organiserText: { flexGrow: 1, flexShrink: 1, flexBasis: 120 },
   follow: {
     borderWidth: 1,
     borderRadius: BorderRadius.full,
-    paddingHorizontal: 14,
-    minHeight: 36,
+    paddingHorizontal: 16,
+    minHeight: 44,
     justifyContent: "center",
   },
   overline: { ...TextStyles.overline },
-  ticketsHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  ticketsHeading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: Spacing.two },
   section: { gap: Spacing.two },
   capacityBlock: { gap: 6 },
   capacityTrack: { height: 6, borderRadius: 3, overflow: "hidden" },
   capacityFill: { height: 6, borderRadius: 3 },
-  seeAllRow: { flexDirection: "row", alignItems: "center", gap: 2 },
+  textAction: { flexDirection: "row", alignItems: "center", gap: 2, minHeight: 44, alignSelf: "flex-start" },
   segControl: { flexDirection: "row", borderRadius: BorderRadius.full, padding: 4 },
+  segControlStacked: { flexDirection: "column", borderRadius: BorderRadius.lg },
   segBtn: {
     flex: 1,
     borderRadius: BorderRadius.full,
-    paddingVertical: 10,
+    minHeight: 44,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
     alignItems: "center",
     justifyContent: "center",
   },
-  segBtnText: { ...TextStyles.labelSmall },
-  waitlistNote: { ...TextStyles.caption },
-  removeRsvp: {
-    ...TextStyles.labelSmall,
-    color: theme.brand,
-    textAlign: "center",
-    paddingVertical: Spacing.one,
-  },
+  segBtnText: { ...TextStyles.labelSmall, textAlign: "center" },
   manageRow: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
-  manageBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    borderRadius: BorderRadius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-  },
-  manageBtnText: { ...TextStyles.labelSmall },
   reportBtn: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    paddingVertical: Spacing.two,
-  },
-  ticketBar: {
-    borderTopWidth: 1,
-    paddingTop: 12,
-    paddingHorizontal: Spacing.three,
-    gap: Spacing.two,
-  },
-  ticketBarRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-  ticketBarTotal: { flexShrink: 1, gap: 2, maxWidth: "50%" },
-  ticketBarBtn: {
-    flex: 1,
-    minHeight: 52,
-    borderRadius: BorderRadius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: Spacing.three,
+    minHeight: 44,
   },
 });

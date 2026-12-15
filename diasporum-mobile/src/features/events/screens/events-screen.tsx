@@ -1,19 +1,15 @@
 /**
  * EventsScreen — event discovery (Figma "Events — Discovery").
  * Route: /(app)/events
- * Chips filter by community, this week, category and free tickets; the options
- * button opens the events drawer (more filters, saved, my events, tickets).
- * The soonest event leads as a large card, the rest are grouped by weekend.
- * Server-side search and filtering with cursor pagination.
+ * Large title with the menu button, search, the community picker and one row of
+ * quick filters (when, free, category). Audience, format and the month window
+ * live in the events drawer and show as removable chips. The soonest event leads
+ * as a large card and the rest are grouped by weekend. Server-side search and
+ * filtering with cursor pagination; the list quietly refreshes when you come
+ * back from an event so hearts and RSVPs are never stale.
  */
 
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FlatList,
   Pressable,
@@ -32,35 +28,41 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { createEventApi } from "../services/event-api";
-import { useThemedStyles } from '@/hooks/use-themed-styles';
-import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { useTheme } from "@/hooks/use-theme";
-import { ApiError } from "@/core/api/api-error";
 import type { EventCategory, EventItem } from "../types/event-types";
 import { EventCard } from "../components/event-card";
 import { eventExpired, weekendSlot, type WeekendSlot } from "../utils/event-time";
 import { SponsoredCard } from "@/features/ads/components/sponsored-card";
-import {
-  sponsoredRowKey,
-  useSponsoredList,
-} from "@/features/ads/hooks/use-sponsored-list";
-import { EventsEmpty, EventsSkeleton } from "../components/event-states";
+import { sponsoredRowKey, useSponsoredList } from "@/features/ads/hooks/use-sponsored-list";
+import { EventsEmpty, EventsError, EventsListFooter, EventsSkeleton } from "../components/event-states";
 import {
   activeFilterCount,
   EMPTY_FILTER_SELECTION,
-  type DateFilter,
   type EventFilterSelection,
 } from "../components/event-filter-drawer";
 import { EventsRightDrawer } from "../components/events-right-drawer";
+import { EventCommunityBar } from "../components/event-community-bar";
 import { useNavigationDrawers } from "@/core/navigation/drawer-context";
 import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
 import { AppTabBar } from "@/core/navigation/app-tab-bar";
-import { ActionSheet } from "@/shared/components/social/action-sheet";
 import { ChoiceChip } from "@/shared/components/social/choice-chip";
+import { PrimaryButton } from "@/shared/components/primary-button";
+import { usePagedList } from "../hooks/use-paged-list";
+import { useEventSave, withSaved } from "../hooks/use-event-save";
+import { useEventsCommunity } from "../hooks/use-events-community";
+import {
+  appliedFilterChips,
+  dateWindow,
+  DATE_LABEL,
+  discoverEmptyCopy,
+  QUICK_DATES,
+  type AppliedFilterKey,
+} from "../utils/event-discovery";
 
 const eventKey = (item: EventItem) => item.event.id;
+const itemId = (item: EventItem) => item.event.id;
 
 const SECTION_TITLE: Record<WeekendSlot, string> = {
   before: "Coming up",
@@ -68,204 +70,100 @@ const SECTION_TITLE: Record<WeekendSlot, string> = {
   later: "Later",
 };
 
-const DATE_CHIP_LABEL: Record<Exclude<DateFilter, "ANY">, string> = {
-  TODAY: "Today",
-  WEEK: "This week",
-  MONTH: "This month",
-};
-
-/** Viewer-relative date window — instant bounds for the server-side filter. */
-function dateRange(f: DateFilter): { from?: string; to?: string } {
-  if (f === "ANY") return {};
-  const now = new Date();
-  const end = new Date(now);
-  if (f === "TODAY") {
-    end.setHours(23, 59, 59, 999);
-  } else if (f === "WEEK") {
-    // Through the upcoming Sunday end-of-day.
-    end.setDate(end.getDate() + ((7 - end.getDay()) % 7));
-    end.setHours(23, 59, 59, 999);
-  } else {
-    end.setMonth(end.getMonth() + 1, 0);
-    end.setHours(23, 59, 59, 999);
-  }
-  return { from: now.toISOString(), to: end.toISOString() };
-}
+const PAGE_SIZE = 20;
+const SEARCH_DEBOUNCE_MS = 400;
 
 export default function EventsScreen() {
-  const s = useThemedStyles(createS);
   const theme = useTheme();
   const router = useRouter();
-  const { apiClient, session } = useSession();
-  const eventApi = React.useMemo(() => createEventApi(apiClient), [apiClient]);
-  const communities = session?.access?.communities ?? [];
+  const { apiClient } = useSession();
+  const eventApi = useMemo(() => createEventApi(apiClient), [apiClient]);
+  const community = useEventsCommunity();
+  const communityId = community.selectedId;
 
-  const [communityId, setCommunityId] = useState<string | null>(null);
-  const [communitySheet, setCommunitySheet] = useState(false);
   const [freeOnly, setFreeOnly] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [filters, setFilters] = useState<EventFilterSelection>(
-    EMPTY_FILTER_SELECTION,
-  );
+  const [filters, setFilters] = useState<EventFilterSelection>(EMPTY_FILTER_SELECTION);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [categories, setCategories] = useState<EventCategory[]>([]);
-
-  const [items, setItems] = useState<EventItem[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const loadingRef = useRef(false);
+  const searchRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => {
+    let live = true;
     eventApi
       .categories()
-      .then((r) => setCategories(r.items))
-      .catch(() => setCategories([]));
+      .then((r) => {
+        if (live) setCategories(r.items);
+      })
+      .catch(() => {
+        if (live) setCategories([]);
+      });
+    return () => {
+      live = false;
+    };
   }, [eventApi]);
 
   // Debounce search so typing does not fire a request per keystroke.
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(search.trim()), 400);
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [search]);
 
-  // State updates live in promise continuations so the load effect never
-  // sets state synchronously (react-hooks/set-state-in-effect).
-  const loadPage = useCallback(
-    (nextCursor?: string) => {
-      if (loadingRef.current) return Promise.resolve();
-      loadingRef.current = true;
-      return Promise.resolve()
-        .then(() => {
-          if (nextCursor) setLoadingMore(true);
-        })
-        .then(() =>
-          eventApi.discover(
-            {
-              communityId: communityId ?? undefined,
-              scope: filters.scope === "ALL" ? undefined : filters.scope,
-              mode: filters.mode === "ALL" ? undefined : filters.mode,
-              categoryId: filters.categoryId ?? undefined,
-              free: freeOnly || undefined,
-              ...dateRange(filters.date),
-              search: debouncedSearch || undefined,
-            },
-            nextCursor,
-            20,
-          ),
+  const { scope, mode, date, categoryId } = filters;
+  const fetchPage = useCallback(
+    (cursor: string | null) =>
+      eventApi
+        .discover(
+          {
+            communityId: communityId ?? undefined,
+            scope: scope === "ALL" ? undefined : scope,
+            mode: mode === "ALL" ? undefined : mode,
+            categoryId: categoryId ?? undefined,
+            free: freeOnly || undefined,
+            ...dateWindow(date),
+            search: debouncedSearch || undefined,
+          },
+          cursor ?? undefined,
+          PAGE_SIZE,
         )
-        .then((page) => {
-          setItems((prev) => {
-            if (!nextCursor) return page.items;
-            const seen = new Set(prev.map((i) => i.event.id));
-            return [...prev, ...page.items.filter((i) => !seen.has(i.event.id))];
-          });
-          setCursor(page.nextCursor);
-          setError(null);
-        })
-        .catch((e: unknown) => {
-          setError(
-            ApiError.isApiError(e) ? e.userMessage : "Failed to load events.",
-          );
-        })
-        .finally(() => {
-          loadingRef.current = false;
-          setLoadingMore(false);
-          setLoading(false);
-          setRefreshing(false);
-        });
-    },
-    [eventApi, filters, debouncedSearch, communityId, freeOnly],
+        .then((page) => ({ items: page.items, next: page.nextCursor })),
+    [eventApi, communityId, scope, mode, date, categoryId, freeOnly, debouncedSearch],
   );
 
-  // Show the skeleton again when the filters change — adjusted during
-  // render instead of in the effect (set-state-in-effect).
-  const filterKey = `${communityId ?? ""}|${freeOnly}|${filters.scope}|${filters.mode}|${filters.date}|${filters.categoryId ?? ""}|${debouncedSearch}`;
-  const [prevFilterKey, setPrevFilterKey] = useState(filterKey);
-  if (prevFilterKey !== filterKey) {
-    setPrevFilterKey(filterKey);
-    setLoading(true);
-  }
+  const list = usePagedList<EventItem>({
+    fetchPage,
+    getId: itemId,
+    failureMessage: "We couldn't reach the server. Check your connection and try again.",
+    enabled: community.ready,
+  });
 
-  useEffect(() => {
-    void loadPage();
-  }, [loadPage]);
-
-  const refresh = useCallback(() => {
-    setRefreshing(true);
-    void loadPage();
-  }, [loadPage]);
-
-  const loadMore = useCallback(() => {
-    if (cursor && !loadingRef.current) void loadPage(cursor);
-  }, [cursor, loadPage]);
+  const { updateItem } = list;
+  const setSaved = useCallback(
+    (eventId: string, saved: boolean) => updateItem(eventId, (row) => withSaved(row, saved)),
+    [updateItem],
+  );
+  const toggleSave = useEventSave(eventApi, setSaved);
 
   const openDetail = useCallback(
     (eventId: string) => router.push(`/(app)/events/${eventId}` as never),
     [router],
   );
 
-  const filterCount = activeFilterCount(filters);
-  const hasFilters =
-    filterCount > 0 || debouncedSearch.length > 0 || communityId !== null || freeOnly;
-
-  const toggleSave = useCallback(
-    async (eventId: string, saved: boolean) => {
-      // Optimistic flip — rolled back if the request fails.
-      setItems((prev) =>
-        prev.map((i) => (i.event.id === eventId ? { ...i, saved } : i)),
-      );
-      try {
-        if (saved) await eventApi.saveEvent(eventId);
-        else await eventApi.unsaveEvent(eventId);
-      } catch {
-        setItems((prev) =>
-          prev.map((i) =>
-            i.event.id === eventId ? { ...i, saved: !saved } : i,
-          ),
-        );
-      }
-    },
-    [eventApi],
-  );
-
-  // Removable chips describing the applied filters.
-  const chips = useMemo(() => {
-    const list: { key: string; label: string; clear: () => void }[] = [];
-    if (filters.scope !== "ALL") {
-      list.push({
-        key: "scope",
-        label:
-          filters.scope === "COMMUNITY" ? "My communities" : "Country-wide",
-        clear: () => setFilters((f) => ({ ...f, scope: "ALL" })),
-      });
-    }
-    if (filters.mode !== "ALL") {
-      list.push({
-        key: "mode",
-        label: filters.mode === "IN_PERSON" ? "In person" : "Online",
-        clear: () => setFilters((f) => ({ ...f, mode: "ALL" })),
-      });
-    }
-    if (filters.date === "TODAY" || filters.date === "MONTH") {
-      list.push({
-        key: "date",
-        label: DATE_CHIP_LABEL[filters.date],
-        clear: () => setFilters((f) => ({ ...f, date: "ANY" })),
-      });
-    }
-    return list;
-  }, [filters]);
+  const filterCount = activeFilterCount(filters) + (freeOnly ? 1 : 0);
+  const applied = useMemo(() => appliedFilterChips(filters), [filters]);
+  const removeApplied = useCallback((key: AppliedFilterKey) => {
+    setFilters((f) => (key === "scope" ? { ...f, scope: "ALL" } : key === "mode" ? { ...f, mode: "ALL" } : { ...f, date: "ANY" }));
+  }, []);
+  const clearAll = useCallback(() => {
+    setFilters(EMPTY_FILTER_SELECTION);
+    setFreeOnly(false);
+    setSearch("");
+    setDebouncedSearch("");
+  }, []);
 
   // Expired events never appear in discovery — the API filters them too,
   // this is the render-side guard.
-  const visibleItems = useMemo(
-    () => items.filter((i) => !eventExpired(i.event)),
-    [items],
-  );
+  const visibleItems = useMemo(() => list.items.filter((i) => !eventExpired(i.event)), [list.items]);
 
   // The soonest event leads; section titles sit above the first event of each
   // stretch of the (start-ordered) list.
@@ -274,7 +172,7 @@ export default function EventsScreen() {
     let slot: WeekendSlot | null = null;
     visibleItems.forEach((item, index) => {
       if (index === 0) {
-        map.set(item.event.id, { title: "Next up", featured: true });
+        map.set(item.event.id, { title: debouncedSearch ? "Results" : "Next up", featured: true });
         return;
       }
       const next = weekendSlot(item.event.startsAt);
@@ -284,28 +182,35 @@ export default function EventsScreen() {
       }
     });
     return map;
-  }, [visibleItems]);
+  }, [visibleItems, debouncedSearch]);
 
   const sponsored = useSponsoredList("EVENTS_NATIVE", visibleItems, eventKey);
 
   // Events' feature drawer on Discover: navigation + the discovery filters
   // (bound to this screen). events/_layout supplies the navigation-only
-  // fallback for every other Events screen.
+  // fallback for every other Events screen. Keyed by the applied filters so the
+  // drawer's draft restarts from them whenever a chip changes them.
   const { openRight } = useNavigationDrawers();
   useFeatureRightDrawer(
     <EventsRightDrawer
+      key={`${scope}|${mode}|${date}|${categoryId ?? ""}`}
       discovery={{ selection: filters, categories, onApply: setFilters }}
     />,
   );
 
-  const communityName = communities.find((c) => c.communityId === communityId)?.communityName;
+  const emptyCopy = discoverEmptyCopy({
+    query: debouncedSearch,
+    communityName: community.selected?.name,
+    filtered: filterCount > 0,
+  });
+  const narrowed = filterCount > 0 || debouncedSearch.length > 0;
 
   const renderEvent = (item: EventItem) => {
     const place = layout.get(item.event.id);
     return (
       <View>
         {place?.title ? (
-          <ThemedText style={s.sectionTitle} accessibilityRole="header">
+          <ThemedText style={styles.sectionTitle} accessibilityRole="header">
             {place.title}
           </ThemedText>
         ) : null}
@@ -319,114 +224,138 @@ export default function EventsScreen() {
     );
   };
 
+  const emptyState = list.loading || !community.ready ? (
+    <EventsSkeleton />
+  ) : list.error ? (
+    <EventsError message={list.error} onRetry={list.retry} />
+  ) : (
+    <EventsEmpty
+      icon={emptyCopy.icon}
+      title={emptyCopy.title}
+      message={emptyCopy.message}
+      actionLabel={
+        emptyCopy.showAllCommunities
+          ? "Show all my communities"
+          : emptyCopy.showClear
+            ? "Clear filters"
+            : "Create an event"
+      }
+      onAction={
+        emptyCopy.showAllCommunities
+          ? () => community.select(null)
+          : emptyCopy.showClear
+            ? clearAll
+            : () => router.push("/(app)/events/create" as never)
+      }
+      secondaryLabel={emptyCopy.showAllCommunities && emptyCopy.showClear && narrowed ? "Clear filters" : undefined}
+      onSecondary={emptyCopy.showAllCommunities && emptyCopy.showClear && narrowed ? clearAll : undefined}
+    />
+  );
+
   return (
-    <ThemedView style={[s.root, { backgroundColor: theme.background }]}>
+    <ThemedView style={[styles.root, { backgroundColor: theme.background }]}>
       <StatusBar style="auto" />
-      <SafeAreaView style={s.safeArea} edges={["top", "left", "right"]}>
-        <View style={s.topBar}>
+      <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
+        <View style={styles.topBar}>
           <ThemedText style={TextStyles.largeTitle} accessibilityRole="header">
             Events
           </ThemedText>
-          <View style={s.topActions}>
-            <Pressable
-              onPress={() => {
-                setSearchOpen((o) => {
-                  if (o) setSearch("");
-                  return !o;
-                });
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={searchOpen ? "Close search" : "Search events"}
-              style={s.iconBtn}
-            >
-              <Ionicons name={searchOpen ? "close" : "search-outline"} size={22} color={theme.text} />
-            </Pressable>
-            <Pressable
-              onPress={openRight}
-              accessibilityRole="button"
-              accessibilityLabel="Filters and events menu"
-              style={s.iconBtn}
-            >
-              <Ionicons name="options-outline" size={22} color={theme.text} />
-            </Pressable>
-          </View>
+          <Pressable
+            onPress={openRight}
+            accessibilityRole="button"
+            accessibilityLabel={filterCount > 0 ? `Filters and events menu, ${filterCount} applied` : "Filters and events menu"}
+            style={styles.iconBtn}
+          >
+            <Ionicons name="options-outline" size={22} color={theme.text} />
+            {filterCount > 0 ? (
+              <View style={[styles.badge, { backgroundColor: theme.brand }]}>
+                <ThemedText style={[TextStyles.badge, { color: theme.textOnBrand }]}>{filterCount}</ThemedText>
+              </View>
+            ) : null}
+          </Pressable>
         </View>
 
-        {searchOpen && (
-          <View
-            style={[
-              s.searchBar,
-              { backgroundColor: theme.surface, borderColor: theme.borderDefault },
-            ]}
-          >
-            <Ionicons name="search" size={17} color={theme.textSecondary} />
-            <TextInput
-              style={[s.searchInput, { color: theme.text }]}
-              placeholder="Search events…"
-              placeholderTextColor={theme.textSecondary}
-              value={search}
-              onChangeText={setSearch}
-              autoFocus
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="search"
-            />
-            {search.length > 0 && (
-              <Pressable onPress={() => setSearch("")} hitSlop={8} accessibilityLabel="Clear search">
-                <Ionicons name="close-circle" size={16} color={theme.textSecondary} />
-              </Pressable>
-            )}
-          </View>
-        )}
+        <Pressable
+          onPress={() => searchRef.current?.focus()}
+          accessible={false}
+          style={[styles.search, { backgroundColor: theme.surface }]}
+        >
+          <Ionicons name="search-outline" size={18} color={theme.textSecondary} />
+          <TextInput
+            ref={searchRef}
+            style={[styles.searchInput, { color: theme.text }]}
+            placeholder="Search events"
+            placeholderTextColor={theme.textMuted}
+            accessibilityLabel="Search events"
+            value={search}
+            onChangeText={setSearch}
+            onSubmitEditing={() => setDebouncedSearch(search.trim())}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+          />
+          {search.length > 0 ? (
+            <Pressable
+              onPress={() => {
+                setSearch("");
+                setDebouncedSearch("");
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
+              <Ionicons name="close-circle" size={18} color={theme.textMuted} />
+            </Pressable>
+          ) : null}
+        </Pressable>
+
+        <EventCommunityBar
+          communities={community.choices}
+          selectedId={community.selectedId}
+          onSelect={community.select}
+        />
 
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={s.chipRow}
-          style={s.chipsScroll}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.chipRow}
+          style={styles.chips}
+          accessibilityLabel="Quick filters"
         >
-          <ChoiceChip
-            label={communityName ?? "All communities"}
-            icon="people-outline"
-            trailingIcon="chevron-down"
-            selected={false}
-            accessibilityLabel={`Community: ${communityName ?? "All communities"}`}
-            onPress={() => setCommunitySheet(true)}
-          />
-          <ChoiceChip
-            label="This week"
-            selected={filters.date === "WEEK"}
-            onPress={() =>
-              setFilters((f) => ({ ...f, date: f.date === "WEEK" ? "ANY" : "WEEK" }))
-            }
-          />
-          {chips.map((chip) => (
+          {QUICK_DATES.map((d) => (
+            <ChoiceChip
+              key={d}
+              label={DATE_LABEL[d]}
+              selected={date === d}
+              onPress={() => setFilters((f) => ({ ...f, date: f.date === d ? "ANY" : d }))}
+            />
+          ))}
+          <ChoiceChip label="Free" selected={freeOnly} onPress={() => setFreeOnly((v) => !v)} />
+          {applied.map((chip) => (
             <ChoiceChip
               key={chip.key}
               label={chip.label}
               selected
               trailingIcon="close"
-              accessibilityLabel={`Remove ${chip.label} filter`}
-              onPress={chip.clear}
+              accessibilityLabel={chip.removeLabel}
+              onPress={() => removeApplied(chip.key)}
             />
           ))}
           {categories.map((cat) => (
             <ChoiceChip
               key={cat.id}
               label={cat.displayName}
-              selected={filters.categoryId === cat.id}
+              selected={categoryId === cat.id}
               onPress={() =>
-                setFilters((f) => ({
-                  ...f,
-                  categoryId: f.categoryId === cat.id ? null : cat.id,
-                }))
+                setFilters((f) => ({ ...f, categoryId: f.categoryId === cat.id ? null : cat.id }))
               }
             />
           ))}
-          <ChoiceChip label="Free" selected={freeOnly} onPress={() => setFreeOnly((v) => !v)} />
         </ScrollView>
 
         <FlatList
+          testID="events-list"
           data={sponsored.rows}
           renderItem={({ item: row }) =>
             row.kind === "ad" ? (
@@ -438,103 +367,76 @@ export default function EventsScreen() {
           keyExtractor={sponsoredRowKey}
           onViewableItemsChanged={sponsored.onViewableItemsChanged}
           viewabilityConfig={sponsored.viewabilityConfig}
-          onEndReached={loadMore}
+          onEndReached={() => void list.loadMore()}
           onEndReachedThreshold={0.4}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.brand} />
+            <RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.brand} />
           }
           ListHeaderComponent={
-            loading && !refreshing ? (
-              <EventsSkeleton />
-            ) : error && !refreshing ? (
-              <View style={s.errorRow}>
-                <ThemedText style={s.errorText} themeColor="textSecondary">
-                  {error}
+            list.error && visibleItems.length > 0 ? (
+              <View style={[styles.banner, { backgroundColor: theme.dangerSubtle }]} accessibilityRole="alert">
+                <ThemedText style={[TextStyles.secondary, styles.bannerText, { color: theme.danger }]}>
+                  Couldn&apos;t refresh the list. What you see may be out of date.
                 </ThemedText>
-                <Pressable
-                  onPress={() => void loadPage()}
-                  accessibilityRole="button"
-                  accessibilityLabel="Retry loading events"
-                >
-                  <ThemedText style={s.retryText}>Retry</ThemedText>
-                </Pressable>
+                <PrimaryButton label="Try again" variant="ghost" onPress={list.retry} style={styles.bannerButton} />
               </View>
             ) : undefined
           }
-          ListEmptyComponent={
-            !loading && !error ? (
-              <EventsEmpty
-                filtered={hasFilters}
-                actionLabel={hasFilters ? undefined : "Create an event"}
-                onAction={
-                  hasFilters ? undefined : () => router.push("/(app)/events/create" as never)
-                }
-              />
-            ) : undefined
-          }
+          ListEmptyComponent={emptyState}
           ListFooterComponent={
-            loadingMore ? (
-              <View style={s.footer}>
-                <ThemedText style={s.footerText} themeColor="textSecondary">
-                  Loading more…
-                </ThemedText>
-              </View>
-            ) : undefined
+            <EventsListFooter
+              loadingMore={list.loadingMore}
+              failed={list.moreError}
+              onRetry={() => void list.loadMore()}
+            />
           }
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={
-            visibleItems.length === 0 ? { flexGrow: 1 } : { paddingBottom: Spacing.three }
-          }
+          contentContainerStyle={visibleItems.length === 0 ? styles.listEmpty : styles.list}
         />
       </SafeAreaView>
 
       <AppTabBar active="discover" />
-
-      <ActionSheet
-        visible={communitySheet}
-        onClose={() => setCommunitySheet(false)}
-        title="Show events from"
-        groups={[
-          [
-            { key: "all", label: "All communities", onPress: () => setCommunityId(null) },
-            ...communities.map((c) => ({
-              key: c.communityId,
-              label: c.communityName,
-              onPress: () => setCommunityId(c.communityId),
-            })),
-          ],
-        ]}
-      />
     </ThemedView>
   );
 }
 
-const createS = (theme: ThemeTokens) => StyleSheet.create({
+const styles = StyleSheet.create({
   root: { flex: 1 },
-  safeArea: { flex: 1 },
   topBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    height: 56,
+    minHeight: 56,
     paddingLeft: Spacing.three,
     paddingRight: Spacing.two,
   },
-  topActions: { flexDirection: "row", alignItems: "center" },
   iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  searchBar: {
+  badge: {
+    position: "absolute",
+    top: 4,
+    right: 2,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 3,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  search: {
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two,
+    minHeight: 40,
     marginHorizontal: Spacing.three,
+    marginTop: 4,
     marginBottom: Spacing.two,
-    borderWidth: 1,
+    paddingHorizontal: 12,
     borderRadius: BorderRadius.full,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 9,
   },
-  searchInput: { flex: 1, fontSize: 15, padding: 0, margin: 0 },
-  chipsScroll: { flexGrow: 0 },
+  searchInput: { flex: 1, padding: 0, ...TextStyles.body, lineHeight: 20 },
+  chips: { flexGrow: 0, flexShrink: 0 },
   chipRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -548,14 +450,19 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     paddingTop: 20,
     paddingBottom: Spacing.two,
   },
-  errorRow: {
+  banner: {
+    flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    paddingTop: Spacing.five,
+    justifyContent: "space-between",
     gap: Spacing.two,
-    paddingHorizontal: Spacing.four,
+    marginHorizontal: Spacing.three,
+    marginTop: Spacing.two,
+    paddingLeft: Spacing.three,
+    borderRadius: BorderRadius.md,
   },
-  errorText: { fontSize: 14, textAlign: "center" },
-  retryText: { color: theme.brand, fontWeight: "700", fontSize: 14 },
-  footer: { alignItems: "center", paddingVertical: Spacing.three },
-  footerText: { fontSize: 13 },
+  bannerButton: { minHeight: 44, minWidth: 0, paddingVertical: Spacing.two, paddingHorizontal: Spacing.three },
+  bannerText: { flexShrink: 1, paddingVertical: Spacing.two },
+  list: { paddingBottom: Spacing.three },
+  listEmpty: { flexGrow: 1 },
 });

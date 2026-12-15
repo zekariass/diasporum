@@ -23,6 +23,8 @@ export interface EventRow {
   countryId: string | null;
   communityId: string;
   visibilityScope: VisibilityScope;
+  /** Organiser opted this COUNTRY-scope event into the public website. */
+  publicListing?: boolean;
   /** Origin-country snapshot for ORIGIN-scope events (null otherwise). */
   originCountryId: string | null;
   organizerId: string;
@@ -159,6 +161,8 @@ export interface ParticipantPage {
 export interface CreateEventRequest {
   communityId: string;
   visibilityScope?: VisibilityScope;
+  /** Only valid with COUNTRY scope. */
+  publicListing?: boolean;
   /** Explicit audience for SELECTED_COMMUNITIES scope (the host is added
    *  server-side). Rejected for other scopes. */
   communityIds?: string[];
@@ -182,6 +186,8 @@ export interface CreateEventRequest {
  * visibilityScope is validated server-side (membership / event country). */
 export interface UpdateEventRequest {
   visibilityScope?: VisibilityScope;
+  /** Only valid while the scope is COUNTRY (leaving COUNTRY withdraws it). */
+  publicListing?: boolean;
   /** Replaces the explicit audience — only valid while the resulting scope
    *  is SELECTED_COMMUNITIES. */
   communityIds?: string[];

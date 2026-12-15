@@ -301,6 +301,114 @@ describe("Ticket checkout", () => {
     expect(mockRouter.push).toHaveBeenCalledWith(
       expect.stringMatching(/^\/\(app\)\/events\/pay\/order-1\?url=https%3A%2F%2Fcheckout\.arifpay\.net%2FS-1/),
     );
-    expect(screen.queryByText(/Card payments aren't configured/)).toBeNull();
+    expect(screen.queryByText(/aren't switched on/)).toBeNull();
+  });
+  it("shows the server's price for the held tickets before the order exists", async () => {
+    const baseGet = mockClient.get.getMockImplementation() as (u: string) => Promise<unknown>;
+    mockClient.get.mockImplementation((url: string) =>
+      url.startsWith("/api/v1/events/event-1/tickets/quote?")
+        ? Promise.resolve({
+            currencyCode: "EUR",
+            quantity: 2,
+            subtotalAmount: 50,
+            platformFeeAmount: 3.5,
+            totalAmount: 53.5,
+            feePaidBy: "BUYER_PAYS",
+          })
+        : baseGet(url),
+    );
+    await renderCheckout();
+
+    expect(await screen.findByText("€53.50")).toBeTruthy();
+    expect(screen.getByText("€3.50")).toBeTruthy();
+    expect(screen.getByText("Service fee paid by you")).toBeTruthy();
+    expect(screen.getByText(/Your promo code is applied when you continue/)).toBeTruthy();
+  });
+
+  it("starts only one payment when Pay is tapped twice in a row", async () => {
+    mockClient.post.mockResolvedValue(order());
+    let finish: (v: unknown) => void = () => undefined;
+    mockPay.mockImplementation(() => new Promise((r) => (finish = r)));
+    await renderCheckout();
+    await fireEvent.press(await screen.findByLabelText("Continue"));
+    const payButton = await screen.findByLabelText("Pay €50.50");
+
+    await fireEvent.press(payButton);
+    await fireEvent.press(payButton);
+    expect(mockPay).toHaveBeenCalledTimes(1);
+
+    finish({ kind: "canceled" });
+    expect(await screen.findByText(/Payment not completed/)).toBeTruthy();
+  });
+
+  it("shows the expired screen straight away when the hold has already run out", async () => {
+    mockParams = { ...defaultParams, expiresAt: "2000-01-01T00:00:00Z" };
+    await renderCheckout();
+    expect(await screen.findByText("Your ticket hold expired")).toBeTruthy();
+    expect(screen.getByLabelText("Back to event")).toBeTruthy();
+  });
+
+  it("checks with the server before calling an order expired, in case it was paid", async () => {
+    mockParams = { ...defaultParams, orderId: "order-1" };
+    mockClient.post.mockResolvedValue(order({ expiresAt: "2000-01-01T00:00:00Z" }));
+    const baseGet = mockClient.get.getMockImplementation() as (u: string) => Promise<unknown>;
+    mockClient.get.mockImplementation((url: string) =>
+      url === "/api/v1/ticket-orders/order-1"
+        ? Promise.resolve(order({ status: "PAID", clientSecret: null, tickets: [TICKET] }))
+        : baseGet(url),
+    );
+    await renderCheckout();
+
+    expect(await screen.findByText("You're going!")).toBeTruthy();
+    expect(screen.getByText("TK-ABCDEF123456")).toBeTruthy();
+  });
+
+  it("explains a closed order in plain words", async () => {
+    mockParams = { ...defaultParams, orderId: "order-1" };
+    mockClient.post.mockResolvedValue(order({ status: "CANCELLED", clientSecret: null }));
+    await renderCheckout();
+
+    expect(await screen.findByText(/nothing was charged/)).toBeTruthy();
+    expect(screen.queryByText(/cancelled\)/)).toBeNull();
+  });
+  it("prices the promo code at the quote and shows the discount before ordering", async () => {
+    const baseGet = mockClient.get.getMockImplementation() as (u: string) => Promise<unknown>;
+    mockClient.get.mockImplementation((url: string) =>
+      url.startsWith("/api/v1/events/event-1/tickets/quote?")
+        ? Promise.resolve({
+            currencyCode: "EUR",
+            quantity: 2,
+            subtotalAmount: 50,
+            platformFeeAmount: 3.5,
+            totalAmount: 48.5,
+            feePaidBy: "BUYER_PAYS",
+            discountAmount: 5,
+            promoCode: "EARLY",
+          })
+        : baseGet(url),
+    );
+    await renderCheckout();
+
+    expect(await screen.findByText("− €5.00")).toBeTruthy();
+    expect(screen.getByText("Promo code EARLY")).toBeTruthy();
+    expect(mockClient.get).toHaveBeenCalledWith(
+      expect.stringContaining("promoCode=EARLY"),
+      { authenticated: true },
+    );
+  });
+
+  it("shows a refused promo code at the field when the price is checked", async () => {
+    const { ApiError } = jest.requireActual("@/core/api/api-error");
+    const baseGet = mockClient.get.getMockImplementation() as (u: string) => Promise<unknown>;
+    mockClient.get.mockImplementation((url: string) =>
+      url.startsWith("/api/v1/events/event-1/tickets/quote?")
+        ? Promise.reject(
+            new ApiError({ code: "VALIDATION_ERROR", httpStatus: 400, message: "PROMO_CODE_INVALID", backendCode: "PROMO_CODE_INVALID" }),
+          )
+        : baseGet(url),
+    );
+    await renderCheckout();
+
+    expect(await screen.findByText("That promo code isn't valid.")).toBeTruthy();
   });
 });

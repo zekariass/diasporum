@@ -57,6 +57,12 @@ export interface TicketQuote {
   platformFeeAmount: number;
   totalAmount: number;
   feePaidBy: string;
+  /** Present when a promo code was sent with the quote (newer backends). */
+  discountAmount?: number;
+  promoCode?: string | null;
+  refundPolicy?: string | null;
+  refundableUntil?: string | null;
+  available?: number;
 }
 
 /** POST /api/v1/events/{eventId}/tickets/reserve → 201 */
@@ -119,6 +125,8 @@ export interface TicketOrder {
   quantity: number | null;
   ticketTypeId: string | null;
   paymentProvider: string | null;
+  /** Organiser order list only; absent on older backends. */
+  buyerName?: string | null;
   createdAt: string;
   paidAt: string | null;
   expiresAt: string | null;
@@ -128,6 +136,12 @@ export interface TicketOrder {
   /** Start of the backend return page the hosted page sends the buyer back to. */
   paymentReturnUrlPrefix?: string | null;
   tickets: IssuedTicket[] | null;
+  /** What the buyer should do next (newer backends). */
+  nextAction?: "PAY" | "VIEW_TICKETS" | "AWAIT_REFUND" | "NONE" | null;
+  /** Single-order view only: the event's refund rules and whether a request would be accepted now. */
+  refundPolicy?: string | null;
+  refundableUntil?: string | null;
+  refundRequestable?: boolean | null;
 }
 
 export interface CreateOrderRequest {
@@ -272,6 +286,37 @@ export interface SalesSummary {
   /** Ledger entry type (TICKET_SALE, PLATFORM_FEE, …) → { credit, debit }. */
   ledgerByEntryType: Record<string, { credit: number; debit: number }>;
   payout: PayoutEligibility;
+}
+
+/** GET /events/{id}/ticketing/sales-breakdown — per ticket type and per day (event timezone). */
+export interface TypeSales {
+  ticketTypeId: string;
+  name: string;
+  priceAmount: number;
+  active: boolean;
+  quantityTotal: number;
+  quantitySold: number;
+  quantityReserved: number;
+  quantityAvailable: number;
+  checkedIn: number;
+  refunded: number;
+  grossRevenue: number;
+  discountsGiven: number;
+}
+
+export interface DaySales {
+  date: string;
+  orders: number;
+  tickets: number;
+  grossRevenue: number;
+}
+
+export interface SalesBreakdown {
+  eventId: string;
+  currencyCode: string | null;
+  timezone: string | null;
+  byType: TypeSales[];
+  byDay: DaySales[];
 }
 
 export type OrganiserPayoutStatus =

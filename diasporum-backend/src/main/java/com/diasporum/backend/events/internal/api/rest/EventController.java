@@ -67,14 +67,17 @@ public class EventController {
             Integer capacity,
             UUID coverMediaId,
             UUID businessAccountId,
-            Boolean draft) {
+            Boolean draft,
+            Boolean publicListing) {
     }
 
     /** Update-event request — null fields keep their current values.
      * visibilityScope may be switched between COMMUNITY, SELECTED_COMMUNITIES,
      * COUNTRY and ORIGIN; communityIds replaces the explicit audience when the
      * resulting scope is SELECTED_COMMUNITIES.
-     * clearEndsAt/clearCountryTopic explicitly clear optional fields. */
+     * clearEndsAt/clearCountryTopic explicitly clear optional fields.
+     * publicListing opts the event into (or out of) the public web pages; it
+     * requires COUNTRY visibility and is withdrawn when the scope changes. */
     public record UpdateEventRequest(
             String visibilityScope,
             List<UUID> communityIds,
@@ -92,7 +95,8 @@ public class EventController {
             UUID countryTopicCategoryId,
             Boolean clearCountryTopic,
             UUID coverMediaId,
-            Boolean clearCover) {
+            Boolean clearCover,
+            Boolean publicListing) {
     }
 
     public record RsvpRequest(@NotBlank String status) {
@@ -130,7 +134,8 @@ public class EventController {
                 req.title(), req.description(), req.eventMode(), req.startsAt(),
                 req.endsAt(), req.timezone(), req.locationName(), req.externalUrl(),
                 req.capacity(), req.coverMediaId(), req.businessAccountId(),
-                Boolean.TRUE.equals(req.draft()));
+                Boolean.TRUE.equals(req.draft()),
+                Boolean.TRUE.equals(req.publicListing()));
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(toDetail(principal.userId(), item));
     }
@@ -155,7 +160,7 @@ public class EventController {
                 req.locationName(), req.externalUrl(), req.capacity(),
                 req.categoryId(), req.countryTopicCategoryId(),
                 Boolean.TRUE.equals(req.clearCountryTopic()), req.coverMediaId(),
-                Boolean.TRUE.equals(req.clearCover())));
+                Boolean.TRUE.equals(req.clearCover()), req.publicListing()));
     }
 
     @PostMapping("/events/{eventId}/publish")
@@ -230,7 +235,11 @@ public class EventController {
     }
 
     private EventItem withManage(UUID viewer, EventItem item) {
-        return item.withCanManage(service.canManage(viewer, item.event()));
+        boolean manage = service.canManage(viewer, item.event());
+        return new EventItem(manage ? item.event()
+                : service.redactFor(viewer, item.event()), item.category(),
+                item.counts(), item.myRsvp(), item.saved(), manage,
+                item.soldOut(), item.communityName(), item.tickets());
     }
 
     // =================== RSVP ===================
@@ -346,7 +355,8 @@ public class EventController {
         } catch (ResponseStatusException e) {
             // event row removed mid-request — item fields stay authoritative
         }
-        return new EventDetail(item.event(), item.category(), item.counts(),
+        return new EventDetail(service.redactFor(viewer, item.event()),
+                item.category(), item.counts(),
                 item.myRsvp(), item.saved(), item.canManage(), item.soldOut(),
                 item.communityName(), item.tickets(), organizer, businessName,
                 targets, stats);

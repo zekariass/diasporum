@@ -62,7 +62,7 @@ public class StripeTicketPaymentGateway implements TicketPaymentGateway {
     public Intent createPaymentIntent(String idempotencyKey, long amountMinor, String currency,
             Map<String, String> metadata) {
         List<String[]> form = new ArrayList<>();
-        form.add(new String[]{"amount", Long.toString(amountMinor)});
+        form.add(new String[]{"amount", Long.toString(toStripe(amountMinor, currency))});
         form.add(new String[]{"currency", currency.toLowerCase()});
         form.add(new String[]{"automatic_payment_methods[enabled]", "true"});
         metadata.forEach((k, v) -> form.add(new String[]{"metadata[" + k + "]", v}));
@@ -97,9 +97,15 @@ public class StripeTicketPaymentGateway implements TicketPaymentGateway {
     @Override
     public Refund refund(String idempotencyKey, String paymentIntentId, long amountMinor,
             Map<String, String> metadata) {
+        return refund(idempotencyKey, paymentIntentId, amountMinor, null, metadata);
+    }
+
+    @Override
+    public Refund refund(String idempotencyKey, String paymentIntentId, long amountMinor,
+            String currency, Map<String, String> metadata) {
         List<String[]> form = new ArrayList<>();
         form.add(new String[]{"payment_intent", paymentIntentId});
-        form.add(new String[]{"amount", Long.toString(amountMinor)});
+        form.add(new String[]{"amount", Long.toString(toStripe(amountMinor, currency))});
         metadata.forEach((k, v) -> form.add(new String[]{"metadata[" + k + "]", v}));
         try {
             return refundOf(call("POST", "/v1/refunds", form, idempotencyKey));
@@ -123,14 +129,32 @@ public class StripeTicketPaymentGateway implements TicketPaymentGateway {
         }
     }
 
+    /**
+     * Stripe takes ISK and UGX as two-decimal amounts although the currencies have no minor unit
+     * (backward compatibility on their side): 5000 UGX is sent as 500000. Everything else is the
+     * ISO minor unit the caller already uses.
+     */
+    static long toStripe(long minor, String currency) {
+        return isTwoDecimalOnStripe(currency) ? minor * 100 : minor;
+    }
+
+    static long fromStripe(long stripeAmount, String currency) {
+        return isTwoDecimalOnStripe(currency) ? stripeAmount / 100 : stripeAmount;
+    }
+
+    private static boolean isTwoDecimalOnStripe(String currency) {
+        return "ISK".equalsIgnoreCase(currency) || "UGX".equalsIgnoreCase(currency);
+    }
+
     private static Intent intent(Map<String, Object> pi) {
         String summary = null;
         Map<String, Object> error = obj(pi.get("last_payment_error"));
         if (!error.isEmpty()) {
             summary = str(error.get("code"));
         }
+        String currency = upper(str(pi.get("currency")));
         return new Intent(str(pi.get("id")), str(pi.get("client_secret")), str(pi.get("status")),
-                lng(pi.get("amount")), upper(str(pi.get("currency"))), summary);
+                fromStripe(lng(pi.get("amount")), currency), currency, summary);
     }
 
     private static Refund refundOf(Map<String, Object> r) {

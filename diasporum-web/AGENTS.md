@@ -1,15 +1,15 @@
 # Diasporum Web
 
 Next.js 16 / React 19 / Tailwind CSS 4 / TypeScript 5 — web frontend for the
-Diasporum platform: public landing page, events discovery (mock data), and a
+Diasporum platform: public landing page, public events pages (backend public events API), and a
 hidden platform-admin console wired to the backend.
 
 ## Current state
 
 - `/` — static marketing/info landing page (`components/landing/`)
-- `/events`, `/events/[id]` — events discovery, still on mock data (`lib/events/mock-events.ts`)
+- `/events`, `/events/[id]` — public events from `GET /api/v1/public/events[/{id}]` (no mock data: an unreachable or empty API shows an honest empty state and the page goes noindex). Filters and cursor paging are URL params; RSVP and tickets happen in the app (CTAs deep-link to `diasporummobile://events/<id>`, store links as fallback); `generateMetadata`, schema.org Event JSON-LD and `sitemap.ts` come from real events
 - Admin console — mounted at `/{ADMIN_CONSOLE_SLUG}/...` (see below); ad review, moderation, billing (read-only) and shop finance (manual payouts, payee accounts, failures, reconciliation, markets, provider accounts) are wired end to end
-- `robots.ts` / `sitemap.ts` list public pages only
+- `robots.ts` / `sitemap.ts` list public pages only (event URLs come from the public API)
 - Unit tests: `npm test` (Node's built-in runner on `lib/**/*.test.ts`; keep tested modules import-free or use `.ts` extensions)
 
 ## Structure

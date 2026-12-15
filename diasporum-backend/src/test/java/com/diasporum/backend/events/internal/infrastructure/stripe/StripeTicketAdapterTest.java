@@ -130,6 +130,21 @@ class StripeTicketAdapterTest {
     }
 
     @Test
+    void iskAndUgxAreSentAsTwoDecimalAmountsLikeStripeExpectsAndOthersAreUntouched() {
+        var g = gateway("sk_test_x");
+        g.createPaymentIntent("ticket-order:ugx", 5000, "UGX", Map.of());
+        g.refund("ticket-refund:ugx", "pi_1", 2000, "UGX", Map.of());
+        g.refund("ticket-refund:jpy", "pi_1", 2000, "JPY", Map.of());
+        g.refund("ticket-refund:plain", "pi_1", 2000, Map.of());
+        List<String> amounts = requests.stream().filter(r -> "POST".equals(r[0]))
+                .filter(r -> r[1].equals("/v1/payment_intents") || r[1].equals("/v1/refunds"))
+                .map(r -> form(r[3]).get("amount")).toList();
+        assertEquals(List.of("500000", "200000", "2000", "2000"), amounts);
+        assertEquals(5000, StripeTicketPaymentGateway.fromStripe(500000, "UGX"));
+        assertEquals(4500, StripeTicketPaymentGateway.fromStripe(4500, "EUR"));
+    }
+
+    @Test
     void unconfiguredGatewayFailsClosed() {
         var ex = assertThrows(ResponseStatusException.class,
                 () -> gateway("").createPaymentIntent("k", 100, "EUR", Map.of()));

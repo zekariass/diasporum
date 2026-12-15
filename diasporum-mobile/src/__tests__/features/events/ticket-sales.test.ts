@@ -5,6 +5,7 @@
 import { createTicketSalesApi } from "@/features/events/services/ticket-sales-api";
 import type { PayoutAccount, SalesSummary, TicketRefund } from "@/features/events/types/ticket-types";
 import {
+  payoutStatusDetail,
   payoutStatusLine,
   pickPayoutAccount,
   salesMoney,
@@ -102,6 +103,24 @@ describe("sales helpers", () => {
     expect(
       payoutStatusLine(summary({ eligible: false, blockedReason: "PAYOUT_BELOW_MINIMUM", availableBalance: 4 }).payout, "GBP"),
     ).toMatch(/minimum payout is £10\.00/);
+  });
+
+  it("explains why a payout is blocked by a cancelled event or an open dispute", () => {
+    expect(
+      payoutStatusLine(summary({ eligible: false, blockedReason: "PAYOUT_BLOCKED_EVENT_CANCELLED" }).payout, "GBP"),
+    ).toMatch(/cancelled.*refunded automatically/i);
+    expect(
+      payoutStatusLine(summary({ eligible: false, blockedReason: "PAYOUT_BLOCKED_OPEN_DISPUTE" }).payout, "GBP"),
+    ).toMatch(/open dispute/i);
+  });
+
+  it("describes each payout state in plain English", () => {
+    const p = (status: string, over: Record<string, unknown> = {}) => ({ status, ...over }) as never;
+    expect(payoutStatusDetail(p("PENDING"))).toMatch(/waiting for diasporum/i);
+    expect(payoutStatusDetail(p("PROCESSING"))).toMatch(/being sent/i);
+    expect(payoutStatusDetail(p("COMPLETED", { completedAt: "2026-06-09T10:00:00Z", transferReference: "TR-1" }))).toMatch(/Paid on .*TR-1/);
+    expect(payoutStatusDetail(p("FAILED"))).toMatch(/back in your balance/i);
+    expect(payoutStatusDetail(p("CANCELLED", { failureReason: "Bank details unclear" }))).toMatch(/Not approved: Bank details unclear/);
   });
 
   it("puts pending refunds first, oldest first", () => {

@@ -58,6 +58,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
             // On-demand translation calls a paid provider on every cache miss; the
             // text length is capped separately (diasporum.translation.max-chars).
             new Rule("translate", "POST", "/api/v1/translations", 100, Duration.ofHours(1), Key.USER),
+            // Public website event pages: unauthenticated, so limited per client IP. The website's
+            // server renders from one address, hence the generous allowance.
+            new Rule("public-event-cover", "GET", "/api/v1/public/events/*/cover", 600, Duration.ofMinutes(1), Key.IP),
+            new Rule("public-events", "GET", "/api/v1/public/events/**", 300, Duration.ofMinutes(1), Key.IP),
             // Holding inventory: tickets and shop stock (PAY-P2-7; caps on live holds also apply).
             new Rule("inventory-hold", "POST", "/api/v1/events/*/tickets/reserve", 30, Duration.ofHours(1), Key.USER),
             new Rule("inventory-hold", "POST", "/api/v1/ticket-orders", 30, Duration.ofHours(1), Key.USER),
