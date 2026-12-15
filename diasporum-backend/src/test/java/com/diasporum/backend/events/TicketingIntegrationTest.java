@@ -113,7 +113,10 @@ class TicketingIntegrationTest {
     @Autowired PayoutAccountService payoutAccounts;
     @Autowired OrganiserPayoutService payouts;
     @Autowired TicketingJobs jobs;
+    @Autowired com.diasporum.backend.events.internal.application.ticketing.TicketSalesReportService salesReport;
     @Autowired TicketPaymentGateway gateway;
+    @Autowired com.diasporum.backend.businessaccounts.internal.application.BusinessAccountService businessService;
+    @Autowired org.springframework.transaction.PlatformTransactionManager txManager;
 
     private FakeTicketPaymentGateway fake;
     private UUID dest, community, categoryId;
@@ -1044,8 +1047,14 @@ class TicketingIntegrationTest {
         assertEquals("ALREADY_CHECKED_IN", again.scanResult());
         assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM ticket_check_ins"
                 + " WHERE issued_ticket_id=?", Integer.class, t1.id()));
+        // Someone who may not scan this event gets the same answer as for a code that does not exist.
+        var refused = checkIns.checkIn(buyer,
+                new Scan(order.tickets().get(1).qrPayload(), null, null, null, null, null, null, null));
+        assertEquals("INVALID", refused.scanResult());
+        assertFalse(refused.logged());
+        assertNull(refused.ticketId());
         assertEquals("NOT_EVENT_ORGANIZER", code(() -> checkIns.checkIn(buyer,
-                new Scan(order.tickets().get(1).qrPayload(), null, null, null, null, null, null, null))));
+                new Scan(order.tickets().get(1).qrPayload(), null, eventId, null, null, null, null, null))));
         var unknown = checkIns.checkIn(organizer, new Scan("not-a-real-payload-xxxxxxxx", null,
                 eventId, null, null, null, null, null));
         assertEquals("INVALID", unknown.scanResult());
@@ -1140,6 +1149,353 @@ class TicketingIntegrationTest {
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM issued_tickets t JOIN"
                 + " ticket_order_items i ON i.id=t.order_item_id WHERE i.order_id=?", Integer.class,
                 unpaid.id()));
+    }
+
+
+    // =================== review 2026-12: ticketing hardening ===================
+
+    @Test
+    void membersOfASuspendedBusinessLoseTicketingRights() {
+        var account = businessService.create(organizer, "Gala Workspace");
+        UUID editor = buyer;
+        jdbc.update("INSERT INTO business_account_members(business_account_id,user_id,role_key,"
+                + "invited_by_user_id,updated_by_user_id,accepted_at) VALUES(?,?,'EDITOR',?,?,now())",
+                account.id(), editor, organizer, organizer);
+        UUID bizEvent = events.create(organizer, community, "COMMUNITY", null, categoryId, null,
+                "Business gala", "Body", "IN_PERSON", inHours(72), inHours(76), "Europe/Berlin",
+                "Hall", null, null, null, account.id(), false).event().id();
+        setup.updateSettings(organizer, bizEvent,
+                new SettingsCommand(true, "EUR", null, "ORGANISER_DISCRETION", null));
+        // An editor runs the event but does not own its refund terms (they are finance).
+        assertEquals("NOT_EVENT_FINANCE_MANAGER", code(() -> setup.updateSettings(editor, bizEvent,
+                new SettingsCommand(true, "EUR", null, "NO_REFUNDS", null))));
+        setup.updateSettings(editor, bizEvent,
+                new SettingsCommand(true, "EUR", null, "ORGANISER_DISCRETION", null));
+        AccountCommand bank = new AccountCommand(account.id(), "BANK_ACCOUNT", dest, "EUR", "Gala Org",
+                null, "DE89370400440532013000", null, Map.of("swift_code", "COBADEFFXXX"), null, null,
+                null, true);
+        var payoutAccount = payoutAccounts.create(organizer, bank);
+
+        jdbc.update("UPDATE business_accounts SET status='SUSPENDED',updated_by_user_id=? WHERE id=?",
+                organizer, account.id());
+        assertEquals("NOT_EVENT_ORGANIZER", code(() -> setup.createTicketType(organizer, bizEvent,
+                new TicketTypeCommand("X", null, BigDecimal.TEN, "EUR", 5, 2, null, null, null, null))));
+        assertEquals("NOT_EVENT_ORGANIZER", code(() -> setup.updateSettings(organizer, bizEvent,
+                new SettingsCommand(true, "EUR", null, "ORGANISER_DISCRETION", null))));
+        assertEquals("BUSINESS_FINANCE_ROLE_REQUIRED",
+                code(() -> payoutAccounts.update(organizer, payoutAccount.id(), bank)));
+        assertEquals("NOT_EVENT_FINANCE_MANAGER",
+                code(() -> payouts.request(organizer, bizEvent, payoutAccount.id(), "k-suspended")));
+        assertEquals("NOT_EVENT_ORGANIZER", code(() -> checkIns.checkIn(organizer,
+                new Scan("some-code-xxxxxxxxxxxx", null, bizEvent, null, null, null, null, null))));
+    }
+
+    @Test
+    void aScanThatWinsTheTicketLockStopsARefundFromStarting() throws Exception {
+        UUID type = ticketType("20.00", 10);
+        OrderView order = payViaWebhook(buy(buyer, type, 1, null));
+        UUID ticketId = order.tickets().get(0).id();
+        var tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        java.util.concurrent.atomic.AtomicReference<Future<String>> refund =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        try {
+            tx.executeWithoutResult(s -> {
+                // The scan is mid-flight: the ticket row is locked and about to be CHECKED_IN.
+                jdbc.update("UPDATE issued_tickets SET status='CHECKED_IN',checked_in_at=now()"
+                        + " WHERE id=?", ticketId);
+                refund.set(pool.submit(() -> {
+                    try {
+                        refunds.requestByBuyer(buyer, order.id(), List.of(ticketId), "Changed my mind");
+                        return "REFUND_CREATED";
+                    } catch (ResponseStatusException e) {
+                        return e.getReason();
+                    }
+                }));
+                try {
+                    Thread.sleep(800);
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                assertFalse(refund.get().isDone(), "the refund waits for the scan");
+            });
+            assertEquals("TICKET_NOT_REFUNDABLE", refund.get().get(15, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM ticket_refunds", Integer.class));
+        assertEquals("CHECKED_IN", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
+                String.class, ticketId));
+    }
+
+    @Test
+    void scansNeverRevealWhichCodesExistAndScopeTheLookupToTheEvent() {
+        UUID mine = ticketType("0.00", 10);
+        // Another organiser's event with a ticket of its own.
+        UUID organizer2 = user("tk-organizer2");
+        jdbc.update("UPDATE profiles SET origin_country_id=(SELECT id FROM countries WHERE iso2='ET'),"
+                + "current_country_id=? WHERE id=?", dest, organizer2);
+        communities.join(organizer2, community);
+        UUID other = events.create(organizer2, community, "COMMUNITY", null, categoryId, null,
+                "Other night", "Body", "IN_PERSON", inHours(72), inHours(76), "Europe/Berlin",
+                "Hall", null, null, null, null, false).event().id();
+        setup.updateSettings(organizer2, other,
+                new SettingsCommand(true, "EUR", null, "ORGANISER_DISCRETION", null));
+        UUID otherType = setup.createTicketType(organizer2, other, new TicketTypeCommand("Free", null,
+                BigDecimal.ZERO, "EUR", 5, 5, null, null, null, null)).id();
+        var foreign = orders.create(buyer, reservations.reserve(buyer, other, otherType, 1).id(), null,
+                UUID.randomUUID().toString()).tickets().get(0);
+
+        // Neither a scan naming my event nor one naming none can tell a foreign code from a made-up one.
+        for (UUID named : new UUID[]{eventId, null}) {
+            var foreignScan = checkIns.checkIn(organizer, new Scan(foreign.qrPayload(), null, named,
+                    null, null, null, null, null));
+            var unknownScan = checkIns.checkIn(organizer, new Scan("zzzz-not-a-code-zzzzzzzz", null,
+                    named, null, null, null, null, null));
+            assertEquals(unknownScan.scanResult(), foreignScan.scanResult());
+            assertEquals("INVALID", foreignScan.scanResult());
+            assertEquals(unknownScan.logged(), foreignScan.logged());
+            assertNull(foreignScan.ticketId());
+            assertNull(foreignScan.ticketCode());
+        }
+        assertEquals("VALID", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
+                String.class, foreign.id()));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM ticket_check_ins", Integer.class));
+        // The foreign organiser still scans their own ticket (also by its short code).
+        assertEquals("VALID", checkIns.checkIn(organizer2, new Scan(null, foreign.ticketCode(), other,
+                null, null, null, null, null)).scanResult());
+    }
+
+    @Test
+    void anOfflineBatchSentAgainAnswersWithTheOriginalResultsAndLogsNothingTwice() {
+        UUID type = ticketType("0.00", 10);
+        OrderView order = buy(buyer, type, 2, null);
+        var t1 = order.tickets().get(0);
+        var t2 = order.tickets().get(1);
+        Instant at = Instant.now().minusSeconds(300).truncatedTo(ChronoUnit.MILLIS);
+        List<Scan> batch = List.of(
+                new Scan(t1.qrPayload(), null, eventId, "door-7", null, null, at, null),
+                new Scan(t1.qrPayload(), null, eventId, "door-8", null, null, at.plusSeconds(5), null),
+                new Scan("   ", null, eventId, "door-7", null, null, at, null),
+                new Scan(t2.qrPayload(), null, eventId, "door-7", null, null,
+                        Instant.now().plusSeconds(3600), null));
+        var first = checkIns.syncOffline(organizer, batch);
+        // applied in device-time order: the unreadable scan carries the first scan's time
+        assertEquals(List.of("VALID", "INVALID", "ALREADY_CHECKED_IN", "VALID"),
+                first.stream().map(r -> r.scanResult()).toList());
+        // A device clock running ahead never dates a check-in in the future.
+        assertFalse(first.get(3).checkedInAt().isAfter(Instant.now().plusSeconds(5)));
+        assertEquals("INVALID", first.get(1).scanResult());
+        assertFalse(first.get(1).logged());
+        int logged = jdbc.queryForObject("SELECT count(*) FROM ticket_check_ins", Integer.class);
+
+        // The response was lost, so the device sends the same batch again.
+        var again = checkIns.syncOffline(organizer, batch);
+        assertEquals(first.stream().map(r -> r.scanResult()).toList(),
+                again.stream().map(r -> r.scanResult()).toList());
+        assertEquals(logged, jdbc.queryForObject("SELECT count(*) FROM ticket_check_ins", Integer.class));
+        assertEquals("CHECKED_IN", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
+                String.class, t1.id()));
+    }
+
+    @Test
+    void aChargebackTakesBackOnlyWhatARefundedOrderStillHolds() throws Exception {
+        UUID type = ticketType("20.00", 10);
+        OrderView order = payViaWebhook(buy(buyer, type, 2, null)); // ledger +40.00
+        String pi = jdbc.queryForObject("SELECT payment_provider_id FROM ticket_orders WHERE id=?",
+                String.class, order.id());
+        UUID first = order.tickets().get(0).id();
+        UUID second = order.tickets().get(1).id();
+        var firstRefund = refunds.requestByBuyer(buyer, order.id(), List.of(first), "Can't attend");
+        refunds.approve(organizer, firstRefund.get(0).id());
+        assertMoney("20.00", balance());
+        var pending = refunds.requestByBuyer(buyer, order.id(), List.of(second), "Me neither");
+        assertEquals("REFUND_REQUESTED", orders.order(buyer, order.id()).status());
+
+        disputeWebhook("charge.dispute.created", "dp_partial", pi, "needs_response");
+        // Only the 20.00 the order still holds for the organiser is taken back, not the whole 40.00.
+        assertMoney("20.00", ledgerSum("DISPUTE", "debit_amount"));
+        assertMoney("0", balance());
+        // The refund that never left is closed: the buyer took the money back through the bank.
+        assertEquals("REJECTED", refunds.view(pending.get(0).id()).status());
+        assertEquals("PARTIALLY_REFUNDED", orders.order(buyer, order.id()).status());
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
+                String.class, second));
+
+        disputeWebhook("charge.dispute.closed", "dp_partial", pi, "won");
+        assertMoney("20.00", balance());
+        assertEquals("VALID", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
+                String.class, second));
+        assertEquals("REFUNDED", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
+                String.class, first));
+    }
+
+    @Test
+    void refundTermsLockWhileAnyCheckoutIsOpenAndFreeTicketsCanAlwaysBeHandedBack() {
+        setup.updateSettings(organizer, eventId,
+                new SettingsCommand(true, "EUR", null, "NO_REFUNDS", null));
+        UUID paid = ticketType("20.00", 10);
+        // A checkout in flight already counts as buying under the current terms.
+        buy(buyer, paid, 1, null);
+        assertEquals("REFUND_POLICY_LOCKED", code(() -> setup.updateSettings(organizer, eventId,
+                new SettingsCommand(true, "EUR", null, "REFUND_UNTIL_EVENT", null))));
+
+        // A free ticket has no money to protect: it can go back whatever the policy says.
+        UUID free = ticketType("0.00", 10);
+        OrderView order = buy(buyer2, free, 2, null);
+        assertEquals(2, jdbc.queryForObject("SELECT quantity_sold FROM event_ticket_types WHERE id=?",
+                Integer.class, free));
+        var back = refunds.requestByBuyer(buyer2, order.id(), List.of(order.tickets().get(0).id()),
+                "Plans changed");
+        assertEquals(0, back.size()); // nothing to refund: the ticket is released directly
+        assertEquals(1, jdbc.queryForObject("SELECT quantity_sold FROM event_ticket_types WHERE id=?",
+                Integer.class, free));
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
+                String.class, order.tickets().get(0).id()));
+        assertEquals("PARTIALLY_REFUNDED", orders.order(buyer2, order.id()).status());
+        var view = orders.order(buyer2, order.id());
+        assertEquals(Boolean.TRUE, view.refundRequestable());
+    }
+
+    @Test
+    void oneAccountCannotTakeMoreFreeTicketsThanOneOrderAllowsAndNothingSellsAfterTheEvent() {
+        UUID free = ticketType("0.00", 50); // max 5 per order
+        buy(buyer, free, 3, null);
+        buy(buyer, free, 2, null);
+        assertEquals("FREE_TICKET_LIMIT_REACHED", code(() -> reservations.reserve(buyer, eventId, free, 1)));
+        assertEquals("PAID", orders.myOrders(buyer, null, 5).items().get(0).status());
+        // Someone else is unaffected.
+        assertEquals("PAID", buy(buyer2, free, 5, null).status());
+
+        UUID paid = ticketType("20.00", 10);
+        jdbc.update("UPDATE events SET starts_at=now()-interval '30 hours',ends_at=now()-interval '2 hours'"
+                + " WHERE id=?", eventId);
+        assertEquals("EVENT_ENDED", code(() -> reservations.reserve(buyer2, eventId, paid, 1)));
+        assertEquals("EVENT_ENDED", code(() -> orders.quote(eventId, paid, 1)));
+    }
+
+    @Test
+    void quoteShowsAPromoDiscountWithoutUsingTheCodeAndTheOrderViewsSayWhatToDoNext() {
+        UUID vip = ticketType("40.00", 20);
+        setup.createPromoCode(organizer, eventId, new PromoCodeCommand("HALF", "PERCENTAGE",
+                new BigDecimal("50"), 1, 1, List.of(vip), null, null, null));
+        setup.updateSettings(organizer, eventId,
+                new SettingsCommand(true, "EUR", null, "REFUND_UNTIL_CUTOFF", 24));
+
+        var plain = orders.quote(buyer, eventId, vip, 2, null);
+        assertMoney("0", plain.discountAmount());
+        assertNull(plain.promoCode());
+        assertEquals("REFUND_UNTIL_CUTOFF", plain.refundPolicy());
+        assertEquals(plain.refundableUntil(), events.detail(buyer, eventId).tickets().refundUntil());
+        assertEquals(20, plain.available());
+
+        var quote = orders.quote(buyer, eventId, vip, 2, "half");
+        assertEquals("HALF", quote.promoCode());
+        assertMoney("80.00", quote.subtotalAmount());
+        assertMoney("40.00", quote.discountAmount());
+        // fee on the discounted price: 10% of 20 + 0.50 per ticket = 2.50 → 45.00 in all
+        assertMoney("45.00", quote.totalAmount());
+        assertEquals("PROMO_CODE_INVALID", code(() -> orders.quote(buyer, eventId, vip, 2, "nope")));
+        assertEquals(0, jdbc.queryForObject("SELECT used_count FROM event_ticket_promo_codes", Integer.class));
+        OrderView order = buy(buyer, vip, 2, "HALF");
+        assertMoney(quote.totalAmount().toPlainString(), order.totalAmount());
+        // used up now: the quote says so before the buyer holds anything
+        assertEquals("PROMO_CODE_EXHAUSTED", code(() -> orders.quote(buyer2, eventId, vip, 1, "HALF")));
+
+        assertEquals("PAY", order.nextAction());
+        assertNull(order.buyerName());
+        assertNull(order.refundRequestable()); // only on the single-order view
+        assertEquals("PAY", orders.myOrders(buyer, null, 5).items().get(0).nextAction());
+        var detail = orders.order(buyer, order.id());
+        assertEquals("PAY", detail.nextAction());
+        assertEquals(Boolean.FALSE, detail.refundRequestable()); // unpaid
+
+        try {
+            OrderView paid = payViaWebhook(order);
+            assertEquals("VIEW_TICKETS", paid.nextAction());
+            assertEquals(Boolean.TRUE, paid.refundRequestable());
+            assertEquals("REFUND_UNTIL_CUTOFF", paid.refundPolicy());
+            assertNotNull(paid.refundableUntil());
+            var requested = refunds.requestByBuyer(buyer, paid.id(),
+                    List.of(paid.tickets().get(0).id()), "Plans changed");
+            assertEquals("AWAIT_REFUND", orders.order(buyer, paid.id()).nextAction());
+            // the other ticket of the order can still be handed back
+            assertEquals(Boolean.TRUE, orders.order(buyer, paid.id()).refundRequestable());
+            refunds.reject(organizer, requested.get(0).id(), "No");
+            assertEquals("VIEW_TICKETS", orders.order(buyer, paid.id()).nextAction());
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        // The organiser's list names the buyer (display name), the buyer's own list does not.
+        var organiserPage = orders.eventOrders(organizer, eventId, null, 10);
+        assertNotNull(organiserPage.items().get(0).buyerName());
+        assertNull(orders.myOrders(buyer, null, 5).items().get(0).buyerName());
+    }
+
+    @Test
+    void salesBreakdownCountsEachTypeAndDay() throws Exception {
+        UUID vip = ticketType("40.00", 20);
+        UUID general = ticketType("10.00", 20);
+        payViaWebhook(buy(buyer, vip, 2, null));
+        OrderView second = payViaWebhook(buy(buyer2, general, 3, null));
+        buy(buyer, general, 1, null); // unpaid: holds stock, sells nothing
+        checkIns.checkIn(organizer, new Scan(second.tickets().get(0).qrPayload(), null, eventId, null,
+                null, null, null, null));
+        refunds.createByAdmin(admin, second.id(), List.of(second.tickets().get(1).id()), "Goodwill");
+
+        var report = salesReport.breakdown(organizer, eventId);
+        assertEquals("EUR", report.currencyCode());
+        var vipRow = report.byType().stream().filter(t -> t.ticketTypeId().equals(vip)).findFirst().get();
+        var generalRow = report.byType().stream().filter(t -> t.ticketTypeId().equals(general)).findFirst().get();
+        assertEquals(2, vipRow.quantitySold());
+        assertMoney("80.00", vipRow.grossRevenue());
+        assertEquals(2, generalRow.quantitySold()); // 3 sold, 1 refunded
+        assertEquals(1, generalRow.quantityReserved());
+        assertEquals(17, generalRow.quantityAvailable());
+        assertEquals(1, generalRow.checkedIn());
+        assertEquals(1, generalRow.refunded());
+        assertMoney("30.00", generalRow.grossRevenue());
+        assertEquals(1, report.byDay().size());
+        assertEquals(2, report.byDay().get(0).orders());
+        assertEquals(5, report.byDay().get(0).tickets());
+        assertMoney("110.00", report.byDay().get(0).grossRevenue());
+        assertEquals("NOT_EVENT_ORGANIZER", code(() -> salesReport.breakdown(buyer, eventId)));
+    }
+
+    @Test
+    void aWebhookClaimIsTakenOverOnlyWhenTheClaimItselfIsStale() throws Exception {
+        String payload = "{\"id\":\"evt_fixed_claim\",\"type\":\"ping.ignored\",\"data\":{\"object\":{\"id\":\"x\"}}}";
+        assertEquals("{\"status\":\"IGNORED\"}", deliver(payload, true));
+        // First delivery long ago, but another delivery claimed it just now and is still working.
+        jdbc.update("UPDATE ticket_payment_events SET status='PROCESSING',"
+                + "received_at=now()-interval '2 hours',claimed_at=now() WHERE provider_event_id='evt_fixed_claim'");
+        deliver(payload, true);
+        assertEquals("PROCESSING", jdbc.queryForObject("SELECT status FROM ticket_payment_events"
+                + " WHERE provider_event_id='evt_fixed_claim'", String.class));
+        // A claim that has been stuck for a while is taken over.
+        jdbc.update("UPDATE ticket_payment_events SET claimed_at=now()-interval '30 minutes'"
+                + " WHERE provider_event_id='evt_fixed_claim'");
+        deliver(payload, true);
+        assertEquals("IGNORED", jdbc.queryForObject("SELECT status FROM ticket_payment_events"
+                + " WHERE provider_event_id='evt_fixed_claim'", String.class));
+    }
+
+    @Test
+    void aPayoutIsNotCompletedWhileBuyersAreOwedMoreThanTheRest() throws Exception {
+        UUID type = ticketType("20.00", 10);
+        OrderView order = payViaWebhook(buy(buyer, type, 2, null)); // ledger +40.00
+        var account = payoutAccounts.create(organizer, new AccountCommand(null, "BANK_ACCOUNT",
+                dest, "EUR", "Gala Org", null, "DE89370400440532013000", null,
+                Map.of("swift_code", "COBADEFFXXX"), null, null, null, true));
+        moveEventEnd(4);
+        jdbc.update("UPDATE ticket_fee_configurations SET min_payout_amount=10");
+        payoutAccounts.adminVerify(admin, account.id(), true, "IBAN checked");
+        var payout = payouts.request(organizer, eventId, account.id(), "p-owed");
+        payouts.approve(admin, payout.id());
+        // A buyer asks for a refund after the payout was approved: that money is not the organiser's.
+        refunds.requestByBuyer(buyer, order.id(), List.of(order.tickets().get(0).id()), "Ill");
+        assertEquals("PAYOUT_INSUFFICIENT_BALANCE",
+                code(() -> payouts.complete(admin, payout.id(), "TRX-9")));
     }
 
     private String lateWebhookOutcome(String pi) {

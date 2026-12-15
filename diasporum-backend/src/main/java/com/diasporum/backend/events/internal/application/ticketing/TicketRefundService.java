@@ -61,10 +61,12 @@ public class TicketRefundService {
     private final TicketFulfilmentService fulfilment;
     private final TicketLedger ledger;
     private final TicketPaymentGateways gateways;
+    private final TicketNotifications notifications;
 
     public TicketRefundService(JdbcTemplate jdbc, org.springframework.transaction.PlatformTransactionManager txManager, TicketingAccess access,
             TicketOrderStore store, TicketFulfilmentService fulfilment, TicketLedger ledger,
-            TicketPaymentGateways gateways) {
+            TicketPaymentGateways gateways, TicketNotifications notifications) {
+        this.notifications = notifications;
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txManager);
         this.access = access;
@@ -97,7 +99,13 @@ public class TicketRefundService {
             return create(order, ticketIds, "EVENT_CANCELLED", why, buyer).stream()
                     .map(r -> process(r.id())).toList();
         }
-        requirePolicyAllows(e);
+        if (order.totalAmount().signum() > 0) {
+            requirePolicyAllows(e);
+        } else if (!Instant.now().isBefore(e.startsAt())) {
+            // A free ticket has no money to protect: the buyer can hand it back any time before
+            // the event, whatever the refund policy says, and the seat goes back on sale.
+            throw conflict("REFUND_WINDOW_CLOSED");
+        }
         return create(order, ticketIds, "BUYER_REQUESTED", reason, buyer);
     }
 
@@ -166,7 +174,11 @@ public class TicketRefundService {
             boolean admin = "ADMIN_OVERRIDE".equals(type);
             List<Map<String, Object>> tickets = jdbc.queryForList("SELECT t.id,t.status,"
                     + "i.unit_price,i.discount_per_unit FROM issued_tickets t JOIN ticket_order_items i"
-                    + " ON i.id=t.order_item_id WHERE i.order_id=? ORDER BY t.created_at", order.id());
+                    + " ON i.id=t.order_item_id WHERE i.order_id=? ORDER BY t.created_at"
+                    // Row locks serialise this with a door scan of the same ticket (PAY-P2-2): a
+                    // scan that wins leaves it CHECKED_IN (not refundable here), one that loses
+                    // sees the open refund and is turned away.
+                    + " FOR UPDATE OF t", order.id());
             List<Map<String, Object>> selected = new ArrayList<>();
             for (Map<String, Object> t : tickets) {
                 UUID id = (UUID) t.get("id");
@@ -261,6 +273,9 @@ public class TicketRefundService {
                 + " AND status='PENDING'", actor, refundId);
         recomputeOrder(r.orderId(), actor, access.isPlatformAdmin(actor) ? "ADMIN" : "ORGANISER",
                 note == null ? "Refund rejected" : note);
+        OrderRow order = store.requireOrder(r.orderId());
+        notifications.refundRejected(order.buyerUserId(), order.eventId(),
+                access.requireEvent(order.eventId()).title(), refundId);
         return view(refundId);
     }
 
@@ -296,7 +311,7 @@ public class TicketRefundService {
             return view(refundId);
         }
         Refund result = gateways.require(target[3]).refund("ticket-refund:" + refundId, target[0],
-                TicketMoney.toMinor(new BigDecimal(target[2]), target[1]),
+                TicketMoney.toMinor(new BigDecimal(target[2]), target[1]), target[1],
                 Map.of("ticket_refund_id", refundId.toString()));
         applyProviderResult(refundId, result);
         return view(refundId);
@@ -313,6 +328,10 @@ public class TicketRefundService {
         UUID refundId = jdbc.query("SELECT id FROM ticket_refunds WHERE provider_refund_id=?",
                 rs -> rs.next() ? rs.getObject(1, UUID.class) : null, providerRefundId);
         if (refundId == null) {
+            // A refund made in the provider's dashboard (or one not yet linked to ours): the books
+            // do not follow it. Visible in the logs for finance to handle with an admin refund.
+            log.warn("Provider refund {} matches no ticket refund; if it was issued in the provider's"
+                    + " dashboard the ledger does not know about it", providerRefundId);
             return null;
         }
         applyProviderResult(refundId, gatewayOf(refundId).retrieveRefund(providerRefundId));
@@ -345,14 +364,26 @@ public class TicketRefundService {
     /** One idempotent transaction; a replay finds the row no longer PROCESSING and does nothing. */
     void finalizeProcessed(UUID refundId) {
         RefundView r = lockRefund(refundId);
+        // Lock order everywhere: refund, order, ticket (create() takes order, then tickets).
+        OrderRow order = store.lockOrder(r.orderId());
         if (jdbc.update("UPDATE ticket_refunds SET status='PROCESSED',processed_at=now()"
                 + " WHERE id=? AND status='PROCESSING'", refundId) == 0) {
             return;
         }
-        OrderRow order = store.requireOrder(r.orderId());
+        notifications.refundProcessed(order.buyerUserId(), order.eventId(),
+                access.requireEvent(order.eventId()).title(), refundId, r.refundAmount(),
+                r.currencyCode());
         if (r.issuedTicketId() == null) {
             // Late-payment refund: nothing was sold, nothing is journalled.
             return;
+        }
+        if (!"ADMIN_OVERRIDE".equals(r.refundType()) && Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT status='CHECKED_IN' FROM issued_tickets WHERE id=?", Boolean.class,
+                r.issuedTicketId()))) {
+            // Cannot happen while create() and check-in lock the ticket; if it ever does, the money
+            // is already back with the buyer, so the books follow it, but someone should look.
+            log.warn("Refund {} finalised for ticket {} that was already checked in", refundId,
+                    r.issuedTicketId());
         }
         UUID typeId = jdbc.query("UPDATE issued_tickets SET status='REFUNDED',checked_in_at=NULL,"
                 + "updated_at=now() WHERE id=? AND status IN ('VALID','CHECKED_IN')"
@@ -398,22 +429,56 @@ public class TicketRefundService {
     // =================== refund policy ===================
 
     static void requirePolicyAllows(TicketedEvent e) {
+        String denial = policyDenial(e);
+        if (denial != null) {
+            throw conflict(denial);
+        }
+    }
+
+    /** The error code a buyer's refund request meets under the event's policy now, or null. */
+    private static String policyDenial(TicketedEvent e) {
         Instant now = Instant.now();
         switch (e.refundPolicy()) {
-            case "NO_REFUNDS" -> throw conflict("REFUND_NOT_ALLOWED");
+            case "NO_REFUNDS" -> {
+                return "REFUND_NOT_ALLOWED";
+            }
             case "REFUND_UNTIL_EVENT" -> {
                 if (!now.isBefore(e.startsAt())) {
-                    throw conflict("REFUND_WINDOW_CLOSED");
+                    return "REFUND_WINDOW_CLOSED";
                 }
             }
             case "REFUND_UNTIL_CUTOFF" -> {
                 Instant cutoff = e.startsAt().minus(Duration.ofHours(e.refundCutoffHours()));
                 if (!now.isBefore(cutoff)) {
-                    throw conflict("REFUND_WINDOW_CLOSED");
+                    return "REFUND_WINDOW_CLOSED";
                 }
             }
             default -> { /* ORGANISER_DISCRETION: request accepted, organiser decides */ }
         }
+        return null;
+    }
+
+    /**
+     * Whether a buyer may ask for a refund on this event right now: a cancelled event always
+     * refunds; a free ticket can be handed back until the event starts; otherwise the policy decides.
+     */
+    static boolean refundOpen(TicketedEvent e, boolean freeOrder) {
+        if (e.cancelled()) {
+            return true;
+        }
+        if (freeOrder) {
+            return Instant.now().isBefore(e.startsAt());
+        }
+        return policyDenial(e) == null;
+    }
+
+    /** Last moment a buyer can ask under a time-limited policy; null for the other policies. */
+    static Instant refundDeadline(TicketedEvent e) {
+        return switch (e.refundPolicy()) {
+            case "REFUND_UNTIL_EVENT" -> e.startsAt();
+            case "REFUND_UNTIL_CUTOFF" -> e.startsAt().minus(Duration.ofHours(e.refundCutoffHours()));
+            default -> null;
+        };
     }
 
     // =================== views ===================

@@ -12383,6 +12383,7 @@ CREATE TABLE public.ticket_payment_events (
     error_detail text,
     received_at timestamp with time zone DEFAULT now() NOT NULL,
     processed_at timestamp with time zone,
+    claimed_at timestamp with time zone,
     CONSTRAINT ticket_payment_events_status_check CHECK (((status)::text = ANY ((ARRAY['RECEIVED'::character varying, 'PROCESSING'::character varying, 'PROCESSED'::character varying, 'FAILED'::character varying, 'IGNORED'::character varying])::text[])))
 );
 

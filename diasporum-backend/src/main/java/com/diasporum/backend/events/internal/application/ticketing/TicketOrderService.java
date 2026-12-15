@@ -13,6 +13,7 @@ import com.diasporum.backend.events.internal.application.ticketing.TicketOrderSt
 import com.diasporum.backend.events.internal.application.ticketing.TicketOrderStore.ReservationRow;
 import com.diasporum.backend.events.internal.application.ticketing.TicketPaymentGateway.Intent;
 import com.diasporum.backend.events.internal.application.ticketing.TicketingAccess.TicketedEvent;
+import com.diasporum.backend.identity.IdentityApi;
 import java.math.BigDecimal;
 import java.sql.Array;
 import java.sql.ResultSet;
@@ -53,8 +54,7 @@ public class TicketOrderService {
             + " VALUES(?,NULL,'RESERVED',?,'BUYER',?::jsonb)";
     private static final String PROMO = "SELECT id,discount_type,discount_value,currency_code,"
             + "max_uses,used_count,max_uses_per_user,applicable_ticket_type_ids,valid_from,"
-            + "valid_until,is_active FROM event_ticket_promo_codes WHERE event_id=? AND code=?"
-            + " FOR UPDATE";
+            + "valid_until,is_active FROM event_ticket_promo_codes WHERE event_id=? AND code=?";
     private static final String TICKET_VIEW_COLS = "t.id,t.event_id,e.title AS event_title,"
             + "e.starts_at,t.ticket_type_id,tt.name AS type_name,t.ticket_code,t.qr_payload,t.status,"
             + "t.checked_in_at,t.holder_name,i.order_id";
@@ -67,10 +67,12 @@ public class TicketOrderService {
     private final TicketFulfilmentService fulfilment;
     private final TicketPaymentGateways gateways;
     private final TicketingProperties properties;
+    private final IdentityApi identity;
 
     public TicketOrderService(JdbcTemplate jdbc, org.springframework.transaction.PlatformTransactionManager txManager, TicketingAccess access,
             TicketOrderStore store, TicketFeeConfigs feeConfigs, TicketFulfilmentService fulfilment,
-            TicketPaymentGateways gateways, TicketingProperties properties) {
+            TicketPaymentGateways gateways, TicketingProperties properties, IdentityApi identity) {
+        this.identity = identity;
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txManager);
         this.access = access;
@@ -86,7 +88,8 @@ public class TicketOrderService {
             BigDecimal platformFeeAmount, BigDecimal totalAmount, String feePaidBy,
             Integer quantity, UUID ticketTypeId, String paymentProvider, Instant createdAt,
             Instant paidAt, Instant expiresAt, String clientSecret, List<TicketView> tickets,
-            String paymentUrl, String paymentReturnUrlPrefix) {
+            String paymentUrl, String paymentReturnUrlPrefix, String nextAction, String buyerName,
+            String refundPolicy, Instant refundableUntil, Boolean refundRequestable) {
     }
 
     public record OrderPage(List<OrderView> items, String nextCursor) {
@@ -99,19 +102,38 @@ public class TicketOrderService {
 
     // =================== quote ===================
 
+    /**
+     * What an order would cost. {@code discountAmount}/{@code promoCode} are set when a valid promo
+     * code was passed; the refund terms and {@code available} let the checkout screen show what the
+     * buyer is agreeing to before any hold is taken.
+     */
     public record QuoteView(String currencyCode, int quantity, BigDecimal subtotalAmount,
-            BigDecimal platformFeeAmount, BigDecimal totalAmount, String feePaidBy) {
+            BigDecimal platformFeeAmount, BigDecimal totalAmount, String feePaidBy,
+            BigDecimal discountAmount, String promoCode, String refundPolicy,
+            Instant refundableUntil, int available) {
     }
 
     /** Prices a selection with the same fee rules as {@link #create}, holding
      * nothing. The caller must have passed the event visibility check. */
     @Transactional(readOnly = true)
     public QuoteView quote(UUID eventId, UUID ticketTypeId, int quantity) {
+        return quote(null, eventId, ticketTypeId, quantity, null);
+    }
+
+    /**
+     * As {@link #quote(UUID, UUID, int)} with an optional promo code, validated exactly as at order
+     * time (limits, window, ticket type, per-buyer use) but never consumed, so a wrong code is
+     * reported before anything is held. A per-buyer limit is only checked when the buyer is known.
+     */
+    @Transactional(readOnly = true)
+    public QuoteView quote(UUID buyer, UUID eventId, UUID ticketTypeId, int quantity,
+            String promoCode) {
         TicketedEvent e = access.requireEvent(eventId);
         TicketReservationService.requireOnSale(e);
-        var type = jdbc.query("SELECT price_amount,max_per_order FROM event_ticket_types"
+        var type = jdbc.query("SELECT price_amount,max_per_order,quantity_total-quantity_sold"
+                        + "-quantity_reserved FROM event_ticket_types"
                         + " WHERE id=? AND event_id=? AND is_active",
-                rs -> rs.next() ? new Object[]{rs.getBigDecimal(1), rs.getInt(2)} : null,
+                rs -> rs.next() ? new Object[]{rs.getBigDecimal(1), rs.getInt(2), rs.getInt(3)} : null,
                 ticketTypeId, eventId);
         if (type == null) {
             throw notFound("TICKET_TYPE_NOT_FOUND");
@@ -122,13 +144,21 @@ public class TicketOrderService {
         if (quantity > (Integer) type[1]) {
             throw bad("MAX_PER_ORDER_EXCEEDED");
         }
+        Discount discount = null;
+        String applied = null;
+        if (promoCode != null && !promoCode.isBlank()) {
+            applied = promoCode.trim().toUpperCase();
+            Object[] promo = validatePromo(previewPromoRow(e, applied), buyer, e, ticketTypeId);
+            discount = (Discount) promo[1];
+        }
         var config = feeConfigs.forEvent(e);
-        UnitPricing unit = TicketFeeCalculator.unit((BigDecimal) type[0], e.currencyCode(), null,
+        UnitPricing unit = TicketFeeCalculator.unit((BigDecimal) type[0], e.currencyCode(), discount,
                 config, e.feeModel());
         OrderTotals totals = TicketFeeCalculator.totals(unit, quantity);
         requireChargeable(unit, totals, config);
         return new QuoteView(e.currencyCode(), quantity, totals.subtotal(), totals.platformFee(),
-                totals.total(), unit.feePaidBy());
+                totals.total(), unit.feePaidBy(), totals.discount(), applied, e.refundPolicy(),
+                TicketRefundService.refundDeadline(e), Math.max(0, (Integer) type[2]));
     }
 
     private static void requireChargeable(UnitPricing unit, OrderTotals totals,
@@ -183,6 +213,9 @@ public class TicketOrderService {
         var type = jdbc.query("SELECT event_id,price_amount FROM event_ticket_types WHERE id=?",
                 rs -> rs.next() ? new Object[]{rs.getObject(1, UUID.class), rs.getBigDecimal(2)}
                         : null, r.ticketTypeId());
+        if (type == null) {
+            throw notFound("TICKET_TYPE_NOT_FOUND"); // deleted while the hold was open
+        }
         UUID eventId = (UUID) type[0];
         TicketedEvent e = access.requireEvent(eventId);
         TicketReservationService.requireOnSale(e);
@@ -227,7 +260,19 @@ public class TicketOrderService {
 
     /** Locks + validates the promo code and consumes one use. Returns [promoId, Discount]. */
     private Object[] applyPromo(UUID buyer, TicketedEvent e, UUID ticketTypeId, String code) {
-        Object[] p = jdbc.query(PROMO, rs -> rs.next() ? promoRow(rs) : null, e.id(), code);
+        Object[] p = jdbc.query(PROMO + " FOR UPDATE", rs -> rs.next() ? promoRow(rs) : null, e.id(), code);
+        Object[] checked = validatePromo(p, buyer, e, ticketTypeId);
+        jdbc.update("UPDATE event_ticket_promo_codes SET used_count=used_count+1,updated_at=now()"
+                + " WHERE id=?", checked[0]);
+        return checked;
+    }
+
+    private Object[] previewPromoRow(TicketedEvent e, String code) {
+        return jdbc.query(PROMO, rs -> rs.next() ? promoRow(rs) : null, e.id(), code);
+    }
+
+    /** Whether the code can be used for this ticket type by this buyer now: [promoId, Discount]. */
+    private Object[] validatePromo(Object[] p, UUID buyer, TicketedEvent e, UUID ticketTypeId) {
         if (p == null || !(Boolean) p[10]) {
             throw bad("PROMO_CODE_INVALID");
         }
@@ -251,7 +296,7 @@ public class TicketOrderService {
         }
         Integer perUser = (Integer) p[6];
         UUID promoId = (UUID) p[0];
-        if (perUser != null) {
+        if (perUser != null && buyer != null) {
             Integer used = jdbc.queryForObject("SELECT count(*) FROM ticket_orders WHERE"
                     + " promo_code_id=? AND buyer_user_id=? AND status NOT IN ('EXPIRED','CANCELLED')",
                     Integer.class, promoId, buyer);
@@ -259,8 +304,6 @@ public class TicketOrderService {
                 throw conflict("PROMO_USER_LIMIT_REACHED");
             }
         }
-        jdbc.update("UPDATE event_ticket_promo_codes SET used_count=used_count+1,updated_at=now()"
-                + " WHERE id=?", promoId);
         return new Object[]{promoId, new Discount((String) p[1], (BigDecimal) p[2])};
     }
 
@@ -438,17 +481,18 @@ public class TicketOrderService {
 
     @Transactional(readOnly = true)
     public OrderPage myOrders(UUID buyer, String cursor, Integer limit) {
-        return page("o.buyer_user_id=?", buyer, cursor, limit);
+        return page("o.buyer_user_id=?", buyer, cursor, limit, false);
     }
 
     /** Organiser dashboard: all orders of an event. */
     @Transactional(readOnly = true)
     public OrderPage eventOrders(UUID actor, UUID eventId, String cursor, Integer limit) {
         access.requireManager(actor, eventId);
-        return page("o.event_id=?", eventId, cursor, limit);
+        return page("o.event_id=?", eventId, cursor, limit, true);
     }
 
-    private OrderPage page(String filter, UUID key, String rawCursor, Integer limit) {
+    private OrderPage page(String filter, UUID key, String rawCursor, Integer limit,
+            boolean withBuyerNames) {
         int size = limit == null ? 20 : Math.min(Math.max(limit, 1), 50);
         Cursor c = Cursor.decode(rawCursor);
         List<Object> args = new ArrayList<>(List.of(key));
@@ -466,7 +510,16 @@ public class TicketOrderService {
             OrderRow last = rows.get(size - 1);
             next = new Cursor(last.createdAt(), last.id()).encode();
         }
-        return new OrderPage(rows.stream().map(o -> view(o, null, false)).toList(), next);
+        // The organiser sees who bought (display name only), never a contact detail.
+        Map<UUID, String> names = new java.util.HashMap<>();
+        if (withBuyerNames && !rows.isEmpty()) {
+            identity.profileSummaries(rows.stream().map(OrderRow::buyerUserId)
+                    .filter(java.util.Objects::nonNull).distinct().toList())
+                    .forEach(p -> names.put(p.id(), p.displayName() != null ? p.displayName()
+                            : p.username()));
+        }
+        return new OrderPage(rows.stream().map(o -> withBuyerName(view(o, null, false),
+                names.get(o.buyerUserId()))).toList(), next);
     }
 
     @Transactional(readOnly = true)
@@ -517,10 +570,51 @@ public class TicketOrderService {
                 returnPrefix = gateways.require(o.paymentProvider()).returnUrlPrefix();
             }
         }
+        String refundPolicy = null;
+        Instant refundableUntil = null;
+        Boolean refundRequestable = null;
+        if (withTickets) {
+            // Only on the single-order view: it needs the event row and a ticket count.
+            TicketedEvent e = access.requireEvent(o.eventId());
+            refundPolicy = e.refundPolicy();
+            refundableUntil = TicketRefundService.refundDeadline(e);
+            Integer refundable = jdbc.queryForObject("SELECT count(*) FROM issued_tickets t"
+                    + " JOIN ticket_order_items i ON i.id=t.order_item_id WHERE i.order_id=?"
+                    + " AND t.status='VALID' AND NOT EXISTS (SELECT 1 FROM ticket_refunds r"
+                    + " WHERE r.issued_ticket_id=t.id AND r.status IN ('PENDING','APPROVED','PROCESSING'))",
+                    Integer.class, o.id());
+            refundRequestable = TicketFulfilmentService.PAID_OR_LATER.contains(o.status())
+                    && refundable != null && refundable > 0
+                    && TicketRefundService.refundOpen(e, o.totalAmount().signum() == 0);
+        }
         return new OrderView(o.id(), o.eventId(), o.orderNumber(), o.status(), o.currencyCode(),
                 o.subtotalAmount(), o.discountAmount(), o.platformFeeAmount(), o.totalAmount(),
                 o.feePaidBy(), quantity, typeId, o.paymentProvider(), o.createdAt(), o.paidAt(),
-                o.expiresAt(), clientSecret, tickets, paymentUrl, returnPrefix);
+                o.expiresAt(), clientSecret, tickets, paymentUrl, returnPrefix, nextAction(o), null,
+                refundPolicy, refundableUntil, refundRequestable);
+    }
+
+    /**
+     * What the buyer should do with this order, so the app does not have to infer it from the
+     * status: PAY (finish the payment before it lapses), VIEW_TICKETS, AWAIT_REFUND, or NONE.
+     */
+    static String nextAction(OrderRow o) {
+        return switch (o.status()) {
+            case "RESERVED", "PAYMENT_PENDING" -> o.expiresAt() != null && !o.expiresAt().isAfter(Instant.now())
+                    ? "NONE" : "PAY";
+            case "PAID", "PARTIALLY_REFUNDED" -> "VIEW_TICKETS";
+            case "REFUND_REQUESTED" -> "AWAIT_REFUND";
+            default -> "NONE";
+        };
+    }
+
+    private static OrderView withBuyerName(OrderView v, String buyerName) {
+        return new OrderView(v.id(), v.eventId(), v.orderNumber(), v.status(), v.currencyCode(),
+                v.subtotalAmount(), v.discountAmount(), v.platformFeeAmount(), v.totalAmount(),
+                v.feePaidBy(), v.quantity(), v.ticketTypeId(), v.paymentProvider(), v.createdAt(),
+                v.paidAt(), v.expiresAt(), v.clientSecret(), v.tickets(), v.paymentUrl(),
+                v.paymentReturnUrlPrefix(), v.nextAction(), buyerName, v.refundPolicy(),
+                v.refundableUntil(), v.refundRequestable());
     }
 
     private static TicketView mapTicket(ResultSet rs) throws SQLException {

@@ -73,13 +73,16 @@ public class TicketBuyerController {
         return Map.of("items", setup.publicTicketTypes(eventId));
     }
 
-    /** What an order for this selection would cost before any promo code. */
+    /**
+     * What an order for this selection would cost, with the discount of an optional promo code
+     * (checked, not used up) and the refund terms the buyer would be agreeing to.
+     */
     @GetMapping("/events/{eventId}/tickets/quote")
     public QuoteView quote(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID eventId, @RequestParam UUID ticketTypeId,
-            @RequestParam int quantity) {
+            @RequestParam int quantity, @RequestParam(required = false) @Size(max = 50) String promoCode) {
         events.requireViewer(p.userId(), eventId);
-        return orders.quote(eventId, ticketTypeId, quantity);
+        return orders.quote(p.userId(), eventId, ticketTypeId, quantity, promoCode);
     }
 
     @PostMapping("/events/{eventId}/tickets/reserve")
