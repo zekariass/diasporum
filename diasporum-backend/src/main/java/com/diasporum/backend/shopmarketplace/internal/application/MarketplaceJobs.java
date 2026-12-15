@@ -20,6 +20,8 @@ import org.springframework.stereotype.Component;
  *   <li>payments left pending (webhook missed) are reconciled against the provider;</li>
  *   <li>open shipments poll the carrier for tracking updates (webhook fallback);</li>
  *   <li>dispatched seller orders past the market's window are auto-confirmed as delivered;</li>
+ *   <li>seller orders not shipped well past their ship-by date have the unshipped part cancelled
+ *       and refunded;</li>
  *   <li>held earnings are released, blocked payouts re-resolved, pending transfers sent.</li>
  * </ul>
  * Each job holds a PostgreSQL session advisory lock while it runs, so with several instances
@@ -38,9 +40,12 @@ public class MarketplaceJobs {
     private final SellerOrderService sellerOrders;
     private final List<ShippingProvider> providers;
     private final TaxService taxes;
+    private final FulfilmentService fulfilment;
 
     public MarketplaceJobs(ShopSupport support, OrderLifecycleService lifecycle, PaymentService payments,
-            SellerOrderService sellerOrders, List<ShippingProvider> providers, TaxService taxes) {
+            SellerOrderService sellerOrders, List<ShippingProvider> providers, TaxService taxes,
+            FulfilmentService fulfilment) {
+        this.fulfilment = fulfilment;
         this.jdbc = support.jdbc();
         this.lifecycle = lifecycle;
         this.payments = payments;
@@ -106,6 +111,20 @@ public class MarketplaceJobs {
             int confirmed = lifecycle.autoConfirmDeliveries();
             if (confirmed > 0) {
                 log.info("Auto-confirmed delivery of {} seller orders", confirmed);
+            }
+        });
+    }
+
+    /**
+     * Seller orders still not shipped {@code diasporum.shop.fulfilment.auto-cancel-after-ship-by}
+     * after their ship-by date: the undispatched part is cancelled and refunded.
+     */
+    @Scheduled(fixedDelayString = "${diasporum.shop.jobs.auto-cancel-interval:PT1H}")
+    public void autoCancelOverdue() {
+        exclusive("auto-cancel-overdue", () -> {
+            int cancelled = fulfilment.autoCancelOverdue();
+            if (cancelled > 0) {
+                log.info("Cancelled the unshipped part of {} overdue seller orders", cancelled);
             }
         });
     }

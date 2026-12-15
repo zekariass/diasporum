@@ -9178,6 +9178,8 @@ CREATE TABLE public.order_items (
     tax_amount_minor bigint DEFAULT 0 NOT NULL,
     line_total_minor bigint NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    cancelled_quantity integer DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_order_items_cancelled_quantity CHECK (((cancelled_quantity >= 0) AND (cancelled_quantity <= quantity))),
     CONSTRAINT order_items_check CHECK ((discount_amount_minor <= (unit_price_minor * quantity))),
     CONSTRAINT order_items_check1 CHECK ((line_total_minor = (((unit_price_minor * quantity) - discount_amount_minor) + tax_amount_minor))),
     CONSTRAINT order_items_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
@@ -9187,6 +9189,13 @@ CREATE TABLE public.order_items (
     CONSTRAINT order_items_tax_amount_minor_check CHECK ((tax_amount_minor >= 0)),
     CONSTRAINT order_items_unit_price_minor_check CHECK ((unit_price_minor >= 0))
 );
+
+
+--
+-- Name: COLUMN order_items.cancelled_quantity; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.order_items.cancelled_quantity IS 'Units cancelled and refunded before dispatch; they are no longer shipped, returned or counted as unshipped.';
 
 
 --
@@ -10339,6 +10348,7 @@ CREATE TABLE public.seller_orders (
     refunded_amount_minor bigint DEFAULT 0 NOT NULL,
     funds_release_eligible_at timestamp with time zone,
     funds_released_at timestamp with time zone,
+    ship_by_at timestamp with time zone,
     CONSTRAINT ck_seller_orders_net_plus_commission CHECK (((seller_net_amount_minor + commission_amount_minor) = (((subtotal_amount_minor + shipping_amount_minor) - discount_amount_minor) + tax_amount_minor))),
     CONSTRAINT ck_seller_orders_refund_status CHECK ((refund_status = ANY (ARRAY['NONE'::text, 'PARTIALLY_REFUNDED'::text, 'REFUNDED'::text]))),
     CONSTRAINT ck_seller_orders_refunded_amount CHECK (((refunded_amount_minor >= 0) AND (refunded_amount_minor <= (((subtotal_amount_minor + shipping_amount_minor) - discount_amount_minor) + tax_amount_minor)))),
@@ -10367,6 +10377,13 @@ COMMENT ON TABLE public.seller_orders IS 'Independent seller/shop fulfilment ord
 --
 
 COMMENT ON COLUMN public.seller_orders.funds_released_at IS 'When the seller''s earnings moved SELLER.PENDING → SELLER.PAYABLE. Pre-V42 orders were paid immediately and are back-filled as released.';
+
+
+--
+-- Name: COLUMN seller_orders.ship_by_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.seller_orders.ship_by_at IS 'Dispatch deadline: paid time + shop max handling days + grace. Past it the buyer may cancel the undispatched items; diasporum.shop.fulfilment.auto-cancel-after-ship-by later cancels them automatically.';
 
 
 --
@@ -19662,6 +19679,13 @@ CREATE INDEX ix_seller_orders_release_due ON public.seller_orders USING btree (f
 --
 
 CREATE INDEX ix_seller_orders_seller_status ON public.seller_orders USING btree (seller_id, status, created_at DESC);
+
+
+--
+-- Name: ix_seller_orders_ship_by; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_seller_orders_ship_by ON public.seller_orders USING btree (ship_by_at) WHERE (status = ANY (ARRAY['PLACED'::text, 'ACCEPTED'::text, 'PROCESSING'::text, 'PARTIALLY_DISPATCHED'::text]));
 
 
 --

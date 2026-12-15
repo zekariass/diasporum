@@ -345,7 +345,7 @@ public final class ShopModels {
     public record OrderItemView(UUID id, UUID sellerOrderId, UUID productId, UUID variantId,
             String productName, String variantLabel, String condition, int quantity, Money unitPrice,
             Money discount, Money tax, Money lineTotal, UUID imageMediaId, String imageUrl,
-            boolean reviewed, int returnableQuantity, int shippedQuantity) {
+            boolean reviewed, int returnableQuantity, int shippedQuantity, int cancelledQuantity) {
     }
 
     public record RefundView(UUID id, Money amount, String status, String reason, Instant createdAt) {
@@ -367,7 +367,8 @@ public final class ShopModels {
             String shippingMethodName, List<Shipment> shipments, List<ReturnRequestView> returns,
             List<RefundView> refunds, boolean canRequestReturn, boolean canReviewShop,
             boolean shopReviewed, UUID sellerUserId, UUID sellerBusinessAccountId, Instant createdAt,
-            boolean canConfirmDelivery, boolean canOpenCase, UUID openCaseId) {
+            boolean canConfirmDelivery, boolean canOpenCase, UUID openCaseId, Instant shipBy,
+            boolean canCancelUnshipped, String refundStatus) {
     }
 
     /**
@@ -394,7 +395,8 @@ public final class ShopModels {
     // ------------------------------------------------------------------ seller orders
 
     public record SellerOrderSummary(UUID id, String sellerOrderNumber, String status, Money subtotal,
-            Money total, int itemCount, String customerDisplayName, Instant createdAt) {
+            Money total, int itemCount, String customerDisplayName, Instant createdAt, Instant shipBy,
+            String refundStatus) {
     }
 
     public record SellerOrderDetail(UUID id, UUID orderId, String sellerOrderNumber, String status,
@@ -402,7 +404,7 @@ public final class ShopModels {
             Money commission, Money sellerNet, boolean financeVisible, String shippingMethodName,
             OrderAddress shippingAddress, String customerDisplayName, UUID customerUserId,
             List<Shipment> shipments, List<ReturnRequestView> returns, List<String> allowedActions,
-            Instant createdAt) {
+            Instant createdAt, Instant shipBy, String refundStatus) {
     }
 
     public record ShipmentLineInput(UUID orderItemId, int quantity) {

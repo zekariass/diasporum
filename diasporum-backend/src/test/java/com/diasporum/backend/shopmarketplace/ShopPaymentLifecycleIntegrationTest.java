@@ -12,6 +12,7 @@ import com.diasporum.backend.payments.PaymentsApi;
 import com.diasporum.backend.payments.PaymentsApi.PayeeRef;
 import com.diasporum.backend.shopmarketplace.internal.application.BuyerCaseService;
 import com.diasporum.backend.shopmarketplace.internal.application.CartService;
+import com.diasporum.backend.shopmarketplace.internal.application.FulfilmentService;
 import com.diasporum.backend.shopmarketplace.internal.application.ShopCommunityService;
 import com.diasporum.backend.shopmarketplace.internal.application.ShopSupport;
 import com.diasporum.backend.shopmarketplace.internal.application.TaxProvider;
@@ -214,6 +215,7 @@ class ShopPaymentLifecycleIntegrationTest {
     @Autowired ShopReportService reports;
     @Autowired CatalogQueryService catalog;
     @Autowired BuyerCaseService cases;
+    @Autowired FulfilmentService fulfilment;
     @Autowired ShopCommunityService shopCommunities;
     @Autowired TaxService taxes;
     @Autowired RecordingTaxProvider taxProvider;
@@ -1505,7 +1507,7 @@ class ShopPaymentLifecycleIntegrationTest {
     void placementFailsClosedWithoutHostedCheckoutReturnUrls() {
         CheckoutQuote quote = quote(1);
         ShopProperties unset = new ShopProperties("AUTO_APPROVE", false, null, null, null, null, null, null, null,
-                "TEST", null, null);
+                "TEST", null, null, null);
         assertEquals(null, unset.paymentReturnUrlFor(quote.checkoutSessionId()));
         assertEquals("diasporummobile://shop/orders/" + quote.checkoutSessionId() + "?payment=cancelled",
                 unset.appOrderUrlFor(quote.checkoutSessionId(), "cancelled"));
@@ -1574,7 +1576,7 @@ class ShopPaymentLifecycleIntegrationTest {
     }
 
     @Test
-    void buyerCasesCanBeWithdrawnOrDeclinedAndCloseWithThePayoutWindow() {
+    void buyerCasesCanBeWithdrawnOrDeclinedAndCloseWithTheCaseWindowAfterDelivery() {
         UUID orderId = dispatchedOrder();
         UUID so = sellerOrder(orderId);
         BuyerCaseView first = cases.open(buyerUser, so, "DAMAGED", "Arrived broken");
@@ -1592,7 +1594,8 @@ class ShopPaymentLifecycleIntegrationTest {
         assertEquals(2, cases.myCases(buyerUser, null, 10).items().size());
         assertTrue(cases.myCases(stranger, null, 10).items().isEmpty());
 
-        deliveredDaysAgo(so, 30);
+        // The case window (30 days) counts from delivery, not from the release of the earnings.
+        deliveredDaysAgo(so, 31);
         assertEquals(1, lifecycle.releaseDueEarnings());
         assertFalse(orders.detail(buyerUser, orderId).sellerOrders().getFirst().canOpenCase());
         assertEquals("CASE_WINDOW_CLOSED", assertThrows(ResponseStatusException.class,
@@ -1894,10 +1897,10 @@ class ShopPaymentLifecycleIntegrationTest {
         assertTrue(held.plusMillis(1).isAfter(expires.plus(ShopProperties.RESERVATION_GRACE)), () -> "held " + held);
 
         ShopProperties longer = new ShopProperties(null, false, java.time.Duration.ofMinutes(60), null, null, null,
-                null, null, null, null, null, null);
+                null, null, null, null, null, null, null);
         assertEquals(java.time.Duration.ofMinutes(60), longer.hostedCheckoutTtl());
         ShopProperties shorter = new ShopProperties(null, false, java.time.Duration.ofMinutes(10), null, null, null,
-                null, null, null, null, null, null);
+                null, null, null, null, null, null, null);
         assertEquals(java.time.Duration.ofMinutes(31), shorter.hostedCheckoutTtl());
         assertEquals(java.time.Duration.ofMinutes(36), shorter.reservationHold());
     }
@@ -1935,5 +1938,351 @@ class ShopPaymentLifecycleIntegrationTest {
         // Without a community filter discovery is unchanged.
         assertEquals(1, catalog.search(buyerUser, new SearchFilters(marketCountryId, "USD", null, null, null,
                 List.of(), null, null, null, Map.of(), false, null, null), null, null).items().size());
+    }
+
+    // ------------------------------------------------------------------ order lifecycle fixes
+
+    private UUID itemOf(UUID sellerOrderId) {
+        return jdbc.queryForObject("SELECT id FROM order_items WHERE seller_order_id=?", UUID.class, sellerOrderId);
+    }
+
+    private void shipByPassed(UUID sellerOrderId, String ago) {
+        jdbc.update("UPDATE seller_orders SET ship_by_at=now()-?::interval WHERE id=?", ago, sellerOrderId);
+    }
+
+    private Shipment externalShipment(UUID so, int quantity, String tracking) {
+        return sellerOrders.createShipment(sellerUser, shopId, so, new ShipmentInput("EXTERNAL",
+                List.of(new ShipmentLineInput(itemOf(so), quantity)), List.of(), "Test Carrier", null, tracking, null,
+                null));
+    }
+
+    @Test
+    void aPaidSellerOrderMustShipWithinTheShopsHandlingTimePlusGrace() {
+        UUID orderId = placeOrder(1);
+        UUID so = sellerOrder(orderId);
+        assertNull(jdbc.queryForObject("SELECT ship_by_at FROM seller_orders WHERE id=?", java.sql.Timestamp.class, so));
+        pay(orderId);
+        // The shop's profile allows up to 3 handling days; the default grace is one day.
+        Instant shipBy = jdbc.queryForObject("SELECT ship_by_at FROM seller_orders WHERE id=?",
+                java.sql.Timestamp.class, so).toInstant();
+        Instant expected = Instant.now().plus(java.time.Duration.ofDays(4));
+        assertTrue(Math.abs(java.time.Duration.between(expected, shipBy).toMinutes()) < 5, () -> "ship by " + shipBy);
+        SellerOrderView view = orders.detail(buyerUser, orderId).sellerOrders().getFirst();
+        assertEquals(shipBy.truncatedTo(java.time.temporal.ChronoUnit.SECONDS),
+                view.shipBy().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+        assertFalse(view.canCancelUnshipped());
+        assertEquals("NONE", view.refundStatus());
+        assertNotNull(sellerOrders.detail(sellerUser, shopId, so).shipBy());
+        assertNotNull(sellerOrders.list(sellerUser, shopId, null, null, null).items().getFirst().shipBy());
+        // Before the deadline the buyer cannot cancel a paid order.
+        assertEquals("SELLER_ORDER_NOT_CANCELLABLE", assertThrows(ResponseStatusException.class,
+                () -> fulfilment.buyerCancelUndispatched(buyerUser, so)).getReason());
+    }
+
+    @Test
+    void theBuyerCancelsAnUnshippedOrderPastItsShipByDateAndIsRefundedInFull() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        sellerOrders.accept(sellerUser, shopId, so);
+        shipByPassed(so, "1 hour");
+        assertTrue(orders.detail(buyerUser, orderId).sellerOrders().getFirst().canCancelUnshipped());
+        UUID stranger = user("pay-cancel-stranger");
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> fulfilment.buyerCancelUndispatched(stranger, so)).getStatusCode().value());
+
+        fulfilment.buyerCancelUndispatched(buyerUser, so);
+        assertEquals("CANCELLED", soStatus(so));
+        assertEquals(4500L, provider.refundAmountByKey.get("refund-ship-by-cancel:" + so + ":1"));
+        assertEquals("REFUNDED", jdbc.queryForObject("SELECT refund_status FROM seller_orders WHERE id=?", String.class,
+                so));
+        assertEquals("REFUNDED", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, orderId));
+        assertEquals(0, balance("SELLER.PENDING"));
+        assertEquals(1, notifications(buyerUser, "MARKETPLACE_ORDER_UPDATE", "Order cancelled"));
+        assertEquals(1, notifications(sellerUser, "MARKETPLACE_ORDER_UPDATE", "Order cancelled"));
+        assertFalse(orders.detail(buyerUser, orderId).sellerOrders().getFirst().canCancelUnshipped());
+        assertEquals("SELLER_ORDER_NOT_CANCELLABLE", assertThrows(ResponseStatusException.class,
+                () -> fulfilment.buyerCancelUndispatched(buyerUser, so)).getReason());
+        assertEquals("SELLER_ORDER_NOT_SHIPPABLE", assertThrows(ResponseStatusException.class,
+                () -> externalShipment(so, 1, "TRK-LATE")).getReason());
+        assertEquals(1, provider.refundCalls.get());
+    }
+
+    @Test
+    void overdueUnshippedOrdersAreCancelledAndRefundedAutomatically() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        UUID shippedOrder = dispatchedOrder();
+        shipByPassed(so, "6 days");
+        shipByPassed(sellerOrder(shippedOrder), "30 days"); // dispatched in time: never cancelled
+        assertEquals(0, fulfilment.autoCancelOverdue()); // default: 7 days after the ship-by date
+        shipByPassed(so, "8 days");
+        assertEquals(1, fulfilment.autoCancelOverdue());
+        assertEquals("CANCELLED", soStatus(so));
+        assertEquals(4500L, provider.refundAmountByKey.get("refund-ship-by-cancel:" + so + ":1"));
+        assertEquals(1, notifications(buyerUser, "MARKETPLACE_ORDER_UPDATE", "Order cancelled automatically"));
+        assertEquals(1, notifications(sellerUser, "MARKETPLACE_ORDER_UPDATE", "Order cancelled"));
+        assertEquals(0, fulfilment.autoCancelOverdue());
+        assertEquals("DISPATCHED", soStatus(sellerOrder(shippedOrder)));
+        assertEquals(1, provider.refundCalls.get());
+    }
+
+    @Test
+    void aShipmentWaitingForItsLabelIsNotDispatchedAndCanBeCancelled() {
+        fakeShippo.enabled = true;
+        fakeShippo.reset();
+        try {
+            UUID orderId = placeOrder(1);
+            pay(orderId);
+            UUID so = sellerOrder(orderId);
+            sellerOrders.accept(sellerUser, shopId, so);
+            // "Get label rates" creates a SHIPPO shipment first; it holds the item but dispatches nothing.
+            Shipment pending = sellerOrders.createShipment(sellerUser, shopId, so, new ShipmentInput("SHIPPO",
+                    List.of(new ShipmentLineInput(itemOf(so), 1)), List.of(), null, null, null, null, null));
+            assertEquals("LABEL_PENDING", pending.status());
+            assertEquals("ACCEPTED", soStatus(so));
+            assertNull(jdbc.queryForObject("SELECT dispatched_at FROM seller_orders WHERE id=?",
+                    java.sql.Timestamp.class, so));
+            assertEquals("SHIPMENT_EXCEEDS_UNSHIPPED", assertThrows(ResponseStatusException.class,
+                    () -> externalShipment(so, 1, "TRK-X")).getReason());
+
+            // The abandoned rate lookup is cancelled; the item can be shipped another way.
+            var afterCancel = sellerOrders.cancelShipment(sellerUser, shopId, so, pending.id());
+            assertEquals("ACCEPTED", afterCancel.status());
+            assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM shipments WHERE id=?", String.class,
+                    pending.id()));
+            assertEquals("SHIPMENT_NOT_CANCELLABLE", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.cancelShipment(sellerUser, shopId, so, pending.id())).getReason());
+
+            // A bought label dispatches; it must be voided before the shipment can be cancelled.
+            Shipment labelled = sellerOrders.createShipment(sellerUser, shopId, so, new ShipmentInput("SHIPPO",
+                    List.of(new ShipmentLineInput(itemOf(so), 1)), List.of(), null, null, null, null, null));
+            String currency = jdbc.queryForObject("SELECT currency_code FROM seller_orders WHERE id=?", String.class, so);
+            offer(labelled.id(), "rate-l", 450, currency, "+1 hour");
+            sellerOrders.buyLabel(sellerUser, shopId, so, labelled.id(), "rate-l");
+            assertEquals("DISPATCHED", soStatus(so));
+            assertEquals("LABEL_VOID_REQUIRED", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.cancelShipment(sellerUser, shopId, so, labelled.id())).getReason());
+            sellerOrders.voidLabel(sellerUser, shopId, so, labelled.id());
+            assertEquals("PROCESSING", soStatus(so)); // without its label nothing is dispatched
+            assertNull(jdbc.queryForObject("SELECT dispatched_at FROM seller_orders WHERE id=?",
+                    java.sql.Timestamp.class, so));
+            assertEquals("PROCESSING", sellerOrders.cancelShipment(sellerUser, shopId, so, labelled.id()).status());
+
+            // Another shop cannot cancel this shop's shipments.
+            UUID otherUser = user("pay-other-canceller");
+            UUID otherSeller = sellers.createSeller(otherUser, "INDIVIDUAL", null, marketCountryId, "Other Legal",
+                    "Other Display").id();
+            UUID otherShop = sellers.createShop(otherUser, otherSeller, "Other Shop 2", "Another shop",
+                    marketCountryId).shop().id();
+            assertEquals(404, assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.cancelShipment(otherUser, otherShop, so, labelled.id())).getStatusCode().value());
+        } finally {
+            fakeShippo.enabled = false;
+        }
+    }
+
+    @Test
+    void anAbandonedLabelLookupNeverStopsTheBuyerCancellingAnOverdueOrder() {
+        fakeShippo.enabled = true;
+        fakeShippo.reset();
+        try {
+            UUID orderId = placeOrder(1);
+            pay(orderId);
+            UUID so = sellerOrder(orderId);
+            Shipment pending = sellerOrders.createShipment(sellerUser, shopId, so, new ShipmentInput("SHIPPO",
+                    List.of(new ShipmentLineInput(itemOf(so), 1)), List.of(), null, null, null, null, null));
+            shipByPassed(so, "1 hour");
+            assertTrue(orders.detail(buyerUser, orderId).sellerOrders().getFirst().canCancelUnshipped());
+            fulfilment.buyerCancelUndispatched(buyerUser, so);
+            assertEquals("CANCELLED", soStatus(so));
+            assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM shipments WHERE id=?", String.class,
+                    pending.id()));
+            assertEquals(4500L, provider.refundAmountByKey.get("refund-ship-by-cancel:" + so + ":1"));
+            // The cancelled order's pending shipment can no longer get a label.
+            String currency = jdbc.queryForObject("SELECT currency_code FROM seller_orders WHERE id=?", String.class, so);
+            offer(pending.id(), "rate-late", 450, currency, "+1 hour");
+            assertEquals("SHIPMENT_CANCELLED", assertThrows(ResponseStatusException.class,
+                    () -> sellerOrders.buyLabel(sellerUser, shopId, so, pending.id(), "rate-late")).getReason());
+            assertTrue(fakeShippo.purchasedRateIds.isEmpty());
+        } finally {
+            fakeShippo.enabled = false;
+        }
+    }
+
+    @Test
+    void aLostParcelIsNeverAutoConfirmedOrPaidAndGivesTheSellerAFreshWindowToReship() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        shipByPassed(so, "20 days");
+        jdbc.update("UPDATE seller_orders SET dispatched_at=now()-interval '60 days' WHERE id=?", so);
+        sellerOrders.addTrackingEvent(sellerUser, shopId, so, onlyShipment(so), "LOST", "Carrier lost it");
+        assertEquals("LOST", jdbc.queryForObject("SELECT status FROM shipments WHERE seller_order_id=?", String.class,
+                so));
+        assertEquals("PROCESSING", soStatus(so));
+        assertNull(jdbc.queryForObject("SELECT dispatched_at FROM seller_orders WHERE id=?", java.sql.Timestamp.class, so));
+        assertEquals(0, lifecycle.autoConfirmDeliveries());
+        assertEquals(0, lifecycle.releaseDueEarnings());
+        assertEquals(4500, balance("SELLER.PENDING"));
+        // The deadline moved out by a fresh handling window, so the order is not cancelled at once.
+        assertTrue(jdbc.queryForObject("SELECT ship_by_at>now()+interval '3 days' FROM seller_orders WHERE id=?",
+                Boolean.class, so));
+        assertEquals(0, fulfilment.autoCancelOverdue());
+        assertFalse(orders.detail(buyerUser, orderId).sellerOrders().getFirst().canCancelUnshipped());
+
+        // The seller reships it.
+        Shipment second = externalShipment(so, 1, "TRK-2");
+        sellerOrders.dispatch(sellerUser, shopId, so, second.id());
+        assertEquals("DISPATCHED", soStatus(so));
+    }
+
+    @Test
+    void aPartlyDeliveredOrderWhoseOtherParcelFailedIsResolvedByCancellingTheRestThenPaid() {
+        UUID orderId = placeOrder(2); // 2 x 4000 + 500 shipping
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        sellerOrders.accept(sellerUser, shopId, so);
+        Shipment first = externalShipment(so, 1, "TRK-A");
+        Shipment second = externalShipment(so, 1, "TRK-B");
+        jdbc.update("UPDATE shipments SET provider_key='SHIPPO' WHERE seller_order_id=?", so); // carrier-tracked
+        sellerOrders.dispatch(sellerUser, shopId, so, first.id());
+        sellerOrders.dispatch(sellerUser, shopId, so, second.id());
+        sellerOrders.applyTrackingUpdate(new TrackingUpdate("TRK-A", "Test Carrier", "DELIVERED", List.of()));
+        sellerOrders.applyTrackingUpdate(new TrackingUpdate("TRK-B", "Test Carrier", "FAILURE", List.of()));
+        assertEquals("PARTIALLY_DISPATCHED", soStatus(so));
+        assertEquals(0, lifecycle.releaseDueEarnings());
+        assertEquals("SELLER_ORDER_NOT_CANCELLABLE", assertThrows(ResponseStatusException.class,
+                () -> fulfilment.buyerCancelUndispatched(buyerUser, so)).getReason()); // fresh window to reship
+
+        // The seller neither reships nor refunds: past the deadline the buyer cancels the undelivered unit.
+        shipByPassed(so, "1 hour");
+        fulfilment.buyerCancelUndispatched(buyerUser, so);
+        assertEquals(4000L, provider.refundAmountByKey.get("refund-ship-by-cancel:" + so + ":1"));
+        assertEquals(1, jdbc.queryForObject("SELECT cancelled_quantity FROM order_items WHERE seller_order_id=?",
+                Integer.class, so));
+        assertEquals("DELIVERED", soStatus(so)); // what is left was delivered by the carrier
+        assertEquals("PARTIALLY_REFUNDED", jdbc.queryForObject("SELECT refund_status FROM seller_orders WHERE id=?",
+                String.class, so));
+        var item = orders.detail(buyerUser, orderId).sellerOrders().getFirst().items().getFirst();
+        assertEquals(1, item.cancelledQuantity());
+        assertEquals(1, item.shippedQuantity());
+        assertEquals("SELLER_ORDER_NOT_SHIPPABLE", assertThrows(ResponseStatusException.class,
+                () -> externalShipment(so, 1, "TRK-C")).getReason());
+
+        // The delivered part's earnings are released after the hold.
+        jdbc.update("UPDATE seller_orders SET delivered_at=now()-interval '8 days',funds_release_eligible_at=NULL "
+                + "WHERE id=?", so);
+        assertEquals(1, lifecycle.releaseDueEarnings());
+        assertEquals(4500, balance("SELLER.PAYABLE") + balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PENDING"));
+    }
+
+    @Test
+    void theAutoCancelJobRefundsOnlyTheUndeliveredPartOfAPartlyShippedOrder() {
+        UUID orderId = placeOrder(2);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        Shipment first = externalShipment(so, 1, "TRK-A");
+        sellerOrders.dispatch(sellerUser, shopId, so, first.id());
+        assertEquals("PARTIALLY_DISPATCHED", soStatus(so));
+        shipByPassed(so, "8 days");
+        assertEquals(1, fulfilment.autoCancelOverdue());
+        assertEquals(4000L, provider.refundAmountByKey.get("refund-ship-by-cancel:" + so + ":1"));
+        assertEquals("DISPATCHED", soStatus(so)); // the shipped unit carries on to delivery
+        assertNotNull(jdbc.queryForObject("SELECT dispatched_at FROM seller_orders WHERE id=?",
+                java.sql.Timestamp.class, so));
+        assertEquals(0, fulfilment.autoCancelOverdue());
+    }
+
+    @Test
+    void aPartialRefundBeforeShippingKeepsTheOrderShippable() {
+        UUID orderId = placeOrder(2);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        sellerOrders.accept(sellerUser, shopId, so);
+        lifecycle.refundSellerOrder(so, 1000, "GOODWILL", null, "goodwill:" + so);
+        assertEquals("ACCEPTED", soStatus(so)); // the refund state is kept apart from fulfilment
+        assertEquals("PARTIALLY_REFUNDED", jdbc.queryForObject("SELECT refund_status FROM seller_orders WHERE id=?",
+                String.class, so));
+        assertEquals("PARTIALLY_REFUNDED", jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class,
+                orderId));
+        var summary = sellerOrders.list(sellerUser, shopId, "PARTIALLY_REFUNDED", null, null).items();
+        assertEquals(1, summary.size());
+        assertEquals("ACCEPTED", summary.getFirst().status());
+        assertEquals("PARTIALLY_REFUNDED", summary.getFirst().refundStatus());
+        assertTrue(sellerOrders.detail(sellerUser, shopId, so).allowedActions().contains("CREATE_SHIPMENT"));
+        assertEquals("PARTIALLY_REFUNDED", orders.detail(buyerUser, orderId).sellerOrders().getFirst().refundStatus());
+
+        Shipment shipment = externalShipment(so, 2, "TRK-P");
+        sellerOrders.dispatch(sellerUser, shopId, so, shipment.id());
+        assertEquals("DISPATCHED", soStatus(so));
+        orders.confirmDelivery(buyerUser, so);
+        assertEquals("DELIVERED", soStatus(so));
+    }
+
+    @Test
+    void aFullRefundOfAnUnshippedOrderCancelsItAndStopsShipping() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        lifecycle.refundSellerOrder(so, 4500, "GOODWILL", null, "goodwill-full:" + so);
+        assertEquals("CANCELLED", soStatus(so));
+        assertEquals("SELLER_ORDER_NOT_SHIPPABLE", assertThrows(ResponseStatusException.class,
+                () -> externalShipment(so, 1, "TRK-R")).getReason());
+        assertEquals(0, sellerOrders.list(sellerUser, shopId, "PLACED", null, null).items().size());
+        assertEquals(1, sellerOrders.list(sellerUser, shopId, "REFUNDED", null, null).items().size());
+    }
+
+    @Test
+    void anOpenReturnRequestHoldsTheEarningsUntilItIsDecided() {
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        orders.confirmDelivery(buyerUser, so);
+        var request = orders.requestReturn(buyerUser, so, "DAMAGED", "Torn",
+                List.of(new OrderService.ReturnItemInput(itemOf(so), 1, "REFUND")), List.of());
+        jdbc.update("UPDATE seller_orders SET delivered_at=now()-interval '8 days',funds_release_eligible_at=NULL "
+                + "WHERE id=?", so);
+        assertEquals(0, lifecycle.releaseDueEarnings());
+        assertEquals(4500, balance("SELLER.PENDING"));
+        sellerOrders.decideReturn(sellerUser, shopId, request.id(), false, "Not damaged in the photos");
+        assertEquals(1, lifecycle.releaseDueEarnings());
+    }
+
+    @Test
+    void aCaseCanStillBeOpenedAfterReleaseInsideTheWindowAndItsRefundComesFromTheSeller() {
+        tenPercentCommission();
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        orders.confirmDelivery(buyerUser, so);
+        deliveredDaysAgo(so, 8);
+        jdbc.update("UPDATE seller_orders SET funds_release_eligible_at=NULL WHERE id=?", so);
+        assertEquals(1, lifecycle.releaseDueEarnings());
+        assertTrue(orders.detail(buyerUser, orderId).sellerOrders().getFirst().canOpenCase());
+
+        BuyerCaseView opened = cases.open(buyerUser, so, "NOT_AS_DESCRIBED", "Wrong size sent");
+        assertEquals("NEEDS_RESPONSE", opened.status());
+        cases.resolve(moderator(), opened.id(), "REFUND", 1000L, "Partial refund");
+        assertEquals(1000L, provider.refundAmountByKey.get("refund-case:" + opened.id()));
+        // Commission is 10%: the seller bears 900 of the 1000, from what was released to them.
+        assertEquals(4050 - 900, balance("SELLER.PAYABLE") + balance("SELLER.RESERVED"));
+    }
+
+    @Test
+    void anExternalCarrierMethodNeedsARateOrAnExplicitlyFreeOne() {
+        ShippingZoneView zone = shipping.saveZone(sellerUser, shopId, null, "Abroad", List.of(otherCountryId));
+        assertEquals("BASE_RATE_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> shipping.saveMethod(sellerUser, shopId, zone.id(), null, new ShippingMethodInput("Courier",
+                        "EXTERNAL_CARRIER", "USD", new ShippingRules(null, null, null, null, null, null))))
+                .getReason());
+        assertEquals("METHOD_CURRENCY_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> shipping.saveMethod(sellerUser, shopId, zone.id(), null, new ShippingMethodInput("Courier",
+                        "EXTERNAL_CARRIER", null, new ShippingRules(700L, null, null, null, null, null))))
+                .getReason());
+        assertEquals(0L, shipping.saveMethod(sellerUser, shopId, zone.id(), null, new ShippingMethodInput("Free courier",
+                "EXTERNAL_CARRIER", null, new ShippingRules(0L, null, null, null, null, null))).rules().baseRateMinor());
+        assertEquals(700L, shipping.saveMethod(sellerUser, shopId, zone.id(), null, new ShippingMethodInput("Courier",
+                "EXTERNAL_CARRIER", "USD", new ShippingRules(700L, null, null, null, null, null))).rules()
+                .baseRateMinor());
     }
 }

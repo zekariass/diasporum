@@ -465,6 +465,17 @@ public class ShopSellerController {
         return orders.voidLabel(p.userId(), shopId, sellerOrderId, shipmentId);
     }
 
+    /**
+     * Cancels a shipment that was not dispatched (label still pending, or a seller-managed shipment
+     * not yet handed over); its items can be shipped again. A purchased label must be voided first.
+     */
+    @PostMapping("/shops/{shopId}/orders/{sellerOrderId}/shipments/{shipmentId}/cancel")
+    public SellerOrderDetail cancelShipment(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID shopId, @PathVariable UUID sellerOrderId,
+            @PathVariable UUID shipmentId) {
+        return orders.cancelShipment(p.userId(), shopId, sellerOrderId, shipmentId);
+    }
+
     @PostMapping("/shops/{shopId}/orders/{sellerOrderId}/shipments/{shipmentId}/dispatch")
     public SellerOrderDetail dispatch(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID shopId, @PathVariable UUID sellerOrderId,

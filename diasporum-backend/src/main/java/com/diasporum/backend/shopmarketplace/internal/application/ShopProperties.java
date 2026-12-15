@@ -30,7 +30,8 @@ public record ShopProperties(
         String appOrderUrl,
         String taxEnvironment,
         Stripe stripe,
-        Shippo shippo) {
+        Shippo shippo,
+        Fulfilment fulfilment) {
 
     public static final String ORDER_ID_TOKEN = "{ORDER_ID}";
 
@@ -53,6 +54,7 @@ public record ShopProperties(
         taxEnvironment = taxEnvironment == null ? "TEST" : taxEnvironment.toUpperCase();
         stripe = stripe == null ? new Stripe(null, null, null, null, null) : stripe;
         shippo = shippo == null ? new Shippo(null, null, null) : shippo;
+        fulfilment = fulfilment == null ? new Fulfilment(null, null, null, null) : fulfilment;
     }
 
     /** The configured hosted-checkout success URL for this order, or null when unset. */
@@ -125,6 +127,27 @@ public record ShopProperties(
 
         public String base() {
             return apiBase == null || apiBase.isBlank() ? "https://api.goshippo.com" : apiBase;
+        }
+    }
+
+    /**
+     * Seller-order fulfilment deadlines.
+     *
+     * @param defaultHandlingDays handling days when the shop has no active shipping profile
+     *     (otherwise the profile's {@code handling_time_max_days}); default 3
+     * @param shipByGrace added to the handling time to form the ship-by deadline; default 1 day
+     * @param autoCancelAfterShipBy how long after the ship-by deadline undispatched items are
+     *     cancelled and refunded automatically; default 7 days
+     * @param caseWindow how long after delivery a buyer can still open a case; default 30 days
+     */
+    public record Fulfilment(Integer defaultHandlingDays, Duration shipByGrace, Duration autoCancelAfterShipBy,
+            Duration caseWindow) {
+        public Fulfilment {
+            defaultHandlingDays = defaultHandlingDays == null || defaultHandlingDays < 0 ? 3 : defaultHandlingDays;
+            shipByGrace = shipByGrace == null || shipByGrace.isNegative() ? Duration.ofDays(1) : shipByGrace;
+            autoCancelAfterShipBy = autoCancelAfterShipBy == null || autoCancelAfterShipBy.isNegative()
+                    ? Duration.ofDays(7) : autoCancelAfterShipBy;
+            caseWindow = caseWindow == null || caseWindow.isNegative() ? Duration.ofDays(30) : caseWindow;
         }
     }
 

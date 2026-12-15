@@ -66,9 +66,8 @@ public class OrderLifecycleService {
     private static final String CHARGEBACK_SHARE_SQL = "COALESCE((SELECT sum(ca.seller_share_minor) FROM "
             + "marketplace_chargeback_allocations ca WHERE ca.seller_order_id=so.id AND ca.status IN ('HELD','CHARGED')),0)";
     private static final Set<String> SETTLED = Set.of("SUCCEEDED", "PARTIALLY_REFUNDED", "REFUNDED");
-    /** Seller-order fulfilment states a refund must not overwrite (the return flow owns them). */
-    private static final Set<String> KEEP_STATUS_ON_REFUND = Set.of("DELIVERED", "RETURN_REQUESTED",
-            "PARTIALLY_RETURNED", "RETURNED", "CANCELLED");
+    /** Seller-order states in which nothing has been dispatched yet. */
+    private static final Set<String> NOT_YET_SHIPPED = Set.of("PLACED", "ACCEPTED", "PROCESSING");
     /** Provider idempotency keys are only guaranteed for ~24h; uncertain transfers retry inside that window. */
     private static final String RETRY_WINDOW = "20 hours";
     private static final int MAX_TRANSFER_ATTEMPTS = 5;
@@ -80,18 +79,20 @@ public class OrderLifecycleService {
     private final ShopPaymentProviders providers;
     private final InventoryService inventory;
     private final PaymentsApi payments;
+    private final ShopProperties properties;
     private final TransactionTemplate requiresNew;
 
     /**
      * Days after dispatch before a seller order ({@code so}) is auto-confirmed in its market
-     * ({@code m}): the market's window when every outbound shipment is tracked by a carrier
-     * integration, the longer untracked window otherwise (PAY-P2-16).
+     * ({@code m}): the market's window when every dispatched outbound shipment is tracked by a
+     * carrier integration, the longer untracked window otherwise (PAY-P2-16). Failed, returned, lost,
+     * cancelled and label-less shipments are ignored.
      */
     static final String AUTO_CONFIRM_DAYS_SQL = "(CASE WHEN EXISTS(SELECT 1 FROM shipments sh "
             + "WHERE sh.seller_order_id=so.id AND sh.shipment_type='OUTBOUND' AND sh.status NOT IN "
-            + SellerOrderService.UNDELIVERABLE + ") "
+            + FulfilmentService.NOT_DISPATCHED + ") "
             + "AND NOT EXISTS(SELECT 1 FROM shipments sh WHERE sh.seller_order_id=so.id "
-            + "AND sh.shipment_type='OUTBOUND' AND sh.status NOT IN " + SellerOrderService.UNDELIVERABLE
+            + "AND sh.shipment_type='OUTBOUND' AND sh.status NOT IN " + FulfilmentService.NOT_DISPATCHED
             + " AND (sh.provider_key IS NULL "
             + "OR sh.provider_key='MANUAL' OR sh.tracking_number IS NULL)) THEN m.auto_confirm_delivery_days "
             + "ELSE m.untracked_auto_confirm_days END)";
@@ -110,12 +111,15 @@ public class OrderLifecycleService {
     /** Blocked-payout reason while the seller (or the shop) is not allowed to be paid. */
     static final String SELLER_NOT_PAYABLE = "SELLER_NOT_ACTIVE";
 
+    /** Return-request statuses in which the return is settled (anything else is still open). */
+    static final String OPEN_RETURN_EXCLUDED = "('REFUNDED','REJECTED','CLOSED')";
+
     /** The only seller-order status a delivery can be confirmed from (everything has shipped). */
     static final String DELIVERY_CONFIRMABLE = "DISPATCHED";
 
     public OrderLifecycleService(ShopSupport support, LedgerService ledger, SellerAccessPolicy policy,
             ShopPaymentProviders providers, InventoryService inventory, PaymentsApi payments,
-            PlatformTransactionManager transactionManager) {
+            ShopProperties properties, PlatformTransactionManager transactionManager) {
         this.jdbc = support.jdbc();
         this.support = support;
         this.ledger = ledger;
@@ -123,6 +127,7 @@ public class OrderLifecycleService {
         this.providers = providers;
         this.inventory = inventory;
         this.payments = payments;
+        this.properties = properties;
         this.requiresNew = new TransactionTemplate(transactionManager);
         this.requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -195,6 +200,9 @@ public class OrderLifecycleService {
     public void finalizePaid(UUID paymentId, CheckoutStatus collected) {
         String paymentIntentId = collected.paymentIntentId();
         String chargeId = collected.chargeId();
+        // Lock order: the parent order first, then the payment, then the seller orders, as a buyer
+        // cancel does (cancelOrder -> finalizeFailed), so the two can never deadlock.
+        lockOrderOfPayment(paymentId);
         Object[] payment = jdbc.query("SELECT mp.order_id,mp.status,mp.amount_minor,mp.currency_code::text,mp.provider_key "
                 + "FROM marketplace_payments mp WHERE mp.id=? FOR UPDATE", rs -> rs.next() ? new Object[] {
                         rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3), rs.getString(4).trim(),
@@ -255,6 +263,11 @@ public class OrderLifecycleService {
             jdbc.update("INSERT INTO seller_order_status_history(seller_order_id,from_status,to_status) "
                     + "VALUES(?,'PAYMENT_PENDING','PLACED')", sellerOrderId);
         }
+        // Ship-by deadline: paid now + the shop's maximum handling time + a small grace.
+        jdbc.update("UPDATE seller_orders so SET ship_by_at=now()+make_interval(days=>"
+                + FulfilmentService.HANDLING_DAYS_SQL + ")+make_interval(secs=>?) WHERE so.order_id=? "
+                + "AND so.status='PLACED' AND so.ship_by_at IS NULL", properties.fulfilment().defaultHandlingDays(),
+                (double) properties.fulfilment().shipByGrace().toSeconds(), orderId);
 
         // Split first so that any allocation-failure refund below debits an existing payable.
         for (Object[] so : jdbc.query("SELECT id,seller_id,subtotal_amount_minor+shipping_amount_minor-discount_amount_minor"
@@ -389,9 +402,12 @@ public class OrderLifecycleService {
         // An open dispute keeps the earnings held until resolved: a buyer case linked to the seller
         // order, or a chargeback on the order's payment (PAY-P1-4), which holds every seller order
         // that payment funded.
-        // A suspended or restricted seller's earnings stay held until reinstated.
+        // A suspended or restricted seller's earnings stay held until reinstated, and an open return
+        // request holds them like a case does (its refund comes out of them).
         String due = "funds_released_at IS NULL AND funds_release_eligible_at<=now() "
                 + "AND status NOT IN ('PAYMENT_PENDING','CANCELLED') AND " + sellerPayable("seller_orders")
+                + " AND NOT EXISTS(SELECT 1 FROM return_requests rr WHERE rr.seller_order_id=seller_orders.id "
+                + "AND rr.status NOT IN " + OPEN_RETURN_EXCLUDED + ")"
                 + " AND NOT EXISTS(SELECT 1 FROM marketplace_disputes d "
                 + "WHERE d.status IN ('OPEN','NEEDS_RESPONSE','UNDER_REVIEW') AND (d.seller_order_id=seller_orders.id "
                 + "OR (d.seller_order_id IS NULL AND d.payment_id IN (SELECT mp.id FROM marketplace_payments mp "
@@ -678,6 +694,7 @@ public class OrderLifecycleService {
     /** Verified failure/expiry: releases reservations and marks the order PAYMENT_FAILED. */
     @Transactional
     public void finalizeFailed(UUID paymentId, String failureCode, String failureMessage) {
+        lockOrderOfPayment(paymentId);
         Object[] payment = jdbc.query("SELECT order_id,status FROM marketplace_payments WHERE id=? FOR UPDATE",
                 rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2)} : null, paymentId);
         if (payment == null || SETTLED.contains((String) payment[1]) || "FAILED".equals(payment[1])
@@ -705,6 +722,15 @@ public class OrderLifecycleService {
         UUID customer = jdbc.queryForObject("SELECT customer_user_id FROM orders WHERE id=?", UUID.class, orderId);
         support.notify(customer, "MARKETPLACE_ORDER_UPDATE", "Payment failed",
                 "Payment for your order did not complete.", "SHOP_ORDER", orderId, "order-payment-failed:" + orderId);
+    }
+
+    /** Locks the parent order of a payment (the first lock of every payment transition). */
+    private void lockOrderOfPayment(UUID paymentId) {
+        UUID orderId = jdbc.query("SELECT order_id FROM marketplace_payments WHERE id=?",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, paymentId);
+        if (orderId != null) {
+            jdbc.queryForList("SELECT id FROM orders WHERE id=? FOR UPDATE", UUID.class, orderId);
+        }
     }
 
     /** Releases every ACTIVE reservation of a session (payment failure, expiry, cancel). */
@@ -932,11 +958,19 @@ public class OrderLifecycleService {
         String refundStatus = totalRefunded >= gross ? "REFUNDED" : "PARTIALLY_REFUNDED";
         jdbc.update("UPDATE seller_orders SET refunded_amount_minor=?,refund_status=?,updated_at=now() WHERE id=?",
                 totalRefunded, refundStatus, sellerOrderId);
+        // The refund state lives in refund_status; the fulfilment status is left alone, so a partly
+        // refunded order can still be shipped. Only a full refund of an order nothing of which was
+        // dispatched ends it: there is nothing left to fulfil.
         String fromStatus = (String) so[5];
-        if (!KEEP_STATUS_ON_REFUND.contains(fromStatus) && !refundStatus.equals(fromStatus)) {
-            jdbc.update("UPDATE seller_orders SET status=?,updated_at=now() WHERE id=?", refundStatus, sellerOrderId);
+        if ("REFUNDED".equals(refundStatus) && NOT_YET_SHIPPED.contains(fromStatus)
+                && !Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM shipments WHERE "
+                        + "seller_order_id=? AND status NOT IN " + FulfilmentService.NOT_DISPATCHED + ")", Boolean.class,
+                        sellerOrderId))) {
+            jdbc.update("UPDATE shipments SET status='CANCELLED',updated_at=now() WHERE seller_order_id=? "
+                    + "AND status='LABEL_PENDING'", sellerOrderId);
+            jdbc.update("UPDATE seller_orders SET status='CANCELLED',updated_at=now() WHERE id=?", sellerOrderId);
             jdbc.update("INSERT INTO seller_order_status_history(seller_order_id,from_status,to_status,reason,actor_user_id) "
-                    + "VALUES(?,?,?,?,?)", sellerOrderId, fromStatus, refundStatus, reason, requestedBy);
+                    + "VALUES(?,?,'CANCELLED',?,?)", sellerOrderId, fromStatus, reason, requestedBy);
         }
         refreshPaymentRefundStatus(paymentId);
         refreshParentStatus(orderId);

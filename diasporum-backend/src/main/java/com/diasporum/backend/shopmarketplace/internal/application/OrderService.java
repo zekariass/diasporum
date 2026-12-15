@@ -42,6 +42,9 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class OrderService {
+    /** Seller-order states after delivery (reviews and returns are open). */
+    private static final Set<String> DELIVERED_STATES = Set.of("DELIVERED", "PARTIALLY_RETURNED", "RETURNED");
+
     private static final Set<String> BUYER_FILTERS = Set.of("ALL", "PAYMENT_PENDING", "PLACED", "PARTIALLY_FULFILLED",
             "FULFILLED", "CANCELLED", "RETURNED", "PARTIALLY_RETURNED", "PARTIALLY_REFUNDED", "REFUNDED", "PAYMENT_FAILED");
 
@@ -156,17 +159,19 @@ public class OrderService {
                 + "so.subtotal_amount_minor,so.shipping_amount_minor,so.discount_amount_minor,so.tax_amount_minor,"
                 + "so.seller_net_amount_minor,so.commission_amount_minor,so.created_at,ms.owner_user_id,"
                 + "ms.business_account_id,(SELECT media_id FROM shop_media WHERE shop_id=s.id AND media_role='LOGO') AS logo,"
-                + "so.funds_released_at IS NULL AND so.refund_status<>'REFUNDED' AND so.refunded_amount_minor<"
+                + BuyerCaseService.CASE_WINDOW_OPEN + " AND so.refund_status<>'REFUNDED' AND so.refunded_amount_minor<"
                 + "so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor+so.tax_amount_minor AS case_window,"
                 + "(SELECT d.id FROM marketplace_disputes d WHERE d.seller_order_id=so.id AND d.dispute_type='BUYER_SELLER_CASE' "
-                + "AND d.status IN " + BuyerCaseService.OPEN + ") AS open_case "
+                + "AND d.status IN " + BuyerCaseService.OPEN + ") AS open_case,so.ship_by_at,"
+                + FulfilmentService.buyerCancellable("so") + " AS can_cancel,so.refund_status "
                 + "FROM seller_orders so JOIN shops s ON s.id=so.shop_id JOIN marketplace_sellers ms ON ms.id=so.seller_id "
                 + "WHERE so.order_id=? ORDER BY so.created_at", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
                         rs.getString(2), rs.getObject(3, UUID.class), rs.getString(4), rs.getObject(5, UUID.class),
                         rs.getString(6), rs.getLong(7), rs.getLong(8), rs.getLong(9), rs.getLong(10), rs.getLong(11),
                         rs.getLong(12), instant(rs, "created_at"), rs.getObject(14, UUID.class),
                         rs.getObject(15, UUID.class), rs.getObject(16, UUID.class), rs.getBoolean(17),
-                        rs.getObject(18, UUID.class)}, orderId);
+                        rs.getObject(18, UUID.class), instant(rs, "ship_by_at"), rs.getBoolean("can_cancel"),
+                        rs.getString("refund_status")}, (double) properties.fulfilment().caseWindow().toSeconds(), orderId);
         if (rows.isEmpty()) {
             return List.of();
         }
@@ -183,8 +188,7 @@ public class OrderService {
             UUID sellerUser = (UUID) r[13];
             UUID sellerBusiness = (UUID) r[14];
             List<ReturnRequestView> soReturns = returns.getOrDefault(soId, List.of());
-            boolean delivered = "DELIVERED".equals(r[5]) || "PARTIALLY_RETURNED".equals(r[5])
-                    || "RETURNED".equals(r[5]) || "PARTIALLY_REFUNDED".equals(r[5]) || "REFUNDED".equals(r[5]);
+            boolean delivered = DELIVERED_STATES.contains((String) r[5]);
             boolean canReturn = delivered && items.getOrDefault(soId, List.of()).stream()
                     .anyMatch(i -> i.returnableQuantity() > 0);
             boolean reviewed = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM shop_reviews WHERE seller_order_id=?)",
@@ -198,7 +202,7 @@ public class OrderService {
                     !sellerSlice && OrderLifecycleService.DELIVERY_CONFIRMABLE.equals(r[5]),
                     !sellerSlice && r[17] == null && (Boolean) r[16]
                             && !Set.of("PAYMENT_PENDING", "CANCELLED", "REFUNDED").contains((String) r[5]),
-                    (UUID) r[17]));
+                    (UUID) r[17], (java.time.Instant) r[18], !sellerSlice && (Boolean) r[19], (String) r[20]));
         }
         return views;
     }
@@ -228,7 +232,8 @@ public class OrderService {
                 + "(SELECT pm.media_id FROM product_media pm WHERE pm.product_id=oi.product_id ORDER BY pm.display_order "
                 + "LIMIT 1) AS image,"
                 + "(SELECT COALESCE(sum(si.quantity),0) FROM shipment_items si JOIN shipments sh ON sh.id=si.shipment_id "
-                + "WHERE si.order_item_id=oi.id AND sh.status<>'CANCELLED') AS shipped,"
+                + "WHERE si.order_item_id=oi.id AND sh.status NOT IN " + FulfilmentService.NOT_DISPATCHED + ") AS shipped,"
+                + "oi.cancelled_quantity,"
                 + "(SELECT COALESCE(sum(ri.quantity),0) FROM return_request_items ri JOIN return_requests rr "
                 + "ON rr.id=ri.return_request_id WHERE ri.order_item_id=oi.id AND rr.status NOT IN ('REJECTED','CLOSED')) "
                 + "AS in_return,"
@@ -245,7 +250,8 @@ public class OrderService {
                             Money.of(rs.getLong("discount_amount_minor"), currency),
                             Money.of(rs.getLong("tax_amount_minor"), currency),
                             Money.of(rs.getLong("line_total_minor"), currency), rs.getObject("image", UUID.class), null,
-                            rs.getBoolean("reviewed"), Math.max(shipped - inReturn, 0), shipped);
+                            rs.getBoolean("reviewed"), Math.max(shipped - inReturn, 0), shipped,
+                            rs.getInt("cancelled_quantity"));
                 }, soIds.toArray());
         Map<UUID, String> urls = support.urls(items.stream().map(OrderItemView::imageMediaId).toList());
         for (OrderItemView item : items) {
@@ -253,7 +259,7 @@ public class OrderService {
                     item.sellerOrderId(), item.productId(), item.variantId(), item.productName(), item.variantLabel(),
                     item.condition(), item.quantity(), item.unitPrice(), item.discount(), item.tax(), item.lineTotal(),
                     item.imageMediaId(), urls.get(item.imageMediaId()), item.reviewed(), item.returnableQuantity(),
-                    item.shippedQuantity()));
+                    item.shippedQuantity(), item.cancelledQuantity()));
         }
         return result;
     }
@@ -414,6 +420,12 @@ public class OrderService {
         return result;
     }
 
+    /** The parent order of a seller order (null when there is none). */
+    public UUID orderIdOf(UUID sellerOrderId) {
+        return jdbc.query("SELECT order_id FROM seller_orders WHERE id=?",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, sellerOrderId);
+    }
+
     // ------------------------------------------------------------------ cancel
 
     @Transactional
@@ -456,7 +468,7 @@ public class OrderService {
         if (so == null || !actor.equals(so[1])) {
             throw notFound("SELLER_ORDER_NOT_FOUND");
         }
-        if (!List.of("DELIVERED", "PARTIALLY_RETURNED", "DISPATCHED", "PARTIALLY_REFUNDED").contains(so[0])) {
+        if (!List.of("DELIVERED", "PARTIALLY_RETURNED", "DISPATCHED").contains(so[0])) {
             throw conflict("RETURN_NOT_ELIGIBLE");
         }
         if (trim(reasonCode) == null || reasonCode.length() > 60) {
@@ -477,7 +489,7 @@ public class OrderService {
             if (!List.of("REFUND", "REPLACEMENT", "EXCHANGE").contains(resolution)) {
                 throw badRequest("RETURN_RESOLUTION_INVALID");
             }
-            Integer returnable = jdbc.query("SELECT oi.quantity-COALESCE((SELECT sum(ri.quantity) FROM "
+            Integer returnable = jdbc.query("SELECT oi.quantity-oi.cancelled_quantity-COALESCE((SELECT sum(ri.quantity) FROM "
                     + "return_request_items ri JOIN return_requests rr ON rr.id=ri.return_request_id "
                     + "WHERE ri.order_item_id=oi.id AND rr.status NOT IN ('REJECTED','CLOSED')),0) FROM order_items oi "
                     + "WHERE oi.id=? AND oi.seller_order_id=?", rs -> rs.next() ? rs.getInt(1) : null,
@@ -496,7 +508,7 @@ public class OrderService {
             jdbc.update("INSERT INTO return_request_media(return_request_id,media_id) VALUES(?,?)", returnId, mediaId);
         }
         jdbc.update("UPDATE seller_orders SET status='RETURN_REQUESTED',updated_at=now() WHERE id=? AND status IN "
-                + "('DELIVERED','PARTIALLY_RETURNED','DISPATCHED','PARTIALLY_REFUNDED')", sellerOrderId);
+                + "('DELIVERED','PARTIALLY_RETURNED','DISPATCHED')", sellerOrderId);
         jdbc.update("INSERT INTO return_status_history(return_request_id,to_status,actor_user_id) "
                 + "VALUES(?,'REQUESTED',?)", returnId, actor);
         jdbc.update("INSERT INTO seller_order_status_history(seller_order_id,to_status,reason,actor_user_id) "
@@ -577,7 +589,7 @@ public class OrderService {
         if (item == null || !actor.equals(item[2])) {
             throw notFound("ORDER_ITEM_NOT_FOUND");
         }
-        if (!List.of("DELIVERED", "PARTIALLY_RETURNED", "RETURNED", "PARTIALLY_REFUNDED", "REFUNDED").contains(item[3])) {
+        if (!List.of("DELIVERED", "PARTIALLY_RETURNED", "RETURNED").contains(item[3])) {
             throw conflict("REVIEW_REQUIRES_DELIVERY");
         }
         UUID id = UUID.randomUUID();
@@ -612,7 +624,7 @@ public class OrderService {
         if (so == null || !actor.equals(so[2])) {
             throw notFound("SELLER_ORDER_NOT_FOUND");
         }
-        if (!List.of("DELIVERED", "PARTIALLY_RETURNED", "RETURNED", "PARTIALLY_REFUNDED", "REFUNDED").contains(so[1])) {
+        if (!List.of("DELIVERED", "PARTIALLY_RETURNED", "RETURNED").contains(so[1])) {
             throw conflict("REVIEW_REQUIRES_DELIVERY");
         }
         UUID id = UUID.randomUUID();
