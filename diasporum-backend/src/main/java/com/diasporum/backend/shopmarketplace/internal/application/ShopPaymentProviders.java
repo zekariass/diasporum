@@ -40,6 +40,11 @@ public class ShopPaymentProviders {
         return p != null && p.available() ? p : null;
     }
 
+    /** Adapters that can transact now (configured in this environment), in registration order. */
+    public List<PaymentProvider> available() {
+        return byKey.values().stream().filter(PaymentProvider::available).toList();
+    }
+
     /** The only available adapter, for callers that predate per-provider routing; null if none or several. */
     public PaymentProvider single() {
         List<PaymentProvider> available = byKey.values().stream().filter(PaymentProvider::available).toList();

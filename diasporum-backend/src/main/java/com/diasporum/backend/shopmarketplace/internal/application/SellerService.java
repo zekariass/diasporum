@@ -65,13 +65,13 @@ public class SellerService {
     private final SellerAccessPolicy policy;
     private final MarketService markets;
     private final BusinessAccountsApi businesses;
-    private final PaymentProvider payments;
+    private final ShopPaymentProviders providers;
     private final PaymentsApi paymentsApi;
     private final ShopProperties properties;
     private final SellerPayability payability;
 
     public SellerService(ShopSupport support, SellerAccessPolicy policy, MarketService markets,
-            BusinessAccountsApi businesses, PaymentProvider payments, ShopProperties properties,
+            BusinessAccountsApi businesses, ShopPaymentProviders providers, ShopProperties properties,
             PaymentsApi paymentsApi, SellerPayability payability) {
         this.paymentsApi = paymentsApi;
         this.payability = payability;
@@ -80,7 +80,7 @@ public class SellerService {
         this.policy = policy;
         this.markets = markets;
         this.businesses = businesses;
-        this.payments = payments;
+        this.providers = providers;
         this.properties = properties;
     }
 
@@ -137,9 +137,10 @@ public class SellerService {
         boolean paymentReady = primary != null && (account != null && account.chargesEnabled() && account.payoutsEnabled()
                 || payability.sellerPayable(primary.seller().id(), null));
         steps.add(new OnboardingStep("PAYMENTS", "Payment account", primary == null ? "BLOCKED"
-                : paymentReady ? "DONE" : !payments.available() ? "BLOCKED" : account == null ? "PENDING" : "ACTION_REQUIRED",
+                : paymentReady ? "DONE" : providers.available().isEmpty() ? "BLOCKED" : account == null ? "PENDING"
+                : "ACTION_REQUIRED",
                 paymentReady ? (account == null ? "Payout account verified" : account.onboardingStatus())
-                        : !payments.available() ? "Payment provider is not configured for this environment"
+                        : providers.available().isEmpty() ? "Payment provider is not configured for this environment"
                         : account == null ? null : account.onboardingStatus()));
         steps.add(new OnboardingStep("PUBLISH", "Shop review & publish", firstShop == null ? "BLOCKED"
                 : "ACTIVE".equals(firstShop.status()) ? "DONE" : "PENDING_REVIEW".equals(firstShop.status()) ? "PENDING"
@@ -580,11 +581,11 @@ public class SellerService {
     public PaymentAccount paymentAccount(UUID sellerId) {
         return jdbc.query("SELECT id,seller_id,provider_key,account_type,onboarding_status,charges_enabled,payouts_enabled,"
                 + "details_submitted,requirements_due::text AS due,last_synced_at FROM seller_payment_accounts "
-                + "WHERE seller_id=? AND provider_key=?", (rs, i) -> new PaymentAccount(rs.getObject("id", UUID.class),
+                + "WHERE seller_id=? ORDER BY updated_at DESC,created_at DESC LIMIT 1", (rs, i) -> new PaymentAccount(rs.getObject("id", UUID.class),
                         rs.getObject("seller_id", UUID.class), rs.getString("provider_key"), rs.getString("account_type"),
                         rs.getString("onboarding_status"), rs.getBoolean("charges_enabled"), rs.getBoolean("payouts_enabled"),
                         rs.getBoolean("details_submitted"), ShopSupport.list(rs.getString("due")).stream().map(String::valueOf)
-                                .toList(), instant(rs, "last_synced_at")), sellerId, payments.key())
+                                .toList(), instant(rs, "last_synced_at")), sellerId)
                 .stream().findFirst().orElse(null);
     }
 
@@ -594,10 +595,11 @@ public class SellerService {
             throw forbidden("SELLER_PERMISSION_REQUIRED");
         }
         PaymentAccount account = paymentAccount(access.sellerId());
-        if (account != null && payments.available()) {
+        PaymentProvider provider = account == null ? null : providers.byKey(account.providerKey());
+        if (provider != null && provider.available()) {
             String accountId = jdbc.queryForObject("SELECT connected_account_id FROM seller_payment_accounts WHERE id=?",
                     String.class, account.id());
-            syncAccount(payments.retrieveConnectedAccount(accountId));
+            syncAccount(provider.key(), provider.retrieveConnectedAccount(accountId));
             account = paymentAccount(access.sellerId());
         }
         return account;
@@ -606,7 +608,7 @@ public class SellerService {
     @Transactional
     public OnboardingLink onboardingLink(UUID actor, UUID shopId) {
         Access access = policy.requireShop(actor, shopId, PAYMENTS);
-        if (!payments.available()) {
+        if (providers.available().isEmpty()) {
             throw unavailable("PAYMENT_PROVIDER_UNAVAILABLE");
         }
         Seller seller = seller(access.sellerId());
@@ -616,9 +618,10 @@ public class SellerService {
         jdbc.queryForList("SELECT id FROM marketplace_sellers WHERE id=? FOR UPDATE", UUID.class, seller.id());
         // Only offer connected-account onboarding where an active payout route for this provider exists for the
         // seller's verified country (capability enabled, account approved) — never assume provider coverage.
-        boolean offered = paymentsApi.payoutMethods(seller.legalCountryId()).stream().anyMatch(m ->
-                "CONNECTED_ACCOUNT".equals(m.destinationType()) && m.providerKey().equals(payments.key()));
-        if (!offered) {
+        // Several shop payment adapters may be installed: the provider is the first connected-account
+        // payout method routed for the seller's country whose adapter can transact here.
+        PaymentProvider payments = connectProvider(seller.legalCountryId());
+        if (payments == null) {
             throw conflict("PAYOUT_METHOD_NOT_AVAILABLE");
         }
         String accountId = jdbc.query("SELECT connected_account_id FROM seller_payment_accounts WHERE seller_id=? "
@@ -648,9 +651,34 @@ public class SellerService {
         return new OnboardingLink(link.url(), link.expiresAt());
     }
 
-    /** Applies verified provider account state; called from status refresh and signed webhooks. */
+    /**
+     * The adapter for connected-account onboarding in this payee country: the first CONNECTED_ACCOUNT
+     * payout method (active route, enabled capability) whose provider has an available adapter here.
+     */
+    PaymentProvider connectProvider(UUID payeeCountryId) {
+        return paymentsApi.payoutMethods(payeeCountryId).stream()
+                .filter(m -> "CONNECTED_ACCOUNT".equals(m.destinationType()))
+                .map(m -> providers.byKey(m.providerKey()))
+                .filter(p -> p != null && p.available()).findFirst().orElse(null);
+    }
+
+    /** As {@link #syncAccount(String, PaymentProvider.ConnectedAccountStatus)}, provider found by the account id. */
     @Transactional
     public void syncAccount(PaymentProvider.ConnectedAccountStatus status) {
+        String providerKey = jdbc.query("SELECT provider_key FROM seller_payment_accounts WHERE connected_account_id=? "
+                + "ORDER BY updated_at DESC LIMIT 1", rs -> rs.next() ? rs.getString(1) : null, status.accountId());
+        if (providerKey != null) {
+            syncAccount(providerKey, status);
+        }
+    }
+
+    /** Applies verified provider account state; called from status refresh and signed webhooks. */
+    @Transactional
+    public void syncAccount(String providerKey, PaymentProvider.ConnectedAccountStatus status) {
+        PaymentProvider payments = providers.byKey(providerKey);
+        if (payments == null) {
+            return;
+        }
         String onboarding = status.disabled() && status.detailsSubmitted() ? "RESTRICTED"
                 : status.chargesEnabled() && status.payoutsEnabled() ? "COMPLETE"
                 : status.detailsSubmitted() ? "RESTRICTED" : "PENDING";

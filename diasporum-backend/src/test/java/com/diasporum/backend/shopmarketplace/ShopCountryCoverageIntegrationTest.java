@@ -68,6 +68,8 @@ import org.testcontainers.utility.DockerImageName;
 @SpringBootTest(properties = {"diasporum.shop.moderation-mode=AUTO_APPROVE",
         "diasporum.shop.jobs.enabled=false", "diasporum.shop.tax-environment=TEST",
         "diasporum.payments.payout-data-key=" + ShopCountryCoverageIntegrationTest.PAYOUT_KEY,
+        "diasporum.shop.connect-return-url=https://app.test/connect/return",
+        "diasporum.shop.connect-refresh-url=https://app.test/connect/refresh",
         "diasporum.shop.payment-return-url=https://api.test/api/v1/shop/checkout/return?result=success&orderId={ORDER_ID}",
         "diasporum.shop.payment-cancel-url=https://api.test/api/v1/shop/checkout/return?result=cancelled&orderId={ORDER_ID}"})
 @Testcontainers
@@ -95,6 +97,7 @@ class ShopCountryCoverageIntegrationTest {
     @Autowired PaymentsApi paymentsApi;
     @Autowired SellerPayoutService sellerPayouts;
     @Autowired DiscountService discounts;
+    @Autowired ShopPaymentLifecycleIntegrationTest.OtherPaymentProvider otherProvider;
     @Autowired PaymentsAdminService paymentsAdmin;
     @Autowired ManualPayoutSettlementService manualPayouts;
     @Autowired BalanceSweepService sweeps;
@@ -574,5 +577,42 @@ class ShopCountryCoverageIntegrationTest {
                 new java.math.BigDecimal("1000"), "KWD", null, null, null, from, until)).status());
         assertEquals("ACTIVE", discounts.create(sellerUser, shopId, new DiscountCodeInput("USD1005", "FIXED_AMOUNT",
                 new java.math.BigDecimal("1005"), "USD", null, null, null, from, until)).status());
+    }
+
+    // ------------------------------------------------------------------ several shop payment providers
+
+    @Test
+    void aSellerIsOnboardedWithTheProviderRoutedForItsCountryNotTheDefaultAdapter() {
+        // ET sellers are now paid through OTHERPAY; the primary test adapter stays installed.
+        jdbc.update("UPDATE marketplace_payout_routes SET is_active=false WHERE payee_country_id=?", et);
+        jdbc.update("INSERT INTO payment_providers(provider_key,display_name,integration_type,is_active,adapter_status,"
+                + "operational_status) VALUES('OTHERPAY','Other pay','API',true,'IMPLEMENTED','OPERATIONAL') "
+                + "ON CONFLICT (provider_key) DO UPDATE SET is_active=true,adapter_status='IMPLEMENTED',"
+                + "operational_status='OPERATIONAL'");
+        capability("OTHERPAY", "CONNECTED_ACCOUNT_ONBOARDING", et, "USD", null);
+        capability("OTHERPAY", "CREATE_TRANSFER", et, "USD", null);
+        UUID other = account("OTHERPAY", "other");
+        jdbc.update("INSERT INTO marketplace_payout_routes(payee_country_id,currency_code,destination_type,"
+                + "provider_account_id,is_active) VALUES(?,'USD','CONNECTED_ACCOUNT',?,true)", et, other);
+        UUID owner = user("cc-other-seller");
+        UUID otherSeller = sellers.createSeller(owner, "INDIVIDUAL", null, et, "Gondar Legal", "Gondar Weaves").id();
+        UUID otherShop = sellers.createShop(owner, otherSeller, "Gondar Weaves", "Woven", et).shop().id();
+
+        otherProvider.reset();
+        otherProvider.enabled = false;
+        assertEquals("PAYOUT_METHOD_NOT_AVAILABLE", assertThrows(ResponseStatusException.class,
+                () -> sellers.onboardingLink(owner, otherShop)).getReason(), "the routed adapter is not installed");
+        otherProvider.enabled = true;
+        try {
+            assertTrue(sellers.onboardingLink(owner, otherShop).url().contains("connect-account-" + otherSeller));
+            assertEquals("OTHERPAY", jdbc.queryForObject("SELECT provider_key FROM seller_payment_accounts "
+                    + "WHERE seller_id=?", String.class, otherSeller));
+            // The status refresh asks the provider that holds the account.
+            assertEquals("OTHERPAY", sellers.paymentStatus(owner, otherShop).providerKey());
+            assertEquals("COMPLETE", jdbc.queryForObject("SELECT onboarding_status FROM seller_payment_accounts "
+                    + "WHERE seller_id=?", String.class, otherSeller));
+        } finally {
+            otherProvider.enabled = false;
+        }
     }
 }

@@ -198,7 +198,7 @@ public class PaymentService {
         }
         ConnectedAccountStatus status = provider.retrieveConnectedAccount(connectedAccountId);
         // Single source of truth for onboarding/verification mapping (also used by the pull path).
-        sellers.syncAccount(status);
+        sellers.syncAccount(provider.key(), status);
         UUID sellerId = jdbc.queryForObject("SELECT seller_id FROM seller_payment_accounts WHERE id=?", UUID.class, accountId);
         if (!status.chargesEnabled()) {
             return;
