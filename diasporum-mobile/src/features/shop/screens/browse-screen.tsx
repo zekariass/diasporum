@@ -26,6 +26,7 @@ import { useShopUnread } from "../hooks/use-shop-unread";
 import { conditionLabel, ShopEmpty, ShopProductCard, ShopUnavailableState } from "../components/shop-ui";
 import { isShopModuleUnavailable, shopActionErrorMessage } from "../utils/payment-labels";
 import { MarketChip, MarketGate } from "../components/market-picker";
+import { browseEmptyCopy } from "../utils/browse-empty";
 import { ShopRightDrawer } from "../components/shop-filter-drawers";
 import { communitySearchFilter } from "../utils/shop-communities";
 import { useNavigationDrawers } from "@/core/navigation/drawer-context";
@@ -253,6 +254,10 @@ export default function BrowseScreen() {
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
+          // The market chip's sheet renders inside this row, and touches follow the React tree:
+          // with the default "never", a tap on a sheet row while its search keyboard is open
+          // was taken by this ScrollView to close the keyboard and never reached the row.
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.chipRow}
           style={styles.chips}
         >
@@ -337,10 +342,12 @@ export default function BrowseScreen() {
             ) : error ? (
               <ErrorState message={error} onRetry={() => void load()} />
             ) : (
-              <ShopEmpty icon="search" title="No results"
-                message={communityId
-                  ? "No items from shops in your community yet. Turn off “My community” to see everything."
-                  : submitted ? `Nothing found for "${submitted}".` : "Try a search or browse categories."} />
+              <ShopEmpty {...browseEmptyCopy({
+                query: submitted,
+                communityOnly: Boolean(communityId),
+                filtered: categoryId !== null || condition !== null,
+                countryName: market?.countryName,
+              })} />
             )
           }
         />

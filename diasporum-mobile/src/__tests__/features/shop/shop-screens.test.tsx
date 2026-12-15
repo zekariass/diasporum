@@ -114,6 +114,16 @@ describe("Shop discovery", () => {
     expect(await screen.findByLabelText("Cart, 2 items")).toBeTruthy();
   });
 
+  it("lets a tap reach the country sheet while its search keyboard is open", async () => {
+    // The market sheet renders inside the chip row, and touches follow the React tree: with the
+    // ScrollView default ("never") the first tap on a country only closed the keyboard.
+    await mount(<BrowseScreen />);
+    const chip = await screen.findByLabelText("Shopping in United Kingdom. Change country");
+    let node = chip.parent;
+    while (node && node.props.horizontal !== true) node = node.parent;
+    expect(node?.props.keyboardShouldPersistTaps).toBe("handled");
+  });
+
   it("narrows to the member's community from its chip", async () => {
     await mount(<BrowseScreen />);
     await screen.findByText("Habesha kemis");

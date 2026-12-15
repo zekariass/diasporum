@@ -179,7 +179,7 @@ export default function ProductDetailScreen() {
           </Pressable>
         </View>
 
-        <ScrollView contentContainerStyle={styles.scroll}>
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View>
             <ScrollView
               horizontal
