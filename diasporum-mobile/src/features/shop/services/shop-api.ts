@@ -172,6 +172,13 @@ export function createShopApi(client: ApiClient) {
     /** Buyer confirms receipt of a dispatched seller order. 409 DELIVERY_NOT_CONFIRMABLE. */
     confirmDelivery: (sellerOrderId: string) =>
       client.post<OrderDetail>(`${ME}/seller-orders/${sellerOrderId}/confirm-delivery`, {}, auth),
+    /**
+     * Buyer cancels what the seller has not dispatched once the ship-by date has passed
+     * (`SellerOrderView.canCancelUnshipped`); the unshipped items are refunded. No body.
+     * 404 SELLER_ORDER_NOT_FOUND; 409 SELLER_ORDER_NOT_CANCELLABLE / NOTHING_TO_CANCEL.
+     */
+    cancelUnshipped: (sellerOrderId: string) =>
+      client.post<OrderDetail>(`${ME}/seller-orders/${sellerOrderId}/cancel`, {}, auth),
     // Buyer cases — escalate a problem with one seller order to the marketplace.
     /** 201 BuyerCaseView; 409 CASE_ALREADY_OPEN / CASE_WINDOW_CLOSED / CASE_NOT_ALLOWED_FOR_ORDER. */
     openCase: (sellerOrderId: string, body: OpenCaseInput) =>
@@ -328,6 +335,13 @@ export function createShopApi(client: ApiClient) {
     voidLabel: (shopId: string, sellerOrderId: string, shipmentId: string) =>
       client.delete<Shipment>(
         `${SELLER}/shops/${shopId}/orders/${sellerOrderId}/shipments/${shipmentId}/label`, auth),
+    /**
+     * Cancels a shipment that has no label (LABEL_PENDING / READY_TO_DISPATCH); its items can be shipped again.
+     * 409 LABEL_VOID_REQUIRED / SHIPMENT_NOT_CANCELLABLE / LABEL_PURCHASE_IN_PROGRESS / SHIPPING_PROVIDER_UNAVAILABLE.
+     */
+    cancelShipment: (shopId: string, sellerOrderId: string, shipmentId: string) =>
+      client.post<SellerOrderDetail>(
+        `${SELLER}/shops/${shopId}/orders/${sellerOrderId}/shipments/${shipmentId}/cancel`, {}, auth),
     dispatch: (shopId: string, sellerOrderId: string, shipmentId: string) =>
       client.post<SellerOrderDetail>(
         `${SELLER}/shops/${shopId}/orders/${sellerOrderId}/shipments/${shipmentId}/dispatch`, {}, auth),

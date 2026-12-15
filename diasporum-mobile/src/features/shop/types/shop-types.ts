@@ -754,9 +754,22 @@ export interface OrderItemView {
   imageMediaId: string | null;
   imageUrl: string | null;
   reviewed: boolean;
+  /** Units that can still be returned (never includes cancelled units). */
   returnableQuantity: number;
+  /**
+   * Units in a dispatched shipment (a purchased label or a seller-managed parcel handed over). Label-pending,
+   * failed, lost, returned-to-sender and cancelled shipments do not count.
+   */
   shippedQuantity: number;
+  /** Units cancelled because the seller did not ship by the ship-by date. */
+  cancelledQuantity: number;
 }
+
+/**
+ * Refund state of a seller order. The fulfilment `status` is never PARTIALLY_REFUNDED / REFUNDED any more
+ * (older payloads may still carry them, so the display stays tolerant).
+ */
+export type RefundStatus = "NONE" | "PARTIALLY_REFUNDED" | "REFUNDED";
 
 export interface RefundView {
   id: string;
@@ -823,6 +836,11 @@ export interface SellerOrderView {
   canOpenCase: boolean;
   /** The buyer's currently open case on this seller order, if any. */
   openCaseId: string | null;
+  /** ISO instant the seller must ship by; null for orders without a deadline (unpaid, or already closed out). */
+  shipBy: string | null;
+  /** True once the ship-by date has passed and some items are still undispatched: the buyer may cancel them. */
+  canCancelUnshipped: boolean;
+  refundStatus: RefundStatus;
 }
 
 // ------------------------------------------------------------------ buyer cases
@@ -903,6 +921,9 @@ export interface SellerOrderSummary {
   itemCount: number;
   customerDisplayName: string;
   createdAt: string;
+  /** ISO instant the order must be shipped by; null when there is no deadline. */
+  shipBy: string | null;
+  refundStatus: RefundStatus;
 }
 
 export interface SellerOrderDetail {
@@ -928,6 +949,8 @@ export interface SellerOrderDetail {
   returns: ReturnRequestView[];
   allowedActions: string[];
   createdAt: string;
+  shipBy: string | null;
+  refundStatus: RefundStatus;
 }
 
 export interface ShipmentLineInput {

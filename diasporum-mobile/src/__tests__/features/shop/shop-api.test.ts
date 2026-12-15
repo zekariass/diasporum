@@ -19,6 +19,14 @@ describe("shop api — new endpoints", () => {
       "/api/v1/shop/me/seller-orders/so-1/confirm-delivery", {}, auth);
   });
 
+  it("cancels the unshipped part of a seller order with no body, and cancels a label-less shipment", async () => {
+    await api.cancelUnshipped("so-1");
+    expect(client.post).toHaveBeenCalledWith("/api/v1/shop/me/seller-orders/so-1/cancel", {}, auth);
+    await api.cancelShipment("shop-1", "so-1", "sh-1");
+    expect(client.post).toHaveBeenCalledWith(
+      "/api/v1/shop/seller/shops/shop-1/orders/so-1/shipments/sh-1/cancel", {}, auth);
+  });
+
   it("pages the buyer's returns with cursor and size", async () => {
     await api.myReturns();
     expect(client.get).toHaveBeenCalledWith("/api/v1/shop/me/returns", auth);

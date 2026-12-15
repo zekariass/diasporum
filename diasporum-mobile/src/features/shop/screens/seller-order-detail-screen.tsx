@@ -15,13 +15,17 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
-import { formatMoney, ShipmentStatusPill, StatusPill } from "../components/shop-ui";
+import { formatMoney, SellerShipBy, ShipmentStatusPill, StatusPill } from "../components/shop-ui";
 import { SellerReturnCard } from "../components/seller-return-card";
 import { manualShipmentInput } from "../utils/manual-shipment";
+import { shopActionErrorMessage } from "../utils/payment-labels";
 import {
   awaitsBuyerConfirmation,
+  canCancelShipment,
+  hasUndispatchedItems,
   isFailedShipment,
   isUndeliverableShipment,
+  refundBadge,
   remainingShipmentLines,
   SELLER_WAITING_DETAIL,
   SELLER_WAITING_NOTE,
@@ -76,11 +80,31 @@ export default function SellerOrderDetailScreen() {
       await fn();
       await load();
     } catch (cause) {
-      Alert.alert("Action failed", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      Alert.alert("Action failed", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setBusy(false);
     }
   }, [load]);
+
+  // Cancels a shipment that has no label; the backend answers with the refreshed order, so no reload.
+  const cancelShipment = useCallback((shipmentId: string) => {
+    if (!shopId || !orderId) return;
+    Alert.alert("Cancel shipment", "This shipment hasn't been handed to a carrier. Cancelling it makes its items available to ship again.", [
+      { text: "Keep shipment", style: "cancel" },
+      { text: "Cancel shipment", style: "destructive", onPress: async () => {
+        setBusy(true);
+        try {
+          setOrder(await api.cancelShipment(shopId, orderId, shipmentId));
+          setRates((current) => (current?.shipmentId === shipmentId ? null : current));
+        } catch (cause) {
+          Alert.alert("Could not cancel the shipment", shopActionErrorMessage(cause, "Try again."));
+          void load();
+        } finally {
+          setBusy(false);
+        }
+      } },
+    ]);
+  }, [api, load, shopId, orderId]);
 
   if (loading) return <LoadingScreen />;
   if (error || !order) {
@@ -119,6 +143,7 @@ export default function SellerOrderDetailScreen() {
             style={{ padding: 6 }}>
             <Ionicons name="chatbubble-ellipses-outline" size={22} color={theme.primary} />
           </Pressable>
+          {refundBadge(order.refundStatus) ? <StatusPill status={refundBadge(order.refundStatus)!} /> : null}
           <StatusPill status={order.status} />
         </View>
         <KeyboardAwareScrollView contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 40 }}>
@@ -126,6 +151,8 @@ export default function SellerOrderDetailScreen() {
             <ThemedText type="small" style={{ color: theme.textSecondary }}>
               {order.customerDisplayName}{order.shippingMethodName ? ` · ${order.shippingMethodName}` : ""}
             </ThemedText>
+            <SellerShipBy shipBy={order.shipBy} status={order.status} refundStatus={order.refundStatus}
+              unshipped={hasUndispatchedItems(order.items)} />
             {order.items.map((item) => (
               <View key={item.id} style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
                 <View style={{ flex: 1 }}>
@@ -135,6 +162,11 @@ export default function SellerOrderDetailScreen() {
                   {item.shippedQuantity > 0 ? (
                     <ThemedText type="small" style={{ color: theme.textSecondary }}>
                       {item.shippedQuantity} shipped
+                    </ThemedText>
+                  ) : null}
+                  {item.cancelledQuantity > 0 ? (
+                    <ThemedText type="small" style={{ color: theme.error }}>
+                      {item.cancelledQuantity} cancelled (not shipped in time)
                     </ThemedText>
                   ) : null}
                 </View>
@@ -348,6 +380,10 @@ export default function SellerOrderDetailScreen() {
                   onPress={() => void act(async () => {
                     setRates({ shipmentId: s.id, rates: await api.labelRates(shopId!, orderId!, s.id) });
                   })} />
+              ) : null}
+              {canCancelShipment(s) ? (
+                <PrimaryButton label="Cancel shipment" variant="secondary" loading={busy}
+                  onPress={() => cancelShipment(s.id)} />
               ) : null}
               {s.trackingUrl ? (
                 <Pressable onPress={() => void Linking.openURL(s.trackingUrl!)}>

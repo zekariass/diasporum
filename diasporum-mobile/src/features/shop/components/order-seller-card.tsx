@@ -12,12 +12,22 @@ import * as Linking from "expo-linking";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { formatMoney, ShipmentStatusPill, StatusPill } from "./shop-ui";
-import { awaitsBuyerConfirmation, BUYER_CONFIRM_NOTE, buyerShipmentProblem } from "../utils/fulfilment";
+import {
+  awaitsBuyerConfirmation,
+  BUYER_CANCEL_LABEL,
+  BUYER_CONFIRM_NOTE,
+  buyerLateNote,
+  buyerShipmentProblem,
+  hasUndispatchedItems,
+  refundBadge,
+  shipByNote,
+} from "../utils/fulfilment";
 import { returnReasonLabel } from "../utils/returns";
 import { orderCaseAction } from "../utils/cases";
 import type { RefundView, ReturnRequestView, SellerOrderView, Shipment } from "../types/shop-types";
 
-const REVIEWABLE = ["DELIVERED", "PARTIALLY_RETURNED", "RETURNED", "PARTIALLY_REFUNDED", "REFUNDED"];
+// Refund state lives in `refundStatus`, not in the fulfilment status (mirrors OrderService.DELIVERED_STATES).
+const REVIEWABLE = ["DELIVERED", "PARTIALLY_RETURNED", "RETURNED"];
 
 export function OrderSellerCard({
   sellerOrder: so,
@@ -29,6 +39,7 @@ export function OrderSellerCard({
   onConfirmDelivery,
   onOpenCase,
   onViewCase,
+  onCancelUnshipped,
 }: {
   sellerOrder: SellerOrderView;
   acting: boolean;
@@ -39,16 +50,29 @@ export function OrderSellerCard({
   onConfirmDelivery: () => void;
   onOpenCase: () => void;
   onViewCase: (caseId: string) => void;
+  /** Cancel what the seller did not ship by the ship-by date (asks for confirmation, then refunds). */
+  onCancelUnshipped: () => void;
 }) {
   const theme = useTheme();
   const link = { color: theme.primary } as const;
   const caseAction = orderCaseAction(so);
+  const refund = refundBadge(so.refundStatus);
+  const shipBy = so.canCancelUnshipped ? null
+    : shipByNote(so.shipBy, so.status, hasUndispatchedItems(so.items));
   return (
     <View style={{ backgroundColor: theme.backgroundElement, borderRadius: 14, padding: 14, gap: 10 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
         <ThemedText type="smallBold" style={{ color: theme.text, flex: 1 }}>{so.shopName}</ThemedText>
-        <StatusPill status={so.status} />
+        <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+          {refund ? <StatusPill status={refund} /> : null}
+          <StatusPill status={so.status} />
+        </View>
       </View>
+      {shipBy ? (
+        <ThemedText type="small" style={{ color: shipBy.overdue ? theme.warning : theme.textSecondary }}>
+          {shipBy.text}
+        </ThemedText>
+      ) : null}
       {so.items.map((item) => (
         <View key={item.id} style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
           <Image source={{ uri: item.imageUrl ?? undefined }}
@@ -58,6 +82,11 @@ export function OrderSellerCard({
             <ThemedText type="small" style={{ color: theme.textSecondary }}>
               ×{item.quantity}{item.variantLabel ? ` · ${item.variantLabel}` : ""}
             </ThemedText>
+            {item.cancelledQuantity > 0 ? (
+              <ThemedText type="small" style={{ color: theme.error }}>
+                {item.cancelledQuantity >= item.quantity ? "Cancelled" : `${item.cancelledQuantity} cancelled`}
+              </ThemedText>
+            ) : null}
             {!item.reviewed && REVIEWABLE.includes(so.status) ? (
               <Pressable onPress={() => onReviewItem(item.id, item.productName)}>
                 <ThemedText type="small" style={link}>Review this item</ThemedText>
@@ -72,6 +101,22 @@ export function OrderSellerCard({
 
       {so.canConfirmDelivery && awaitsBuyerConfirmation(so.status, so.shipments) ? (
         <ThemedText type="small" style={{ color: theme.text }}>{BUYER_CONFIRM_NOTE}</ThemedText>
+      ) : null}
+
+      {so.canCancelUnshipped ? (
+        <View style={{ gap: 8, backgroundColor: theme.warningSurface, borderRadius: 10, padding: 12 }}>
+          <ThemedText type="small" style={{ color: theme.text }}>{buyerLateNote(so.shipBy)}</ThemedText>
+          <Pressable onPress={onCancelUnshipped} disabled={acting} accessibilityRole="button"
+            accessibilityLabel={BUYER_CANCEL_LABEL}
+            style={({ pressed }) => ({
+              flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
+              borderRadius: 10, paddingVertical: 10, backgroundColor: theme.errorSurface,
+              opacity: pressed || acting ? 0.7 : 1,
+            })}>
+            <Ionicons name="close-circle-outline" size={16} color={theme.error} />
+            <ThemedText type="smallBold" style={{ color: theme.error }}>{BUYER_CANCEL_LABEL}</ThemedText>
+          </Pressable>
+        </View>
       ) : null}
 
       {so.canConfirmDelivery ? (

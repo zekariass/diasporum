@@ -32,7 +32,7 @@ const RESOLUTION_LABELS: Record<string, string> = {
 /** Machine codes from BuyerCaseService → friendly copy. */
 const CASE_ERROR_MESSAGES: Record<string, string> = {
   CASE_ALREADY_OPEN: "You already have an open case for this order.",
-  CASE_WINDOW_CLOSED: "It's too late to open a case for this order — the seller has already been paid.",
+  CASE_WINDOW_CLOSED: "It's too late to open a case for this order — cases can be opened for 30 days after delivery.",
   CASE_NOT_ALLOWED_FOR_ORDER: "A case can't be opened for this order (it may be cancelled or already refunded).",
   ORDER_NOT_PAID: "This order hasn't been paid, so there's nothing to open a case about.",
   CASE_NOT_OPEN: "This case is already closed.",

@@ -27,6 +27,7 @@ import {
   MAX_RETURN_PHOTOS,
   RETURN_REASONS,
   RETURN_RESOLUTIONS,
+  returnableUnits,
   type ReturnItemDraft,
 } from "../utils/returns";
 import type { SellerOrderView } from "../types/shop-types";
@@ -77,7 +78,7 @@ export default function ReturnRequestScreen() {
   useEffect(() => { queueMicrotask(() => void load()); }, [load]);
 
   const returnable = useMemo(
-    () => (sellerOrder?.items ?? []).filter((item) => item.returnableQuantity > 0),
+    () => (sellerOrder?.items ?? []).filter((item) => returnableUnits(item) > 0),
     [sellerOrder]);
 
   const patchDraft = (itemId: string, patch: Partial<ReturnItemDraft>) =>
@@ -177,7 +178,7 @@ export default function ReturnRequestScreen() {
                     <View style={{ flex: 1 }}>
                       <ThemedText numberOfLines={2} style={{ color: theme.text }}>{item.productName}</ThemedText>
                       <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                        Up to {item.returnableQuantity} returnable
+                        Up to {returnableUnits(item)} returnable
                       </ThemedText>
                     </View>
                   </Pressable>
@@ -192,7 +193,7 @@ export default function ReturnRequestScreen() {
                         <ThemedText type="smallBold" style={{ color: theme.text }}>{draft.quantity}</ThemedText>
                         <Pressable accessibilityLabel="Increase quantity" hitSlop={8}
                           onPress={() => patchDraft(item.id, {
-                            quantity: Math.min(item.returnableQuantity, draft.quantity + 1),
+                            quantity: Math.min(returnableUnits(item), draft.quantity + 1),
                           })}>
                           <Ionicons name="add-circle-outline" size={22} color={theme.text} />
                         </Pressable>
