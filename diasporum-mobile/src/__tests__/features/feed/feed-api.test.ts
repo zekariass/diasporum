@@ -4,7 +4,7 @@
  */
 
 import { createFeedApi } from "@/features/feed/services/feed-api";
-import { subscribeFeedUpdates } from "@/features/feed/utils/feed-updates";
+import { subscribeFeedUpdates, subscribePostCreated } from "@/features/feed/utils/feed-updates";
 import type { FeedItem } from "@/features/feed/types/feed-types";
 
 jest.mock("@/core/config/env", () => ({
@@ -252,6 +252,23 @@ describe("feedApi", () => {
     }
     await api.save("p1");
     expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("announces a new post or poll only once the backend has accepted it", async () => {
+    const created = jest.fn();
+    const unsubscribe = subscribePostCreated(client as never, created);
+    try {
+      client.post.mockRejectedValueOnce(new Error("offline"));
+      await expect(api.createPost({ communityId: "c1", postType: "GENERAL" } as never)).rejects.toThrow("offline");
+      expect(created).not.toHaveBeenCalled();
+      client.post.mockResolvedValueOnce({ id: "p1" });
+      await expect(api.createPost({ communityId: "c1", postType: "GENERAL" } as never)).resolves.toEqual({ id: "p1" });
+      client.post.mockResolvedValueOnce({ postId: "p2" });
+      await api.createPoll({ communityId: "c1" } as never);
+      expect(created.mock.calls).toEqual([["GENERAL"], ["POLL"]]);
+    } finally {
+      unsubscribe();
+    }
   });
 
   it("createPoll posts the complete typed Poll contract", async () => {

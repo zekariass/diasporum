@@ -4,7 +4,7 @@
  * timeline scroll beneath them.
  */
 
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -35,6 +35,7 @@ import { FeedSkeleton, FeedEmpty, FeedError } from "../components/feed-states";
 import { useFeed } from "../hooks/use-feed";
 import { useViewingAll } from "../hooks/use-viewing-all";
 import { createFeedApi } from "../services/feed-api";
+import { subscribePostCreated } from "../utils/feed-updates";
 import { openPostDetail } from "../utils/post-detail-seed";
 import { useSession } from "@/core/session/session-provider";
 import { Spacing } from "@/shared/theme/spacing";
@@ -218,6 +219,17 @@ export default function HomeFeedScreen() {
       openPostDetail(router, item);
     },
     [router],
+  );
+
+  // useFeed reloads after the viewer posts; the new post lands at the top.
+  const listRef = useRef<FlatList<FeedRow>>(null);
+  useEffect(
+    () =>
+      subscribePostCreated(apiClient, (created) => {
+        if (created !== "REEL")
+          listRef.current?.scrollToOffset({ offset: 0, animated: false });
+      }),
+    [apiClient],
   );
 
   // ── Sponsored slots ───────────────────────────────────────────────────────
@@ -533,6 +545,7 @@ export default function HomeFeedScreen() {
         {/* Animated container cross-fades between content experiences */}
         <Animated.View style={[styles.content, { opacity: fadeAnim }]}>
           <FlatList
+              ref={listRef}
               data={rows}
               renderItem={renderFeedItem}
               keyExtractor={keyExtractor}
