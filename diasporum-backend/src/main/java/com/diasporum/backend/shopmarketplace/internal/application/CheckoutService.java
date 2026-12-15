@@ -719,6 +719,13 @@ public class CheckoutService {
         Map<UUID, List<ItemSnapshot>> byShop = new LinkedHashMap<>();
         items.forEach(i -> byShop.computeIfAbsent(i.shopId(), k -> new ArrayList<>()).add(i));
         Map<UUID, UUID> sellerOrderIds = new LinkedHashMap<>();
+        // Who owes the collected tax is the market's decision, snapshotted on every seller order. A
+        // platform-liable tax is not the seller's money: it is kept out of the seller's net (and so out
+        // of every transfer) and booked to PLATFORM.TAX_PAYABLE when the payment is split.
+        String calculationProvider = jdbc.query("SELECT provider_key FROM tax_calculations WHERE checkout_session_id=? "
+                + "ORDER BY calculated_at DESC LIMIT 1", rs -> rs.next() ? rs.getString(1) : null, sessionId);
+        String taxLiableParty = tax.liableParty(marketCountryId, calculationProvider);
+        boolean platformTax = TaxService.LIABLE_PLATFORM.equals(taxLiableParty);
         int seq = 1;
         for (Map.Entry<UUID, List<ItemSnapshot>> e : byShop.entrySet()) {
             UUID shopId = e.getKey();
@@ -731,6 +738,7 @@ public class CheckoutService {
             long shipTax = longOf(groupCtx.get("shipTax"));
             long taxAmount = itemTax + shipTax;
             long gross = subtotal - discount + shippingAmount + taxAmount;
+            // Commission is charged on the pre-tax amount only (lines net of discount, plus shipping).
             List<CommissionService.Line> commissionLines = e.getValue().stream().map(i -> new CommissionService.Line(
                     i.productId() == null ? null : jdbc.query("SELECT category_id FROM products WHERE id=?",
                             rs -> rs.next() ? rs.getObject(1, UUID.class) : null, i.productId()),
@@ -742,10 +750,11 @@ public class CheckoutService {
                     + "ORDER BY policy_type,effective_from DESC) p", String.class, shopId);
             jdbc.update("INSERT INTO seller_orders(id,order_id,seller_id,shop_id,seller_order_number,currency_code,"
                     + "subtotal_amount_minor,shipping_amount_minor,discount_amount_minor,tax_amount_minor,"
-                    + "commission_amount_minor,seller_net_amount_minor,status,shop_policy_snapshot) "
-                    + "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'PAYMENT_PENDING',?::jsonb)", sellerOrderId, orderId, sellerId, shopId,
-                    orderNumber + "-" + seq++, currency, subtotal, shippingAmount, discount, taxAmount, commissionAmount,
-                    gross - commissionAmount, policies);
+                    + "commission_amount_minor,seller_net_amount_minor,status,shop_policy_snapshot,tax_liable_party) "
+                    + "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'PAYMENT_PENDING',?::jsonb,?)", sellerOrderId, orderId, sellerId,
+                    shopId, orderNumber + "-" + seq++, currency, subtotal, shippingAmount, discount, taxAmount,
+                    commissionAmount, gross - commissionAmount - (platformTax ? taxAmount : 0), policies,
+                    taxLiableParty);
             jdbc.update("INSERT INTO seller_order_status_history(seller_order_id,to_status) VALUES(?,'PAYMENT_PENDING')",
                     sellerOrderId);
             sellerOrderIds.put(shopId, sellerOrderId);

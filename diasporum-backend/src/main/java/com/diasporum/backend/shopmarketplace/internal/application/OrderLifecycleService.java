@@ -37,8 +37,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>Ledger model (marketplace_ledger_entries, minor units, every transaction balances):
  * <pre>
  *  ORDER_PAYMENT        DR PLATFORM.CASH total        CR PLATFORM.CLEARING total
- *  SELLER_ORDER_SPLIT   DR PLATFORM.CLEARING gross    CR SELLER.PAYABLE net, CR COMMISSION_REVENUE commission
- *  REFUND               DR SELLER.PAYABLE share, DR COMMISSION_REVENUE commission-share   CR PLATFORM.CASH amount
+ *  SELLER_ORDER_SPLIT   DR PLATFORM.CLEARING gross    CR SELLER.PENDING net, CR COMMISSION_REVENUE commission,
+ *                                                     CR TAX_PAYABLE tax (platform-liable orders only)
+ *  REFUND               DR SELLER.PAYABLE share, DR COMMISSION_REVENUE commission-share,
+ *                       DR TAX_PAYABLE tax-share (platform-liable only)   CR PLATFORM.CASH amount
  *  LATE_PAYMENT_REFUND  DR PLATFORM.CLEARING total    CR PLATFORM.CASH total
  *  REFUND_FAILED        exact reverse of the REFUND it undoes
  *  SELLER_TRANSFER      DR SELLER.PAYABLE amount      CR PLATFORM.CASH amount
@@ -60,6 +62,16 @@ public class OrderLifecycleService {
     static final String CLEARING = "PLATFORM.CLEARING";
     static final String COMMISSION = "PLATFORM.COMMISSION_REVENUE";
     static final String PROVIDER_FEES = "PLATFORM.PROVIDER_FEES";
+    /** Tax collected on platform-liable seller orders (tax_liable_party PLATFORM), owed by the platform. */
+    static final String TAX_PAYABLE = "PLATFORM.TAX_PAYABLE";
+    /**
+     * The seller's side of seller order {@code so}'s gross: everything the buyer paid for it except a
+     * platform-liable tax. Seller net = this − commission.
+     */
+    static final String SELLER_GROSS_SQL = "(so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor"
+            + "+CASE WHEN so.tax_liable_party='PLATFORM' THEN 0 ELSE so.tax_amount_minor END)";
+    /** Tax of seller order {@code so} that the platform owes (0 when the seller is liable). */
+    static final String PLATFORM_TAX_SQL = "(CASE WHEN so.tax_liable_party='PLATFORM' THEN so.tax_amount_minor ELSE 0 END)";
     /** Contra-account to PLATFORM.DISPUTE_LOSSES: the part of a chargeback the sellers bear. */
     static final String CHARGEBACK_RECOVERY = "PLATFORM.CHARGEBACK_RECOVERY";
     /** Seller share of a seller order's chargebacks that is held or charged (reduces what is paid out). */
@@ -169,10 +181,14 @@ public class OrderLifecycleService {
                 + "WHERE oi.seller_order_id=so.id),0),so.currency_code FROM seller_orders so WHERE so.order_id=? "
                 + "AND so.tax_amount_minor>COALESCE((SELECT sum(oi.tax_amount_minor) FROM order_items oi "
                 + "WHERE oi.seller_order_id=so.id),0)", calcId, orderId);
+        // The liable party is the market's decision snapshotted on the seller order at checkout
+        // (tax_liability_records names the platform MARKETPLACE).
         jdbc.update("INSERT INTO tax_liability_records(tax_calculation_id,seller_order_id,liable_party,liable_seller_id,"
                 + "jurisdiction_code,tax_type,decision_source,reason_snapshot) "
-                + "SELECT DISTINCT ?,t.seller_order_id,'SELLER',so.seller_id,t.jurisdiction_code,t.tax_type,'PROVIDER',"
-                + "'Provider-calculated marketplace tax' FROM tax_calculation_lines t JOIN seller_orders so "
+                + "SELECT DISTINCT ?,t.seller_order_id,CASE so.tax_liable_party WHEN 'PLATFORM' THEN 'MARKETPLACE' "
+                + "ELSE 'SELLER' END,CASE so.tax_liable_party WHEN 'PLATFORM' THEN NULL ELSE so.seller_id END,"
+                + "t.jurisdiction_code,t.tax_type,'APPROVED_CONFIGURATION','Market tax liability: '||so.tax_liable_party "
+                + "FROM tax_calculation_lines t JOIN seller_orders so "
                 + "ON so.id=t.seller_order_id WHERE t.tax_calculation_id=? ON CONFLICT DO NOTHING", calcId, calcId);
     }
 
@@ -270,17 +286,19 @@ public class OrderLifecycleService {
                 (double) properties.fulfilment().shipByGrace().toSeconds(), orderId);
 
         // Split first so that any allocation-failure refund below debits an existing payable.
-        for (Object[] so : jdbc.query("SELECT id,seller_id,subtotal_amount_minor+shipping_amount_minor-discount_amount_minor"
-                + "+tax_amount_minor AS gross,commission_amount_minor,seller_net_amount_minor,seller_order_number "
-                + "FROM seller_orders WHERE order_id=?", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
-                        rs.getObject(2, UUID.class), rs.getLong(3), rs.getLong(4), rs.getLong(5), rs.getString(6)},
-                orderId)) {
+        for (Object[] so : jdbc.query("SELECT so.id,so.seller_id,so.subtotal_amount_minor+so.shipping_amount_minor"
+                + "-so.discount_amount_minor+so.tax_amount_minor AS gross,so.commission_amount_minor,"
+                + "so.seller_net_amount_minor,so.seller_order_number," + PLATFORM_TAX_SQL + " FROM seller_orders so "
+                + "WHERE so.order_id=?", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
+                        rs.getObject(2, UUID.class), rs.getLong(3), rs.getLong(4), rs.getLong(5), rs.getString(6),
+                        rs.getLong(7)}, orderId)) {
             UUID sellerOrderId = (UUID) so[0];
+            // A platform-liable tax never reaches the seller: it is owed by the platform (TAX_PAYABLE).
             ledger.post("SELLER_ORDER_SPLIT", "seller-split-" + sellerOrderId, orderId, sellerOrderId, paymentId, currency,
                     "Seller order " + so[5],
                     List.of(Entry.debit(CLEARING, (Long) so[2]),
                             Entry.seller(LedgerService.SELLER_PENDING, "CREDIT", (UUID) so[1], (Long) so[4]),
-                            Entry.credit(COMMISSION, (Long) so[3])));
+                            Entry.credit(COMMISSION, (Long) so[3]), Entry.credit(TAX_PAYABLE, (Long) so[6])));
         }
         redeemDiscounts(orderId, sessionId);
         confirmReservations(sessionId);
@@ -534,8 +552,7 @@ public class OrderLifecycleService {
     @Transactional
     public void queuePayout(UUID sellerOrderId) {
         Object[] so = jdbc.query("SELECT so.order_id,so.seller_id,so.currency_code::text,so.seller_net_amount_minor,"
-                + "so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor+so.tax_amount_minor,"
-                + "so.commission_amount_minor,COALESCE((SELECT sum(r.seller_share_minor) FROM marketplace_refunds r "
+                + SELLER_GROSS_SQL + ",so.commission_amount_minor,COALESCE((SELECT sum(r.seller_share_minor) FROM marketplace_refunds r "
                 + "WHERE r.seller_order_id=so.id AND r.status IN ('REQUESTED','PENDING','SUCCEEDED')),0),"
                 + "ms.legal_country_id,so.status,so.refund_status," + CHARGEBACK_SHARE_SQL + " FROM seller_orders so "
                 + "JOIN marketplace_sellers ms ON ms.id=so.seller_id WHERE so.id=? AND so.funds_released_at IS NOT NULL",
@@ -879,11 +896,11 @@ public class OrderLifecycleService {
         Objects.requireNonNull(logicalKey, "logicalKey");
         Object[] so = jdbc.query("SELECT so.order_id,so.seller_id,so.currency_code::text,"
                 + "so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor+so.tax_amount_minor AS gross,"
-                + "so.commission_amount_minor,so.status,so.funds_released_at IS NOT NULL FROM seller_orders so "
-                + "WHERE so.id=? FOR UPDATE",
+                + "so.commission_amount_minor,so.status,so.funds_released_at IS NOT NULL," + PLATFORM_TAX_SQL
+                + " FROM seller_orders so WHERE so.id=? FOR UPDATE",
                 rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                        rs.getString(3).trim(), rs.getLong(4), rs.getLong(5), rs.getString(6), rs.getBoolean(7)} : null,
-                sellerOrderId);
+                        rs.getString(3).trim(), rs.getLong(4), rs.getLong(5), rs.getString(6), rs.getBoolean(7),
+                        rs.getLong(8)} : null, sellerOrderId);
         if (so == null) {
             throw notFound("SELLER_ORDER_NOT_FOUND");
         }
@@ -917,13 +934,17 @@ public class OrderLifecycleService {
             throw conflict("PAYMENT_DISPUTED");
         }
         long commissionShare = commissionShare(commission, gross, alreadyRefunded, amountMinor);
-        long sellerShare = amountMinor - commissionShare;
+        // A platform-liable tax is given back pro rata from PLATFORM.TAX_PAYABLE, never from the seller
+        // (cumulatively exact like the commission: a full refund returns exactly the whole tax).
+        long taxShare = Math.min(amountMinor - commissionShare, commissionShare((Long) so[7], gross, alreadyRefunded,
+                amountMinor));
+        long sellerShare = amountMinor - commissionShare - taxShare;
 
         UUID refundId = UUID.randomUUID();
         jdbc.update("INSERT INTO marketplace_refunds(id,payment_id,seller_order_id,currency_code,amount_minor,reason,status,"
-                + "transfer_reversal_status,requested_by_user_id,idempotency_key,commission_reversal_minor,seller_share_minor) "
-                + "VALUES(?,?,?,?,?,?,'REQUESTED','PENDING',?,?,?,?)", refundId, paymentId, sellerOrderId, currency,
-                amountMinor, reason, requestedBy, logicalKey, commissionShare, sellerShare);
+                + "transfer_reversal_status,requested_by_user_id,idempotency_key,commission_reversal_minor,seller_share_minor,"
+                + "tax_share_minor) VALUES(?,?,?,?,?,?,'REQUESTED','PENDING',?,?,?,?,?)", refundId, paymentId, sellerOrderId,
+                currency, amountMinor, reason, requestedBy, logicalKey, commissionShare, sellerShare, taxShare);
         PaymentProvider paymentProvider = providers.availableForPayment(paymentId);
         if (paymentProvider == null) {
             throw conflict("PAYMENT_PROVIDER_UNAVAILABLE"); // rolls back the REQUESTED row; nothing was sent
@@ -947,7 +968,7 @@ public class OrderLifecycleService {
         String sellerAccount = (Boolean) so[6] ? LedgerService.SELLER_PAYABLE : LedgerService.SELLER_PENDING;
         ledger.post("REFUND", "refund-" + refundId, orderId, sellerOrderId, paymentId, currency, "Refund " + refundId,
                 List.of(Entry.seller(sellerAccount, "DEBIT", sellerId, sellerShare), Entry.debit(COMMISSION, commissionShare),
-                        Entry.credit(CASH, amountMinor)));
+                        Entry.debit(TAX_PAYABLE, taxShare), Entry.credit(CASH, amountMinor)));
 
         Reversal reversal = applySellerShareToTransfer(refundId.toString(), "refund-" + refundId,
                 "refund " + refundId, logicalKey, sellerOrderId, paymentId, sellerId, orderId, currency, sellerShare);
@@ -1174,7 +1195,7 @@ public class OrderLifecycleService {
         UUID orderId = (UUID) d[2];
         UUID paymentId = (UUID) d[3];
         record Part(UUID id, UUID sellerId, String currency, long gross, long commission, long net, long remaining,
-                long sellerExposure, boolean released) {
+                long sellerExposure, boolean released, long platformTax) {
         }
         List<Part> parts = jdbc.query("SELECT so.id,so.seller_id,so.currency_code::text,"
                 + "so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor+so.tax_amount_minor,"
@@ -1182,13 +1203,13 @@ public class OrderLifecycleService {
                 + "COALESCE((SELECT sum(r.seller_share_minor) FROM marketplace_refunds r WHERE r.seller_order_id=so.id "
                 + "AND r.status IN ('REQUESTED','PENDING','SUCCEEDED')),0)+COALESCE((SELECT sum(ca.seller_share_minor) "
                 + "FROM marketplace_chargeback_allocations ca WHERE ca.seller_order_id=so.id AND ca.status IN "
-                + "('HELD','CHARGED')),0),so.funds_released_at IS NOT NULL FROM seller_orders so WHERE so.order_id=? "
-                + "AND so.status<>'CANCELLED' ORDER BY so.id FOR UPDATE OF so", (rs, i) -> {
+                + "('HELD','CHARGED')),0),so.funds_released_at IS NOT NULL," + PLATFORM_TAX_SQL + " FROM seller_orders so "
+                + "WHERE so.order_id=? AND so.status<>'CANCELLED' ORDER BY so.id FOR UPDATE OF so", (rs, i) -> {
                     long gross = rs.getLong(4);
                     long net = rs.getLong(6);
                     return new Part(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3).trim(),
                             gross, rs.getLong(5), net, Math.max(0, gross - rs.getLong(7)),
-                            Math.max(0, net - rs.getLong(8)), rs.getBoolean(9));
+                            Math.max(0, net - rs.getLong(8)), rs.getBoolean(9), rs.getLong(10));
                 }, orderId);
         long totalRemaining = parts.stream().mapToLong(Part::remaining).sum();
         if (totalRemaining <= 0) {
@@ -1207,7 +1228,9 @@ public class OrderLifecycleService {
             long allocated = cumulative - allocatedSoFar;
             allocatedSoFar = cumulative;
             long commissionPart = p.gross() <= 0 ? 0 : Math.multiplyExact(p.commission(), allocated) / p.gross();
-            long sellerShare = Math.max(0, Math.min(allocated - commissionPart, p.sellerExposure()));
+            // The seller never had a platform-liable tax, so the platform bears that part too.
+            long taxPart = p.gross() <= 0 ? 0 : Math.multiplyExact(p.platformTax(), allocated) / p.gross();
+            long sellerShare = Math.max(0, Math.min(allocated - commissionPart - taxPart, p.sellerExposure()));
             String heldFrom = p.released() ? LedgerService.SELLER_PAYABLE : LedgerService.SELLER_PENDING;
             UUID allocationId = jdbc.queryForObject("INSERT INTO marketplace_chargeback_allocations(dispute_id,"
                     + "seller_order_id,marketplace_seller_id,currency_code,allocated_amount_minor,seller_share_minor,"
@@ -1418,10 +1441,10 @@ public class OrderLifecycleService {
 
     private void applyRefundOutcome(UUID refundIdToSettle, String outcome, String failureCode) {
         Object[] r = jdbc.query("SELECT id,status,payment_id,seller_order_id,amount_minor,commission_reversal_minor,"
-                + "seller_share_minor,currency_code::text FROM marketplace_refunds WHERE id=? FOR UPDATE",
+                + "seller_share_minor,currency_code::text,tax_share_minor FROM marketplace_refunds WHERE id=? FOR UPDATE",
                 rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, UUID.class),
                         rs.getObject(4, UUID.class), rs.getLong(5), rs.getLong(6), rs.getObject(7, Long.class),
-                        rs.getString(8).trim()} : null, refundIdToSettle);
+                        rs.getString(8).trim(), rs.getLong(9)} : null, refundIdToSettle);
         if (r == null || !Set.of("REQUESTED", "PENDING").contains((String) r[1])) {
             return;
         }
@@ -1450,10 +1473,12 @@ public class OrderLifecycleService {
             // Undo the refund against the bucket the seller order is in now (an unreleased order's share
             // returns to held earnings; a released one's to the available balance).
             String account = (Boolean) owner[1] ? LedgerService.SELLER_PAYABLE : LedgerService.SELLER_PENDING;
-            long sellerShare = r[6] == null ? amount - (Long) r[5] : (Long) r[6];
+            long taxShare = (Long) r[8];
+            long sellerShare = r[6] == null ? amount - (Long) r[5] - taxShare : (Long) r[6];
             ledger.post("REFUND_FAILED", "refund-failed-" + refundId, orderId, sellerOrderId, paymentId, currency,
                     "Refund failed " + refundId, List.of(Entry.debit(CASH, amount),
-                            Entry.seller(account, "CREDIT", sellerId, sellerShare), Entry.credit(COMMISSION, (Long) r[5])));
+                            Entry.seller(account, "CREDIT", sellerId, sellerShare), Entry.credit(COMMISSION, (Long) r[5]),
+                            Entry.credit(TAX_PAYABLE, taxShare)));
             jdbc.update("UPDATE seller_orders SET refunded_amount_minor=GREATEST(refunded_amount_minor-?,0),"
                     + "refund_status=CASE WHEN refunded_amount_minor-?<=0 THEN 'NONE' ELSE 'PARTIALLY_REFUNDED' END,"
                     + "updated_at=now() WHERE id=?", amount, amount, sellerOrderId);

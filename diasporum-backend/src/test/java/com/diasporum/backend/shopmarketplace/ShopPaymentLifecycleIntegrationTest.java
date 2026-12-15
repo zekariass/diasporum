@@ -1606,6 +1606,7 @@ class ShopPaymentLifecycleIntegrationTest {
 
     @Test
     void succeededRefundsAreFiledAsTaxReversalsAfterTheOrderTransaction() {
+        platformLiableTax(); // only platform-liable orders are filed in the platform's tax account
         UUID orderId = placeOrder(1);
         pay(orderId);
         UUID so = sellerOrder(orderId);
@@ -2445,5 +2446,138 @@ class ShopPaymentLifecycleIntegrationTest {
         jdbc.update("UPDATE business_account_members SET revoked_at=now(),revoked_by_user_id=? "
                 + "WHERE business_account_id=? AND user_id=?", sellerUser, business, buyerUser);
         assertEquals("PENDING_REVIEW", orders.reviewShop(buyerUser, so, 5, "Great").status());
+    }
+
+    // ------------------------------------------------------------------ tax liability
+
+    private void platformLiableTax() {
+        jdbc.update("UPDATE marketplace_country_settings SET tax_liable_party='PLATFORM' WHERE country_id=?",
+                marketCountryId);
+    }
+
+    /** Quotes with the 10% tax double (item 4000 + shipping 500 → tax 450) and places the order. */
+    private UUID placeTaxedOrder() {
+        jdbc.update("UPDATE tax_provider_configurations SET provider_key=?,non_secret_configuration='{}'::jsonb "
+                + "WHERE country_id=?", TenPercentTaxProvider.KEY, marketCountryId);
+        CheckoutQuote quote = quote(1);
+        assertTrue(quote.canPlaceOrder(), () -> "blocking=" + quote.blockingIssues());
+        return checkout.place(buyerUser, quote.checkoutSessionId(), quote.paymentMethods().getFirst().optionKey())
+                .orderId();
+    }
+
+    @Test
+    void aPlatformLiableTaxIsOwedByThePlatformAndNeverPaidToOrTakenFromTheSeller() {
+        platformLiableTax();
+        tenPercentCommission();
+        UUID orderId = placeTaxedOrder(); // 4000 + 500 shipping + 450 tax = 4950
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        // Commission is charged on the pre-tax amount; the tax is not part of the seller's net.
+        Map<String, Object> row = jdbc.queryForMap("SELECT tax_amount_minor,commission_amount_minor,"
+                + "seller_net_amount_minor,tax_liable_party FROM seller_orders WHERE id=?", so);
+        assertEquals(450L, ((Number) row.get("tax_amount_minor")).longValue());
+        assertEquals(450L, ((Number) row.get("commission_amount_minor")).longValue());
+        assertEquals(4050L, ((Number) row.get("seller_net_amount_minor")).longValue());
+        assertEquals("PLATFORM", row.get("tax_liable_party"));
+        assertEquals(450, balance("PLATFORM.TAX_PAYABLE"));
+        assertEquals(4050, balance("SELLER.PENDING"));
+        assertEquals(0, balance("PLATFORM.CLEARING"));
+        assertEquals("MARKETPLACE", jdbc.queryForObject("SELECT DISTINCT liable_party FROM tax_liability_records "
+                + "WHERE seller_order_id=?", String.class, so));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM tax_liability_records WHERE seller_order_id=? "
+                + "AND liable_seller_id IS NOT NULL", Integer.class, so));
+
+        lifecycle.releaseSellerOrder(so);
+        lifecycle.processPendingTransfers();
+        assertEquals(4050L, provider.transferAmountByKey.values().iterator().next());
+        assertEquals(4500L, jdbc.queryForObject("SELECT gross_amount_minor FROM seller_transfers", Long.class));
+
+        // A 20% refund gives back 20% of the commission and of the tax; the seller bears only the rest.
+        UUID refundId = lifecycle.refundSellerOrder(so, 990, "GOODWILL", null, "tax-liable:1");
+        assertEquals(90L, jdbc.queryForObject("SELECT tax_share_minor FROM marketplace_refunds WHERE id=?", Long.class,
+                refundId));
+        assertEquals(810L, jdbc.queryForObject("SELECT seller_share_minor FROM marketplace_refunds WHERE id=?",
+                Long.class, refundId));
+        assertEquals(810L, provider.reversalAmountByKey.get("reversal-tax-liable:1"));
+        assertEquals(360, balance("PLATFORM.TAX_PAYABLE"));
+
+        // The rest of the order: everything (tax included) is back where it came from.
+        lifecycle.refundSellerOrder(so, 3960, "GOODWILL", null, "tax-liable:2");
+        assertEquals(0, balance("PLATFORM.TAX_PAYABLE"));
+        assertEquals(0, balance("PLATFORM.COMMISSION_REVENUE"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertEquals(0, balance("PLATFORM.CASH"));
+        assertEquals(4050L, jdbc.queryForObject("SELECT reversed_amount_minor FROM seller_transfers", Long.class));
+
+        // A seller order cannot be switched to seller liability without its net changing.
+        assertThrows(DataAccessException.class, () -> jdbc.update(
+                "UPDATE seller_orders SET tax_liable_party='SELLER' WHERE id=?", so));
+    }
+
+    @Test
+    void aFailedRefundOfAPlatformLiableOrderGivesTheTaxBackToThePlatform() {
+        platformLiableTax();
+        UUID orderId = placeTaxedOrder();
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        provider.refundUncertain.set(1);
+        lifecycle.refundSellerOrder(so, 4950, "GOODWILL", null, "tax-failed:1");
+        assertEquals(0, balance("PLATFORM.TAX_PAYABLE"));
+        provider.refundsByKey.clear();
+        provider.refundRejections.set(1);
+        assertEquals(1, lifecycle.retryUncertainRefunds());
+        assertEquals(450, balance("PLATFORM.TAX_PAYABLE"));
+        assertEquals(4500, balance("SELLER.PENDING"));
+    }
+
+    @Test
+    void aChargebackOnAPlatformLiableOrderNeverChargesTheSellerTheTax() {
+        platformLiableTax();
+        UUID orderId = placeTaxedOrder();
+        pay(orderId);
+        openChargeback(orderId, "dp_tax", 4950);
+        // Seller share = disputed − (no commission) − the platform's tax.
+        assertEquals(4500, balance(CHARGEBACK_RECOVERY));
+        assertEquals(0, balance("SELLER.PENDING"));
+        assertEquals(450, balance("PLATFORM.TAX_PAYABLE"));
+    }
+
+    @Test
+    void aSellerLiableTaxStaysWithTheSellerAndIsNeverFiledInThePlatformsAccount() {
+        UUID orderId = placeTaxedOrder(); // TEN_PERCENT does not file for the platform: automatic = SELLER
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        assertEquals("SELLER", jdbc.queryForObject("SELECT tax_liable_party FROM seller_orders WHERE id=?",
+                String.class, so));
+        assertEquals(4950L, jdbc.queryForObject("SELECT seller_net_amount_minor FROM seller_orders WHERE id=?",
+                Long.class, so));
+        assertEquals(0, balance("PLATFORM.TAX_PAYABLE"));
+        assertEquals("SELLER", jdbc.queryForObject("SELECT DISTINCT liable_party FROM tax_liability_records "
+                + "WHERE seller_order_id=?", String.class, so));
+
+        jdbc.update("UPDATE tax_calculations SET provider_key=? WHERE order_id=?", RecordingTaxProvider.KEY, orderId);
+        assertEquals(0, taxes.recordPaidTransactions());
+        assertNull(jdbc.queryForObject("SELECT provider_transaction_id FROM tax_calculations WHERE order_id=?",
+                String.class, orderId));
+    }
+
+    @Test
+    void theTaxLiabilityIsTheMarketsChoiceAndDefaultsToWhoFilesTheTax() {
+        assertEquals("SELLER", taxes.liableParty(marketCountryId, null)); // NO_COLLECTION files nothing
+        assertEquals("PLATFORM", taxes.liableParty(marketCountryId, RecordingTaxProvider.KEY)); // files for us
+        jdbc.update("UPDATE tax_provider_configurations SET provider_key=? WHERE country_id=?", RecordingTaxProvider.KEY,
+                marketCountryId);
+        assertEquals("PLATFORM", taxes.liableParty(marketCountryId, null));
+
+        UUID adminUser = admin();
+        var market = admin.updateMarket(adminUser, marketCountryId, new MarketplaceAdminService.MarketUpdate(null,
+                null, null, null, null, null, null, null, "seller"));
+        assertEquals("SELLER", market.taxLiableParty());
+        assertEquals("SELLER", taxes.liableParty(marketCountryId, RecordingTaxProvider.KEY));
+        assertNull(admin.updateMarket(adminUser, marketCountryId, new MarketplaceAdminService.MarketUpdate(null, null,
+                null, null, null, null, null, null, "AUTO")).taxLiableParty());
+        assertEquals("INVALID_TAX_LIABLE_PARTY", assertThrows(ResponseStatusException.class,
+                () -> admin.updateMarket(adminUser, marketCountryId, new MarketplaceAdminService.MarketUpdate(null,
+                        null, null, null, null, null, null, null, "BUYER"))).getReason());
     }
 }

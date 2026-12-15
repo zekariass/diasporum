@@ -8075,9 +8075,11 @@ CREATE TABLE public.marketplace_country_settings (
     auto_confirm_delivery_days integer DEFAULT 30 NOT NULL,
     min_payout_amount_minor bigint DEFAULT 0 NOT NULL,
     untracked_auto_confirm_days integer DEFAULT 45 NOT NULL,
+    tax_liable_party text,
     CONSTRAINT ck_mcs_auto_confirm_days CHECK (((auto_confirm_delivery_days >= 1) AND (auto_confirm_delivery_days <= 180))),
     CONSTRAINT ck_mcs_min_payout CHECK ((min_payout_amount_minor >= 0)),
     CONSTRAINT ck_mcs_payout_hold_days CHECK (((payout_hold_days >= 0) AND (payout_hold_days <= 120))),
+    CONSTRAINT ck_mcs_tax_liable_party CHECK (((tax_liable_party IS NULL) OR (tax_liable_party = ANY (ARRAY['PLATFORM'::text, 'SELLER'::text])))),
     CONSTRAINT ck_mcs_untracked_auto_confirm_days CHECK ((((untracked_auto_confirm_days >= 1) AND (untracked_auto_confirm_days <= 365)) AND (untracked_auto_confirm_days >= auto_confirm_delivery_days))),
     CONSTRAINT marketplace_country_settings_check CHECK (((NOT buyer_checkout_enabled) OR ((market_status = 'ACTIVE'::text) AND shipping_enabled AND tax_enabled))),
     CONSTRAINT marketplace_country_settings_check1 CHECK (((NOT seller_onboarding_enabled) OR (market_status = 'ACTIVE'::text))),
@@ -8115,6 +8117,13 @@ COMMENT ON COLUMN public.marketplace_country_settings.auto_confirm_delivery_days
 --
 
 COMMENT ON COLUMN public.marketplace_country_settings.untracked_auto_confirm_days IS 'Days after dispatch before a seller order without carrier tracking is auto-confirmed as delivered. Tracked = every outbound shipment has a carrier integration (provider_key other than MANUAL) and a tracking number.';
+
+
+--
+-- Name: COLUMN marketplace_country_settings.tax_liable_party; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.marketplace_country_settings.tax_liable_party IS 'PLATFORM or SELLER owes the tax collected in this market; NULL = PLATFORM when the market tax provider records transactions for the platform (Stripe Tax), SELLER otherwise.';
 
 
 --
@@ -8496,8 +8505,10 @@ CREATE TABLE public.marketplace_refunds (
     failure_code text,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     transfer_reversal_amount_minor bigint,
+    tax_share_minor bigint DEFAULT 0 NOT NULL,
     CONSTRAINT ck_marketplace_refunds_item_needs_seller_order CHECK (((order_item_id IS NULL) OR (seller_order_id IS NOT NULL))),
-    CONSTRAINT ck_marketplace_refunds_shares CHECK (((seller_share_minor IS NULL) OR ((seller_share_minor + commission_reversal_minor) = amount_minor))),
+    CONSTRAINT ck_marketplace_refunds_shares CHECK (((seller_share_minor IS NULL) OR (((seller_share_minor + commission_reversal_minor) + tax_share_minor) = amount_minor))),
+    CONSTRAINT ck_marketplace_refunds_tax_share CHECK ((tax_share_minor >= 0)),
     CONSTRAINT marketplace_refunds_amount_minor_check CHECK ((amount_minor > 0)),
     CONSTRAINT marketplace_refunds_commission_reversal_minor_check CHECK ((commission_reversal_minor >= 0)),
     CONSTRAINT marketplace_refunds_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
@@ -10349,9 +10360,15 @@ CREATE TABLE public.seller_orders (
     funds_release_eligible_at timestamp with time zone,
     funds_released_at timestamp with time zone,
     ship_by_at timestamp with time zone,
-    CONSTRAINT ck_seller_orders_net_plus_commission CHECK (((seller_net_amount_minor + commission_amount_minor) = (((subtotal_amount_minor + shipping_amount_minor) - discount_amount_minor) + tax_amount_minor))),
+    tax_liable_party text DEFAULT 'SELLER'::text NOT NULL,
+    CONSTRAINT ck_seller_orders_net_plus_commission CHECK ((((seller_net_amount_minor + commission_amount_minor) +
+CASE
+    WHEN (tax_liable_party = 'PLATFORM'::text) THEN tax_amount_minor
+    ELSE (0)::bigint
+END) = (((subtotal_amount_minor + shipping_amount_minor) - discount_amount_minor) + tax_amount_minor))),
     CONSTRAINT ck_seller_orders_refund_status CHECK ((refund_status = ANY (ARRAY['NONE'::text, 'PARTIALLY_REFUNDED'::text, 'REFUNDED'::text]))),
     CONSTRAINT ck_seller_orders_refunded_amount CHECK (((refunded_amount_minor >= 0) AND (refunded_amount_minor <= (((subtotal_amount_minor + shipping_amount_minor) - discount_amount_minor) + tax_amount_minor)))),
+    CONSTRAINT ck_seller_orders_tax_liable_party CHECK ((tax_liable_party = ANY (ARRAY['PLATFORM'::text, 'SELLER'::text]))),
     CONSTRAINT seller_orders_check CHECK ((seller_net_amount_minor <= (((subtotal_amount_minor + shipping_amount_minor) - discount_amount_minor) + tax_amount_minor))),
     CONSTRAINT seller_orders_commission_amount_minor_check CHECK ((commission_amount_minor >= 0)),
     CONSTRAINT seller_orders_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
@@ -10384,6 +10401,13 @@ COMMENT ON COLUMN public.seller_orders.funds_released_at IS 'When the seller''s 
 --
 
 COMMENT ON COLUMN public.seller_orders.ship_by_at IS 'Dispatch deadline: paid time + shop max handling days + grace. Past it the buyer may cancel the undispatched items; diasporum.shop.fulfilment.auto-cancel-after-ship-by later cancels them automatically.';
+
+
+--
+-- Name: COLUMN seller_orders.tax_liable_party; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.seller_orders.tax_liable_party IS 'Liability for tax_amount_minor, snapshotted from the market at checkout. PLATFORM: the tax is excluded from seller_net_amount_minor and booked to PLATFORM.TAX_PAYABLE.';
 
 
 --
