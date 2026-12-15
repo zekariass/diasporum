@@ -24,12 +24,15 @@ const STACK_BELOW_WIDTH = 340;
 function PickerCard({
   caption,
   value,
+  detail,
   leading,
   accessibilityLabel,
   onPress,
 }: {
   caption: string;
   value: string;
+  /** Optional small line under the value (kept out of the caption so large text sizes don't cut it). */
+  detail?: string;
   leading: React.ReactNode;
   accessibilityLabel: string;
   onPress: () => void;
@@ -54,6 +57,11 @@ function PickerCard({
         <ThemedText style={[TextStyles.name, { color: theme.text }]} numberOfLines={2}>
           {value}
         </ThemedText>
+        {detail ? (
+          <ThemedText style={[TextStyles.caption, { color: theme.textSecondary }]} numberOfLines={1}>
+            {detail}
+          </ThemedText>
+        ) : null}
       </View>
       <Ionicons name="chevron-down" size={16} color={theme.textSecondary} />
     </Pressable>
@@ -108,8 +116,9 @@ export function ShopLocationBar({
   return (
     <View style={[styles.bar, stacked && styles.barStacked]}>
       <PickerCard
-        caption={market.defaultCurrency ? `Country · ${market.defaultCurrency}` : "Country"}
+        caption="Country"
         value={market.countryName}
+        detail={market.defaultCurrency ?? undefined}
         accessibilityLabel={`Shopping in ${countryInSentence(market.countryName, market.iso2)}. Change country`}
         onPress={() => setCountryOpen(true)}
         leading={market.flagEmoji

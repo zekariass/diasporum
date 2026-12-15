@@ -115,7 +115,8 @@ describe("Shop home pickers: defaults", () => {
     expect(await screen.findByText("Habesha kemis")).toBeTruthy();
 
     expect(screen.getByLabelText("Shopping in the United States. Change country")).toBeTruthy();
-    expect(screen.getByText("Country · USD")).toBeTruthy();
+    expect(screen.getByText("Country")).toBeTruthy();
+    expect(screen.getByText("USD")).toBeTruthy();
     expect(screen.getByText("United States")).toBeTruthy();
     expect(screen.getByLabelText("Community: Ethiopians in US. Change community")).toBeTruthy();
     expect(screen.getByText("For sale in the United States")).toBeTruthy();
