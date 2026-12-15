@@ -182,6 +182,9 @@ export default function EditEventScreen() {
         if (form.eventMode !== e.eventMode) patch.eventMode = form.eventMode;
         if (form.visibilityScope !== e.visibilityScope)
           patch.visibilityScope = form.visibilityScope;
+        // Leaving COUNTRY withdraws the public listing server-side, so only send it while COUNTRY.
+        if (form.visibilityScope === "COUNTRY" && form.publicListing !== (e.publicListing === true))
+          patch.publicListing = form.publicListing;
         // Explicit audience replaces the stored listing rows — send it when the
         // set changed or the scope just switched in. The host stays included
         // server-side even if the user unchecks it.

@@ -924,6 +924,7 @@ describe("Create event screen", () => {
       const allowed = new Set<keyof CreateEventRequest>([
         "communityId",
         "visibilityScope",
+        "publicListing",
         "communityIds",
         "categoryId",
         "countryTopicCategoryId",

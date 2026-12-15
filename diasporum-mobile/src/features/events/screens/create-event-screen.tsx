@@ -341,6 +341,8 @@ export default function CreateEventScreen() {
         const created = await eventApi.createEvent({
           communityId,
           visibilityScope: form.visibilityScope,
+          publicListing:
+            form.visibilityScope === "COUNTRY" && form.publicListing ? true : undefined,
           communityIds:
             form.visibilityScope === "SELECTED_COMMUNITIES"
               ? form.communityIds

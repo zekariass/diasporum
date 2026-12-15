@@ -33,6 +33,12 @@ const valid = (over: Partial<EventFormState> = {}): EventFormState => ({
   ...over,
 });
 
+describe("public website listing", () => {
+  it("is off by default, so nothing becomes public by accident", () => {
+    expect(initialFormState().publicListing).toBe(false);
+  });
+});
+
 describe("event form validation", () => {
   it("accepts a complete in-person event", () => {
     expect(validateEventFormFields(valid())).toEqual({});

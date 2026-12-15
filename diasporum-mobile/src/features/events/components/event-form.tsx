@@ -13,6 +13,7 @@ import {
   ScrollView,
   type ScrollViewInstance,
   StyleSheet,
+  Switch,
   TextInput,
   useWindowDimensions,
   View,
@@ -71,6 +72,8 @@ export interface EventFormState {
   description: string;
   categoryId: string | null;
   visibilityScope: VisibilityScope;
+  /** Also list the event on the public website (COUNTRY scope only). */
+  publicListing: boolean;
   /** Explicit audience ids for SELECTED_COMMUNITIES — the organising
    *  community stays a target server-side even if not listed here. */
   communityIds: string[];
@@ -93,6 +96,7 @@ export function initialFormState(): EventFormState {
     description: "",
     categoryId: null,
     visibilityScope: "COMMUNITY",
+    publicListing: false,
     communityIds: [],
     eventMode: "IN_PERSON",
     startDate: "",
@@ -115,6 +119,7 @@ export function formStateFromEvent(detail: EventDetail): EventFormState {
     description: e.description,
     categoryId: e.categoryId,
     visibilityScope: e.visibilityScope,
+    publicListing: e.publicListing === true,
     // Host stays a target server-side regardless — restore the full set so
     // the selector shows every audience community, host included.
     communityIds: detail.targetCommunities?.map((t) => t.id) ?? [],
@@ -818,6 +823,27 @@ export function EventForm({
               </View>
             ) : null}
 
+            {state.visibilityScope === "COUNTRY" ? (
+              <View style={s.field}>
+                <View style={s.publicRow}>
+                  <View style={s.publicText}>
+                    <ThemedText style={s.label}>Show on the Diasporum website</ThemedText>
+                    <ThemedText style={s.hint} themeColor="textSecondary">
+                      Anyone can find this event on the Diasporum website without an account. Visitors see the venue
+                      name, your organiser name and how many people are going, never who is going.
+                    </ThemedText>
+                  </View>
+                  <Switch
+                    value={state.publicListing}
+                    onValueChange={(v) => onChange({ publicListing: v })}
+                    accessibilityLabel="Show this event on the Diasporum website"
+                    trackColor={{ true: theme.primary, false: theme.border }}
+                    thumbColor={theme.staticWhite}
+                  />
+                </View>
+              </View>
+            ) : null}
+
             <View style={[s.divider, { backgroundColor: theme.border }]} />
 
             <View style={s.field}>
@@ -1417,6 +1443,8 @@ const s = StyleSheet.create({
   endToggleCopy: { flex: 1 },
   checkboxText: { fontSize: 14, lineHeight: 20, fontWeight: "700" },
   hint: { fontSize: 11, lineHeight: 16 },
+  publicRow: { flexDirection: "row", alignItems: "center", gap: Spacing.three },
+  publicText: { flex: 1, gap: 2 },
   hintFlex: { flex: 1 },
   hintRow: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
 });
