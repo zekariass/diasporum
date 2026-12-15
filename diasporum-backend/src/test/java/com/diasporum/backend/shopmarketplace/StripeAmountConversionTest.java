@@ -71,6 +71,22 @@ class StripeAmountConversionTest {
     }
 
     @Test
+    void ugandanShillingsAreConvertedOnEveryCall() {
+        stripe.createHostedCheckout(new HostedCheckoutRequest("u1", "UGX",
+                List.of(new CheckoutLine("Order", 50_000, 1)), "g", "https://ok", "https://cancel",
+                Instant.now().plusSeconds(3600), Map.of()));
+        assertTrue(bodies.getLast().contains("line_items[0][price_data][unit_amount]=5000000"), bodies.getLast());
+        stripe.refund("u2", "pi_1", 20_000, "UGX", "requested_by_customer");
+        assertTrue(bodies.getLast().contains("amount=2000000&"), bodies.getLast());
+        stripe.transfer("u3", 45_000, "UGX", "acct_1", "g", null);
+        assertTrue(bodies.getLast().contains("amount=4500000&"), bodies.getLast());
+        stripe.reverseTransfer("u4", "tr_1", 700, "UGX");
+        assertTrue(bodies.getLast().contains("amount=70000"), bodies.getLast());
+        assertEquals(50_000, stripe.fromProviderAmount(5_000_000, "UGX"));
+        assertEquals(1, stripe.amountQuantum("UGX"));
+    }
+
+    @Test
     void transfersRefundsAndReversalsAreConvertedOrDefinitelyRefused() {
         assertEquals("SUCCEEDED", stripe.transfer("t1", 2500, "MGA", "acct_1", "g", null).status());
         assertTrue(bodies.getLast().contains("amount=25&"), bodies.getLast());

@@ -23,7 +23,6 @@ class StripeAmountsTest {
         assertEquals(0, StripeAmounts.stripeExponent("JPY"));
         assertEquals(500, StripeAmounts.toStripe(500, "JPY", 0));
         assertEquals(500, StripeAmounts.fromStripe(500, "JPY", 0));
-        assertEquals(1500, StripeAmounts.toStripe(1500, "UGX", 0));
         assertEquals(1500, StripeAmounts.toStripe(1500, "XOF", 0));
     }
 
@@ -70,6 +69,16 @@ class StripeAmountsTest {
         assertEquals(150000, StripeAmounts.toStripe(1500, "ISK", 0));
         assertEquals(1500, StripeAmounts.fromStripe(150000, "ISK", 0));
         assertEquals(1501, StripeAmounts.fromStripe(150050, "ISK", 0)); // rounded half up
+    }
+
+    @Test
+    void ugandanShillingIsSentWithTwoZeroDecimals() {
+        // Stripe's own example: to charge 5 UGX, send 500.
+        assertEquals(500, StripeAmounts.toStripe(5, "UGX", 0));
+        assertEquals(2, StripeAmounts.stripeExponent("UGX"));
+        assertEquals(1, StripeAmounts.quantum("UGX", 0));
+        assertEquals(5_000_000, StripeAmounts.toStripe(50_000, "ugx", 0));
+        assertEquals(50_000, StripeAmounts.fromStripe(5_000_000, "UGX", 0));
     }
 
     @Test
