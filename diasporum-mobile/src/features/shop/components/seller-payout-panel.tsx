@@ -166,7 +166,10 @@ export function SellerPayoutPanel({ earnings, settings, paymentAccount, busy, sh
       ) : settings && accounts.length === 0 && manual.length === 0 ? (
         <View style={card}>
           <ThemedText type="small" style={{ color: theme.textSecondary }}>
-            Payouts aren&apos;t available in your country yet. We&apos;ll let you know when they are.
+            {/* The backend lists no payout method; that can be the seller's country or a provider not
+                set up yet, and the app can't tell which — so say what it means, not why. */}
+            No payout method is available for your shop yet, so you can&apos;t add a payout account.
+            Until you can, buyers won&apos;t be able to order from your shop.
           </ThemedText>
         </View>
       ) : null}

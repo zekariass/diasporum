@@ -283,7 +283,10 @@ describe("Seller bank or mobile money payout", () => {
     settings = { ...SETTINGS(), availableMethods: [] };
     wire();
     await mount(<SellerManageScreen />);
-    expect(await screen.findByText(/Payouts aren't available in your country yet/)).toBeTruthy();
+    expect(await screen.findByText(/No payout method is available for your shop yet/)).toBeTruthy();
+    expect(screen.getByText(/buyers won't be able to order from your shop/)).toBeTruthy();
+    // The app can't know why nothing is offered, so it must not blame the seller's country.
+    expect(screen.queryByText(/your country/)).toBeNull();
     expect(screen.queryByText("Bank or mobile money payout")).toBeNull();
   });
 
