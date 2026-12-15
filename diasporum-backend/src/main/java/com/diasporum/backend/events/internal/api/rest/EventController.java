@@ -235,7 +235,11 @@ public class EventController {
     }
 
     private EventItem withManage(UUID viewer, EventItem item) {
-        return item.withCanManage(service.canManage(viewer, item.event()));
+        boolean manage = service.canManage(viewer, item.event());
+        return new EventItem(manage ? item.event()
+                : service.redactFor(viewer, item.event()), item.category(),
+                item.counts(), item.myRsvp(), item.saved(), manage,
+                item.soldOut(), item.communityName(), item.tickets());
     }
 
     // =================== RSVP ===================
@@ -351,7 +355,8 @@ public class EventController {
         } catch (ResponseStatusException e) {
             // event row removed mid-request — item fields stay authoritative
         }
-        return new EventDetail(item.event(), item.category(), item.counts(),
+        return new EventDetail(service.redactFor(viewer, item.event()),
+                item.category(), item.counts(),
                 item.myRsvp(), item.saved(), item.canManage(), item.soldOut(),
                 item.communityName(), item.tickets(), organizer, businessName,
                 targets, stats);

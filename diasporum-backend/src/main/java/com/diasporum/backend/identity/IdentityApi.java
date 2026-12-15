@@ -38,6 +38,14 @@ public interface IdentityApi {
      * for cross-module list enrichment (e.g. social relationship pages). */
     List<ProfileSummary> profileSummaries(Collection<UUID> profileIds);
 
+    /**
+     * Which of these users allow their city to be shown to others
+     * ({@code user_privacy_settings.show_city}; off unless they turned it on).
+     * Modules that list people must clear {@link ProfileSummary#city()} for
+     * everyone not in this set.
+     */
+    java.util.Set<UUID> usersShowingCity(Collection<UUID> profileIds);
+
     /** The user's persisted active community selection ({@code user_settings}), if set. */
     Optional<UUID> activeCommunityId(UUID profileId);
 
