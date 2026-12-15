@@ -15,16 +15,23 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
-import { formatMoney, StatusPill } from "../components/shop-ui";
+import { formatMoney, SellerShipBy, ShipmentStatusPill, StatusPill } from "../components/shop-ui";
 import { SellerReturnCard } from "../components/seller-return-card";
-import type { RateView, SellerOrderDetail, ShipmentLineInput } from "../types/shop-types";
-
-/** Items still to ship: quantity minus what earlier shipments already covered. */
-export function remainingShipmentLines(order: Pick<SellerOrderDetail, "items">): ShipmentLineInput[] {
-  return order.items
-    .map((i) => ({ orderItemId: i.id, quantity: i.quantity - (i.shippedQuantity ?? 0) }))
-    .filter((line) => line.quantity > 0);
-}
+import { manualShipmentInput } from "../utils/manual-shipment";
+import { shopActionErrorMessage } from "../utils/payment-labels";
+import {
+  awaitsBuyerConfirmation,
+  canCancelShipment,
+  hasUndispatchedItems,
+  isFailedShipment,
+  isUndeliverableShipment,
+  refundBadge,
+  remainingShipmentLines,
+  SELLER_WAITING_DETAIL,
+  SELLER_WAITING_NOTE,
+  sellerShipmentProblem,
+} from "../utils/fulfilment";
+import type { RateView, SellerOrderDetail } from "../types/shop-types";
 
 /** Seller order detail — actions gated on the backend's allowedActions. */
 export default function SellerOrderDetailScreen() {
@@ -73,11 +80,31 @@ export default function SellerOrderDetailScreen() {
       await fn();
       await load();
     } catch (cause) {
-      Alert.alert("Action failed", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      Alert.alert("Action failed", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setBusy(false);
     }
   }, [load]);
+
+  // Cancels a shipment that has no label; the backend answers with the refreshed order, so no reload.
+  const cancelShipment = useCallback((shipmentId: string) => {
+    if (!shopId || !orderId) return;
+    Alert.alert("Cancel shipment", "This shipment hasn't been handed to a carrier. Cancelling it makes its items available to ship again.", [
+      { text: "Keep shipment", style: "cancel" },
+      { text: "Cancel shipment", style: "destructive", onPress: async () => {
+        setBusy(true);
+        try {
+          setOrder(await api.cancelShipment(shopId, orderId, shipmentId));
+          setRates((current) => (current?.shipmentId === shipmentId ? null : current));
+        } catch (cause) {
+          Alert.alert("Could not cancel the shipment", shopActionErrorMessage(cause, "Try again."));
+          void load();
+        } finally {
+          setBusy(false);
+        }
+      } },
+    ]);
+  }, [api, load, shopId, orderId]);
 
   if (loading) return <LoadingScreen />;
   if (error || !order) {
@@ -94,6 +121,8 @@ export default function SellerOrderDetailScreen() {
   const allowed = new Set(order.allowedActions);
   const remaining = remainingShipmentLines(order);
   const canShip = allowed.has("CREATE_SHIPMENT") && remaining.length > 0;
+  const reshipping = canShip && order.shipments.some((s) => isFailedShipment(s.status));
+  const waitingForBuyer = awaitsBuyerConfirmation(order.status, order.shipments);
   const inputStyle = {
     borderWidth: 1, borderColor: theme.border, borderRadius: 10,
     paddingHorizontal: 12, paddingVertical: 10, color: theme.text,
@@ -114,6 +143,7 @@ export default function SellerOrderDetailScreen() {
             style={{ padding: 6 }}>
             <Ionicons name="chatbubble-ellipses-outline" size={22} color={theme.primary} />
           </Pressable>
+          {refundBadge(order.refundStatus) ? <StatusPill status={refundBadge(order.refundStatus)!} /> : null}
           <StatusPill status={order.status} />
         </View>
         <KeyboardAwareScrollView contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 40 }}>
@@ -121,6 +151,8 @@ export default function SellerOrderDetailScreen() {
             <ThemedText type="small" style={{ color: theme.textSecondary }}>
               {order.customerDisplayName}{order.shippingMethodName ? ` · ${order.shippingMethodName}` : ""}
             </ThemedText>
+            <SellerShipBy shipBy={order.shipBy} status={order.status} refundStatus={order.refundStatus}
+              unshipped={hasUndispatchedItems(order.items)} />
             {order.items.map((item) => (
               <View key={item.id} style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
                 <View style={{ flex: 1 }}>
@@ -130,6 +162,11 @@ export default function SellerOrderDetailScreen() {
                   {item.shippedQuantity > 0 ? (
                     <ThemedText type="small" style={{ color: theme.textSecondary }}>
                       {item.shippedQuantity} shipped
+                    </ThemedText>
+                  ) : null}
+                  {item.cancelledQuantity > 0 ? (
+                    <ThemedText type="small" style={{ color: theme.error }}>
+                      {item.cancelledQuantity} cancelled (not shipped in time)
                     </ThemedText>
                   ) : null}
                 </View>
@@ -170,7 +207,16 @@ export default function SellerOrderDetailScreen() {
               Ship to: {[order.shippingAddress.recipientName, order.shippingAddress.line1,
                 order.shippingAddress.line2, order.shippingAddress.city, order.shippingAddress.postalCode,
                 order.shippingAddress.countryCode].filter(Boolean).join(", ")}
+              {order.shippingAddress.phone ? `\nPhone: ${order.shippingAddress.phone}` : ""}
             </ThemedText>
+          ) : null}
+
+          {waitingForBuyer ? (
+            <View style={{ backgroundColor: theme.warningSurface, borderRadius: 12, padding: 12, gap: 4 }}
+              accessibilityRole="alert">
+              <ThemedText type="smallBold" style={{ color: theme.warning }}>{SELLER_WAITING_NOTE}</ThemedText>
+              <ThemedText type="small" style={{ color: theme.text }}>{SELLER_WAITING_DETAIL}</ThemedText>
+            </View>
           ) : null}
 
           {allowed.has("ACCEPT") || allowed.has("CANCEL") ? (
@@ -201,24 +247,27 @@ export default function SellerOrderDetailScreen() {
 
           {canShip ? (
             <View style={{ gap: 8 }}>
-              <ThemedText type="subtitle" style={{ color: theme.text }}>Ship this order</ThemedText>
+              <ThemedText type="subtitle" style={{ color: theme.text }}>
+                {reshipping ? "Ship the remaining items again" : "Ship this order"}
+              </ThemedText>
               <ThemedText type="small" style={{ color: theme.textSecondary }}>
                 Ships the remaining {remaining.reduce((n, l) => n + l.quantity, 0)} item(s).
               </ThemedText>
-              <TextInput value={carrier} onChangeText={setCarrier} placeholder="Carrier (manual shipping)"
+              <TextInput value={carrier} onChangeText={setCarrier} placeholder="Carrier or courier (required)"
+                accessibilityLabel="Carrier"
                 placeholderTextColor={theme.textMuted} style={inputStyle} />
-              <TextInput value={tracking} onChangeText={setTracking} placeholder="Tracking number"
+              <TextInput value={tracking} onChangeText={setTracking} placeholder="Tracking number (optional)"
+                accessibilityLabel="Tracking number"
                 placeholderTextColor={theme.textMuted} style={inputStyle} autoCapitalize="characters" />
+              <ThemedText type="small" style={{ color: theme.textSecondary }}>
+                Add a tracking number if you have one so the buyer can follow the parcel.
+              </ThemedText>
               <PrimaryButton label="Mark shipped (manual)" variant="secondary" loading={busy}
-                disabled={!tracking.trim()}
+                disabled={!carrier.trim()}
                 onPress={() => void act(async () => {
-                  const shipment = await api.createShipment(shopId!, orderId!, {
-                    mode: "EXTERNAL",
-                    items: remaining,
-                    packages: [],
-                    carrierName: carrier || null,
-                    trackingNumber: tracking.trim(),
-                  });
+                  const built = manualShipmentInput(carrier, tracking, remaining);
+                  if ("error" in built) throw new Error(built.error);
+                  const shipment = await api.createShipment(shopId!, orderId!, built.input);
                   await api.dispatch(shopId!, orderId!, shipment.id);
                   setTracking("");
                   setCarrier("");
@@ -291,8 +340,13 @@ export default function SellerOrderDetailScreen() {
                 <ThemedText style={{ color: theme.text, flex: 1 }}>
                   {[s.carrierName, s.serviceName, s.trackingNumber].filter(Boolean).join(" · ") || "Shipment"}
                 </ThemedText>
-                <StatusPill status={s.status} />
+                <ShipmentStatusPill status={s.status} />
               </View>
+              {sellerShipmentProblem(s.status) ? (
+                <ThemedText type="small" style={{ color: theme.error }}>
+                  {sellerShipmentProblem(s.status)}
+                </ThemedText>
+              ) : null}
               {s.items.length > 0 ? (
                 <ThemedText type="small" style={{ color: theme.textSecondary }}>
                   {s.items.map((i) => `${i.quantity} × ${i.productName}`).join(", ")}
@@ -327,6 +381,10 @@ export default function SellerOrderDetailScreen() {
                     setRates({ shipmentId: s.id, rates: await api.labelRates(shopId!, orderId!, s.id) });
                   })} />
               ) : null}
+              {canCancelShipment(s) ? (
+                <PrimaryButton label="Cancel shipment" variant="secondary" loading={busy}
+                  onPress={() => cancelShipment(s.id)} />
+              ) : null}
               {s.trackingUrl ? (
                 <Pressable onPress={() => void Linking.openURL(s.trackingUrl!)}>
                   <ThemedText type="link" style={{ color: theme.primary }}>Track shipment</ThemedText>
@@ -339,12 +397,12 @@ export default function SellerOrderDetailScreen() {
                 </ThemedText>
               ))}
               {s.providerKey !== "SHIPPO"
-                  && !["DELIVERED", "CANCELLED", "LOST", "RETURNED_TO_SENDER"].includes(s.status) ? (
+                  && s.status !== "DELIVERED" && !isUndeliverableShipment(s.status) ? (
                 trackingFor === s.id ? (
                   <View style={{ borderTopWidth: 1, borderTopColor: theme.border,
                     paddingTop: 8, gap: 8 }}>
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                      {(["IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "RETURNED", "LOST", "UPDATE"] as const)
+                      {(["IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "FAILED", "RETURNED", "LOST", "UPDATE"] as const)
                         .map((c) => (
                           <Pressable key={c} onPress={() => setTrackCode(c)}
                             style={{ borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5,

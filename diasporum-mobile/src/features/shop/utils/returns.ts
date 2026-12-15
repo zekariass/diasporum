@@ -33,12 +33,21 @@ export interface ReturnItemDraft {
   resolution: ReturnResolution;
 }
 
+/**
+ * Units of an item that can still be returned. The backend's `returnableQuantity` already leaves out
+ * cancelled units (they were never dispatched); the cap here keeps a cancelled unit out of a return
+ * even if a payload ever disagrees.
+ */
+export function returnableUnits(item: Pick<OrderItemView, "quantity" | "returnableQuantity" | "cancelledQuantity">): number {
+  return Math.max(0, Math.min(item.returnableQuantity, item.quantity - (item.cancelledQuantity ?? 0)));
+}
+
 export function initialReturnDrafts(items: OrderItemView[]): Record<string, ReturnItemDraft> {
   return Object.fromEntries(items
-    .filter((item) => item.returnableQuantity > 0)
+    .filter((item) => returnableUnits(item) > 0)
     .map((item) => [item.id, {
       selected: false,
-      quantity: item.returnableQuantity,
+      quantity: returnableUnits(item),
       resolution: "REFUND" as ReturnResolution,
     }]));
 }
@@ -66,8 +75,9 @@ export function buildReturnRequest(
   if (!reason) return null;
   const lines = items.flatMap((item) => {
     const draft = drafts[item.id];
-    if (!draft?.selected || item.returnableQuantity <= 0) return [];
-    const quantity = Math.min(Math.max(Math.floor(draft.quantity), 0), item.returnableQuantity);
+    const returnable = returnableUnits(item);
+    if (!draft?.selected || returnable <= 0) return [];
+    const quantity = Math.min(Math.max(Math.floor(draft.quantity), 0), returnable);
     if (quantity <= 0) return [];
     return [{ orderItemId: item.id, quantity, resolution: draft.resolution }];
   });

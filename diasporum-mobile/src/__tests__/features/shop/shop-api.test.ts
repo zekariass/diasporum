@@ -19,6 +19,14 @@ describe("shop api — new endpoints", () => {
       "/api/v1/shop/me/seller-orders/so-1/confirm-delivery", {}, auth);
   });
 
+  it("cancels the unshipped part of a seller order with no body, and cancels a label-less shipment", async () => {
+    await api.cancelUnshipped("so-1");
+    expect(client.post).toHaveBeenCalledWith("/api/v1/shop/me/seller-orders/so-1/cancel", {}, auth);
+    await api.cancelShipment("shop-1", "so-1", "sh-1");
+    expect(client.post).toHaveBeenCalledWith(
+      "/api/v1/shop/seller/shops/shop-1/orders/so-1/shipments/sh-1/cancel", {}, auth);
+  });
+
   it("pages the buyer's returns with cursor and size", async () => {
     await api.myReturns();
     expect(client.get).toHaveBeenCalledWith("/api/v1/shop/me/returns", auth);
@@ -117,5 +125,24 @@ describe("shop api — buyer cases and community targeting", () => {
       "/api/v1/shop/products?marketCountryId=gb&communityId=comm-1&size=20", auth);
     await api.search({ marketCountryId: "gb" });
     expect(client.get).toHaveBeenLastCalledWith("/api/v1/shop/products?marketCountryId=gb&size=20", auth);
+  });
+});
+
+describe("shop api — payer country and manual payouts", () => {
+  it("places an order with the option and payer country the quote used", async () => {
+    await api.place("q-1", "opt-1", "GB");
+    expect(client.post).toHaveBeenCalledWith(
+      "/api/v1/shop/me/checkout/q-1/place", { paymentOptionKey: "opt-1", payerCountry: "GB" }, auth);
+    await api.place("q-2");
+    expect(client.post).toHaveBeenLastCalledWith("/api/v1/shop/me/checkout/q-2/place", {}, auth);
+  });
+
+  it("registers a manual payout account with the details in the body", async () => {
+    const body = {
+      destinationType: "BANK_ACCOUNT", providerKey: "MANUAL_PAYOUT", currencyCode: "ETB",
+      bankName: "Commercial Bank", accountHolderName: "Sara T", accountNumber: "1000123456789",
+    };
+    await api.registerPayoutAccount("shop-1", body);
+    expect(client.post).toHaveBeenCalledWith("/api/v1/shop/seller/shops/shop-1/payout-accounts", body, auth);
   });
 });

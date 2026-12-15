@@ -21,9 +21,17 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { TextStyles } from "@/shared/theme/text-styles";
 import type { Money, ProductCard } from "../types/shop-types";
+import { shipByNote } from "../utils/fulfilment";
+import { currencyExponent } from "../utils/money-input";
 import { StaticColors } from '@/constants/theme';
 
 // ------------------------------------------------------------------ money
+
+/** Formats a bare minor-unit amount using the currency's own exponent (JPY 0, KWD 3, …). */
+export function formatMinorIn(amountMinor: number, currencyCode: string | null | undefined): string {
+  const code = currencyCode?.trim() ?? "";
+  return formatMoney({ amountMinor, currencyCode: code, exponent: currencyExponent(code) });
+}
 
 export function formatMoney(money: Money | null | undefined): string {
   if (!money) return "—";
@@ -95,33 +103,43 @@ const STATUS_LABELS: Record<string, string> = {
   PARTIALLY_RETURNED: "Partly returned",
   PARTIALLY_REFUNDED: "Partly refunded",
   CANCEL_REQUESTED: "Cancel requested",
+  RETURNED_TO_SENDER: "Returned to sender",
+  LOST: "Lost in transit",
   AWAITING_RETURN: "Awaiting return",
   RETURN_IN_TRANSIT: "Return in transit",
   // buyer cases
   NEEDS_RESPONSE: "Needs response",
   UNDER_REVIEW: "Under review",
+  // payout accounts
+  PENDING_VERIFICATION: "Waiting for verification",
+  VERIFIED: "Verified",
 };
 
 export function statusLabel(status: string): string {
   return STATUS_LABELS[status] ?? status.replaceAll("_", " ").toLowerCase();
 }
 
-export function StatusPill({ status }: { status: string }) {
+/** Pill for a shipment: "failed" on its own reads as a payment problem, so say what failed. */
+export function ShipmentStatusPill({ status }: { status: string }) {
+  return <StatusPill status={status} label={status === "FAILED" ? "Delivery failed" : undefined} />;
+}
+
+export function StatusPill({ status, label }: { status: string; label?: string }) {
   const theme = useTheme();
   const tone = ((): { bg: ColorValue; fg: ColorValue } => {
     switch (status) {
       case "ACTIVE": case "PUBLISHED": case "PAID": case "DELIVERED": case "SUCCEEDED":
-      case "APPROVED": case "COMPLETED": case "FULFILLED": case "REFUNDED":
+      case "APPROVED": case "COMPLETED": case "FULFILLED": case "REFUNDED": case "VERIFIED":
         return { bg: theme.successSurface, fg: theme.success };
       case "PENDING_REVIEW": case "PROCESSING": case "ACCEPTED": case "IN_TRANSIT":
       case "OUT_FOR_DELIVERY": case "PAYMENT_PENDING": case "PENDING": case "REQUESTED":
       case "DISPATCHED": case "PARTIALLY_FULFILLED": case "RETURN_REQUESTED":
       case "LABEL_PENDING": case "READY_TO_DISPATCH": case "PARTIALLY_DISPATCHED":
       case "CANCEL_REQUESTED": case "AWAITING_RETURN": case "RETURN_IN_TRANSIT":
-      case "NEEDS_RESPONSE": case "UNDER_REVIEW":
+      case "NEEDS_RESPONSE": case "UNDER_REVIEW": case "PARTIALLY_REFUNDED": case "PENDING_VERIFICATION":
         return { bg: theme.warningSurface, fg: theme.warning };
       case "REJECTED": case "SUSPENDED": case "CANCELLED": case "FAILED":
-      case "PAYMENT_FAILED": case "RETURNED_TO_SENDER":
+      case "PAYMENT_FAILED": case "RETURNED_TO_SENDER": case "LOST":
         return { bg: theme.errorSurface, fg: theme.error };
       default:
         return { bg: theme.backgroundElement, fg: theme.textSecondary };
@@ -130,9 +148,31 @@ export function StatusPill({ status }: { status: string }) {
   return (
     <View style={[styles.pill, { backgroundColor: tone.bg }]}>
       <Text style={[styles.pillText, { color: tone.fg }]}>
-        {statusLabel(status)}
+        {label ?? statusLabel(status)}
       </Text>
     </View>
+  );
+}
+
+/**
+ * Seller-side "Ship by 20 Dec" line for an order still waiting to be dispatched. An overdue date is shown
+ * in the error colour. Nothing is shown once the order is shipped, cancelled or fully refunded
+ * (`unshipped` false = every item is dispatched or cancelled; undefined = unknown, e.g. in a list row).
+ */
+export function SellerShipBy({ shipBy, status, refundStatus, unshipped }: {
+  shipBy: string | null | undefined;
+  status: string;
+  refundStatus?: string | null;
+  unshipped?: boolean;
+}) {
+  const theme = useTheme();
+  const note = refundStatus === "REFUNDED" ? null : shipByNote(shipBy, status, unshipped);
+  if (!note) return null;
+  return (
+    <ThemedText type={note.overdue ? "smallBold" : "small"}
+      style={{ color: note.overdue ? theme.error : theme.textSecondary }}>
+      {note.text}
+    </ThemedText>
   );
 }
 
@@ -364,6 +404,14 @@ export function ShopEmpty({
       ) : null}
       {action}
     </ThemedView>
+  );
+}
+
+/** Calm stand-in when the Shop is switched off for the viewer's active community (not an error). */
+export function ShopUnavailableState() {
+  return (
+    <ShopEmpty icon="storefront-outline" title="Shop isn't available in this community"
+      message="The marketplace isn't open for your current community. Switch community to browse it — your orders and seller tools still work." />
   );
 }
 

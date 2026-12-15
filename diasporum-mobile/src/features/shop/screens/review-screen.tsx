@@ -9,7 +9,7 @@ import { PrimaryButton } from "@/shared/components/primary-button";
 import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scroll-view";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { ApiError } from "@/core/api/api-error";
+import { shopActionErrorMessage } from "../utils/payment-labels";
 import { createShopApi } from "../services/shop-api";
 
 /**
@@ -42,7 +42,7 @@ export default function ReviewScreen() {
       }
       router.back();
     } catch (cause) {
-      Alert.alert("Review failed", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      Alert.alert("Review failed", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setBusy(false);
     }

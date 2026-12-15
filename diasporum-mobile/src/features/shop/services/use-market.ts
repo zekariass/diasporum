@@ -1,22 +1,44 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useSession } from "@/core/session/session-provider";
 import { createShopApi } from "./shop-api";
+import { getChosenMarket, setChosenMarket, subscribeChosenMarket } from "./market-preference";
 import type { Market } from "../types/shop-types";
 
+const isBrowsable = (m: Market) => m.marketStatus === "ACTIVE" || m.marketStatus === "BROWSING_ONLY";
+
 /**
- * Resolves the buyer's marketplace: loads enabled markets once and picks the
- * profile's current country when it is an ACTIVE/BROWSING market, else the
- * first ACTIVE market. The selection can be overridden for a country picker.
+ * Picks the market to show: the buyer's saved choice, else the profile's country when it is an open
+ * market, else the first ACTIVE one. Pure so it can be tested without React.
  */
-export function useMarket() {
+export function pickMarket(
+  markets: readonly Market[],
+  chosenCountryId: string | null,
+  profileCountryId: string | null | undefined,
+): Market | null {
+  const browsable = markets.filter(isBrowsable);
+  if (!browsable.length) return null;
+  return (chosenCountryId ? browsable.find((m) => m.countryId === chosenCountryId) : undefined)
+    ?? (profileCountryId ? browsable.find((m) => m.countryId === profileCountryId) : undefined)
+    ?? browsable.find((m) => m.marketStatus === "ACTIVE")
+    ?? browsable[0];
+}
+
+/**
+ * Resolves the buyer's marketplace: loads enabled markets once and picks one (see pickMarket). The
+ * choice made with `selectMarket` is remembered on the device. `enabled: false` skips the request
+ * for screens that were handed an explicit market.
+ */
+export function useMarket(options: { enabled?: boolean } = {}) {
+  const enabled = options.enabled ?? true;
   const { apiClient, session } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
   const [markets, setMarkets] = useState<Market[]>([]);
-  const [overrideId, setOverrideId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<string | null>(null);
+  const chosenId = useSyncExternalStore(subscribeChosenMarket, getChosenMarket, getChosenMarket);
 
   const load = useCallback(async () => {
+    setLoading(true);
     try {
       setMarkets(await api.markets());
       setError(null);
@@ -28,29 +50,40 @@ export function useMarket() {
   }, [api]);
 
   useEffect(() => {
+    if (!enabled) return;
     queueMicrotask(() => void load());
-  }, [load]);
+  }, [enabled, load]);
 
-  const market = useMemo(() => {
-    const browsable = markets.filter((m) =>
-      m.marketStatus === "ACTIVE" || m.marketStatus === "BROWSING_ONLY");
-    if (!browsable.length) return null;
-    const profileCountry = session?.profile?.currentCountryId ?? session?.profile?.originCountryId;
-    if (overrideId) {
-      const chosen = browsable.find((m) => m.countryId === overrideId);
-      if (chosen) return chosen;
-    }
-    return browsable.find((m) => m.countryId === profileCountry)
-        ?? browsable.find((m) => m.marketStatus === "ACTIVE")
-        ?? browsable[0];
-  }, [markets, overrideId, session?.profile]);
+  const profileCountry = session?.profile?.currentCountryId ?? session?.profile?.originCountryId;
+  const market = useMemo(
+    () => pickMarket(markets, chosenId, profileCountry),
+    [markets, chosenId, profileCountry],
+  );
+
+  const browsable = useMemo(() => markets.filter(isBrowsable), [markets]);
 
   return {
     market,
-    markets: markets.filter((m) => m.marketStatus === "ACTIVE" || m.marketStatus === "BROWSING_ONLY"),
-    selectMarket: setOverrideId,
-    loading,
+    markets: browsable,
+    selectMarket: setChosenMarket,
+    loading: enabled && loading,
     error,
     reload: load,
+  };
+}
+
+/**
+ * The market a deep link names (`?market=`), or — when it names none, e.g. a sponsored product link —
+ * the buyer's current market. `loading` is true only while that fallback is still being worked out.
+ */
+export function useResolvedMarketId(explicit?: string | null) {
+  // Older links were built as ?market=undefined when no market had loaded; treat those as absent.
+  const named = explicit && explicit !== "undefined" && explicit !== "null" ? explicit : null;
+  const { market, loading, error, reload } = useMarket({ enabled: !named });
+  return {
+    marketId: named || market?.countryId || null,
+    loading: !named && loading,
+    error: named ? null : error,
+    reload,
   };
 }

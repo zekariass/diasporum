@@ -12,10 +12,12 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
-import { Chip, formatMoney, ShopEmpty, StatusPill } from "../components/shop-ui";
+import { Chip, formatMoney, SellerShipBy, ShopEmpty, StatusPill } from "../components/shop-ui";
+import { refundBadge } from "../utils/fulfilment";
 import type { SellerOrderSummary } from "../types/shop-types";
 
-// Mirrors SellerOrderService.FILTERS.
+// Mirrors SellerOrderService.FILTERS. PARTIALLY_REFUNDED / REFUNDED are still sent as `filter`, but the
+// backend matches them against the order's refundStatus (the fulfilment status never carries them any more).
 export const SELLER_ORDER_FILTERS = [
   { key: "ALL", label: "All" },
   { key: "PLACED", label: "New" },
@@ -117,11 +119,15 @@ export default function SellerOrdersScreen() {
                   <ThemedText type="smallBold" style={{ color: theme.text }}>
                     {o.sellerOrderNumber}
                   </ThemedText>
-                  <StatusPill status={o.status} />
+                  <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+                    {refundBadge(o.refundStatus) ? <StatusPill status={refundBadge(o.refundStatus)!} /> : null}
+                    <StatusPill status={o.status} />
+                  </View>
                 </View>
                 <ThemedText type="small" style={{ color: theme.textSecondary }}>
                   {o.itemCount} item{o.itemCount === 1 ? "" : "s"} · {o.customerDisplayName}
                 </ThemedText>
+                <SellerShipBy shipBy={o.shipBy} status={o.status} refundStatus={o.refundStatus} />
                 <ThemedText style={{ color: theme.text }}>{formatMoney(o.total)}</ThemedText>
               </Pressable>
             )}

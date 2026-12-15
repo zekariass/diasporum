@@ -27,6 +27,7 @@ import type {
   ProductDetail,
   ProductInput,
   QuoteRequest,
+  RegisterPayoutAccountInput,
   RateView,
   ReportCreated,
   ReportInput,
@@ -153,10 +154,13 @@ export function createShopApi(client: ApiClient) {
 
     // ------------------------------ checkout / orders
     quote: (request: QuoteRequest) => client.post<CheckoutQuote>(`${ME}/checkout/quote`, request, auth),
-    /** `paymentOptionKey` comes from `CheckoutQuote.paymentMethods[].optionKey`. */
-    place: (sessionId: string, paymentOptionKey?: string) =>
+    /**
+     * `paymentOptionKey` comes from `CheckoutQuote.paymentMethods[].optionKey`; `payerCountry` is the
+     * quote's `payerCountry` (a different one is refused with CHECKOUT_PAYER_COUNTRY_CHANGED).
+     */
+    place: (sessionId: string, paymentOptionKey?: string, payerCountry?: string) =>
       client.post<PlacedOrder>(`${ME}/checkout/${sessionId}/place`,
-        paymentOptionKey ? { paymentOptionKey } : {}, auth),
+        { ...(paymentOptionKey ? { paymentOptionKey } : {}), ...(payerCountry ? { payerCountry } : {}) }, auth),
     orders: (filter?: string, cursor?: string) =>
       client.get<Page<OrderSummary>>(`${ME}/orders${query([
         ["filter", filter], ["cursor", cursor],
@@ -172,6 +176,13 @@ export function createShopApi(client: ApiClient) {
     /** Buyer confirms receipt of a dispatched seller order. 409 DELIVERY_NOT_CONFIRMABLE. */
     confirmDelivery: (sellerOrderId: string) =>
       client.post<OrderDetail>(`${ME}/seller-orders/${sellerOrderId}/confirm-delivery`, {}, auth),
+    /**
+     * Buyer cancels what the seller has not dispatched once the ship-by date has passed
+     * (`SellerOrderView.canCancelUnshipped`); the unshipped items are refunded. No body.
+     * 404 SELLER_ORDER_NOT_FOUND; 409 SELLER_ORDER_NOT_CANCELLABLE / NOTHING_TO_CANCEL.
+     */
+    cancelUnshipped: (sellerOrderId: string) =>
+      client.post<OrderDetail>(`${ME}/seller-orders/${sellerOrderId}/cancel`, {}, auth),
     // Buyer cases — escalate a problem with one seller order to the marketplace.
     /** 201 BuyerCaseView; 409 CASE_ALREADY_OPEN / CASE_WINDOW_CLOSED / CASE_NOT_ALLOWED_FOR_ORDER. */
     openCase: (sellerOrderId: string, body: OpenCaseInput) =>
@@ -328,6 +339,13 @@ export function createShopApi(client: ApiClient) {
     voidLabel: (shopId: string, sellerOrderId: string, shipmentId: string) =>
       client.delete<Shipment>(
         `${SELLER}/shops/${shopId}/orders/${sellerOrderId}/shipments/${shipmentId}/label`, auth),
+    /**
+     * Cancels a shipment that has no label (LABEL_PENDING / READY_TO_DISPATCH); its items can be shipped again.
+     * 409 LABEL_VOID_REQUIRED / SHIPMENT_NOT_CANCELLABLE / LABEL_PURCHASE_IN_PROGRESS / SHIPPING_PROVIDER_UNAVAILABLE.
+     */
+    cancelShipment: (shopId: string, sellerOrderId: string, shipmentId: string) =>
+      client.post<SellerOrderDetail>(
+        `${SELLER}/shops/${shopId}/orders/${sellerOrderId}/shipments/${shipmentId}/cancel`, {}, auth),
     dispatch: (shopId: string, sellerOrderId: string, shipmentId: string) =>
       client.post<SellerOrderDetail>(
         `${SELLER}/shops/${shopId}/orders/${sellerOrderId}/shipments/${shipmentId}/dispatch`, {}, auth),
@@ -364,7 +382,7 @@ export function createShopApi(client: ApiClient) {
     // Payout settings — methods and eligibility are decided by the backend for the seller's verified country.
     payoutSettings: (shopId: string) =>
       client.get<PayoutSettings>(`${SELLER}/shops/${shopId}/payout-settings`, auth),
-    registerPayoutAccount: (shopId: string, body: { destinationType: string; providerKey: string; currencyCode: string }) =>
+    registerPayoutAccount: (shopId: string, body: RegisterPayoutAccountInput) =>
       client.post<PayoutSettings>(`${SELLER}/shops/${shopId}/payout-accounts`, body, auth),
     setDefaultPayoutAccount: (shopId: string, accountId: string) =>
       client.post<PayoutSettings>(`${SELLER}/shops/${shopId}/payout-accounts/${accountId}/default`, {}, auth),

@@ -77,6 +77,10 @@ export interface ProductCard {
   favourited: boolean;
   available: boolean;
   publishedAt: string;
+  /** Can be bought now. Absent on older backends. */
+  purchasable?: boolean;
+  /** Why not: SELLER_NOT_PAYABLE (shop can't take orders yet) or OUT_OF_STOCK. Absent on older backends. */
+  unavailableReason?: string | null;
 }
 
 export interface SearchFilters {
@@ -198,6 +202,9 @@ export interface ShopDetail {
   productCount: number;
   publishedAt: string | null;
   communities: ShopCommunityView[];
+  /** False with `unavailableReason` SELLER_NOT_PAYABLE: visible, but orders can't be taken yet. Absent on older backends. */
+  purchasable?: boolean;
+  unavailableReason?: string | null;
 }
 
 /** A community the shop markets to; `home` = the shop's own community. */
@@ -312,7 +319,7 @@ export interface AddressView {
   line2: string | null;
   city: string;
   region: string | null;
-  postalCode: string;
+  postalCode: string | null;
   formatted: string;
 }
 
@@ -322,7 +329,7 @@ export interface AddressInput {
   line2?: string | null;
   city: string;
   region?: string | null;
-  postalCode: string;
+  postalCode?: string | null;
 }
 
 export interface ShippingProfile {
@@ -559,6 +566,7 @@ export interface CartItem {
   unitPrice: Money;
   lineTotal: Money;
   availableQuantity: number;
+  /** e.g. OUT_OF_STOCK, SELLER_NOT_PAYABLE (the shop can't take orders yet; remove it to check out). */
   issue: string | null;
 }
 
@@ -652,6 +660,11 @@ export interface CheckoutQuote {
    * (market, buyer country, currency, amount, every seller's payout route). Render only these.
    */
   paymentMethods: PaymentMethodOption[];
+  /**
+   * ISO2 of the country the buyer is paying from (what decides the payment methods offered). Defaults
+   * to the profile country, then the delivery country. Absent on older backends.
+   */
+  payerCountry?: string | null;
 }
 
 export interface PaymentMethodOption {
@@ -670,6 +683,8 @@ export interface QuoteRequest {
   phone?: string;
   shippingSelections?: Record<string, string>;
   discountCodes?: string[];
+  /** ISO2 of the country the card is from; omit to let the backend default it. */
+  payerCountry?: string;
 }
 
 export interface PlacedOrder {
@@ -754,9 +769,22 @@ export interface OrderItemView {
   imageMediaId: string | null;
   imageUrl: string | null;
   reviewed: boolean;
+  /** Units that can still be returned (never includes cancelled units). */
   returnableQuantity: number;
+  /**
+   * Units in a dispatched shipment (a purchased label or a seller-managed parcel handed over). Label-pending,
+   * failed, lost, returned-to-sender and cancelled shipments do not count.
+   */
   shippedQuantity: number;
+  /** Units cancelled because the seller did not ship by the ship-by date. */
+  cancelledQuantity: number;
 }
+
+/**
+ * Refund state of a seller order. The fulfilment `status` is never PARTIALLY_REFUNDED / REFUNDED any more
+ * (older payloads may still carry them, so the display stays tolerant).
+ */
+export type RefundStatus = "NONE" | "PARTIALLY_REFUNDED" | "REFUNDED";
 
 export interface RefundView {
   id: string;
@@ -823,6 +851,11 @@ export interface SellerOrderView {
   canOpenCase: boolean;
   /** The buyer's currently open case on this seller order, if any. */
   openCaseId: string | null;
+  /** ISO instant the seller must ship by; null for orders without a deadline (unpaid, or already closed out). */
+  shipBy: string | null;
+  /** True once the ship-by date has passed and some items are still undispatched: the buyer may cancel them. */
+  canCancelUnshipped: boolean;
+  refundStatus: RefundStatus;
 }
 
 // ------------------------------------------------------------------ buyer cases
@@ -873,7 +906,7 @@ export interface OrderAddress {
   line2: string | null;
   city: string;
   region: string | null;
-  postalCode: string;
+  postalCode: string | null;
   countryCode: string;
   phone: string | null;
 }
@@ -903,6 +936,9 @@ export interface SellerOrderSummary {
   itemCount: number;
   customerDisplayName: string;
   createdAt: string;
+  /** ISO instant the order must be shipped by; null when there is no deadline. */
+  shipBy: string | null;
+  refundStatus: RefundStatus;
 }
 
 export interface SellerOrderDetail {
@@ -928,6 +964,8 @@ export interface SellerOrderDetail {
   returns: ReturnRequestView[];
   allowedActions: string[];
   createdAt: string;
+  shipBy: string | null;
+  refundStatus: RefundStatus;
 }
 
 export interface ShipmentLineInput {
@@ -1016,8 +1054,10 @@ export interface DiscountCode {
   id: string;
   shopId: string;
   code: string;
+  /** PERCENTAGE | FIXED_AMOUNT | FREE_SHIPPING. */
   discountType: string;
-  discountValue: number;
+  /** Percent for PERCENTAGE, currency minor units for FIXED_AMOUNT, null for FREE_SHIPPING. */
+  discountValue: number | null;
   currencyCode: string | null;
   minimumOrderAmountMinor: number | null;
   totalUsageLimit: number | null;
@@ -1031,7 +1071,8 @@ export interface DiscountCode {
 export interface DiscountCodeInput {
   code: string;
   discountType: string;
-  discountValue: number;
+  /** Omitted/null for FREE_SHIPPING (the backend rejects a value there). */
+  discountValue: number | null;
   currencyCode?: string | null;
   minimumOrderAmountMinor?: number | null;
   totalUsageLimit?: number | null;
@@ -1113,6 +1154,20 @@ export interface PayoutMethod {
   providerKey: string;
   providerDisplayName: string;
   currencyCode: string;
+}
+
+/**
+ * POST /seller/shops/{id}/payout-accounts. The manual rail (`providerKey` MANUAL_PAYOUT) carries the
+ * bank or mobile money details; other rails send only the first three fields.
+ */
+export interface RegisterPayoutAccountInput {
+  destinationType: string;
+  providerKey: string;
+  currencyCode: string;
+  bankName?: string;
+  accountHolderName?: string;
+  accountNumber?: string;
+  mobileMoneyNumber?: string;
 }
 
 export interface PayoutAccount {

@@ -15,16 +15,23 @@ import {
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { useSession } from "@/core/session/session-provider";
+import { CountrySelectField } from "@/features/onboarding/components/country-select-field";
+import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
+import type { CountryView } from "@/features/communities/types/community-types";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { openOrderPayment } from "../services/payment-session";
 import { formatMoney, ShopEmpty } from "../components/shop-ui";
 import type { AddressView, CheckoutQuote } from "../types/shop-types";
-import { checkoutIssueMessage, paymentMethodLabel } from "../utils/payment-labels";
+import { checkoutErrorMessage, checkoutIssueMessage, paymentMethodLabel } from "../utils/payment-labels";
+import { useResolvedMarketId } from "../services/use-market";
+import { parsePhone } from "../utils/phone";
 
 export default function CheckoutScreen() {
-  const { market, code: cartCode } = useLocalSearchParams<{ market?: string; code?: string }>();
+  const { market: marketParam, code: cartCode } = useLocalSearchParams<{ market?: string; code?: string }>();
+  // A missing ?market= falls back to the buyer's own market.
+  const { marketId: market } = useResolvedMarketId(marketParam);
   const router = useRouter();
   const theme = useTheme();
   const { apiClient, session } = useSession();
@@ -36,6 +43,11 @@ export default function CheckoutScreen() {
   const [form, setForm] = useState({ line1: "", line2: "", city: "", region: "", postalCode: "" });
   // The backend needs a recipient on every quote, saved address or not.
   const [recipient, setRecipient] = useState(session?.profile?.displayName ?? "");
+  // Optional, but couriers may call it. Sent as E.164 with the quote.
+  const [phone, setPhone] = useState("");
+  const parsedPhone = parsePhone(phone);
+  const phoneError = "error" in parsedPhone ? parsedPhone.error : null;
+  const phoneValue = "phone" in parsedPhone ? parsedPhone.phone : null;
   const [quote, setQuote] = useState<CheckoutQuote | null>(null);
   const [selections, setSelections] = useState<Record<string, string>>({});
   const [discountCode, setDiscountCode] = useState("");
@@ -46,6 +58,16 @@ export default function CheckoutScreen() {
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [paymentOptionKey, setPaymentOptionKey] = useState<string | null>(null);
+  // "Paying from": the country the card is from, which decides the payment methods. Null = let the
+  // backend default it (profile country, then the delivery country); the quote says what it used.
+  const [payerCountry, setPayerCountry] = useState<string | null>(null);
+  const [countries, setCountries] = useState<CountryView[]>([]);
+  const [countriesLoading, setCountriesLoading] = useState(true);
+  const [countriesError, setCountriesError] = useState<string | null>(null);
+  const taxonomy = useMemo(() => createTaxonomyApi(apiClient), [apiClient]);
+  const payerIso2 = payerCountry ?? quote?.payerCountry ?? null;
+  const payerCountryId = payerIso2
+    ? countries.find((c) => c.iso2.toUpperCase() === payerIso2.toUpperCase())?.id ?? null : null;
   // Only methods the backend returned for this quote can be selected; a stale choice falls back to the first.
   const selectedPayment = quote?.paymentMethods.find((m) => m.optionKey === paymentOptionKey)
     ?? quote?.paymentMethods[0] ?? null;
@@ -65,20 +87,42 @@ export default function CheckoutScreen() {
 
   useEffect(() => { queueMicrotask(() => void load()); }, [load]);
 
-  const requote = useCallback(async (nextAddressId: string | null, nextSelections?: Record<string, string>, codes?: string[]) => {
+  const loadCountries = useCallback(async () => {
+    setCountriesLoading(true);
+    setCountriesError(null);
+    try {
+      setCountries((await taxonomy.countries({ active: true })).items);
+    } catch (cause) {
+      setCountriesError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load countries.");
+    } finally {
+      setCountriesLoading(false);
+    }
+  }, [taxonomy]);
+
+  useEffect(() => { queueMicrotask(() => void loadCountries()); }, [loadCountries]);
+
+  const requote = useCallback(async (
+    nextAddressId: string | null,
+    nextSelections?: Record<string, string>,
+    codes?: string[],
+    nextPayerCountry?: string | null,
+  ) => {
     if (!market || !nextAddressId) return;
-    if (!recipient.trim()) {
+    if (!recipient.trim() || phoneError) {
       setQuote(null);
       setError(null);
       return;
     }
     setQuoting(true);
     const used = codes ?? appliedCodes;
+    const payer = nextPayerCountry === undefined ? payerCountry : nextPayerCountry;
     const price = (discountCodes: string[]) => api.quote({
       marketCountryId: market, shippingAddressId: nextAddressId,
       recipientName: recipient.trim(),
+      ...(phoneValue ? { phone: phoneValue } : {}),
       shippingSelections: nextSelections ?? selections,
       discountCodes,
+      ...(payer ? { payerCountry: payer } : {}),
     });
     try {
       try {
@@ -96,20 +140,26 @@ export default function CheckoutScreen() {
       setError(null);
     } catch (cause) {
       setQuote(null);
-      setError(ApiError.isApiError(cause) ? cause.userMessage : "Could not price your order.");
+      const fallback = ApiError.isApiError(cause) ? cause.userMessage : "Could not price your order.";
+      setError(checkoutErrorMessage(ApiError.isApiError(cause) ? cause.backendCode : null, fallback));
     } finally {
       setQuoting(false);
     }
-  }, [api, market, recipient, selections, appliedCodes]);
+  }, [api, market, recipient, phoneValue, phoneError, selections, appliedCodes, payerCountry]);
 
   useEffect(() => { queueMicrotask(() => { if (addressId) void requote(addressId); }); }, [addressId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveAddress = useCallback(async () => {
-    if (!market || !form.line1 || !form.city || !form.postalCode) return;
+    // Street and city are required; many countries have no postcode, so it is optional.
+    if (!market || !form.line1.trim() || !form.city.trim()) {
+      Alert.alert("Address", "Add the street and city. Add a postcode if your area uses one.");
+      return;
+    }
     try {
       const created = await api.createAddress({
-        countryId: market, line1: form.line1, line2: form.line2 || null,
-        city: form.city, region: form.region || null, postalCode: form.postalCode,
+        countryId: market, line1: form.line1.trim(), line2: form.line2.trim() || null,
+        city: form.city.trim(), region: form.region.trim() || null,
+        postalCode: form.postalCode.trim() || null,
       });
       setAddresses((list) => [...list, created]);
       setAddressId(created.id);
@@ -128,11 +178,22 @@ export default function CheckoutScreen() {
     void requote(addressId, selections, next);
   }, [discountCode, appliedCodes, addressId, selections, requote]);
 
+  const choosePayerCountry = useCallback((countryId: string) => {
+    const iso2 = countries.find((c) => c.id === countryId)?.iso2.toUpperCase();
+    if (!iso2 || iso2 === payerIso2?.toUpperCase()) return;
+    setPayerCountry(iso2);
+    // The payment methods depend on this country, so price the order again with it.
+    setPaymentOptionKey(null);
+    void requote(addressId, undefined, undefined, iso2);
+  }, [countries, payerIso2, addressId, requote]);
+
   const placeOrder = useCallback(async () => {
     if (!market || !addressId || !quote || !selectedPayment) return;
     setPlacing(true);
     try {
-      const placed = await api.place(quote.checkoutSessionId, selectedPayment.optionKey);
+      // Pay from the same country the quote used; a different one is refused (CHECKOUT_PAYER_COUNTRY_CHANGED).
+      const placed = await api.place(quote.checkoutSessionId, selectedPayment.optionKey,
+        quote.payerCountry ?? undefined);
       let outcome: "success" | "cancelled" | null = null;
       if (placed.paymentUrl) {
         try {
@@ -145,11 +206,18 @@ export default function CheckoutScreen() {
       // Whatever the browser result, land on the order — it refetches and shows payment state.
       router.replace(`/(app)/shop/orders/${placed.orderId}${outcome ? `?payment=${outcome}` : ""}` as never);
     } catch (cause) {
-      Alert.alert("Order failed", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      const code = ApiError.isApiError(cause) ? cause.backendCode : null;
+      Alert.alert("Order failed", checkoutErrorMessage(
+        code,
+        ApiError.isApiError(cause) ? cause.userMessage : "Try again.",
+        quote.groups.map((g) => g.shopName),
+      ));
+      // The quote no longer matches the payer country: price it again so the options are current.
+      if (code === "CHECKOUT_PAYER_COUNTRY_CHANGED") void requote(addressId);
     } finally {
       setPlacing(false);
     }
-  }, [api, market, addressId, quote, selectedPayment, router]);
+  }, [api, market, addressId, quote, selectedPayment, router, requote]);
 
   if (loading) return <LoadingScreen />;
 
@@ -201,7 +269,7 @@ export default function CheckoutScreen() {
                   <TextInput key={key} value={form[key]}
                     onChangeText={(v) => setForm((f) => ({ ...f, [key]: v }))}
                     placeholder={key === "line2" ? "Address line 2 (optional)"
-                      : { line1: "Address line 1", city: "City", region: "Region/state", postalCode: "Postal code" }[key]}
+                      : { line1: "Address line 1", city: "City", region: "Region/state", postalCode: "Postcode (if any)" }[key]}
                     placeholderTextColor={theme.textMuted} style={inputStyle} />
                 ))}
                 <PrimaryButton label="Save address" onPress={() => void saveAddress()} />
@@ -225,6 +293,36 @@ export default function CheckoutScreen() {
                 Add the recipient’s name to price your order.
               </ThemedText>
             ) : null}
+          </View>
+
+          <View style={{ gap: 8 }}>
+            <ThemedText type="smallBold" style={{ color: theme.text }}>Phone number (optional)</ThemedText>
+            <TextInput value={phone} onChangeText={setPhone}
+              onEndEditing={() => { if (addressId) void requote(addressId); }}
+              placeholder="+44 7700 900123" placeholderTextColor={theme.textMuted}
+              keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel"
+              maxLength={24} accessibilityLabel="Phone number" style={inputStyle} />
+            <ThemedText type="small" style={{ color: phoneError ? theme.error : theme.textSecondary }}>
+              {phoneError ?? "Couriers may call this number if there is a problem delivering."}
+            </ThemedText>
+          </View>
+
+          <View style={{ gap: 6 }}>
+            <CountrySelectField
+              caption="Paying from"
+              placeholder="Choose the country your card is from"
+              sheetSubtitle="Decides which payment methods you can use"
+              icon="card-outline"
+              countries={countries}
+              value={payerCountryId}
+              onChange={choosePayerCountry}
+              loading={countriesLoading}
+              loadError={countriesError}
+              onRetry={() => void loadCountries()}
+            />
+            <ThemedText type="small" style={{ color: theme.textSecondary }}>
+              Paying from another country? Choose where your card is from.
+            </ThemedText>
           </View>
 
           {error ? <ErrorState message={error} onRetry={() => addressId && void requote(addressId)} /> : null}
@@ -368,7 +466,7 @@ export default function CheckoutScreen() {
                   )}
                 </View>
               ) : null}
-              {Array.from(new Set(quote.blockingIssues.map(checkoutIssueMessage))).map((issue) => (
+              {Array.from(new Set(quote.blockingIssues.map((issue) => checkoutIssueMessage(issue, quote.groups.map((g) => g.shopName))))).map((issue) => (
                 <ThemedText key={issue} type="small" style={{ color: theme.error }}>• {issue}</ThemedText>
               ))}
             </>

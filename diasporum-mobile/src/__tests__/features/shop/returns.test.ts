@@ -1,13 +1,13 @@
-import { buildReturnRequest, initialReturnDrafts } from "@/features/shop/utils/returns";
+import { buildReturnRequest, initialReturnDrafts, returnableUnits } from "@/features/shop/utils/returns";
 import type { OrderItemView } from "@/features/shop/types/shop-types";
 
 const money = { amountMinor: 1000, currencyCode: "GBP", exponent: 2 };
-function item(id: string, quantity: number, returnableQuantity: number): OrderItemView {
+function item(id: string, quantity: number, returnableQuantity: number, cancelledQuantity = 0): OrderItemView {
   return {
     id, sellerOrderId: "so", productId: `p-${id}`, variantId: `v-${id}`, productName: `Item ${id}`,
     variantLabel: "Default", condition: "NEW", quantity, unitPrice: money, discount: money, tax: money,
     lineTotal: money, imageMediaId: null, imageUrl: null, reviewed: false, returnableQuantity,
-    shippedQuantity: quantity,
+    shippedQuantity: quantity - cancelledQuantity, cancelledQuantity,
   };
 }
 
@@ -54,5 +54,24 @@ describe("buildReturnRequest", () => {
     drafts.a = { ...drafts.a, selected: true };
     const body = buildReturnRequest(items, drafts, "OTHER", "", ["1", "2", "3", "4", "5", "6"]);
     expect(body?.mediaIds).toHaveLength(5);
+  });
+});
+
+describe("cancelled items", () => {
+  it("never offers a cancelled unit for return", () => {
+    // 3 ordered, 1 cancelled: even a stale returnable count of 3 is capped at 2.
+    expect(returnableUnits(item("a", 3, 3, 1))).toBe(2);
+    expect(returnableUnits(item("a", 3, 2, 1))).toBe(2);
+    expect(returnableUnits(item("a", 2, 2, 2))).toBe(0);
+  });
+
+  it("leaves fully cancelled items out of the return form", () => {
+    const items = [item("a", 3, 3, 1), item("b", 2, 0, 2)];
+    expect(Object.keys(initialReturnDrafts(items))).toEqual(["a"]);
+    const drafts = initialReturnDrafts(items);
+    expect(drafts.a.quantity).toBe(2);
+    drafts.a = { ...drafts.a, selected: true, quantity: 9 };
+    expect(buildReturnRequest(items, drafts, "DAMAGED", "", [])?.items)
+      .toEqual([{ orderItemId: "a", quantity: 2, resolution: "REFUND" }]);
   });
 });

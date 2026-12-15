@@ -16,6 +16,8 @@ import { createShopApi } from "../services/shop-api";
 import { openOrderPayment } from "../services/payment-session";
 import { formatMoney, SectionTitle, StatusPill } from "../components/shop-ui";
 import { OrderSellerCard } from "../components/order-seller-card";
+import { BUYER_CANCEL_TITLE, buyerCancelMessage } from "../utils/fulfilment";
+import { shopActionErrorMessage } from "../utils/payment-labels";
 import type { OrderDetail } from "../types/shop-types";
 
 /** Payment rows that still accept a hosted payment (mirrors OrderService.paymentUrl). */
@@ -122,6 +124,27 @@ export default function OrderDetailScreen() {
     ]);
   }, [api, load]);
 
+  // Past the ship-by date the buyer cancels what the seller never dispatched and is refunded for it;
+  // the backend answers with the refreshed order.
+  const cancelUnshipped = useCallback((sellerOrderId: string, shopName: string) => {
+    Alert.alert(BUYER_CANCEL_TITLE, buyerCancelMessage(shopName), [
+      { text: "Keep waiting", style: "cancel" },
+      { text: "Cancel and refund", style: "destructive", onPress: async () => {
+        setActing(true);
+        try {
+          const next = await api.cancelUnshipped(sellerOrderId);
+          orderRef.current = next;
+          setOrder(next);
+        } catch (cause) {
+          Alert.alert("Could not cancel", shopActionErrorMessage(cause, "Try again."));
+          void load();
+        } finally {
+          setActing(false);
+        }
+      } },
+    ]);
+  }, [api, load]);
+
   if (loading) return <LoadingScreen />;
   if (error || !order) {
     return (
@@ -191,6 +214,7 @@ export default function OrderDetailScreen() {
               onRequestReturn={() => router.push(
                 `/(app)/shop/return?orderId=${order.id}&sellerOrderId=${so.id}` as never)}
               onConfirmDelivery={() => confirmDelivery(so.id)}
+              onCancelUnshipped={() => cancelUnshipped(so.id, so.shopName)}
               onOpenCase={() => router.push(
                 `/(app)/shop/open-case?sellerOrderId=${so.id}&orderNumber=${encodeURIComponent(so.sellerOrderNumber)}&shopName=${encodeURIComponent(so.shopName)}` as never)}
               onViewCase={(caseId) => router.push(`/(app)/shop/cases/${caseId}` as never)} />
@@ -202,7 +226,7 @@ export default function OrderDetailScreen() {
               <ThemedText style={{ color: theme.textSecondary }}>
                 {[
                   address.recipientName, address.line1, address.line2,
-                  `${address.city}${address.region ? `, ${address.region}` : ""} ${address.postalCode}`,
+                  `${address.city}${address.region ? `, ${address.region}` : ""}${address.postalCode ? ` ${address.postalCode}` : ""}`,
                   address.countryCode,
                 ].filter(Boolean).join("\n")}
               </ThemedText>

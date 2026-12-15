@@ -14,6 +14,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { SellerTypeBadge, StatusPill } from "../components/shop-ui";
+import { isPendingReview, SHOP_REVIEW_NOTE } from "../utils/moderation";
 import type { Dashboard, PaymentAccount, SellerShop, SellerShopDetail } from "../types/shop-types";
 
 /** Seller workspace hub — readiness checks, stats, navigation to all seller tools. */
@@ -185,6 +186,12 @@ export default function SellerDashboardScreen() {
           <StatusPill status={shop.status} />
         </View>
         <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: insets.bottom + 24 }}>
+          {isPendingReview(shop.status) ? (
+            <View style={{ backgroundColor: theme.warningSurface, borderRadius: 14, padding: 16, gap: 4 }}>
+              <ThemedText type="smallBold" style={{ color: theme.warning }}>In review</ThemedText>
+              <ThemedText type="small" style={{ color: theme.text }}>{SHOP_REVIEW_NOTE}</ThemedText>
+            </View>
+          ) : null}
           {failedChecks.length > 0 ? (
             <View style={{ backgroundColor: theme.warningSurface, borderRadius: 14,
               padding: 16, gap: 10 }}>

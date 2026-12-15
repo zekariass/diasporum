@@ -30,6 +30,8 @@ export function FormInput({
   keyboardType,
   multiline,
   autoCapitalize,
+  accessibilityLabel,
+  sensitive,
 }: {
   label?: string;
   value: string;
@@ -38,6 +40,9 @@ export function FormInput({
   keyboardType?: KeyboardTypeOptions;
   multiline?: boolean;
   autoCapitalize?: "none" | "sentences" | "words" | "characters";
+  accessibilityLabel?: string;
+  /** Account and wallet numbers: no autocorrect, suggestions or autofill that could keep a copy. */
+  sensitive?: boolean;
 }) {
   const theme = useTheme();
   return (
@@ -53,6 +58,9 @@ export function FormInput({
         keyboardType={keyboardType}
         multiline={multiline}
         autoCapitalize={autoCapitalize}
+        accessibilityLabel={accessibilityLabel}
+        {...(sensitive ? { autoCorrect: false, autoComplete: "off" as const, importantForAutofill: "no" as const,
+          textContentType: "none" as const, spellCheck: false } : {})}
         style={[
           styles.input,
           { borderColor: theme.border, color: theme.text },
@@ -211,8 +219,9 @@ export function emptyAddressDraft(countryId?: string | null): AddressDraft {
   return { countryId: countryId ?? null, line1: "", line2: "", city: "", region: "", postalCode: "" };
 }
 
+/** Country, street and city are required; many countries have no postcode, so it is optional. */
 export function addressDraftToInput(draft: AddressDraft): AddressInput | null {
-  if (!draft.countryId || !draft.line1.trim() || !draft.city.trim() || !draft.postalCode.trim()) {
+  if (!draft.countryId || !draft.line1.trim() || !draft.city.trim()) {
     return null;
   }
   return {
@@ -221,7 +230,7 @@ export function addressDraftToInput(draft: AddressDraft): AddressInput | null {
     line2: draft.line2.trim() || null,
     city: draft.city.trim(),
     region: draft.region.trim() || null,
-    postalCode: draft.postalCode.trim(),
+    postalCode: draft.postalCode.trim() || null,
   };
 }
 
@@ -252,7 +261,7 @@ export function AddressFields({
             onChangeText={(region) => onChange({ region })} />
         </FieldCell>
       </FieldRow>
-      <FormInput label="Postal code" value={draft.postalCode}
+      <FormInput label="Postcode (if any)" value={draft.postalCode}
         onChangeText={(postalCode) => onChange({ postalCode })} autoCapitalize="characters" />
     </View>
   );

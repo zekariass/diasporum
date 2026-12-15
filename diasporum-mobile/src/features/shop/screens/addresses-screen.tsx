@@ -16,7 +16,7 @@ import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { ApiError } from "@/core/api/api-error";
+import { shopActionErrorMessage } from "../utils/payment-labels";
 import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
 import type { CountryView } from "@/features/communities/types/community-types";
 import { createShopApi } from "../services/shop-api";
@@ -55,7 +55,7 @@ export default function AddressesScreen() {
       setCountries(page.items ?? []);
       setError(null);
     } catch (cause) {
-      setError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load addresses.");
+      setError(shopActionErrorMessage(cause, "Could not load addresses."));
       setAddresses([]);
     }
   }, [api, taxonomy]);
@@ -70,7 +70,7 @@ export default function AddressesScreen() {
       line2: address.line2 ?? "",
       city: address.city,
       region: address.region ?? "",
-      postalCode: address.postalCode,
+      postalCode: address.postalCode ?? "",
     } : emptyAddressDraft());
     setFormOpen(true);
   };
@@ -78,7 +78,7 @@ export default function AddressesScreen() {
   const save = async () => {
     const input = addressDraftToInput(draft);
     if (!input) {
-      Alert.alert("Address", "Complete country, street, city and postal code.");
+      Alert.alert("Address", "Complete country, street and city. Add a postcode if your area uses one.");
       return;
     }
     setSaving(true);
@@ -92,7 +92,7 @@ export default function AddressesScreen() {
       setEditing(null);
       await load();
     } catch (cause) {
-      Alert.alert("Could not save", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      Alert.alert("Could not save", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setSaving(false);
     }
@@ -106,7 +106,7 @@ export default function AddressesScreen() {
           await api.deleteAddress(address.id);
           await load();
         } catch (cause) {
-          Alert.alert("Could not delete", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+          Alert.alert("Could not delete", shopActionErrorMessage(cause, "Try again."));
         }
       } },
     ]);

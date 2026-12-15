@@ -10,10 +10,11 @@ import { LoadingScreen } from "@/shared/components/loading-screen";
 import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { Chip, formatMoney, ShopEmpty, StatusPill } from "../components/shop-ui";
 import type { SellerProductRow } from "../types/shop-types";
+import { isPendingReview } from "../utils/moderation";
+import { shopActionErrorMessage } from "../utils/payment-labels";
 import { StaticColors } from '@/constants/theme';
 
 // Mirrors ProductService.STATUSES (REMOVED is moderator-only and hidden by default).
@@ -72,7 +73,7 @@ export default function SellerProductsScreen() {
       setCursor(page.nextCursor);
       setError(null);
     } catch (cause) {
-      setError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load products.");
+      setError(shopActionErrorMessage(cause, "Could not load products."));
     } finally {
       loadingRef.current = false;
       setLoading(false);
@@ -90,7 +91,7 @@ export default function SellerProductsScreen() {
       else await api.archiveProduct(shopId!, row.id);
       void load();
     } catch (cause) {
-      Alert.alert("Could not update", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      Alert.alert("Could not update", shopActionErrorMessage(cause, "Try again."));
     }
   }, [api, shopId, load]);
 
@@ -158,6 +159,11 @@ export default function SellerProductsScreen() {
                       {row.stockOnHand !== row.stockAvailable ? ` (${row.stockOnHand} on hand)` : ""}
                     </ThemedText>
                     <StatusPill status={row.status} />
+                    {isPendingReview(row.status) ? (
+                      <ThemedText type="small" style={{ color: theme.warning }}>
+                        In review — hidden until approved
+                      </ThemedText>
+                    ) : null}
                   </View>
                 </Pressable>
                 <Pressable

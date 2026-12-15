@@ -10,9 +10,11 @@ import { LoadingScreen } from "@/shared/components/loading-screen";
 import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
-import { RatingStars, SegmentedTabs, SellerTypeBadge, ShopProductCard } from "../components/shop-ui";
+import { useResolvedMarketId } from "../services/use-market";
+import { RatingStars, SegmentedTabs, SellerTypeBadge, ShopProductCard, ShopUnavailableState } from "../components/shop-ui";
+import { isShopModuleUnavailable, shopActionErrorMessage } from "../utils/payment-labels";
+import { shopOrdersNotice } from "../utils/availability";
 import { ReviewList } from "../components/review-list";
 import { ReportSheet } from "../components/report-sheet";
 import { ShopCommunityChips } from "../components/shop-community-chips";
@@ -22,7 +24,7 @@ const COVER_HEIGHT = 148;
 const LOGO_SIZE = 64;
 
 export default function ShopPageScreen() {
-  const { id, market } = useLocalSearchParams<{ id: string; market?: string }>();
+  const { id, market: marketParam } = useLocalSearchParams<{ id: string; market?: string }>();
   const router = useRouter();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -30,12 +32,16 @@ export default function ShopPageScreen() {
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
   const { width } = useWindowDimensions();
   const cardWidth = (width - 44) / 2;
+  // A link without ?market= falls back to the buyer's own market instead of waiting forever.
+  const { marketId: market, loading: marketLoading, error: marketError, reload: reloadMarket } =
+    useResolvedMarketId(marketParam);
 
   const [shop, setShop] = useState<ShopDetail | null>(null);
   const [items, setItems] = useState<ProductCard[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const loadingRef = useRef(false);
   const [tab, setTab] = useState<"items" | "reviews">("items");
   const [reporting, setReporting] = useState(false);
@@ -55,8 +61,14 @@ export default function ShopPageScreen() {
       });
       setCursor(page.nextCursor);
       setError(null);
+      setUnavailable(false);
     } catch (cause) {
-      setError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load this shop.");
+      if (isShopModuleUnavailable(cause)) {
+        setUnavailable(true);
+        setError(null);
+      } else {
+        setError(shopActionErrorMessage(cause, "Could not load this shop."));
+      }
     } finally {
       loadingRef.current = false;
       setLoading(false);
@@ -65,7 +77,28 @@ export default function ShopPageScreen() {
 
   useEffect(() => { queueMicrotask(() => { setLoading(true); void load(); }); }, [load]);
 
+  if (!market) {
+    if (marketLoading) return <LoadingScreen />;
+    return (
+      <ThemedView style={{ flex: 1 }}>
+        <SafeAreaView style={{ flex: 1 }}>
+          <ErrorState
+            message={marketError ? "We couldn't work out which country to show this shop in. Try again." : "The shop isn't open in your country yet."}
+            onRetry={() => void reloadMarket()} />
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
   if (loading) return <LoadingScreen />;
+  if (unavailable) {
+    return (
+      <ThemedView style={{ flex: 1 }}>
+        <SafeAreaView style={{ flex: 1 }}>
+          <ShopUnavailableState />
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
   if (error || !shop) {
     return (
       <ThemedView style={{ flex: 1 }}>
@@ -163,6 +196,16 @@ export default function ShopPageScreen() {
                       </>
                     ) : null}
                   </View>
+                  {shopOrdersNotice(shop) ? (
+                    <View accessibilityRole="alert"
+                      style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12, borderRadius: 12,
+                        backgroundColor: theme.warningSurface }}>
+                      <Ionicons name="alert-circle-outline" size={18} color={theme.warning} />
+                      <ThemedText type="small" style={{ color: theme.text, flex: 1 }}>
+                        {shopOrdersNotice(shop)}
+                      </ThemedText>
+                    </View>
+                  ) : null}
                   {shop.description ? (
                     <ThemedText style={{ color: theme.textSecondary, lineHeight: 20, marginTop: 2 }}>
                       {shop.description}
