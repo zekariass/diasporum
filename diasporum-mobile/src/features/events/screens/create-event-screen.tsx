@@ -5,7 +5,7 @@
  * Publishes directly, or saves as a draft for later publishing.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -40,16 +40,19 @@ import {
   needsOptionSheet,
   OptionSheetField,
 } from "@/shared/components/option-sheet";
+import { useDiscardGuard } from "@/features/business-directory/hooks/use-discard-guard";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import {
+  coverFailureMessage,
+  CoverUploadError,
   EventForm,
   initialFormState,
   uploadCover,
-  validateEventForm,
+  validateEventFormFields,
   EVENT_AUDIENCE_LABELS,
   EVENT_AUDIENCE_MODES,
 } from "../components/event-form";
@@ -59,6 +62,11 @@ import type {
   VisibilityScope,
 } from "../types/event-types";
 import { formatEventDate, zonedToUtc } from "../utils/event-time";
+import {
+  DRAFT_EXPLANATION,
+  PUBLISH_EXPLANATION,
+  visibilitySummary,
+} from "../utils/event-form-copy";
 
 type Step = 0 | 1 | 2;
 const STEP_TITLES = ["Audience", "Details", "Review"] as const;
@@ -101,8 +109,22 @@ export default function CreateEventScreen() {
 
   const [step, setStep] = useState<Step>(0);
   const [form, setForm] = useState<EventFormState>(initialFormState);
+  const [pristine] = useState<EventFormState>(initialFormState);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Field problems only show after the first "Continue", then follow the form live.
+  const [showErrors, setShowErrors] = useState(false);
+  const [errorToken, setErrorToken] = useState(0);
+  const [coverError, setCoverError] = useState<string | null>(null);
+  // Snapshot when the review step opens: "passed" only needs an approximate clock.
+  const [reviewNow, setReviewNow] = useState(0);
+  // A cover already uploaded for this image is reused when a retry follows a failed save.
+  const uploadedCover = useRef<{ uri: string; mediaId: string } | null>(null);
+  const lastWasDraft = useRef(false);
+  const fieldErrors = useMemo(
+    () => (showErrors ? validateEventFormFields(form) : {}),
+    [showErrors, form],
+  );
 
   // ---- audience step state ----
   // The organising community is one of the user's ACTIVE memberships — the
@@ -176,7 +198,13 @@ export default function CreateEventScreen() {
 
   const onChange = useCallback((patch: Partial<EventFormState>) => {
     setForm((prev) => ({ ...prev, ...patch }));
+    if ("cover" in patch) setCoverError(null);
   }, []);
+
+  const dirty =
+    JSON.stringify({ ...form, cover: form.cover?.uri ?? null }) !==
+    JSON.stringify({ ...pristine, cover: null });
+  useDiscardGuard(dirty, submitting);
 
   /**
    * Maps the audience targeting onto the event contract: the radio decides the
@@ -234,9 +262,11 @@ export default function CreateEventScreen() {
       }
     }
     if (step === 1) {
-      const validation = validateEventForm(form);
-      if (validation) {
-        setError(validation);
+      const problems = validateEventFormFields(form);
+      if (Object.keys(problems).length > 0) {
+        setShowErrors(true);
+        setErrorToken((t) => t + 1);
+        setError("Some details need your attention. Check the fields marked in red.");
         return;
       }
       const startsAt = zonedToUtc(
@@ -245,24 +275,30 @@ export default function CreateEventScreen() {
         form.timezone,
       );
       if (!startsAt) {
-        setError("Invalid date or time.");
+        setError("That date or time isn't valid. Choose it again.");
         return;
       }
     }
     setError(null);
+    if (step === 1) setReviewNow(Date.now());
     setStep((s) => (s < 2 ? ((s + 1) as Step) : s));
   }, [step, communityId, form, audience]);
 
   const submit = useCallback(
-    async (draft: boolean) => {
+    async (draft: boolean, opts: { skipCover?: boolean } = {}) => {
       if (submitting || !communityId) return;
-      const validation = validateEventForm(form);
-      if (validation) {
-        setError(validation);
+      lastWasDraft.current = draft;
+      if (Object.keys(validateEventFormFields(form)).length > 0) {
+        // Something changed since the Details step: send them back to fix it.
+        setShowErrors(true);
+        setErrorToken((t) => t + 1);
+        setError("Some details need your attention. Check the fields marked in red.");
+        setStep(1);
         return;
       }
       setSubmitting(true);
       setError(null);
+      setCoverError(null);
       try {
         const startsAt = zonedToUtc(
           form.startDate,
@@ -274,20 +310,34 @@ export default function CreateEventScreen() {
           endsAt = zonedToUtc(form.endDate, form.endTime, form.timezone);
         }
         if (!startsAt || (form.hasEnd && !endsAt)) {
-          setError("Invalid date or time.");
+          setError("That date or time isn't valid. Go back and choose it again.");
           return;
         }
         if (endsAt && endsAt.getTime() <= startsAt.getTime()) {
-          setError("The end must be after the start.");
+          setError("The end must be after the start. Go back and fix the times.");
           return;
         }
         if (startsAt.getTime() <= Date.now() && !draft) {
-          setError("The start must be in the future.");
+          setError("The start has already passed. Go back and pick a later time, or save this as a draft.");
           return;
         }
-        const coverMediaId = form.cover
-          ? await uploadCover(apiClient, form.cover)
-          : undefined;
+        let coverMediaId: string | undefined;
+        if (form.cover && !opts.skipCover) {
+          const cached = uploadedCover.current;
+          if (cached && cached.uri === form.cover.uri) {
+            coverMediaId = cached.mediaId;
+          } else {
+            try {
+              coverMediaId = await uploadCover(apiClient, form.cover);
+              uploadedCover.current = { uri: form.cover.uri, mediaId: coverMediaId };
+            } catch (coverErr) {
+              const message = coverFailureMessage(coverErr);
+              setCoverError(message);
+              setError(message);
+              return;
+            }
+          }
+        }
         const created = await eventApi.createEvent({
           communityId,
           visibilityScope: form.visibilityScope,
@@ -327,9 +377,11 @@ export default function CreateEventScreen() {
         }
       } catch (e) {
         setError(
-          ApiError.isApiError(e)
-            ? e.userMessage
-            : "Could not create the event.",
+          e instanceof CoverUploadError
+            ? e.message
+            : ApiError.isApiError(e)
+              ? e.userMessage
+              : "We couldn't create the event. Check your connection and try again.",
         );
       } finally {
         setSubmitting(false);
@@ -364,14 +416,12 @@ export default function CreateEventScreen() {
       ["Community", selectedCommunity?.name ?? "—"],
       ["Organizer", organizerName],
       [
-        "Visibility",
-        form.visibilityScope === "COUNTRY"
-          ? "Whole country"
-          : form.visibilityScope === "ORIGIN"
-            ? "All same-origin communities"
-            : form.visibilityScope === "SELECTED_COMMUNITIES"
-              ? `${form.communityIds.length} selected`
-              : "Community",
+        "Who can see it",
+        visibilitySummary(
+          form.visibilityScope,
+          selectedCommunity?.name,
+          form.communityIds.length,
+        ),
       ],
       ["Topic", topics.find((t) => t.id === topicCategoryId)?.name ?? "None"],
       ["Category", categoryName],
@@ -402,6 +452,16 @@ export default function CreateEventScreen() {
     topics,
     topicCategoryId,
   ]);
+
+  const startsAtMs = zonedToUtc(form.startDate, form.startTime, form.timezone)?.getTime();
+  const startPassed = step === 2 && reviewNow > 0 && startsAtMs != null && startsAtMs <= reviewNow;
+
+  const createWithoutCover = useCallback(() => {
+    setForm((prev) => ({ ...prev, cover: null }));
+    setCoverError(null);
+    uploadedCover.current = null;
+    void submit(lastWasDraft.current, { skipCover: true });
+  }, [submit]);
 
   const stepContent = STEP_CONTENT[step];
   const visibleReviewRows = reviewRows.filter(([label]) => label !== "Title");
@@ -603,6 +663,9 @@ export default function CreateEventScreen() {
               onChange={onChange}
               organisingCommunity={community}
               hideVisibilityScope
+              errors={fieldErrors}
+              scrollToErrorToken={errorToken}
+              coverError={coverError}
             />
           </View>
         )}
@@ -706,7 +769,7 @@ export default function CreateEventScreen() {
                   <ThemedText style={s.reviewLabel} themeColor="textSecondary">
                     {label}
                   </ThemedText>
-                  <ThemedText style={s.reviewValue} numberOfLines={3}>
+                  <ThemedText style={s.reviewValue}>
                     {value}
                   </ThemedText>
                 </View>
@@ -735,6 +798,23 @@ export default function CreateEventScreen() {
               </View>
             )}
 
+            {startPassed && (
+              <View
+                style={[s.reviewNote, { backgroundColor: theme.warningSurface }]}
+                accessibilityRole="alert"
+              >
+                <Ionicons
+                  name="time-outline"
+                  size={20}
+                  color={theme.warning}
+                />
+                <ThemedText style={s.reviewNoteText}>
+                  The start time has already passed, so this can only be saved
+                  as a draft. Go back and pick a later time to publish it.
+                </ThemedText>
+              </View>
+            )}
+
             <View
               style={[
                 s.reviewNote,
@@ -746,19 +826,62 @@ export default function CreateEventScreen() {
                 size={20}
                 color={theme.primary}
               />
-              <ThemedText style={s.reviewNoteText} themeColor="textSecondary">
-                Not ready yet? Save a draft and finish it later from My events.
-              </ThemedText>
+              <View style={s.reviewNoteCopy}>
+                <ThemedText style={s.reviewNoteText} themeColor="textSecondary">
+                  {PUBLISH_EXPLANATION}
+                </ThemedText>
+                <ThemedText style={s.reviewNoteText} themeColor="textSecondary">
+                  {DRAFT_EXPLANATION}
+                </ThemedText>
+              </View>
             </View>
           </ScrollView>
         )}
 
         {error && (
-          <View style={[s.errorRow, { backgroundColor: theme.errorSurface }]}>
+          <View
+            style={[s.errorRow, { backgroundColor: theme.errorSurface }]}
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+          >
             <Ionicons name="alert-circle" size={19} color={theme.error} />
-            <ThemedText style={[s.errorText, { color: theme.error }]}>
-              {error}
-            </ThemedText>
+            <View style={s.errorBody}>
+              <ThemedText style={[s.errorText, { color: theme.error }]}>
+                {error}
+              </ThemedText>
+              {coverError && !submitting && (
+                <View style={s.errorActions}>
+                  <Pressable
+                    onPress={() => void submit(lastWasDraft.current)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Try the cover upload again"
+                    style={({ pressed }) => [
+                      s.errorAction,
+                      { borderColor: theme.error },
+                      pressed && s.pressed,
+                    ]}
+                  >
+                    <ThemedText style={[s.errorActionText, { color: theme.error }]}>
+                      Try again
+                    </ThemedText>
+                  </Pressable>
+                  <Pressable
+                    onPress={createWithoutCover}
+                    accessibilityRole="button"
+                    accessibilityLabel="Create the event without a cover"
+                    style={({ pressed }) => [
+                      s.errorAction,
+                      { borderColor: theme.error },
+                      pressed && s.pressed,
+                    ]}
+                  >
+                    <ThemedText style={[s.errorActionText, { color: theme.error }]}>
+                      Continue without a cover
+                    </ThemedText>
+                  </Pressable>
+                </View>
+              )}
+            </View>
           </View>
         )}
 
@@ -805,13 +928,14 @@ export default function CreateEventScreen() {
               </Pressable>
               <Pressable
                 onPress={() => void submit(false)}
-                disabled={submitting}
+                disabled={submitting || startPassed}
+                accessibilityState={{ disabled: submitting || startPassed }}
                 accessibilityRole="button"
                 accessibilityLabel={publishLabel}
                 style={({ pressed }) => [
                   s.primaryBtn,
                   pressed && s.pressed,
-                  submitting && s.disabled,
+                  (submitting || startPassed) && s.disabled,
                 ]}
               >
                 {submitting ? (
@@ -1068,7 +1192,7 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     justifyContent: "center",
   },
   stepDotText: { fontSize: 12, lineHeight: 16, fontWeight: "800" },
-  stepLabel: { fontSize: 11, lineHeight: 14, fontWeight: "700" },
+  stepLabel: { fontSize: 12, lineHeight: 16, fontWeight: "700" },
   stepConnector: {
     flex: 1,
     height: 2,
@@ -1095,7 +1219,7 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
   },
   introCopy: { flex: 1 },
   introEyebrow: {
-    fontSize: 9,
+    fontSize: 11,
     lineHeight: 12,
     fontWeight: "800",
     letterSpacing: 1.1,
@@ -1193,7 +1317,7 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   reviewRowLast: { borderBottomWidth: 0, paddingBottom: 0 },
-  reviewLabel: { width: 88, fontSize: 12, lineHeight: 19, fontWeight: "600" },
+  reviewLabel: { width: 96, fontSize: 12, lineHeight: 19, fontWeight: "600" },
   reviewValue: { flex: 1, fontSize: 13, lineHeight: 19, fontWeight: "600" },
   reviewDescription: { fontSize: 14, lineHeight: 22, marginTop: Spacing.two },
   reviewNote: {
@@ -1203,7 +1327,8 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     padding: 14,
     borderRadius: BorderRadius.lg,
   },
-  reviewNoteText: { flex: 1, fontSize: 12, lineHeight: 18 },
+  reviewNoteCopy: { flex: 1, gap: Spacing.two },
+  reviewNoteText: { flexShrink: 1, fontSize: 13, lineHeight: 19 },
   errorRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1213,7 +1338,18 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     padding: Spacing.three,
     borderRadius: 14,
   },
-  errorText: { flex: 1, fontSize: 13, lineHeight: 18, fontWeight: "600" },
+  errorBody: { flex: 1, gap: Spacing.two },
+  errorText: { fontSize: 13, lineHeight: 19, fontWeight: "600" },
+  errorActions: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
+  errorAction: {
+    minHeight: 44,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+    borderWidth: 1,
+    borderRadius: BorderRadius.lg,
+    justifyContent: "center",
+  },
+  errorActionText: { fontSize: 13, lineHeight: 18, fontWeight: "800" },
   actions: {
     flexDirection: "row",
     gap: 10,
@@ -1224,7 +1360,9 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
   },
   secondaryBtn: {
     flex: 1,
-    height: 54,
+    minHeight: 54,
+    paddingVertical: Spacing.two,
+    paddingHorizontal: Spacing.two,
     borderWidth: 1,
     borderRadius: BorderRadius.lg,
     flexDirection: "row",
@@ -1232,10 +1370,12 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  secondaryText: { fontSize: 14, fontWeight: "800" },
+  secondaryText: { flexShrink: 1, fontSize: 14, lineHeight: 19, fontWeight: "800", textAlign: "center" },
   primaryBtn: {
     flex: 1.45,
-    height: 54,
+    minHeight: 54,
+    paddingVertical: Spacing.two,
+    paddingHorizontal: Spacing.two,
     backgroundColor: theme.brand,
     borderRadius: BorderRadius.lg,
     flexDirection: "row",
@@ -1248,5 +1388,5 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     shadowRadius: 10,
     elevation: 3,
   },
-  primaryText: { fontSize: 15, fontWeight: "800", color: theme.textOnBrand },
+  primaryText: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: "800", textAlign: "center", color: theme.textOnBrand },
 });

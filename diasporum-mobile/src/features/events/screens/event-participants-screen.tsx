@@ -6,12 +6,13 @@
  * Route: /(app)/events/participants/[id]
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
+  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -22,8 +23,8 @@ import { safeBack } from "@/core/navigation/safe-back";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
-import { LoadingScreen } from "@/shared/components/loading-screen";
-import { ErrorState } from "@/shared/components/error-state";
+import { RowSkeleton, StateView } from "@/shared/components/screen-states";
+import { Avatar } from "@/shared/components/social/avatar";
 import { useSession } from "@/core/session/session-provider";
 import { createEventApi } from "../services/event-api";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
@@ -31,7 +32,12 @@ import type { ThemeTokens } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
-import type { EventParticipant, RsvpStatus } from "../types/event-types";
+import type {
+  EventParticipant,
+  ParticipantCounts,
+  RsvpStatus,
+} from "../types/event-types";
+import { participantTotal, participantsHasMore } from "../utils/participants";
 
 type StatusFilter = "ALL" | RsvpStatus;
 
@@ -59,6 +65,8 @@ export default function EventParticipantsScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [counts, setCounts] = useState<ParticipantCounts | null>(null);
+  const [query, setQuery] = useState("");
   const [eventTitle, setEventTitle] = useState<string | null>(null);
 
   const loadPage = useCallback(
@@ -73,7 +81,12 @@ export default function EventParticipantsScreen() {
           PAGE_SIZE,
         );
         setItems((prev) => (nextPage === 0 ? r.items : [...prev, ...r.items]));
-        setHasMore(r.items.length === PAGE_SIZE);
+        setCounts(r.counts);
+        // The server drops blocked people after paging, so a short page does not
+        // mean the end: also compare against the count for this filter.
+        setHasMore(
+          participantsHasMore(r.items.length, nextPage, PAGE_SIZE, filter, r.counts),
+        );
         setPage(nextPage);
         setError(null);
       } catch (e) {
@@ -116,6 +129,19 @@ export default function EventParticipantsScreen() {
     void loadPage(status, 0);
   }, [loadPage, status]);
 
+  const needle = query.trim().toLowerCase();
+  const visible = useMemo(
+    () =>
+      needle
+        ? items.filter(
+            (p) =>
+              (p.profile.displayName ?? "").toLowerCase().includes(needle) ||
+              p.profile.username.toLowerCase().includes(needle),
+          )
+        : items,
+    [items, needle],
+  );
+
   const changeFilter = (next: StatusFilter) => {
     if (next === status) return;
     setStatus(next);
@@ -131,6 +157,7 @@ export default function EventParticipantsScreen() {
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel="Go back"
+            style={s.backBtn}
           >
             <Ionicons name="chevron-back" size={24} color={theme.text} />
           </Pressable>
@@ -142,7 +169,7 @@ export default function EventParticipantsScreen() {
               <ThemedText
                 style={s.headerSub}
                 themeColor="textSecondary"
-                numberOfLines={1}
+                numberOfLines={2}
               >
                 {eventTitle}
               </ThemedText>
@@ -151,28 +178,60 @@ export default function EventParticipantsScreen() {
           <View style={s.headerSpacer} />
         </View>
 
+        <View style={[s.searchBox, { borderColor: theme.border, backgroundColor: theme.backgroundElement }]}>
+          <Ionicons name="search" size={18} color={theme.textSecondary} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search by name or username"
+            placeholderTextColor={theme.textSecondary}
+            accessibilityLabel="Search participants"
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+            style={[s.searchInput, { color: theme.text }]}
+          />
+          {query ? (
+            <Pressable
+              onPress={() => setQuery("")}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
+              <Ionicons name="close-circle" size={18} color={theme.textSecondary} />
+            </Pressable>
+          ) : null}
+        </View>
+
         <View style={s.filterRow}>
           {FILTERS.map((f) => (
             <FilterChip
               key={f.key}
               label={f.label}
               active={status === f.key}
+              count={counts ? participantTotal(f.key, counts) : null}
               onPress={() => changeFilter(f.key)}
             />
           ))}
         </View>
 
         {loading ? (
-          <LoadingScreen />
+          <RowSkeleton rows={6} label="Loading participants" />
         ) : error && items.length === 0 ? (
-          <ErrorState
-            message={error}
-            onRetry={() => void loadPage(status, 0)}
+          <StateView
+            icon="cloud-offline-outline"
+            tone="error"
+            title="Couldn't load participants"
+            body={error}
+            actionLabel="Try again"
+            actionIcon="refresh"
+            onAction={() => void loadPage(status, 0)}
           />
         ) : (
           <ScrollView
             style={s.list}
             contentContainerStyle={s.listContent}
+            keyboardShouldPersistTaps="handled"
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
@@ -181,12 +240,36 @@ export default function EventParticipantsScreen() {
               />
             }
           >
-            {items.length === 0 && (
-              <ThemedText style={s.empty} themeColor="textSecondary">
-                No participants in this list yet.
+            <View style={[s.privacyNote, { backgroundColor: theme.backgroundElement }]}>
+              <Ionicons name="shield-checkmark-outline" size={16} color={theme.primary} />
+              <ThemedText style={s.privacyText} themeColor="textSecondary">
+                Only people who can see this event are listed, and people who have blocked you or
+                whom you have blocked are left out. Names and usernames are all you see here.
               </ThemedText>
-            )}
-            {items.map((p) => (
+            </View>
+            {error ? (
+              <View style={[s.inlineError, { backgroundColor: theme.errorSurface }]} accessibilityRole="alert">
+                <ThemedText style={[s.inlineErrorText, { color: theme.error }]}>{error}</ThemedText>
+              </View>
+            ) : null}
+            {items.length === 0 ? (
+              <StateView
+                icon="people-outline"
+                title={status === "ALL" ? "No one yet" : `No one is ${FILTERS.find((f) => f.key === status)?.label.toLowerCase()}`}
+                body="When people RSVP or buy tickets, they will show up here."
+              />
+            ) : visible.length === 0 ? (
+              <StateView
+                icon="search-outline"
+                title="No match"
+                body={
+                  hasMore
+                    ? "No one loaded so far matches. Load more to search further."
+                    : "No one in this list matches that search."
+                }
+              />
+            ) : null}
+            {visible.map((p) => (
               <ParticipantRow key={p.profile.id} participant={p} />
             ))}
             {hasMore && (
@@ -220,27 +303,16 @@ function ParticipantRow({ participant }: { participant: EventParticipant }) {
     participant.profile.displayName ?? `@${participant.profile.username}`;
   return (
     <View style={[s.row, { borderBottomColor: theme.border }]}>
-      <View
-        style={[
-          s.avatarPlaceholder,
-          {
-            backgroundColor: theme.backgroundElement,
-            borderColor: theme.border,
-          },
-        ]}
-      >
-        <Ionicons name="person" size={18} color={theme.brand} />
-      </View>
+      <Avatar
+        name={name}
+        mediaId={participant.profile.avatarMediaId}
+        userId={participant.profile.id}
+        size={40}
+      />
       <View style={s.rowText}>
-        <ThemedText style={s.rowName} numberOfLines={1}>
-          {name}
-        </ThemedText>
+        <ThemedText style={s.rowName}>{name}</ThemedText>
         {participant.profile.displayName && (
-          <ThemedText
-            style={s.rowHandle}
-            themeColor="textSecondary"
-            numberOfLines={1}
-          >
+          <ThemedText style={s.rowHandle} themeColor="textSecondary">
             @{participant.profile.username}
           </ThemedText>
         )}
@@ -252,6 +324,7 @@ function ParticipantRow({ participant }: { participant: EventParticipant }) {
 
 function StatusBadge({ status }: { status: RsvpStatus }) {
   const s = useThemedStyles(createS);
+  const theme = useTheme();
   const label =
     status === "GOING"
       ? "Going"
@@ -260,16 +333,30 @@ function StatusBadge({ status }: { status: RsvpStatus }) {
         : status === "WAITLISTED"
           ? "Waitlisted"
           : "Not going";
-  return <ThemedText style={s.statusText}>{label}</ThemedText>;
+  const tone =
+    status === "GOING"
+      ? { bg: theme.successSurface, fg: theme.success }
+      : status === "INTERESTED"
+        ? { bg: theme.infoSurface, fg: theme.info }
+        : status === "WAITLISTED"
+          ? { bg: theme.warningSurface, fg: theme.warning }
+          : { bg: theme.backgroundElement, fg: theme.textSecondary };
+  return (
+    <View style={[s.badge, { backgroundColor: tone.bg }]}>
+      <ThemedText style={[s.statusText, { color: tone.fg }]}>{label}</ThemedText>
+    </View>
+  );
 }
 
 function FilterChip({
   label,
   active,
+  count,
   onPress,
 }: {
   label: string;
   active: boolean;
+  count: number | null;
   onPress: () => void;
 }) {
   const s = useThemedStyles(createS);
@@ -293,6 +380,14 @@ function FilterChip({
       <ThemedText style={[s.chipText, active && { color: theme.textOnBrand }]}>
         {label}
       </ThemedText>
+      {count !== null ? (
+        <ThemedText
+          style={[s.chipCount, active && { color: theme.textOnBrand }]}
+          themeColor={active ? undefined : "textSecondary"}
+        >
+          {count}
+        </ThemedText>
+      ) : null}
     </Pressable>
   );
 }
@@ -308,10 +403,37 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     paddingVertical: Spacing.two,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  headerTitles: { flex: 1 },
-  headerTitle: { fontSize: 18 },
-  headerSub: { fontSize: 12, marginTop: 1 },
-  headerSpacer: { width: 24 },
+  backBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  headerTitles: { flex: 1, minWidth: 0 },
+  headerTitle: { fontSize: 18, lineHeight: 24 },
+  headerSub: { fontSize: 13, lineHeight: 18, marginTop: 1 },
+  headerSpacer: { width: 8 },
+  searchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.two,
+    minHeight: 48,
+    marginHorizontal: Spacing.four,
+    marginTop: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    borderWidth: 1,
+    borderRadius: BorderRadius.lg,
+  },
+  searchInput: { flex: 1, minHeight: 44, fontSize: 15, paddingVertical: Spacing.one },
+  privacyNote: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: Spacing.two,
+    marginHorizontal: Spacing.four,
+    marginTop: Spacing.two,
+    marginBottom: Spacing.two,
+    padding: Spacing.three,
+    borderRadius: BorderRadius.lg,
+  },
+  privacyText: { flex: 1, fontSize: 12, lineHeight: 18 },
+  inlineError: { marginHorizontal: Spacing.four, marginBottom: Spacing.two, padding: Spacing.three, borderRadius: BorderRadius.lg },
+  inlineErrorText: { fontSize: 13, lineHeight: 19, fontWeight: "600" },
+  badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: BorderRadius.full, alignSelf: "center" },
   filterRow: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -320,15 +442,19 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     paddingVertical: Spacing.two,
   },
   chip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    minHeight: 44,
     borderWidth: 1,
     borderRadius: BorderRadius.full,
-    paddingHorizontal: 13,
+    paddingHorizontal: 14,
     paddingVertical: 6,
   },
-  chipText: { fontSize: 13, fontWeight: "600" },
+  chipText: { fontSize: 13, lineHeight: 18, fontWeight: "600" },
+  chipCount: { fontSize: 12, lineHeight: 16, fontWeight: "700" },
   list: { flex: 1 },
   listContent: { paddingBottom: Spacing.six },
-  empty: { padding: Spacing.four, fontSize: 14 },
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -337,23 +463,16 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     paddingVertical: Spacing.three,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  avatarPlaceholder: {
-    width: 36,
-    height: 36,
-    borderRadius: BorderRadius.full,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  rowText: { flex: 1, gap: 1 },
-  rowName: { fontSize: 15, fontWeight: "600" },
-  rowHandle: { fontSize: 12 },
-  statusText: { fontSize: 13, fontWeight: "600", color: theme.brand },
+  rowText: { flex: 1, minWidth: 0, gap: 1 },
+  rowName: { fontSize: 15, lineHeight: 21, fontWeight: "600" },
+  rowHandle: { fontSize: 13, lineHeight: 18 },
+  statusText: { fontSize: 12, lineHeight: 16, fontWeight: "700" },
   moreBtn: {
     borderWidth: 1,
     borderRadius: BorderRadius.md,
     marginHorizontal: Spacing.four,
     marginTop: Spacing.three,
+    minHeight: 48,
     paddingVertical: 10,
     alignItems: "center",
     justifyContent: "center",

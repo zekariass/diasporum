@@ -14,9 +14,9 @@ import {
   ChoiceChip,
   DateField,
   Field,
-  FormInput,
   SegmentedControl,
 } from "@/shared/components/form-controls";
+import { FormInput } from "@/shared/components/form-input";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import {
   needsOptionSheet,
@@ -31,8 +31,9 @@ import {
   promoDiscountLabel,
   promoRequest,
   type PromoDraft,
+  type PromoErrors,
 } from "../utils/ticketing-setup";
-import { ToggleRow } from "./ticket-type-editor";
+import { FieldError, ToggleRow } from "./ticket-type-editor";
 
 const DISCOUNT_TYPES: { value: DiscountType; label: string }[] = [
   { value: "PERCENTAGE", label: "Percentage" },
@@ -58,6 +59,7 @@ export function PromoCodeEditor({
   const [draft, setDraft] = useState<PromoDraft>(() =>
     existing ? draftFromPromo(existing) : emptyPromoDraft(),
   );
+  const [errors, setErrors] = useState<PromoErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<PromoDraft>) => setDraft((d) => ({ ...d, ...patch }));
@@ -71,11 +73,13 @@ export function PromoCodeEditor({
     });
 
   const save = async () => {
-    const req = promoRequest(draft, existing);
+    const req = promoRequest(draft, existing, currencyCode);
     if (!req.ok) {
+      setErrors(req.errors);
       setError(req.error);
       return;
     }
+    setErrors({});
     setSaving(true);
     setError(null);
     const failure = await onSave(req.body);
@@ -117,7 +121,10 @@ export function PromoCodeEditor({
             onChangeText={(code) => set({ code: code.toUpperCase() })}
             placeholder="EARLYBIRD"
             autoCapitalize="characters"
+            autoCorrect={false}
             maxLength={50}
+            hint="Buyers type this at checkout. Letters, numbers, - and _ only."
+            error={errors.code}
           />
           <SegmentedControl
             label="Discount type"
@@ -133,6 +140,7 @@ export function PromoCodeEditor({
         onChangeText={(value) => set({ value })}
         placeholder={percentage ? "10" : "5.00"}
         keyboardType="decimal-pad"
+        error={errors.value}
       />
       <FormInput
         label="Total uses (optional)"
@@ -140,7 +148,8 @@ export function PromoCodeEditor({
         onChangeText={(maxUses) => set({ maxUses })}
         placeholder="No limit"
         keyboardType="number-pad"
-        hint={existing ? `Used ${existing.usedCount} times so far.` : undefined}
+        hint={existing ? `Used ${existing.usedCount} times so far.` : "How many times the code can be used in total."}
+        error={errors.maxUses}
       />
       <FormInput
         label="Uses per person (optional)"
@@ -148,6 +157,8 @@ export function PromoCodeEditor({
         onChangeText={(maxUsesPerUser) => set({ maxUsesPerUser })}
         placeholder="No limit"
         keyboardType="number-pad"
+        hint="Stops one buyer using it again and again."
+        error={errors.maxUsesPerUser}
       />
       {ticketTypes.length > 0 ? (
         <Field
@@ -183,6 +194,7 @@ export function PromoCodeEditor({
         onChange={(validUntilDate) => set({ validUntilDate })}
         optional
       />
+      <FieldError text={errors.validUntil} />
       {existing ? (
         <ToggleRow
           label="Active"

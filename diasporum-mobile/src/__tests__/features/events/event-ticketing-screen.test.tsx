@@ -23,6 +23,7 @@ jest.mock("@react-native-community/datetimepicker", () => ({ __esModule: true, d
 jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
   useLocalSearchParams: () => ({ id: "e1" }),
+  usePreventRemove: jest.fn(),
   get router() {
     return mockRouter;
   },
@@ -230,5 +231,39 @@ describe("EventTicketingScreen", () => {
     );
     await mount();
     expect(await screen.findByText("Organisers only")).toBeTruthy();
+  });
+
+  it("locks the refund policy once tickets are sold and says why", async () => {
+    routeGets(settings({ ticketed: true, currencyCode: "GBP" }), [ticketType({ quantitySold: 3 })]);
+    await mount();
+    expect(await screen.findByLabelText("Refund policy is locked")).toBeTruthy();
+    expect(screen.getByText(/refund policy is locked/i)).toBeTruthy();
+    // No policy choices to tap while locked.
+    expect(screen.queryByLabelText("No refunds")).toBeNull();
+  });
+
+  it("warns that the refund policy freezes at the first sale while nothing is sold yet", async () => {
+    routeGets(settings({ ticketed: true, currencyCode: "GBP" }), [ticketType({ quantitySold: 0, quantityAvailable: 100 })]);
+    await mount();
+    expect(await screen.findByText(/once a ticket has been sold the refund policy is locked/i)).toBeTruthy();
+    expect(screen.queryByLabelText("Refund policy is locked")).toBeNull();
+  });
+
+  it("explains that cancelling refunds paid tickets automatically", async () => {
+    routeGets(settings({ ticketed: true, currencyCode: "GBP" }));
+    await mount();
+    expect(await screen.findByText(/every paid ticket is refunded to the buyer automatically/i)).toBeTruthy();
+  });
+
+  it("shows friendly words when the server refuses a locked refund policy", async () => {
+    routeGets(settings({ ticketed: true, currencyCode: "GBP" }));
+    mockClient.put.mockRejectedValue(
+      new ApiError({ code: "CONFLICT", httpStatus: 409, backendCode: "REFUND_POLICY_LOCKED" }),
+    );
+    await mount();
+    await fireEvent.press(await screen.findByLabelText("No refunds"));
+    await fireEvent.press(screen.getByLabelText("Save settings"));
+    expect((await screen.findAllByText(/refund policy is locked/i)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/REFUND_POLICY_LOCKED/)).toBeNull();
   });
 });

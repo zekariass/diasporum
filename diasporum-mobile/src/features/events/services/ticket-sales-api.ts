@@ -11,6 +11,7 @@ import type {
   OrganiserPayout,
   OrganiserRefundRequest,
   PayoutAccount,
+  SalesBreakdown,
   SalesSummary,
   TicketOrderPage,
   TicketRefund,
@@ -29,6 +30,10 @@ export function createTicketSalesApi(client: ApiClient) {
   const base = (eventId: string) => `/api/v1/events/${eventId}/ticketing`;
   return {
     summary: (eventId: string) => client.get<SalesSummary>(`${base(eventId)}/summary`, AUTH),
+
+    /** Per ticket type and per day; older backends 404, so callers treat failure as "no breakdown". */
+    salesBreakdown: (eventId: string) =>
+      client.get<SalesBreakdown>(`${base(eventId)}/sales-breakdown`, AUTH),
 
     /** Newest first; list items carry no tickets. */
     orders: (eventId: string, cursor?: string | null, limit = 20) =>

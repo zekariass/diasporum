@@ -6,6 +6,15 @@ import { ApiError } from "@/core/api/api-error";
 import { createTicketingSetupApi } from "@/features/events/services/ticketing-setup-api";
 import type { PromoCode, TicketType } from "@/features/events/types/ticket-types";
 import {
+  CANCEL_EVENT_EXPLANATION,
+  FEE_RECEIVE_NOTE,
+  REFUND_FREEZE_WARNING,
+  REFUND_LOCKED_NOTICE,
+  currencyDigits,
+  feePreviewFromQuote,
+  promoErrors,
+  ticketTypeErrors,
+  ticketTypeWindowLabel,
   emptyPromoDraft,
   emptyTicketTypeDraft,
   parseMoney,
@@ -183,5 +192,113 @@ describe("setupErrorMessage", () => {
     expect(setupErrorMessage(err)).toBe("Enter how many tickets are available (at least 1).");
     const locked = new ApiError({ code: "VALIDATION_ERROR", httpStatus: 409, backendCode: "TICKET_CURRENCY_LOCKED" });
     expect(setupErrorMessage(locked)).toMatch(/currency can't change/);
+  });
+});
+
+describe("money by currency", () => {
+  it("uses the currency's decimals, capped at the backend's two", () => {
+    expect(currencyDigits("GBP")).toBe(2);
+    expect(currencyDigits("JPY")).toBe(0);
+    expect(currencyDigits("KWD")).toBe(2);
+    expect(currencyDigits(null)).toBe(2);
+    expect(currencyDigits("not-a-currency")).toBe(2);
+  });
+
+  it("accepts only whole numbers for currencies without decimals", () => {
+    expect(parseMoney("1500", 0)).toBe(1500);
+    expect(parseMoney("1500.5", 0)).toBeNaN();
+    expect(parseMoney("12.5", 2)).toBe(12.5);
+  });
+
+  it("explains the price rule per currency", () => {
+    const d = { ...emptyTicketTypeDraft(), name: "GA", price: "10.50", quantity: "10", maxPerOrder: "4" };
+    expect(ticketTypeRequest(d, undefined, "JPY")).toMatchObject({ ok: false, errors: { price: expect.stringMatching(/whole-number/) } });
+    expect(ticketTypeRequest(d, undefined, "GBP")).toMatchObject({ ok: true, body: { priceAmount: 10.5 } });
+  });
+});
+
+describe("ticket type field errors", () => {
+  const base = { ...emptyTicketTypeDraft(), name: "GA", price: "10", quantity: "20", maxPerOrder: "4" };
+
+  it("reports each problem on its own field in friendly words", () => {
+    const errors = ticketTypeErrors({ ...base, name: "", price: "abc", quantity: "0", maxPerOrder: "0" });
+    expect(Object.keys(errors).sort()).toEqual(["maxPerOrder", "name", "price", "quantity"]);
+    expect(errors.name).toBe("Give the ticket type a name.");
+    for (const message of Object.values(errors)) expect(message).not.toMatch(/[A-Z_]{6,}/);
+  });
+
+  it("does not let one buyer take more than exist", () => {
+    expect(ticketTypeErrors({ ...base, quantity: "3", maxPerOrder: "5" }).maxPerOrder).toMatch(/more than the tickets available/);
+  });
+
+  it("requires sales to close after they open", () => {
+    const errors = ticketTypeErrors({ ...base, salesStartDate: "2099-06-10", salesEndDate: "2099-06-01" });
+    expect(errors.salesEnd).toBe("Sales must close after they open.");
+    expect(ticketTypeErrors({ ...base, salesStartDate: "2099-06-01", salesEndDate: "2099-06-10" })).toEqual({});
+  });
+
+  it("only sends sales dates that were set or changed", () => {
+    const withStart = ticketTypeRequest({ ...base, salesStartDate: "2099-06-01", salesEndDate: "2099-06-10" });
+    expect(withStart).toMatchObject({ ok: true, body: { salesStartAt: expect.any(String), salesEndAt: expect.any(String) } });
+    const unchanged = ticketTypeRequest(
+      { ...base, quantity: "50", salesStartDate: "", salesEndDate: "" },
+      type({ salesStartAt: null, salesEndAt: null }),
+    );
+    expect(unchanged.ok && "salesStartAt" in unchanged.body).toBe(false);
+  });
+
+  it("summarises the sales window for the list", () => {
+    expect(ticketTypeWindowLabel({ salesStartAt: null, salesEndAt: null })).toBe("");
+  });
+});
+
+describe("promo field errors", () => {
+  it("keeps per-user limits within the total limit", () => {
+    const d = { ...emptyPromoDraft(), code: "EARLY", value: "10", maxUses: "5", maxUsesPerUser: "9" };
+    expect(promoErrors(d).maxUsesPerUser).toBeTruthy();
+    expect(promoErrors({ ...d, maxUsesPerUser: "2" })).toEqual({});
+  });
+
+  it("checks percentage and code length on the right fields", () => {
+    const errors = promoErrors({ ...emptyPromoDraft(), code: "x", value: "150" });
+    expect(errors.code).toBeTruthy();
+    expect(errors.value).toBeTruthy();
+  });
+});
+
+describe("fee preview", () => {
+  it("shows the organiser's takings exactly when the buyer pays the fee", () => {
+    expect(
+      feePreviewFromQuote({ subtotalAmount: 10, platformFeeAmount: 1.2, totalAmount: 11.2, feePaidBy: "BUYER_PAYS" }),
+    ).toEqual({ ticketPrice: 10, bookingFee: 1.2, buyerPays: 11.2, youReceive: 10, feeModel: "BUYER_PAYS" });
+  });
+
+  it("does not guess the organiser's share when the fee is absorbed or split", () => {
+    expect(
+      feePreviewFromQuote({ subtotalAmount: 10, platformFeeAmount: 0, totalAmount: 10, feePaidBy: "ORGANISER_ABSORBS" }).youReceive,
+    ).toBeNull();
+    expect(
+      feePreviewFromQuote({ subtotalAmount: 10, platformFeeAmount: 0.5, totalAmount: 10.5, feePaidBy: "SPLIT" }).youReceive,
+    ).toBeNull();
+    expect(Object.keys(FEE_RECEIVE_NOTE).sort()).toEqual(["BUYER_PAYS", "ORGANISER_ABSORBS", "SPLIT"]);
+  });
+});
+
+describe("refund policy and cancellation copy", () => {
+  it("warns the policy freezes at the first sale and explains the lock", () => {
+    expect(REFUND_FREEZE_WARNING).toMatch(/once a ticket has been sold/i);
+    expect(REFUND_LOCKED_NOTICE).toMatch(/locked/i);
+  });
+
+  it("tells the organiser paid tickets are refunded automatically on cancellation", () => {
+    expect(CANCEL_EVENT_EXPLANATION).toMatch(/refunded/i);
+    expect(CANCEL_EVENT_EXPLANATION).toMatch(/automatically/i);
+  });
+
+  it("turns REFUND_POLICY_LOCKED into friendly words", () => {
+    const err = new ApiError({ code: "CONFLICT", httpStatus: 409, backendCode: "REFUND_POLICY_LOCKED" });
+    const msg = setupErrorMessage(err);
+    expect(msg).not.toMatch(/REFUND_POLICY_LOCKED/);
+    expect(msg).toMatch(/refund policy/i);
   });
 });

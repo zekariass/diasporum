@@ -55,6 +55,12 @@ function shortDate(iso: string): string {
 /** One line explaining whether a payout can be requested now. */
 export function payoutStatusLine(p: PayoutEligibility, currency: string | null): string {
   if (p.eligible) return `${money(p.availableBalance, currency)} is ready to pay out.`;
+  if (p.blockedReason === "PAYOUT_BLOCKED_EVENT_CANCELLED") {
+    return "This event was cancelled, so payouts are paused while buyers are refunded. Paid tickets are refunded automatically.";
+  }
+  if (p.blockedReason === "PAYOUT_BLOCKED_OPEN_DISPUTE") {
+    return "A buyer has an open dispute on this event. Payouts resume once Diasporum has resolved it.";
+  }
   if (p.blockedReason === "PAYOUT_NOT_YET_ELIGIBLE") {
     return `Payouts open on ${shortDate(p.eligibleAt)} (${p.payoutDelayDays} days after the event).`;
   }
@@ -132,6 +138,30 @@ export function payoutStatusTone(status: string): StatusTone {
   return "info";
 }
 
+/** One plain sentence under a payout in the history: where it is and what happens next. */
+export function payoutStatusDetail(p: OrganiserPayout): string {
+  switch (p.status) {
+    case "PENDING":
+      return "Waiting for Diasporum to review. We'll send it to your account once it's approved.";
+    case "ON_HOLD":
+      return "Diasporum is checking this payout before sending it. We'll contact you if we need anything.";
+    case "PROCESSING":
+      return "Approved. The transfer is being sent to your account.";
+    case "COMPLETED":
+      return p.completedAt
+        ? `Paid on ${shortDate(p.completedAt)}${p.transferReference ? ` (reference ${p.transferReference})` : ""}.`
+        : "Paid.";
+    case "FAILED":
+      return p.failureReason
+        ? `The transfer didn't go through: ${p.failureReason}`
+        : "The transfer didn't go through. The money is back in your balance.";
+    case "CANCELLED":
+      return p.failureReason ? `Not approved: ${p.failureReason}` : "Not approved. The money is back in your balance.";
+    default:
+      return "";
+  }
+}
+
 export function payoutAccountLabel(a: PayoutAccount): string {
   const tail = a.iban ?? a.accountNumber ?? a.mobileMoneyPhone ?? "";
   const name = a.bankName ?? a.mobileMoneyProvider ?? a.payoutMethod.replace(/_/g, " ").toLowerCase();
@@ -151,7 +181,11 @@ export function payoutDescription(p: OrganiserPayout): string {
 // ── Errors ──────────────────────────────────────────────────────────────────
 
 const SALES_ERROR_MESSAGES: Record<string, string> = {
-  NOT_EVENT_ORGANIZER: "Only the event's organisers can see sales.",
+  NOT_EVENT_ORGANIZER: "Only the event's organisers can see sales. If you manage this through a business account, check that the account is active.",
+  EVENT_ENDED: "This event has already ended.",
+  REFUND_WINDOW_CLOSED: "The refund window for this event has closed.",
+  TICKET_TYPE_NOT_FOUND: "That ticket type no longer exists.",
+  REFUND_POLICY_LOCKED: "Tickets have already been sold or are being bought right now, so the refund policy is locked.",
   NOT_EVENT_FINANCE_MANAGER: "Only the event owner (or a business finance manager) can manage money for this event.",
   REFUND_NOT_PENDING: "This refund was already handled.",
   REFUND_REASON_REQUIRED: "Tell the buyer why you're refunding.",
@@ -164,6 +198,16 @@ const SALES_ERROR_MESSAGES: Record<string, string> = {
   PAYOUT_BELOW_MINIMUM: "The available balance is below the minimum payout.",
   PAYOUT_ACCOUNT_NOT_OWNED: "That payout account doesn't belong to this event's organiser.",
   PAYOUT_ACCOUNT_REJECTED: "That payout account was rejected. Use another account.",
+  PAYOUT_BLOCKED_EVENT_CANCELLED:
+    "This event was cancelled, so payouts are paused while buyers are refunded. Paid tickets are refunded automatically.",
+  PAYOUT_BLOCKED_OPEN_DISPUTE: "A buyer has an open dispute on this event, so payouts are paused until it's resolved.",
+  PAYOUT_ACCOUNT_NOT_VERIFIED: "This payout account hasn't been verified yet. We'll let you know once it has.",
+  IDEMPOTENCY_KEY_REUSED: "Something changed since your last attempt. Please try again.",
+  REFUND_NOT_AWAITING_MANUAL_PAYOUT: "This refund is already being handled.",
+  REFUND_HANDLED_BY_PROVIDER: "This refund is handled by the payment provider automatically.",
+  TICKET_NOT_REFUNDABLE: "One of these tickets can't be refunded (it may already be checked in).",
+  TICKET_NOT_FOUND: "One of these tickets couldn't be found.",
+  REFUND_NOT_FOUND: "This refund no longer exists.",
   PAYOUT_ENCRYPTION_UNAVAILABLE: "Payouts aren't available right now. Please try again later.",
 };
 

@@ -1,8 +1,10 @@
 /**
  * TicketTypeEditor — bottom sheet to add or edit one ticket type: name,
- * description, free / price, quantity, per-order limit, optional sales end
- * date and (when editing) on-sale / paused. Validation via
- * ticketTypeRequest; the server's answer (or error) is handled by the caller.
+ * description, free / price (in the event's currency, with that currency's
+ * decimals), quantity, per-order limit, sale window (optional start and end
+ * dates) and (when editing) on-sale / paused, plus a preview of the fees.
+ * Problems are marked on the field they belong to; the server's answer (or
+ * error) is handled by the caller.
  */
 
 import React, { useState } from "react";
@@ -10,28 +12,51 @@ import { StyleSheet, Switch, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { DateField, Field, FormInput } from "@/shared/components/form-controls";
+import { DateField, Field } from "@/shared/components/form-controls";
+import { FormInput } from "@/shared/components/form-input";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { Sheet } from "@/shared/components/sheet";
 
 import { Spacing } from "@/shared/theme/spacing";
-import type { TicketType, TicketTypeInput } from "../types/ticket-types";
+import type { FeePaidBy, TicketType, TicketTypeInput } from "../types/ticket-types";
 import {
   draftFromTicketType,
   emptyTicketTypeDraft,
+  priceHint,
   ticketTypeRequest,
   type TicketTypeDraft,
+  type TicketTypeErrors,
 } from "../utils/ticketing-setup";
+import { FeePreviewCard } from "./fee-preview";
+
+export function FieldError({ text }: { text?: string | null }) {
+  const theme = useTheme();
+  if (!text) return null;
+  return (
+    <ThemedText
+      style={[styles.fieldError, { color: theme.danger }]}
+      accessibilityRole="alert"
+      accessibilityLiveRegion="polite"
+    >
+      {text}
+    </ThemedText>
+  );
+}
 
 export function TicketTypeEditor({
   visible,
+  eventId,
   currencyCode,
+  feeModel,
   existing,
   onClose,
   onSave,
 }: {
   visible: boolean;
+  eventId: string;
   currencyCode: string;
+  /** The event's effective fee model, for the fee preview. */
+  feeModel: FeePaidBy;
   /** Edit this type; undefined = create. */
   existing?: TicketType;
   onClose: () => void;
@@ -42,17 +67,22 @@ export function TicketTypeEditor({
   const [draft, setDraft] = useState<TicketTypeDraft>(() =>
     existing ? draftFromTicketType(existing) : emptyTicketTypeDraft(),
   );
+  const [errors, setErrors] = useState<TicketTypeErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<TicketTypeDraft>) => setDraft((d) => ({ ...d, ...patch }));
   const held = existing ? existing.quantitySold + existing.quantityReserved : 0;
+  const initialPrice = existing ? draftFromTicketType(existing) : null;
+  const priceChanged = !!initialPrice && (draft.free !== initialPrice.free || draft.price !== initialPrice.price);
 
   const save = async () => {
-    const req = ticketTypeRequest(draft, existing);
+    const req = ticketTypeRequest(draft, existing, currencyCode);
     if (!req.ok) {
+      setErrors(req.errors);
       setError(req.error);
       return;
     }
+    setErrors({});
     setSaving(true);
     setError(null);
     const failure = await onSave(req.body);
@@ -86,6 +116,8 @@ export function TicketTypeEditor({
         onChangeText={(name) => set({ name })}
         placeholder="e.g. General admission, Early bird, VIP"
         maxLength={150}
+        autoCapitalize="sentences"
+        error={errors.name}
       />
       <FormInput
         label="Description (optional)"
@@ -106,9 +138,14 @@ export function TicketTypeEditor({
           label={`Price (${currencyCode})`}
           value={draft.price}
           onChangeText={(price) => set({ price })}
-          placeholder="0.00"
+          placeholder={priceHint(currencyCode).includes("whole") ? "0" : "0.00"}
           keyboardType="decimal-pad"
-          hint={existing && existing.quantitySold > 0 ? "A new price only applies to future orders." : undefined}
+          hint={
+            existing && existing.quantitySold > 0
+              ? "A new price only applies to future orders."
+              : "What one ticket costs, before any booking fee."
+          }
+          error={errors.price}
         />
       ) : null}
       <FormInput
@@ -118,13 +155,26 @@ export function TicketTypeEditor({
         placeholder="100"
         keyboardType="number-pad"
         hint={held > 0 ? `${held} already sold or held — the total can't go below that.` : undefined}
+        error={errors.quantity}
       />
       <FormInput
         label="Max per order"
         value={draft.maxPerOrder}
         onChangeText={(maxPerOrder) => set({ maxPerOrder })}
         keyboardType="number-pad"
+        hint="The most one buyer can take in a single order."
+        error={errors.maxPerOrder}
       />
+      <DateField
+        label="Sales start (optional)"
+        value={draft.salesStartDate}
+        onChange={(salesStartDate) => set({ salesStartDate })}
+        optional
+      />
+      <ThemedText type="small" themeColor="textSecondary" style={styles.note}>
+        Leave empty to put it on sale straight away.
+      </ThemedText>
+      <FieldError text={errors.salesStart} />
       <DateField
         label="Sales end (optional)"
         value={draft.salesEndDate}
@@ -132,14 +182,26 @@ export function TicketTypeEditor({
         optional
       />
       <ThemedText type="small" themeColor="textSecondary" style={styles.note}>
-        Leave empty to keep selling until the event starts.
+        {existing
+          ? "Sales close at the end of this day. Leaving it empty keeps the current end."
+          : "Sales close at the end of this day. Leave empty to keep selling until the event starts."}
       </ThemedText>
+      <FieldError text={errors.salesEnd} />
       {existing ? (
         <ToggleRow
           label="On sale"
           hint="Pause to hide this ticket type from buyers without deleting it."
           value={draft.active}
           onChange={(active) => set({ active })}
+        />
+      ) : null}
+      {!draft.free ? (
+        <FeePreviewCard
+          eventId={eventId}
+          ticketTypeId={existing?.active ? existing.id : undefined}
+          currencyCode={currencyCode}
+          feeModel={feeModel}
+          priceChanged={priceChanged}
         />
       ) : null}
     </Sheet>
@@ -183,7 +245,8 @@ export function ToggleRow({
 const styles = StyleSheet.create({
   footer: { gap: Spacing.two },
   error: { fontSize: 13, lineHeight: 18 },
-  note: { marginTop: -Spacing.two, marginBottom: Spacing.two },
+  fieldError: { fontSize: 13, lineHeight: 18, marginTop: -Spacing.two },
+  note: { marginTop: -Spacing.two },
   toggleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   toggleState: { fontSize: 14 },
 });

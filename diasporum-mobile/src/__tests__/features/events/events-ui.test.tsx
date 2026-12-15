@@ -77,6 +77,7 @@ jest.mock("expo-router", () => {
     useRouter: () => mockRouter,
     router: mockRouter,
     useLocalSearchParams: () => mockParams,
+    usePreventRemove: jest.fn(),
     useFocusEffect: (effect: () => void) =>
       ReactActual.useEffect(effect, [effect]),
   };
@@ -1116,6 +1117,59 @@ describe("Event participants screen", () => {
         { authenticated: true },
       );
     });
+  });
+
+  const participant = (i: number, status = "GOING") => ({
+    profile: { id: `p${i}`, username: `member${i}`, displayName: i % 2 ? `Member ${i}` : null, avatarMediaId: null },
+    rsvpStatus: status,
+  });
+
+  function routeParticipants(items: unknown[], counts = { going: items.length, interested: 0, waitlisted: 0, attending: items.length }) {
+    mockClient.get.mockImplementation((url: string) => {
+      if (url === "/api/v1/events/categories") return Promise.resolve({ items: [CATEGORY] });
+      if (url === "/api/v1/events/event-1") return Promise.resolve(currentDetail);
+      if (url.startsWith("/api/v1/events/event-1/participants")) {
+        return Promise.resolve({ items, counts, page: 0, size: 20 });
+      }
+      return Promise.resolve({ items: [] });
+    });
+  }
+
+  it("searches the people loaded so far and shows counts on the filters", async () => {
+    routeParticipants([participant(1), participant(2), participant(3)], { going: 2, interested: 1, waitlisted: 0, attending: 2 });
+    await renderScreen(<EventParticipantsScreen />);
+    expect(await screen.findByText("Member 1")).toBeTruthy();
+    expect(screen.getByText("@member2")).toBeTruthy();
+    // Counts sit beside the filter names without changing the names.
+    expect(screen.getByLabelText("Going")).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Search participants"), "member3");
+    expect(screen.queryByText("Member 1")).toBeNull();
+    expect(screen.getByText("Member 3")).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Search participants"), "zzz");
+    expect(await screen.findByText("No match")).toBeTruthy();
+  });
+
+  it("keeps offering more people after a short page, because blocked people are hidden after paging", async () => {
+    // 18 of 20 came back (two blocked), yet 25 people are going.
+    routeParticipants(
+      Array.from({ length: 18 }, (_, i) => participant(i)),
+      { going: 25, interested: 0, waitlisted: 0, attending: 25 },
+    );
+    await renderScreen(<EventParticipantsScreen />);
+    expect(await screen.findByLabelText("Load more participants")).toBeTruthy();
+  });
+
+  it("says who is listed and offers no load-more when everyone is shown", async () => {
+    routeParticipants([participant(1)]);
+    await renderScreen(<EventParticipantsScreen />);
+    expect(await screen.findByText(/Only people who can see this event are listed/)).toBeTruthy();
+    expect(screen.queryByLabelText("Load more participants")).toBeNull();
+  });
+
+  it("shows a friendly empty state", async () => {
+    routeParticipants([]);
+    await renderScreen(<EventParticipantsScreen />);
+    expect(await screen.findByText("No one yet")).toBeTruthy();
   });
 });
 

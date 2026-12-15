@@ -50,6 +50,7 @@ import { ReasonSheet, type ReasonPrompt } from "../components/reason-sheet";
 import { StatusChip, SummaryRow } from "../components/ticket-ui";
 import { createEventApi } from "../services/event-api";
 import { createTicketSalesApi } from "../services/ticket-sales-api";
+import { createTicketingSetupApi } from "../services/ticketing-setup-api";
 import type { EventDetail } from "../types/event-types";
 import type {
   OrganiserPayout,
@@ -57,12 +58,16 @@ import type {
   SalesSummary,
   TicketOrder,
   TicketRefund,
+  SalesBreakdown,
+  TicketType,
+  TypeSales,
 } from "../types/ticket-types";
 import { orderStatusLabel, orderStatusTone } from "../utils/ticket-order-state";
 import {
   money,
   payoutAccountLabel,
   payoutDescription,
+  payoutStatusDetail,
   payoutStatusLabel,
   payoutStatusLine,
   payoutStatusTone,
@@ -101,6 +106,7 @@ export default function EventSalesScreen() {
   const { apiClient } = useSession();
   const eventApi = useMemo(() => createEventApi(apiClient), [apiClient]);
   const api = useMemo(() => createTicketSalesApi(apiClient), [apiClient]);
+  const setupApi = useMemo(() => createTicketingSetupApi(apiClient), [apiClient]);
 
   const [tab, setTab] = useState<Tab>("overview");
   const [event, setEvent] = useState<EventDetail | null>(null);
@@ -110,6 +116,8 @@ export default function EventSalesScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [refunds, setRefunds] = useState<TicketRefund[]>([]);
   const [payouts, setPayouts] = useState<OrganiserPayout[]>([]);
+  const [ticketTypes, setTicketTypes] = useState<TicketType[]>([]);
+  const [breakdown, setBreakdown] = useState<SalesBreakdown | null>(null);
   const [accounts, setAccounts] = useState<PayoutAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -138,6 +146,15 @@ export default function EventSalesScreen() {
         api.refunds(id),
         api.payouts(id),
       ]);
+      // The by-ticket-type breakdown is a nice-to-have: a failure here must not hide the totals.
+      // Newer backends send a per-type / per-day breakdown (with check-ins and refunds);
+      // older ones don't have the endpoint, so fall back to the plain ticket type list.
+      const bd = await Promise.resolve(api.salesBreakdown(id)).catch(() => null);
+      setBreakdown(bd && Array.isArray(bd.byType) ? bd : null);
+      const types = bd && Array.isArray(bd.byType) && bd.byType.length
+        ? null
+        : await Promise.resolve(setupApi.ticketTypes(id)).catch(() => null);
+      setTicketTypes(types?.items ?? []);
       setEvent(detail);
       setSummary(s);
       setOrders(o.items);
@@ -150,14 +167,14 @@ export default function EventSalesScreen() {
       setLoadError({
         forbidden,
         message: forbidden
-          ? "Only the event's organisers can see sales."
+          ? "Only the event's organisers can see sales. If you manage this through a business account, check that the account is active."
           : salesErrorMessage(err, "Check your connection and try again."),
       });
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [api, eventApi, id]);
+  }, [api, eventApi, setupApi, id]);
 
   useEffect(() => {
     void Promise.resolve().then(load);
@@ -194,6 +211,17 @@ export default function EventSalesScreen() {
   }, [api, id, loadingMore, ordersCursor]);
 
   const currency = summary?.currencyCode ?? null;
+  const typeRows: TypeRow[] = useMemo(
+    () =>
+      breakdown && breakdown.byType.length
+        ? breakdown.byType.map(rowFromBreakdown)
+        : ticketTypes.map(rowFromType),
+    [breakdown, ticketTypes],
+  );
+  const dayRows = useMemo(
+    () => (breakdown?.byDay ?? []).filter((d) => d.tickets > 0).slice(-7).reverse(),
+    [breakdown],
+  );
   const cancelled = !!event?.event.cancelledAt;
   const pending = refunds.filter((r) => r.status === "PENDING");
   const orderNumber = useCallback(
@@ -308,13 +336,14 @@ export default function EventSalesScreen() {
       <View style={styles.headerCopy}>
         <ThemedText style={styles.headerTitle}>Sales</ThemedText>
         {event ? (
-          <ThemedText style={styles.headerSub} themeColor="textSecondary" numberOfLines={1}>
+          <ThemedText style={styles.headerSub} themeColor="textSecondary" numberOfLines={2}>
             {event.event.title}
           </ThemedText>
         ) : null}
       </View>
       <Pressable
         onPress={() => router.push(`/(app)/events/ticketing/${id}` as never)}
+        hitSlop={4}
         style={[styles.backBtn, { backgroundColor: theme.backgroundElement }]}
         accessibilityRole="button"
         accessibilityLabel="Ticket setup"
@@ -325,36 +354,43 @@ export default function EventSalesScreen() {
   );
 
   const tabBar = (
-    <View style={[styles.tabBar, { borderBottomColor: theme.border }]} accessibilityRole="tablist">
-      {TABS.map((t) => {
-        const active = t.key === tab;
-        const count = t.key === "refunds" ? pending.length : 0;
-        return (
-          <Pressable
-            key={t.key}
-            onPress={() => setTab(t.key)}
-            style={styles.tab}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: active }}
-            accessibilityLabel={count ? `${t.label}, ${count} awaiting decision` : t.label}
-          >
-            <View style={styles.tabLabelRow}>
-              <ThemedText
-                style={[styles.tabLabel, active && { color: theme.primary, fontWeight: "700" }]}
-                themeColor={active ? undefined : "textSecondary"}
-              >
-                {t.label}
-              </ThemedText>
-              {count ? (
-                <View style={[styles.tabBadge, { backgroundColor: theme.warning }]}>
-                  <ThemedText style={styles.tabBadgeText}>{count}</ThemedText>
-                </View>
-              ) : null}
-            </View>
-            <View style={[styles.tabLine, active && { backgroundColor: theme.primary }]} />
-          </Pressable>
-        );
-      })}
+    <View style={[styles.tabBarWrap, { borderBottomColor: theme.border }]}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.tabBar}
+        accessibilityRole="tablist"
+      >
+        {TABS.map((t) => {
+          const active = t.key === tab;
+          const count = t.key === "refunds" ? pending.length : 0;
+          return (
+            <Pressable
+              key={t.key}
+              onPress={() => setTab(t.key)}
+              style={styles.tab}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={count ? `${t.label}, ${count} awaiting decision` : t.label}
+            >
+              <View style={styles.tabLabelRow}>
+                <ThemedText
+                  style={[styles.tabLabel, active && { color: theme.primary, fontWeight: "700" }]}
+                  themeColor={active ? undefined : "textSecondary"}
+                >
+                  {t.label}
+                </ThemedText>
+                {count ? (
+                  <View style={[styles.tabBadge, { backgroundColor: theme.warning }]}>
+                    <ThemedText style={styles.tabBadgeText}>{count}</ThemedText>
+                  </View>
+                ) : null}
+              </View>
+              <View style={[styles.tabLine, active && { backgroundColor: theme.primary }]} />
+            </Pressable>
+          );
+        })}
+      </ScrollView>
     </View>
   );
 
@@ -410,6 +446,26 @@ export default function EventSalesScreen() {
             <Ionicons name="chevron-forward" size={16} color={theme.warning} />
           </Pressable>
         ) : null}
+        {cancelled ? (
+          <View
+            style={[styles.banner, { backgroundColor: theme.dangerSubtle }]}
+            accessibilityRole="alert"
+          >
+            <Ionicons name="close-circle-outline" size={18} color={theme.danger} />
+            <ThemedText style={[styles.bannerText, { color: theme.danger }]}>
+              This event was cancelled. Paid tickets are refunded to buyers automatically, and payouts stay paused
+              until that is done.
+            </ThemedText>
+          </View>
+        ) : null}
+        {summary.ticketsSold === 0 && summary.ordersPaid === 0 ? (
+          <View style={[styles.banner, { backgroundColor: theme.infoSurface }]}>
+            <Ionicons name="information-circle-outline" size={18} color={theme.info} />
+            <ThemedText style={[styles.bannerText, { color: theme.info }]}>
+              No tickets sold yet. Sales, fees and your balance will show up here after the first order.
+            </ThemedText>
+          </View>
+        ) : null}
         <View style={styles.stats}>
           <Stat label="Tickets sold" value={summary.ticketsSold} />
           <Stat label="Checked in" value={summary.ticketsCheckedIn} />
@@ -429,6 +485,24 @@ export default function EventSalesScreen() {
             />
           ) : null}
         </Card>
+        {typeRows.length ? (
+          <Card title="By ticket type">
+            {typeRows.map((t) => (
+              <TicketTypeRow key={t.id} row={t} currency={currency} />
+            ))}
+          </Card>
+        ) : null}
+        {dayRows.length ? (
+          <Card title="Sales by day">
+            {dayRows.map((d) => (
+              <SummaryRow
+                key={d.date}
+                label={dayLabel(d.date)}
+                value={`${d.tickets} ticket${d.tickets === 1 ? "" : "s"} · ${money(d.grossRevenue, currency)}`}
+              />
+            ))}
+          </Card>
+        ) : null}
         <Card title="Payout">
           <ThemedText style={styles.cardText}>{payoutStatusLine(summary.payout, currency)}</ThemedText>
           <Pressable onPress={() => setTab("payouts")} accessibilityRole="button" style={styles.linkBtn}>
@@ -456,11 +530,12 @@ export default function EventSalesScreen() {
           <View style={[styles.row, { borderBottomColor: theme.border }]}>
             <View style={styles.rowMain}>
               <View style={styles.rowTitleLine}>
-                <ThemedText style={styles.rowTitle}>{o.orderNumber}</ThemedText>
+                <ThemedText style={[styles.rowTitle, styles.rowTitleText]}>{o.orderNumber}</ThemedText>
                 <StatusChip label={orderStatusLabel(o.status)} tone={orderStatusTone(o.status)} />
               </View>
               <ThemedText style={styles.rowSub} themeColor="textSecondary">
                 {[
+                  o.buyerName ?? null,
                   o.quantity ? `${o.quantity} ticket${o.quantity === 1 ? "" : "s"}` : null,
                   money(o.totalAmount, o.currencyCode),
                   o.discountAmount > 0 ? `${money(o.discountAmount, o.currencyCode)} off` : null,
@@ -473,6 +548,7 @@ export default function EventSalesScreen() {
             {REFUNDABLE_ORDER.has(o.status) ? (
               <Pressable
                 onPress={() => refundOrder(o)}
+                hitSlop={4}
                 style={[styles.smallBtn, { borderColor: theme.border }]}
                 accessibilityRole="button"
                 accessibilityLabel={`Refund order ${o.orderNumber}`}
@@ -500,7 +576,7 @@ export default function EventSalesScreen() {
           return (
             <View style={[styles.refundRow, { borderBottomColor: theme.border }]}>
               <View style={styles.rowTitleLine}>
-                <ThemedText style={styles.rowTitle}>{money(r.refundAmount, r.currencyCode)}</ThemedText>
+                <ThemedText style={[styles.rowTitle, styles.rowTitleText]}>{money(r.refundAmount, r.currencyCode)}</ThemedText>
                 <StatusChip label={refundStatusLabel(r.status)} tone={refundStatusTone(r.status)} />
               </View>
               <ThemedText style={styles.rowSub} themeColor="textSecondary">
@@ -586,7 +662,7 @@ export default function EventSalesScreen() {
                       accessibilityState={{ selected: a.id === account?.id }}
                       accessibilityLabel={`Pay out to ${payoutAccountLabel(a)}`}
                     >
-                      <ThemedText style={styles.accountChipText} numberOfLines={1}>
+                      <ThemedText style={styles.accountChipText}>
                         {payoutAccountLabel(a)}
                       </ThemedText>
                     </Pressable>
@@ -603,12 +679,30 @@ export default function EventSalesScreen() {
                   You don&apos;t have a payout account yet. Add one to get paid.
                 </ThemedText>
               )}
+              {!summary.payout.eligible &&
+              (summary.payout.blockedReason === "PAYOUT_BLOCKED_EVENT_CANCELLED" ||
+                summary.payout.blockedReason === "PAYOUT_BLOCKED_OPEN_DISPUTE") ? (
+                <View
+                  style={[styles.banner, { backgroundColor: theme.warningSurface }]}
+                  accessibilityRole="alert"
+                >
+                  <Ionicons name="pause-circle-outline" size={18} color={theme.warning} />
+                  <ThemedText style={[styles.bannerText, { color: theme.warning }]}>
+                    Payouts are paused for this event. {payoutStatusLine(summary.payout, currency)}
+                  </ThemedText>
+                </View>
+              ) : null}
               <PrimaryButton
                 label="Request payout"
                 onPress={requestPayout}
                 loading={busy === "payout"}
                 disabled={!summary.payout.eligible || !account}
               />
+              {summary.payout.eligible && !account ? (
+                <ThemedText style={styles.cardText} themeColor="textSecondary">
+                  Add a payout account first, then you can request this payout.
+                </ThemedText>
+              ) : null}
               <Pressable onPress={openAccounts} accessibilityRole="button" style={styles.linkBtn}>
                 <ThemedText style={[styles.link, { color: theme.primary }]}>
                   {accounts.length ? "Manage payout accounts" : "Add payout account"}
@@ -626,15 +720,21 @@ export default function EventSalesScreen() {
           <View style={[styles.row, { borderBottomColor: theme.border }]}>
             <View style={styles.rowMain}>
               <View style={styles.rowTitleLine}>
-                <ThemedText style={styles.rowTitle}>{money(p.netPayoutAmount, p.currencyCode)}</ThemedText>
+                <ThemedText style={[styles.rowTitle, styles.rowTitleText]}>{money(p.netPayoutAmount, p.currencyCode)}</ThemedText>
                 <StatusChip label={payoutStatusLabel(p.status)} tone={payoutStatusTone(p.status)} />
               </View>
               <ThemedText style={styles.rowSub} themeColor="textSecondary">
                 {payoutDescription(p)}
               </ThemedText>
-              {p.failureReason ? (
-                <ThemedText style={[styles.rowSub, { color: theme.error }]}>{p.failureReason}</ThemedText>
-              ) : null}
+              <ThemedText
+                style={[
+                  styles.rowSub,
+                  p.status === "FAILED" ? { color: theme.error } : null,
+                ]}
+                themeColor={p.status === "FAILED" ? undefined : "textSecondary"}
+              >
+                {payoutStatusDetail(p)}
+              </ThemedText>
             </View>
           </View>
         )}
@@ -670,6 +770,92 @@ function Stat({ label, value }: { label: string; value: number }) {
   );
 }
 
+interface TypeRow {
+  id: string;
+  name: string;
+  price: number;
+  active: boolean;
+  sold: number;
+  total: number;
+  left: number;
+  checkedIn: number | null;
+  refunded: number | null;
+  gross: number | null;
+}
+
+function rowFromBreakdown(t: TypeSales): TypeRow {
+  return {
+    id: t.ticketTypeId,
+    name: t.name,
+    price: t.priceAmount,
+    active: t.active,
+    sold: t.quantitySold,
+    total: t.quantityTotal,
+    left: Math.max(0, t.quantityAvailable),
+    checkedIn: t.checkedIn ?? null,
+    refunded: t.refunded ?? null,
+    gross: t.grossRevenue ?? null,
+  };
+}
+
+function rowFromType(t: TicketType): TypeRow {
+  return {
+    id: t.id,
+    name: t.name,
+    price: t.priceAmount,
+    active: t.active,
+    sold: t.quantitySold,
+    total: t.quantityTotal,
+    left: Math.max(0, t.quantityAvailable),
+    checkedIn: null,
+    refunded: null,
+    gross: null,
+  };
+}
+
+function dayLabel(date: string): string {
+  const d = new Date(`${date}T12:00:00`);
+  return Number.isNaN(d.getTime())
+    ? date
+    : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+}
+
+function TicketTypeRow({ row, currency }: { row: TypeRow; currency: string | null }) {
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
+  const pct = row.total > 0 ? Math.min(1, row.sold / row.total) : 0;
+  const extras = [
+    row.checkedIn != null ? `${row.checkedIn} checked in` : null,
+    row.refunded ? `${row.refunded} refunded` : null,
+    row.gross != null && row.gross > 0 ? `${money(row.gross, currency)} sales` : null,
+  ].filter(Boolean);
+  return (
+    <View
+      style={styles.typeRow}
+      accessible
+      accessibilityLabel={`${row.name}: ${row.sold} of ${row.total} sold, ${row.left} left${row.active ? "" : ", paused"}`}
+    >
+      <View style={styles.typeHead}>
+        <ThemedText style={[styles.rowTitle, styles.rowTitleText]}>{row.name}</ThemedText>
+        <ThemedText style={styles.rowSub} themeColor="textSecondary">
+          {row.price > 0 ? money(row.price, currency) : "Free"}
+        </ThemedText>
+      </View>
+      <View style={[styles.meter, { backgroundColor: theme.backgroundSelected }]}>
+        <View style={[styles.meterFill, { width: `${Math.round(pct * 100)}%`, backgroundColor: theme.primary }]} />
+      </View>
+      <ThemedText style={styles.rowSub} themeColor="textSecondary">
+        {row.sold} of {row.total} sold · {row.left} left{row.active ? "" : " · paused"}
+      </ThemedText>
+      {extras.length ? (
+        <ThemedText style={styles.rowSub} themeColor="textSecondary">
+          {extras.join(" · ")}
+        </ThemedText>
+      ) : null}
+    </View>
+  );
+}
+
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
@@ -696,11 +882,19 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   backBtn: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   headerCopy: { flex: 1, minWidth: 0 },
   headerTitle: { fontSize: 17, fontWeight: "700" },
-  headerSub: { fontSize: 13 },
-  tabBar: { flexDirection: "row", borderBottomWidth: StyleSheet.hairlineWidth },
-  tab: { flex: 1, alignItems: "center", minHeight: 44, justifyContent: "flex-end", paddingTop: Spacing.two },
+  headerSub: { fontSize: 13, lineHeight: 18 },
+  tabBarWrap: { borderBottomWidth: StyleSheet.hairlineWidth },
+  tabBar: { flexDirection: "row", flexGrow: 1 },
+  tab: {
+    flexGrow: 1,
+    alignItems: "center",
+    minHeight: 48,
+    justifyContent: "flex-end",
+    paddingTop: Spacing.two,
+    paddingHorizontal: Spacing.three,
+  },
   tabLabelRow: { flexDirection: "row", alignItems: "center", gap: 4, paddingBottom: Spacing.two },
-  tabLabel: { fontSize: 14, fontWeight: "500" },
+  tabLabel: { fontSize: 14, lineHeight: 20, fontWeight: "500" },
   tabBadge: { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: "center", justifyContent: "center" },
   tabBadgeText: { color: theme.textOnBrand, fontSize: 11, lineHeight: 14, fontWeight: "800" },
   tabLine: { height: 2, width: 32, borderRadius: 1 },
@@ -709,26 +903,27 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   emptyContent: { flexGrow: 1 },
   banner: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     gap: Spacing.two,
     padding: Spacing.three,
     borderRadius: BorderRadius.lg,
   },
-  bannerText: { flex: 1, fontSize: 13, fontWeight: "700" },
+  bannerText: { flex: 1, fontSize: 13, lineHeight: 19, fontWeight: "700" },
   stats: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
   stat: { flexGrow: 1, flexBasis: "45%", borderRadius: BorderRadius.lg, padding: Spacing.three, gap: 2 },
   statValue: { fontSize: 22, lineHeight: 28, fontWeight: "800" },
-  statLabel: { fontSize: 13 },
+  statLabel: { fontSize: 13, lineHeight: 18 },
   card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: BorderRadius.lg, padding: Spacing.three, gap: Spacing.two },
   cardTitle: { fontSize: 15, fontWeight: "700" },
   cardText: { fontSize: 14, lineHeight: 20 },
   bigMoney: { fontSize: 28, lineHeight: 34, fontWeight: "800" },
-  linkBtn: { minHeight: 36, justifyContent: "center", alignSelf: "flex-start" },
+  linkBtn: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
   accountChips: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
   accountChip: {
     maxWidth: "100%",
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one,
     borderRadius: BorderRadius.full,
     borderWidth: 1,
     justifyContent: "center",
@@ -751,12 +946,17 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   rowMain: { flex: 1, minWidth: 0, gap: 2 },
-  rowTitleLine: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
+  rowTitleLine: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: Spacing.two },
+  rowTitleText: { flexShrink: 1 },
+  typeRow: { gap: 4, paddingVertical: Spacing.one },
+  typeHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: Spacing.two },
+  meter: { height: 6, borderRadius: 3, overflow: "hidden" },
+  meterFill: { height: 6, borderRadius: 3 },
   rowTitle: { fontSize: 15, fontWeight: "700" },
   rowSub: { fontSize: 13, lineHeight: 18 },
   reason: { fontSize: 14, lineHeight: 20, fontStyle: "italic" },
   smallBtn: {
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: Spacing.three,
     borderRadius: BorderRadius.full,
     borderWidth: 1,
@@ -767,7 +967,8 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   decisionRow: { flexDirection: "row", gap: Spacing.two, marginTop: Spacing.two },
   decisionBtn: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 48,
+    paddingHorizontal: Spacing.two,
     borderRadius: BorderRadius.full,
     borderWidth: 1,
     alignItems: "center",
