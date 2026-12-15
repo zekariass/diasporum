@@ -29,7 +29,7 @@ import org.springframework.web.server.ResponseStatusException;
  *
  * <p>Every amount sent to or read from Stripe is converted between ISO minor units (Diasporum's
  * {@code currencies.minor_unit}) and Stripe's precision by {@link StripeAmounts} (zero-decimal,
- * three-decimal, ISK, MGA). An amount Stripe cannot represent is never rounded: the call is refused
+ * three-decimal, ISK, UGX, MGA). An amount Stripe cannot represent is never rounded: the call is refused
  * (checkout) or reported as a definite failure AMOUNT_PRECISION_NOT_SUPPORTED (refunds, transfers,
  * reversals), before anything reaches Stripe.
  */

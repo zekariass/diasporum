@@ -10,14 +10,15 @@ import java.util.Set;
  * cases), checked 2026-12.
  *
  * <ul>
- *   <li>Zero-decimal (Stripe exponent 0): BIF, CLP, DJF, GNF, JPY, KMF, KRW, MGA, PYG, RWF, UGX, VND,
+ *   <li>Zero-decimal (Stripe exponent 0): BIF, CLP, DJF, GNF, JPY, KMF, KRW, MGA, PYG, RWF, VND,
  *       VUV, XAF, XOF, XPF. MGA is the one where ISO disagrees (ISO exponent 2): Diasporum's minor
  *       units are divided by 100, so only whole ariary can be sent.</li>
  *   <li>Three-decimal (Stripe exponent 3): BHD, JOD, KWD, OMR, TND. Stripe only accepts amounts whose
  *       last digit is 0, so the smallest step Diasporum can charge, refund or transfer is 10 minor
  *       units; prices, shipping rates and fixed discounts must be multiples of 10.</li>
- *   <li>ISK: ISO exponent 0, but Stripe represents it with two decimals that must be 00; whole krónur
- *       are multiplied by 100.</li>
+ *   <li>ISK and UGX: ISO exponent 0, but Stripe represents them with two decimals that must be 00
+ *       ("to charge 5 UGX, provide an amount value of 500"), so whole krónur and shillings are
+ *       multiplied by 100. They must not be in {@link #ZERO_DECIMAL}.</li>
  *   <li>Everything else: Stripe exponent 2. A currency whose ISO exponent differs from 2 and is not
  *       listed above is converted by the exponent difference, and refused when that is not exact.</li>
  *   <li>HUF and TWD are two-decimal for charges, but Stripe payouts to a bank must be whole units.
@@ -30,7 +31,7 @@ public final class StripeAmounts {
     public static final String PRECISION_NOT_SUPPORTED = "AMOUNT_PRECISION_NOT_SUPPORTED";
 
     public static final Set<String> ZERO_DECIMAL = Set.of("BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "MGA",
-            "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF");
+            "PYG", "RWF", "VND", "VUV", "XAF", "XOF", "XPF");
     public static final Set<String> THREE_DECIMAL = Set.of("BHD", "JOD", "KWD", "OMR", "TND");
 
     private StripeAmounts() {
@@ -99,8 +100,8 @@ public final class StripeAmounts {
 
     /**
      * A Stripe {@code amount} to ISO minor units. Stripe only returns amounts in its own precision,
-     * which is always exact in ISO units except where Stripe keeps more decimals than ISO (ISK): there
-     * the amount is rounded half up to the nearest ISO unit (Stripe requires ISK decimals to be 00).
+     * which is always exact in ISO units except where Stripe keeps more decimals than ISO (ISK, UGX): there
+     * the amount is rounded half up to the nearest ISO unit (Stripe requires those decimals to be 00).
      */
     public static long fromStripe(long stripeAmount, String currency, int isoExponent) {
         int stripe = stripeExponent(currency);
