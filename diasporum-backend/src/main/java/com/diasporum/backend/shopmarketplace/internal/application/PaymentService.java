@@ -30,10 +30,12 @@ public class PaymentService {
     private final SellerService sellers;
 
     private final LedgerService ledger;
+    private final BalanceSweepService sweeps;
 
     public PaymentService(ShopSupport support, OrderLifecycleService lifecycle, SellerAccessPolicy policy,
-            ShopPaymentProviders providers, SellerService sellers, LedgerService ledger) {
+            ShopPaymentProviders providers, SellerService sellers, LedgerService ledger, BalanceSweepService sweeps) {
         this.ledger = ledger;
+        this.sweeps = sweeps;
         this.jdbc = support.jdbc();
         this.support = support;
         this.lifecycle = lifecycle;
@@ -106,8 +108,12 @@ public class PaymentService {
             case "payout.paid", "payout.failed", "payout.canceled", "payout.created" -> onPayout(provider, event, object);
             case "charge.dispute.created" -> onDispute(object);
             case "charge.dispute.closed" -> onDisputeClosed(object);
-            case "transfer.reversed" -> lifecycle.applyProviderTransferReversal(String.valueOf(object.get("id")),
-                    ((Number) object.getOrDefault("amount_reversed", 0)).longValue());
+            case "transfer.reversed" -> {
+                // A per-order transfer or a balance sweep; each lookup ignores the other's ids.
+                long reversed = ((Number) object.getOrDefault("amount_reversed", 0)).longValue();
+                lifecycle.applyProviderTransferReversal(String.valueOf(object.get("id")), reversed);
+                sweeps.applyProviderReversal(String.valueOf(object.get("id")), reversed);
+            }
             case "refund.updated", "refund.failed", "charge.refund.updated" -> onRefund(object);
             default -> {
             }

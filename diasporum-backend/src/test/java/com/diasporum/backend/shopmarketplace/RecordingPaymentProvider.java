@@ -20,6 +20,10 @@ public class RecordingPaymentProvider implements PaymentProvider {
     public final Map<String, CheckoutStatus> checkouts = new ConcurrentHashMap<>();
     public final Map<String, TransferResult> transfersByKey = new ConcurrentHashMap<>();
     public final Map<String, Long> transferAmountByKey = new ConcurrentHashMap<>();
+    /** {@code source_transaction} of each transfer by key ("none" when the transfer had none). */
+    public final Map<String, String> transferSourceByKey = new ConcurrentHashMap<>();
+    /** Number of upcoming transfer calls the provider definitely rejects (nothing moves). */
+    public final AtomicInteger transferRejections = new AtomicInteger();
     public final Map<String, RefundResult> refundsByKey = new ConcurrentHashMap<>();
     public final Map<String, Long> refundAmountByKey = new ConcurrentHashMap<>();
     public final Map<String, Long> reversalAmountByKey = new ConcurrentHashMap<>();
@@ -63,6 +67,8 @@ public class RecordingPaymentProvider implements PaymentProvider {
         checkouts.clear();
         transfersByKey.clear();
         transferAmountByKey.clear();
+        transferSourceByKey.clear();
+        transferRejections.set(0);
         refundsByKey.clear();
         refundAmountByKey.clear();
         reversalAmountByKey.clear();
@@ -158,6 +164,10 @@ public class RecordingPaymentProvider implements PaymentProvider {
     public TransferResult transfer(String idempotencyKey, long amountMinor, String currency, String destination,
             String transferGroup, String sourceChargeId) {
         transferCalls.incrementAndGet();
+        transferSourceByKey.putIfAbsent(idempotencyKey, sourceChargeId == null ? "none" : sourceChargeId);
+        if (transferRejections.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            return new TransferResult(null, "FAILED", "account_invalid");
+        }
         if (transferTimeouts.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
             // The provider DID create it, but the response was lost.
             transfersByKey.computeIfAbsent(idempotencyKey, k -> new TransferResult("tr_" + k, "SUCCEEDED", null));

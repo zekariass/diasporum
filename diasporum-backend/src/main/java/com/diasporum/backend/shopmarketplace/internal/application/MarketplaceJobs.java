@@ -22,7 +22,8 @@ import org.springframework.stereotype.Component;
  *   <li>dispatched seller orders past the market's window are auto-confirmed as delivered;</li>
  *   <li>seller orders not shipped well past their ship-by date have the unshipped part cancelled
  *       and refunded;</li>
- *   <li>held earnings are released, blocked payouts re-resolved, pending transfers sent.</li>
+ *   <li>held earnings are released, blocked payouts re-resolved, pending transfers sent;</li>
+ *   <li>positive seller balances no per-order transfer will pay are swept to the seller.</li>
  * </ul>
  * Each job holds a PostgreSQL session advisory lock while it runs, so with several instances
  * only one runs a given job at a time. Items are processed in their own transactions and
@@ -41,11 +42,13 @@ public class MarketplaceJobs {
     private final List<ShippingProvider> providers;
     private final TaxService taxes;
     private final FulfilmentService fulfilment;
+    private final BalanceSweepService sweeps;
 
     public MarketplaceJobs(ShopSupport support, OrderLifecycleService lifecycle, PaymentService payments,
             SellerOrderService sellerOrders, List<ShippingProvider> providers, TaxService taxes,
-            FulfilmentService fulfilment) {
+            FulfilmentService fulfilment, BalanceSweepService sweeps) {
         this.fulfilment = fulfilment;
+        this.sweeps = sweeps;
         this.jdbc = support.jdbc();
         this.lifecycle = lifecycle;
         this.payments = payments;
@@ -157,6 +160,21 @@ public class MarketplaceJobs {
             int released = lifecycle.releaseDueEarnings();
             if (released > 0) {
                 log.info("Released earnings for {} seller orders", released);
+            }
+        });
+    }
+
+    /**
+     * Balance sweep: each seller's positive available balance that no per-order transfer will pay
+     * (at least the market's {@code min_payout_amount_minor}) is reserved and transferred.
+     */
+    @Scheduled(fixedDelayString = "${diasporum.shop.jobs.balance-sweep-interval:PT1H}")
+    public void sweepBalances() {
+        exclusive("balance-sweep", () -> {
+            int created = sweeps.sweepBalances();
+            int sent = sweeps.processSweeps();
+            if (created > 0 || sent > 0) {
+                log.info("Created {} and sent {} seller balance payouts", created, sent);
             }
         });
     }

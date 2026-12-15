@@ -52,7 +52,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * SELLER.PAYABLE per seller is therefore what the platform still owes that seller; a negative
  * balance is a receivable (e.g. a refund or lost chargeback whose transfer reversal failed). It
  * is surfaced to admins and netted from the seller's next transfer (recorded as that transfer's
- * adjustment), the usual marketplace practice.
+ * adjustment), the usual marketplace practice. A positive balance no per-order transfer will pay
+ * (a returned hold, an admin credit, a late reversal) is paid by {@link BalanceSweepService}.
  */
 @Service
 public class OrderLifecycleService {
@@ -513,6 +514,27 @@ public class OrderLifecycleService {
         return confirmed;
     }
 
+    /**
+     * Why a seller order's earnings must stay held whatever its hold period says, or null: an open
+     * chargeback on the order's payment ({@code EARNINGS_HELD_CHARGEBACK_OPEN}), an open buyer case
+     * ({@code EARNINGS_HELD_CASE_OPEN}) or an open return request ({@code EARNINGS_HELD_RETURN_OPEN}).
+     * The release job never releases such an order; an admin early release is refused with this code,
+     * since releasing it would strand the chargeback hold or the refund outside the held earnings.
+     */
+    public String earningsHoldReason(UUID sellerOrderId) {
+        String open = "d.status IN ('OPEN','NEEDS_RESPONSE','UNDER_REVIEW') AND (d.seller_order_id=so.id "
+                + "OR (d.seller_order_id IS NULL AND d.payment_id IN (SELECT mp.id FROM marketplace_payments mp "
+                + "WHERE mp.order_id=so.order_id)))";
+        return jdbc.query("SELECT CASE WHEN EXISTS(SELECT 1 FROM marketplace_disputes d WHERE d.dispute_type='CHARGEBACK' "
+                + "AND " + open + ") OR EXISTS(SELECT 1 FROM marketplace_chargeback_allocations ca "
+                + "WHERE ca.seller_order_id=so.id AND ca.status='HELD') THEN 'EARNINGS_HELD_CHARGEBACK_OPEN' "
+                + "WHEN EXISTS(SELECT 1 FROM marketplace_disputes d WHERE d.dispute_type<>'CHARGEBACK' AND " + open
+                + ") THEN 'EARNINGS_HELD_CASE_OPEN' WHEN EXISTS(SELECT 1 FROM return_requests rr "
+                + "WHERE rr.seller_order_id=so.id AND rr.status NOT IN " + OPEN_RETURN_EXCLUDED + ") "
+                + "THEN 'EARNINGS_HELD_RETURN_OPEN' END FROM seller_orders so WHERE so.id=?",
+                rs -> rs.next() ? rs.getString(1) : null, sellerOrderId);
+    }
+
     /** Releases one seller order's held earnings now (also used by admins for early release). */
     @Transactional
     public void releaseSellerOrder(UUID sellerOrderId) {
@@ -596,12 +618,16 @@ public class OrderLifecycleService {
                         (UUID) payment[2], currency, due);
         if (route.isConnectedAccountTransfer() && route.providerKey().equals(payment[1])) {
             // A receivable (negative available balance once this order's earnings are in) is netted
-            // from this transfer first; what is netted stays in SELLER.PAYABLE and clears the debt.
+            // from this transfer first; what is netted stays in SELLER.PAYABLE and clears the debt. An
+            // open chargeback's hold is such a debt: netting is how it is recovered, and a lost dispute
+            // then reverses only what netting has not covered (settleChargeback), so it is charged once.
+            ledger.lockSellerBalance(sellerId, currency);
             long available = ledger.sellerBalance(sellerId, LedgerService.SELLER_PAYABLE, currency);
             long netted = Math.min(due, Math.max(0, due - available));
             long transferAmount = due - netted;
             if (transferAmount <= 0) {
                 log.info("Seller order {} earnings fully netted against seller {} receivable", sellerOrderId, sellerId);
+                cancelBlockedOrderPayout(sellerOrderId);
                 return;
             }
             UUID transferId = jdbc.query("INSERT INTO seller_transfers(seller_order_id,payment_id,seller_payment_account_id,"
@@ -616,9 +642,14 @@ public class OrderLifecycleService {
                         (UUID) payment[0], currency, "Reserved for seller transfer",
                         List.of(Entry.seller(LedgerService.SELLER_PAYABLE, "DEBIT", sellerId, transferAmount),
                                 Entry.seller(LedgerService.SELLER_RESERVED, "CREDIT", sellerId, transferAmount)));
-                jdbc.update("UPDATE marketplace_payouts SET status='CANCELLED',updated_at=now() WHERE status='BLOCKED' "
-                        + "AND idempotency_key=?", "seller-order:" + sellerOrderId);
+            } else {
+                // This seller order already had a transfer that was cancelled (one transfer per seller
+                // order and payment). Its earnings stay in SELLER.PAYABLE and the balance sweep pays them,
+                // so a cancelled transfer can never strand them.
+                log.info("Seller order {} already had a cancelled transfer; its earnings go to the balance sweep",
+                        sellerOrderId);
             }
+            cancelBlockedOrderPayout(sellerOrderId);
             return;
         }
         String reason = route.resolved() ? "PAYOUT_RAIL_NOT_IMPLEMENTED:" + route.providerKey() : route.blockedReason();
@@ -644,6 +675,15 @@ public class OrderLifecycleService {
                     "Earnings are ready but cannot be paid out yet. Check your payout settings.", "SHOP", null,
                     "payout-blocked:" + sellerOrderId + ":" + recipient);
         }
+    }
+
+    /**
+     * The seller order's BLOCKED payout is settled another way (a transfer, netting, or the balance
+     * sweep): it is cancelled so it no longer earmarks the balance or gets retried.
+     */
+    private void cancelBlockedOrderPayout(UUID sellerOrderId) {
+        jdbc.update("UPDATE marketplace_payouts SET status='CANCELLED',updated_at=now() WHERE status='BLOCKED' "
+                + "AND idempotency_key=?", "seller-order:" + sellerOrderId);
     }
 
     /** Re-resolves BLOCKED payouts (e.g. after a seller verified an account or an admin enabled a route). */
@@ -971,7 +1011,8 @@ public class OrderLifecycleService {
                         Entry.debit(TAX_PAYABLE, taxShare), Entry.credit(CASH, amountMinor)));
 
         Reversal reversal = applySellerShareToTransfer(refundId.toString(), "refund-" + refundId,
-                "refund " + refundId, logicalKey, sellerOrderId, paymentId, sellerId, orderId, currency, sellerShare);
+                "refund " + refundId, logicalKey, sellerOrderId, paymentId, sellerId, orderId, currency, sellerShare,
+                sellerShare);
         jdbc.update("UPDATE marketplace_refunds SET transfer_reversal_status=?,transfer_reversal_amount_minor=?,"
                 + "updated_at=now() WHERE id=?", reversal.status(), reversal.amountOrNull(), refundId);
 
@@ -1017,12 +1058,15 @@ public class OrderLifecycleService {
      * @param ref ledger key suffix of the reversal ({@code reversal-<ref>})
      * @param cause reservation-release cause for a reduced unsent transfer
      * @param label human description ("refund …", "chargeback …")
+     * @param maxReversal most that may be reversed from a sent transfer (a lost chargeback reverses only
+     *     what netting has not already recovered)
      * @return the reversal: NOT_REQUIRED, SUCCEEDED, PENDING (outcome unknown; resent by
      *     {@link #retryUncertainReversals()} with the same key and amount) or FAILED (the seller then
      *     has a receivable), with the amount sent to the provider (0 when nothing was sent)
      */
     private Reversal applySellerShareToTransfer(String ref, String cause, String label, String logicalKey,
-            UUID sellerOrderId, UUID paymentId, UUID sellerId, UUID orderId, String currency, long sellerShare) {
+            UUID sellerOrderId, UUID paymentId, UUID sellerId, UUID orderId, String currency, long sellerShare,
+            long maxReversal) {
         Object[] transfer = jdbc.query("SELECT id,transfer_amount_minor,reversed_amount_minor,provider_transfer_id,status,"
                 + "adjustment_amount_minor,ledger_reserved FROM seller_transfers WHERE seller_order_id=? AND payment_id=? "
                 + "FOR UPDATE", rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getLong(2), rs.getLong(3),
@@ -1047,7 +1091,7 @@ public class OrderLifecycleService {
                             currency, transferAmount - newAmount);
                 }
             } else if (providerTransferId != null && !"CANCELLED".equals(status)) {
-                long reversal = Math.min(sellerShare, transferAmount - reversed);
+                long reversal = Math.min(Math.min(sellerShare, maxReversal), transferAmount - reversed);
                 if (reversal > 0) {
                     PaymentProvider collector = providers.availableForPayment(paymentId);
                     reversalStatus = collector == null ? "FAILED" : sendReversal(collector, "reversal-" + logicalKey,
@@ -1254,8 +1298,11 @@ public class OrderLifecycleService {
     /**
      * Settles a closed chargeback's holds. Won: each hold goes back to the account it came from.
      * Lost: each hold becomes a charge, and the money is recovered from the seller's transfer
-     * (an unsent one is reduced, a sent one reversed); a failed reversal leaves a receivable
-     * that later payouts net off.
+     * (an unsent one is reduced; a sent one is reversed by the part of the debt that later earnings
+     * netted while the dispute was open have not already covered); a failed reversal leaves a
+     * receivable that later payouts net off. Either way the seller is charged the share once: the
+     * hold is the only charge, netting and reversal only recover it, and any surplus is paid back
+     * by the balance sweep.
      */
     @Transactional
     public void settleChargeback(UUID disputeId, boolean won) {
@@ -1285,9 +1332,16 @@ public class OrderLifecycleService {
                                     Entry.seller(heldFrom, "CREDIT", sellerId, share)));
                 }
             } else if (share > 0 && LedgerService.SELLER_PAYABLE.equals(heldFrom)) {
+                // The hold already debited the seller's available balance, and while the dispute was open
+                // later earnings were netted against it (queuePayout). Only the part of the debt netting
+                // has not recovered is reversed from the sent transfer, so the seller is charged once.
+                ledger.lockSellerBalance(sellerId, currency);
+                long uncovered = Math.min(share, Math.max(0,
+                        -ledger.sellerBalance(sellerId, LedgerService.SELLER_PAYABLE, currency)
+                                - pendingReversals(sellerId, currency)));
                 reversal = applySellerShareToTransfer("chargeback-" + allocationId, "chargeback-" + allocationId,
                         "chargeback " + disputeId, "chargeback-" + allocationId, sellerOrderId, paymentId, sellerId,
-                        orderId, currency, share);
+                        orderId, currency, share, uncovered);
             }
             jdbc.update("UPDATE marketplace_chargeback_allocations SET status=?,transfer_reversal_status=?,"
                     + "transfer_reversal_amount_minor=?,resolved_at=now(),updated_at=now() WHERE id=?",
@@ -1300,6 +1354,20 @@ public class OrderLifecycleService {
                         "chargeback-" + (won ? "won:" : "lost:") + allocationId + ":" + recipient);
             }
         }
+    }
+
+    /**
+     * Transfer reversals sent for this seller whose outcome is still unknown: once booked they credit
+     * SELLER.PAYABLE, so they already count towards recovering the seller's debt.
+     */
+    private long pendingReversals(UUID sellerId, String currency) {
+        return jdbc.queryForObject("SELECT COALESCE((SELECT sum(r.transfer_reversal_amount_minor) FROM marketplace_refunds r "
+                + "JOIN seller_orders so ON so.id=r.seller_order_id WHERE so.seller_id=? AND r.currency_code=? "
+                + "AND r.transfer_reversal_status='PENDING' AND r.transfer_reversal_amount_minor IS NOT NULL),0)"
+                + "+COALESCE((SELECT sum(ca.transfer_reversal_amount_minor) FROM marketplace_chargeback_allocations ca "
+                + "WHERE ca.marketplace_seller_id=? AND ca.currency_code=? AND ca.transfer_reversal_status='PENDING' "
+                + "AND ca.transfer_reversal_amount_minor IS NOT NULL),0)", Long.class, sellerId, currency, sellerId,
+                currency);
     }
 
     /** Returns reserved money to the seller's available balance (transfer reduced, cancelled or definitively failed). */

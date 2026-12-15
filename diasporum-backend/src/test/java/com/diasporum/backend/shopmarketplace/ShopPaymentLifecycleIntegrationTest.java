@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.diasporum.backend.identity.IdentityTestSupport;
 import com.diasporum.backend.payments.PaymentsApi;
 import com.diasporum.backend.payments.PaymentsApi.PayeeRef;
+import com.diasporum.backend.shopmarketplace.internal.application.BalanceSweepService;
 import com.diasporum.backend.shopmarketplace.internal.application.BuyerCaseService;
 import com.diasporum.backend.shopmarketplace.internal.application.CartService;
 import com.diasporum.backend.shopmarketplace.internal.application.FulfilmentService;
@@ -218,6 +219,7 @@ class ShopPaymentLifecycleIntegrationTest {
     @Autowired FulfilmentService fulfilment;
     @Autowired ShopCommunityService shopCommunities;
     @Autowired TaxService taxes;
+    @Autowired BalanceSweepService sweeps;
     @Autowired RecordingTaxProvider taxProvider;
     @Autowired PaymentsApi paymentsApi;
     @Autowired ApplicationContext ctx;
@@ -2579,5 +2581,238 @@ class ShopPaymentLifecycleIntegrationTest {
         assertEquals("INVALID_TAX_LIABLE_PARTY", assertThrows(ResponseStatusException.class,
                 () -> admin.updateMarket(adminUser, marketCountryId, new MarketplaceAdminService.MarketUpdate(null,
                         null, null, null, null, null, null, null, "BUYER"))).getReason());
+    }
+
+    // ------------------------------------------------------------------ balance sweeps and charging once
+
+    /** Places, pays and releases one order (4500, no commission); its transfer is queued, not sent. */
+    private UUID releasedOrder() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        lifecycle.releaseSellerOrder(so);
+        return so;
+    }
+
+    /** Everything that left the platform for the seller: transfers and sweeps sent, minus reversals. */
+    private long paidToSeller() {
+        return earnings.earnings(sellerUser, shopId).balances().getFirst().paidOut().amountMinor();
+    }
+
+    @Test
+    void aChargebackHoldNettedFromALaterOrderIsChargedOnceWhenTheDisputeIsLost() {
+        UUID first = releasedOrder();
+        lifecycle.processPendingTransfers(); // order 1 paid out: 4500
+        UUID firstOrder = jdbc.queryForObject("SELECT order_id FROM seller_orders WHERE id=?", UUID.class, first);
+        openChargeback(firstOrder, "dp_once", 4500);
+        assertEquals(-4500, balance("SELLER.PAYABLE"));
+
+        // While the dispute is open the next order's earnings are netted against the hold.
+        UUID second = releasedOrder();
+        assertEquals(0, (int) jdbc.queryForObject("SELECT count(*) FROM seller_transfers WHERE seller_order_id=?",
+                Integer.class, second));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+
+        // Lost: netting already recovered the share, so the first transfer is not reversed as well.
+        closeChargeback("dp_once", "lost");
+        assertTrue(provider.reversalAmountByKey.isEmpty());
+        assertEquals("NOT_REQUIRED", jdbc.queryForObject("SELECT transfer_reversal_status FROM "
+                + "marketplace_chargeback_allocations", String.class));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+
+        // The next order is paid in full.
+        releasedOrder();
+        lifecycle.processPendingTransfers();
+        assertEquals(0, sweeps.sweepBalances());
+        // Earned 3 × 4500, charged the 4500 chargeback once: 9000 paid out.
+        assertEquals(9000, paidToSeller());
+        assertEquals(0, balance("SELLER.PAYABLE") + balance("SELLER.RESERVED") + balance("SELLER.PENDING"));
+        assertEquals(4500, balance(CHARGEBACK_RECOVERY));
+    }
+
+    @Test
+    void aLostChargebackPartlyCoveredByNettingReversesOnlyTheRest() {
+        tenPercentCommission(); // net 4050 per order
+        UUID first = releasedOrder();
+        lifecycle.processPendingTransfers();
+        UUID firstOrder = jdbc.queryForObject("SELECT order_id FROM seller_orders WHERE id=?", UUID.class, first);
+        openChargeback(firstOrder, "dp_part", 4500); // hold 4050
+        // Order 2's 4050 is netted against the hold, then a refund takes 2250 of its seller share back.
+        lifecycle.refundSellerOrder(releasedOrder(), 2500, "GOODWILL", null, "part:1");
+        assertEquals(-2250, balance("SELLER.PAYABLE"));
+        closeChargeback("dp_part", "lost");
+        UUID allocation = jdbc.queryForObject("SELECT id FROM marketplace_chargeback_allocations", UUID.class);
+        assertEquals(2250L, provider.reversalAmountByKey.get("reversal-chargeback-" + allocation));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        // Earned 2 × 4050, minus the refund's seller share and the chargeback share, each once.
+        assertEquals(4050 + 4050 - 2250 - 4050, paidToSeller());
+    }
+
+    @Test
+    void aChargebackWonAfterItsHoldWasNettedIsPaidBackByTheBalanceSweep() {
+        UUID first = releasedOrder();
+        lifecycle.processPendingTransfers();
+        UUID firstOrder = jdbc.queryForObject("SELECT order_id FROM seller_orders WHERE id=?", UUID.class, first);
+        openChargeback(firstOrder, "dp_back", 4500);
+        releasedOrder(); // netted against the hold
+        closeChargeback("dp_back", "won");
+        assertEquals(4500, balance("SELLER.PAYABLE")); // owed, and no per-order transfer will pay it
+
+        assertEquals(1, sweeps.sweepBalances());
+        assertEquals(0, sweeps.sweepBalances()); // one sweep at a time; nothing left to sweep
+        assertEquals(4500, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertEquals(1, sweeps.processSweeps());
+        UUID sweep = jdbc.queryForObject("SELECT id FROM marketplace_payouts WHERE payout_type='BALANCE_SWEEP'",
+                UUID.class);
+        assertEquals(4500L, provider.transferAmountByKey.get("sweep-" + sweep));
+        assertEquals("none", provider.transferSourceByKey.get("sweep-" + sweep)); // no source_transaction
+        assertEquals("SUCCEEDED", jdbc.queryForObject("SELECT status FROM marketplace_payouts WHERE id=?",
+                String.class, sweep));
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("PLATFORM.CASH"));
+        assertEquals(9000, paidToSeller()); // both orders, nothing charged
+        assertEquals(0, sweeps.processSweeps());
+
+        // The internal reconciliation checks the sweep against its ledger posting.
+        Map<String, Object> run = finance.reconcile(admin(), Instant.now().minusSeconds(3600),
+                Instant.now().plusSeconds(60));
+        assertEquals(0L, ((Number) run.get("exceptions")).longValue());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM payment_reconciliation_items WHERE item_type='PAYOUT' "
+                + "AND status='MATCHED'", Integer.class));
+
+        // The provider reverses the sweep: the money is the seller's available balance again.
+        provider.registerEvent("evt_sweep_rev", "transfer.reversed", null, Map.of("id", "tr_sweep-" + sweep,
+                "amount_reversed", 4500));
+        payments.handleWebhook("evt_sweep_rev", "valid");
+        payments.handleWebhook("evt_sweep_rev", "valid");
+        assertEquals(4500, balance("SELLER.PAYABLE"));
+        assertEquals("REVERSED", jdbc.queryForObject("SELECT status FROM marketplace_payouts WHERE id=?",
+                String.class, sweep));
+    }
+
+    @Test
+    void theBalanceSweepRespectsTheMinimumStandingEarmarksAndRetriesSafely() {
+        UUID orderId = placeOrder(1);
+        pay(orderId); // collected by the test provider; earnings still held
+        UUID so = sellerOrder(orderId);
+        UUID adminUser = admin();
+        finance.adjust(adminUser, sellerId, new MarketplaceFinanceAdminService.AdjustmentInput("USD", 600L, "CREDIT",
+                "Goodwill credit for a late payout", "sweep-1"));
+        jdbc.update("UPDATE marketplace_country_settings SET min_payout_amount_minor=1000 WHERE country_id=?",
+                marketCountryId);
+        assertEquals(0, sweeps.sweepBalances()); // below the market minimum
+
+        // A suspended seller's released earnings wait as a BLOCKED payout: earmarked, never swept.
+        deliveredDaysAgo(so, 8);
+        UUID moderator = moderator();
+        admin.moderateSeller(moderator, sellerId, "SUSPEND", "Review");
+        lifecycle.releaseSellerOrder(so);
+        assertEquals(5100, balance("SELLER.PAYABLE"));
+        assertEquals(0, sweeps.sweepBalances()); // not while suspended
+        admin.moderateSeller(moderator, sellerId, "REINSTATE", "Cleared");
+        assertEquals(600, sweeps.sweepable(sellerId, "USD"));
+        assertEquals(0, sweeps.sweepBalances()); // 600 is still below the minimum
+
+        finance.adjust(adminUser, sellerId, new MarketplaceFinanceAdminService.AdjustmentInput("USD", 500L, "CREDIT",
+                "Second goodwill credit for the delay", "sweep-2"));
+        // Not to an unverified payout account.
+        jdbc.update("UPDATE payee_payout_accounts SET verification_status='SUSPENDED',status_reason='test' WHERE id=?",
+                payeeAccountId);
+        assertEquals(0, sweeps.sweepBalances());
+        jdbc.update("UPDATE payee_payout_accounts SET verification_status='VERIFIED',status_reason=NULL WHERE id=?",
+                payeeAccountId);
+        assertEquals(1, sweeps.sweepBalances());
+        assertEquals(1100L, jdbc.queryForObject("SELECT amount_minor FROM marketplace_payouts "
+                + "WHERE payout_type='BALANCE_SWEEP'", Long.class));
+
+        // An uncertain outcome is resent with the same key and booked once.
+        provider.transferTimeouts.set(1);
+        assertEquals(1, sweeps.processSweeps());
+        assertEquals("PROVIDER_UNCERTAIN", jdbc.queryForObject("SELECT failure_code FROM marketplace_payouts "
+                + "WHERE payout_type='BALANCE_SWEEP'", String.class));
+        assertEquals(1100, balance("SELLER.RESERVED"));
+        assertEquals(1, sweeps.processSweeps());
+        assertEquals(1, provider.transferAmountByKey.keySet().stream().filter(k -> k.startsWith("sweep-")).count());
+        assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions "
+                + "WHERE event_type='PAYOUT_COMPLETED'", Integer.class));
+        assertEquals(2, (int) jdbc.queryForObject("SELECT count(*) FROM marketplace_payout_attempts", Integer.class));
+
+        // The BLOCKED order payout is still paid by its own transfer, once.
+        lifecycle.retryBlockedPayouts();
+        lifecycle.processPendingTransfers();
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(4500 + 1100, paidToSeller());
+
+        // A definite rejection gives the money back and waits a day before trying again.
+        finance.adjust(adminUser, sellerId, new MarketplaceFinanceAdminService.AdjustmentInput("USD", 2000L, "CREDIT",
+                "Third goodwill credit for the delay", "sweep-3"));
+        assertEquals(1, sweeps.sweepBalances());
+        provider.transferRejections.set(1);
+        assertEquals(1, sweeps.processSweeps());
+        assertEquals(2000, balance("SELLER.PAYABLE"));
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, sweeps.sweepBalances());
+        assertEquals(1, ((List<?>) finance.failures(adminUser).get("failedBalancePayouts")).size());
+    }
+
+    @Test
+    void earningsLeftOverAfterACancelledTransferAreNeverStrandedButSweptOnce() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        deliveredDaysAgo(so, 8);
+        lifecycle.releaseSellerOrder(so); // transfer queued and reserved
+        provider.refundUncertain.set(1);
+        lifecycle.refundSellerOrder(so, 4500, "GOODWILL", null, "strand:1"); // cancels the unsent transfer
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM seller_transfers", String.class));
+        provider.refundsByKey.clear();
+        provider.refundRejections.set(1);
+        assertEquals(1, lifecycle.retryUncertainRefunds()); // the refund never happened after all
+        assertEquals(4500, balance("SELLER.PAYABLE"));
+
+        // The per-order transfer cannot be queued again (one per seller order and payment) ...
+        lifecycle.queuePayout(so);
+        assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM seller_transfers", Integer.class));
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM seller_transfers", String.class));
+        // ... so the balance sweep pays it, once.
+        assertEquals(1, sweeps.sweepBalances());
+        assertEquals(1, sweeps.processSweeps());
+        assertEquals(0, sweeps.sweepBalances());
+        assertEquals(4500, paidToSeller());
+        assertEquals(0, balance("SELLER.PAYABLE") + balance("SELLER.RESERVED"));
+    }
+
+    @Test
+    void anAdminCannotReleaseEarningsEarlyWhileAChargebackCaseOrReturnIsOpen() {
+        UUID adminUser = admin();
+        String reason = "Seller verified, releasing early";
+        UUID disputed = placeOrder(1);
+        pay(disputed);
+        UUID so = sellerOrder(disputed);
+        openChargeback(disputed, "dp_early", 4500);
+        assertEquals("EARNINGS_HELD_CHARGEBACK_OPEN", assertThrows(ResponseStatusException.class,
+                () -> finance.releaseEarly(adminUser, so, reason)).getReason());
+        assertEquals(0, (int) jdbc.queryForObject("SELECT count(*) FROM seller_transfers", Integer.class));
+        closeChargeback("dp_early", "won");
+        finance.releaseEarly(adminUser, so, reason);
+        assertEquals(4500, balance("SELLER.RESERVED"));
+
+        UUID withCase = sellerOrder(dispatchedOrder());
+        BuyerCaseView opened = cases.open(buyerUser, withCase, "NOT_RECEIVED", "Nothing arrived yet");
+        assertEquals("EARNINGS_HELD_CASE_OPEN", assertThrows(ResponseStatusException.class,
+                () -> finance.releaseEarly(adminUser, withCase, reason)).getReason());
+        cases.withdraw(buyerUser, opened.id());
+
+        orders.confirmDelivery(buyerUser, withCase);
+        var request = orders.requestReturn(buyerUser, withCase, "DAMAGED", "Torn",
+                List.of(new OrderService.ReturnItemInput(itemOf(withCase), 1, "REFUND")), List.of());
+        assertEquals("EARNINGS_HELD_RETURN_OPEN", assertThrows(ResponseStatusException.class,
+                () -> finance.releaseEarly(adminUser, withCase, reason)).getReason());
+        sellerOrders.decideReturn(sellerUser, shopId, request.id(), false, "Not damaged in the photos");
+        finance.releaseEarly(adminUser, withCase, reason);
+        assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM audit_logs "
+                + "WHERE action_key='SHOP_EARNINGS_RELEASED_EARLY' AND target_id=?", Integer.class, withCase));
     }
 }
