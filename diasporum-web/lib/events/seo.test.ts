@@ -25,6 +25,7 @@ function event(over: Partial<PublicEvent> = {}): PublicEvent {
     organizerName: "Eritrean Community of London",
     organizerIsBusiness: true,
     attending: null,
+    updatedAt: null,
     tickets: null,
     ...over,
   };

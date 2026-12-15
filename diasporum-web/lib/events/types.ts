@@ -39,6 +39,8 @@ export interface PublicEvent {
   organizerIsBusiness: boolean;
   /** People expected, a count only. */
   attending: number | null;
+  /** When the event last changed (ISO-8601 UTC), for the sitemap; null from an older API. */
+  updatedAt: string | null;
   /** Non-null only for ticketed events that state a price range. */
   tickets: PublicEventTickets | null;
 }

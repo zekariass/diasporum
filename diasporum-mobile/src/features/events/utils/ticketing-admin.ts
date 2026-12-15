@@ -4,7 +4,7 @@
  * detail lines for verifying / transferring, and friendly error copy.
  */
 
-import type { OrganiserPayout, PayoutAccount } from "../types/ticket-types";
+import type { ManualRefund, OrganiserPayout, PayoutAccount } from "../types/ticket-types";
 import { friendlyTicketMessage, ticketErrorCode } from "./ticket-errors";
 
 export type PayoutAction = "approve" | "hold" | "release" | "complete" | "reject" | "fail";
@@ -77,6 +77,13 @@ export function payoutBreakdown(p: OrganiserPayout): string {
   return `${p.ticketsSoldCount} tickets sold · ${p.ticketsRefundedCount} refunded`;
 }
 
+/** Why this refund has to be paid by hand. */
+export function manualRefundReason(r: Pick<ManualRefund, "providerFailedAt">): string {
+  return r.providerFailedAt
+    ? "The buyer's bank returned this refund, so the money is back with Diasporum."
+    : "This payment provider can't send refunds.";
+}
+
 const ADMIN_ERROR_MESSAGES: Record<string, string> = {
   PLATFORM_ADMIN_REQUIRED: "Only Diasporum admins can do this.",
   PAYOUT_ACCOUNT_NOT_VERIFIED: "Verify the payout account before approving or paying this payout.",
@@ -87,6 +94,8 @@ const ADMIN_ERROR_MESSAGES: Record<string, string> = {
   PAYOUT_STATE_INVALID: "This payout changed in the meantime. Refresh and try again.",
   FAILURE_REASON_REQUIRED: "Add a reason — the organiser will see it.",
   PAYOUT_NOT_FOUND: "This payout no longer exists.",
+  REFUND_NOT_AWAITING_MANUAL_PAYOUT: "This refund was already settled. Refresh to see the current list.",
+  MANUAL_REFUND_REFERENCE_REQUIRED: "Add the transfer reference.",
   PAYOUT_ACCOUNT_NOT_FOUND: "This payout account no longer exists.",
   PAYOUT_ENCRYPTION_UNAVAILABLE: "Account details can't be decrypted right now. Check the payout encryption key.",
 };

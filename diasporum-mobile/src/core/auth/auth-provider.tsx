@@ -24,6 +24,7 @@ import { appConfig } from '@/core/config/env';
 import { authStorage } from './auth-storage';
 import * as authService from './auth-service';
 import { AuthError } from './auth-errors';
+import { clearDeviceUserData } from './device-user-data';
 import type { AuthState, AuthTokens, UserInfo } from './auth-types';
 
 export interface AuthContextValue {
@@ -124,6 +125,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     tokensRef.current = null;
     // Update state immediately so navigation reacts before the network call
     setAuthState({ status: 'unauthenticated' });
+    await clearDeviceUserData();
 
     if (current) {
       // Best-effort Keycloak end-session; local logout already done above

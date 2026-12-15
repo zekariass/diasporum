@@ -121,6 +121,62 @@ class EventsReviewFixesIntegrationTest {
                 account, user, role, organizer, organizer);
     }
 
+    private void schedule(UUID id, String starts, String ends) {
+        jdbc.update("UPDATE events SET starts_at=now()+?::interval,ends_at=now()+?::interval WHERE id=?",
+                starts, ends, id);
+    }
+
+    @Test
+    void anEventCannotBeCancelledOnceItIsOver() {
+        var over = create(organizer, "COMMUNITY", null, false).event().id();
+        schedule(over, "-5 hours", "-1 hour");
+        var ended = assertThrows(ResponseStatusException.class,
+                () -> service.cancel(organizer, over, "Too late"));
+        assertEquals("EVENT_ENDED", ended.getReason());
+
+        var running = create(organizer, "COMMUNITY", null, false).event().id();
+        schedule(running, "-1 hour", "2 hours");
+        assertTrue(service.cancel(organizer, running, "Power cut").event().cancelledAt() != null);
+        // Without an end time it can still be called off during the first day.
+        var open = create(organizer, "COMMUNITY", null, false).event().id();
+        schedule(open, "-3 hours", null);
+        assertTrue(service.cancel(organizer, open, "Nobody came").event().cancelledAt() != null);
+    }
+
+    @Test
+    void myEventsListWhatIsAheadFirstAndThenTheMostRecentPast() {
+        var ids = new java.util.ArrayList<UUID>();
+        for (int i = 0; i < 4; i++) {
+            ids.add(create(organizer, "COMMUNITY", null, false).event().id());
+        }
+        schedule(ids.get(0), "-10 days", "-9 days");
+        schedule(ids.get(1), "5 days", "6 days");
+        schedule(ids.get(2), "-2 days", "-1 day");
+        schedule(ids.get(3), "1 day", "2 days");
+        List<UUID> seen = new java.util.ArrayList<>();
+        for (int page = 0; page < 2; page++) {
+            ((List<?>) service.myEvents(organizer, "organized", page, 2).get("items"))
+                    .forEach(i -> seen.add(((EventService.EventItem) i).event().id()));
+        }
+        assertEquals(List.of(ids.get(3), ids.get(1), ids.get(2), ids.get(0)), seen);
+    }
+
+    @Test
+    void searchMatchesPercentAndUnderscoreAsTyped() {
+        var plain = create(organizer, "COMMUNITY", null, false).event().id();
+        var offer = create(organizer, "COMMUNITY", null, false).event().id();
+        jdbc.update("UPDATE events SET title='Half off 50% night',location_name='Room_7' WHERE id=?", offer);
+        jdbc.update("UPDATE events SET title='Half off 500 night',location_name='Room 7' WHERE id=?", plain);
+        assertEquals(List.of(offer), found(null, "50%"));
+        assertEquals(List.of(offer), found("room_7", null));
+        assertEquals(2, found(null, "half off").size());
+    }
+
+    private List<UUID> found(String location, String search) {
+        return service.discover(member, null, null, null, null, null, location, null, null, search, null, 20)
+                .items().stream().map(i -> i.event().id()).toList();
+    }
+
     @Test
     void suspendedBusinessKeepsNoEventRights() {
         var account = businessService.create(organizer, "Suspendable Co");

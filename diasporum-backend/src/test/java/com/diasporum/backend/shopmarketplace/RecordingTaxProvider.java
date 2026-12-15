@@ -52,7 +52,7 @@ public class RecordingTaxProvider implements TaxProvider {
 
     @Override
     public String reverseTransaction(String providerTransactionId, String reference, long refundedAmountMinor,
-            String idempotencyKey) {
+            String currency, String idempotencyKey) {
         reversalCalls.add(reference);
         if (failReversals) {
             throw new IllegalStateException("provider down");

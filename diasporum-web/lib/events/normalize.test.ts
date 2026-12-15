@@ -22,6 +22,7 @@ const card = {
   ticketed: true,
   tickets: { lowestPrice: 15, highestPrice: 60.5, currency: "eur" },
   attendeeCount: 12,
+  updatedAt: "2026-12-16T09:30:00Z",
   somethingNew: "ignored",
 };
 
@@ -44,6 +45,7 @@ test("a list card maps to the web shape", () => {
     organizerName: "Aster Organiser",
     organizerIsBusiness: false,
     attending: 12,
+    updatedAt: "2026-12-16T09:30:00Z",
     tickets: { lowestPrice: 15, highestPrice: 60.5, currency: "EUR" },
   });
 });

@@ -60,7 +60,7 @@ public class PublicEventService {
             + " WHERE tt.event_id=e.id AND tt.is_active) AS price_min,"
             + "(SELECT max(tt.price_amount) FROM event_ticket_types tt"
             + " WHERE tt.event_id=e.id AND tt.is_active) AS price_max,"
-            + "e.ticket_currency_code"
+            + "e.ticket_currency_code,e.updated_at"
             + " FROM events e JOIN event_categories c"
             + " ON c.id=e.event_category_id";
 
@@ -100,7 +100,7 @@ public class PublicEventService {
             String timezone, String eventMode, String venueName,
             PublicCountry country, String coverImageUrl, String organizerName,
             boolean organizerIsBusiness, boolean ticketed,
-            PublicTickets tickets, int attendeeCount) {
+            PublicTickets tickets, int attendeeCount, Instant updatedAt) {
     }
 
     /** Detail page: the card fields plus the full description. */
@@ -109,7 +109,7 @@ public class PublicEventService {
             String timezone, String eventMode, String venueName,
             PublicCountry country, String coverImageUrl, String organizerName,
             boolean organizerIsBusiness, boolean ticketed,
-            PublicTickets tickets, int attendeeCount) {
+            PublicTickets tickets, int attendeeCount, Instant updatedAt) {
     }
 
     public record PublicEventPage(List<PublicEventCard> items,
@@ -121,7 +121,8 @@ public class PublicEventService {
             String eventMode, String locationName, UUID countryId,
             UUID organizerId, UUID businessAccountId, PublicCategory category,
             boolean hasCover, int attending, boolean ticketed,
-            BigDecimal priceMin, BigDecimal priceMax, String currency) {
+            BigDecimal priceMin, BigDecimal priceMax, String currency,
+            Instant updatedAt) {
     }
 
     // =================== queries ===================
@@ -207,7 +208,7 @@ public class PublicEventService {
                     summary(r.description()), r.category(), r.startsAt(),
                     r.endsAt(), r.timezone(), r.eventMode(), venue(r),
                     countries.get(r.countryId()), cover(r), org.name(),
-                    org.business(), r.ticketed(), tickets(r), r.attending()));
+                    org.business(), r.ticketed(), tickets(r), r.attending(), r.updatedAt()));
         }
         return new PublicEventPage(items, next);
     }
@@ -229,7 +230,7 @@ public class PublicEventService {
                 r.category(), r.startsAt(), r.endsAt(), r.timezone(),
                 r.eventMode(), venue(r), countries(rows).get(r.countryId()),
                 cover(r), org.name(), org.business(), r.ticketed(), tickets(r),
-                r.attending());
+                r.attending(), r.updatedAt());
     }
 
     /** Short-lived signed URL of the cover of a public event. */
@@ -275,7 +276,8 @@ public class PublicEventService {
                 rs.getBoolean("has_cover"), rs.getInt("attending_count"),
                 rs.getBoolean("ticketed"), rs.getBigDecimal("price_min"),
                 rs.getBigDecimal("price_max"),
-                currency == null ? null : currency.trim());
+                currency == null ? null : currency.trim(),
+                rs.getTimestamp("updated_at").toInstant());
     }
 
     /** The venue name is shown for in-person events only; an online event's

@@ -2,17 +2,17 @@
  * Keeps the last tickets the server sent on the phone (AsyncStorage, per
  * signed-in user) so the wallet still opens, with its QR codes, where there is
  * no signal: at the door of a venue is exactly where that tends to happen.
- * Storage failures never block the wallet.
+ * Signing out removes them (core/auth/device-user-data). Storage failures never
+ * block the wallet.
  */
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
+import { TICKET_WALLET_PREFIX } from "@/core/auth/device-user-data";
 import type { IssuedTicket } from "../types/ticket-types";
 
-const PREFIX = "diasporum:ticket-wallet";
-
 export function walletKey(userId: string): string {
-  return `${PREFIX}:${userId}`;
+  return `${TICKET_WALLET_PREFIX}${userId}`;
 }
 
 function isTicket(v: unknown): v is IssuedTicket {
@@ -45,14 +45,5 @@ export async function loadWalletTickets(userId: string): Promise<IssuedTicket[] 
     return Array.isArray(list) ? list.filter(isTicket) : null;
   } catch {
     return null;
-  }
-}
-
-export async function clearWalletTickets(userId: string): Promise<void> {
-  if (!userId) return;
-  try {
-    await AsyncStorage.removeItem(walletKey(userId));
-  } catch {
-    /* best effort */
   }
 }

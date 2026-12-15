@@ -145,6 +145,19 @@ class StripeTicketAdapterTest {
     }
 
     @Test
+    void ariaryIsSentWithoutDecimalsAndAnAmountStripeCannotTakeIsNeverSent() {
+        var g = gateway("sk_test_x");
+        g.createPaymentIntent("ticket-order:mga", 2500, "MGA", Map.of()); // 25.00 MGA
+        assertEquals("25", form(requests.get(0)[3]).get("amount"));
+        assertEquals(2500, StripeTicketPaymentGateway.fromStripe(25, "MGA"));
+        int sent = requests.size();
+        assertEquals("AMOUNT_PRECISION_NOT_SUPPORTED", assertThrows(ResponseStatusException.class,
+                () -> g.createPaymentIntent("ticket-order:mga2", 2550, "MGA", Map.of())).getReason());
+        assertEquals("FAILED", g.refund("ticket-refund:mga", "pi_1", 2550, "MGA", Map.of()).status());
+        assertEquals(sent, requests.size());
+    }
+
+    @Test
     void unconfiguredGatewayFailsClosed() {
         var ex = assertThrows(ResponseStatusException.class,
                 () -> gateway("").createPaymentIntent("k", 100, "EUR", Map.of()));

@@ -66,7 +66,8 @@ A page can contain fewer than `size` items (an event whose organiser is no longe
   "organizerIsBusiness": false,
   "ticketed": true,
   "tickets": { "lowestPrice": 15.00, "highestPrice": 60.50, "currency": "EUR" },
-  "attendeeCount": 12
+  "attendeeCount": 12,
+  "updatedAt": "2026-12-16T09:30:00Z"
 }
 ```
 
@@ -77,6 +78,7 @@ A page can contain fewer than `size` items (an event whose organiser is no longe
   ticket types and say nothing about stock or sales windows; the app handles purchase.
 - There is no city field: events store a venue name, not a city.
 - `attendeeCount` is the number of people expected (valid tickets plus going RSVPs), a count only.
+- `updatedAt` is when the event last changed, for `lastModified` in a sitemap.
 - `organizerName` is the business name for business events, otherwise the organiser's display name.
 
 ### `GET /api/v1/public/events/{id}`

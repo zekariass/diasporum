@@ -845,6 +845,61 @@ class TicketingIntegrationTest {
         assertNotEquals("PAYOUT_BLOCKED_EVENT_CANCELLED", reason);
     }
 
+    @Test
+    void aRefundTheBankReturnsAfterItWasPaidIsReopenedForAManualPayout() throws Exception {
+        UUID type = ticketType("20.00", 10);
+        OrderView order = payViaWebhook(buy(buyer, type, 2, null));
+        UUID ticket = order.tickets().get(0).id();
+        var paid = refunds.createByOrganiser(organizer, eventId, order.id(), List.of(ticket),
+                "ORGANISER_INITIATED", "Goodwill").get(0);
+        assertEquals("PROCESSED", paid.status());
+        var balanceAfterRefund = balance();
+        var available = payouts.summary(organizer, eventId).payout().availableBalance();
+        int providerRefunds = fake.refundCalls.get();
+
+        fake.setRefundStatus(paid.providerRefundId(), "FAILED");
+        webhook("refund.failed", paid.providerRefundId(), true);
+        webhook("refund.updated", paid.providerRefundId(), true); // replay changes nothing
+        var reopened = refunds.view(paid.id());
+        assertEquals("PROCESSING", reopened.status());
+        assertNotNull(reopened.providerFailedAt());
+        assertEquals("REFUND_REQUESTED", orders.order(buyer, order.id()).status());
+
+        // The organiser was debited once, the ticket stays void, and nothing is held back twice.
+        assertMoney(balanceAfterRefund.toPlainString(), balance());
+        assertMoney(available.toPlainString(),
+                payouts.summary(organizer, eventId).payout().availableBalance());
+        assertEquals("REFUNDED", jdbc.queryForObject("SELECT status FROM issued_tickets WHERE id=?",
+                String.class, ticket));
+
+        // The worker never sends it to the provider again; an admin sees it and pays by hand.
+        jdbc.update("UPDATE ticket_refunds SET created_at=now()-interval '1 hour' WHERE id=?", paid.id());
+        jobs.run();
+        assertEquals(providerRefunds, fake.refundCalls.get());
+        assertEquals("PROCESSING", refunds.view(paid.id()).status());
+        assertEquals("PLATFORM_ADMIN_REQUIRED",
+                code(() -> refunds.completeManually(organizer, paid.id(), "BANK-1")));
+        assertEquals(List.of(paid.id()), refunds.awaitingManualPayout(admin).stream()
+                .map(r -> r.id()).toList());
+        var queued = refunds.manualPayoutQueue(admin).get(0);
+        assertEquals(order.orderNumber(), queued.orderNumber());
+        assertEquals(eventId, queued.eventId());
+        assertNotNull(queued.buyerName());
+        assertNotNull(queued.providerFailedAt());
+        assertEquals("PLATFORM_ADMIN_REQUIRED", code(() -> refunds.manualPayoutQueue(organizer)));
+        var done = refunds.completeManually(admin, paid.id(), "BANK-1");
+        assertEquals("PROCESSED", done.status());
+        assertEquals("manual:BANK-1", done.providerRefundId());
+        assertEquals(paid.processedAt(), done.processedAt());
+        assertMoney(balanceAfterRefund.toPlainString(), balance());
+        assertEquals("PARTIALLY_REFUNDED", orders.order(buyer, order.id()).status());
+        assertTrue(refunds.awaitingManualPayout(admin).isEmpty());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM notifications WHERE recipient_user_id=?"
+                + " AND title LIKE '%was returned'", Integer.class, buyer));
+        assertEquals("REFUND_NOT_AWAITING_MANUAL_PAYOUT",
+                code(() -> refunds.completeManually(admin, paid.id(), "BANK-2")));
+    }
+
     private void disputeWebhook(String type, String disputeId, String paymentIntent, String status)
             throws Exception {
         deliver("{\"id\":\"evt_" + UUID.randomUUID() + "\",\"type\":\"" + type + "\",\"data\":"

@@ -236,11 +236,11 @@ public class TaxService {
                 recording.keySet().toArray());
         int recorded = 0;
         for (Object[] row : jdbc.query("SELECT x.id,COALESCE('refund-'||x.refund_id,'chargeback-'||"
-                + "x.chargeback_allocation_id),x.amount_minor,tc.provider_transaction_id,tc.provider_key "
+                + "x.chargeback_allocation_id),x.amount_minor,tc.provider_transaction_id,tc.provider_key,x.currency_code "
                 + "FROM tax_transaction_reversals x JOIN tax_calculations tc ON tc.id=x.tax_calculation_id "
                 + "WHERE x.status='PENDING' ORDER BY x.created_at LIMIT 50", (rs, i) -> new Object[] {
                         rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3), rs.getString(4),
-                        rs.getString(5)})) {
+                        rs.getString(5), rs.getString(6).trim()})) {
             UUID reversalId = (UUID) row[0];
             String reference = (String) row[1];
             TaxProvider provider = recording.get((String) row[4]);
@@ -252,7 +252,8 @@ public class TaxService {
                 // an upgrade reuses the key of the first attempt.
                 String key = "tax-reversal:" + (reference.startsWith("refund-")
                         ? reference.substring("refund-".length()) : reference);
-                String providerId = provider.reverseTransaction((String) row[3], reference, (Long) row[2], key);
+                String providerId = provider.reverseTransaction((String) row[3], reference, (Long) row[2],
+                        (String) row[5], key);
                 if (providerId == null || providerId.isBlank()) {
                     throw new TaxProvider.ReversalRejected("provider returned no reversal id");
                 }

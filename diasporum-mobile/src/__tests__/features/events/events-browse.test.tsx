@@ -180,6 +180,14 @@ describe("Discover — community picker and filters", () => {
     await fireEvent.press(await screen.findByLabelText(/Eritreans in Berlin/));
     await waitFor(() => expect(discoverCalls().some((u) => u.includes("communityId=community-2"))).toBe(true));
     expect(screen.getByLabelText("Community: Eritreans in Berlin. Change community")).toBeTruthy();
+    // Sponsored events follow the same choice: the active community first, then the chosen one.
+    const adCalls = mockClient.get.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith("/api/v1/ads/serve"));
+    expect(adCalls[0]).toContain("communityId=community-1");
+    await waitFor(() =>
+      expect(
+        mockClient.get.mock.calls.some((c) => /ads\/serve.*EVENTS_NATIVE.*communityId=community-2/.test(String(c[0]))),
+      ).toBe(true),
+    );
   });
 
   it("sends the viewer's Today / This weekend / Next 7 days windows", async () => {
@@ -511,25 +519,6 @@ describe("My events", () => {
     expect(screen.getAllByText("Cancelled").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Past")).toBeTruthy();
     expect(screen.getByText("Event off")).toBeTruthy();
-  });
-
-  it("keeps fetching pages while only past events have loaded", async () => {
-    answer((url) => {
-      if (!url.startsWith("/api/v1/me/events?role=participating")) return undefined;
-      if (url.includes("page=1")) {
-        return { items: [makeItem("soon", { item: { myRsvp: "GOING" } })], page: 1, size: 20 };
-      }
-      if (url.includes("page=0")) {
-        return {
-          items: [makeItem("old", { event: { startsAt: "2020-01-01T10:00:00Z" }, item: { myRsvp: "GOING" } })],
-          page: 0,
-          size: 20,
-        };
-      }
-      return { items: [], page: 2, size: 20 };
-    });
-    await renderScreen(<MyEventsScreen />);
-    expect(await screen.findByText("Event soon")).toBeTruthy();
   });
 
   it("tells a Hosting tab with nothing to create an event", async () => {

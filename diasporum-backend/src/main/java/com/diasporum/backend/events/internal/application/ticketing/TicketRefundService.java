@@ -10,6 +10,8 @@ import com.diasporum.backend.events.internal.application.ticketing.TicketLedger.
 import com.diasporum.backend.events.internal.application.ticketing.TicketOrderStore.OrderRow;
 import com.diasporum.backend.events.internal.application.ticketing.TicketPaymentGateway.Refund;
 import com.diasporum.backend.events.internal.application.ticketing.TicketingAccess.TicketedEvent;
+import com.diasporum.backend.identity.IdentityApi;
+import com.diasporum.backend.identity.IdentityApi.ProfileSummary;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.ResultSet;
@@ -48,7 +50,8 @@ public class TicketRefundService {
     private static final List<String> OPEN = List.of("PENDING", "APPROVED", "PROCESSING");
     private static final String REFUND_COLS = "id,order_id,issued_ticket_id,refund_amount,"
             + "platform_fee_refund,currency_code,refund_type,status,reason,provider_refund_id,"
-            + "requested_by,approved_by,created_at,approved_at,processed_at";
+            + "requested_by,approved_by,created_at,approved_at,processed_at,provider_failed_at,"
+            + "provider_failure_code";
     private static final String INSERT = "INSERT INTO ticket_refunds(order_id,issued_ticket_id,"
             + "refund_amount,platform_fee_refund,currency_code,refund_type,status,reason,"
             + "idempotency_key,requested_by,approved_by,approved_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,"
@@ -62,10 +65,13 @@ public class TicketRefundService {
     private final TicketLedger ledger;
     private final TicketPaymentGateways gateways;
     private final TicketNotifications notifications;
+    private final IdentityApi identity;
 
     public TicketRefundService(JdbcTemplate jdbc, org.springframework.transaction.PlatformTransactionManager txManager, TicketingAccess access,
             TicketOrderStore store, TicketFulfilmentService fulfilment, TicketLedger ledger,
-            TicketPaymentGateways gateways, TicketNotifications notifications) {
+            TicketPaymentGateways gateways, TicketNotifications notifications,
+            IdentityApi identity) {
+        this.identity = identity;
         this.notifications = notifications;
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txManager);
@@ -79,7 +85,17 @@ public class TicketRefundService {
     public record RefundView(UUID id, UUID orderId, UUID issuedTicketId, BigDecimal refundAmount,
             BigDecimal platformFeeRefund, String currencyCode, String refundType, String status,
             String reason, String providerRefundId, UUID requestedBy, UUID approvedBy,
-            Instant createdAt, Instant approvedAt, Instant processedAt) {
+            Instant createdAt, Instant approvedAt, Instant processedAt,
+            Instant providerFailedAt, String providerFailureCode) {
+
+        /**
+         * The provider reported this refund as paid and later as failed: the money came back to the
+         * platform, the books and the ticket already follow the refund, and an admin still has to
+         * pay the buyer another way.
+         */
+        boolean failedAfterSuccess() {
+            return providerFailedAt != null && "PROCESSING".equals(status);
+        }
     }
 
     // =================== create ===================
@@ -354,20 +370,43 @@ public class TicketRefundService {
         tx.executeWithoutResult(s -> {
             RefundView r = lockRefund(refundId);
             if (jdbc.update("UPDATE ticket_refunds SET status='FAILED' WHERE id=?"
-                    + " AND status='PROCESSING'", refundId) == 1) {
+                    + " AND status='PROCESSING' AND provider_failed_at IS NULL", refundId) == 1) {
                 log.warn("Ticket refund {} failed at provider: {}", refundId, code);
                 recomputeOrder(r.orderId(), null, "SYSTEM", "Refund failed: " + code);
+            } else if ("PROCESSED".equals(r.status())) {
+                reopenAfterLateFailure(r, code);
             }
         });
     }
 
-    /** One idempotent transaction; a replay finds the row no longer PROCESSING and does nothing. */
+    /**
+     * The provider took back a refund it had reported as paid (the buyer's bank returned it). The
+     * buyer is still owed the money, and it is the platform that holds it: the organiser was already
+     * debited and the ticket voided, so neither changes. The refund is reopened for an admin to pay
+     * by hand ({@link #completeManually}); it is never sent to the provider again.
+     */
+    private void reopenAfterLateFailure(RefundView r, String code) {
+        jdbc.update("UPDATE ticket_refunds SET status='PROCESSING',provider_failed_at=now(),"
+                + "provider_failure_code=? WHERE id=? AND status='PROCESSED'", code, r.id());
+        log.error("Ticket refund {} failed at the provider after it was reported as paid ({}); the buyer"
+                + " must be paid by hand", r.id(), code);
+        OrderRow order = store.requireOrder(r.orderId());
+        notifications.refundReturned(order.buyerUserId(), order.eventId(),
+                access.requireEvent(order.eventId()).title(), r.id(), r.refundAmount(), r.currencyCode());
+        recomputeOrder(r.orderId(), null, "SYSTEM", "Refund returned by the bank: " + code);
+    }
+
+    /**
+     * One idempotent transaction; a replay finds the row no longer PROCESSING and does nothing. For
+     * a refund reopened after a late failure the ledger keys and ticket status make the bookkeeping
+     * below a no-op, so only the refund and the order change.
+     */
     void finalizeProcessed(UUID refundId) {
         RefundView r = lockRefund(refundId);
         // Lock order everywhere: refund, order, ticket (create() takes order, then tickets).
         OrderRow order = store.lockOrder(r.orderId());
-        if (jdbc.update("UPDATE ticket_refunds SET status='PROCESSED',processed_at=now()"
-                + " WHERE id=? AND status='PROCESSING'", refundId) == 0) {
+        if (jdbc.update("UPDATE ticket_refunds SET status='PROCESSED',"
+                + "processed_at=coalesce(processed_at,now()) WHERE id=? AND status='PROCESSING'", refundId) == 0) {
             return;
         }
         notifications.refundProcessed(order.buyerUserId(), order.eventId(),
@@ -501,7 +540,8 @@ public class TicketRefundService {
     List<UUID> stuck(int limit) {
         return jdbc.queryForList("SELECT id FROM ticket_refunds WHERE (status='APPROVED'"
                 + " AND coalesce(approved_at,created_at) < now()-interval '1 minute')"
-                + " OR (status='PROCESSING' AND created_at < now()-interval '5 minutes'"
+                + " OR (status='PROCESSING' AND provider_failed_at IS NULL"
+                + " AND created_at < now()-interval '5 minutes'"
                 // An unsent refund (no provider id) is only resent while the provider still honours
                 // its idempotency key (~24 h); after that a resend could refund twice, so it waits
                 // for a person (it stays PROCESSING and visible).
@@ -512,6 +552,9 @@ public class TicketRefundService {
     /** Worker: resend APPROVED/unsent refunds, poll ones pending at the provider. */
     void reconcile(UUID refundId) {
         RefundView r = view(refundId);
+        if (r.failedAfterSuccess()) {
+            return; // waits for an admin to pay it out by hand (completeManually)
+        }
         if ("PROCESSING".equals(r.status()) && r.providerRefundId() == null && !gatewayOf(refundId).refundsAtProvider()) {
             return; // waits for an admin to pay it out by hand (completeManually)
         }
@@ -522,22 +565,48 @@ public class TicketRefundService {
         }
     }
 
-    /** Refunds on providers without a refund API that an admin still has to pay out by hand. */
+    /**
+     * Refunds an admin still has to pay out by hand: on providers without a refund API, and those a
+     * provider returned after reporting them as paid.
+     */
     public List<RefundView> awaitingManualPayout(UUID actor) {
         access.requirePlatformAdmin(actor);
         List<String> providers = gateways.withManualRefunds();
-        if (providers.isEmpty()) {
-            return List.of();
-        }
         return jdbc.query("SELECT " + REFUND_COLS + " FROM ticket_refunds r WHERE r.status='PROCESSING'"
-                + " AND r.provider_refund_id IS NULL AND EXISTS (SELECT 1 FROM ticket_orders o WHERE o.id=r.order_id"
-                + " AND o.payment_provider = ANY(?::text[])) ORDER BY r.created_at LIMIT 500", (rs, i) -> map(rs),
+                + " AND (r.provider_failed_at IS NOT NULL OR r.provider_refund_id IS NULL"
+                + " AND EXISTS (SELECT 1 FROM ticket_orders o WHERE o.id=r.order_id"
+                + " AND o.payment_provider = ANY(?::text[]))) ORDER BY r.created_at LIMIT 500", (rs, i) -> map(rs),
                 "{" + String.join(",", providers) + "}");
     }
 
     /**
-     * An admin paid the buyer back outside the provider (bank transfer, telebirr) for a provider
-     * without a refund API: records the transfer reference and completes the refund (tickets
+     * A refund to pay by hand with what an admin needs to do it: who the buyer is, how to reach them
+     * for their bank details, and which order it belongs to. Platform admins only.
+     */
+    public record ManualRefundView(UUID id, UUID orderId, String orderNumber, UUID eventId,
+            String eventTitle, BigDecimal refundAmount, String currencyCode, String status,
+            String reason, String buyerName, String buyerEmail, String paymentProvider,
+            Instant providerFailedAt, String providerFailureCode, Instant createdAt) {
+    }
+
+    /** {@link #awaitingManualPayout} with the buyer and event of each refund. */
+    public List<ManualRefundView> manualPayoutQueue(UUID actor) {
+        return awaitingManualPayout(actor).stream().map(r -> {
+            OrderRow order = store.requireOrder(r.orderId());
+            UUID buyer = order.buyerUserId();
+            return new ManualRefundView(r.id(), order.id(), order.orderNumber(), order.eventId(),
+                    access.requireEvent(order.eventId()).title(), r.refundAmount(), r.currencyCode(),
+                    r.status(), r.reason(),
+                    buyer == null ? null : identity.profileSummary(buyer)
+                            .map(ProfileSummary::displayName).orElse(null),
+                    buyer == null ? null : identity.verifiedEmail(buyer).orElse(null),
+                    order.paymentProvider(), r.providerFailedAt(), r.providerFailureCode(), r.createdAt());
+        }).toList();
+    }
+
+    /**
+     * An admin paid the buyer back outside the provider (bank transfer, telebirr), for a provider
+     * without a refund API or after the provider returned the refund: records the transfer reference and completes the refund (tickets
      * voided, organiser ledger adjusted, exactly as a provider refund would).
      */
     public RefundView completeManually(UUID actor, UUID refundId, String reference) {
@@ -548,19 +617,28 @@ public class TicketRefundService {
                     org.springframework.http.HttpStatus.BAD_REQUEST, "MANUAL_REFUND_REFERENCE_REQUIRED");
         }
         RefundView r = view(refundId);
-        if (!"PROCESSING".equals(r.status()) || r.providerRefundId() != null) {
+        boolean returned = r.failedAfterSuccess();
+        if (!"PROCESSING".equals(r.status()) || r.providerRefundId() != null && !returned) {
             throw conflict("REFUND_NOT_AWAITING_MANUAL_PAYOUT");
         }
-        if (gatewayOf(refundId).refundsAtProvider()) {
+        if (!returned && gatewayOf(refundId).refundsAtProvider()) {
             throw conflict("REFUND_HANDLED_BY_PROVIDER");
         }
         tx.executeWithoutResult(s -> {
             if (jdbc.update("UPDATE ticket_refunds SET provider_refund_id=? WHERE id=? AND status='PROCESSING'"
-                    + " AND provider_refund_id IS NULL", "manual:" + ref, refundId) == 1) {
+                    + " AND (provider_refund_id IS NULL OR provider_failed_at IS NOT NULL)", "manual:" + ref,
+                    refundId) == 1) {
                 finalizeProcessed(refundId);
+                if (returned) {
+                    OrderRow order = store.requireOrder(r.orderId());
+                    notifications.refundPaidByHand(order.buyerUserId(), order.eventId(),
+                            access.requireEvent(order.eventId()).title(), refundId, r.refundAmount(),
+                            r.currencyCode());
+                }
                 jdbc.update("INSERT INTO audit_logs(actor_user_id,actor_type,action_key,target_type,target_id,"
                         + "metadata) VALUES(?,'ADMIN','TICKET_REFUND_PAID_MANUALLY','TICKET_REFUND',?,"
-                        + "jsonb_build_object('reference',?::text))", actor, refundId, ref);
+                        + "jsonb_strip_nulls(jsonb_build_object('reference',?::text,'returnedProviderRefundId',"
+                        + "?::text)))", actor, refundId, ref, returned ? r.providerRefundId() : null);
             }
         });
         return view(refundId);
@@ -599,6 +677,7 @@ public class TicketRefundService {
     private static RefundView map(ResultSet rs) throws SQLException {
         var approved = rs.getTimestamp("approved_at");
         var processed = rs.getTimestamp("processed_at");
+        var providerFailed = rs.getTimestamp("provider_failed_at");
         return new RefundView(rs.getObject("id", UUID.class), rs.getObject("order_id", UUID.class),
                 rs.getObject("issued_ticket_id", UUID.class), rs.getBigDecimal("refund_amount"),
                 rs.getBigDecimal("platform_fee_refund"), rs.getString("currency_code").trim(),
@@ -606,6 +685,8 @@ public class TicketRefundService {
                 rs.getString("provider_refund_id"), rs.getObject("requested_by", UUID.class),
                 rs.getObject("approved_by", UUID.class), rs.getTimestamp("created_at").toInstant(),
                 approved == null ? null : approved.toInstant(),
-                processed == null ? null : processed.toInstant());
+                processed == null ? null : processed.toInstant(),
+                providerFailed == null ? null : providerFailed.toInstant(),
+                rs.getString("provider_failure_code"));
     }
 }

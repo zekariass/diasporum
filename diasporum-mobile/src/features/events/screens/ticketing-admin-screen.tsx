@@ -8,6 +8,8 @@
  *   destination account's full details for the manual transfer; actions follow
  *   the status (approve / hold / release / reject → mark as paid with a
  *   transfer reference / mark as failed). Reasons are shown to organisers.
+ * - Refunds: what must be paid to buyers by hand, because the provider has no
+ *   refunds or the buyer's bank returned one. Recording the transfer settles it.
  * - Payout accounts: verify or reject (with a note) new accounts.
  */
 
@@ -40,13 +42,14 @@ import { ReasonSheet, type ReasonPrompt } from "../components/reason-sheet";
 import { StatusChip } from "../components/ticket-ui";
 import { createEventApi } from "../services/event-api";
 import { createTicketingAdminApi } from "../services/ticketing-admin-api";
-import type { OrganiserPayout, PayoutAccount } from "../types/ticket-types";
+import type { ManualRefund, OrganiserPayout, PayoutAccount } from "../types/ticket-types";
 import { verificationLabel, verificationTone } from "../utils/payout-accounts";
 import {
   ACCOUNT_FILTERS,
   ACTION_LABELS,
   accountDetailRows,
   adminErrorMessage,
+  manualRefundReason,
   PAYOUT_FILTERS,
   payoutActions,
   payoutBreakdown,
@@ -54,7 +57,9 @@ import {
 } from "../utils/ticketing-admin";
 import { money, payoutStatusLabel, payoutStatusTone } from "../utils/ticket-sales";
 
-type Tab = "payouts" | "accounts";
+type Tab = "payouts" | "refunds" | "accounts";
+
+const TAB_LABEL: Record<Tab, string> = { payouts: "Payouts", refunds: "Refunds", accounts: "Accounts" };
 
 function date(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -75,6 +80,7 @@ export default function TicketingAdminScreen() {
   const [accountFilter, setAccountFilter] = useState("pending");
   const [payouts, setPayouts] = useState<OrganiserPayout[]>([]);
   const [accounts, setAccounts] = useState<PayoutAccount[]>([]);
+  const [refunds, setRefunds] = useState<ManualRefund[]>([]);
   const [eventTitles, setEventTitles] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -88,9 +94,10 @@ export default function TicketingAdminScreen() {
     try {
       // All accounts in one call: the Accounts tab filters them, and payouts
       // need their destination's details for the transfer.
-      const [p, a] = await Promise.all([api.payouts(payoutStatus), api.accounts()]);
+      const [p, a, r] = await Promise.all([api.payouts(payoutStatus), api.accounts(), api.manualRefunds()]);
       setPayouts(p.items);
       setAccounts(a.items);
+      setRefunds(r.items);
       setError(null);
     } catch (err) {
       const forbidden = ApiError.isApiError(err) && err.httpStatus === 403;
@@ -204,6 +211,27 @@ export default function TicketingAdminScreen() {
         });
     }
   };
+
+  const payRefund = (r: ManualRefund) =>
+    setPrompt({
+      title: `Mark ${money(r.refundAmount, r.currencyCode)} as paid`,
+      description: "Only do this after you have sent the money to the buyer. They are told it is on its way.",
+      label: "Transfer reference",
+      placeholder: "Bank or mobile-money reference",
+      confirmLabel: "Mark as paid",
+      required: true,
+      singleLine: true,
+      maxLength: 200,
+      onSubmit: async (ref) => {
+        try {
+          await api.completeManualRefund(r.id, ref);
+          setRefunds((prev) => prev.filter((x) => x.id !== r.id));
+          return null;
+        } catch (err) {
+          return adminErrorMessage(err);
+        }
+      },
+    });
 
   const verify = (a: PayoutAccount) =>
     setPrompt({
@@ -349,6 +377,48 @@ export default function TicketingAdminScreen() {
         }}
       />
     );
+  } else if (tab === "refunds") {
+    body = (
+      <FlatList
+        data={refunds}
+        keyExtractor={(r) => r.id}
+        refreshControl={refreshControl}
+        contentContainerStyle={refunds.length ? styles.list : styles.emptyList}
+        ListEmptyComponent={
+          <StateView
+            icon="checkmark-done-outline"
+            title="No refunds to pay"
+            body="Refunds the payment provider can't send show up here."
+          />
+        }
+        renderItem={({ item: r }) => (
+          <View style={[styles.card, { borderColor: theme.border }]}>
+            <ThemedText style={styles.amount}>{money(r.refundAmount, r.currencyCode)}</ThemedText>
+            <Pressable
+              onPress={() => router.push(`/(app)/events/${r.eventId}` as never)}
+              accessibilityRole="link"
+              accessibilityLabel={`Open event ${r.eventTitle}`}
+            >
+              <ThemedText style={[styles.event, { color: theme.primary }]} numberOfLines={2}>
+                {r.eventTitle}
+              </ThemedText>
+            </Pressable>
+            <ThemedText style={styles.sub}>{manualRefundReason(r)}</ThemedText>
+            <DetailRows
+              rows={[
+                ["Buyer", r.buyerName ?? "Account deleted"],
+                ...(r.buyerEmail ? [["Email", r.buyerEmail] as [string, string]] : []),
+                ["Order", r.orderNumber],
+                ["Requested", date(r.createdAt)],
+              ]}
+            />
+            <View style={styles.actions}>
+              <ActionButton label="Mark as paid" primary onPress={() => payRefund(r)} />
+            </View>
+          </View>
+        )}
+      />
+    );
   } else {
     body = (
       <FlatList
@@ -411,16 +481,16 @@ export default function TicketingAdminScreen() {
           <View style={styles.headerCopy}>
             <ThemedText style={styles.headerTitle}>Ticketing admin</ThemedText>
             <ThemedText style={styles.headerSub} themeColor="textSecondary">
-              Payouts and payout accounts
+              Payouts, refunds and payout accounts
             </ThemedText>
           </View>
         </View>
         {!error ? (
           <View style={[styles.tabBar, { borderBottomColor: theme.border }]} accessibilityRole="tablist">
-            {(["payouts", "accounts"] as const).map((t) => {
+            {(["payouts", "refunds", "accounts"] as const).map((t) => {
               const active = tab === t;
-              const label = t === "payouts" ? "Payouts" : "Payout accounts";
-              const count = t === "accounts" ? toVerify : 0;
+              const label = TAB_LABEL[t];
+              const count = t === "accounts" ? toVerify : t === "refunds" ? refunds.length : 0;
               return (
                 <Pressable
                   key={t}
@@ -428,7 +498,7 @@ export default function TicketingAdminScreen() {
                   style={styles.tab}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: active }}
-                  accessibilityLabel={count ? `${label}, ${count} to verify` : label}
+                  accessibilityLabel={count ? `${label}, ${count} ${t === "refunds" ? "to pay" : "to verify"}` : label}
                 >
                   <ThemedText
                     style={[styles.tabLabel, active && { color: theme.primary, fontWeight: "700" }]}
@@ -468,10 +538,14 @@ function Filters({
 }
 
 function AccountDetails({ account }: { account: PayoutAccount }) {
+  return <DetailRows rows={accountDetailRows(account)} />;
+}
+
+function DetailRows({ rows }: { rows: [string, string][] }) {
   const theme = useTheme();
   return (
     <View style={[styles.details, { backgroundColor: theme.backgroundElement }]}>
-      {accountDetailRows(account).map(([label, value]) => (
+      {rows.map(([label, value]) => (
         <View key={label} style={styles.detailRow}>
           <ThemedText style={styles.detailLabel} themeColor="textSecondary">
             {label}

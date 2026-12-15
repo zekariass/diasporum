@@ -12425,6 +12425,8 @@ CREATE TABLE public.ticket_refunds (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     approved_at timestamp with time zone,
     processed_at timestamp with time zone,
+    provider_failed_at timestamp with time zone,
+    provider_failure_code text,
     CONSTRAINT ticket_refunds_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT ticket_refunds_platform_fee_refund_check CHECK ((platform_fee_refund >= (0)::numeric)),
     CONSTRAINT ticket_refunds_reason_check CHECK (((length(TRIM(BOTH FROM reason)) >= 1) AND (length(TRIM(BOTH FROM reason)) <= 2000))),
