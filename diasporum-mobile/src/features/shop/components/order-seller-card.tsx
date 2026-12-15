@@ -11,7 +11,8 @@ import * as Linking from "expo-linking";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { formatMoney, StatusPill } from "./shop-ui";
+import { formatMoney, ShipmentStatusPill, StatusPill } from "./shop-ui";
+import { awaitsBuyerConfirmation, BUYER_CONFIRM_NOTE, buyerShipmentProblem } from "../utils/fulfilment";
 import { returnReasonLabel } from "../utils/returns";
 import { orderCaseAction } from "../utils/cases";
 import type { RefundView, ReturnRequestView, SellerOrderView, Shipment } from "../types/shop-types";
@@ -68,6 +69,10 @@ export function OrderSellerCard({
       ))}
 
       {so.shipments.map((shipment) => <ShipmentBlock key={shipment.id} shipment={shipment} />)}
+
+      {so.canConfirmDelivery && awaitsBuyerConfirmation(so.status, so.shipments) ? (
+        <ThemedText type="small" style={{ color: theme.text }}>{BUYER_CONFIRM_NOTE}</ThemedText>
+      ) : null}
 
       {so.canConfirmDelivery ? (
         <Pressable onPress={onConfirmDelivery} disabled={acting} accessibilityRole="button"
@@ -141,8 +146,11 @@ function ShipmentBlock({ shipment }: { shipment: Shipment }) {
         <ThemedText type="small" style={{ color: theme.text, flex: 1 }}>
           {[shipment.carrierName, shipment.trackingNumber].filter(Boolean).join(" · ") || "Shipment"}
         </ThemedText>
-        <StatusPill status={shipment.status} />
+        <ShipmentStatusPill status={shipment.status} />
       </View>
+      {buyerShipmentProblem(shipment.status) ? (
+        <ThemedText type="small" style={{ color: theme.error }}>{buyerShipmentProblem(shipment.status)}</ThemedText>
+      ) : null}
       {shipment.trackingUrl ? (
         <Pressable onPress={() => void Linking.openURL(shipment.trackingUrl!)}>
           <ThemedText type="small" style={{ color: theme.primary }}>Track shipment</ThemedText>
