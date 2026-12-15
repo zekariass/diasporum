@@ -347,8 +347,17 @@ public final class ShopModels {
         }
     }
 
+    /**
+     * @param paymentProvider provider collecting the payment (e.g. STRIPE, ARIFPAY)
+     * @param paymentReturnUrlPrefix where the hosted page sends the buyer back; an app showing the page
+     *     in a WebView closes it on reaching this address, then reloads the order
+     */
     public record PlacedOrder(UUID orderId, String orderNumber, String status, String paymentStatus,
-            String paymentUrl) {
+            String paymentUrl, String paymentProvider, String paymentReturnUrlPrefix) {
+
+        public PlacedOrder(UUID orderId, String orderNumber, String status, String paymentStatus, String paymentUrl) {
+            this(orderId, orderNumber, status, paymentStatus, paymentUrl, null, null);
+        }
     }
 
     // ------------------------------------------------------------------ orders
@@ -420,9 +429,18 @@ public final class ShopModels {
             String region, String postalCode, String countryCode, String phone) {
     }
 
+    /** {@code paymentProvider}/{@code paymentReturnUrlPrefix}: as in {@link PlacedOrder}. */
     public record OrderDetail(UUID id, String orderNumber, String status, CheckoutTotals totals,
             Instant placedAt, Instant createdAt, String paymentStatus, String paymentFailure,
-            String paymentUrl, OrderAddress shippingAddress, List<SellerOrderView> sellerOrders) {
+            String paymentUrl, OrderAddress shippingAddress, List<SellerOrderView> sellerOrders,
+            String paymentProvider, String paymentReturnUrlPrefix) {
+
+        public OrderDetail(UUID id, String orderNumber, String status, CheckoutTotals totals, Instant placedAt,
+                Instant createdAt, String paymentStatus, String paymentFailure, String paymentUrl,
+                OrderAddress shippingAddress, List<SellerOrderView> sellerOrders) {
+            this(id, orderNumber, status, totals, placedAt, createdAt, paymentStatus, paymentFailure, paymentUrl,
+                    shippingAddress, sellerOrders, null, null);
+        }
     }
 
     // ------------------------------------------------------------------ seller orders

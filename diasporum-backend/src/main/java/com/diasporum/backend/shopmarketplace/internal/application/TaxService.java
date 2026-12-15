@@ -24,11 +24,17 @@ public class TaxService {
     private final JdbcTemplate jdbc;
     private final ShopProperties properties;
     private final List<TaxProvider> providers;
+    /** Payment providers whose orders are never filed in the platform's tax account (no tax engine). */
+    private final String nonFilingCollectors;
 
-    public TaxService(ShopSupport support, ShopProperties properties, List<TaxProvider> providers) {
+    public TaxService(ShopSupport support, ShopProperties properties, List<TaxProvider> providers,
+            List<PaymentProvider> paymentProviders) {
         this.jdbc = support.jdbc();
         this.properties = properties;
         this.providers = providers;
+        this.nonFilingCollectors = String.join(",", paymentProviders.stream()
+                .filter(p -> !p.supportsPlatformTaxFiling()).map(p -> p.key().toUpperCase(java.util.Locale.ROOT))
+                .toList());
     }
 
     public boolean taxRequired(UUID marketCountryId) {
@@ -48,10 +54,23 @@ public class TaxService {
      * the platform's own account (Stripe Tax), SELLER otherwise (manual / no collection).
      */
     public String liableParty(UUID marketCountryId, String calculationProviderKey) {
+        return liableParty(marketCountryId, calculationProviderKey, true);
+    }
+
+    /**
+     * As {@link #liableParty(UUID, String)}, for an order collected by a payment provider that
+     * may not be able to carry platform tax filing ({@code collectorFilesTax} false: ArifPay has no
+     * tax engine, so nothing is filed in the platform's tax account). Unless the market names a
+     * liable party explicitly, such an order's tax is the SELLER's.
+     */
+    public String liableParty(UUID marketCountryId, String calculationProviderKey, boolean collectorFilesTax) {
         String configured = jdbc.query("SELECT tax_liable_party FROM marketplace_country_settings WHERE country_id=?",
                 rs -> rs.next() ? rs.getString(1) : null, marketCountryId);
         if (configured != null) {
             return configured;
+        }
+        if (!collectorFilesTax) {
+            return LIABLE_SELLER;
         }
         String providerKey = calculationProviderKey;
         if (providerKey == null) {
@@ -146,8 +165,12 @@ public class TaxService {
                     + "AND EXISTS(SELECT 1 FROM seller_orders so WHERE so.order_id=o.id) "
                     + "AND NOT EXISTS(SELECT 1 FROM seller_orders so WHERE so.order_id=o.id "
                     + "AND so.tax_liable_party<>'" + LIABLE_PLATFORM + "') "
+                    // An order collected outside the tax provider (ArifPay) is never filed in its account.
+                    + "AND NOT EXISTS(SELECT 1 FROM marketplace_payments mp2 WHERE mp2.order_id=o.id "
+                    + "AND upper(mp2.provider_key)=ANY(string_to_array(?,','))) "
                     + "ORDER BY tc.committed_at LIMIT 50", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
-                            rs.getString(2), rs.getString(3)}, provider.key(), MAX_TRANSACTION_ATTEMPTS)) {
+                            rs.getString(2), rs.getString(3)}, provider.key(), MAX_TRANSACTION_ATTEMPTS,
+                    nonFilingCollectors)) {
                 UUID calculationId = (UUID) row[0];
                 try {
                     String transactionId = provider.recordTransaction((String) row[1], (String) row[2],

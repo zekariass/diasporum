@@ -19,6 +19,7 @@
 > | Pesapal | none | — | `NOT_SUPPORTED` for seller payouts (no split/payout API) |
 > | M-Pesa (Daraja / Safaricom ET) | none | — | `REQUIRES_PROVIDER_CONFIRMATION` (docs could not be retrieved) |
 > | Manual bank transfer | `billing/.../ManualPaymentProvider` | Subscription billing only (staff-verified proof) | Not used by the marketplace |
+> | ArifPay (ET) | `shopmarketplace/.../arifpay/ArifPayShopPaymentProvider` | Hosted checkout in ETB confirmed by API re-query; refunds sent by hand; sellers paid on the manual rail (see `arifpay.md`) | Implemented; **not tested against an ArifPay sandbox** |
 >
 > To activate a route: verify the capability (admin `PUT /api/v1/admin/payments/capabilities`
 > with source URL + date), implement and register the adapter, create and approve the provider

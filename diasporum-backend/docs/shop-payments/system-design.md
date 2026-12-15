@@ -238,6 +238,10 @@ immutable. Each transaction is atomic even when its caller is not transactional.
 | TRANSFER_REVERSAL | PLATFORM.CASH | SELLER.PAYABLE |
 | DISPUTE_OPENED / DISPUTE_WON | DISPUTE_LOSSES / CASH | CASH / DISPUTE_LOSSES |
 | MANUAL_ADJUSTMENT | PLATFORM.ADJUSTMENTS or SELLER.PAYABLE | the other |
+| REFUND / LATE_PAYMENT_REFUND, provider without a refund API (ArifPay) | as above | PLATFORM.REFUNDS_PAYABLE (instead of CASH) |
+| MANUAL_REFUND_PAID (finance sent the refund) | PLATFORM.REFUNDS_PAYABLE | PLATFORM.CASH |
+
+ArifPay orders (Ethiopia): see `arifpay.md`.
 
 **Seller balances** are shown per currency in `GET /seller/shops/{id}/earnings` → `balances`:
 

@@ -396,6 +396,91 @@ public class PaymentService {
         }
     }
 
+    /**
+     * An unsigned provider callback (ArifPay's notify URL carries no signature). The callback is
+     * only a hint naming a checkout: the order it belongs to is re-checked with the provider's API
+     * ({@link #reconcilePayment}), which alone decides. Unknown references are ignored, so a forged
+     * or foreign callback changes nothing; duplicates are no-ops (finalizePaid is idempotent).
+     *
+     * @return true when the callback named one of our marketplace payments
+     */
+    public boolean onUnsignedCallback(String providerKey, String checkoutId, String nonce) {
+        PaymentProvider provider = providers.byKey(providerKey);
+        if (provider == null || !provider.available() || !provider.confirmsOnReturn()) {
+            return false; // only providers without signed webhooks are confirmed this way
+        }
+        UUID orderId = null;
+        if (checkoutId != null && !checkoutId.isBlank()) {
+            orderId = jdbc.query("SELECT order_id FROM marketplace_payments WHERE provider_key=? "
+                    + "AND provider_checkout_id=? ORDER BY created_at DESC LIMIT 1",
+                    rs -> rs.next() ? rs.getObject(1, UUID.class) : null, provider.key(), checkoutId);
+        }
+        if (orderId == null && nonce != null) {
+            // The nonce is "<orderId>.<random>"; it only narrows the lookup, the provider still decides.
+            int dot = nonce.indexOf('.');
+            try {
+                UUID candidate = UUID.fromString(dot > 0 ? nonce.substring(0, dot) : nonce);
+                orderId = jdbc.query("SELECT order_id FROM marketplace_payments WHERE provider_key=? AND order_id=? "
+                        + "AND provider_checkout_id IS NOT NULL LIMIT 1",
+                        rs -> rs.next() ? rs.getObject(1, UUID.class) : null, provider.key(), candidate);
+            } catch (IllegalArgumentException e) {
+                orderId = null;
+            }
+        }
+        if (orderId == null) {
+            log.info("{} callback for an unknown checkout ignored", provider.key());
+            return false;
+        }
+        confirmWithProvider(provider, orderId);
+        return true;
+    }
+
+    /**
+     * Asks the provider about the order's latest payment and applies the answer. Unlike
+     * {@link #reconcilePayment}, a payment already recorded as failed or cancelled (its page
+     * expired, the buyer cancelled the order) is asked too: a page paid after all is a late
+     * payment, and finalizePaid refunds it in full, as a Stripe completion webhook would.
+     */
+    private void confirmWithProvider(PaymentProvider provider, UUID orderId) {
+        Object[] payment = jdbc.query("SELECT id,provider_checkout_id,status FROM marketplace_payments "
+                + "WHERE order_id=? AND provider_key=? ORDER BY created_at DESC LIMIT 1",
+                rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3)} : null,
+                orderId, provider.key());
+        if (payment == null || payment[1] == null || !java.util.Set.of("CREATED", "REQUIRES_ACTION", "PROCESSING",
+                "FAILED", "CANCELLED").contains((String) payment[2])) {
+            return; // settled already (finalizePaid is a no-op then) or no page yet
+        }
+        CheckoutStatus status = provider.retrieveHostedCheckout((String) payment[1]);
+        if ("PAID".equals(status.status())) {
+            lifecycle.finalizePaid((UUID) payment[0], status);
+        } else if ("EXPIRED".equals(status.status()) || "FAILED".equals(status.status())) {
+            lifecycle.finalizeFailed((UUID) payment[0], status.failureCode(), status.failureMessage());
+        }
+    }
+
+    /**
+     * The buyer came back from a hosted payment page. For a provider whose webhooks cannot be
+     * trusted on their own (ArifPay), the payment is re-checked with the provider right away, so
+     * a missed notification never leaves a paid order pending. Best effort: the redirect itself
+     * proves nothing and a provider outage is left to the reconciliation job.
+     */
+    public void confirmOnReturn(UUID orderId) {
+        if (orderId == null) {
+            return;
+        }
+        String providerKey = jdbc.query("SELECT provider_key FROM marketplace_payments WHERE order_id=? "
+                + "ORDER BY created_at DESC LIMIT 1", rs -> rs.next() ? rs.getString(1) : null, orderId);
+        PaymentProvider provider = providers.byKey(providerKey);
+        if (provider == null || !provider.confirmsOnReturn()) {
+            return;
+        }
+        try {
+            confirmWithProvider(provider, orderId);
+        } catch (RuntimeException e) {
+            log.warn("Payment check on return failed for order {}: {}", orderId, e.toString());
+        }
+    }
+
     /** The adapter that collected this payment, or null. */
     public PaymentProvider providerFor(UUID paymentId) {
         return providers.forPayment(paymentId);
