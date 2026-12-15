@@ -2892,13 +2892,17 @@ CREATE FUNCTION public.validate_collection_route_activation() RETURNS trigger
 DECLARE a record;
 BEGIN
     IF NOT NEW.is_active THEN RETURN NEW; END IF;
-    SELECT provider_key, merchant_country_id, status INTO a FROM payment_provider_accounts WHERE id = NEW.provider_account_id;
+    SELECT provider_key, merchant_country_id, status, settlement_currencies INTO a
+        FROM payment_provider_accounts WHERE id = NEW.provider_account_id;
     IF a.status <> 'ACTIVE' THEN
         RAISE EXCEPTION 'ROUTE_PROVIDER_ACCOUNT_NOT_ACTIVE' USING ERRCODE = '23514';
     END IF;
     IF NOT payment_capability_enabled(a.provider_key, 'COLLECT_PAYMENT', a.merchant_country_id,
             COALESCE(NEW.buyer_country_id, NEW.market_country_id), NEW.currency_code, NEW.payment_method) THEN
         RAISE EXCEPTION 'ROUTE_CAPABILITY_NOT_ENABLED' USING ERRCODE = '23514';
+    END IF;
+    IF a.settlement_currencies IS NOT NULL AND NOT (NEW.currency_code = ANY (a.settlement_currencies)) THEN
+        RAISE EXCEPTION 'ROUTE_SETTLEMENT_CURRENCY_NOT_SUPPORTED' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END $$;
@@ -9471,7 +9475,9 @@ CREATE TABLE public.payment_provider_accounts (
     compliance_reference text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    settlement_currencies character(3)[],
     CONSTRAINT ck_provider_account_active_requires_approval CHECK (((status <> 'ACTIVE'::text) OR ((compliance_approved_at IS NOT NULL) AND (compliance_reference IS NOT NULL)))),
+    CONSTRAINT ck_provider_account_settlement_currencies CHECK (((settlement_currencies IS NULL) OR (((cardinality(settlement_currencies) >= 1) AND (cardinality(settlement_currencies) <= 50)) AND (array_to_string(settlement_currencies, ','::text) ~ '^[A-Z]{3}(,[A-Z]{3})*$'::text)))),
     CONSTRAINT payment_provider_accounts_account_label_check CHECK ((account_label ~ '^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$'::text)),
     CONSTRAINT payment_provider_accounts_environment_check CHECK ((environment = ANY (ARRAY['TEST'::text, 'LIVE'::text]))),
     CONSTRAINT payment_provider_accounts_non_secret_config_check CHECK ((jsonb_typeof(non_secret_config) = 'object'::text)),
@@ -9485,6 +9491,13 @@ CREATE TABLE public.payment_provider_accounts (
 --
 
 COMMENT ON TABLE public.payment_provider_accounts IS 'Diasporum''s own merchant/platform accounts with providers. merchant_country = the legal entity''s country. secret_reference names the config key / secret-manager entry; the secret itself is never stored here.';
+
+
+--
+-- Name: COLUMN payment_provider_accounts.settlement_currencies; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.payment_provider_accounts.settlement_currencies IS 'Currencies this account settles without FX. NULL = undeclared (legacy, unchecked). A collection route can only be activated in a declared currency.';
 
 
 --
@@ -13804,6 +13817,14 @@ ALTER TABLE ONLY public.checkout_items
 
 ALTER TABLE ONLY public.checkout_sessions
     ADD CONSTRAINT checkout_sessions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: marketplace_payment_corridors ck_corridor_no_fx; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.marketplace_payment_corridors
+    ADD CONSTRAINT ck_corridor_no_fx CHECK (((NOT is_active) OR (settlement_currency = transaction_currency))) NOT VALID;
 
 
 --

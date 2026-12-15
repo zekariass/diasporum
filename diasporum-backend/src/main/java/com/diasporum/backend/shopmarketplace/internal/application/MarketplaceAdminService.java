@@ -1,11 +1,13 @@
 package com.diasporum.backend.shopmarketplace.internal.application;
 
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.badRequest;
+import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.conflict;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.forbidden;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.instant;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.notFound;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.pageSize;
 
+import com.diasporum.backend.payments.PaymentsApi;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Page;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -38,8 +40,11 @@ public class MarketplaceAdminService {
     private final ShopSupport support;
     private final InventoryService inventory;
     private final SellerAccessPolicy policy;
+    private final PaymentsApi payments;
 
-    public MarketplaceAdminService(ShopSupport support, InventoryService inventory, SellerAccessPolicy policy) {
+    public MarketplaceAdminService(ShopSupport support, InventoryService inventory, SellerAccessPolicy policy,
+            PaymentsApi payments) {
+        this.payments = payments;
         this.jdbc = support.jdbc();
         this.support = support;
         this.inventory = inventory;
@@ -166,6 +171,22 @@ public class MarketplaceAdminService {
         String currency = in.defaultCurrency() != null ? in.defaultCurrency() : current.defaultCurrency();
         String reason = in.disabledReason() != null ? in.disabledReason()
                 : (status.equals("DISABLED") || status.equals("SUSPENDED") ? current.disabledReason() : null);
+        // No FX: a currency newly offered in this market must be one a platform provider account can
+        // settle as it is. Currencies already enabled are left alone (they are switched off by hand).
+        List<String> added = new ArrayList<>();
+        if (currency != null && !currency.equals(current.defaultCurrency())) {
+            added.add(currency);
+        }
+        for (String c : currencies) {
+            if (c != null && (current.supportedCurrencies() == null || !current.supportedCurrencies().contains(c))) {
+                added.add(c);
+            }
+        }
+        for (String c : added) {
+            if (!payments.currencySettleable(c.trim().toUpperCase())) {
+                throw conflict("MARKET_CURRENCY_NOT_SETTLEABLE:" + c.trim().toUpperCase());
+            }
+        }
         // Tax liability: PLATFORM, SELLER, or AUTO (the tax provider decides). Only new orders follow a
         // change; placed orders keep the liability they were placed under.
         String taxLiable = current.taxLiableParty();

@@ -14,6 +14,8 @@ import com.diasporum.backend.shopmarketplace.internal.application.ManualPayoutSe
 import com.diasporum.backend.shopmarketplace.internal.application.SellerPayoutService;
 import com.diasporum.backend.shopmarketplace.internal.application.CartService;
 import com.diasporum.backend.shopmarketplace.internal.application.DiscountService;
+import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceAdminService;
+import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceAdminService.MarketUpdate;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.DiscountCodeInput;
 import com.diasporum.backend.shopmarketplace.internal.application.CatalogQueryService;
 import com.diasporum.backend.shopmarketplace.internal.application.CheckoutService;
@@ -97,6 +99,7 @@ class ShopCountryCoverageIntegrationTest {
     @Autowired PaymentsApi paymentsApi;
     @Autowired SellerPayoutService sellerPayouts;
     @Autowired DiscountService discounts;
+    @Autowired MarketplaceAdminService marketAdmin;
     @Autowired ShopPaymentLifecycleIntegrationTest.OtherPaymentProvider otherProvider;
     @Autowired PaymentsAdminService paymentsAdmin;
     @Autowired ManualPayoutSettlementService manualPayouts;
@@ -614,5 +617,55 @@ class ShopCountryCoverageIntegrationTest {
         } finally {
             otherProvider.enabled = false;
         }
+    }
+
+    // ------------------------------------------------------------------ settlement-currency guard
+
+    @Test
+    void anAccountThatSettlesOnlyGbpCannotCollectUsdOrBackANewUsdMarketCurrency() {
+        UUID admin = admin();
+        // While the USD card route is live the account cannot be declared GBP-only.
+        assertEquals("SETTLEMENT_CURRENCY_IN_USE:USD", assertThrows(ResponseStatusException.class,
+                () -> paymentsAdmin.setSettlementCurrencies(admin, providerAccountId, List.of("gbp"))).getReason());
+        assertEquals("SETTLEMENT_CURRENCY_INVALID", assertThrows(ResponseStatusException.class,
+                () -> paymentsAdmin.setSettlementCurrencies(admin, providerAccountId, List.of("XX1"))).getReason());
+        UUID route = jdbc.queryForObject("SELECT id FROM marketplace_collection_routes WHERE provider_account_id=?",
+                UUID.class, providerAccountId);
+        paymentsAdmin.setCollectionRouteActive(admin, route, false, "settlement review");
+        paymentsAdmin.setSettlementCurrencies(admin, providerAccountId, List.of("gbp"));
+        assertEquals("ROUTE_SETTLEMENT_CURRENCY_NOT_SUPPORTED", assertThrows(ResponseStatusException.class,
+                () -> paymentsAdmin.setCollectionRouteActive(admin, route, true, null)).getReason());
+
+        // The only active account settles GBP: a market cannot newly offer a currency it would need FX for.
+        jdbc.update("UPDATE marketplace_country_settings SET supported_currencies=ARRAY['ETB'] WHERE country_id=?", et);
+        assertEquals("MARKET_CURRENCY_NOT_SETTLEABLE:USD", assertThrows(ResponseStatusException.class,
+                () -> marketAdmin.updateMarket(admin, et, new MarketUpdate(null, null, null, null, null, null,
+                        List.of("ETB", "USD"), null))).getReason());
+        // A currency already offered is left alone; a settleable one can be added.
+        marketAdmin.updateMarket(admin, et, new MarketUpdate(null, null, null, null, null, null,
+                List.of("ETB", "GBP"), null));
+
+        paymentsAdmin.setSettlementCurrencies(admin, providerAccountId, List.of("GBP", "USD"));
+        paymentsAdmin.setCollectionRouteActive(admin, route, true, null);
+        marketAdmin.updateMarket(admin, et, new MarketUpdate(null, null, null, null, null, null,
+                List.of("ETB", "USD"), null));
+        assertTrue(quote("GB").canPlaceOrder());
+    }
+
+    @Test
+    void aCorridorThatWouldNeedFxCannotBeSwitchedOn() {
+        UUID admin = admin();
+        Map<String, Object> fx = paymentsAdmin.createCorridor(admin, et, us, "USD", "ETB", "USD in, ETB out");
+        UUID fxId = (UUID) fx.get("id");
+        paymentsAdmin.approveCorridor(admin, fxId, "LEGAL-FX");
+        assertEquals("CORRIDOR_REQUIRES_FX", assertThrows(ResponseStatusException.class,
+                () -> paymentsAdmin.setCorridorActive(admin, fxId, true)).getReason());
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update(
+                "UPDATE marketplace_payment_corridors SET is_active=true WHERE id=?", fxId)); // ck_corridor_no_fx
+
+        Map<String, Object> plain = paymentsAdmin.createCorridor(admin, et, us, "USD", null, null);
+        UUID plainId = (UUID) plain.get("id");
+        paymentsAdmin.approveCorridor(admin, plainId, "LEGAL-USD");
+        assertEquals(true, paymentsAdmin.setCorridorActive(admin, plainId, true).get("isActive"));
     }
 }

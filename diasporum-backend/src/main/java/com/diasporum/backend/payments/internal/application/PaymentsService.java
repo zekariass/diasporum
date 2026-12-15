@@ -270,6 +270,15 @@ public class PaymentsService implements PaymentsApi {
     }
 
     @Override
+    public boolean currencySettleable(String currencyCode) {
+        String currency = currencyCode == null ? "" : currencyCode.trim().toUpperCase();
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT NOT EXISTS(SELECT 1 FROM payment_provider_accounts "
+                + "WHERE status='ACTIVE') OR EXISTS(SELECT 1 FROM payment_provider_accounts WHERE status='ACTIVE' "
+                + "AND (settlement_currencies IS NULL OR ?::char(3)=ANY(settlement_currencies)))", Boolean.class,
+                currency));
+    }
+
+    @Override
     public List<PayoutMethodOption> payoutMethods(UUID payeeCountryId) {
         return jdbc.query("SELECT DISTINCT r.destination_type,p.provider_key,p.display_name,r.currency_code::text "
                 + "FROM marketplace_payout_routes r JOIN payment_provider_accounts a ON a.id=r.provider_account_id "

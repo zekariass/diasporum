@@ -119,6 +119,14 @@ public interface PaymentsApi {
      */
     java.util.Set<UUID> payableSellers(java.util.Collection<UUID> sellerIds, String currencyCode);
 
+    /**
+     * Whether the platform can settle {@code currencyCode} without FX: an active provider account
+     * lists it among its settlement currencies, or has not declared any (legacy, unchecked). True
+     * when there is no active account at all (nothing to check against yet; activating a collection
+     * route is then refused by the database instead).
+     */
+    boolean currencySettleable(String currencyCode);
+
     /** Payout methods a payee in this country could register (active route + enabled capability + adapter). */
     List<PayoutMethodOption> payoutMethods(UUID payeeCountryId);
 

@@ -217,18 +217,74 @@ public class PaymentsAdminService {
                 + "JOIN countries c ON c.id=a.merchant_country_id ORDER BY a.provider_key,a.environment,a.account_label");
     }
 
+    /**
+     * {@code settlementCurrencies}: the currencies the account settles without FX (e.g. a GB Stripe
+     * account holding GBP, USD and EUR balances). Null = undeclared, and nothing is checked.
+     */
     public record ProviderAccountInput(String providerKey, String accountLabel, UUID merchantCountryId, String environment,
-            String secretReference, Map<String, Object> nonSecretConfig) {
+            String secretReference, Map<String, Object> nonSecretConfig, List<String> settlementCurrencies) {
+        public ProviderAccountInput(String providerKey, String accountLabel, UUID merchantCountryId, String environment,
+                String secretReference, Map<String, Object> nonSecretConfig) {
+            this(providerKey, accountLabel, merchantCountryId, environment, secretReference, nonSecretConfig, null);
+        }
+    }
+
+    /** Upper-cased, de-duplicated ISO codes, each an active currency; null stays null (undeclared). */
+    private String[] settlementCurrencies(List<String> in) {
+        if (in == null) {
+            return null;
+        }
+        java.util.LinkedHashSet<String> codes = new java.util.LinkedHashSet<>();
+        for (String c : in) {
+            String code = c == null ? "" : c.trim().toUpperCase();
+            if (!code.matches("^[A-Z]{3}$") || !Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM "
+                    + "currencies WHERE currency_code=? AND is_active)", Boolean.class, code))) {
+                throw error(HttpStatus.BAD_REQUEST, "SETTLEMENT_CURRENCY_INVALID");
+            }
+            codes.add(code);
+        }
+        if (codes.isEmpty()) {
+            throw error(HttpStatus.BAD_REQUEST, "SETTLEMENT_CURRENCIES_REQUIRED");
+        }
+        return codes.toArray(new String[0]);
+    }
+
+    /**
+     * Declares the currencies a provider account settles without FX. Refused (409
+     * {@code SETTLEMENT_CURRENCY_IN_USE:<cur>}) while an active collection route of the account
+     * collects a currency left out: deactivate that route first.
+     */
+    @Transactional
+    public Map<String, Object> setSettlementCurrencies(UUID actor, UUID id, List<String> currencies) {
+        requireAdmin(actor);
+        String[] codes = settlementCurrencies(currencies);
+        if (codes == null) {
+            throw error(HttpStatus.BAD_REQUEST, "SETTLEMENT_CURRENCIES_REQUIRED");
+        }
+        jdbc.queryForList("SELECT id FROM payment_provider_accounts WHERE id=? FOR UPDATE", UUID.class, id);
+        List<String> inUse = jdbc.queryForList("SELECT DISTINCT currency_code::text FROM marketplace_collection_routes "
+                + "WHERE provider_account_id=? AND is_active AND NOT (currency_code=ANY(?::char(3)[])) ORDER BY 1",
+                String.class, id, codes);
+        if (!inUse.isEmpty()) {
+            throw error(HttpStatus.CONFLICT, "SETTLEMENT_CURRENCY_IN_USE:" + inUse.getFirst().trim());
+        }
+        update(guarded(() -> jdbc.update("UPDATE payment_provider_accounts SET settlement_currencies=?::char(3)[],"
+                + "updated_at=now() WHERE id=?", codes, id)), "PROVIDER_ACCOUNT_NOT_FOUND");
+        audit(actor, "PAYMENTS_PROVIDER_ACCOUNT_SETTLEMENT_CURRENCIES", "PAYMENT_PROVIDER_ACCOUNT", id,
+                Map.of("currencies", List.of(codes)));
+        return rows("SELECT * FROM payment_provider_accounts WHERE id=?", id).getFirst();
     }
 
     @Transactional
     public Map<String, Object> createProviderAccount(UUID actor, ProviderAccountInput in) {
         requireAdmin(actor);
         UUID id = guarded(() -> jdbc.queryForObject("INSERT INTO payment_provider_accounts(provider_key,account_label,"
-                + "merchant_country_id,environment,secret_reference,non_secret_config) VALUES(?,?,?,?,?,?::jsonb) RETURNING id",
+                + "merchant_country_id,environment,secret_reference,non_secret_config,settlement_currencies) "
+                + "VALUES(?,?,?,?,?,?::jsonb,?::char(3)[]) RETURNING id",
                 UUID.class, code(in.providerKey(), "provider_key"), in.accountLabel(), in.merchantCountryId(),
                 code(in.environment(), "environment"), in.secretReference(),
-                json.writeValueAsString(in.nonSecretConfig() == null ? Map.of() : in.nonSecretConfig())));
+                json.writeValueAsString(in.nonSecretConfig() == null ? Map.of() : in.nonSecretConfig()),
+                settlementCurrencies(in.settlementCurrencies())));
         audit(actor, "PAYMENTS_PROVIDER_ACCOUNT_CREATED", "PAYMENT_PROVIDER_ACCOUNT", id,
                 Map.of("providerKey", in.providerKey(), "environment", in.environment()));
         return rows("SELECT * FROM payment_provider_accounts WHERE id=?", id).getFirst();
@@ -368,6 +424,20 @@ public class PaymentsAdminService {
     @Transactional
     public Map<String, Object> setCorridorActive(UUID actor, UUID id, boolean active) {
         requireAdmin(actor);
+        if (active) {
+            // Diasporum books no FX: a corridor carries money in one currency end to end, and only in a
+            // currency some platform account can settle as it is.
+            Map<String, Object> k = rows("SELECT transaction_currency::text AS t,settlement_currency::text AS s "
+                    + "FROM marketplace_payment_corridors WHERE id=?", id).stream().findFirst()
+                    .orElseThrow(() -> error(HttpStatus.NOT_FOUND, "CORRIDOR_NOT_FOUND"));
+            String transaction = String.valueOf(k.get("t")).trim();
+            if (!transaction.equals(String.valueOf(k.get("s")).trim())) {
+                throw error(HttpStatus.CONFLICT, "CORRIDOR_REQUIRES_FX");
+            }
+            if (!payments.currencySettleable(transaction)) {
+                throw error(HttpStatus.CONFLICT, "CURRENCY_NOT_SETTLEABLE:" + transaction);
+            }
+        }
         update(guarded(() -> jdbc.update("UPDATE marketplace_payment_corridors SET is_active=?,updated_at=now() WHERE id=?",
                 active, id)), "CORRIDOR_NOT_FOUND");
         audit(actor, active ? "PAYMENTS_CORRIDOR_ACTIVATED" : "PAYMENTS_CORRIDOR_DEACTIVATED", "PAYMENT_CORRIDOR", id,
