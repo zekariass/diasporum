@@ -47,4 +47,23 @@ class TicketNotifications {
                 + " for " + eventTitle, "Your payout request was not completed.",
                 "EVENT", eventId, "ticket-payout:" + payoutId + ":" + status);
     }
+
+    void refundProcessed(UUID buyer, UUID eventId, String eventTitle, UUID refundId,
+            BigDecimal amount, String currency) {
+        if (buyer == null) {
+            return;
+        }
+        notifications.notify(buyer, "EVENT_UPDATE", "Refund for " + eventTitle,
+                amount.toPlainString() + " " + currency + " is on its way back to you.",
+                "EVENT", eventId, "ticket-refund:" + refundId + ":processed");
+    }
+
+    void refundRejected(UUID buyer, UUID eventId, String eventTitle, UUID refundId) {
+        if (buyer == null) {
+            return;
+        }
+        notifications.notify(buyer, "EVENT_UPDATE", "Refund request for " + eventTitle,
+                "The organiser did not approve your refund request. Your ticket is still valid.",
+                "EVENT", eventId, "ticket-refund:" + refundId + ":rejected");
+    }
 }

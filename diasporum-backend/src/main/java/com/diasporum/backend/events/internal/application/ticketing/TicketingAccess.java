@@ -126,8 +126,14 @@ public class TicketingAccess {
         }
     }
 
+    /**
+     * The actor's role in the business account, or null. {@code membership} also answers for a
+     * SUSPENDED account (it is viewable); a suspended business sells nothing, edits nothing and
+     * moves no money, so its members have no ticketing rights (P2-13).
+     */
     private String role(UUID actor, UUID businessAccountId) {
         return businessAccounts.membership(actor, businessAccountId)
+                .filter(m -> "ACTIVE".equals(m.status()))
                 .map(AccountMembershipView::role).orElse(null);
     }
 

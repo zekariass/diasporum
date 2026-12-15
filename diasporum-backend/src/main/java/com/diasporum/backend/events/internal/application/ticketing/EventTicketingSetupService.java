@@ -134,9 +134,17 @@ public class EventTicketingSetupService {
         // policy and cutoff are fixed.
         boolean policyChanged = !policy.equals(e.refundPolicy())
                 || !java.util.Objects.equals(cutoff, e.refundCutoffHours());
-        if (policyChanged && Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM ticket_orders"
-                + " WHERE event_id=? AND paid_at IS NOT NULL)", Boolean.class, eventId))) {
-            throw conflict("REFUND_POLICY_LOCKED");
+        if (policyChanged) {
+            // The refund terms are part of what a buyer pays for: only people who may handle the
+            // event's money change them (P2-8), and not once anyone has bought or is checking out.
+            if (!access.canManageFinances(actor, e) && !access.isPlatformAdmin(actor)) {
+                throw forbidden("NOT_EVENT_FINANCE_MANAGER");
+            }
+            if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM ticket_orders"
+                    + " WHERE event_id=? AND (paid_at IS NOT NULL OR status IN ('RESERVED','PAYMENT_PENDING')))",
+                    Boolean.class, eventId))) {
+                throw conflict("REFUND_POLICY_LOCKED");
+            }
         }
         if (currency != null && e.currencyCode() != null && !currency.equals(e.currencyCode())) {
             Integer types = jdbc.queryForObject("SELECT count(*) FROM event_ticket_types"

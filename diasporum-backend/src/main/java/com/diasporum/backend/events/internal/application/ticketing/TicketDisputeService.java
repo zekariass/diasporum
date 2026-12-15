@@ -57,10 +57,25 @@ public class TicketDisputeService {
         List<UUID> cancelled = jdbc.queryForList("UPDATE issued_tickets t SET status='CANCELLED'"
                 + " FROM ticket_order_items i WHERE i.id=t.order_item_id AND i.order_id=?"
                 + " AND t.status='VALID' RETURNING t.id", UUID.class, order.id());
-        // Take back from the organiser what this order credited them.
+        // Refunds not yet sent are moot: the buyer already took the money back through the bank.
+        // (One already with the provider finishes as it is; its ledger rows count below.)
+        int dropped = jdbc.update("UPDATE ticket_refunds SET status='REJECTED' WHERE order_id=?"
+                + " AND status IN ('PENDING','APPROVED')", order.id());
+        if (dropped > 0) {
+            store.transition(order.id(), List.of("REFUND_REQUESTED"),
+                    Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM issued_tickets t"
+                            + " JOIN ticket_order_items i ON i.id=t.order_item_id WHERE i.order_id=?"
+                            + " AND t.status='REFUNDED')", Boolean.class, order.id()))
+                            ? "PARTIALLY_REFUNDED" : "PAID",
+                    null, "SYSTEM", "Refund requests closed by a chargeback");
+        }
+        // Take back from the organiser what the order still holds for them: the sale and fee
+        // entries net of refunds already paid out of it (and of an earlier dispute on the same
+        // order), so a refunded ticket is never taken back twice.
         BigDecimal credited = jdbc.queryForObject("SELECT coalesce(sum(credit_amount-debit_amount),0)"
-                + " FROM ticket_organiser_ledger WHERE order_id=? AND refund_id IS NULL"
-                + " AND entry_type IN ('TICKET_SALE','PLATFORM_FEE')", BigDecimal.class, order.id());
+                + " FROM ticket_organiser_ledger WHERE order_id=? OR refund_id IN"
+                + " (SELECT id FROM ticket_refunds WHERE order_id=?)", BigDecimal.class, order.id(),
+                order.id());
         BigDecimal debit = credited.signum() > 0 ? credited : BigDecimal.ZERO;
         if (debit.signum() > 0) {
             TicketedEvent e = access.requireEvent(order.eventId());

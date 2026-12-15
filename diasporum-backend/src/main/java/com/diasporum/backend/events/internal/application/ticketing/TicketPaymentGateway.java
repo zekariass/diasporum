@@ -52,6 +52,15 @@ public interface TicketPaymentGateway {
     Refund refund(String idempotencyKey, String paymentIntentId, long amountMinor,
             Map<String, String> metadata);
 
+    /**
+     * As {@link #refund} for a caller that knows the order's currency, which providers with
+     * non-standard minor units need (Stripe's ISK and UGX). Defaults to the plain call.
+     */
+    default Refund refund(String idempotencyKey, String paymentIntentId, long amountMinor,
+            String currency, Map<String, String> metadata) {
+        return refund(idempotencyKey, paymentIntentId, amountMinor, metadata);
+    }
+
     Refund retrieveRefund(String refundId);
 
     /**

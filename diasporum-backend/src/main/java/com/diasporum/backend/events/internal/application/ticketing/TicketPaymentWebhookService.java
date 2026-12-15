@@ -86,9 +86,12 @@ public class TicketPaymentWebhookService {
                     PROVIDER, event.id());
         }
         final UUID id = rowId;
+        // A claim is taken over only once it is 10 minutes old (a crashed worker); the age runs from
+        // the claim, not from the first delivery.
         Integer claimed = tx.execute(s -> jdbc.update("UPDATE ticket_payment_events SET"
-                + " status='PROCESSING' WHERE id=? AND (status IN ('RECEIVED','FAILED')"
-                + " OR (status='PROCESSING' AND received_at < now()-interval '10 minutes'))", id));
+                + " status='PROCESSING',claimed_at=now() WHERE id=? AND (status IN ('RECEIVED','FAILED')"
+                + " OR (status='PROCESSING' AND coalesce(claimed_at,received_at) < now()-interval '10 minutes'))",
+                id));
         if (claimed == null || claimed == 0) {
             return "IGNORED"; // duplicate delivery of an already handled (or in-flight) event
         }
