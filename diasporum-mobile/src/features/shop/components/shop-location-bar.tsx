@@ -20,12 +20,15 @@ import { marketLabel } from "./market-picker";
 
 /** Below this width the two cards stack, so names are not squeezed into half a narrow screen. */
 const STACK_BELOW_WIDTH = 340;
+/** So do they at large text sizes, where half the screen can't hold a word like "communities". */
+const STACK_ABOVE_FONT_SCALE = 1.2;
 
 function PickerCard({
   caption,
   value,
   detail,
   leading,
+  grow,
   accessibilityLabel,
   onPress,
 }: {
@@ -34,6 +37,8 @@ function PickerCard({
   /** Optional small line under the value (kept out of the caption so large text sizes don't cut it). */
   detail?: string;
   leading: React.ReactNode;
+  /** Share of a side-by-side row (omit when stacked). Community names run longer than country names. */
+  grow?: number;
   accessibilityLabel: string;
   onPress: () => void;
 }) {
@@ -45,6 +50,7 @@ function PickerCard({
       accessibilityLabel={accessibilityLabel}
       style={({ pressed }) => [
         styles.card,
+        grow !== undefined && { flexBasis: 0, flexGrow: grow },
         { backgroundColor: theme.surface, borderColor: theme.borderDefault },
         pressed && styles.pressed,
       ]}
@@ -85,8 +91,8 @@ export function ShopLocationBar({
   onSelectCommunity: (communityId: string | null) => void;
 }) {
   const theme = useTheme();
-  const { width } = useWindowDimensions();
-  const stacked = width < STACK_BELOW_WIDTH;
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = width < STACK_BELOW_WIDTH || fontScale > STACK_ABOVE_FONT_SCALE;
   const [countryOpen, setCountryOpen] = useState(false);
   const [communityOpen, setCommunityOpen] = useState(false);
 
@@ -122,6 +128,7 @@ export function ShopLocationBar({
     <View style={[styles.bar, stacked && styles.barStacked]}>
       <PickerCard
         caption="Country"
+        grow={stacked ? undefined : 1}
         value={market.countryName}
         detail={market.defaultCurrency ?? undefined}
         accessibilityLabel={`Shopping in ${countryInSentence(market.countryName, market.iso2)}. Change country`}
@@ -132,6 +139,7 @@ export function ShopLocationBar({
       />
       <PickerCard
         caption="Community"
+        grow={stacked ? undefined : 1.3}
         value={selected ? selected.name : "All communities"}
         accessibilityLabel={`Community: ${selected ? selected.name : "all communities"}. Change community`}
         onPress={() => setCommunityOpen(true)}
@@ -170,7 +178,6 @@ const styles = StyleSheet.create({
   bar: { flexDirection: "row", gap: Spacing.two, paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
   barStacked: { flexDirection: "column" },
   card: {
-    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two,
