@@ -1,16 +1,9 @@
 /** Converting between seller-typed decimal prices and integer minor units. */
 
-/** ISO 4217 minor-unit digits (JPY 0, KWD 3, …); falls back to 2. */
-export function currencyExponent(currencyCode: string | null | undefined): number {
-  if (!currencyCode) return 2;
-  try {
-    const digits = new Intl.NumberFormat("en", { style: "currency", currency: currencyCode.trim() })
-      .resolvedOptions().maximumFractionDigits;
-    return typeof digits === "number" && digits >= 0 ? digits : 2;
-  } catch {
-    return 2;
-  }
-}
+import { currencyExponent } from "@/shared/utils/currency-exponent";
+
+/** ISO 4217 minor-unit digits as the backend counts them (JPY 0, KWD 3, MGA 2, ...); see shared/utils/currency-exponent. */
+export { currencyExponent };
 
 /**
  * "12,50" → 1250 (exponent 2), "500" → 500 (exponent 0), "1.005" → 101 (half-up, no float drift).
@@ -30,22 +23,29 @@ export function fromMinor(amountMinor: number, exponent: number): string {
 }
 
 /**
- * Three-decimal currencies. The card provider takes these only in whole hundredths, so the backend
- * (AmountPrecision) refuses prices, shipping rates and fixed discounts that aren't multiples of 10
- * minor units (0.010).
+ * Currencies the card provider takes more coarsely than the backend's ISO minor units, so the backend
+ * (AmountPrecision / StripeAmounts) refuses prices, shipping rates and fixed discounts that aren't a
+ * multiple of the step. Three-decimal currencies (BHD, JOD, KWD, OMR, TND) go in whole hundredths (10
+ * minor units, 0.010); the Malagasy ariary is two-decimal in ISO but zero-decimal at the provider, so
+ * only whole ariary (100 minor units) can be charged.
  */
-const THREE_DECIMAL_CURRENCIES = new Set(["BHD", "JOD", "KWD", "OMR", "TND"]);
+const AMOUNT_STEP_MINOR: Record<string, number> = {
+  BHD: 10, JOD: 10, KWD: 10, OMR: 10, TND: 10,
+  MGA: 100,
+};
 
-/** Smallest step, in minor units, a seller-entered amount may move in (1 except three-decimal currencies). */
+/** Smallest step, in minor units, a seller-entered amount may move in (1 unless the provider is coarser). */
 export function amountStepMinor(currencyCode: string | null | undefined): number {
-  return currencyCode && THREE_DECIMAL_CURRENCIES.has(currencyCode.trim().toUpperCase()) ? 10 : 1;
+  return (currencyCode && AMOUNT_STEP_MINOR[currencyCode.trim().toUpperCase()]) || 1;
 }
 
-/** "Use amounts in steps of 0.010" for currencies with a coarser step, else null. */
+/** "Use amounts in steps of 0.010" (or "Use whole amounts…" for MGA) for currencies with a coarser step, else null. */
 export function amountStepHint(currencyCode: string | null | undefined): string | null {
   const step = amountStepMinor(currencyCode);
   if (step === 1) return null;
-  return `Use amounts in steps of ${fromMinor(step, currencyExponent(currencyCode))}`;
+  const exponent = currencyExponent(currencyCode);
+  if (step % 10 ** exponent === 0) return "Use whole amounts, without decimals";
+  return `Use amounts in steps of ${fromMinor(step, exponent)}`;
 }
 
 /**

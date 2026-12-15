@@ -544,6 +544,8 @@ export default function EventSalesScreen() {
         data={payouts}
         keyExtractor={(p) => p.id}
         refreshControl={refreshControl}
+        // The "Pay out to" picker's sheet renders inside this list's header.
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.listContent}
         ListHeaderComponent={
           <View style={styles.content}>

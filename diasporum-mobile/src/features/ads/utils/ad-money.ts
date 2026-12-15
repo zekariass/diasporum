@@ -1,20 +1,11 @@
-/**
- * Minor-unit money helpers for ad budgets. The backend stores every amount as
- * an integer in the campaign currency's minor unit; the exponent comes from
- * ISO 4217 via Intl (falls back to 2 when Intl doesn't know the code).
- */
+import { currencyExponent } from "@/shared/utils/currency-exponent";
 
-export function currencyExponent(currencyCode: string): number {
-  try {
-    const digits = new Intl.NumberFormat("en", {
-      style: "currency",
-      currency: currencyCode,
-    }).resolvedOptions().maximumFractionDigits;
-    return typeof digits === "number" ? digits : 2;
-  } catch {
-    return 2;
-  }
-}
+/**
+ * Minor-unit money helpers for ad budgets. The backend stores every amount as an integer in the
+ * campaign currency's minor unit; the exponent is the backend's ISO 4217 one (not Intl/CLDR, which
+ * differs for MGA and others), see shared/utils/currency-exponent.
+ */
+export { currencyExponent };
 
 /**
  * Parses a user-typed major-unit amount ("12.50") into minor units (1250).
@@ -54,6 +45,8 @@ export function formatMinor(minor: number | null | undefined, currencyCode: stri
     return new Intl.NumberFormat(undefined, {
       style: "currency",
       currency: currencyCode,
+      minimumFractionDigits: exponent,
+      maximumFractionDigits: exponent,
     }).format(minor / 10 ** exponent);
   } catch {
     return `${fromMinor(minor, currencyCode)} ${currencyCode}`;

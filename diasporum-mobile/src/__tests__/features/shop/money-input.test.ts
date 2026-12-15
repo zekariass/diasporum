@@ -53,6 +53,14 @@ describe("amount steps for three-decimal currencies", () => {
     for (const code of ["GBP", "EUR", "JPY", "ETB", null, undefined]) expect(amountStepMinor(code)).toBe(1);
   });
 
+  it("MGA is two-decimal in ISO but the provider takes whole ariary, so it moves in steps of 100 minor units", () => {
+    expect(currencyExponent("MGA")).toBe(2);
+    expect(amountStepMinor("MGA")).toBe(100);
+    expect(amountStepHint("MGA")).toBe("Use whole amounts, without decimals");
+    expect(amountStepProblem("5000.50", "MGA")).toBe("Use whole amounts, without decimals.");
+    expect(amountStepProblem("5000", "MGA")).toBeNull();
+  });
+
   it("hints at the step for those currencies and says nothing for the rest", () => {
     expect(amountStepHint("KWD")).toBe("Use amounts in steps of 0.010");
     expect(amountStepHint("GBP")).toBeNull();
