@@ -30,9 +30,20 @@ public record ShopProperties(
         String appOrderUrl,
         String taxEnvironment,
         Stripe stripe,
-        Shippo shippo) {
+        Shippo shippo,
+        Fulfilment fulfilment) {
 
     public static final String ORDER_ID_TOKEN = "{ORDER_ID}";
+
+    /**
+     * Shortest life of a provider-hosted checkout page. Stripe requires {@code expires_at} to be at
+     * least 30 minutes after creation; a minute of margin covers clock skew and the truncation of
+     * {@code expires_at} to whole seconds.
+     */
+    public static final Duration MIN_HOSTED_CHECKOUT_TTL = Duration.ofMinutes(31);
+
+    /** How long stock stays reserved after the hosted checkout page closes (late webhooks, clock skew). */
+    public static final Duration RESERVATION_GRACE = Duration.ofMinutes(5);
 
     public ShopProperties {
         moderationMode = moderationMode == null ? "MANUAL" : moderationMode.toUpperCase();
@@ -43,6 +54,7 @@ public record ShopProperties(
         taxEnvironment = taxEnvironment == null ? "TEST" : taxEnvironment.toUpperCase();
         stripe = stripe == null ? new Stripe(null, null, null, null, null) : stripe;
         shippo = shippo == null ? new Shippo(null, null, null) : shippo;
+        fulfilment = fulfilment == null ? new Fulfilment(null, null, null, null) : fulfilment;
     }
 
     /** The configured hosted-checkout success URL for this order, or null when unset. */
@@ -63,6 +75,19 @@ public record ShopProperties(
 
     private static String withOrder(String template, java.util.UUID orderId) {
         return template == null || template.isBlank() ? null : template.replace(ORDER_ID_TOKEN, orderId.toString());
+    }
+
+    /** Life of the provider-hosted checkout page: {@link #reservationTtl}, but never under {@link #MIN_HOSTED_CHECKOUT_TTL}. */
+    public Duration hostedCheckoutTtl() {
+        return reservationTtl.compareTo(MIN_HOSTED_CHECKOUT_TTL) < 0 ? MIN_HOSTED_CHECKOUT_TTL : reservationTtl;
+    }
+
+    /**
+     * How long placed-order stock is reserved: as long as the hosted checkout can still be paid,
+     * plus {@link #RESERVATION_GRACE}, so a late payment never takes stock released to another buyer.
+     */
+    public Duration reservationHold() {
+        return hostedCheckoutTtl().plus(RESERVATION_GRACE);
     }
 
     public boolean autoApprove() {
@@ -102,6 +127,27 @@ public record ShopProperties(
 
         public String base() {
             return apiBase == null || apiBase.isBlank() ? "https://api.goshippo.com" : apiBase;
+        }
+    }
+
+    /**
+     * Seller-order fulfilment deadlines.
+     *
+     * @param defaultHandlingDays handling days when the shop has no active shipping profile
+     *     (otherwise the profile's {@code handling_time_max_days}); default 3
+     * @param shipByGrace added to the handling time to form the ship-by deadline; default 1 day
+     * @param autoCancelAfterShipBy how long after the ship-by deadline undispatched items are
+     *     cancelled and refunded automatically; default 7 days
+     * @param caseWindow how long after delivery a buyer can still open a case; default 30 days
+     */
+    public record Fulfilment(Integer defaultHandlingDays, Duration shipByGrace, Duration autoCancelAfterShipBy,
+            Duration caseWindow) {
+        public Fulfilment {
+            defaultHandlingDays = defaultHandlingDays == null || defaultHandlingDays < 0 ? 3 : defaultHandlingDays;
+            shipByGrace = shipByGrace == null || shipByGrace.isNegative() ? Duration.ofDays(1) : shipByGrace;
+            autoCancelAfterShipBy = autoCancelAfterShipBy == null || autoCancelAfterShipBy.isNegative()
+                    ? Duration.ofDays(7) : autoCancelAfterShipBy;
+            caseWindow = caseWindow == null || caseWindow.isNegative() ? Duration.ofDays(30) : caseWindow;
         }
     }
 

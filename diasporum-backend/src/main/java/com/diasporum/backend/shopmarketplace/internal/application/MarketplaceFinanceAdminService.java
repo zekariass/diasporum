@@ -1,6 +1,7 @@
 package com.diasporum.backend.shopmarketplace.internal.application;
 
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.badRequest;
+import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.conflict;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.forbidden;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.notFound;
 
@@ -86,21 +87,35 @@ public class MarketplaceFinanceAdminService {
         out.put("blockedPayouts", jdbc.queryForList("SELECT id,marketplace_seller_id,currency_code::text AS currency,"
                 + "amount_minor,blocked_reason,updated_at FROM marketplace_payouts WHERE status='BLOCKED' "
                 + "ORDER BY updated_at DESC LIMIT 200"));
+        // Balance sweeps the provider rejected (the money is available again and retried after a day) or
+        // whose outcome stayed unknown past the retry window (still reserved: someone must check).
+        out.put("failedBalancePayouts", jdbc.queryForList("SELECT id,marketplace_seller_id,currency_code::text AS currency,"
+                + "amount_minor,failure_code,attempt_count,updated_at FROM marketplace_payouts "
+                + "WHERE payout_type='BALANCE_SWEEP' AND status='FAILED' ORDER BY updated_at DESC LIMIT 200"));
         out.put("failedRefunds", jdbc.queryForList("SELECT id,payment_id,seller_order_id,currency_code::text AS currency,"
                 + "amount_minor,failure_code,updated_at FROM marketplace_refunds WHERE status='FAILED' "
                 + "OR transfer_reversal_status='FAILED' OR (status='PENDING' AND provider_refund_id IS NULL "
-                + "AND created_at<now()-interval '20 hours') ORDER BY updated_at DESC LIMIT 200"));
+                + "AND created_at<now()-interval '20 hours') OR (transfer_reversal_status='PENDING' "
+                + "AND transfer_reversal_amount_minor IS NOT NULL AND created_at<now()-interval '20 hours') "
+                + "ORDER BY updated_at DESC LIMIT 200"));
+        // Reversals still unknown after the provider's retry window need a person too.
         out.put("failedChargebackRecoveries", jdbc.queryForList("SELECT ca.id,ca.dispute_id,ca.seller_order_id,"
                 + "ca.marketplace_seller_id AS seller_id,ca.currency_code::text AS currency,ca.seller_share_minor,"
                 + "ca.updated_at FROM marketplace_chargeback_allocations ca WHERE ca.transfer_reversal_status='FAILED' "
+                + "OR (ca.transfer_reversal_status='PENDING' AND ca.resolved_at<now()-interval '20 hours') "
                 + "ORDER BY ca.updated_at DESC LIMIT 200"));
         out.put("sellerReceivables",jdbc.queryForList("SELECT e.seller_id,e.currency_code::text AS currency,"
                 + "sum(CASE e.entry_side WHEN 'CREDIT' THEN e.amount_minor ELSE -e.amount_minor END) AS available_minor "
                 + "FROM marketplace_ledger_entries e WHERE e.ledger_account_code='SELLER.PAYABLE' "
                 + "GROUP BY e.seller_id,e.currency_code HAVING sum(CASE e.entry_side WHEN 'CREDIT' THEN e.amount_minor "
                 + "ELSE -e.amount_minor END) < 0"));
+        // Manual-rail payouts finance staff marked failed (the money is available again).
+        out.put("failedManualPayouts", jdbc.queryForList("SELECT id,payout_type,marketplace_seller_id,"
+                + "currency_code::text AS currency,amount_minor,settlement_note AS reason,settled_at FROM marketplace_payouts "
+                + "WHERE provider_key='MANUAL_PAYOUT' AND status='FAILED' ORDER BY updated_at DESC LIMIT 200"));
         out.put("openDisputes", jdbc.queryForList("SELECT id,payment_id,provider_dispute_id,amount_minor,"
-                + "currency_code::text AS currency,status,evidence_due_at FROM marketplace_disputes "
+                + "currency_code::text AS currency,status,evidence_due_at,provider_fee_minor,"
+                + "provider_fee_currency_code::text AS provider_fee_currency FROM marketplace_disputes "
                 + "WHERE status IN ('OPEN','NEEDS_RESPONSE','UNDER_REVIEW') ORDER BY created_at DESC LIMIT 200"));
         return out;
     }
@@ -117,6 +132,12 @@ public class MarketplaceFinanceAdminService {
         requireAdmin(actor);
         if (reason == null || reason.trim().length() < 10) {
             throw badRequest("REASON_REQUIRED");
+        }
+        // An open chargeback, case or return must be decided first: released earnings would leave its
+        // hold (or the refund it may lead to) without the money it was meant to come from.
+        String held = lifecycle.earningsHoldReason(sellerOrderId);
+        if (held != null) {
+            throw conflict(held);
         }
         lifecycle.releaseSellerOrder(sellerOrderId);
         audit(actor, "SHOP_EARNINGS_RELEASED_EARLY", "SELLER_ORDER", sellerOrderId,
@@ -202,12 +223,24 @@ public class MarketplaceFinanceAdminService {
                 + "JOIN marketplace_ledger_entries e ON e.ledger_transaction_id=t.id WHERE t.idempotency_key='transfer-'||x.id "
                 + "AND e.ledger_account_code='PLATFORM.CASH' AND e.entry_side='CREDIT') l ON true",
                 runId, Timestamp.from(from), Timestamp.from(to));
+        // Balance sweeps and manual-rail payouts: each accepted / paid one must have its PAYOUT_COMPLETED
+        // posting for the same amount.
+        int sweeps = jdbc.update("INSERT INTO payment_reconciliation_items(run_id,item_type,reference_id,"
+                + "provider_reference,currency_code,expected_amount_minor,actual_amount_minor,status) "
+                + "SELECT ?,'PAYOUT',x.id,x.ref,x.cur,x.expected,l.amount," + status + " FROM (SELECT p.id,"
+                + "p.provider_payout_id AS ref,p.currency_code AS cur,p.amount_minor AS expected FROM marketplace_payouts p "
+                + "WHERE (p.payout_type='BALANCE_SWEEP' OR p.provider_key='MANUAL_PAYOUT') "
+                + "AND p.provider_payout_id IS NOT NULL AND p.created_at>=? "
+                + "AND p.created_at<?) x LEFT JOIN LATERAL (SELECT sum(e.amount_minor) AS amount "
+                + "FROM marketplace_ledger_transactions t JOIN marketplace_ledger_entries e ON e.ledger_transaction_id=t.id "
+                + "WHERE t.idempotency_key='payout-'||x.id AND e.ledger_account_code='PLATFORM.CASH' "
+                + "AND e.entry_side='CREDIT') l ON true", runId, Timestamp.from(from), Timestamp.from(to));
         Map<String, Object> summary = jdbc.queryForMap("SELECT count(*) AS items,"
                 + "count(*) FILTER (WHERE status='MATCHED') AS matched,count(*) FILTER (WHERE status<>'MATCHED') AS exceptions "
                 + "FROM payment_reconciliation_items WHERE run_id=?", runId);
         jdbc.update("UPDATE payment_reconciliation_runs SET status='COMPLETED',finished_at=now(),summary=?::jsonb WHERE id=?",
                 ShopSupport.json(Map.of("payments", payments, "refunds", refunds, "transfers", transfers,
-                        "matched", summary.get("matched"), "exceptions", summary.get("exceptions"))), runId);
+                        "balancePayouts", sweeps, "matched", summary.get("matched"), "exceptions", summary.get("exceptions"))), runId);
         audit(actor, "PAYMENTS_RECONCILIATION_RUN", "RECONCILIATION_RUN", runId, "{}");
         Map<String, Object> out = new LinkedHashMap<>(summary);
         out.put("runId", runId);

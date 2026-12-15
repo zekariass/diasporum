@@ -36,6 +36,9 @@ public class PaymentsAdminController {
     public record ActiveRequest(boolean active, String reason) {
     }
 
+    public record SettlementCurrenciesRequest(List<String> currencies) {
+    }
+
     public record ApprovalRequest(String complianceReference) {
     }
 
@@ -106,6 +109,12 @@ public class PaymentsAdminController {
     public Map<String, Object> approveProviderAccount(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID id, @RequestBody ApprovalRequest body) {
         return admin.approveProviderAccount(p.userId(), id, body.complianceReference());
+    }
+
+    @PostMapping("/provider-accounts/{id}/settlement-currencies")
+    public Map<String, Object> providerAccountSettlementCurrencies(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID id, @RequestBody SettlementCurrenciesRequest body) {
+        return admin.setSettlementCurrencies(p.userId(), id, body.currencies());
     }
 
     @PostMapping("/provider-accounts/{id}/status")
@@ -217,6 +226,13 @@ public class PaymentsAdminController {
     public Map<String, Object> payeeAccountStatus(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID id, @RequestBody StatusRequest body) {
         return admin.setPayeeAccountStatus(p.userId(), id, body.status(), body.reason());
+    }
+
+    /** Manual-rail bank / mobile-money details in clear (audited; never shown to sellers). */
+    @GetMapping("/payee-accounts/{id}/manual-details")
+    public Map<String, Object> manualPayoutDetails(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID id) {
+        return admin.manualPayoutDetails(p.userId(), id);
     }
 
     @GetMapping("/payouts")

@@ -61,6 +61,7 @@ public class SellerOrderService {
     private final List<ShippingProvider> providers;
     private final ShopProperties properties;
     private final CatalogQueryService catalog;
+    private final FulfilmentService fulfilment;
 
     private final LedgerService ledger;
     private final org.springframework.transaction.support.TransactionTemplate tx;
@@ -82,9 +83,10 @@ public class SellerOrderService {
 
     public SellerOrderService(ShopSupport support, SellerAccessPolicy policy, OrderService orders,
             OrderLifecycleService lifecycle, ShippingQuoteService quotes, List<ShippingProvider> providers,
-            ShopProperties properties, CatalogQueryService catalog, LedgerService ledger,
+            ShopProperties properties, CatalogQueryService catalog, LedgerService ledger, FulfilmentService fulfilment,
             org.springframework.transaction.PlatformTransactionManager transactionManager) {
         this.ledger = ledger;
+        this.fulfilment = fulfilment;
         this.tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
         this.jdbc = support.jdbc();
         this.support = support;
@@ -126,9 +128,13 @@ public class SellerOrderService {
         StringBuilder sql = new StringBuilder("SELECT so.id,so.seller_order_number,so.status,so.currency_code::text,"
                 + "so.subtotal_amount_minor,so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor"
                 + "+so.tax_amount_minor AS total,so.created_at,o.customer_user_id,"
-                + "(SELECT COALESCE(sum(oi.quantity),0) FROM order_items oi WHERE oi.seller_order_id=so.id) AS item_count "
-                + "FROM seller_orders so JOIN orders o ON o.id=so.order_id WHERE so.shop_id=?");
-        if (!"ALL".equals(f)) {
+                + "(SELECT COALESCE(sum(oi.quantity),0) FROM order_items oi WHERE oi.seller_order_id=so.id) AS item_count,"
+                + "so.ship_by_at,so.refund_status FROM seller_orders so JOIN orders o ON o.id=so.order_id WHERE so.shop_id=?");
+        if (Set.of("PARTIALLY_REFUNDED", "REFUNDED").contains(f)) {
+            // Refunds no longer overwrite the fulfilment status: these filters read the refund state.
+            sql.append(" AND so.refund_status=?");
+            args.add(f);
+        } else if (!"ALL".equals(f)) {
             sql.append(" AND so.status=?");
             args.add(f);
         }
@@ -142,7 +148,8 @@ public class SellerOrderService {
         args.add(limit + 1);
         List<Object[]> raw = jdbc.query(sql.toString(), (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
                 rs.getString(2), rs.getString(3), rs.getString(4).trim(), rs.getLong(5), rs.getLong(6),
-                instant(rs, "created_at"), rs.getObject(8, UUID.class), rs.getInt(9)}, args.toArray());
+                instant(rs, "created_at"), rs.getObject(8, UUID.class), rs.getInt(9), instant(rs, "ship_by_at"),
+                rs.getString(11)}, args.toArray());
         String next = null;
         List<Object[]> page = raw;
         if (raw.size() > limit) {
@@ -152,18 +159,21 @@ public class SellerOrderService {
         Map<UUID, String> names = support.displayNames(page.stream().map(r -> (UUID) r[7]).toList());
         return new Page<>(page.stream().map(r -> new SellerOrderSummary((UUID) r[0], (String) r[1], (String) r[2],
                 Money.of((Long) r[4], (String) r[3]), Money.of((Long) r[5], (String) r[3]), (Integer) r[8],
-                names.getOrDefault((UUID) r[7], "Customer"), (java.time.Instant) r[6])).toList(), next);
+                names.getOrDefault((UUID) r[7], "Customer"), (java.time.Instant) r[6], (java.time.Instant) r[9],
+                (String) r[10])).toList(), next);
     }
 
     public SellerOrderDetail detail(UUID actor, UUID shopId, UUID sellerOrderId) {
         Access access = policy.requireShop(actor, shopId, null);
         Object[] so = jdbc.query("SELECT so.order_id,so.status,so.currency_code::text,so.subtotal_amount_minor,"
                 + "so.shipping_amount_minor,so.discount_amount_minor,so.tax_amount_minor,so.commission_amount_minor,"
-                + "so.seller_net_amount_minor,so.seller_order_number,so.created_at,o.customer_user_id FROM seller_orders so "
-                + "JOIN orders o ON o.id=so.order_id WHERE so.id=? AND so.shop_id=?",
+                + "so.seller_net_amount_minor,so.seller_order_number,so.created_at,o.customer_user_id,so.ship_by_at,"
+                + "so.refund_status," + FulfilmentService.undispatchedUnits("so") + " AS undispatched "
+                + "FROM seller_orders so JOIN orders o ON o.id=so.order_id WHERE so.id=? AND so.shop_id=?",
                 rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3).trim(),
                         rs.getLong(4), rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9),
-                        rs.getString(10), instant(rs, "created_at"), rs.getObject(12, UUID.class)} : null,
+                        rs.getString(10), instant(rs, "created_at"), rs.getObject(12, UUID.class),
+                        instant(rs, "ship_by_at"), rs.getString(14), rs.getInt(15)} : null,
                 sellerOrderId, shopId);
         if (so == null) {
             throw notFound("SELLER_ORDER_NOT_FOUND");
@@ -188,7 +198,8 @@ public class SellerOrderService {
             actions.add("ACCEPT");
             actions.add("CANCEL");
         }
-        if (Set.of("PLACED", "ACCEPTED", "PROCESSING", "PARTIALLY_DISPATCHED").contains(status)) {
+        if (Set.of("PLACED", "ACCEPTED", "PROCESSING", "PARTIALLY_DISPATCHED").contains(status)
+                && !"REFUNDED".equals(so[13]) && (Integer) so[14] > 0) {
             actions.add("CREATE_SHIPMENT");
         }
         if (Set.of("DELIVERED", "RETURN_REQUESTED", "PARTIALLY_RETURNED").contains(status)) {
@@ -199,7 +210,7 @@ public class SellerOrderService {
                 Money.of((Long) so[6], currency), finance ? Money.of((Long) so[7], currency) : null,
                 finance ? Money.of((Long) so[8], currency) : null, finance, shipName, address,
                 support.displayNames(List.of((UUID) so[11])).getOrDefault((UUID) so[11], "Customer"), (UUID) so[11],
-                shipments, returns, actions, (java.time.Instant) so[10]);
+                shipments, returns, actions, (java.time.Instant) so[10], (java.time.Instant) so[12], (String) so[13]);
     }
 
     private List<ReturnRequestView> returnsOf(UUID sellerOrderId) {
@@ -248,11 +259,15 @@ public class SellerOrderService {
         if (so == null) {
             throw notFound("SELLER_ORDER_NOT_FOUND");
         }
+        // A parcel that failed, came back or was lost does not stop the seller cancelling and refunding,
+        // nor does a SHIPPO shipment that never got its label (it is cancelled with the order).
         boolean shipped = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM shipments WHERE seller_order_id=? "
-                + "AND status NOT IN ('CANCELLED','FAILED'))", Boolean.class, sellerOrderId);
+                + "AND status NOT IN " + FulfilmentService.NOT_DISPATCHED + ")", Boolean.class, sellerOrderId);
         if (shipped || !Set.of("PLACED", "ACCEPTED", "PROCESSING").contains(so[0])) {
             throw conflict("SELLER_ORDER_NOT_CANCELLABLE");
         }
+        jdbc.update("UPDATE shipments SET status='CANCELLED',updated_at=now() WHERE seller_order_id=? "
+                + "AND status='LABEL_PENDING'", sellerOrderId);
         long remaining = jdbc.queryForObject("SELECT subtotal_amount_minor+shipping_amount_minor-discount_amount_minor"
                 + "+tax_amount_minor-refunded_amount_minor FROM seller_orders WHERE id=?", Long.class, sellerOrderId);
         if (remaining > 0) {
@@ -261,9 +276,11 @@ public class SellerOrderService {
                     "so-cancel:" + sellerOrderId);
         }
         String before = jdbc.queryForObject("SELECT status FROM seller_orders WHERE id=?", String.class, sellerOrderId);
-        jdbc.update("UPDATE seller_orders SET status='CANCELLED',updated_at=now() WHERE id=?", sellerOrderId);
-        jdbc.update("INSERT INTO seller_order_status_history(seller_order_id,from_status,to_status,reason,actor_user_id) "
-                + "VALUES(?,?,'CANCELLED',?,?)", sellerOrderId, before, trim(reason), actor);
+        if (!"CANCELLED".equals(before)) { // a full refund of an unshipped order already cancelled it
+            jdbc.update("UPDATE seller_orders SET status='CANCELLED',updated_at=now() WHERE id=?", sellerOrderId);
+            jdbc.update("INSERT INTO seller_order_status_history(seller_order_id,from_status,to_status,reason,"
+                    + "actor_user_id) VALUES(?,?,'CANCELLED',?,?)", sellerOrderId, before, trim(reason), actor);
+        }
         lifecycle.refreshParentStatus(jdbc.queryForObject("SELECT order_id FROM seller_orders WHERE id=?", UUID.class,
                 sellerOrderId));
         return detail(actor, shopId, sellerOrderId);
@@ -271,15 +288,19 @@ public class SellerOrderService {
 
     // ------------------------------------------------------------------ shipments
 
+    /** Seller-order states in which items can still be shipped. */
+    private static final Set<String> SHIPPABLE = Set.of("PLACED", "ACCEPTED", "PROCESSING", "PARTIALLY_DISPATCHED");
+
     private Object[] shippable(UUID actor, UUID shopId, UUID sellerOrderId) {
         policy.requireShop(actor, shopId, ORDERS);
-        Object[] so = jdbc.query("SELECT so.status,so.order_id,so.currency_code::text FROM seller_orders so "
+        Object[] so = jdbc.query("SELECT so.status,so.order_id,so.currency_code::text,so.refund_status FROM seller_orders so "
                 + "WHERE so.id=? AND so.shop_id=? FOR UPDATE", rs -> rs.next() ? new Object[] {rs.getString(1),
-                        rs.getObject(2, UUID.class), rs.getString(3).trim()} : null, sellerOrderId, shopId);
+                        rs.getObject(2, UUID.class), rs.getString(3).trim(), rs.getString(4)} : null, sellerOrderId, shopId);
         if (so == null) {
             throw notFound("SELLER_ORDER_NOT_FOUND");
         }
-        if (!Set.of("PLACED", "ACCEPTED", "PROCESSING", "PARTIALLY_DISPATCHED").contains(so[0])) {
+        // A partial refund leaves the rest shippable; a fully refunded order has nothing left to ship.
+        if (!SHIPPABLE.contains(so[0]) || "REFUNDED".equals(so[3])) {
             throw conflict("SELLER_ORDER_NOT_SHIPPABLE");
         }
         return so;
@@ -300,9 +321,13 @@ public class SellerOrderService {
             if (line.quantity() < 1) {
                 throw badRequest("SHIPMENT_QUANTITY_INVALID");
             }
-            Integer remaining = jdbc.query("SELECT oi.quantity-COALESCE((SELECT sum(si.quantity) FROM shipment_items si "
+            // Cancelled units need no shipping; units in a label-pending shipment are taken until that
+            // shipment gets its label or is cancelled.
+            Integer remaining = jdbc.query("SELECT oi.quantity-oi.cancelled_quantity-COALESCE((SELECT sum(si.quantity) "
+                    + "FROM shipment_items si "
                     + "JOIN shipments sh ON sh.id=si.shipment_id WHERE si.order_item_id=oi.id "
-                    + "AND sh.status<>'CANCELLED'),0) FROM order_items oi WHERE oi.id=? AND oi.seller_order_id=?",
+                    + "AND sh.status NOT IN " + UNDELIVERABLE + "),0) FROM order_items oi WHERE oi.id=? "
+                    + "AND oi.seller_order_id=?",
                     rs -> rs.next() ? rs.getInt(1) : null, line.orderItemId(), sellerOrderId);
             if (remaining == null) {
                 throw notFound("ORDER_ITEM_NOT_FOUND");
@@ -332,8 +357,7 @@ public class SellerOrderService {
                 + "carrier_name,service_name,tracking_number,tracking_url,status) VALUES(?,?,?,'OUTBOUND',?,?,?,?,?,?)",
                 shipmentId, sellerOrderId, locationId, "SHIPPO".equals(mode) ? "SHIPPO" : "MANUAL",
                 trim(in.carrierName()), trim(in.serviceName()), trim(in.trackingNumber()), trim(in.trackingUrl()),
-                "SHIPPO".equals(mode) ? "LABEL_PENDING"
-                        : trim(in.trackingNumber()) == null ? "READY_TO_DISPATCH" : "READY_TO_DISPATCH");
+                "SHIPPO".equals(mode) ? "LABEL_PENDING" : "READY_TO_DISPATCH");
         int number = 1;
         for (PackageInput p : packages) {
             jdbc.update("INSERT INTO shipment_packages(shipment_id,package_number,weight_grams,length_mm,width_mm,"
@@ -344,9 +368,70 @@ public class SellerOrderService {
             jdbc.update("INSERT INTO shipment_items(shipment_id,order_item_id,quantity) VALUES(?,?,?)", shipmentId,
                     e.getKey(), e.getValue());
         }
-        refreshDispatchState(sellerOrderId);
+        // A label-pending SHIPPO shipment dispatches nothing yet; an EXTERNAL one recorded with its
+        // carrier does.
+        fulfilment.refreshDispatchState(sellerOrderId);
+        lifecycle.refreshParentStatus((UUID) so[1]);
         return orders.shipments(List.of(sellerOrderId)).getOrDefault(sellerOrderId, List.of()).stream()
                 .filter(s -> s.id().equals(shipmentId)).findFirst().orElseThrow();
+    }
+
+    /**
+     * Cancels a shipment that has not been dispatched: a SHIPPO shipment still waiting for its label
+     * (e.g. after an abandoned rate lookup) or a seller-managed one not yet handed to the carrier. Its
+     * items become unshipped again. A shipment with a purchased label must have the label voided
+     * first. An earlier label purchase whose outcome is unknown is looked up at the provider first, so
+     * a label that was bought is recorded (and must be voided) rather than abandoned.
+     */
+    public SellerOrderDetail cancelShipment(UUID actor, UUID shopId, UUID sellerOrderId, UUID shipmentId) {
+        policy.requireShop(actor, shopId, ORDERS);
+        Object[] pending = tx.execute(s -> {
+            requireShipmentScope(shopId, sellerOrderId, shipmentId);
+            return jdbc.query("SELECT provider_rate_id,purchase_key,updated_at>now()-interval '2 minutes' "
+                    + "FROM shipping_label_purchases WHERE shipment_id=? AND status='REQUESTED'", rs -> rs.next()
+                            ? new Object[] {rs.getString(1), rs.getString(2), rs.getBoolean(3)} : null, shipmentId);
+        });
+        if (pending != null) {
+            if ((Boolean) pending[2]) {
+                throw conflict("LABEL_PURCHASE_IN_PROGRESS");
+            }
+            ShippingProvider shippo = quotes.provider("SHIPPO");
+            if (shippo == null || !shippo.available()) {
+                throw conflict("SHIPPING_PROVIDER_UNAVAILABLE");
+            }
+            PurchasedLabel found = shippo.findPurchasedLabel((String) pending[0], (String) pending[1]);
+            if (found != null && "PURCHASED".equals(found.status())) {
+                tx.executeWithoutResult(s -> recordLabelOutcome(sellerOrderId, shipmentId, (String) pending[0], found));
+                throw conflict("LABEL_VOID_REQUIRED");
+            }
+        }
+        tx.executeWithoutResult(s -> {
+            requireShipmentScope(shopId, sellerOrderId, shipmentId);
+            String status = jdbc.queryForObject("SELECT status FROM shipments WHERE id=? FOR UPDATE", String.class,
+                    shipmentId);
+            if ("LABEL_CREATED".equals(status)) {
+                throw conflict("LABEL_VOID_REQUIRED");
+            }
+            if (!Set.of("LABEL_PENDING", "READY_TO_DISPATCH").contains(status)) {
+                throw conflict("SHIPMENT_NOT_CANCELLABLE");
+            }
+            if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM shipping_label_purchases WHERE "
+                    + "shipment_id=? AND status='REQUESTED' AND updated_at>now()-interval '2 minutes')", Boolean.class,
+                    shipmentId))) {
+                throw conflict("LABEL_PURCHASE_IN_PROGRESS");
+            }
+            // An unresolved purchase the provider has no label for never happened.
+            jdbc.update("UPDATE shipping_label_purchases SET status='FAILED',failure_message='SHIPMENT_CANCELLED',"
+                    + "updated_at=now() WHERE shipment_id=? AND status='REQUESTED'", shipmentId);
+            jdbc.update("DELETE FROM shipment_label_rate_offers WHERE shipment_id=?", shipmentId);
+            jdbc.update("UPDATE shipments SET status='CANCELLED',updated_at=now() WHERE id=?", shipmentId);
+            jdbc.update("INSERT INTO shipping_tracking_events(shipment_id,provider_key,provider_event_id,event_code,"
+                    + "description,occurred_at) VALUES(?,'MANUAL',?,'CANCELLED','Shipment cancelled by the seller',now()) "
+                    + "ON CONFLICT DO NOTHING", shipmentId, "cancel-" + shipmentId);
+            fulfilment.refreshDispatchState(sellerOrderId);
+            lifecycle.refreshParentStatus(parentOrderId(sellerOrderId));
+        });
+        return detail(actor, shopId, sellerOrderId);
     }
 
     /** Shippo rates for a LABEL_PENDING shipment — the provider is backend-only. */
@@ -457,8 +542,17 @@ public class SellerOrderService {
         if (shipment == null || !"SHIPPO".equals(shipment[0])) {
             throw notFound("SHIPMENT_NOT_FOUND");
         }
+        if ("CANCELLED".equals(shipment[1])) {
+            throw conflict("SHIPMENT_CANCELLED");
+        }
         if (!"LABEL_PENDING".equals(shipment[1])) {
             throw conflict("LABEL_ALREADY_PURCHASED");
+        }
+        // A cancelled or fully refunded order gets no label.
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT status IN ('PLACED','ACCEPTED','PROCESSING',"
+                + "'PARTIALLY_DISPATCHED') AND refund_status<>'REFUNDED' FROM seller_orders WHERE id=?", Boolean.class,
+                sellerOrderId))) {
+            throw conflict("SELLER_ORDER_NOT_SHIPPABLE");
         }
         // Only a rate the platform offered for this shipment, still valid, can be bought.
         String currency = jdbc.query("SELECT currency_code FROM shipment_label_rate_offers"
@@ -526,6 +620,9 @@ public class SellerOrderService {
                         label.trackingUrl(), shipmentId);
                 jdbc.update("UPDATE shipping_label_purchases SET status='COMPLETED',provider_rate_id=?,updated_at=now() "
                         + "WHERE shipment_id=?", rateId, shipmentId);
+                // A purchased label dispatches the shipment's items.
+                fulfilment.refreshDispatchState(sellerOrderId);
+                lifecycle.refreshParentStatus((UUID) sellerOrder[0]);
             }
             case "FAILED" -> jdbc.update("UPDATE shipping_label_purchases SET status='FAILED',failure_message=?,"
                     + "updated_at=now() WHERE shipment_id=?", label.failureMessage(), shipmentId);
@@ -570,6 +667,9 @@ public class SellerOrderService {
         jdbc.update("UPDATE shipping_labels SET status='VOIDED' WHERE id=?", label[0]);
         jdbc.update("UPDATE shipments SET status='LABEL_PENDING',tracking_number=NULL,tracking_url=NULL,updated_at=now() "
                 + "WHERE id=?", shipmentId);
+        // Without its label the shipment no longer counts as dispatched.
+        fulfilment.refreshDispatchState(sellerOrderId);
+        lifecycle.refreshParentStatus(parentOrderId(sellerOrderId));
         return orders.shipments(List.of(sellerOrderId)).getOrDefault(sellerOrderId, List.of()).stream()
                 .filter(s -> s.id().equals(shipmentId)).findFirst().orElseThrow();
     }
@@ -592,7 +692,7 @@ public class SellerOrderService {
         jdbc.update("INSERT INTO shipping_tracking_events(shipment_id,provider_key,event_code,description,occurred_at) "
                 + "VALUES(?,COALESCE((SELECT provider_key FROM shipments WHERE id=?),'MANUAL'),'DISPATCHED',"
                 + "'Shipment dispatched',now()) ON CONFLICT DO NOTHING", shipmentId, shipmentId);
-        refreshDispatchState(sellerOrderId);
+        fulfilment.refreshDispatchState(sellerOrderId);
         lifecycle.refreshParentStatus(jdbc.queryForObject("SELECT order_id FROM seller_orders WHERE id=?", UUID.class,
                 sellerOrderId));
         UUID customer = jdbc.queryForObject("SELECT o.customer_user_id FROM orders o JOIN seller_orders so "
@@ -602,32 +702,14 @@ public class SellerOrderService {
         return detail(actor, shopId, sellerOrderId);
     }
 
-    private void refreshDispatchState(UUID sellerOrderId) {
-        Integer unshipped = jdbc.queryForObject("SELECT COALESCE(sum(oi.quantity),0)-COALESCE((SELECT sum(si.quantity) "
-                + "FROM shipment_items si JOIN shipments sh ON sh.id=si.shipment_id WHERE si.order_item_id IN "
-                + "(SELECT id FROM order_items WHERE seller_order_id=?) AND sh.status NOT IN ('CANCELLED','FAILED')),0) "
-                + "FROM order_items oi WHERE oi.seller_order_id=?", Integer.class, sellerOrderId, sellerOrderId);
-        boolean anyShipped = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM shipments WHERE seller_order_id=? "
-                + "AND status IN ('IN_TRANSIT','OUT_FOR_DELIVERY','DELIVERED'))", Boolean.class, sellerOrderId);
-        String current = jdbc.queryForObject("SELECT status FROM seller_orders WHERE id=?", String.class, sellerOrderId);
-        if (!Set.of("PLACED", "ACCEPTED", "PROCESSING", "PARTIALLY_DISPATCHED", "DISPATCHED").contains(current)) {
-            return;
-        }
-        if (unshipped != null && unshipped <= 0) {
-            String next = jdbc.queryForObject("SELECT NOT EXISTS(SELECT 1 FROM shipments WHERE seller_order_id=? "
-                    + "AND status NOT IN ('DELIVERED','CANCELLED','FAILED','RETURNED_TO_SENDER'))",
-                    Boolean.class, sellerOrderId) ? "DELIVERED" : "DISPATCHED";
-            jdbc.update("UPDATE seller_orders SET status=?,dispatched_at=COALESCE(dispatched_at,now()),"
-                    + "delivered_at=CASE WHEN ?='DELIVERED' THEN now() ELSE delivered_at END,updated_at=now() WHERE id=?",
-                    next, next, sellerOrderId);
-        } else if (anyShipped) {
-            jdbc.update("UPDATE seller_orders SET status='PARTIALLY_DISPATCHED',updated_at=now() WHERE id=?",
-                    sellerOrderId);
-        }
-        jdbc.update("INSERT INTO seller_order_status_history(seller_order_id,from_status,to_status) "
-                + "SELECT ?,?,status FROM seller_orders WHERE id=? AND status<>?", sellerOrderId, current,
-                sellerOrderId, current);
-    }
+    /**
+     * Shipment states in which the parcel will not reach the buyer. Its items count as unshipped
+     * again (the seller can reship them, or cancel and refund), and it never counts as delivered.
+     */
+    static final String UNDELIVERABLE = "('CANCELLED','FAILED','RETURNED_TO_SENDER','LOST')";
+
+    /** Parcel outcomes after which its items must be reshipped (the seller gets a fresh ship-by window). */
+    private static final Set<String> LOST_PARCEL = Set.of("FAILED", "RETURNED_TO_SENDER", "LOST");
 
     /** Seller-recorded tracking event for external/manual shipments. */
     @Transactional
@@ -647,26 +729,33 @@ public class SellerOrderService {
         jdbc.update("INSERT INTO shipping_tracking_events(shipment_id,provider_key,provider_event_id,event_code,"
                 + "description,occurred_at) VALUES(?,'MANUAL',?,?,?,now())", shipmentId,
                 "manual-" + UUID.randomUUID(), code, description == null ? code : description);
+        // A seller-reported DELIVERED marks the parcel only: refreshDispatchState keeps the seller
+        // order DISPATCHED until the buyer confirms or the untracked auto-confirm window passes.
         String mapped = switch (code) {
             case "IN_TRANSIT" -> "IN_TRANSIT";
             case "OUT_FOR_DELIVERY" -> "OUT_FOR_DELIVERY";
             case "DELIVERED" -> "DELIVERED";
-            case "RETURNED" -> "RETURNED_TO_SENDER";
+            case "RETURNED", "RETURNED_TO_SENDER" -> "RETURNED_TO_SENDER";
+            case "FAILED", "FAILURE" -> "FAILED";
             case "LOST" -> "LOST";
             default -> null;
         };
         if (mapped != null) {
-            jdbc.update("UPDATE shipments SET status=?,delivered_at=CASE WHEN 'DELIVERED'=? THEN now() ELSE delivered_at END,"
-                    + "updated_at=now() WHERE id=?" + FORWARD_ONLY, mapped, mapped, shipmentId, mapped, mapped);
-            refreshDispatchState(sellerOrderId);
+            int moved = jdbc.update("UPDATE shipments SET status=?,delivered_at=CASE WHEN 'DELIVERED'=? THEN now() "
+                    + "ELSE delivered_at END,updated_at=now() WHERE id=?" + FORWARD_ONLY, mapped, mapped, shipmentId,
+                    mapped, mapped);
+            fulfilment.refreshDispatchState(sellerOrderId);
+            if (moved == 1 && LOST_PARCEL.contains(mapped)) {
+                fulfilment.extendShipBy(sellerOrderId);
+            }
             lifecycle.refreshParentStatus(jdbc.queryForObject("SELECT order_id FROM seller_orders WHERE id=?",
                     UUID.class, sellerOrderId));
             if ("DELIVERED".equals(mapped)) {
                 UUID customer = jdbc.queryForObject("SELECT o.customer_user_id FROM orders o JOIN seller_orders so "
                         + "ON so.order_id=o.id WHERE so.id=?", UUID.class, sellerOrderId);
                 support.notify(customer, "MARKETPLACE_SHIPMENT_UPDATE", "Order delivered",
-                        "Your order was delivered.", "SHOP_ORDER", parentOrderId(sellerOrderId),
-                        "delivered:" + shipmentId);
+                        "The seller says your order was delivered. Please confirm once you have received it.",
+                        "SHOP_ORDER", parentOrderId(sellerOrderId), "delivered:" + shipmentId);
             }
         }
         return orders.shipments(List.of(sellerOrderId)).getOrDefault(sellerOrderId, List.of()).stream()
@@ -698,7 +787,10 @@ public class SellerOrderService {
             case "TRANSIT" -> "IN_TRANSIT";
             case "DELIVERED" -> "DELIVERED";
             case "OUT_FOR_DELIVERY" -> "OUT_FOR_DELIVERY";
-            case "FAILURE", "RETURNED", "RETURNED_TO_SENDER" -> "RETURNED_TO_SENDER";
+            // Shippo FAILURE: not delivered (lost, damaged, undeliverable); RETURNED: on its way back.
+            // Neither counts as delivered, and their items can be reshipped.
+            case "FAILURE" -> "FAILED";
+            case "RETURNED", "RETURNED_TO_SENDER" -> "RETURNED_TO_SENDER";
             case "UNKNOWN" -> null;
             default -> null;
         };
@@ -708,7 +800,10 @@ public class SellerOrderService {
                 mapped, mapped, shipmentId, mapped, mapped) == 1) {
             UUID sellerOrderId = jdbc.queryForObject("SELECT seller_order_id FROM shipments WHERE id=?", UUID.class,
                     shipmentId);
-            refreshDispatchState(sellerOrderId);
+            fulfilment.refreshDispatchState(sellerOrderId);
+            if (LOST_PARCEL.contains(mapped)) {
+                fulfilment.extendShipBy(sellerOrderId);
+            }
             lifecycle.refreshParentStatus(jdbc.queryForObject("SELECT order_id FROM seller_orders WHERE id=?",
                     UUID.class, sellerOrderId));
             if ("DELIVERED".equals(mapped)) {
@@ -796,7 +891,7 @@ public class SellerOrderService {
                 + "AND status NOT IN ('REFUNDED','REJECTED','CLOSED'))", Boolean.class, sellerOrderId);
         if (!open) {
             boolean allReturned = jdbc.queryForObject("SELECT NOT EXISTS(SELECT 1 FROM order_items oi WHERE "
-                    + "oi.seller_order_id=? AND oi.quantity>(SELECT COALESCE(sum(ri.quantity),0) FROM "
+                    + "oi.seller_order_id=? AND oi.quantity-oi.cancelled_quantity>(SELECT COALESCE(sum(ri.quantity),0) FROM "
                     + "return_request_items ri JOIN return_requests rr ON rr.id=ri.return_request_id "
                     + "WHERE ri.order_item_id=oi.id AND rr.status NOT IN ('REJECTED','CLOSED')))", Boolean.class,
                     sellerOrderId);

@@ -81,15 +81,33 @@ public class PaymentsAdminService {
         return out.toString();
     }
 
-    /** Rows with camelCase keys; char(n) values trimmed. */
+    /** Rows with camelCase keys; char(n) values trimmed; SQL arrays as lists so they serialize as JSON. */
     List<Map<String, Object>> rows(String sql, Object... args) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> row : jdbc.queryForList(sql, args)) {
             Map<String, Object> m = new LinkedHashMap<>();
-            row.forEach((k, v) -> m.put(camel(k), v instanceof String s ? s.trim() : v));
+            row.forEach((k, v) -> m.put(camel(k), plain(v)));
             out.add(m);
         }
         return out;
+    }
+
+    private static Object plain(Object v) {
+        if (v instanceof String s) {
+            return s.trim();
+        }
+        if (v instanceof java.sql.Array array) {
+            try {
+                List<Object> items = new ArrayList<>();
+                for (Object item : (Object[]) array.getArray()) {
+                    items.add(item instanceof String s ? s.trim() : item);
+                }
+                return items;
+            } catch (java.sql.SQLException e) {
+                throw new IllegalStateException("Could not read SQL array", e);
+            }
+        }
+        return v;
     }
 
     private static String code(String value, String field) {
@@ -217,18 +235,74 @@ public class PaymentsAdminService {
                 + "JOIN countries c ON c.id=a.merchant_country_id ORDER BY a.provider_key,a.environment,a.account_label");
     }
 
+    /**
+     * {@code settlementCurrencies}: the currencies the account settles without FX (e.g. a GB Stripe
+     * account holding GBP, USD and EUR balances). Null = undeclared, and nothing is checked.
+     */
     public record ProviderAccountInput(String providerKey, String accountLabel, UUID merchantCountryId, String environment,
-            String secretReference, Map<String, Object> nonSecretConfig) {
+            String secretReference, Map<String, Object> nonSecretConfig, List<String> settlementCurrencies) {
+        public ProviderAccountInput(String providerKey, String accountLabel, UUID merchantCountryId, String environment,
+                String secretReference, Map<String, Object> nonSecretConfig) {
+            this(providerKey, accountLabel, merchantCountryId, environment, secretReference, nonSecretConfig, null);
+        }
+    }
+
+    /** Upper-cased, de-duplicated ISO codes, each an active currency; null stays null (undeclared). */
+    private String[] settlementCurrencies(List<String> in) {
+        if (in == null) {
+            return null;
+        }
+        java.util.LinkedHashSet<String> codes = new java.util.LinkedHashSet<>();
+        for (String c : in) {
+            String code = c == null ? "" : c.trim().toUpperCase();
+            if (!code.matches("^[A-Z]{3}$") || !Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM "
+                    + "currencies WHERE currency_code=? AND is_active)", Boolean.class, code))) {
+                throw error(HttpStatus.BAD_REQUEST, "SETTLEMENT_CURRENCY_INVALID");
+            }
+            codes.add(code);
+        }
+        if (codes.isEmpty()) {
+            throw error(HttpStatus.BAD_REQUEST, "SETTLEMENT_CURRENCIES_REQUIRED");
+        }
+        return codes.toArray(new String[0]);
+    }
+
+    /**
+     * Declares the currencies a provider account settles without FX. Refused (409
+     * {@code SETTLEMENT_CURRENCY_IN_USE:<cur>}) while an active collection route of the account
+     * collects a currency left out: deactivate that route first.
+     */
+    @Transactional
+    public Map<String, Object> setSettlementCurrencies(UUID actor, UUID id, List<String> currencies) {
+        requireAdmin(actor);
+        String[] codes = settlementCurrencies(currencies);
+        if (codes == null) {
+            throw error(HttpStatus.BAD_REQUEST, "SETTLEMENT_CURRENCIES_REQUIRED");
+        }
+        jdbc.queryForList("SELECT id FROM payment_provider_accounts WHERE id=? FOR UPDATE", UUID.class, id);
+        List<String> inUse = jdbc.queryForList("SELECT DISTINCT currency_code::text FROM marketplace_collection_routes "
+                + "WHERE provider_account_id=? AND is_active AND NOT (currency_code=ANY(?::char(3)[])) ORDER BY 1",
+                String.class, id, codes);
+        if (!inUse.isEmpty()) {
+            throw error(HttpStatus.CONFLICT, "SETTLEMENT_CURRENCY_IN_USE:" + inUse.getFirst().trim());
+        }
+        update(guarded(() -> jdbc.update("UPDATE payment_provider_accounts SET settlement_currencies=?::char(3)[],"
+                + "updated_at=now() WHERE id=?", codes, id)), "PROVIDER_ACCOUNT_NOT_FOUND");
+        audit(actor, "PAYMENTS_PROVIDER_ACCOUNT_SETTLEMENT_CURRENCIES", "PAYMENT_PROVIDER_ACCOUNT", id,
+                Map.of("currencies", List.of(codes)));
+        return rows("SELECT * FROM payment_provider_accounts WHERE id=?", id).getFirst();
     }
 
     @Transactional
     public Map<String, Object> createProviderAccount(UUID actor, ProviderAccountInput in) {
         requireAdmin(actor);
         UUID id = guarded(() -> jdbc.queryForObject("INSERT INTO payment_provider_accounts(provider_key,account_label,"
-                + "merchant_country_id,environment,secret_reference,non_secret_config) VALUES(?,?,?,?,?,?::jsonb) RETURNING id",
+                + "merchant_country_id,environment,secret_reference,non_secret_config,settlement_currencies) "
+                + "VALUES(?,?,?,?,?,?::jsonb,?::char(3)[]) RETURNING id",
                 UUID.class, code(in.providerKey(), "provider_key"), in.accountLabel(), in.merchantCountryId(),
                 code(in.environment(), "environment"), in.secretReference(),
-                json.writeValueAsString(in.nonSecretConfig() == null ? Map.of() : in.nonSecretConfig())));
+                json.writeValueAsString(in.nonSecretConfig() == null ? Map.of() : in.nonSecretConfig()),
+                settlementCurrencies(in.settlementCurrencies())));
         audit(actor, "PAYMENTS_PROVIDER_ACCOUNT_CREATED", "PAYMENT_PROVIDER_ACCOUNT", id,
                 Map.of("providerKey", in.providerKey(), "environment", in.environment()));
         return rows("SELECT * FROM payment_provider_accounts WHERE id=?", id).getFirst();
@@ -368,6 +442,20 @@ public class PaymentsAdminService {
     @Transactional
     public Map<String, Object> setCorridorActive(UUID actor, UUID id, boolean active) {
         requireAdmin(actor);
+        if (active) {
+            // Diasporum books no FX: a corridor carries money in one currency end to end, and only in a
+            // currency some platform account can settle as it is.
+            Map<String, Object> k = rows("SELECT transaction_currency::text AS t,settlement_currency::text AS s "
+                    + "FROM marketplace_payment_corridors WHERE id=?", id).stream().findFirst()
+                    .orElseThrow(() -> error(HttpStatus.NOT_FOUND, "CORRIDOR_NOT_FOUND"));
+            String transaction = String.valueOf(k.get("t")).trim();
+            if (!transaction.equals(String.valueOf(k.get("s")).trim())) {
+                throw error(HttpStatus.CONFLICT, "CORRIDOR_REQUIRES_FX");
+            }
+            if (!payments.currencySettleable(transaction)) {
+                throw error(HttpStatus.CONFLICT, "CURRENCY_NOT_SETTLEABLE:" + transaction);
+            }
+        }
         update(guarded(() -> jdbc.update("UPDATE marketplace_payment_corridors SET is_active=?,updated_at=now() WHERE id=?",
                 active, id)), "CORRIDOR_NOT_FOUND");
         audit(actor, active ? "PAYMENTS_CORRIDOR_ACTIVATED" : "PAYMENTS_CORRIDOR_DEACTIVATED", "PAYMENT_CORRIDOR", id,
@@ -449,8 +537,30 @@ public class PaymentsAdminService {
                 + "revoked_at=CASE WHEN ?='REVOKED' THEN COALESCE(revoked_at,now()) ELSE NULL END,"
                 + "is_default=CASE WHEN ? IN ('REVOKED','REJECTED') THEN false ELSE is_default END,updated_at=now() "
                 + "WHERE id=?", s, reason, s, s, s, id)), "PAYOUT_ACCOUNT_NOT_FOUND");
+        if ("VERIFIED".equals(s)) {
+            // As for a connected account: the payee's first verified account becomes the default.
+            jdbc.update("UPDATE payee_payout_accounts SET is_default=true,updated_at=now() WHERE id=? "
+                    + "AND NOT EXISTS (SELECT 1 FROM payee_payout_accounts d WHERE d.marketplace_seller_id="
+                    + "payee_payout_accounts.marketplace_seller_id AND d.is_default)", id);
+        }
         audit(actor, "PAYMENTS_PAYEE_ACCOUNT_STATUS", "PAYEE_PAYOUT_ACCOUNT", id, Map.of("status", s, "reason", reason));
         return rows("SELECT * FROM payee_payout_accounts WHERE id=?", id).getFirst();
+    }
+
+    /**
+     * The bank / mobile-money details of a manual-rail payout account in clear, for the finance
+     * staff who verify the account or pay a payout to it. Every view is audited (no details in the
+     * audit row).
+     */
+    @Transactional
+    public Map<String, Object> manualPayoutDetails(UUID actor, UUID payoutAccountId) {
+        requireAdmin(actor);
+        Map<String, Object> details = payments.manualPayoutDetails(payoutAccountId);
+        if (details.isEmpty()) {
+            throw error(HttpStatus.NOT_FOUND, "MANUAL_PAYOUT_DETAILS_NOT_FOUND");
+        }
+        audit(actor, "PAYMENTS_MANUAL_PAYOUT_DETAILS_VIEWED", "PAYEE_PAYOUT_ACCOUNT", payoutAccountId, Map.of());
+        return details;
     }
 
     public List<Map<String, Object>> payouts(UUID actor, String status) {

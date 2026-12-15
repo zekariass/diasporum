@@ -1,6 +1,6 @@
 package com.diasporum.backend.shopmarketplace.internal.application;
 
-import static com.diasporum.backend.shopmarketplace.internal.application.SellerAccessPolicy.CATALOG_EDIT;
+import static com.diasporum.backend.shopmarketplace.internal.application.SellerAccessPolicy.SHOP_ADMIN;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.badRequest;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.conflict;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.instant;
@@ -28,8 +28,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class DiscountService {
     private final JdbcTemplate jdbc;
     private final SellerAccessPolicy policy;
+    private final AmountPrecision precision;
 
-    public DiscountService(ShopSupport support, SellerAccessPolicy policy) {
+    public DiscountService(ShopSupport support, SellerAccessPolicy policy, AmountPrecision precision) {
+        this.precision = precision;
         this.jdbc = support.jdbc();
         this.policy = policy;
     }
@@ -51,7 +53,8 @@ public class DiscountService {
 
     @Transactional
     public DiscountCode create(UUID actor, UUID shopId, DiscountCodeInput in) {
-        policy.requireShop(actor, shopId, CATALOG_EDIT);
+        // A code is a price decision (up to 100% off): shop administrators only, not catalogue editors.
+        policy.requireShop(actor, shopId, SHOP_ADMIN);
         String code = validate(in);
         UUID id = UUID.randomUUID();
         try {
@@ -69,7 +72,7 @@ public class DiscountService {
 
     @Transactional
     public DiscountCode setStatus(UUID actor, UUID shopId, UUID codeId, String status) {
-        policy.requireShop(actor, shopId, CATALOG_EDIT);
+        policy.requireShop(actor, shopId, SHOP_ADMIN);
         String target = status == null ? "" : status.toUpperCase();
         if (!List.of("ACTIVE", "PAUSED", "CANCELLED").contains(target)) {
             throw badRequest("INVALID_DISCOUNT_STATUS");
@@ -80,7 +83,7 @@ public class DiscountService {
         return list(actor, shopId).stream().filter(c -> c.id().equals(codeId)).findFirst().orElseThrow();
     }
 
-    private static String validate(DiscountCodeInput in) {
+    private String validate(DiscountCodeInput in) {
         if (in == null || trim(in.code()) == null) {
             throw badRequest("DISCOUNT_CODE_REQUIRED");
         }
@@ -103,6 +106,15 @@ public class DiscountService {
         }
         if ("FIXED_AMOUNT".equals(type) && (in.currencyCode() == null || !in.currencyCode().matches("^[A-Za-z]{3}$"))) {
             throw badRequest("FIXED_AMOUNT_REQUIRES_CURRENCY");
+        }
+        if ("FIXED_AMOUNT".equals(type)) {
+            long value;
+            try {
+                value = in.discountValue().longValueExact(); // minor units: a whole number
+            } catch (ArithmeticException e) {
+                throw badRequest("INVALID_DISCOUNT_VALUE");
+            }
+            precision.require(value, in.currencyCode().toUpperCase());
         }
         if (in.startsAt() == null || in.endsAt() == null || !in.endsAt().isAfter(in.startsAt())) {
             throw badRequest("INVALID_DISCOUNT_WINDOW");
@@ -155,6 +167,9 @@ public class DiscountService {
         if ("PERCENTAGE".equals(type)) {
             discount = BigDecimal.valueOf(shopSubtotalMinor).multiply((BigDecimal) row[2])
                     .divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP).longValueExact();
+            // Rounded down to an amount the card provider can charge (KWD: whole 10 fils), so the
+            // buyer never gets more than the advertised percentage.
+            discount = precision.down(discount, currency);
         } else {
             String codeCurrency = row[3] == null ? null : ((String) row[3]).trim();
             if (!currency.equals(codeCurrency)) {

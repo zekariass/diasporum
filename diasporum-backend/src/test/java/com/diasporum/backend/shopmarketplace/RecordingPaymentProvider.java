@@ -20,6 +20,10 @@ public class RecordingPaymentProvider implements PaymentProvider {
     public final Map<String, CheckoutStatus> checkouts = new ConcurrentHashMap<>();
     public final Map<String, TransferResult> transfersByKey = new ConcurrentHashMap<>();
     public final Map<String, Long> transferAmountByKey = new ConcurrentHashMap<>();
+    /** {@code source_transaction} of each transfer by key ("none" when the transfer had none). */
+    public final Map<String, String> transferSourceByKey = new ConcurrentHashMap<>();
+    /** Number of upcoming transfer calls the provider definitely rejects (nothing moves). */
+    public final AtomicInteger transferRejections = new AtomicInteger();
     public final Map<String, RefundResult> refundsByKey = new ConcurrentHashMap<>();
     public final Map<String, Long> refundAmountByKey = new ConcurrentHashMap<>();
     public final Map<String, Long> reversalAmountByKey = new ConcurrentHashMap<>();
@@ -37,6 +41,13 @@ public class RecordingPaymentProvider implements PaymentProvider {
     public final AtomicInteger refundUncertain = new AtomicInteger();
     /** Number of upcoming refund calls the provider definitely rejects (and never executes). */
     public final AtomicInteger refundRejections = new AtomicInteger();
+    /** Number of upcoming refund calls executed by the provider whose answer is lost to a thrown network error. */
+    public final AtomicInteger refundTransportErrors = new AtomicInteger();
+    /** Number of upcoming reversals executed by the provider whose answer is lost to a thrown network error. */
+    public final AtomicInteger reversalTransportErrors = new AtomicInteger();
+    public final AtomicInteger reversalCalls = new AtomicInteger();
+    /** {@code expiresAt} of every hosted checkout requested. */
+    public final List<Instant> checkoutExpiries = new ArrayList<>();
     /** Number of upcoming hosted-checkout creations that fail as if the provider were down. */
     public final AtomicInteger checkoutCreateFailures = new AtomicInteger();
     /** Whether each hosted-checkout creation ran inside a database transaction (it must not). */
@@ -56,6 +67,8 @@ public class RecordingPaymentProvider implements PaymentProvider {
         checkouts.clear();
         transfersByKey.clear();
         transferAmountByKey.clear();
+        transferSourceByKey.clear();
+        transferRejections.set(0);
         refundsByKey.clear();
         refundAmountByKey.clear();
         reversalAmountByKey.clear();
@@ -68,6 +81,10 @@ public class RecordingPaymentProvider implements PaymentProvider {
         reversalFailures.set(0);
         refundUncertain.set(0);
         refundRejections.set(0);
+        refundTransportErrors.set(0);
+        reversalTransportErrors.set(0);
+        reversalCalls.set(0);
+        checkoutExpiries.clear();
         checkoutCreateFailures.set(0);
         checkoutCreatedInTransaction.clear();
         checkoutKeys.clear();
@@ -104,6 +121,7 @@ public class RecordingPaymentProvider implements PaymentProvider {
         checkoutCreatedInTransaction.add(
                 org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
         checkoutKeys.add(request.idempotencyKey());
+        checkoutExpiries.add(request.expiresAt());
         if (checkoutCreateFailures.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
             throw new IllegalStateException("simulated provider outage");
         }
@@ -146,6 +164,10 @@ public class RecordingPaymentProvider implements PaymentProvider {
     public TransferResult transfer(String idempotencyKey, long amountMinor, String currency, String destination,
             String transferGroup, String sourceChargeId) {
         transferCalls.incrementAndGet();
+        transferSourceByKey.putIfAbsent(idempotencyKey, sourceChargeId == null ? "none" : sourceChargeId);
+        if (transferRejections.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            return new TransferResult(null, "FAILED", "account_invalid");
+        }
         if (transferTimeouts.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
             // The provider DID create it, but the response was lost.
             transfersByKey.computeIfAbsent(idempotencyKey, k -> new TransferResult("tr_" + k, "SUCCEEDED", null));
@@ -168,12 +190,25 @@ public class RecordingPaymentProvider implements PaymentProvider {
             refundsByKey.computeIfAbsent(idempotencyKey, k -> new RefundResult("re_" + k, "SUCCEEDED", null));
             return new RefundResult(null, "FAILED", "PROVIDER_UNCERTAIN");
         }
+        if (refundTransportErrors.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            refundAmountByKey.putIfAbsent(idempotencyKey, amountMinor);
+            refundsByKey.computeIfAbsent(idempotencyKey, k -> new RefundResult("re_" + k, "SUCCEEDED", null));
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_GATEWAY, "PROVIDER_UNREACHABLE");
+        }
         refundAmountByKey.putIfAbsent(idempotencyKey, amountMinor);
         return refundsByKey.computeIfAbsent(idempotencyKey, k -> new RefundResult("re_" + k, "SUCCEEDED", null));
     }
 
     @Override
     public TransferResult reverseTransfer(String idempotencyKey, String transferId, long amountMinor) {
+        reversalCalls.incrementAndGet();
+        if (reversalTransportErrors.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            // The provider DID reverse it, but the answer was lost (untranslated network error).
+            reversalAmountByKey.putIfAbsent(idempotencyKey, amountMinor);
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_GATEWAY, "PROVIDER_UNREACHABLE");
+        }
         if (reversalFailures.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
             return new TransferResult(null, "FAILED", "balance_insufficient");
         }

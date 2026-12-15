@@ -11,6 +11,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class PaymentService {
+    private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
+    private static final String DISPUTE_FEES = "PLATFORM.DISPUTE_FEES";
+
     private final JdbcTemplate jdbc;
     private final ShopSupport support;
     private final OrderLifecycleService lifecycle;
@@ -30,10 +35,12 @@ public class PaymentService {
     private final SellerService sellers;
 
     private final LedgerService ledger;
+    private final BalanceSweepService sweeps;
 
     public PaymentService(ShopSupport support, OrderLifecycleService lifecycle, SellerAccessPolicy policy,
-            ShopPaymentProviders providers, SellerService sellers, LedgerService ledger) {
+            ShopPaymentProviders providers, SellerService sellers, LedgerService ledger, BalanceSweepService sweeps) {
         this.ledger = ledger;
+        this.sweeps = sweeps;
         this.jdbc = support.jdbc();
         this.support = support;
         this.lifecycle = lifecycle;
@@ -104,17 +111,38 @@ public class PaymentService {
                 onCheckoutSettled(provider, String.valueOf(object.get("id")), false);
             case "account.updated" -> syncConnectedAccount(provider, String.valueOf(object.get("id")));
             case "payout.paid", "payout.failed", "payout.canceled", "payout.created" -> onPayout(provider, event, object);
-            case "charge.dispute.created" -> onDispute(object);
-            case "charge.dispute.closed" -> onDisputeClosed(object);
-            case "transfer.reversed" -> lifecycle.applyProviderTransferReversal(String.valueOf(object.get("id")),
-                    ((Number) object.getOrDefault("amount_reversed", 0)).longValue());
-            case "refund.updated", "refund.failed", "charge.refund.updated" -> onRefund(object);
+            case "charge.dispute.created" -> {
+                onDispute(provider, object);
+                recordDisputeFee(provider, object);
+            }
+            case "charge.dispute.closed" -> {
+                onDisputeClosed(object);
+                recordDisputeFee(provider, object);
+            }
+            case "charge.dispute.funds_withdrawn", "charge.dispute.funds_reinstated", "charge.dispute.updated" ->
+                recordDisputeFee(provider, object);
+            case "transfer.reversed" -> {
+                // A per-order transfer or a balance sweep; each lookup ignores the other's ids.
+                long reversed = providerAmount(provider, object.getOrDefault("amount_reversed", 0), object.get("currency"));
+                lifecycle.applyProviderTransferReversal(String.valueOf(object.get("id")), reversed);
+                sweeps.applyProviderReversal(String.valueOf(object.get("id")), reversed);
+            }
+            case "refund.updated", "refund.failed", "charge.refund.updated" -> onRefund(provider, object);
             default -> {
             }
         }
     }
 
-    private void onRefund(Map<String, Object> refund) {
+    /**
+     * A provider-reported amount in ISO minor units: providers whose precision differs from ISO
+     * (Stripe: zero-/three-decimal currencies, ISK, MGA) convert in {@link PaymentProvider#fromProviderAmount}.
+     */
+    private static long providerAmount(PaymentProvider provider, Object amount, Object currency) {
+        long value = amount instanceof Number n ? n.longValue() : 0;
+        return currency == null ? value : provider.fromProviderAmount(value, String.valueOf(currency).toUpperCase());
+    }
+
+    private void onRefund(PaymentProvider provider, Map<String, Object> refund) {
         String status = String.valueOf(refund.get("status"));
         String outcome = switch (status) {
             case "succeeded" -> "SUCCEEDED";
@@ -122,8 +150,12 @@ public class PaymentService {
             default -> null;
         };
         if (outcome != null) {
+            // Payment intent and amount let a refund whose call answer was lost be matched.
+            Object amount = refund.get("amount");
             lifecycle.applyRefundOutcome(String.valueOf(refund.get("id")), outcome,
-                    refund.get("failure_reason") == null ? null : String.valueOf(refund.get("failure_reason")));
+                    refund.get("failure_reason") == null ? null : String.valueOf(refund.get("failure_reason")),
+                    refund.get("payment_intent") == null ? null : String.valueOf(refund.get("payment_intent")),
+                    amount instanceof Number ? providerAmount(provider, amount, refund.get("currency")) : null);
         }
     }
 
@@ -166,7 +198,7 @@ public class PaymentService {
         }
         ConnectedAccountStatus status = provider.retrieveConnectedAccount(connectedAccountId);
         // Single source of truth for onboarding/verification mapping (also used by the pull path).
-        sellers.syncAccount(status);
+        sellers.syncAccount(provider.key(), status);
         UUID sellerId = jdbc.queryForObject("SELECT seller_id FROM seller_payment_accounts WHERE id=?", UUID.class, accountId);
         if (!status.chargesEnabled()) {
             return;
@@ -194,8 +226,8 @@ public class PaymentService {
         if (accountId == null) {
             return;
         }
-        long amount = ((Number) object.getOrDefault("amount", 0)).longValue();
         String currency = String.valueOf(object.getOrDefault("currency", "usd")).toUpperCase();
+        long amount = providerAmount(provider, object.getOrDefault("amount", 0), currency);
         String status = switch (type) {
             case "payout.paid" -> "PAID";
             case "payout.failed" -> "FAILED";
@@ -221,15 +253,15 @@ public class PaymentService {
         }
     }
 
-    private void onDispute(Map<String, Object> object) {
+    private void onDispute(PaymentProvider provider, Map<String, Object> object) {
         String chargeId = String.valueOf(object.get("charge"));
         UUID paymentId = jdbc.query("SELECT id FROM marketplace_payments WHERE provider_charge_id=? OR "
                 + "provider_payment_intent_id=?", rs -> rs.next() ? rs.getObject(1, UUID.class) : null, chargeId, chargeId);
         if (paymentId == null) {
             return;
         }
-        long amount = ((Number) object.getOrDefault("amount", 0)).longValue();
         String currency = String.valueOf(object.getOrDefault("currency", "usd")).toUpperCase();
+        long amount = providerAmount(provider, object.getOrDefault("amount", 0), currency);
         UUID disputeId = jdbc.query("INSERT INTO marketplace_disputes(payment_id,provider_dispute_id,dispute_type,"
                 + "reason_code,amount_minor,currency_code,evidence_due_at,status) VALUES(?,?,'CHARGEBACK',?,?,?,?, 'OPEN') "
                 + "ON CONFLICT(provider_dispute_id) DO NOTHING RETURNING id",
@@ -276,6 +308,69 @@ public class PaymentService {
                     List.of(LedgerService.Entry.debit(OrderLifecycleService.CASH, (Long) dispute[2]),
                             LedgerService.Entry.credit("PLATFORM.DISPUTE_LOSSES", (Long) dispute[2])));
         }
+    }
+
+    /**
+     * Books the provider's chargeback fee to {@code PLATFORM.DISPUTE_FEES}. The fee is the sum of the
+     * {@code fee} of the dispute's balance transactions (a won dispute may carry a negative one: the fee
+     * given back), so each event carries the dispute's whole fee so far. Only the change since the last
+     * booking is posted, under a key naming both amounts, so redeliveries and out-of-order events post
+     * nothing twice. The platform bears the fee: no seller account is touched. A fee in another currency
+     * than the payment is stored on the dispute but not booked (the ledger books no FX).
+     */
+    private void recordDisputeFee(PaymentProvider provider, Map<String, Object> object) {
+        if (!(object.get("balance_transactions") instanceof List<?> transactions) || object.get("id") == null) {
+            return;
+        }
+        long fee = 0;
+        String feeCurrency = null;
+        for (Object item : transactions) {
+            if (!(item instanceof Map<?, ?> tx) || !(tx.get("fee") instanceof Number amount) || tx.get("currency") == null) {
+                continue;
+            }
+            String currency = String.valueOf(tx.get("currency")).toUpperCase();
+            if (feeCurrency != null && !feeCurrency.equals(currency)) {
+                log.warn("Dispute {} has fees in several currencies; not booked", object.get("id"));
+                return;
+            }
+            feeCurrency = currency;
+            fee += providerAmount(provider, amount, currency);
+        }
+        if (feeCurrency == null) {
+            return;
+        }
+        String providerDisputeId = String.valueOf(object.get("id"));
+        Object[] dispute = jdbc.query("SELECT d.id,d.payment_id,mp.currency_code::text,mp.order_id "
+                + "FROM marketplace_disputes d JOIN marketplace_payments mp ON mp.id=d.payment_id "
+                + "WHERE d.provider_dispute_id=? FOR UPDATE OF d", rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class),
+                        rs.getObject(2, UUID.class), rs.getString(3).trim(), rs.getObject(4, UUID.class)} : null,
+                providerDisputeId);
+        if (dispute == null) {
+            return; // not one of ours
+        }
+        jdbc.update("UPDATE marketplace_disputes SET provider_fee_minor=?,provider_fee_currency_code=?,updated_at=now() "
+                + "WHERE id=?", fee, feeCurrency, dispute[0]);
+        if (!feeCurrency.equals(dispute[2])) {
+            log.warn("Dispute {} fee is in {}, not the payment currency {}; recorded, not booked", providerDisputeId,
+                    feeCurrency, dispute[2]);
+            return;
+        }
+        String prefix = "dispute-fee-" + providerDisputeId + "-";
+        long booked = jdbc.queryForObject("SELECT COALESCE(sum(CASE e.entry_side WHEN 'DEBIT' THEN e.amount_minor "
+                + "ELSE -e.amount_minor END),0) FROM marketplace_ledger_entries e JOIN marketplace_ledger_transactions t "
+                + "ON t.id=e.ledger_transaction_id WHERE t.event_type='DISPUTE_FEE' AND e.ledger_account_code=? "
+                + "AND left(t.idempotency_key,?)=?", Long.class, DISPUTE_FEES, prefix.length(), prefix);
+        long change = fee - booked;
+        if (change == 0) {
+            return;
+        }
+        long amount = Math.abs(change);
+        ledger.post("DISPUTE_FEE", prefix + booked + "-" + fee, (UUID) dispute[3], null, (UUID) dispute[1],
+                feeCurrency, change > 0 ? "Chargeback fee" : "Chargeback fee returned", change > 0
+                        ? List.of(LedgerService.Entry.debit(DISPUTE_FEES, amount),
+                                LedgerService.Entry.credit(OrderLifecycleService.CASH, amount))
+                        : List.of(LedgerService.Entry.debit(OrderLifecycleService.CASH, amount),
+                                LedgerService.Entry.credit(DISPUTE_FEES, amount)));
     }
 
     /** Manual payment state reconciliation (order detail polling, admin repair, missed webhook job). */

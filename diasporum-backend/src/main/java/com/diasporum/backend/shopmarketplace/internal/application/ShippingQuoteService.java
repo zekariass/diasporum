@@ -94,13 +94,15 @@ public class ShippingQuoteService {
                     }
                 }
                 case "FLAT_RATE", "EXTERNAL_CARRIER" -> {
+                    // A method without a rate is not offered: a missing rate is never read as free
+                    // (an external-carrier method that is free is configured with a 0 rate).
                     Long base = ruleNumber(methodId, "BASE_RATE", "rate_amount_minor");
-                    if ("FLAT_RATE".equals(type) && base == null) {
+                    if (base == null) {
                         break;
                     }
                     if (currencyOk(methodCurrency, ctx.currency())) {
                         Integer[] transit = transit(methodId);
-                        options.add(option(ctx, shopId, methodId, (String) method[1], type, null, base == null ? 0 : base,
+                        options.add(option(ctx, shopId, methodId, (String) method[1], type, null, base,
                                 transit[0], transit[1], null));
                     }
                 }

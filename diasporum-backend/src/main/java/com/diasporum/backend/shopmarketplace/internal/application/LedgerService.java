@@ -52,6 +52,28 @@ public class LedgerService {
     @org.springframework.transaction.annotation.Transactional
     public UUID post(String eventType, String idempotencyKey, UUID orderId, UUID sellerOrderId, UUID paymentId,
             String currency, String description, List<Entry> rawEntries) {
+        return post(eventType, idempotencyKey, orderId, sellerOrderId, paymentId, null, currency, description,
+                rawEntries);
+    }
+
+    /** As {@link #post}, for a marketplace payout (e.g. a balance sweep) that has no order. */
+    @org.springframework.transaction.annotation.Transactional
+    public UUID postForPayout(String eventType, String idempotencyKey, UUID payoutId, String currency,
+            String description, List<Entry> rawEntries) {
+        return post(eventType, idempotencyKey, null, null, null, payoutId, currency, description, rawEntries);
+    }
+
+    /**
+     * Serialises, until the end of the current transaction, everything that decides an amount from
+     * one seller's available balance in one currency (per-order payout netting, balance sweeps,
+     * chargeback recovery), so two of them never both spend the same balance.
+     */
+    public void lockSellerBalance(UUID sellerId, String currency) {
+        jdbc.queryForList("SELECT pg_advisory_xact_lock(hashtext(?))", "seller-payable:" + sellerId + ":" + currency);
+    }
+
+    private UUID post(String eventType, String idempotencyKey, UUID orderId, UUID sellerOrderId, UUID paymentId,
+            UUID payoutId, String currency, String description, List<Entry> rawEntries) {
         if (rawEntries.stream().anyMatch(e -> e.amountMinor() < 0)) {
             throw new IllegalStateException("Negative marketplace ledger amount " + idempotencyKey);
         }
@@ -74,9 +96,9 @@ public class LedgerService {
         try {
             jdbc.update("INSERT INTO marketplace_ledger_transactions(id,order_id,seller_order_id,payment_id,event_type,"
                     + "currency_code,idempotency_key,status,description,posted_at,seller_id,actor_user_id,"
-                    + "adjustment_reason) VALUES(?,?,?,?,?,?,?,'POSTED',?,now(),?,?,?)",
+                    + "adjustment_reason,marketplace_payout_id) VALUES(?,?,?,?,?,?,?,'POSTED',?,now(),?,?,?,?)",
                     txId, orderId, sellerOrderId, paymentId, eventType, currency, idempotencyKey, description, sellerId,
-                    ACTOR.get() == null ? null : ACTOR.get()[0], ACTOR.get() == null ? null : ACTOR.get()[1]);
+                    ACTOR.get() == null ? null : ACTOR.get()[0], ACTOR.get() == null ? null : ACTOR.get()[1], payoutId);
         } catch (DuplicateKeyException e) {
             return jdbc.queryForObject("SELECT id FROM marketplace_ledger_transactions WHERE idempotency_key=?", UUID.class,
                     idempotencyKey);

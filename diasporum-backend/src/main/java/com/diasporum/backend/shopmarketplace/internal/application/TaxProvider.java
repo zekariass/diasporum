@@ -10,6 +10,18 @@ import java.util.Map;
  */
 public interface TaxProvider {
 
+    /** Prefix of a {@link TaxShipping} reference; adapters use it to return shipping tax separately. */
+    String SHIPPING_REFERENCE_PREFIX = "ship:";
+
+    /** The reference of one shop's shipping charge in a {@link TaxRequest} and its {@link TaxResult#shippingTaxes()}. */
+    static String shippingReference(java.util.UUID shopId) {
+        return SHIPPING_REFERENCE_PREFIX + shopId;
+    }
+
+    static boolean isShippingReference(String reference) {
+        return reference != null && reference.startsWith(SHIPPING_REFERENCE_PREFIX);
+    }
+
     String key();
 
     boolean available();

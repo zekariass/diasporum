@@ -94,7 +94,7 @@ public class StripeTaxProvider implements TaxProvider {
                             : str(jurisdiction.get("country")) + (str(jurisdiction.get("state")) == null ? ""
                                     : "-" + str(jurisdiction.get("state"))),
                     mapType(str(rate.get("tax_type"))));
-            (reference != null && reference.startsWith("ship:") ? shipping : lines).put(reference, tax);
+            (TaxProvider.isShippingReference(reference) ? shipping : lines).put(reference, tax);
         }
         Long total = lng(calculation.get("tax_amount_exclusive"));
         return new TaxResult(id, lines, shipping, total == null ? 0 : total, "PROVIDER", "Stripe Tax calculation " + id);

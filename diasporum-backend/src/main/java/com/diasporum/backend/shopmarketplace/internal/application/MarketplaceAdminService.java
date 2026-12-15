@@ -1,11 +1,13 @@
 package com.diasporum.backend.shopmarketplace.internal.application;
 
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.badRequest;
+import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.conflict;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.forbidden;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.instant;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.notFound;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.pageSize;
 
+import com.diasporum.backend.payments.PaymentsApi;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Page;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -38,8 +40,11 @@ public class MarketplaceAdminService {
     private final ShopSupport support;
     private final InventoryService inventory;
     private final SellerAccessPolicy policy;
+    private final PaymentsApi payments;
 
-    public MarketplaceAdminService(ShopSupport support, InventoryService inventory, SellerAccessPolicy policy) {
+    public MarketplaceAdminService(ShopSupport support, InventoryService inventory, SellerAccessPolicy policy,
+            PaymentsApi payments) {
+        this.payments = payments;
         this.jdbc = support.jdbc();
         this.support = support;
         this.inventory = inventory;
@@ -108,36 +113,47 @@ public class MarketplaceAdminService {
     public record MarketSetting(UUID countryId, String countryName, String iso2, String marketStatus,
             boolean buyerCheckoutEnabled, boolean sellerOnboardingEnabled, boolean shippingEnabled,
             boolean taxEnabled, String defaultCurrency, List<String> supportedCurrencies,
-            Instant enabledAt, String disabledReason) {
+            Instant enabledAt, String disabledReason, String taxLiableParty) {
+    }
+
+    /** Columns of {@link #marketSetting}; {@code taxLiableParty} null = automatic (see TaxService.liableParty). */
+    private static final String MARKET_COLUMNS = "SELECT s.country_id,c.name,c.iso2,s.market_status,"
+            + "s.buyer_checkout_enabled,s.seller_onboarding_enabled,s.shipping_enabled,s.tax_enabled,"
+            + "s.default_currency::text,s.supported_currencies,s.enabled_at,s.disabled_reason,s.tax_liable_party "
+            + "FROM marketplace_country_settings s JOIN countries c ON c.id=s.country_id ";
+
+    private static MarketSetting marketSetting(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new MarketSetting(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
+                rs.getBoolean(5), rs.getBoolean(6), rs.getBoolean(7), rs.getBoolean(8), rs.getString(9),
+                List.of((String[]) rs.getArray(10).getArray()), instant(rs, "enabled_at"), rs.getString(12),
+                rs.getString(13));
     }
 
     public List<MarketSetting> markets(UUID actor) {
         requireModerator(actor, null);
-        return jdbc.query("SELECT s.country_id,c.name,c.iso2,s.market_status,s.buyer_checkout_enabled,"
-                + "s.seller_onboarding_enabled,s.shipping_enabled,s.tax_enabled,s.default_currency::text,"
-                + "s.supported_currencies,s.enabled_at,s.disabled_reason FROM marketplace_country_settings s "
-                + "JOIN countries c ON c.id=s.country_id ORDER BY c.name", (rs, i) -> new MarketSetting(
-                        rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
-                        rs.getBoolean(5), rs.getBoolean(6), rs.getBoolean(7), rs.getBoolean(8), rs.getString(9),
-                        List.of((String[]) rs.getArray(10).getArray()), instant(rs, "enabled_at"), rs.getString(12)));
+        return jdbc.query(MARKET_COLUMNS + "ORDER BY c.name", (rs, i) -> marketSetting(rs));
     }
 
     public record MarketUpdate(String marketStatus, Boolean buyerCheckoutEnabled, Boolean sellerOnboardingEnabled,
             Boolean shippingEnabled, Boolean taxEnabled, String defaultCurrency, List<String> supportedCurrencies,
-            String disabledReason) {
+            String disabledReason, String taxLiableParty) {
+        /** Without the tax liability (left unchanged). */
+        public MarketUpdate(String marketStatus, Boolean buyerCheckoutEnabled, Boolean sellerOnboardingEnabled,
+                Boolean shippingEnabled, Boolean taxEnabled, String defaultCurrency, List<String> supportedCurrencies,
+                String disabledReason) {
+            this(marketStatus, buyerCheckoutEnabled, sellerOnboardingEnabled, shippingEnabled, taxEnabled,
+                    defaultCurrency, supportedCurrencies, disabledReason, null);
+        }
     }
+
+    /** {@link MarketUpdate#taxLiableParty()} value that returns the market to the automatic decision. */
+    public static final String TAX_LIABILITY_AUTOMATIC = "AUTO";
 
     @Transactional
     public MarketSetting updateMarket(UUID actor, UUID countryId, MarketUpdate in) {
         requireAdmin(actor);
-        MarketSetting current = jdbc.query("SELECT s.country_id,c.name,c.iso2,s.market_status,s.buyer_checkout_enabled,"
-                + "s.seller_onboarding_enabled,s.shipping_enabled,s.tax_enabled,s.default_currency::text,"
-                + "s.supported_currencies,s.enabled_at,s.disabled_reason FROM marketplace_country_settings s "
-                + "JOIN countries c ON c.id=s.country_id WHERE s.country_id=? FOR UPDATE OF s",
-                rs -> rs.next() ? new MarketSetting(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
-                        rs.getString(4), rs.getBoolean(5), rs.getBoolean(6), rs.getBoolean(7), rs.getBoolean(8),
-                        rs.getString(9), List.of((String[]) rs.getArray(10).getArray()), instant(rs, "enabled_at"),
-                        rs.getString(12)) : null, countryId);
+        MarketSetting current = jdbc.query(MARKET_COLUMNS + "WHERE s.country_id=? FOR UPDATE OF s",
+                rs -> rs.next() ? marketSetting(rs) : null, countryId);
         if (current == null) {
             throw notFound("MARKET_NOT_FOUND");
         }
@@ -155,23 +171,46 @@ public class MarketplaceAdminService {
         String currency = in.defaultCurrency() != null ? in.defaultCurrency() : current.defaultCurrency();
         String reason = in.disabledReason() != null ? in.disabledReason()
                 : (status.equals("DISABLED") || status.equals("SUSPENDED") ? current.disabledReason() : null);
+        // No FX: a currency newly offered in this market must be one a platform provider account can
+        // settle as it is. Currencies already enabled are left alone (they are switched off by hand).
+        List<String> added = new ArrayList<>();
+        if (currency != null && !currency.equals(current.defaultCurrency())) {
+            added.add(currency);
+        }
+        for (String c : currencies) {
+            if (c != null && (current.supportedCurrencies() == null || !current.supportedCurrencies().contains(c))) {
+                added.add(c);
+            }
+        }
+        for (String c : added) {
+            if (!payments.currencySettleable(c.trim().toUpperCase())) {
+                throw conflict("MARKET_CURRENCY_NOT_SETTLEABLE:" + c.trim().toUpperCase());
+            }
+        }
+        // Tax liability: PLATFORM, SELLER, or AUTO (the tax provider decides). Only new orders follow a
+        // change; placed orders keep the liability they were placed under.
+        String taxLiable = current.taxLiableParty();
+        if (in.taxLiableParty() != null) {
+            String requested = in.taxLiableParty().trim().toUpperCase();
+            if (TAX_LIABILITY_AUTOMATIC.equals(requested)) {
+                taxLiable = null;
+            } else if (TaxService.LIABLE_PLATFORM.equals(requested) || TaxService.LIABLE_SELLER.equals(requested)) {
+                taxLiable = requested;
+            } else {
+                throw badRequest("INVALID_TAX_LIABLE_PARTY");
+            }
+        }
         if (jdbc.update("UPDATE marketplace_country_settings SET market_status=?,buyer_checkout_enabled=?,"
                 + "seller_onboarding_enabled=?,shipping_enabled=?,tax_enabled=?,default_currency=?,"
                 + "supported_currencies=?,disabled_reason=?,enabled_at=CASE WHEN ?='ACTIVE' AND enabled_at IS NULL "
-                + "THEN now() ELSE enabled_at END,updated_at=now() WHERE country_id=?",
+                + "THEN now() ELSE enabled_at END,tax_liable_party=?,updated_at=now() WHERE country_id=?",
                 status, checkout, onboarding, shipping, tax, currency,
-                currencies.toArray(new String[0]), reason, status, countryId) == 0) {
+                currencies.toArray(new String[0]), reason, status, taxLiable, countryId) == 0) {
             throw notFound("MARKET_NOT_FOUND");
         }
         audit(actor, "SHOP_MARKET_UPDATED", "SHOP_MARKET", countryId);
-        return jdbc.query("SELECT s.country_id,c.name,c.iso2,s.market_status,s.buyer_checkout_enabled,"
-                + "s.seller_onboarding_enabled,s.shipping_enabled,s.tax_enabled,s.default_currency::text,"
-                + "s.supported_currencies,s.enabled_at,s.disabled_reason FROM marketplace_country_settings s "
-                + "JOIN countries c ON c.id=s.country_id WHERE s.country_id=?", rs -> rs.next() ? new MarketSetting(
-                        rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
-                        rs.getBoolean(5), rs.getBoolean(6), rs.getBoolean(7), rs.getBoolean(8), rs.getString(9),
-                        List.of((String[]) rs.getArray(10).getArray()), instant(rs, "enabled_at"), rs.getString(12))
-                        : null, countryId);
+        return jdbc.query(MARKET_COLUMNS + "WHERE s.country_id=?", rs -> rs.next() ? marketSetting(rs) : null,
+                countryId);
     }
 
     public record PendingShop(UUID shopId, String shopName, String slug, UUID sellerId, String sellerDisplayName,
@@ -223,8 +262,10 @@ public class MarketplaceAdminService {
             default -> "ACTIVE";
         };
         int updated = switch (normalized) {
-            case "APPROVE" -> jdbc.update("UPDATE shops SET status='ACTIVE',updated_at=now() WHERE id=? "
-                    + "AND status='PENDING_REVIEW'", shopId);
+            // published_at records that the shop's content was approved (a paused shop resumes without
+            // review only while it is set).
+            case "APPROVE" -> jdbc.update("UPDATE shops SET status='ACTIVE',published_at=COALESCE(published_at,now()),"
+                    + "updated_at=now() WHERE id=? AND status='PENDING_REVIEW'", shopId);
             case "REINSTATE" -> jdbc.update("UPDATE shops SET status='ACTIVE',updated_at=now() WHERE id=? "
                     + "AND status IN ('SUSPENDED','RESTRICTED')", shopId);
             default -> jdbc.update("UPDATE shops SET status=?,updated_at=now() WHERE id=? AND status<>'CLOSED'",
@@ -551,8 +592,10 @@ public class MarketplaceAdminService {
         jdbc.update("INSERT INTO marketplace_commission_rules(id,shop_id,category_id,commission_basis_points,"
                 + "fixed_fee_minor,currency_code,priority,effective_from,effective_until) VALUES(?,?,?,?,?,?,?,?,?)",
                 id, in.shopId(), in.categoryId(), in.basisPoints(), in.fixedFeeMinor(), in.currencyCode(),
-                in.priority() == null ? 0 : in.priority(), in.effectiveFrom() == null ? Instant.now()
-                        : in.effectiveFrom(), in.effectiveUntil());
+                // JDBC cannot bind an Instant without a type: bind timestamps (this insert used to fail).
+                in.priority() == null ? 0 : in.priority(), java.sql.Timestamp.from(in.effectiveFrom() == null
+                        ? Instant.now() : in.effectiveFrom()),
+                in.effectiveUntil() == null ? null : java.sql.Timestamp.from(in.effectiveUntil()));
         audit(actor, "SHOP_COMMISSION_RULE_CREATED", "COMMISSION_RULE", id);
         return commissionRules(actor, null, null).stream().filter(r -> r.id().equals(id)).findFirst().orElseThrow();
     }

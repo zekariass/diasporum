@@ -834,6 +834,62 @@ class CommunityModuleIntegrationTest {
     }
 
     @Test
+    void shopModuleGateBlocksShopDiscoveryAndPurchasesButNotOrdersSellersOrWebhooks() throws Exception {
+        service.completeOnboarding(u1);
+        var asU1 = authentication(new UsernamePasswordAuthenticationToken(
+                new DiasporumUserPrincipal(u1, UUID.randomUUID(), "c1@test.com", List.of()),
+                null, List.of()));
+        UUID ref = UUID.randomUUID();
+        String code = "COMMUNITY_MODULE_NOT_AVAILABLE";
+
+        // Module on (launch default): discovery is not blocked by the gate.
+        var open = mvc.perform(get("/api/v1/shop/products").param("marketCountryId", ref.toString())
+                .with(asU1)).andReturn().getResponse().getContentAsString();
+        assertFalse(open.contains(code), open);
+
+        jdbc.update("INSERT INTO feature_flags(flag_key,community_id,is_enabled)"
+                + " VALUES('COMMUNITY_MODULE_SHOP_MARKETPLACE',?,false)", community);
+        assertFalse(api.activeContext(u1).moduleEnabled("SHOP_MARKETPLACE"));
+
+        // Discovery and new purchases are gated.
+        mvc.perform(get("/api/v1/shop/products").param("marketCountryId", ref.toString()).with(asU1))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(code));
+        mvc.perform(get("/api/v1/shop/products/" + ref).param("marketCountryId", ref.toString())
+                .with(asU1)).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(code));
+        mvc.perform(get("/api/v1/shop/shops/" + ref).with(asU1))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(code));
+        mvc.perform(get("/api/v1/shop/me/cart/count").with(asU1))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(code));
+        mvc.perform(post("/api/v1/shop/me/cart/items").with(asU1).contentType(MediaType.APPLICATION_JSON)
+                        .content("{}")).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(code));
+        mvc.perform(get("/api/v1/shop/me/wishlist").param("marketCountryId", ref.toString()).with(asU1))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(code));
+        mvc.perform(post("/api/v1/shop/me/checkout/quote").with(asU1).contentType(MediaType.APPLICATION_JSON)
+                        .content("{}")).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(code));
+
+        // Global reference data, in-flight orders, seller operations, webhooks and the hosted
+        // checkout return are never gated by the active community.
+        for (var request : List.of(
+                get("/api/v1/shop/markets"), get("/api/v1/shop/categories"),
+                get("/api/v1/shop/me/orders"), get("/api/v1/shop/me/returns"),
+                get("/api/v1/shop/me/addresses"), get("/api/v1/shop/seller/onboarding"),
+                get("/api/v1/shop/seller/shops"),
+                post("/api/v1/shop/webhooks/stripe").contentType(MediaType.APPLICATION_JSON).content("{}"),
+                get("/api/v1/shop/checkout/return").param("orderId", ref.toString()))) {
+            String body = mvc.perform(request.with(asU1)).andReturn().getResponse().getContentAsString();
+            assertFalse(body.contains(code), request + " -> " + body);
+        }
+
+        // Switching the module back on lifts the gate.
+        jdbc.update("UPDATE feature_flags SET is_enabled=true WHERE flag_key='COMMUNITY_MODULE_SHOP_MARKETPLACE'");
+        String reopened = mvc.perform(get("/api/v1/shop/me/cart/count").with(asU1))
+                .andReturn().getResponse().getContentAsString();
+        assertFalse(reopened.contains(code), reopened);
+    }
+
+    @Test
     void httpEndpointsWork() throws Exception {
         var asU1 = authentication(new UsernamePasswordAuthenticationToken(new DiasporumUserPrincipal(u1, UUID.randomUUID(), "c1@test.com", List.of()), null, List.of()));
         mvc.perform(get("/api/v1/me/communities/available").with(asU1))

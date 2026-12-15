@@ -38,9 +38,11 @@ public class ShippingConfigService {
     private final SellerAccessPolicy policy;
     private final SellerService sellers;
     private final ShippingQuoteService quotes;
+    private final AmountPrecision precision;
 
     public ShippingConfigService(ShopSupport support, SellerAccessPolicy policy, SellerService sellers,
-            ShippingQuoteService quotes) {
+            ShippingQuoteService quotes, AmountPrecision precision) {
+        this.precision = precision;
         this.jdbc = support.jdbc();
         this.policy = policy;
         this.sellers = sellers;
@@ -173,6 +175,12 @@ public class ShippingConfigService {
                     throw badRequest("WEIGHT_RATES_REQUIRED");
                 }
             }
+            case "EXTERNAL_CARRIER" -> {
+                // The buyer pays this rate at checkout; a free external-carrier method must say so (0).
+                if (rules.baseRateMinor() == null || rules.baseRateMinor() < 0) {
+                    throw badRequest("BASE_RATE_REQUIRED");
+                }
+            }
             case "FREE_ABOVE_THRESHOLD" -> {
                 if (rules.freeAboveMinor() == null || rules.freeAboveMinor() <= 0) {
                     throw badRequest("FREE_THRESHOLD_REQUIRED");
@@ -191,9 +199,18 @@ public class ShippingConfigService {
             }
         }
         String currency = in.currencyCode() == null ? null : in.currencyCode().toUpperCase();
-        if (Set.of("FLAT_RATE", "WEIGHT_BASED", "FREE_ABOVE_THRESHOLD").contains(type)
-                && (currency == null || !currency.matches("^[A-Z]{3}$"))) {
+        boolean priced = Set.of("FLAT_RATE", "WEIGHT_BASED", "FREE_ABOVE_THRESHOLD").contains(type)
+                || ("EXTERNAL_CARRIER".equals(type) && rules.baseRateMinor() > 0);
+        if (priced && (currency == null || !currency.matches("^[A-Z]{3}$"))) {
             throw badRequest("METHOD_CURRENCY_REQUIRED");
+        }
+        if (currency != null) {
+            // A shipping rate is charged as it is, so it must be an amount the card provider can take.
+            for (Long amount : new Long[] {rules.baseRateMinor(), rules.perKgRateMinor(), rules.freeAboveMinor()}) {
+                if (amount != null) {
+                    precision.require(amount, currency);
+                }
+            }
         }
         final UUID id = methodId == null ? UUID.randomUUID() : methodId;
         try {

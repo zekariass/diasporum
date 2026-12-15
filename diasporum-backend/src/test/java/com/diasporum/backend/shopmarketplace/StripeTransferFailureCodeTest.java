@@ -1,9 +1,15 @@
 package com.diasporum.backend.shopmarketplace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import com.diasporum.backend.shopmarketplace.internal.application.PaymentProvider.TransferResult;
+import com.diasporum.backend.shopmarketplace.internal.application.ShopProperties;
 import com.diasporum.backend.shopmarketplace.internal.infrastructure.ProviderHttp.ProviderException;
 import com.diasporum.backend.shopmarketplace.internal.infrastructure.stripe.StripePaymentProvider;
+import java.io.IOException;
+import java.net.ServerSocket;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -27,5 +33,20 @@ class StripeTransferFailureCodeTest {
     void clientErrorsKeepTheirStripeCode() {
         assertEquals("balance_insufficient", StripePaymentProvider.transferFailureCode(error(400, "balance_insufficient")));
         assertEquals("provider_error_402", StripePaymentProvider.transferFailureCode(error(402, null)));
+    }
+
+    /** A network error on a reversal is an uncertain outcome to resend, never an exception that rolls back a refund. */
+    @Test
+    void aTransportErrorOnAReversalIsUncertainNotThrown() throws IOException {
+        int closedPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            closedPort = socket.getLocalPort();
+        }
+        ShopProperties properties = mock(ShopProperties.class);
+        when(properties.stripe()).thenReturn(new ShopProperties.Stripe("sk_test_x", null,
+                "http://127.0.0.1:" + closedPort, null, null));
+        TransferResult result = new StripePaymentProvider(properties).reverseTransfer("reversal-k", "tr_1", 100);
+        assertEquals("FAILED", result.status());
+        assertEquals("PROVIDER_UNCERTAIN", result.failureCode());
     }
 }

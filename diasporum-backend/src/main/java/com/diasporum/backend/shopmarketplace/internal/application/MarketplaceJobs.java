@@ -20,7 +20,10 @@ import org.springframework.stereotype.Component;
  *   <li>payments left pending (webhook missed) are reconciled against the provider;</li>
  *   <li>open shipments poll the carrier for tracking updates (webhook fallback);</li>
  *   <li>dispatched seller orders past the market's window are auto-confirmed as delivered;</li>
- *   <li>held earnings are released, blocked payouts re-resolved, pending transfers sent.</li>
+ *   <li>seller orders not shipped well past their ship-by date have the unshipped part cancelled
+ *       and refunded;</li>
+ *   <li>held earnings are released, blocked payouts re-resolved, pending transfers sent;</li>
+ *   <li>positive seller balances no per-order transfer will pay are swept to the seller.</li>
  * </ul>
  * Each job holds a PostgreSQL session advisory lock while it runs, so with several instances
  * only one runs a given job at a time. Items are processed in their own transactions and
@@ -38,9 +41,14 @@ public class MarketplaceJobs {
     private final SellerOrderService sellerOrders;
     private final List<ShippingProvider> providers;
     private final TaxService taxes;
+    private final FulfilmentService fulfilment;
+    private final BalanceSweepService sweeps;
 
     public MarketplaceJobs(ShopSupport support, OrderLifecycleService lifecycle, PaymentService payments,
-            SellerOrderService sellerOrders, List<ShippingProvider> providers, TaxService taxes) {
+            SellerOrderService sellerOrders, List<ShippingProvider> providers, TaxService taxes,
+            FulfilmentService fulfilment, BalanceSweepService sweeps) {
+        this.fulfilment = fulfilment;
+        this.sweeps = sweeps;
         this.jdbc = support.jdbc();
         this.lifecycle = lifecycle;
         this.payments = payments;
@@ -110,6 +118,20 @@ public class MarketplaceJobs {
         });
     }
 
+    /**
+     * Seller orders still not shipped {@code diasporum.shop.fulfilment.auto-cancel-after-ship-by}
+     * after their ship-by date: the undispatched part is cancelled and refunded.
+     */
+    @Scheduled(fixedDelayString = "${diasporum.shop.jobs.auto-cancel-interval:PT1H}")
+    public void autoCancelOverdue() {
+        exclusive("auto-cancel-overdue", () -> {
+            int cancelled = fulfilment.autoCancelOverdue();
+            if (cancelled > 0) {
+                log.info("Cancelled the unshipped part of {} overdue seller orders", cancelled);
+            }
+        });
+    }
+
     private void reconcilePendingPayments() {
         // Payments are created as CREATED; 'PENDING' is not a marketplace_payments status.
         List<UUID> pending = jdbc.queryForList("SELECT order_id FROM marketplace_payments WHERE status IN "
@@ -128,6 +150,7 @@ public class MarketplaceJobs {
     public void transfers() {
         exclusive("transfers", lifecycle::processPendingTransfers);
         exclusive("uncertain-refunds", lifecycle::retryUncertainRefunds);
+        exclusive("uncertain-reversals", lifecycle::retryUncertainReversals);
     }
 
     /** Held earnings → available after delivery + hold, then payout resolution. */
@@ -137,6 +160,21 @@ public class MarketplaceJobs {
             int released = lifecycle.releaseDueEarnings();
             if (released > 0) {
                 log.info("Released earnings for {} seller orders", released);
+            }
+        });
+    }
+
+    /**
+     * Balance sweep: each seller's positive available balance that no per-order transfer will pay
+     * (at least the market's {@code min_payout_amount_minor}) is reserved and transferred.
+     */
+    @Scheduled(fixedDelayString = "${diasporum.shop.jobs.balance-sweep-interval:PT1H}")
+    public void sweepBalances() {
+        exclusive("balance-sweep", () -> {
+            int created = sweeps.sweepBalances();
+            int sent = sweeps.processSweeps();
+            if (created > 0 || sent > 0) {
+                log.info("Created {} and sent {} seller balance payouts", created, sent);
             }
         });
     }

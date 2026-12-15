@@ -26,9 +26,11 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>Flow: the buyer opens a case on one of their seller orders (NEEDS_RESPONSE); the seller
  * answers once (UNDER_REVIEW); a marketplace moderator for the order's market resolves it with a
  * refund through {@link OrderLifecycleService#refundSellerOrder} or declines it (CLOSED). The buyer
- * may withdraw while it is open. A case can be opened only while the seller's earnings for that
- * order are still held, and an open case keeps them held (see
- * {@link OrderLifecycleService#releaseDueEarnings}), so a refund never has to claw back a payout.
+ * may withdraw while it is open. A case can be opened until the order is delivered and then for
+ * {@code diasporum.shop.fulfilment.case-window} after delivery, whether or not the seller's earnings
+ * were released meanwhile. An open case keeps unreleased earnings held (see
+ * {@link OrderLifecycleService#releaseDueEarnings}); after release, its refund is taken back from the
+ * seller (transfer reversal, or a receivable netted from later payouts).
  */
 @Service
 public class BuyerCaseService {
@@ -37,6 +39,11 @@ public class BuyerCaseService {
     /** Days the seller has to answer before the case is reviewed without their response. */
     static final int SELLER_RESPONSE_DAYS = 3;
     private static final Set<String> CLOSED_ORDER_STATUSES = Set.of("PAYMENT_PENDING", "CANCELLED", "REFUNDED");
+    /**
+     * Seller order {@code so} is inside the case window: not delivered yet, or delivered less than the
+     * configured window ago (bind the window in seconds).
+     */
+    static final String CASE_WINDOW_OPEN = "(so.delivered_at IS NULL OR so.delivered_at+make_interval(secs=>?)>now())";
 
     private static final String VIEW_SQL = "SELECT d.id,so.order_id,d.seller_order_id,so.seller_order_number,so.shop_id,"
             + "s.name AS shop_name,d.reason_code,d.buyer_statement,d.seller_response,d.seller_responded_at,"
@@ -51,9 +58,11 @@ public class BuyerCaseService {
     private final OrderLifecycleService lifecycle;
     private final SellerAccessPolicy policy;
     private final MarketplaceAdminService admin;
+    private final ShopProperties properties;
 
     public BuyerCaseService(ShopSupport support, OrderLifecycleService lifecycle, SellerAccessPolicy policy,
-            MarketplaceAdminService admin) {
+            MarketplaceAdminService admin, ShopProperties properties) {
+        this.properties = properties;
         this.jdbc = support.jdbc();
         this.support = support;
         this.lifecycle = lifecycle;
@@ -73,13 +82,13 @@ public class BuyerCaseService {
         if (text == null || text.length() > 5000) {
             throw badRequest("INVALID_CASE_STATEMENT");
         }
-        Object[] so = jdbc.query("SELECT so.order_id,so.status,so.refund_status,so.funds_released_at IS NOT NULL,"
+        Object[] so = jdbc.query("SELECT so.order_id,so.status,so.refund_status,NOT " + CASE_WINDOW_OPEN + ","
                 + "so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor+so.tax_amount_minor"
                 + "-so.refunded_amount_minor,so.currency_code::text,so.shop_id FROM seller_orders so "
                 + "JOIN orders o ON o.id=so.order_id WHERE so.id=? AND o.customer_user_id=? FOR UPDATE OF so",
                 rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                         rs.getBoolean(4), rs.getLong(5), rs.getString(6).trim(), rs.getObject(7, UUID.class)} : null,
-                sellerOrderId, actor);
+                (double) properties.fulfilment().caseWindow().toSeconds(), sellerOrderId, actor);
         if (so == null) {
             throw notFound("SELLER_ORDER_NOT_FOUND");
         }

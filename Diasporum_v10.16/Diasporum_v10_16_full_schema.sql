@@ -2892,13 +2892,17 @@ CREATE FUNCTION public.validate_collection_route_activation() RETURNS trigger
 DECLARE a record;
 BEGIN
     IF NOT NEW.is_active THEN RETURN NEW; END IF;
-    SELECT provider_key, merchant_country_id, status INTO a FROM payment_provider_accounts WHERE id = NEW.provider_account_id;
+    SELECT provider_key, merchant_country_id, status, settlement_currencies INTO a
+        FROM payment_provider_accounts WHERE id = NEW.provider_account_id;
     IF a.status <> 'ACTIVE' THEN
         RAISE EXCEPTION 'ROUTE_PROVIDER_ACCOUNT_NOT_ACTIVE' USING ERRCODE = '23514';
     END IF;
     IF NOT payment_capability_enabled(a.provider_key, 'COLLECT_PAYMENT', a.merchant_country_id,
             COALESCE(NEW.buyer_country_id, NEW.market_country_id), NEW.currency_code, NEW.payment_method) THEN
         RAISE EXCEPTION 'ROUTE_CAPABILITY_NOT_ENABLED' USING ERRCODE = '23514';
+    END IF;
+    IF a.settlement_currencies IS NOT NULL AND NOT (NEW.currency_code = ANY (a.settlement_currencies)) THEN
+        RAISE EXCEPTION 'ROUTE_SETTLEMENT_CURRENCY_NOT_SUPPORTED' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END $$;
@@ -6375,6 +6379,7 @@ CREATE TABLE public.checkout_sessions (
     expires_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    payer_country_id uuid,
     CONSTRAINT checkout_sessions_check CHECK ((discount_amount_minor <= subtotal_amount_minor)),
     CONSTRAINT checkout_sessions_check1 CHECK ((total_amount_minor = (((subtotal_amount_minor + shipping_amount_minor) - discount_amount_minor) + tax_amount_minor))),
     CONSTRAINT checkout_sessions_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
@@ -6385,6 +6390,13 @@ CREATE TABLE public.checkout_sessions (
     CONSTRAINT checkout_sessions_tax_amount_minor_check CHECK ((tax_amount_minor >= 0)),
     CONSTRAINT checkout_sessions_total_amount_minor_check CHECK ((total_amount_minor >= 0))
 );
+
+
+--
+-- Name: COLUMN checkout_sessions.payer_country_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.checkout_sessions.payer_country_id IS 'Country the buyer pays from (payment routing); may differ from the delivery country. NULL = delivery country (pre-V89).';
 
 
 --
@@ -7979,8 +7991,10 @@ CREATE TABLE public.marketplace_chargeback_allocations (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     resolved_at timestamp with time zone,
+    transfer_reversal_amount_minor bigint,
     CONSTRAINT ck_marketplace_chargeback_allocations_resolved CHECK (((status = 'HELD'::text) = (resolved_at IS NULL))),
-    CONSTRAINT marketplace_chargeback_allocatio_transfer_reversal_status_check CHECK ((transfer_reversal_status = ANY (ARRAY['NOT_REQUIRED'::text, 'SUCCEEDED'::text, 'FAILED'::text]))),
+    CONSTRAINT ck_marketplace_chargeback_allocations_reversal_status CHECK ((transfer_reversal_status = ANY (ARRAY['NOT_REQUIRED'::text, 'PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text]))),
+    CONSTRAINT marketplace_chargeback_alloc_transfer_reversal_amount_min_check CHECK (((transfer_reversal_amount_minor IS NULL) OR (transfer_reversal_amount_minor > 0))),
     CONSTRAINT marketplace_chargeback_allocations_allocated_amount_minor_check CHECK ((allocated_amount_minor >= 0)),
     CONSTRAINT marketplace_chargeback_allocations_check CHECK (((seller_share_minor >= 0) AND (seller_share_minor <= allocated_amount_minor))),
     CONSTRAINT marketplace_chargeback_allocations_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
@@ -8073,9 +8087,11 @@ CREATE TABLE public.marketplace_country_settings (
     auto_confirm_delivery_days integer DEFAULT 30 NOT NULL,
     min_payout_amount_minor bigint DEFAULT 0 NOT NULL,
     untracked_auto_confirm_days integer DEFAULT 45 NOT NULL,
+    tax_liable_party text,
     CONSTRAINT ck_mcs_auto_confirm_days CHECK (((auto_confirm_delivery_days >= 1) AND (auto_confirm_delivery_days <= 180))),
     CONSTRAINT ck_mcs_min_payout CHECK ((min_payout_amount_minor >= 0)),
     CONSTRAINT ck_mcs_payout_hold_days CHECK (((payout_hold_days >= 0) AND (payout_hold_days <= 120))),
+    CONSTRAINT ck_mcs_tax_liable_party CHECK (((tax_liable_party IS NULL) OR (tax_liable_party = ANY (ARRAY['PLATFORM'::text, 'SELLER'::text])))),
     CONSTRAINT ck_mcs_untracked_auto_confirm_days CHECK ((((untracked_auto_confirm_days >= 1) AND (untracked_auto_confirm_days <= 365)) AND (untracked_auto_confirm_days >= auto_confirm_delivery_days))),
     CONSTRAINT marketplace_country_settings_check CHECK (((NOT buyer_checkout_enabled) OR ((market_status = 'ACTIVE'::text) AND shipping_enabled AND tax_enabled))),
     CONSTRAINT marketplace_country_settings_check1 CHECK (((NOT seller_onboarding_enabled) OR (market_status = 'ACTIVE'::text))),
@@ -8116,6 +8132,13 @@ COMMENT ON COLUMN public.marketplace_country_settings.untracked_auto_confirm_day
 
 
 --
+-- Name: COLUMN marketplace_country_settings.tax_liable_party; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.marketplace_country_settings.tax_liable_party IS 'PLATFORM or SELLER owes the tax collected in this market; NULL = PLATFORM when the market tax provider records transactions for the platform (Stripe Tax), SELLER otherwise.';
+
+
+--
 -- Name: marketplace_disputes; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -8141,7 +8164,10 @@ CREATE TABLE public.marketplace_disputes (
     resolved_by_user_id uuid,
     resolution_note text,
     refund_id uuid,
+    provider_fee_minor bigint,
+    provider_fee_currency_code character(3),
     CONSTRAINT ck_marketplace_disputes_buyer_case CHECK (((dispute_type <> 'BUYER_SELLER_CASE'::text) OR ((seller_order_id IS NOT NULL) AND (opened_by_user_id IS NOT NULL) AND (buyer_statement IS NOT NULL) AND (reason_code = ANY (ARRAY['NOT_RECEIVED'::text, 'NOT_AS_DESCRIBED'::text, 'DAMAGED'::text, 'RETURN_REFUSED'::text, 'OTHER'::text]))))),
+    CONSTRAINT ck_marketplace_disputes_provider_fee CHECK ((((provider_fee_minor IS NULL) = (provider_fee_currency_code IS NULL)) AND ((provider_fee_currency_code IS NULL) OR (provider_fee_currency_code ~ '^[A-Z]{3}$'::text)))),
     CONSTRAINT ck_marketplace_disputes_resolution CHECK (((dispute_type <> 'BUYER_SELLER_CASE'::text) OR (status <> 'CLOSED'::text) OR ((resolved_at IS NOT NULL) AND (resolution = ANY (ARRAY['REFUNDED'::text, 'DECLINED'::text, 'WITHDRAWN'::text])) AND ((resolution <> 'REFUNDED'::text) OR (refund_id IS NOT NULL))))),
     CONSTRAINT ck_marketplace_disputes_seller_response CHECK (((seller_response IS NULL) = (seller_responded_at IS NULL))),
     CONSTRAINT ck_marketplace_disputes_text_lengths CHECK ((((buyer_statement IS NULL) OR ((length(buyer_statement) >= 1) AND (length(buyer_statement) <= 5000))) AND ((seller_response IS NULL) OR ((length(seller_response) >= 1) AND (length(seller_response) <= 5000))) AND ((resolution_note IS NULL) OR (length(resolution_note) <= 2000)))),
@@ -8164,6 +8190,13 @@ COMMENT ON COLUMN public.marketplace_disputes.evidence_due_at IS 'Chargeback: pr
 --
 
 COMMENT ON COLUMN public.marketplace_disputes.resolution IS 'BUYER_SELLER_CASE: REFUNDED | DECLINED | WITHDRAWN once CLOSED. Chargebacks: provider outcome text.';
+
+
+--
+-- Name: COLUMN marketplace_disputes.provider_fee_minor; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.marketplace_disputes.provider_fee_minor IS 'Net dispute fee the provider reported (its balance transactions), in provider_fee_currency_code. Booked to PLATFORM.DISPUTE_FEES when it is in the payment currency (the ledger books no FX).';
 
 
 --
@@ -8235,7 +8268,7 @@ CREATE TABLE public.marketplace_ledger_transactions (
     adjustment_reason text,
     seller_id uuid,
     marketplace_payout_id uuid,
-    CONSTRAINT ck_marketplace_ledger_event_type CHECK ((event_type = ANY (ARRAY['ORDER_PAYMENT'::text, 'SELLER_ORDER_SPLIT'::text, 'REFUND'::text, 'REFUND_FAILED'::text, 'LATE_PAYMENT_REFUND'::text, 'EARNINGS_RELEASE'::text, 'PAYOUT_RESERVATION'::text, 'PAYOUT_RESERVATION_RELEASE'::text, 'SELLER_TRANSFER'::text, 'PAYOUT_COMPLETED'::text, 'TRANSFER_REVERSAL'::text, 'DISPUTE_OPENED'::text, 'DISPUTE_WON'::text, 'DISPUTE_LOST'::text, 'PROVIDER_FEE'::text, 'FX_CONVERSION'::text, 'MANUAL_ADJUSTMENT'::text, 'SHIPPING_LABEL'::text, 'CHARGEBACK_HOLD'::text, 'CHARGEBACK_HOLD_RETURNED'::text]))),
+    CONSTRAINT ck_marketplace_ledger_event_type CHECK ((event_type = ANY (ARRAY['ORDER_PAYMENT'::text, 'SELLER_ORDER_SPLIT'::text, 'REFUND'::text, 'REFUND_FAILED'::text, 'LATE_PAYMENT_REFUND'::text, 'EARNINGS_RELEASE'::text, 'PAYOUT_RESERVATION'::text, 'PAYOUT_RESERVATION_RELEASE'::text, 'SELLER_TRANSFER'::text, 'PAYOUT_COMPLETED'::text, 'TRANSFER_REVERSAL'::text, 'DISPUTE_OPENED'::text, 'DISPUTE_WON'::text, 'DISPUTE_LOST'::text, 'PROVIDER_FEE'::text, 'FX_CONVERSION'::text, 'MANUAL_ADJUSTMENT'::text, 'SHIPPING_LABEL'::text, 'CHARGEBACK_HOLD'::text, 'CHARGEBACK_HOLD_RETURNED'::text, 'DISPUTE_FEE'::text]))),
     CONSTRAINT ck_marketplace_ledger_manual_adjustment CHECK (((event_type <> 'MANUAL_ADJUSTMENT'::text) OR ((actor_user_id IS NOT NULL) AND (length(TRIM(BOTH FROM adjustment_reason)) >= 10)))),
     CONSTRAINT ck_marketplace_ledger_tx_reference CHECK ((num_nonnulls(order_id, seller_order_id, payment_id, seller_id, marketplace_payout_id) >= 1)),
     CONSTRAINT marketplace_ledger_transactions_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
@@ -8421,12 +8454,26 @@ CREATE TABLE public.marketplace_payouts (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     completed_at timestamp with time zone,
+    payout_type text DEFAULT 'SELLER_ORDER'::text NOT NULL,
+    seller_payment_account_id uuid,
+    reversed_amount_minor bigint DEFAULT 0 NOT NULL,
+    settlement_reference text,
+    settlement_note text,
+    settled_by_user_id uuid,
+    settled_at timestamp with time zone,
+    CONSTRAINT ck_marketplace_payouts_manual_routed CHECK (((status <> 'AWAITING_MANUAL_PAYMENT'::text) OR ((provider_key = 'MANUAL_PAYOUT'::text) AND (payee_payout_account_id IS NOT NULL) AND (payout_route_id IS NOT NULL) AND (settlement_funding_route_id IS NOT NULL)))),
+    CONSTRAINT ck_marketplace_payouts_manual_settled CHECK (((provider_key IS DISTINCT FROM 'MANUAL_PAYOUT'::text) OR (status <> 'SUCCEEDED'::text) OR ((settlement_reference IS NOT NULL) AND (settled_at IS NOT NULL)))),
+    CONSTRAINT ck_marketplace_payouts_reversed CHECK (((reversed_amount_minor >= 0) AND (reversed_amount_minor <= amount_minor))),
+    CONSTRAINT ck_marketplace_payouts_status CHECK ((status = ANY (ARRAY['BLOCKED'::text, 'PENDING'::text, 'AWAITING_MANUAL_PAYMENT'::text, 'PROCESSING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'CANCELLED'::text, 'REVERSED'::text]))),
+    CONSTRAINT ck_marketplace_payouts_sweep_account CHECK (((payout_type <> 'BALANCE_SWEEP'::text) OR ((status <> 'BLOCKED'::text) AND ((seller_payment_account_id IS NOT NULL) OR (provider_key = 'MANUAL_PAYOUT'::text))))),
+    CONSTRAINT ck_marketplace_payouts_type CHECK ((payout_type = ANY (ARRAY['SELLER_ORDER'::text, 'BALANCE_SWEEP'::text]))),
     CONSTRAINT marketplace_payouts_amount_minor_check CHECK ((amount_minor > 0)),
     CONSTRAINT marketplace_payouts_attempt_count_check CHECK ((attempt_count >= 0)),
     CONSTRAINT marketplace_payouts_check CHECK (((status <> 'BLOCKED'::text) OR (blocked_reason IS NOT NULL))),
     CONSTRAINT marketplace_payouts_check1 CHECK (((status <> ALL (ARRAY['PENDING'::text, 'PROCESSING'::text, 'SUCCEEDED'::text])) OR ((payee_payout_account_id IS NOT NULL) AND (provider_key IS NOT NULL) AND (payout_route_id IS NOT NULL) AND (settlement_funding_route_id IS NOT NULL)))),
     CONSTRAINT marketplace_payouts_check2 CHECK (((status <> 'SUCCEEDED'::text) OR ((completed_at IS NOT NULL) AND (provider_payout_id IS NOT NULL)))),
-    CONSTRAINT marketplace_payouts_status_check CHECK ((status = ANY (ARRAY['BLOCKED'::text, 'PENDING'::text, 'PROCESSING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'CANCELLED'::text, 'REVERSED'::text])))
+    CONSTRAINT marketplace_payouts_settlement_note_check CHECK (((settlement_note IS NULL) OR (length(settlement_note) <= 1000))),
+    CONSTRAINT marketplace_payouts_settlement_reference_check CHECK (((settlement_reference IS NULL) OR ((length(TRIM(BOTH FROM settlement_reference)) >= 3) AND (length(TRIM(BOTH FROM settlement_reference)) <= 120))))
 );
 
 
@@ -8434,7 +8481,28 @@ CREATE TABLE public.marketplace_payouts (
 -- Name: TABLE marketplace_payouts; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.marketplace_payouts IS 'Seller payouts on rails other than same-provider connected-account transfers (seller_transfers). BLOCKED rows make releasable earnings with no compliant route visible to sellers and admins.';
+COMMENT ON TABLE public.marketplace_payouts IS 'Seller payouts that are not per-order same-provider transfers (seller_transfers): SELLER_ORDER rows are releasable earnings on other rails (BLOCKED when no compliant route exists); BALANCE_SWEEP rows pay the positive available balance no per-order transfer will pay.';
+
+
+--
+-- Name: COLUMN marketplace_payouts.payout_type; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.marketplace_payouts.payout_type IS 'SELLER_ORDER: one seller order''s earnings (idempotency_key seller-order:<id>). BALANCE_SWEEP: the seller''s sweepable SELLER.PAYABLE balance in currency_code, paid by a transfer without source_transaction.';
+
+
+--
+-- Name: COLUMN marketplace_payouts.settlement_reference; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.marketplace_payouts.settlement_reference IS 'Manual rail: the bank / mobile-money reference finance staff recorded when marking the payout paid.';
+
+
+--
+-- Name: COLUMN marketplace_payouts.settlement_note; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.marketplace_payouts.settlement_note IS 'Manual rail: proof note when paid, or the failure reason when marked failed.';
 
 
 --
@@ -8493,13 +8561,17 @@ CREATE TABLE public.marketplace_refunds (
     seller_share_minor bigint,
     failure_code text,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    transfer_reversal_amount_minor bigint,
+    tax_share_minor bigint DEFAULT 0 NOT NULL,
     CONSTRAINT ck_marketplace_refunds_item_needs_seller_order CHECK (((order_item_id IS NULL) OR (seller_order_id IS NOT NULL))),
-    CONSTRAINT ck_marketplace_refunds_shares CHECK (((seller_share_minor IS NULL) OR ((seller_share_minor + commission_reversal_minor) = amount_minor))),
+    CONSTRAINT ck_marketplace_refunds_shares CHECK (((seller_share_minor IS NULL) OR (((seller_share_minor + commission_reversal_minor) + tax_share_minor) = amount_minor))),
+    CONSTRAINT ck_marketplace_refunds_tax_share CHECK ((tax_share_minor >= 0)),
     CONSTRAINT marketplace_refunds_amount_minor_check CHECK ((amount_minor > 0)),
     CONSTRAINT marketplace_refunds_commission_reversal_minor_check CHECK ((commission_reversal_minor >= 0)),
     CONSTRAINT marketplace_refunds_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT marketplace_refunds_seller_share_minor_check CHECK (((seller_share_minor IS NULL) OR (seller_share_minor >= 0))),
     CONSTRAINT marketplace_refunds_status_check CHECK ((status = ANY (ARRAY['REQUESTED'::text, 'PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'CANCELLED'::text]))),
+    CONSTRAINT marketplace_refunds_transfer_reversal_amount_minor_check CHECK (((transfer_reversal_amount_minor IS NULL) OR (transfer_reversal_amount_minor > 0))),
     CONSTRAINT marketplace_refunds_transfer_reversal_status_check CHECK (((transfer_reversal_status IS NULL) OR (transfer_reversal_status = ANY (ARRAY['NOT_REQUIRED'::text, 'PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text]))))
 );
 
@@ -9174,6 +9246,8 @@ CREATE TABLE public.order_items (
     tax_amount_minor bigint DEFAULT 0 NOT NULL,
     line_total_minor bigint NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    cancelled_quantity integer DEFAULT 0 NOT NULL,
+    CONSTRAINT ck_order_items_cancelled_quantity CHECK (((cancelled_quantity >= 0) AND (cancelled_quantity <= quantity))),
     CONSTRAINT order_items_check CHECK ((discount_amount_minor <= (unit_price_minor * quantity))),
     CONSTRAINT order_items_check1 CHECK ((line_total_minor = (((unit_price_minor * quantity) - discount_amount_minor) + tax_amount_minor))),
     CONSTRAINT order_items_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
@@ -9183,6 +9257,13 @@ CREATE TABLE public.order_items (
     CONSTRAINT order_items_tax_amount_minor_check CHECK ((tax_amount_minor >= 0)),
     CONSTRAINT order_items_unit_price_minor_check CHECK ((unit_price_minor >= 0))
 );
+
+
+--
+-- Name: COLUMN order_items.cancelled_quantity; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.order_items.cancelled_quantity IS 'Units cancelled and refunded before dispatch; they are no longer shipped, returned or counted as unshipped.';
 
 
 --
@@ -9281,6 +9362,37 @@ CREATE TABLE public.password_reset_tokens (
 
 
 --
+-- Name: payee_manual_payout_details; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.payee_manual_payout_details (
+    payout_account_id uuid NOT NULL,
+    bank_name text,
+    account_holder_name text NOT NULL,
+    account_number_encrypted text,
+    account_number_last4 text,
+    mobile_money_number_encrypted text,
+    mobile_money_last4 text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_manual_payout_details_destination CHECK (((account_number_encrypted IS NOT NULL) OR (mobile_money_number_encrypted IS NOT NULL))),
+    CONSTRAINT ck_manual_payout_details_last4 CHECK ((((account_number_encrypted IS NULL) = (account_number_last4 IS NULL)) AND ((mobile_money_number_encrypted IS NULL) = (mobile_money_last4 IS NULL)))),
+    CONSTRAINT payee_manual_payout_details_account_holder_name_check CHECK (((length(TRIM(BOTH FROM account_holder_name)) >= 2) AND (length(TRIM(BOTH FROM account_holder_name)) <= 140))),
+    CONSTRAINT payee_manual_payout_details_account_number_encrypted_check CHECK (((account_number_encrypted IS NULL) OR (account_number_encrypted ~~ 'v1:%'::text))),
+    CONSTRAINT payee_manual_payout_details_account_number_last4_check CHECK (((account_number_last4 IS NULL) OR (account_number_last4 ~ '^[A-Z0-9]{1,4}$'::text))),
+    CONSTRAINT payee_manual_payout_details_bank_name_check CHECK (((bank_name IS NULL) OR ((length(TRIM(BOTH FROM bank_name)) >= 2) AND (length(TRIM(BOTH FROM bank_name)) <= 120)))),
+    CONSTRAINT payee_manual_payout_details_mobile_money_last4_check CHECK (((mobile_money_last4 IS NULL) OR (mobile_money_last4 ~ '^[0-9]{1,4}$'::text))),
+    CONSTRAINT payee_manual_payout_details_mobile_money_number_encrypted_check CHECK (((mobile_money_number_encrypted IS NULL) OR (mobile_money_number_encrypted ~~ 'v1:%'::text)))
+);
+
+
+--
+-- Name: TABLE payee_manual_payout_details; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.payee_manual_payout_details IS 'Bank / mobile-money details of a MANUAL_PAYOUT payee payout account. Numbers are AES-256-GCM encrypted ("v1:" format, PAYOUT_DATA_ENCRYPTION_KEY); only the last four characters are kept in clear for masked display. Rows are immutable: changed details are a new payout account, verified again.';
+
+
+--
 -- Name: payee_payout_account_events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -9363,7 +9475,9 @@ CREATE TABLE public.payment_provider_accounts (
     compliance_reference text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    settlement_currencies character(3)[],
     CONSTRAINT ck_provider_account_active_requires_approval CHECK (((status <> 'ACTIVE'::text) OR ((compliance_approved_at IS NOT NULL) AND (compliance_reference IS NOT NULL)))),
+    CONSTRAINT ck_provider_account_settlement_currencies CHECK (((settlement_currencies IS NULL) OR (((cardinality(settlement_currencies) >= 1) AND (cardinality(settlement_currencies) <= 50)) AND (array_to_string(settlement_currencies, ','::text) ~ '^[A-Z]{3}(,[A-Z]{3})*$'::text)))),
     CONSTRAINT payment_provider_accounts_account_label_check CHECK ((account_label ~ '^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$'::text)),
     CONSTRAINT payment_provider_accounts_environment_check CHECK ((environment = ANY (ARRAY['TEST'::text, 'LIVE'::text]))),
     CONSTRAINT payment_provider_accounts_non_secret_config_check CHECK ((jsonb_typeof(non_secret_config) = 'object'::text)),
@@ -9377,6 +9491,13 @@ CREATE TABLE public.payment_provider_accounts (
 --
 
 COMMENT ON TABLE public.payment_provider_accounts IS 'Diasporum''s own merchant/platform accounts with providers. merchant_country = the legal entity''s country. secret_reference names the config key / secret-manager entry; the secret itself is never stored here.';
+
+
+--
+-- Name: COLUMN payment_provider_accounts.settlement_currencies; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.payment_provider_accounts.settlement_currencies IS 'Currencies this account settles without FX. NULL = undeclared (legacy, unchecked). A collection route can only be activated in a declared currency.';
 
 
 --
@@ -10335,9 +10456,16 @@ CREATE TABLE public.seller_orders (
     refunded_amount_minor bigint DEFAULT 0 NOT NULL,
     funds_release_eligible_at timestamp with time zone,
     funds_released_at timestamp with time zone,
-    CONSTRAINT ck_seller_orders_net_plus_commission CHECK (((seller_net_amount_minor + commission_amount_minor) = (((subtotal_amount_minor + shipping_amount_minor) - discount_amount_minor) + tax_amount_minor))),
+    ship_by_at timestamp with time zone,
+    tax_liable_party text DEFAULT 'SELLER'::text NOT NULL,
+    CONSTRAINT ck_seller_orders_net_plus_commission CHECK ((((seller_net_amount_minor + commission_amount_minor) +
+CASE
+    WHEN (tax_liable_party = 'PLATFORM'::text) THEN tax_amount_minor
+    ELSE (0)::bigint
+END) = (((subtotal_amount_minor + shipping_amount_minor) - discount_amount_minor) + tax_amount_minor))),
     CONSTRAINT ck_seller_orders_refund_status CHECK ((refund_status = ANY (ARRAY['NONE'::text, 'PARTIALLY_REFUNDED'::text, 'REFUNDED'::text]))),
     CONSTRAINT ck_seller_orders_refunded_amount CHECK (((refunded_amount_minor >= 0) AND (refunded_amount_minor <= (((subtotal_amount_minor + shipping_amount_minor) - discount_amount_minor) + tax_amount_minor)))),
+    CONSTRAINT ck_seller_orders_tax_liable_party CHECK ((tax_liable_party = ANY (ARRAY['PLATFORM'::text, 'SELLER'::text]))),
     CONSTRAINT seller_orders_check CHECK ((seller_net_amount_minor <= (((subtotal_amount_minor + shipping_amount_minor) - discount_amount_minor) + tax_amount_minor))),
     CONSTRAINT seller_orders_commission_amount_minor_check CHECK ((commission_amount_minor >= 0)),
     CONSTRAINT seller_orders_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
@@ -10363,6 +10491,20 @@ COMMENT ON TABLE public.seller_orders IS 'Independent seller/shop fulfilment ord
 --
 
 COMMENT ON COLUMN public.seller_orders.funds_released_at IS 'When the seller''s earnings moved SELLER.PENDING → SELLER.PAYABLE. Pre-V42 orders were paid immediately and are back-filled as released.';
+
+
+--
+-- Name: COLUMN seller_orders.ship_by_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.seller_orders.ship_by_at IS 'Dispatch deadline: paid time + shop max handling days + grace. Past it the buyer may cancel the undispatched items; diasporum.shop.fulfilment.auto-cancel-after-ship-by later cancels them automatically.';
+
+
+--
+-- Name: COLUMN seller_orders.tax_liable_party; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.seller_orders.tax_liable_party IS 'Liability for tax_amount_minor, snapshotted from the market at checkout. PLATFORM: the tax is excluded from seller_net_amount_minor and booked to PLATFORM.TAX_PAYABLE.';
 
 
 --
@@ -13678,11 +13820,27 @@ ALTER TABLE ONLY public.checkout_sessions
 
 
 --
+-- Name: marketplace_payment_corridors ck_corridor_no_fx; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.marketplace_payment_corridors
+    ADD CONSTRAINT ck_corridor_no_fx CHECK (((NOT is_active) OR (settlement_currency = transaction_currency))) NOT VALID;
+
+
+--
 -- Name: featured_items ck_featured_items_editorial_only; Type: CHECK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE public.featured_items
     ADD CONSTRAINT ck_featured_items_editorial_only CHECK ((feature_kind = 'EDITORIAL'::public.featured_item_kind)) NOT VALID;
+
+
+--
+-- Name: marketplace_commission_rules ck_marketplace_commission_rules_fee_currency; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.marketplace_commission_rules
+    ADD CONSTRAINT ck_marketplace_commission_rules_fee_currency CHECK (((fixed_fee_minor IS NULL) OR (currency_code IS NOT NULL) OR (status = 'INACTIVE'::text))) NOT VALID;
 
 
 --
@@ -15067,6 +15225,14 @@ ALTER TABLE ONLY public.password_reset_tokens
 
 ALTER TABLE ONLY public.password_reset_tokens
     ADD CONSTRAINT password_reset_tokens_token_hash_key UNIQUE (token_hash);
+
+
+--
+-- Name: payee_manual_payout_details payee_manual_payout_details_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.payee_manual_payout_details
+    ADD CONSTRAINT payee_manual_payout_details_pkey PRIMARY KEY (payout_account_id);
 
 
 --
@@ -17659,6 +17825,13 @@ CREATE INDEX ix_checkout_sessions_expiry ON public.checkout_sessions USING btree
 
 
 --
+-- Name: ix_checkout_sessions_payer_country; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_checkout_sessions_payer_country ON public.checkout_sessions USING btree (payer_country_id) WHERE (payer_country_id IS NOT NULL);
+
+
+--
 -- Name: ix_checkout_sessions_user_recent; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -18415,6 +18588,13 @@ CREATE INDEX ix_marketplace_chargeback_allocations_seller_order ON public.market
 
 
 --
+-- Name: ix_marketplace_chargeback_allocations_uncertain_reversal; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_marketplace_chargeback_allocations_uncertain_reversal ON public.marketplace_chargeback_allocations USING btree (resolved_at) WHERE (transfer_reversal_status = 'PENDING'::text);
+
+
+--
 -- Name: ix_marketplace_collection_routes_account; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -18688,6 +18868,13 @@ CREATE INDEX ix_marketplace_payouts_account ON public.marketplace_payouts USING 
 
 
 --
+-- Name: ix_marketplace_payouts_awaiting_manual; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_marketplace_payouts_awaiting_manual ON public.marketplace_payouts USING btree (created_at) WHERE (status = 'AWAITING_MANUAL_PAYMENT'::text);
+
+
+--
 -- Name: ix_marketplace_payouts_due; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -18713,6 +18900,13 @@ CREATE INDEX ix_marketplace_payouts_route ON public.marketplace_payouts USING bt
 --
 
 CREATE INDEX ix_marketplace_payouts_seller ON public.marketplace_payouts USING btree (marketplace_seller_id, created_at DESC);
+
+
+--
+-- Name: ix_marketplace_payouts_settled_by; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_marketplace_payouts_settled_by ON public.marketplace_payouts USING btree (settled_by_user_id) WHERE (settled_by_user_id IS NOT NULL);
 
 
 --
@@ -18748,6 +18942,13 @@ CREATE INDEX ix_marketplace_refunds_payment ON public.marketplace_refunds USING 
 --
 
 CREATE INDEX ix_marketplace_refunds_seller_order ON public.marketplace_refunds USING btree (seller_order_id) WHERE (seller_order_id IS NOT NULL);
+
+
+--
+-- Name: ix_marketplace_refunds_uncertain_reversal; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_marketplace_refunds_uncertain_reversal ON public.marketplace_refunds USING btree (created_at) WHERE ((transfer_reversal_status = 'PENDING'::text) AND (transfer_reversal_amount_minor IS NOT NULL));
 
 
 --
@@ -19644,6 +19845,13 @@ CREATE INDEX ix_seller_orders_release_due ON public.seller_orders USING btree (f
 --
 
 CREATE INDEX ix_seller_orders_seller_status ON public.seller_orders USING btree (seller_id, status, created_at DESC);
+
+
+--
+-- Name: ix_seller_orders_ship_by; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_seller_orders_ship_by ON public.seller_orders USING btree (ship_by_at) WHERE (status = ANY (ARRAY['PLACED'::text, 'ACCEPTED'::text, 'PROCESSING'::text, 'PARTIALLY_DISPATCHED'::text]));
 
 
 --
@@ -20960,6 +21168,13 @@ CREATE INDEX ix_wishlist_items_product ON public.wishlist_items USING btree (pro
 --
 
 CREATE INDEX ix_wishlists_user ON public.wishlists USING btree (user_id, created_at DESC);
+
+
+--
+-- Name: uq_marketplace_payouts_pending_sweep; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_marketplace_payouts_pending_sweep ON public.marketplace_payouts USING btree (marketplace_seller_id, currency_code) WHERE ((payout_type = 'BALANCE_SWEEP'::text) AND (status = ANY (ARRAY['PENDING'::text, 'AWAITING_MANUAL_PAYMENT'::text])));
 
 
 --
@@ -22570,6 +22785,13 @@ CREATE TRIGGER trg_notification_preferences_updated_at BEFORE UPDATE ON public.n
 --
 
 CREATE TRIGGER trg_order_items_currency BEFORE INSERT OR UPDATE OF currency_code, seller_order_id ON public.order_items FOR EACH ROW EXECUTE FUNCTION public.validate_marketplace_child_currency();
+
+
+--
+-- Name: payee_manual_payout_details trg_payee_manual_payout_details_immutable; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_payee_manual_payout_details_immutable BEFORE DELETE OR UPDATE ON public.payee_manual_payout_details FOR EACH ROW EXECUTE FUNCTION public.prevent_append_only_mutation();
 
 
 --
@@ -24220,6 +24442,14 @@ ALTER TABLE ONLY public.checkout_sessions
 
 ALTER TABLE ONLY public.checkout_sessions
     ADD CONSTRAINT checkout_sessions_market_country_id_fkey FOREIGN KEY (market_country_id) REFERENCES public.marketplace_country_settings(country_id) ON DELETE RESTRICT;
+
+
+--
+-- Name: checkout_sessions checkout_sessions_payer_country_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.checkout_sessions
+    ADD CONSTRAINT checkout_sessions_payer_country_id_fkey FOREIGN KEY (payer_country_id) REFERENCES public.countries(id) ON DELETE RESTRICT;
 
 
 --
@@ -25935,6 +26165,22 @@ ALTER TABLE ONLY public.marketplace_payouts
 
 
 --
+-- Name: marketplace_payouts marketplace_payouts_seller_payment_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.marketplace_payouts
+    ADD CONSTRAINT marketplace_payouts_seller_payment_account_id_fkey FOREIGN KEY (seller_payment_account_id) REFERENCES public.seller_payment_accounts(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: marketplace_payouts marketplace_payouts_settled_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.marketplace_payouts
+    ADD CONSTRAINT marketplace_payouts_settled_by_user_id_fkey FOREIGN KEY (settled_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
 -- Name: marketplace_payouts marketplace_payouts_settlement_funding_route_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -26524,6 +26770,14 @@ ALTER TABLE ONLY public.orders
 
 ALTER TABLE ONLY public.password_reset_tokens
     ADD CONSTRAINT password_reset_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: payee_manual_payout_details payee_manual_payout_details_payout_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.payee_manual_payout_details
+    ADD CONSTRAINT payee_manual_payout_details_payout_account_id_fkey FOREIGN KEY (payout_account_id) REFERENCES public.payee_payout_accounts(id) ON DELETE RESTRICT;
 
 
 --

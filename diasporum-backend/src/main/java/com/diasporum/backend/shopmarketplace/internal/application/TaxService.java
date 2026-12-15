@@ -36,6 +36,34 @@ public class TaxService {
                 Boolean.class, marketCountryId));
     }
 
+    /** The platform owes the collected tax: it is booked to PLATFORM.TAX_PAYABLE and filed by the platform. */
+    public static final String LIABLE_PLATFORM = "PLATFORM";
+    /** The seller owes the collected tax: it stays in the seller's net and the platform never files it. */
+    public static final String LIABLE_SELLER = "SELLER";
+
+    /**
+     * Who owes the tax of an order placed now in this market: the market's explicit
+     * {@code tax_liable_party}, else PLATFORM when the tax provider that calculated the checkout
+     * ({@code calculationProviderKey}, or the market's configured provider) files transactions in
+     * the platform's own account (Stripe Tax), SELLER otherwise (manual / no collection).
+     */
+    public String liableParty(UUID marketCountryId, String calculationProviderKey) {
+        String configured = jdbc.query("SELECT tax_liable_party FROM marketplace_country_settings WHERE country_id=?",
+                rs -> rs.next() ? rs.getString(1) : null, marketCountryId);
+        if (configured != null) {
+            return configured;
+        }
+        String providerKey = calculationProviderKey;
+        if (providerKey == null) {
+            Config config = config(marketCountryId);
+            providerKey = config == null ? null : config.providerKey();
+        }
+        String key = providerKey;
+        boolean platformFiles = key != null && providers.stream()
+                .anyMatch(p -> p.key().equals(key) && p.recordsTransactions());
+        return platformFiles ? LIABLE_PLATFORM : LIABLE_SELLER;
+    }
+
     private record Config(String providerKey, Map<String, Object> configuration) {
     }
 
@@ -102,7 +130,9 @@ public class TaxService {
      * Files committed calculations of paid orders as provider tax transactions (e.g. Stripe Tax),
      * so liability is reported to the provider, not only calculated. Each row is retried up to
      * {@code MAX_TRANSACTION_ATTEMPTS} times under a stable idempotency key; failures are kept on
-     * the row for operators. Refund-driven tax reversals are not filed yet.
+     * the row for operators. Only orders the platform is liable for are filed: the tax of a
+     * SELLER-liable order is the seller's to report, so filing it in the platform's account would
+     * declare it twice (refund reversals follow, as they only reverse filed transactions).
      */
     public int recordPaidTransactions() {
         List<TaxProvider> recording = providers.stream().filter(TaxProvider::recordsTransactions)
@@ -113,6 +143,9 @@ public class TaxService {
                     + "JOIN orders o ON o.id=tc.order_id WHERE tc.status='COMMITTED' AND tc.provider_transaction_id IS NULL "
                     + "AND tc.provider_key=? AND tc.transaction_attempts<? AND EXISTS(SELECT 1 FROM marketplace_payments mp "
                     + "WHERE mp.order_id=o.id AND mp.status IN ('SUCCEEDED','PARTIALLY_REFUNDED')) "
+                    + "AND EXISTS(SELECT 1 FROM seller_orders so WHERE so.order_id=o.id) "
+                    + "AND NOT EXISTS(SELECT 1 FROM seller_orders so WHERE so.order_id=o.id "
+                    + "AND so.tax_liable_party<>'" + LIABLE_PLATFORM + "') "
                     + "ORDER BY tc.committed_at LIMIT 50", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
                             rs.getString(2), rs.getString(3)}, provider.key(), MAX_TRANSACTION_ATTEMPTS)) {
                 UUID calculationId = (UUID) row[0];

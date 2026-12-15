@@ -56,6 +56,34 @@ public interface PaymentProvider {
 
     TransferResult reverseTransfer(String idempotencyKey, String transferId, long amountMinor);
 
+    /**
+     * Refund of {@code amountMinor} ISO minor units of {@code currency}. Adapters whose API uses
+     * another precision convert here (Stripe: {@code StripeAmounts}); an amount the provider cannot
+     * represent is a definite FAILED with AMOUNT_PRECISION_NOT_SUPPORTED, never a rounding.
+     */
+    default RefundResult refund(String idempotencyKey, String paymentIntentId, long amountMinor, String currency,
+            String reason) {
+        return refund(idempotencyKey, paymentIntentId, amountMinor, reason);
+    }
+
+    /** Transfer reversal of {@code amountMinor} ISO minor units of {@code currency}; see {@link #refund}. */
+    default TransferResult reverseTransfer(String idempotencyKey, String transferId, long amountMinor, String currency) {
+        return reverseTransfer(idempotencyKey, transferId, amountMinor);
+    }
+
+    /** An amount the provider reported (webhook, API answer) in ISO minor units of {@code currency}. */
+    default long fromProviderAmount(long providerAmount, String currency) {
+        return providerAmount;
+    }
+
+    /**
+     * The smallest step, in ISO minor units of {@code currency}, this provider can charge, refund or
+     * transfer (Stripe: 10 for three-decimal currencies, 100 for MGA); 1 = any amount.
+     */
+    default long amountQuantum(String currency) {
+        return 1;
+    }
+
     /** Verifies the provider signature before anything is persisted; throws on failure. */
     WebhookEvent verifyWebhook(String payload, String signatureHeader);
 

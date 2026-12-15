@@ -4,6 +4,7 @@ import com.diasporum.backend.security.DiasporumUserPrincipal;
 import com.diasporum.backend.shopmarketplace.internal.application.BuyerCaseService;
 import com.diasporum.backend.shopmarketplace.internal.application.CartService;
 import com.diasporum.backend.shopmarketplace.internal.application.CheckoutService;
+import com.diasporum.backend.shopmarketplace.internal.application.FulfilmentService;
 import com.diasporum.backend.shopmarketplace.internal.application.OrderService;
 import com.diasporum.backend.shopmarketplace.internal.application.OrderService.ReturnItemInput;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.AddressInput;
@@ -52,10 +53,12 @@ public class ShopBuyerController {
     private final CheckoutService checkout;
     private final OrderService orders;
     private final BuyerCaseService cases;
+    private final FulfilmentService fulfilment;
 
     public ShopBuyerController(CartService cart, CheckoutService checkout, OrderService orders,
-            BuyerCaseService cases) {
+            BuyerCaseService cases, FulfilmentService fulfilment) {
         this.cases = cases;
+        this.fulfilment = fulfilment;
         this.cart = cart;
         this.checkout = checkout;
         this.orders = orders;
@@ -164,7 +167,8 @@ public class ShopBuyerController {
             @PathVariable UUID sessionId,
             @RequestBody(required = false)
             com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PlaceOrderRequest body) {
-        return checkout.place(p.userId(), sessionId, body == null ? null : body.paymentOptionKey());
+        return checkout.place(p.userId(), sessionId, body == null ? null : body.paymentOptionKey(),
+                body == null ? null : body.payerCountry());
     }
 
     // ------------------------------------------------------------------ orders
@@ -215,6 +219,17 @@ public class ShopBuyerController {
     public OrderDetail confirmDelivery(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID sellerOrderId) {
         return orders.confirmDelivery(p.userId(), sellerOrderId);
+    }
+
+    /**
+     * Cancels what the seller has not dispatched once the seller order's ship-by date has passed
+     * ({@code canCancelUnshipped}); the buyer is refunded for it.
+     */
+    @PostMapping("/seller-orders/{sellerOrderId}/cancel")
+    public OrderDetail cancelUnshipped(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID sellerOrderId) {
+        fulfilment.buyerCancelUndispatched(p.userId(), sellerOrderId);
+        return orders.detail(p.userId(), orders.orderIdOf(sellerOrderId));
     }
 
     /** Opens a case with the marketplace about one seller order (while its earnings are still held). */

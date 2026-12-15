@@ -65,20 +65,22 @@ public class SellerService {
     private final SellerAccessPolicy policy;
     private final MarketService markets;
     private final BusinessAccountsApi businesses;
-    private final PaymentProvider payments;
+    private final ShopPaymentProviders providers;
     private final PaymentsApi paymentsApi;
     private final ShopProperties properties;
+    private final SellerPayability payability;
 
     public SellerService(ShopSupport support, SellerAccessPolicy policy, MarketService markets,
-            BusinessAccountsApi businesses, PaymentProvider payments, ShopProperties properties,
-            PaymentsApi paymentsApi) {
+            BusinessAccountsApi businesses, ShopPaymentProviders providers, ShopProperties properties,
+            PaymentsApi paymentsApi, SellerPayability payability) {
         this.paymentsApi = paymentsApi;
+        this.payability = payability;
         this.jdbc = support.jdbc();
         this.support = support;
         this.policy = policy;
         this.markets = markets;
         this.businesses = businesses;
-        this.payments = payments;
+        this.providers = providers;
         this.properties = properties;
     }
 
@@ -131,10 +133,14 @@ public class SellerService {
                 + "WHERE shop_id=? AND status='ACTIVE')", Boolean.class, firstShop.id(), firstShop.id()));
         steps.add(new OnboardingStep("SHIPPING", "Shipping & dispatch", firstShop == null ? "BLOCKED" : shipping ? "DONE" : "PENDING", null));
         PaymentAccount account = primary == null ? null : paymentAccount(primary.seller().id());
-        boolean paymentReady = account != null && account.chargesEnabled() && account.payoutsEnabled();
+        // A verified payout account on any live rail (connected account or manual payout) counts.
+        boolean paymentReady = primary != null && (account != null && account.chargesEnabled() && account.payoutsEnabled()
+                || payability.sellerPayable(primary.seller().id(), null));
         steps.add(new OnboardingStep("PAYMENTS", "Payment account", primary == null ? "BLOCKED"
-                : !payments.available() ? "BLOCKED" : paymentReady ? "DONE" : account == null ? "PENDING" : "ACTION_REQUIRED",
-                !payments.available() ? "Payment provider is not configured for this environment"
+                : paymentReady ? "DONE" : providers.available().isEmpty() ? "BLOCKED" : account == null ? "PENDING"
+                : "ACTION_REQUIRED",
+                paymentReady ? (account == null ? "Payout account verified" : account.onboardingStatus())
+                        : providers.available().isEmpty() ? "Payment provider is not configured for this environment"
                         : account == null ? null : account.onboardingStatus()));
         steps.add(new OnboardingStep("PUBLISH", "Shop review & publish", firstShop == null ? "BLOCKED"
                 : "ACTIVE".equals(firstShop.status()) ? "DONE" : "PENDING_REVIEW".equals(firstShop.status()) ? "PENDING"
@@ -286,7 +292,9 @@ public class SellerService {
         boolean returns = policies.stream().anyMatch(p -> "RETURNS".equals(p.policyType()));
         checks.add(new ReadinessCheck("RETURNS_POLICY", returns, returns ? "Return policy published" : "Publish a return policy"));
         PaymentAccount account = paymentAccount(seller.id());
-        boolean paymentReady = account != null && account.chargesEnabled() && account.payoutsEnabled();
+        // Counts a verified payout account on any live rail, including a manual payout account.
+        boolean paymentReady = account != null && account.chargesEnabled() && account.payoutsEnabled()
+                || payability.sellerPayable(seller.id(), null);
         checks.add(new ReadinessCheck("PAYMENT_ACCOUNT", paymentReady, paymentReady ? "Payments and payouts enabled"
                 : account == null ? "Complete payment onboarding" : "Payment account: " + account.onboardingStatus()));
         Market market = markets.market(shop.primaryMarketCountryId());
@@ -307,9 +315,29 @@ public class SellerService {
         if (description != null && description.length() > 5000) {
             throw badRequest("SHOP_DESCRIPTION_TOO_LONG");
         }
+        boolean material = Boolean.TRUE.equals(jdbc.queryForObject("SELECT name IS DISTINCT FROM ? OR "
+                + "description IS DISTINCT FROM ? FROM shops WHERE id=?", Boolean.class, shopName, trim(description), shopId));
         jdbc.update("UPDATE shops SET name=?,description=?,show_origin_town=COALESCE(CAST(? AS boolean),show_origin_town),"
                 + "updated_at=now() WHERE id=?", shopName, trim(description), showOriginTown, shopId);
+        if (material) {
+            requireReReview(shopId);
+        }
         return shopDetail(actor, shopId);
+    }
+
+    /**
+     * An approved shop whose public content (name, description, logo, cover, gallery) changed goes back
+     * through the review a new shop goes through, hidden from discovery until a moderator approves it
+     * (the data model holds a single content version, so the old text cannot stay live). A paused shop
+     * that had been approved loses its approval marker ({@code published_at}) so resuming it submits it
+     * for review instead of re-activating the unreviewed content. Under AUTO_APPROVE nothing changes.
+     */
+    private void requireReReview(UUID shopId) {
+        if (properties.autoApprove()) {
+            return;
+        }
+        jdbc.update("UPDATE shops SET status='PENDING_REVIEW',updated_at=now() WHERE id=? AND status='ACTIVE'", shopId);
+        jdbc.update("UPDATE shops SET published_at=NULL,updated_at=now() WHERE id=? AND status='PAUSED'", shopId);
     }
 
     @Transactional
@@ -333,7 +361,27 @@ public class SellerService {
                 support.requireMedia(mediaId, actor, "SHOP");
             }
         }
+        List<String> before = new ArrayList<>(jdbc.query("SELECT media_role::text || ':' || media_id::text || ':' || "
+                + "display_order::text FROM shop_media WHERE shop_id=?", (rs, i) -> rs.getString(1), shopId));
+        java.util.Collections.sort(before);
+        List<String> after = new ArrayList<>();
+        if (logo != null) {
+            after.add("LOGO:" + logo + ":0");
+        }
+        if (cover != null && !cover.equals(logo)) {
+            after.add("COVER:" + cover + ":0");
+        }
+        int position = 0;
+        for (UUID mediaId : galleryIds) {
+            if (!mediaId.equals(logo) && !mediaId.equals(cover)) {
+                after.add("GALLERY:" + mediaId + ":" + position++);
+            }
+        }
+        java.util.Collections.sort(after);
         jdbc.update("DELETE FROM shop_media WHERE shop_id=?", shopId);
+        if (!before.equals(after)) {
+            requireReReview(shopId);
+        }
         if (logo != null) {
             jdbc.update("INSERT INTO shop_media(shop_id,media_id,media_role,display_order) VALUES(?,?,'LOGO',0)", shopId, logo);
         }
@@ -441,7 +489,9 @@ public class SellerService {
         if (!missing.isEmpty()) {
             throw badRequest("SHOP_NOT_READY");
         }
-        boolean activate = "PAUSED".equals(shop.status()) || (properties.autoApprove() && "ACTIVE".equals(seller.status()));
+        // Resuming a paused shop skips review only while its approval still stands (see requireReReview).
+        boolean activate = ("PAUSED".equals(shop.status()) && shop.publishedAt() != null)
+                || (properties.autoApprove() && "ACTIVE".equals(seller.status()));
         jdbc.update("UPDATE shops SET status=?,published_at=COALESCE(published_at,CASE WHEN ?='ACTIVE' THEN now() END),"
                 + "updated_at=now() WHERE id=?", activate ? "ACTIVE" : "PENDING_REVIEW", activate ? "ACTIVE" : "PENDING_REVIEW",
                 shopId);
@@ -531,11 +581,11 @@ public class SellerService {
     public PaymentAccount paymentAccount(UUID sellerId) {
         return jdbc.query("SELECT id,seller_id,provider_key,account_type,onboarding_status,charges_enabled,payouts_enabled,"
                 + "details_submitted,requirements_due::text AS due,last_synced_at FROM seller_payment_accounts "
-                + "WHERE seller_id=? AND provider_key=?", (rs, i) -> new PaymentAccount(rs.getObject("id", UUID.class),
+                + "WHERE seller_id=? ORDER BY updated_at DESC,created_at DESC LIMIT 1", (rs, i) -> new PaymentAccount(rs.getObject("id", UUID.class),
                         rs.getObject("seller_id", UUID.class), rs.getString("provider_key"), rs.getString("account_type"),
                         rs.getString("onboarding_status"), rs.getBoolean("charges_enabled"), rs.getBoolean("payouts_enabled"),
                         rs.getBoolean("details_submitted"), ShopSupport.list(rs.getString("due")).stream().map(String::valueOf)
-                                .toList(), instant(rs, "last_synced_at")), sellerId, payments.key())
+                                .toList(), instant(rs, "last_synced_at")), sellerId)
                 .stream().findFirst().orElse(null);
     }
 
@@ -545,10 +595,11 @@ public class SellerService {
             throw forbidden("SELLER_PERMISSION_REQUIRED");
         }
         PaymentAccount account = paymentAccount(access.sellerId());
-        if (account != null && payments.available()) {
+        PaymentProvider provider = account == null ? null : providers.byKey(account.providerKey());
+        if (provider != null && provider.available()) {
             String accountId = jdbc.queryForObject("SELECT connected_account_id FROM seller_payment_accounts WHERE id=?",
                     String.class, account.id());
-            syncAccount(payments.retrieveConnectedAccount(accountId));
+            syncAccount(provider.key(), provider.retrieveConnectedAccount(accountId));
             account = paymentAccount(access.sellerId());
         }
         return account;
@@ -557,7 +608,7 @@ public class SellerService {
     @Transactional
     public OnboardingLink onboardingLink(UUID actor, UUID shopId) {
         Access access = policy.requireShop(actor, shopId, PAYMENTS);
-        if (!payments.available()) {
+        if (providers.available().isEmpty()) {
             throw unavailable("PAYMENT_PROVIDER_UNAVAILABLE");
         }
         Seller seller = seller(access.sellerId());
@@ -567,9 +618,10 @@ public class SellerService {
         jdbc.queryForList("SELECT id FROM marketplace_sellers WHERE id=? FOR UPDATE", UUID.class, seller.id());
         // Only offer connected-account onboarding where an active payout route for this provider exists for the
         // seller's verified country (capability enabled, account approved) — never assume provider coverage.
-        boolean offered = paymentsApi.payoutMethods(seller.legalCountryId()).stream().anyMatch(m ->
-                "CONNECTED_ACCOUNT".equals(m.destinationType()) && m.providerKey().equals(payments.key()));
-        if (!offered) {
+        // Several shop payment adapters may be installed: the provider is the first connected-account
+        // payout method routed for the seller's country whose adapter can transact here.
+        PaymentProvider payments = connectProvider(seller.legalCountryId());
+        if (payments == null) {
             throw conflict("PAYOUT_METHOD_NOT_AVAILABLE");
         }
         String accountId = jdbc.query("SELECT connected_account_id FROM seller_payment_accounts WHERE seller_id=? "
@@ -599,9 +651,34 @@ public class SellerService {
         return new OnboardingLink(link.url(), link.expiresAt());
     }
 
-    /** Applies verified provider account state; called from status refresh and signed webhooks. */
+    /**
+     * The adapter for connected-account onboarding in this payee country: the first CONNECTED_ACCOUNT
+     * payout method (active route, enabled capability) whose provider has an available adapter here.
+     */
+    PaymentProvider connectProvider(UUID payeeCountryId) {
+        return paymentsApi.payoutMethods(payeeCountryId).stream()
+                .filter(m -> "CONNECTED_ACCOUNT".equals(m.destinationType()))
+                .map(m -> providers.byKey(m.providerKey()))
+                .filter(p -> p != null && p.available()).findFirst().orElse(null);
+    }
+
+    /** As {@link #syncAccount(String, PaymentProvider.ConnectedAccountStatus)}, provider found by the account id. */
     @Transactional
     public void syncAccount(PaymentProvider.ConnectedAccountStatus status) {
+        String providerKey = jdbc.query("SELECT provider_key FROM seller_payment_accounts WHERE connected_account_id=? "
+                + "ORDER BY updated_at DESC LIMIT 1", rs -> rs.next() ? rs.getString(1) : null, status.accountId());
+        if (providerKey != null) {
+            syncAccount(providerKey, status);
+        }
+    }
+
+    /** Applies verified provider account state; called from status refresh and signed webhooks. */
+    @Transactional
+    public void syncAccount(String providerKey, PaymentProvider.ConnectedAccountStatus status) {
+        PaymentProvider payments = providers.byKey(providerKey);
+        if (payments == null) {
+            return;
+        }
         String onboarding = status.disabled() && status.detailsSubmitted() ? "RESTRICTED"
                 : status.chargesEnabled() && status.payoutsEnabled() ? "COMPLETE"
                 : status.detailsSubmitted() ? "RESTRICTED" : "PENDING";

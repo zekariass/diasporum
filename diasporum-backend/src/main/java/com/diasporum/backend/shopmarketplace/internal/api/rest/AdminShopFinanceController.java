@@ -1,6 +1,7 @@
 package com.diasporum.backend.shopmarketplace.internal.api.rest;
 
 import com.diasporum.backend.security.DiasporumUserPrincipal;
+import com.diasporum.backend.shopmarketplace.internal.application.ManualPayoutSettlementService;
 import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceFinanceAdminService;
 import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceFinanceAdminService.AdjustmentInput;
 import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceFinanceAdminService.PayoutPolicy;
@@ -25,9 +26,36 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/admin/shop/finance")
 public class AdminShopFinanceController {
     private final MarketplaceFinanceAdminService finance;
+    private final ManualPayoutSettlementService manualPayouts;
 
-    public AdminShopFinanceController(MarketplaceFinanceAdminService finance) {
+    public AdminShopFinanceController(MarketplaceFinanceAdminService finance,
+            ManualPayoutSettlementService manualPayouts) {
         this.finance = finance;
+        this.manualPayouts = manualPayouts;
+    }
+
+    public record ManualPaidBody(String reference, String note) {
+    }
+
+    public record ManualFailedBody(String reason, Boolean rejectAccount) {
+    }
+
+    /** Payouts on the manual rail waiting for finance staff to pay them. */
+    @GetMapping("/manual-payouts")
+    public List<Map<String, Object>> manualPayouts(@AuthenticationPrincipal DiasporumUserPrincipal p) {
+        return manualPayouts.awaiting(p.userId());
+    }
+
+    @PostMapping("/manual-payouts/{payoutId}/paid")
+    public Map<String, Object> manualPayoutPaid(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID payoutId, @RequestBody ManualPaidBody body) {
+        return manualPayouts.markPaid(p.userId(), payoutId, body.reference(), body.note());
+    }
+
+    @PostMapping("/manual-payouts/{payoutId}/failed")
+    public Map<String, Object> manualPayoutFailed(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID payoutId, @RequestBody ManualFailedBody body) {
+        return manualPayouts.markFailed(p.userId(), payoutId, body.reason(), Boolean.TRUE.equals(body.rejectAccount()));
     }
 
     public record ReasonBody(String reason) {

@@ -43,8 +43,17 @@ public class CatalogQueryService {
     static final Set<String> CONDITIONS = Set.of("NEW", "LIKE_NEW", "USED_GOOD", "USED_FAIR", "REFURBISHED", "OTHER");
     static final Set<String> SORTS = Set.of("RELEVANCE", "NEWEST", "PRICE_ASC", "PRICE_DESC", "POPULAR");
 
+    /**
+     * The account behind a seller is still in good standing: the individual owner's user account is
+     * ACTIVE (not suspended, pending deletion or deleted), or the owning Business Account is ACTIVE.
+     * {@code marketplace_sellers.status} is moderation state and is not changed when an account is
+     * restricted, so every buyer-facing query must also apply this (alias {@code ms}).
+     */
+    static final String SELLER_ACCOUNT_ACTIVE = "(CASE WHEN ms.owner_user_id IS NOT NULL THEN EXISTS("
+            + "SELECT 1 FROM users su WHERE su.id=ms.owner_user_id AND su.account_status='ACTIVE' AND su.deleted_at IS NULL) "
+            + "ELSE EXISTS(SELECT 1 FROM business_accounts sba WHERE sba.id=ms.business_account_id AND sba.status='ACTIVE') END)";
     /** Visible, purchasable-catalogue predicate shared by search, wishlist and cart. */
-    static final String VISIBLE_SHOP = "s.status='ACTIVE' AND ms.status='ACTIVE'";
+    static final String VISIBLE_SHOP = "s.status='ACTIVE' AND ms.status='ACTIVE' AND " + SELLER_ACCOUNT_ACTIVE;
     static final String CATEGORY_TREE = "WITH RECURSIVE tree AS (SELECT id FROM product_categories WHERE id=? "
             + "UNION ALL SELECT c.id FROM product_categories c JOIN tree ON c.parent_id=tree.id) SELECT id FROM tree";
     static final String AVAILABLE_FOR_VARIANT = "(SELECT COALESCE(sum(GREATEST(ii.quantity_on_hand-COALESCE((SELECT sum(r.quantity) "
@@ -64,10 +73,12 @@ public class CatalogQueryService {
     private final MarketService markets;
     private final SellerAccessPolicy policy;
     private final ShopCommunityService shopCommunities;
+    private final SellerPayability payability;
 
     public CatalogQueryService(ShopSupport support, MarketService markets, SellerAccessPolicy policy,
-            ShopCommunityService shopCommunities) {
+            ShopCommunityService shopCommunities, SellerPayability payability) {
         this.shopCommunities = shopCommunities;
+        this.payability = payability;
         this.jdbc = support.jdbc();
         this.support = support;
         this.markets = markets;
@@ -265,7 +276,7 @@ public class CatalogQueryService {
             Object[] last = rows.get(limit - 1);
             next = ShopSupport.cursor(sort, String.valueOf(last[0]), (UUID) last[1]);
         }
-        return new Page<>(withImages(cards), next);
+        return new Page<>(withImages(withPayability(cards, currency)), next);
     }
 
     ProductCard card(ResultSet rs, String currency) throws SQLException {
@@ -282,14 +293,24 @@ public class CatalogQueryService {
         Map<UUID, String> urls = support.urls(cards.stream().map(ProductCard::imageMediaId).toList());
         return cards.stream().map(c -> new ProductCard(c.id(), c.shopId(), c.shopName(), c.name(), c.brand(),
                 c.condition(), c.imageMediaId(), urls.get(c.imageMediaId()), c.price(), c.compareAtPrice(),
-                c.variantSummary(), c.favouriteCount(), c.favourited(), c.available(), c.publishedAt())).toList();
+                c.variantSummary(), c.favouriteCount(), c.favourited(), c.available(), c.publishedAt(),
+                c.purchasable(), c.unavailableReason())).toList();
+    }
+
+    /** Marks cards of shops whose seller cannot be paid in {@code currency} (one batch lookup). */
+    List<ProductCard> withPayability(List<ProductCard> cards, String currency) {
+        if (cards.isEmpty()) {
+            return cards;
+        }
+        java.util.Set<UUID> payable = payability.payableShops(cards.stream().map(ProductCard::shopId).toList(), currency);
+        return cards.stream().map(c -> c.withSellerPayable(payable.contains(c.shopId()))).toList();
     }
 
     // ------------------------------------------------------------------ product detail
 
     private record ProductRow(UUID id, UUID shopId, UUID categoryId, String name, String slug, String description,
             String brand, String condition, Map<String, Object> attributes, String status, Instant publishedAt,
-            String shopStatus, String sellerStatus, UUID sellerId) {
+            String shopStatus, String sellerStatus, UUID sellerId, boolean sellerAccountActive) {
     }
 
     public ProductDetail product(UUID actor, UUID productId, UUID marketCountryId, String currencyCode) {
@@ -297,15 +318,17 @@ public class CatalogQueryService {
         String currency = markets.currency(market, currencyCode);
         ProductRow p = jdbc.query("SELECT p.id,p.shop_id,p.category_id,p.name,p.slug,p.description,p.brand,p.condition,"
                 + "p.attributes::text AS attrs,p.status,p.published_at,s.status AS shop_status,ms.status AS seller_status,"
-                + "s.seller_id FROM products p JOIN shops s ON s.id=p.shop_id JOIN marketplace_sellers ms ON ms.id=s.seller_id "
+                + "s.seller_id," + SELLER_ACCOUNT_ACTIVE + " AS seller_account_active FROM products p "
+                + "JOIN shops s ON s.id=p.shop_id JOIN marketplace_sellers ms ON ms.id=s.seller_id "
                 + "WHERE p.id=? AND p.deleted_at IS NULL", (rs, i) -> new ProductRow(rs.getObject("id", UUID.class),
                         rs.getObject("shop_id", UUID.class), rs.getObject("category_id", UUID.class), rs.getString("name"),
                         rs.getString("slug"), rs.getString("description"), rs.getString("brand"), rs.getString("condition"),
                         ShopSupport.map(rs.getString("attrs")), rs.getString("status"), instant(rs, "published_at"),
-                        rs.getString("shop_status"), rs.getString("seller_status"), rs.getObject("seller_id", UUID.class)),
+                        rs.getString("shop_status"), rs.getString("seller_status"), rs.getObject("seller_id", UUID.class),
+                        rs.getBoolean("seller_account_active")),
                 productId).stream().findFirst().orElseThrow(() -> notFound("PRODUCT_NOT_FOUND"));
         boolean publiclyVisible = ("PUBLISHED".equals(p.status()) || "OUT_OF_STOCK".equals(p.status()))
-                && "ACTIVE".equals(p.shopStatus()) && "ACTIVE".equals(p.sellerStatus());
+                && "ACTIVE".equals(p.shopStatus()) && "ACTIVE".equals(p.sellerStatus()) && p.sellerAccountActive();
         if (!publiclyVisible && policy.sellerAccess(actor, p.sellerId()).isEmpty()) {
             throw notFound("PRODUCT_NOT_FOUND");
         }
@@ -343,6 +366,7 @@ public class CatalogQueryService {
         boolean anyStock = variants.stream().anyMatch(VariantView::available);
         String reason = !publiclyVisible ? "PRODUCT_NOT_PUBLISHED" : !marketEnabled ? "NOT_AVAILABLE_IN_MARKET"
                 : !anyPrice ? "NO_PRICE_FOR_MARKET" : !market.buyerCheckoutEnabled() ? "CHECKOUT_UNAVAILABLE_IN_MARKET"
+                : !payability.sellerPayable(p.sellerId(), currency) ? SellerPayability.SELLER_NOT_PAYABLE
                 : !anyStock ? "OUT_OF_STOCK" : null;
         MarketAvailability availability = new MarketAvailability(marketEnabled ? "ENABLED" : "UNAVAILABLE",
                 reason == null, reason);
@@ -473,7 +497,9 @@ public class CatalogQueryService {
         SellerBadge badge = badge(shopId);
         UUID sellerId = jdbc.queryForObject("SELECT seller_id FROM shops WHERE id=?", UUID.class, shopId);
         String sellerStatus = jdbc.queryForObject("SELECT status FROM marketplace_sellers WHERE id=?", String.class, sellerId);
-        boolean visible = "ACTIVE".equals(badge.shopStatus()) && "ACTIVE".equals(sellerStatus);
+        boolean accountActive = Boolean.TRUE.equals(jdbc.queryForObject("SELECT " + SELLER_ACCOUNT_ACTIVE
+                + " FROM marketplace_sellers ms WHERE ms.id=?", Boolean.class, sellerId));
+        boolean visible = "ACTIVE".equals(badge.shopStatus()) && "ACTIVE".equals(sellerStatus) && accountActive;
         if (!visible && policy.sellerAccess(actor, sellerId).isEmpty()) {
             throw notFound("SHOP_NOT_FOUND");
         }
@@ -492,9 +518,12 @@ public class CatalogQueryService {
                 gallery.forEach(g -> add(g.mediaId()));
             }
         });
+        // Visible either way; not buyable while the seller cannot be paid (in any currency).
+        boolean payable = payability.sellerPayable(sellerId, null);
         return new ShopDetail(badge, (String) row[0], (UUID) row[2], urls.get((UUID) row[2]),
                 gallery.stream().map(g -> new MediaItem(g.mediaId(), urls.get(g.mediaId()), g.role(), g.displayOrder(), null)).toList(),
-                policies(shopId), (Long) row[3], (Instant) row[1], shopCommunities.communities(shopId));
+                policies(shopId), (Long) row[3], (Instant) row[1], shopCommunities.communities(shopId), payable,
+                payable ? null : SellerPayability.SELLER_NOT_PAYABLE);
     }
 
     public Page<Review> productReviews(UUID productId, String cursor, Integer size) {
