@@ -8,9 +8,9 @@ hidden platform-admin console wired to the backend.
 
 - `/` — static marketing/info landing page (`components/landing/`)
 - `/events`, `/events/[id]` — events discovery, still on mock data (`lib/events/mock-events.ts`)
-- Admin console — mounted at `/{ADMIN_CONSOLE_SLUG}/...` (see below); ad review, moderation and billing (read-only) are wired end to end
+- Admin console — mounted at `/{ADMIN_CONSOLE_SLUG}/...` (see below); ad review, moderation, billing (read-only) and shop finance (manual payouts, payee accounts, failures, reconciliation, markets, provider accounts) are wired end to end
 - `robots.ts` / `sitemap.ts` list public pages only
-- No tests configured
+- Unit tests: `npm test` (Node's built-in runner on `lib/**/*.test.ts`; keep tested modules import-free or use `.ts` extensions)
 
 ## Structure
 
