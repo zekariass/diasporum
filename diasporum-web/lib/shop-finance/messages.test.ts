@@ -30,6 +30,37 @@ test("every manual payout and early-release code has a specific message", () => 
   }
 });
 
+test("every payment route and corridor code has a specific message", () => {
+  for (const code of [
+    "ROUTE_PROVIDER_ACCOUNT_NOT_ACTIVE",
+    "ROUTE_CAPABILITY_NOT_ENABLED",
+    "ROUTE_SETTLEMENT_CURRENCY_NOT_SUPPORTED",
+    "COLLECTION_ROUTE_NOT_FOUND",
+    "PAYOUT_ROUTE_NOT_FOUND",
+    "CORRIDOR_NOT_FOUND",
+    "CK_CORRIDOR_ACTIVE_REQUIRES_APPROVAL",
+    "CK_CORRIDOR_NO_FX",
+    "CORRIDOR_REQUIRES_FX",
+    "COMPLIANCE_REFERENCE_REQUIRED",
+    "CURRENCY_CODE_INVALID",
+    "PAYMENT_METHOD_INVALID",
+    "DESTINATION_TYPE_INVALID",
+    "TRANSACTION_CURRENCY_INVALID",
+    "PAYMENTS_CONFIGURATION_REJECTED",
+  ]) {
+    const text = shopFinanceError(code, "raw backend text");
+    assert.ok(!text.includes("raw backend text"), `${code} fell through to the raw message`);
+    assert.ok(!text.includes(code), `${code} leaked the machine code`);
+  }
+});
+
+test("route activation messages are plain-language and name the fix", () => {
+  assert.match(shopFinanceError("ROUTE_SETTLEMENT_CURRENCY_NOT_SUPPORTED"), /doesn't settle/);
+  assert.match(shopFinanceError("ROUTE_CAPABILITY_NOT_ENABLED"), /capability/);
+  assert.match(shopFinanceError("ROUTE_PROVIDER_ACCOUNT_NOT_ACTIVE"), /account of this route isn't active/);
+  assert.match(shopFinanceError("CK_CORRIDOR_NO_FX"), /no currency conversion/);
+});
+
 test("currency-suffixed codes name the currency", () => {
   assert.match(shopFinanceError("MARKET_CURRENCY_NOT_SETTLEABLE:KES"), /^KES /);
   assert.match(shopFinanceError("SETTLEMENT_CURRENCY_IN_USE:EUR"), /^EUR /);

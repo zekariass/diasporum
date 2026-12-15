@@ -39,6 +39,24 @@ const MESSAGES: Record<string, Message> = {
   CORRIDOR_REQUIRES_FX: "That corridor would need currency conversion, which the platform does not do.",
   CURRENCY_NOT_SETTLEABLE: (cur) => `${cur || "That currency"} can't be settled by any active provider account without FX.`,
   PROVIDER_ACCOUNT_NOT_FOUND: "That provider account no longer exists.",
+  // Payment routes and corridors (activation is refused by database rules; the backend returns the rule's code)
+  ROUTE_PROVIDER_ACCOUNT_NOT_ACTIVE:
+    "The provider account of this route isn't active. The account must be active before a route can use it, or choose another account.",
+  ROUTE_CAPABILITY_NOT_ENABLED:
+    "The provider hasn't been verified and enabled for this country, currency and payment method. Enable the matching capability first.",
+  COLLECTION_ROUTE_NOT_FOUND: "That collection route no longer exists. Reload the list.",
+  PAYOUT_ROUTE_NOT_FOUND: "That payout route no longer exists. Reload the list.",
+  CORRIDOR_NOT_FOUND: "That corridor no longer exists. Reload the list.",
+  CK_CORRIDOR_ACTIVE_REQUIRES_APPROVAL: "Approve the corridor with a compliance reference before activating it.",
+  CK_CORRIDOR_NO_FX:
+    "A corridor must settle in the same currency as the purchase: Diasporum does no currency conversion.",
+  COMPLIANCE_REFERENCE_REQUIRED: "Enter the compliance reference of the approval (at least 3 characters).",
+  CURRENCY_CODE_INVALID: "The currency must be a three-letter code such as GBP.",
+  PAYMENT_METHOD_INVALID: "The payment method must be letters, digits and underscores, such as CARD or BANK_TRANSFER.",
+  DESTINATION_TYPE_INVALID: "Choose how sellers are paid: connected account, bank account or mobile money.",
+  TRANSACTION_CURRENCY_INVALID: "The corridor currency must be a three-letter code such as GBP.",
+  PAYMENTS_CONFIGURATION_REJECTED:
+    "The payment setup was rejected. A route or corridor with these exact details may already exist, a country or account may not be valid, or a limit is out of range.",
   // Reconciliation / seller orders / transfers
   RECONCILIATION_WINDOW_INVALID: "The end of the window must be after its start.",
   RESOLUTION_NOTE_REQUIRED: "Write a resolution note of at least 10 characters.",

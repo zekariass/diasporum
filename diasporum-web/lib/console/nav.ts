@@ -111,6 +111,22 @@ export const CONSOLE_SECTIONS: ConsoleSection[] = [
     api: "/admin/payments/provider-accounts",
     description: "Settlement currencies of each payment-provider account.",
   },
+  {
+    segment: "payment-routes",
+    label: "Payment routes",
+    icon: "payments",
+    ready: true,
+    api: "/admin/payments/collection-routes",
+    description: "Which provider account charges buyers for each market, currency and payment method, and which pays sellers.",
+  },
+  {
+    segment: "payment-corridors",
+    label: "Payment corridors",
+    icon: "payments",
+    ready: true,
+    api: "/admin/payments/corridors",
+    description: "Compliance-approved cross-border pairs: which buyers can pay sellers paid out in another country.",
+  },
   { segment: "spare-bag", label: "Spare bag", icon: "spare-bag", ready: false, api: "/admin/spare-bag" },
   { segment: "ticketing", label: "Ticketing", icon: "ticketing", ready: false, api: "/admin/ticketing" },
   {
