@@ -40,13 +40,21 @@ public class CartService {
     private final MarketService markets;
     private final CatalogQueryService catalog;
     private final SellerService sellers;
+    private final SellerAccessPolicy policy;
 
-    public CartService(ShopSupport support, MarketService markets, CatalogQueryService catalog, SellerService sellers) {
+    public CartService(ShopSupport support, MarketService markets, CatalogQueryService catalog, SellerService sellers,
+            SellerAccessPolicy policy) {
         this.jdbc = support.jdbc();
         this.support = support;
         this.markets = markets;
         this.catalog = catalog;
         this.sellers = sellers;
+        this.policy = policy;
+    }
+
+    /** True when {@code actor} sells through {@code sellerId} (owner or any member of the business). */
+    boolean isOwnSeller(UUID actor, UUID sellerId) {
+        return policy.isSellerSide(actor, sellerId);
     }
 
     /** One revalidated cart line before grouping. */
@@ -56,9 +64,10 @@ public class CartService {
     }
 
     List<Line> lines(UUID cartId, UUID marketCountryId, String currency) {
-        return jdbc.query("SELECT ci.id AS item_id,ci.quantity,v.id AS variant_id,v.variant_label,v.seller_sku,v.status AS variant_status,"
+        List<Line> lines = jdbc.query("SELECT ci.id AS item_id,ci.quantity,v.id AS variant_id,v.variant_label,v.seller_sku,v.status AS variant_status,"
                 + "v.weight_grams,p.id AS product_id,p.name,p.condition,p.status AS product_status,p.category_id,p.deleted_at,"
                 + "s.id AS shop_id,s.name AS shop_name,s.seller_id,s.status AS shop_status,ms.status AS seller_status,"
+                + CatalogQueryService.SELLER_ACCOUNT_ACTIVE + " AS seller_account_active,"
                 + "(SELECT media_id FROM shop_media WHERE shop_id=s.id AND media_role='LOGO') AS logo_id,"
                 + "(SELECT pm.media_id FROM product_media pm WHERE pm.product_id=p.id ORDER BY display_order LIMIT 1) AS image_id,"
                 + CatalogQueryService.MARKET_ENABLED + " AS market_enabled,price.amount_minor,price.compare_at_amount_minor,"
@@ -73,7 +82,7 @@ public class CartService {
                     boolean productOk = rs.getObject("deleted_at") == null
                             && ("PUBLISHED".equals(rs.getString("product_status")) || "OUT_OF_STOCK".equals(rs.getString("product_status")))
                             && "ACTIVE".equals(rs.getString("variant_status")) && "ACTIVE".equals(rs.getString("shop_status"))
-                            && "ACTIVE".equals(rs.getString("seller_status"));
+                            && "ACTIVE".equals(rs.getString("seller_status")) && rs.getBoolean("seller_account_active");
                     String issue = !productOk ? "PRODUCT_UNAVAILABLE" : !rs.getBoolean("market_enabled") ? "NOT_AVAILABLE_IN_MARKET"
                             : price == null ? "PRICE_UNAVAILABLE" : available == 0 ? "OUT_OF_STOCK"
                             : qty > available ? "INSUFFICIENT_STOCK" : null;
@@ -85,6 +94,20 @@ public class CartService {
                             rs.getObject("compare_at_amount_minor", Long.class), available,
                             rs.getObject("weight_grams", Integer.class), issue);
                 }, marketCountryId, marketCountryId, currency, cartId);
+        if (lines.isEmpty()) {
+            return lines;
+        }
+        // A seller's own people may not buy from their own shop; a cart filled before they joined
+        // the business (or opened the shop) must stop at checkout.
+        UUID owner = jdbc.query("SELECT user_id FROM shopping_carts WHERE id=?",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, cartId);
+        Map<UUID, Boolean> own = new java.util.HashMap<>();
+        return lines.stream().map(l -> l.issue() == null && own.computeIfAbsent(l.sellerId(),
+                id -> policy.isSellerSide(owner, id))
+                ? new Line(l.itemId(), l.shopId(), l.shopName(), l.sellerId(), l.logoId(), l.productId(), l.variantId(),
+                        l.categoryId(), l.productName(), l.variantLabel(), l.sku(), l.condition(), l.imageId(),
+                        l.quantity(), l.unitPrice(), l.compareAt(), l.available(), l.weightGrams(), "CANNOT_BUY_OWN_PRODUCT")
+                : l).toList();
     }
 
     UUID activeCartId(UUID userId, String currency) {
@@ -154,13 +177,14 @@ public class CartService {
         Market market = markets.requireBrowsable(marketCountryId);
         String currency = markets.currency(market, currencyCode);
         Object[] v = jdbc.query("SELECT p.status,v.status,s.status,ms.status,p.deleted_at IS NULL," + CatalogQueryService.MARKET_ENABLED
-                + ",price.amount_minor," + String.format(CatalogQueryService.AVAILABLE_FOR_VARIANT, "v.id") + ",ms.owner_user_id "
+                + ",price.amount_minor," + String.format(CatalogQueryService.AVAILABLE_FOR_VARIANT, "v.id") + ",ms.id,"
+                + CatalogQueryService.SELLER_ACCOUNT_ACTIVE + " "
                 + "FROM product_variants v JOIN products p ON p.id=v.product_id JOIN shops s ON s.id=p.shop_id "
                 + "JOIN marketplace_sellers ms ON ms.id=s.seller_id LEFT JOIN LATERAL ("
                 + String.format(CatalogQueryService.PRICE_FOR_VARIANT, "v.id") + ") price ON true WHERE v.id=?",
                 rs -> rs.next() ? new Object[] {rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
                         rs.getBoolean(5), rs.getBoolean(6), rs.getObject(7, Long.class), rs.getLong(8),
-                        rs.getObject(9, UUID.class)} : null, market.countryId(), market.countryId(), currency, variantId);
+                        rs.getObject(9, UUID.class), rs.getBoolean(10)} : null, market.countryId(), market.countryId(), currency, variantId);
         if (v == null) {
             throw notFound("VARIANT_NOT_FOUND");
         }
@@ -168,7 +192,11 @@ public class CartService {
                 || !"ACTIVE".equals(v[3]) || !(Boolean) v[4]) {
             throw conflict("PRODUCT_UNAVAILABLE");
         }
-        if (actor.equals(v[8])) {
+        if (!(Boolean) v[9]) {
+            // The seller's account is suspended, closed or deleted: the shop is no longer buyable.
+            throw conflict("SELLER_UNAVAILABLE");
+        }
+        if (policy.isSellerSide(actor, (UUID) v[8])) {
             throw conflict("CANNOT_BUY_OWN_PRODUCT");
         }
         if (!(Boolean) v[5]) {
@@ -233,7 +261,8 @@ public class CartService {
     @Transactional
     public void addToWishlist(UUID actor, UUID productId) {
         if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM products p JOIN shops s ON s.id=p.shop_id "
-                + "WHERE p.id=? AND p.status IN ('PUBLISHED','OUT_OF_STOCK') AND p.deleted_at IS NULL AND s.status='ACTIVE')",
+                + "JOIN marketplace_sellers ms ON ms.id=s.seller_id WHERE p.id=? AND p.status IN ('PUBLISHED','OUT_OF_STOCK') "
+                + "AND p.deleted_at IS NULL AND " + CatalogQueryService.VISIBLE_SHOP + ")",
                 Boolean.class, productId))) {
             throw notFound("PRODUCT_NOT_FOUND");
         }
@@ -263,7 +292,7 @@ public class CartService {
                 + "true AS favourited,NULL::text AS variant_summary,"
                 + "(SELECT COALESCE(sum(" + String.format(CatalogQueryService.AVAILABLE_FOR_VARIANT, "v.id") + "),0) "
                 + "FROM product_variants v WHERE v.product_id=p.id AND v.status='ACTIVE') AS available_qty,"
-                + "(p.status='PUBLISHED' AND p.deleted_at IS NULL AND s.status='ACTIVE' AND ms.status='ACTIVE' AND "
+                + "(p.status='PUBLISHED' AND p.deleted_at IS NULL AND " + CatalogQueryService.VISIBLE_SHOP + " AND "
                 + CatalogQueryService.MARKET_ENABLED + ") AS visible "
                 + "FROM products p JOIN shops s ON s.id=p.shop_id JOIN marketplace_sellers ms ON ms.id=s.seller_id "
                 + "LEFT JOIN LATERAL (SELECT pr.amount_minor,pr.compare_at_amount_minor FROM product_variant_prices pr "
@@ -302,11 +331,27 @@ public class CartService {
         return sellers.addressView(sellers.insertAddress(actor, input));
     }
 
+    /**
+     * Addresses that belong to a shop (dispatch address on a shipping profile, inventory locations) stay
+     * owned by whoever typed them in, which may be a Business Account member who has since been removed.
+     * They are therefore never editable or deletable through the personal address book; the seller routes
+     * check {@link SellerAccessPolicy} instead.
+     */
+    private void requireNotShopAddress(UUID addressId) {
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM inventory_locations l WHERE l.address_id=?) "
+                + "OR EXISTS(SELECT 1 FROM shop_shipping_profiles sp WHERE sp.origin_address_id=?)", Boolean.class,
+                addressId, addressId))) {
+            throw conflict("ADDRESS_MANAGED_BY_SHOP");
+        }
+    }
+
     @Transactional
     public AddressView updateAddress(UUID actor, UUID addressId, AddressInput in) {
         if (in == null || in.countryId() == null || trim(in.line1()) == null || trim(in.city()) == null) {
             throw badRequest("ADDRESS_INCOMPLETE");
         }
+        ownedAddress(actor, addressId);
+        requireNotShopAddress(addressId);
         int updated = jdbc.update("UPDATE addresses SET country_id=?,address_line_1=?,address_line_2=?,city=?,region=?,postal_code=?,"
                 + "formatted_address=?,updated_at=now() WHERE id=? AND owner_user_id=? AND visibility='PRIVATE'", in.countryId(),
                 trim(in.line1()), trim(in.line2()), trim(in.city()), trim(in.region()), trim(in.postalCode()),
@@ -320,6 +365,8 @@ public class CartService {
 
     @Transactional
     public void deleteAddress(UUID actor, UUID addressId) {
+        ownedAddress(actor, addressId);
+        requireNotShopAddress(addressId);
         try {
             if (jdbc.update("DELETE FROM addresses WHERE id=? AND owner_user_id=? AND visibility='PRIVATE'", addressId, actor) == 0) {
                 throw notFound("ADDRESS_NOT_FOUND");

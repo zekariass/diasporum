@@ -307,9 +307,29 @@ public class SellerService {
         if (description != null && description.length() > 5000) {
             throw badRequest("SHOP_DESCRIPTION_TOO_LONG");
         }
+        boolean material = Boolean.TRUE.equals(jdbc.queryForObject("SELECT name IS DISTINCT FROM ? OR "
+                + "description IS DISTINCT FROM ? FROM shops WHERE id=?", Boolean.class, shopName, trim(description), shopId));
         jdbc.update("UPDATE shops SET name=?,description=?,show_origin_town=COALESCE(CAST(? AS boolean),show_origin_town),"
                 + "updated_at=now() WHERE id=?", shopName, trim(description), showOriginTown, shopId);
+        if (material) {
+            requireReReview(shopId);
+        }
         return shopDetail(actor, shopId);
+    }
+
+    /**
+     * An approved shop whose public content (name, description, logo, cover, gallery) changed goes back
+     * through the review a new shop goes through, hidden from discovery until a moderator approves it
+     * (the data model holds a single content version, so the old text cannot stay live). A paused shop
+     * that had been approved loses its approval marker ({@code published_at}) so resuming it submits it
+     * for review instead of re-activating the unreviewed content. Under AUTO_APPROVE nothing changes.
+     */
+    private void requireReReview(UUID shopId) {
+        if (properties.autoApprove()) {
+            return;
+        }
+        jdbc.update("UPDATE shops SET status='PENDING_REVIEW',updated_at=now() WHERE id=? AND status='ACTIVE'", shopId);
+        jdbc.update("UPDATE shops SET published_at=NULL,updated_at=now() WHERE id=? AND status='PAUSED'", shopId);
     }
 
     @Transactional
@@ -333,7 +353,27 @@ public class SellerService {
                 support.requireMedia(mediaId, actor, "SHOP");
             }
         }
+        List<String> before = new ArrayList<>(jdbc.query("SELECT media_role::text || ':' || media_id::text || ':' || "
+                + "display_order::text FROM shop_media WHERE shop_id=?", (rs, i) -> rs.getString(1), shopId));
+        java.util.Collections.sort(before);
+        List<String> after = new ArrayList<>();
+        if (logo != null) {
+            after.add("LOGO:" + logo + ":0");
+        }
+        if (cover != null && !cover.equals(logo)) {
+            after.add("COVER:" + cover + ":0");
+        }
+        int position = 0;
+        for (UUID mediaId : galleryIds) {
+            if (!mediaId.equals(logo) && !mediaId.equals(cover)) {
+                after.add("GALLERY:" + mediaId + ":" + position++);
+            }
+        }
+        java.util.Collections.sort(after);
         jdbc.update("DELETE FROM shop_media WHERE shop_id=?", shopId);
+        if (!before.equals(after)) {
+            requireReReview(shopId);
+        }
         if (logo != null) {
             jdbc.update("INSERT INTO shop_media(shop_id,media_id,media_role,display_order) VALUES(?,?,'LOGO',0)", shopId, logo);
         }
@@ -441,7 +481,9 @@ public class SellerService {
         if (!missing.isEmpty()) {
             throw badRequest("SHOP_NOT_READY");
         }
-        boolean activate = "PAUSED".equals(shop.status()) || (properties.autoApprove() && "ACTIVE".equals(seller.status()));
+        // Resuming a paused shop skips review only while its approval still stands (see requireReReview).
+        boolean activate = ("PAUSED".equals(shop.status()) && shop.publishedAt() != null)
+                || (properties.autoApprove() && "ACTIVE".equals(seller.status()));
         jdbc.update("UPDATE shops SET status=?,published_at=COALESCE(published_at,CASE WHEN ?='ACTIVE' THEN now() END),"
                 + "updated_at=now() WHERE id=?", activate ? "ACTIVE" : "PENDING_REVIEW", activate ? "ACTIVE" : "PENDING_REVIEW",
                 shopId);

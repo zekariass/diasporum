@@ -42,7 +42,9 @@ public class CommunityModuleWebConfig implements WebMvcConfigurer {
                         "/api/v1/businesses/**", "/api/v1/me/businesses/**",
                         "/api/v1/service/**", "/api/v1/me/service/**",
                         "/api/v1/spare-bag/**", "/api/v1/me/spare-bag/**",
-                        "/api/v1/shops/**", "/api/v1/me/shops/**",
+                        "/api/v1/shop/products/**", "/api/v1/shop/shops/**",
+                        "/api/v1/shop/me/cart/**", "/api/v1/shop/me/wishlist/**",
+                        "/api/v1/shop/me/checkout/**",
                         "/api/v1/community-chat/**", "/api/v1/voice/**",
                         "/api/v1/rooms/**");
     }
@@ -56,8 +58,15 @@ public class CommunityModuleWebConfig implements WebMvcConfigurer {
                 new PathModule("/api/v1/me/events", "EVENTS"),
                 new PathModule("/api/v1/businesses", "BUSINESS_DIRECTORY"),
                 new PathModule("/api/v1/me/businesses", "BUSINESS_DIRECTORY"),
-                new PathModule("/api/v1/shops", "SHOP_MARKETPLACE"),
-                new PathModule("/api/v1/me/shops", "SHOP_MARKETPLACE"),
+                // Shop discovery and new purchases only. Markets/categories are global reference
+                // data; orders, returns, cases, addresses and every seller-side route keep working
+                // whatever community is active (in-flight money and fulfilment must not depend on
+                // it). Provider webhooks and the hosted-checkout return are never matched.
+                new PathModule("/api/v1/shop/products", "SHOP_MARKETPLACE"),
+                new PathModule("/api/v1/shop/shops", "SHOP_MARKETPLACE"),
+                new PathModule("/api/v1/shop/me/cart", "SHOP_MARKETPLACE"),
+                new PathModule("/api/v1/shop/me/wishlist", "SHOP_MARKETPLACE"),
+                new PathModule("/api/v1/shop/me/checkout", "SHOP_MARKETPLACE"),
                 new PathModule("/api/v1/community-chat", "GENERAL_CHAT"),
                 new PathModule("/api/v1/voice", "VOICE_ROOMS"),
                 new PathModule("/api/v1/rooms", "VOICE_ROOMS"));

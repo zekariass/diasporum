@@ -1601,6 +1601,9 @@ class ShopPaymentLifecycleIntegrationTest {
                 () -> shopCommunities.replace(buyerUser, shopId, List.of(other), null)).getStatusCode().value());
         assertEquals("COMMUNITY_NOT_AVAILABLE", assertThrows(ResponseStatusException.class,
                 () -> shopCommunities.replace(sellerUser, shopId, List.of(UUID.randomUUID()), null)).getReason());
+        jdbc.update("INSERT INTO community_memberships(community_id,user_id) VALUES(?,?)", other, sellerUser);
+        // Both are secondary memberships here, so marketing to them is a premium right.
+        grantPremium(sellerUser);
 
         var saved = shopCommunities.replace(sellerUser, shopId, List.of(other), home);
         assertEquals(List.of(home, other), saved.stream().map(c -> c.communityId()).toList());
@@ -1615,5 +1618,163 @@ class ShopPaymentLifecycleIntegrationTest {
         // Without a community filter discovery is unchanged.
         assertEquals(1, catalog.search(buyerUser, new SearchFilters(marketCountryId, "USD", null, null, null,
                 List.of(), null, null, null, Map.of(), false, null, null), null, null).items().size());
+    }
+
+    private void grantPremium(UUID userId) {
+        jdbc.update("INSERT INTO billing_subscriptions(plan_id,user_id,status,current_period_start,current_period_end) "
+                + "SELECT id,?,'ACTIVE',now(),now()+interval '30 days' FROM billing_plans WHERE plan_key='SILVER'", userId);
+    }
+
+    @Test
+    void shopsCanOnlyMarketToCommunitiesTheirSellerBelongsToAndExtendedOnesNeedPremium() {
+        UUID home = community("shop-default", otherCountryId, marketCountryId);
+        UUID extended = community("shop-extended", marketCountryId, otherCountryId);
+        UUID stranger = community("shop-stranger", otherCountryId, otherCountryId);
+        jdbc.update("UPDATE profiles SET origin_country_id=?,current_country_id=? WHERE id=?", otherCountryId,
+                marketCountryId, sellerUser);
+        jdbc.update("INSERT INTO community_memberships(community_id,user_id,membership_type) VALUES(?,?,'PRIMARY')",
+                home, sellerUser);
+        jdbc.update("INSERT INTO community_memberships(community_id,user_id,membership_type) VALUES(?,?,'SECONDARY')",
+                extended, sellerUser);
+
+        // Not a member: rejected, whether as a plain target or as the home community.
+        assertEquals("NOT_A_MEMBER", assertThrows(ResponseStatusException.class,
+                () -> shopCommunities.replace(sellerUser, shopId, List.of(stranger), null)).getReason());
+        assertEquals("HOME_COMMUNITY_MEMBERSHIP_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> shopCommunities.replace(sellerUser, shopId, List.of(), stranger)).getReason());
+        // A member who left is no longer a member.
+        jdbc.update("INSERT INTO community_memberships(community_id,user_id,membership_type,status) "
+                + "VALUES(?,?,'SECONDARY','LEFT')", stranger, sellerUser);
+        assertEquals("NOT_A_MEMBER", assertThrows(ResponseStatusException.class,
+                () -> shopCommunities.replace(sellerUser, shopId, List.of(stranger), null)).getReason());
+        assertTrue(shopCommunities.communities(shopId).isEmpty());
+
+        // Member of their default community: accepted without premium, exactly like posting in it.
+        assertEquals(List.of(home), shopCommunities.replace(sellerUser, shopId, List.of(), home).stream()
+                .map(c -> c.communityId()).toList());
+        // An extended (non-default) community needs a premium subscription, as feed posting does.
+        assertEquals("PREMIUM_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> shopCommunities.replace(sellerUser, shopId, List.of(extended), home)).getReason());
+        grantPremium(sellerUser);
+        assertEquals(List.of(home, extended), shopCommunities.replace(sellerUser, shopId, List.of(extended), home)
+                .stream().map(c -> c.communityId()).toList());
+
+        // Links already in place never block later edits (no premium or membership needed to keep or drop them).
+        jdbc.update("DELETE FROM billing_subscriptions WHERE user_id=?", sellerUser);
+        jdbc.update("UPDATE community_memberships SET status='LEFT' WHERE user_id=? AND community_id=?", sellerUser,
+                extended);
+        assertEquals(List.of(home, extended), shopCommunities.replace(sellerUser, shopId, List.of(extended), home)
+                .stream().map(c -> c.communityId()).toList());
+        assertEquals(List.of(home), shopCommunities.replace(sellerUser, shopId, List.of(), home).stream()
+                .map(c -> c.communityId()).toList());
+    }
+
+    @Test
+    void shopsOfSuspendedOrDeletedSellersLeaveDiscoveryAndCannotBeBought() {
+        CheckoutQuote quote = quote(1);
+        assertTrue(quote.canPlaceOrder(), () -> "blocking=" + quote.blockingIssues());
+        String paymentOption = quote.paymentMethods().getFirst().optionKey();
+        UUID productId = jdbc.queryForObject("SELECT product_id FROM product_variants WHERE id=?", UUID.class, variantId);
+        SearchFilters all = new SearchFilters(marketCountryId, "USD", null, null, null, List.of(), null, null, null,
+                Map.of(), false, null, null);
+        assertEquals(1, catalog.search(buyerUser, all, null, null).items().size());
+
+        for (String[] state : new String[][] {{"SUSPENDED", "NULL"}, {"DELETION_PENDING", "NULL"},
+                {"DELETED", "now()"}}) {
+            jdbc.update("UPDATE users SET account_status=?::account_status,deleted_at=" + state[1] + " WHERE id=?", state[0],
+                    sellerUser);
+            assertTrue(catalog.search(buyerUser, all, null, null).items().isEmpty(), state[0]);
+            assertEquals(404, assertThrows(ResponseStatusException.class,
+                    () -> catalog.product(buyerUser, productId, marketCountryId, "USD")).getStatusCode().value());
+            assertEquals(404, assertThrows(ResponseStatusException.class,
+                    () -> catalog.shop(buyerUser, shopId)).getStatusCode().value());
+            assertEquals("SELLER_UNAVAILABLE", assertThrows(ResponseStatusException.class,
+                    () -> carts.add(buyerUser, variantId, 1, marketCountryId, "USD")).getReason());
+            assertEquals(404, assertThrows(ResponseStatusException.class,
+                    () -> carts.addToWishlist(buyerUser, productId)).getStatusCode().value());
+            // Items already in the cart are flagged and can no longer be quoted or placed.
+            assertEquals("PRODUCT_UNAVAILABLE",
+                    carts.cart(buyerUser, marketCountryId, "USD").groups().getFirst().items().getFirst().issue());
+            if ("SUSPENDED".equals(state[0])) {
+                // A quote taken while the seller was in good standing cannot be placed afterwards.
+                ResponseStatusException placed = assertThrows(ResponseStatusException.class,
+                        () -> checkout.place(buyerUser, quote.checkoutSessionId(), paymentOption));
+                assertEquals(409, placed.getStatusCode().value());
+                assertEquals("SELLER_UNAVAILABLE", placed.getReason());
+            }
+            assertFalse(checkoutQuoteAfterSuspension().canPlaceOrder(), state[0]);
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM orders", Integer.class));
+        }
+
+        jdbc.update("UPDATE users SET account_status='ACTIVE',deleted_at=NULL WHERE id=?", sellerUser);
+        assertEquals(1, catalog.search(buyerUser, all, null, null).items().size());
+        assertEquals(1, carts.cart(buyerUser, marketCountryId, "USD").groups().size());
+    }
+
+    private CheckoutQuote checkoutQuoteAfterSuspension() {
+        var address = carts.createAddress(buyerUser, new AddressInput(marketCountryId, "9 Buyer Rd", null, "Town", null,
+                "10001"));
+        return checkout.quote(buyerUser, new QuoteRequest(marketCountryId, "USD", address.id(), "Buyer", null,
+                Map.of(shopId, "METHOD:" + methodId), List.of()));
+    }
+
+    /** A Business Account with an accepted member in the given role. */
+    private UUID businessWith(UUID owner, UUID member, String role) {
+        UUID business = jdbc.queryForObject("INSERT INTO business_accounts(account_name,created_by_user_id) "
+                + "VALUES('Biz Co',?) RETURNING id", UUID.class, owner);
+        // The creator becomes the accepted OWNER through the database trigger.
+        jdbc.update("INSERT INTO business_account_members(business_account_id,user_id,role_key,invited_by_user_id,"
+                + "updated_by_user_id,accepted_at) VALUES(?,?,?,?,?,now())", business, member, role, owner, owner);
+        return business;
+    }
+
+    @Test
+    void sellersAndTheirBusinessMembersCannotBuyOrReviewTheirOwnShop() {
+        assertEquals("CANNOT_BUY_OWN_PRODUCT", assertThrows(ResponseStatusException.class,
+                () -> carts.add(sellerUser, variantId, 1, marketCountryId, "USD")).getReason());
+
+        // The shop belongs to a Business Account; every accepted member is on the selling side.
+        UUID member = user("pay-biz-member");
+        UUID business = businessWith(sellerUser, member, "EDITOR");
+        jdbc.update("UPDATE marketplace_sellers SET seller_type='BUSINESS',owner_user_id=NULL,business_account_id=? "
+                + "WHERE id=?", business, sellerId);
+        assertEquals("CANNOT_BUY_OWN_PRODUCT", assertThrows(ResponseStatusException.class,
+                () -> carts.add(member, variantId, 1, marketCountryId, "USD")).getReason());
+        assertEquals("CANNOT_BUY_OWN_PRODUCT", assertThrows(ResponseStatusException.class,
+                () -> carts.add(sellerUser, variantId, 1, marketCountryId, "USD")).getReason());
+
+        // A cart filled before the buyer joined the business stops at the cart and quote.
+        UUID joiner = user("pay-biz-joiner");
+        carts.add(joiner, variantId, 1, marketCountryId, "USD");
+        jdbc.update("INSERT INTO business_account_members(business_account_id,user_id,role_key,invited_by_user_id,"
+                + "updated_by_user_id,accepted_at) VALUES(?,?,'LISTING_MANAGER',?,?,now())", business, joiner,
+                sellerUser, sellerUser);
+        assertEquals("CANNOT_BUY_OWN_PRODUCT",
+                carts.cart(joiner, marketCountryId, "USD").groups().getFirst().items().getFirst().issue());
+        var address = carts.createAddress(joiner, new AddressInput(marketCountryId, "9 Joiner Rd", null, "Town", null,
+                "10001"));
+        assertFalse(checkout.quote(joiner, new QuoteRequest(marketCountryId, "USD", address.id(), "Joiner", null,
+                Map.of(shopId, "METHOD:" + methodId), List.of())).canPlaceOrder());
+
+        // A removed member is an ordinary customer again.
+        jdbc.update("UPDATE business_account_members SET revoked_at=now(),revoked_by_user_id=? "
+                + "WHERE business_account_id=? AND user_id=?", sellerUser, business, member);
+        assertEquals(1, carts.add(member, variantId, 1, marketCountryId, "USD").groups().size());
+
+        // Reviews: a customer who is (now) on the selling side cannot review the shop or its products.
+        UUID orderId = dispatchedOrder();
+        UUID so = sellerOrder(orderId);
+        orders.confirmDelivery(buyerUser, so);
+        UUID itemId = jdbc.queryForObject("SELECT id FROM order_items WHERE seller_order_id=?", UUID.class, so);
+        jdbc.update("INSERT INTO business_account_members(business_account_id,user_id,role_key,invited_by_user_id,"
+                + "updated_by_user_id,accepted_at) VALUES(?,?,'BILLING_MANAGER',?,?,now())", business, buyerUser,
+                sellerUser, sellerUser);
+        assertEquals("CANNOT_REVIEW_OWN_SHOP", assertThrows(ResponseStatusException.class,
+                () -> orders.reviewShop(buyerUser, so, 5, "Great")).getReason());
+        assertEquals("CANNOT_REVIEW_OWN_SHOP", assertThrows(ResponseStatusException.class,
+                () -> orders.reviewProduct(buyerUser, itemId, 5, "Great", List.of())).getReason());
+        jdbc.update("UPDATE business_account_members SET revoked_at=now(),revoked_by_user_id=? "
+                + "WHERE business_account_id=? AND user_id=?", sellerUser, business, buyerUser);
+        assertEquals("PENDING_REVIEW", orders.reviewShop(buyerUser, so, 5, "Great").status());
     }
 }
