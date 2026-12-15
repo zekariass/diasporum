@@ -168,12 +168,13 @@ public class SellerOrderService {
         Object[] so = jdbc.query("SELECT so.order_id,so.status,so.currency_code::text,so.subtotal_amount_minor,"
                 + "so.shipping_amount_minor,so.discount_amount_minor,so.tax_amount_minor,so.commission_amount_minor,"
                 + "so.seller_net_amount_minor,so.seller_order_number,so.created_at,o.customer_user_id,so.ship_by_at,"
-                + "so.refund_status," + FulfilmentService.undispatchedUnits("so") + " AS undispatched "
+                + "so.refund_status," + FulfilmentService.undispatchedUnits("so") + " AS undispatched,"
+                + OrderLifecycleService.PLATFORM_TAX_SQL + " AS platform_tax "
                 + "FROM seller_orders so JOIN orders o ON o.id=so.order_id WHERE so.id=? AND so.shop_id=?",
                 rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3).trim(),
                         rs.getLong(4), rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9),
                         rs.getString(10), instant(rs, "created_at"), rs.getObject(12, UUID.class),
-                        instant(rs, "ship_by_at"), rs.getString(14), rs.getInt(15)} : null,
+                        instant(rs, "ship_by_at"), rs.getString(14), rs.getInt(15), rs.getLong(16)} : null,
                 sellerOrderId, shopId);
         if (so == null) {
             throw notFound("SELLER_ORDER_NOT_FOUND");
@@ -210,7 +211,8 @@ public class SellerOrderService {
                 Money.of((Long) so[6], currency), finance ? Money.of((Long) so[7], currency) : null,
                 finance ? Money.of((Long) so[8], currency) : null, finance, shipName, address,
                 support.displayNames(List.of((UUID) so[11])).getOrDefault((UUID) so[11], "Customer"), (UUID) so[11],
-                shipments, returns, actions, (java.time.Instant) so[10], (java.time.Instant) so[12], (String) so[13]);
+                shipments, returns, actions, (java.time.Instant) so[10], (java.time.Instant) so[12], (String) so[13],
+                (Long) so[15]);
     }
 
     private List<ReturnRequestView> returnsOf(UUID sellerOrderId) {

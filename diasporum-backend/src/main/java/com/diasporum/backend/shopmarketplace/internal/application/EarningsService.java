@@ -3,14 +3,24 @@ package com.diasporum.backend.shopmarketplace.internal.application;
 import static com.diasporum.backend.shopmarketplace.internal.application.SellerAccessPolicy.FINANCE;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.instant;
 
+import com.diasporum.backend.payments.PaymentsApi;
+import com.diasporum.backend.payments.PaymentsApi.PayeeRef;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.BlockedPayoutView;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Earnings;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.LedgerBalance;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.EarningsTotals;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Money;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PaymentAccount;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PayoutBreakdown;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PayoutView;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.SellerPayoutItem;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.TransferView;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,11 +37,14 @@ public class EarningsService {
     private final JdbcTemplate jdbc;
     private final SellerAccessPolicy policy;
     private final SellerService sellers;
+    private final PaymentsApi payments;
 
-    public EarningsService(ShopSupport support, SellerAccessPolicy policy, SellerService sellers) {
+    public EarningsService(ShopSupport support, SellerAccessPolicy policy, SellerService sellers,
+            PaymentsApi payments) {
         this.jdbc = support.jdbc();
         this.policy = policy;
         this.sellers = sellers;
+        this.payments = payments;
     }
 
     public Earnings earnings(UUID actor, UUID shopId) {
@@ -42,12 +55,15 @@ public class EarningsService {
                 + "sum(so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor) AS gross,"
                 + "sum(so.commission_amount_minor) AS commission,sum(so.seller_net_amount_minor) AS net,"
                 + "COALESCE(sum((SELECT sum(r.amount_minor) FROM marketplace_refunds r WHERE r.seller_order_id=so.id "
-                + "AND r.status='SUCCEEDED')),0) AS refunds FROM seller_orders so WHERE so.shop_id=? "
-                + "AND so.status NOT IN ('PAYMENT_PENDING','CANCELLED') GROUP BY so.currency_code", rs -> {
+                + "AND r.status='SUCCEEDED')),0) AS refunds,sum(so.tax_amount_minor) AS tax,"
+                + "sum(" + OrderLifecycleService.PLATFORM_TAX_SQL + ") AS platform_tax FROM seller_orders so "
+                + "WHERE so.shop_id=? AND so.status NOT IN ('PAYMENT_PENDING','CANCELLED') GROUP BY so.currency_code",
+                rs -> {
                     String cur = rs.getString(1).trim();
                     totals.put(cur, new EarningsTotals(cur, Money.of(rs.getLong(2), cur),
-                            Money.of(rs.getLong(3), cur), Money.of(rs.getLong(4), cur), Money.of(rs.getLong(5), cur),
-                            Money.of(0, cur), Money.of(0, cur), Money.of(0, cur), Money.of(0, cur)));
+                            Money.of(rs.getLong(3), cur), Money.of(rs.getLong(5), cur), Money.of(rs.getLong(4), cur),
+                            Money.of(0, cur), Money.of(0, cur), Money.of(0, cur), Money.of(0, cur),
+                            Money.of(rs.getLong(6), cur), Money.of(rs.getLong(7), cur)));
                 }, shopId);
         Map<String, long[]> transferSums = new LinkedHashMap<>();
         jdbc.query("SELECT st.currency_code::text,st.status,sum(st.transfer_amount_minor),sum(st.reversed_amount_minor) "
@@ -74,7 +90,7 @@ public class EarningsService {
             return new EarningsTotals(t.currencyCode(), t.grossSales(), t.commission(), t.refunds(), t.sellerNet(),
                     Money.of(s[0], t.currencyCode()), Money.of(s[1], t.currencyCode()),
                     Money.of(s[2], t.currencyCode()), Money.of(paidOut.getOrDefault(t.currencyCode(), 0L),
-                            t.currencyCode()));
+                            t.currencyCode()), t.tax(), t.platformTax());
         }).toList();
         List<TransferView> transfers = jdbc.query("SELECT st.id,st.seller_order_id,so.seller_order_number,"
                 + "st.currency_code::text,st.gross_amount_minor,st.commission_amount_minor,st.transfer_amount_minor,"
@@ -96,7 +112,116 @@ public class EarningsService {
                         instant(rs, "failed_at"), rs.getString(8), instant(rs, "created_at")), sellerId);
         PaymentAccount account = sellers.paymentAccount(sellerId);
         return new Earnings(shopId, sellerId, merged, transfers, payouts, account, balances(sellerId),
-                blockedPayouts(sellerId));
+                blockedPayouts(sellerId), payoutHistory(sellerId, shopId));
+    }
+
+    /** Payout kinds and seller-facing statuses of {@link SellerPayoutItem}. */
+    static final String ORDER_PAYOUT = "ORDER_PAYOUT";
+    static final String BALANCE_PAYOUT = "BALANCE_PAYOUT";
+    static final String MANUAL_PAYOUT = "MANUAL_PAYOUT";
+    private static final int HISTORY_LIMIT = 50;
+
+    /** What the buyer paid for seller order {@code so}, its commission, platform tax and seller net. */
+    private static final String BREAKDOWN_SQL = "so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor"
+            + "+so.tax_amount_minor AS order_total,so.commission_amount_minor AS commission,"
+            + OrderLifecycleService.PLATFORM_TAX_SQL + " AS platform_tax,so.seller_net_amount_minor AS seller_net";
+
+    /**
+     * Every payout to the seller, whatever moved the money: per-order transfers to a connected
+     * account (seller_transfers) and marketplace payouts (per-order payouts on other rails, BLOCKED
+     * ones included, balance sweeps and manual-rail payouts). Order payouts are those of this shop;
+     * balance payouts are seller-wide, like the balances. Cancelled marketplace payouts are left out
+     * (they were replaced by a transfer or netted), cancelled transfers are kept (nothing was left to
+     * pay after refunds or chargebacks). Destination labels come from the payments module.
+     */
+    List<SellerPayoutItem> payoutHistory(UUID sellerId, UUID shopId) {
+        Map<UUID, String> destinations = new HashMap<>();
+        UUID country = jdbc.query("SELECT legal_country_id FROM marketplace_sellers WHERE id=?",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, sellerId);
+        payments.payoutAccounts(new PayeeRef(PaymentsApi.PAYEE_MARKETPLACE_SELLER, sellerId, country))
+                .forEach(a -> destinations.put(a.id(), a.displayLabel() != null && !a.displayLabel().isBlank()
+                        ? a.displayLabel() : a.providerDisplayName()));
+        List<SellerPayoutItem> items = new ArrayList<>();
+        items.addAll(jdbc.query("SELECT st.id,st.seller_order_id,so.seller_order_number,st.currency_code::text AS cur,"
+                + "st.transfer_amount_minor AS amount,st.reversed_amount_minor AS reversed,st.status,st.failure_code,"
+                + "st.payee_payout_account_id,st.created_at,st.transferred_at,st.updated_at," + BREAKDOWN_SQL
+                + " FROM seller_transfers st JOIN seller_orders so ON so.id=st.seller_order_id WHERE so.shop_id=? "
+                + "ORDER BY st.created_at DESC LIMIT " + HISTORY_LIMIT, (rs, i) -> {
+                    String cur = rs.getString("cur").trim();
+                    long amount = rs.getLong("amount");
+                    long reversed = rs.getLong("reversed");
+                    String status = sellerStatus(rs.getString("status"), rs.getString("failure_code"), amount,
+                            reversed);
+                    Instant transferredAt = instant(rs, "transferred_at");
+                    return new SellerPayoutItem(rs.getObject("id", UUID.class), ORDER_PAYOUT, status,
+                            reason(status, null, rs.getString("failure_code")), Money.of(amount, cur),
+                            Money.of(reversed, cur), rs.getObject("seller_order_id", UUID.class),
+                            rs.getString("seller_order_number"), breakdown(rs, cur, amount),
+                            destinations.get(rs.getObject("payee_payout_account_id", UUID.class)),
+                            instant(rs, "created_at"), paid(status) ? transferredAt : null, instant(rs, "updated_at"));
+                }, shopId));
+        items.addAll(jdbc.query("SELECT p.id,p.payout_type,p.provider_key,p.status,p.blocked_reason,p.failure_code,"
+                + "p.currency_code::text AS cur,p.amount_minor AS amount,p.reversed_amount_minor AS reversed,"
+                + "p.payee_payout_account_id,p.created_at,p.completed_at,p.updated_at,so.id AS seller_order_id,"
+                + "so.seller_order_number," + BREAKDOWN_SQL + " FROM marketplace_payouts p "
+                + "LEFT JOIN marketplace_payout_items i ON i.payout_id=p.id AND p.payout_type='SELLER_ORDER' "
+                + "LEFT JOIN seller_orders so ON so.id=i.seller_order_id WHERE p.marketplace_seller_id=? "
+                + "AND p.status<>'CANCELLED' AND (p.payout_type='" + BalanceSweepService.SWEEP + "' OR so.shop_id=?) "
+                + "ORDER BY p.created_at DESC LIMIT " + HISTORY_LIMIT, (rs, i) -> {
+                    String cur = rs.getString("cur").trim();
+                    long amount = rs.getLong("amount");
+                    long reversed = rs.getLong("reversed");
+                    boolean sweep = BalanceSweepService.SWEEP.equals(rs.getString("payout_type"));
+                    String kind = PaymentsApi.MANUAL_PAYOUT_PROVIDER.equals(rs.getString("provider_key"))
+                            ? MANUAL_PAYOUT : sweep ? BALANCE_PAYOUT : ORDER_PAYOUT;
+                    String status = sellerStatus(rs.getString("status"), rs.getString("failure_code"), amount,
+                            reversed);
+                    UUID sellerOrderId = rs.getObject("seller_order_id", UUID.class);
+                    return new SellerPayoutItem(rs.getObject("id", UUID.class), kind, status,
+                            reason(status, rs.getString("blocked_reason"), rs.getString("failure_code")),
+                            Money.of(amount, cur), Money.of(reversed, cur), sellerOrderId,
+                            rs.getString("seller_order_number"), sellerOrderId == null ? null : breakdown(rs, cur, amount),
+                            destinations.get(rs.getObject("payee_payout_account_id", UUID.class)),
+                            instant(rs, "created_at"), paid(status) ? instant(rs, "completed_at") : null,
+                            instant(rs, "updated_at"));
+                }, sellerId, shopId));
+        items.sort(Comparator.comparing(SellerPayoutItem::createdAt, Comparator.nullsLast(Comparator.reverseOrder())));
+        return items.size() > HISTORY_LIMIT ? List.copyOf(items.subList(0, HISTORY_LIMIT)) : items;
+    }
+
+    private static PayoutBreakdown breakdown(ResultSet rs, String cur, long amount) throws SQLException {
+        long net = rs.getLong("seller_net");
+        return new PayoutBreakdown(Money.of(rs.getLong("order_total"), cur), Money.of(rs.getLong("commission"), cur),
+                rs.getLong("platform_tax"), Money.of(net, cur), Money.of(Math.max(0, net - amount), cur));
+    }
+
+    /**
+     * Seller-facing status of a transfer or marketplace payout. An outcome the provider has not
+     * decided yet (stored as FAILED / PROVIDER_UNCERTAIN, the money still reserved) is still being
+     * sent, so it is PROCESSING; a paid payout the provider took back (in part) says so.
+     */
+    static String sellerStatus(String status, String failureCode, long amount, long reversed) {
+        if ("FAILED".equals(status) && "PROVIDER_UNCERTAIN".equals(failureCode)) {
+            return "PROCESSING";
+        }
+        return switch (status) {
+            case "SUCCEEDED" -> reversed <= 0 ? "PAID" : reversed >= amount ? "REVERSED" : "PARTIALLY_REVERSED";
+            case "PARTIALLY_REVERSED", "REVERSED", "BLOCKED", "PENDING", "PROCESSING", "AWAITING_MANUAL_PAYMENT",
+                    "FAILED", "CANCELLED" -> status;
+            default -> "PROCESSING";
+        };
+    }
+
+    private static String reason(String status, String blockedReason, String failureCode) {
+        return switch (status) {
+            case "BLOCKED" -> blockedReason;
+            case "FAILED" -> failureCode == null ? "PROVIDER_REJECTED" : failureCode;
+            default -> null;
+        };
+    }
+
+    private static boolean paid(String status) {
+        return "PAID".equals(status) || "PARTIALLY_REVERSED".equals(status) || "REVERSED".equals(status);
     }
 
     /**

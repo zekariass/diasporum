@@ -171,58 +171,87 @@ public class TaxService {
     }
 
     /**
-     * Files a partial reversal of the order's recorded tax transaction for every succeeded refund.
-     * A refund waits until the order's transaction is recorded ({@link #recordPaidTransactions}),
-     * so refunds made before filing are reversed afterwards. Each reversal uses the refund id as
-     * its unique reference and idempotency key; after {@code MAX_TRANSACTION_ATTEMPTS} failures it
-     * is marked FAILED for manual filing.
+     * Files a partial reversal of the order's recorded tax transaction for every succeeded refund
+     * and every lost chargeback on a platform-liable seller order (its allocation is CHARGED with a
+     * tax share; won chargebacks and seller-liable orders reverse nothing). The amount is the
+     * tax-inclusive amount refunded or disputed, so the provider reverses its tax share. A reversal
+     * waits until the order's transaction is recorded ({@link #recordPaidTransactions}), so refunds
+     * and losses before filing are reversed afterwards. Each reversal has a stable unique reference
+     * and idempotency key ({@code refund-<id>} / {@code chargeback-<allocation id>}) and a fixed
+     * amount, so a resend can never file it twice. A definite rejection is marked FAILED (manual
+     * filing) after {@code MAX_TRANSACTION_ATTEMPTS}; an uncertain outcome (timeout, 409, 429, 5xx)
+     * stays PENDING and is resent with the same key while the provider honours it, and only gives
+     * up after that window and the attempt limit.
      */
-    public int recordRefundReversals() {
+    public int recordReversals() {
         Map<String, TaxProvider> recording = new java.util.HashMap<>();
         providers.stream().filter(TaxProvider::recordsTransactions).filter(TaxProvider::available)
                 .forEach(p -> recording.put(p.key(), p));
         if (recording.isEmpty()) {
             return 0;
         }
+        String providerKeys = String.join(",", java.util.Collections.nCopies(recording.size(), "?"));
         // Queue one reversal per succeeded refund on an order whose tax transaction is recorded.
         jdbc.update("INSERT INTO tax_transaction_reversals(tax_calculation_id,refund_id,amount_minor,currency_code) "
                 + "SELECT DISTINCT ON (r.id) tc.id,r.id,r.amount_minor,r.currency_code FROM marketplace_refunds r "
                 + "JOIN marketplace_payments mp ON mp.id=r.payment_id JOIN tax_calculations tc ON tc.order_id=mp.order_id "
                 + "AND tc.status='COMMITTED' AND tc.provider_transaction_id IS NOT NULL WHERE r.status='SUCCEEDED' "
-                + "AND r.amount_minor>0 AND tc.provider_key IN (" + String.join(",",
-                        java.util.Collections.nCopies(recording.size(), "?")) + ") "
+                + "AND r.amount_minor>0 AND tc.provider_key IN (" + providerKeys + ") "
                 + "AND NOT EXISTS(SELECT 1 FROM tax_transaction_reversals x WHERE x.refund_id=r.id) "
                 + "ORDER BY r.id,tc.committed_at DESC ON CONFLICT (refund_id) DO NOTHING",
                 recording.keySet().toArray());
+        // And one per lost chargeback's allocation that carries platform-liable tax.
+        jdbc.update("INSERT INTO tax_transaction_reversals(tax_calculation_id,chargeback_allocation_id,amount_minor,"
+                + "currency_code) SELECT DISTINCT ON (ca.id) tc.id,ca.id,ca.allocated_amount_minor,ca.currency_code "
+                + "FROM marketplace_chargeback_allocations ca JOIN seller_orders so ON so.id=ca.seller_order_id "
+                + "JOIN tax_calculations tc ON tc.order_id=so.order_id AND tc.status='COMMITTED' "
+                + "AND tc.provider_transaction_id IS NOT NULL WHERE ca.status='CHARGED' AND ca.tax_share_minor>0 "
+                + "AND ca.allocated_amount_minor>0 AND so.tax_liable_party='" + LIABLE_PLATFORM + "' "
+                + "AND tc.provider_key IN (" + providerKeys + ") "
+                + "AND NOT EXISTS(SELECT 1 FROM tax_transaction_reversals x WHERE x.chargeback_allocation_id=ca.id) "
+                + "ORDER BY ca.id,tc.committed_at DESC ON CONFLICT (chargeback_allocation_id) DO NOTHING",
+                recording.keySet().toArray());
         int recorded = 0;
-        for (Object[] row : jdbc.query("SELECT x.id,x.refund_id,x.amount_minor,tc.provider_transaction_id,tc.provider_key "
+        for (Object[] row : jdbc.query("SELECT x.id,COALESCE('refund-'||x.refund_id,'chargeback-'||"
+                + "x.chargeback_allocation_id),x.amount_minor,tc.provider_transaction_id,tc.provider_key "
                 + "FROM tax_transaction_reversals x JOIN tax_calculations tc ON tc.id=x.tax_calculation_id "
                 + "WHERE x.status='PENDING' ORDER BY x.created_at LIMIT 50", (rs, i) -> new Object[] {
-                        rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getLong(3), rs.getString(4),
+                        rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3), rs.getString(4),
                         rs.getString(5)})) {
             UUID reversalId = (UUID) row[0];
+            String reference = (String) row[1];
             TaxProvider provider = recording.get((String) row[4]);
             if (provider == null) {
                 continue;
             }
             try {
-                String providerId = provider.reverseTransaction((String) row[3], "refund-" + row[1], (Long) row[2],
-                        "tax-reversal:" + row[1]);
+                // Refund keys keep their original form (tax-reversal:<refund id>) so a resend after
+                // an upgrade reuses the key of the first attempt.
+                String key = "tax-reversal:" + (reference.startsWith("refund-")
+                        ? reference.substring("refund-".length()) : reference);
+                String providerId = provider.reverseTransaction((String) row[3], reference, (Long) row[2], key);
                 if (providerId == null || providerId.isBlank()) {
-                    throw new IllegalStateException("provider returned no reversal id");
+                    throw new TaxProvider.ReversalRejected("provider returned no reversal id");
                 }
                 jdbc.update("UPDATE tax_transaction_reversals SET status='RECORDED',provider_reversal_id=?,"
                         + "recorded_at=now(),last_error=NULL WHERE id=? AND status='PENDING'", providerId, reversalId);
                 recorded++;
             } catch (RuntimeException e) {
-                String message = String.valueOf(e.getMessage());
+                boolean definite = e instanceof TaxProvider.ReversalRejected;
+                String message = (definite ? "" : "PROVIDER_UNCERTAIN: ") + e.getMessage();
+                // An uncertain outcome may have been recorded by the provider: it is only given up once
+                // the provider no longer honours the idempotency key (and the attempts are used up).
                 jdbc.update("UPDATE tax_transaction_reversals SET attempts=attempts+1,last_error=?,"
-                        + "status=CASE WHEN attempts+1>=? THEN 'FAILED' ELSE status END WHERE id=? AND status='PENDING'",
-                        message.substring(0, Math.min(500, message.length())), MAX_TRANSACTION_ATTEMPTS, reversalId);
+                        + "status=CASE WHEN attempts+1>=? AND (? OR created_at<=now()-interval '" + RETRY_WINDOW
+                        + "') THEN 'FAILED' ELSE status END WHERE id=? AND status='PENDING'",
+                        message.substring(0, Math.min(500, message.length())), MAX_TRANSACTION_ATTEMPTS, definite,
+                        reversalId);
             }
         }
         return recorded;
     }
 
     private static final int MAX_TRANSACTION_ATTEMPTS = 10;
+    /** Provider idempotency keys are only guaranteed for ~24h; uncertain reversals retry inside that window. */
+    private static final String RETRY_WINDOW = "20 hours";
 }

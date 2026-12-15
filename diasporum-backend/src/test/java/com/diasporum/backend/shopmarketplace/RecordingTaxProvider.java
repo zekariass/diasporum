@@ -11,11 +11,18 @@ public class RecordingTaxProvider implements TaxProvider {
 
     /** Each recorded reversal: original transaction id, reference, refunded amount, idempotency key. */
     public final List<Object[]> reversals = new CopyOnWriteArrayList<>();
+    /** Every reversal call, including failed ones: reference of each attempt. */
+    public final List<String> reversalCalls = new CopyOnWriteArrayList<>();
+    /** The provider cannot be reached (the outcome is unknown, so the call is resent). */
     public volatile boolean failReversals;
+    /** The provider definitely refuses the reversal. */
+    public volatile boolean rejectReversals;
 
     public void reset() {
         reversals.clear();
+        reversalCalls.clear();
         failReversals = false;
+        rejectReversals = false;
     }
 
     @Override
@@ -46,8 +53,12 @@ public class RecordingTaxProvider implements TaxProvider {
     @Override
     public String reverseTransaction(String providerTransactionId, String reference, long refundedAmountMinor,
             String idempotencyKey) {
+        reversalCalls.add(reference);
         if (failReversals) {
             throw new IllegalStateException("provider down");
+        }
+        if (rejectReversals) {
+            throw new ReversalRejected("invalid_request_error");
         }
         reversals.add(new Object[] {providerTransactionId, reference, refundedAmountMinor, idempotencyKey});
         return "tax_rev_" + reference;

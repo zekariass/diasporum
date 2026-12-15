@@ -5,6 +5,7 @@ import static com.diasporum.backend.shopmarketplace.internal.infrastructure.Prov
 import static com.diasporum.backend.shopmarketplace.internal.infrastructure.ProviderHttp.obj;
 import static com.diasporum.backend.shopmarketplace.internal.infrastructure.ProviderHttp.str;
 
+import com.diasporum.backend.payments.stripe.StripeErrors;
 import com.diasporum.backend.shopmarketplace.internal.application.ShopProperties;
 import com.diasporum.backend.shopmarketplace.internal.application.TaxProvider;
 import com.diasporum.backend.shopmarketplace.internal.infrastructure.ProviderHttp;
@@ -125,6 +126,9 @@ public class StripeTaxProvider implements TaxProvider {
     /**
      * {@code POST /v1/tax/transactions/create_reversal} in partial mode with a {@code flat_amount}:
      * "the total amount to refund from the transaction, including taxes", sent negative in minor units.
+     * Stripe spreads it pro rata over the transaction's lines, so the tax it reverses is the tax share
+     * of that amount. A 4xx other than 409/429 is a definite rejection ({@link ReversalRejected}); a
+     * transport error, 409, 429 or 5xx leaves the outcome unknown and propagates as is.
      */
     @Override
     public String reverseTransaction(String providerTransactionId, String reference, long refundedAmountMinor,
@@ -142,9 +146,16 @@ public class StripeTaxProvider implements TaxProvider {
         form.add(new String[] {"flat_amount", Long.toString(-refundedAmountMinor)});
         Map<String, String> headers = Map.of("Authorization", "Bearer " + config.secretKey(),
                 "Idempotency-Key", idempotencyKey);
-        Map<String, Object> reversal = ProviderHttp.send("POST", config.base()
-                + "/v1/tax/transactions/create_reversal", headers, "application/x-www-form-urlencoded",
-                ProviderHttp.form(form));
+        Map<String, Object> reversal;
+        try {
+            reversal = ProviderHttp.send("POST", config.base() + "/v1/tax/transactions/create_reversal", headers,
+                    "application/x-www-form-urlencoded", ProviderHttp.form(form));
+        } catch (ProviderHttp.ProviderException e) {
+            if (StripeErrors.uncertain(e.status())) {
+                throw e;
+            }
+            throw new ReversalRejected(StripeErrors.failureCode(e.status(), e.body()));
+        }
         return str(reversal.get("id"));
     }
 

@@ -210,11 +210,19 @@ three ways:
 - **Earnings:** an open case keeps the seller order's earnings held, so a case refund never has to
   claw back a payout. Chargebacks still go to the platform, as described in §7.
 
-**Tax reversals:** after the order's tax transaction is filed, each SUCCEEDED refund is filed with
-the tax provider as a partial reversal (`tax_transaction_reversals`, V53). This is Stripe
-`create_reversal` with `flat_amount` = −refund, tax-inclusive.
-- **Unique reference:** `refund-{refundId}`.
-- **Retries:** up to 10 attempts, after which the row is marked FAILED for manual filing.
+**Tax reversals:** after the order's tax transaction is filed, each SUCCEEDED refund, and each lost
+chargeback on a platform-liable seller order, is filed with the tax provider as a partial reversal
+(`tax_transaction_reversals`, V53/V92). This is Stripe `create_reversal` with `flat_amount` =
+−(refund or disputed allocation), tax-inclusive, so Stripe reverses its tax share.
+- **Unique reference:** `refund-{refundId}` or `chargeback-{allocationId}` (one per seller order a
+  chargeback was split across); the idempotency key is `tax-reversal:` + the same id.
+- **Lost chargebacks:** the allocation stores its platform-liable tax part (`tax_share_minor`, pro
+  rata like a refund's). On loss it is booked DISPUTE_LOST (DR `PLATFORM.TAX_PAYABLE` / CR
+  `PLATFORM.DISPUTE_LOSSES`): the platform already bore it in the dispute loss, and now owes it no
+  more. Won chargebacks and seller-liable orders reverse nothing.
+- **Retries:** a definite rejection is retried up to 10 attempts, then marked FAILED for manual
+  filing. An uncertain outcome (timeout, 409, 429, 5xx) stays PENDING and is resent with the same
+  key, reference and amount; it only becomes FAILED once the 20-hour key window has passed too.
 - **Accuracy:** a flat amount is spread across the whole order's transaction. When one order holds
   several sellers' goods at different tax rates, the reversed tax is therefore an approximation.
   Line-item reversals would be exact, but need provider line-item ids we do not store.
@@ -237,6 +245,7 @@ immutable. Each transaction is atomic even when its caller is not transactional.
 | LATE_PAYMENT_REFUND | PLATFORM.CLEARING | PLATFORM.CASH |
 | TRANSFER_REVERSAL | PLATFORM.CASH | SELLER.PAYABLE |
 | DISPUTE_OPENED / DISPUTE_WON | DISPUTE_LOSSES / CASH | CASH / DISPUTE_LOSSES |
+| DISPUTE_LOST (platform-liable tax share of a lost chargeback) | PLATFORM.TAX_PAYABLE | PLATFORM.DISPUTE_LOSSES |
 | MANUAL_ADJUSTMENT | PLATFORM.ADJUSTMENTS or SELLER.PAYABLE | the other |
 
 **Seller balances** are shown per currency in `GET /seller/shops/{id}/earnings` → `balances`:
@@ -298,7 +307,14 @@ settlement reports) is **not implemented**; it needs a report adapter per provid
   `PAYOUT_METHOD_NOT_AVAILABLE` where no route exists.
 - `POST payout-accounts/{id}/default` (eligible accounts only).
 - `DELETE payout-accounts/{id}` (refused while a payout is in flight).
-- `GET earnings` adds `balances[]` and `blockedPayouts[]`.
+- `GET earnings` adds `balances[]` and `blockedPayouts[]`, and `payoutHistory[]`: every payout to the
+  seller with its `kind` (ORDER_PAYOUT: a per-order transfer or payout; BALANCE_PAYOUT: a balance
+  sweep; MANUAL_PAYOUT: anything on the manual rail), seller-facing `status` (BLOCKED, PENDING,
+  PROCESSING, AWAITING_MANUAL_PAYMENT, PAID, PARTIALLY_REVERSED, REVERSED, FAILED, CANCELLED), a
+  `reason` code for BLOCKED/FAILED, amount, dates, and for order payouts the order breakdown
+  (`orderTotal − commission − platformTaxMinor = sellerNet`, `sellerNet − deductions = amount`).
+  `totals[]` carries `tax` and `platformTax`; seller order detail carries `platformTaxMinor` (tax
+  collected and kept by the platform as the liable party).
 - Seller-initiated payout requests are **not offered**: payouts are automatic after release.
 - `GET reviews` is cursor-paginated (`Page<Review>`) and includes reviews still in moderation.
 - Every shipment, label and tracking action checks that the seller order belongs to `{shopId}`, and

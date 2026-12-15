@@ -19,6 +19,7 @@ import { formatMoney, SellerShipBy, ShipmentStatusPill, StatusPill } from "../co
 import { SellerReturnCard } from "../components/seller-return-card";
 import { manualShipmentInput } from "../utils/manual-shipment";
 import { shopActionErrorMessage } from "../utils/payment-labels";
+import { PLATFORM_TAX_LABEL, platformTaxMoney } from "../utils/payout-history";
 import {
   awaitsBuyerConfirmation,
   canCancelShipment,
@@ -123,6 +124,8 @@ export default function SellerOrderDetailScreen() {
   const canShip = allowed.has("CREATE_SHIPMENT") && remaining.length > 0;
   const reshipping = canShip && order.shipments.some((s) => isFailedShipment(s.status));
   const waitingForBuyer = awaitsBuyerConfirmation(order.status, order.shipments);
+  // Tax Diasporum collected and pays as the liable party: it is not part of the seller's net.
+  const platformTax = platformTaxMoney(order.platformTaxMinor, order.tax);
   const inputStyle = {
     borderWidth: 1, borderColor: theme.border, borderRadius: 10,
     paddingHorizontal: 12, paddingVertical: 10, color: theme.text,
@@ -189,6 +192,14 @@ export default function SellerOrderDetailScreen() {
                 <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
                   <ThemedText type="small" style={{ color: theme.textSecondary }}>Commission</ThemedText>
                   <ThemedText type="small" style={{ color: theme.text }}>−{formatMoney(order.commission)}</ThemedText>
+                </View>
+              ) : null}
+              {order.financeVisible && platformTax ? (
+                <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
+                  <ThemedText type="small" style={{ color: theme.textSecondary, flex: 1 }}>
+                    {PLATFORM_TAX_LABEL}
+                  </ThemedText>
+                  <ThemedText type="small" style={{ color: theme.text }}>−{formatMoney(platformTax)}</ThemedText>
                 </View>
               ) : null}
               {order.financeVisible && order.sellerNet ? (

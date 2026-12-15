@@ -432,12 +432,17 @@ public final class ShopModels {
             String refundStatus) {
     }
 
+    /**
+     * {@code platformTaxMinor} is the part of {@code tax} the platform collected and keeps because it
+     * is the liable party (0 when the seller is): subtotal − discount + shipping + tax − commission −
+     * platformTaxMinor = sellerNet.
+     */
     public record SellerOrderDetail(UUID id, UUID orderId, String sellerOrderNumber, String status,
             List<OrderItemView> items, Money subtotal, Money discount, Money shipping, Money tax,
             Money commission, Money sellerNet, boolean financeVisible, String shippingMethodName,
             OrderAddress shippingAddress, String customerDisplayName, UUID customerUserId,
             List<Shipment> shipments, List<ReturnRequestView> returns, List<String> allowedActions,
-            Instant createdAt, Instant shipBy, String refundStatus) {
+            Instant createdAt, Instant shipBy, String refundStatus, long platformTaxMinor) {
     }
 
     public record ShipmentLineInput(UUID orderItemId, int quantity) {
@@ -504,14 +509,45 @@ public final class ShopModels {
             Instant paidAt, Instant failedAt, String failureCode, Instant createdAt) {
     }
 
+    /**
+     * Per-currency totals of the shop's orders. {@code grossSales} excludes tax; {@code tax} is all
+     * tax collected and {@code platformTax} the part of it the platform keeps as the liable party, so
+     * grossSales + tax − commission − platformTax = sellerNet.
+     */
     public record EarningsTotals(String currencyCode, Money grossSales, Money commission,
             Money refunds, Money sellerNet, Money pendingTransfers, Money transferred, Money reversed,
-            Money paidOut) {
+            Money paidOut, Money tax, Money platformTax) {
     }
 
     public record Earnings(UUID shopId, UUID sellerId, List<EarningsTotals> totals,
             List<TransferView> transfers, List<PayoutView> payouts, PaymentAccount paymentAccount,
-            List<LedgerBalance> balances, List<BlockedPayoutView> blockedPayouts) {
+            List<LedgerBalance> balances, List<BlockedPayoutView> blockedPayouts,
+            List<SellerPayoutItem> payoutHistory) {
+    }
+
+    /**
+     * One payout to the seller, whatever moved it, newest first.
+     *
+     * <p>{@code kind}: ORDER_PAYOUT (one seller order's earnings, a transfer or a payout), BALANCE_PAYOUT
+     * (a balance sweep of the seller's available balance, seller-wide) or MANUAL_PAYOUT (paid by
+     * finance staff outside Diasporum, for an order or a balance). {@code status}: BLOCKED, PENDING,
+     * PROCESSING, AWAITING_MANUAL_PAYMENT, PAID, PARTIALLY_REVERSED, REVERSED, FAILED or CANCELLED.
+     * {@code reason} is a machine code for BLOCKED and FAILED only (the client words it).
+     * {@code breakdown} is set for payouts of one seller order.
+     */
+    public record SellerPayoutItem(UUID id, String kind, String status, String reason, Money amount,
+            Money reversed, UUID sellerOrderId, String sellerOrderNumber, PayoutBreakdown breakdown,
+            String destinationLabel, Instant createdAt, Instant paidAt, Instant updatedAt) {
+    }
+
+    /**
+     * How an order payout's amount comes from what the buyer paid for the seller order:
+     * orderTotal − commission − platformTaxMinor = sellerNet; sellerNet − deductions = the payout
+     * amount. Deductions are refunds, chargebacks and earlier debts netted from this payout.
+     * {@code platformTaxMinor} is tax the platform collected and keeps as the liable party.
+     */
+    public record PayoutBreakdown(Money orderTotal, Money commission, long platformTaxMinor, Money sellerNet,
+            Money deductions) {
     }
 
     /**
