@@ -23,8 +23,8 @@ import { formatAmount } from "@/features/billing/utils/billing-format";
 import { useTicketApi } from "../hooks/use-ticket-api";
 import { useCountdown } from "../hooks/use-countdown";
 import { EventsHeader } from "../components/events-header";
-import { EventsEmpty, EventsSkeleton } from "../components/event-states";
-import { StatusChip } from "../components/ticket-ui";
+import { EventsEmpty } from "../components/event-states";
+import { StatusChip, TicketSkeleton } from "../components/ticket-ui";
 import type { TicketOrder } from "../types/ticket-types";
 import { friendlyTicketMessage } from "../utils/ticket-errors";
 import {
@@ -60,7 +60,7 @@ function OrderRow({ order, onPress }: { order: TicketOrder; onPress: () => void 
         </ThemedText>
         {awaiting && order.expiresAt && (
           <ThemedText style={[s.countdown, { color: seconds > 0 ? theme.warning : theme.textSecondary }]}>
-            {seconds > 0 ? `Expires in ${formatCountdown(seconds)}` : "Expiring…"}
+            {seconds > 0 ? `Finish payment within ${formatCountdown(seconds)}` : "The hold has ended"}
           </ThemedText>
         )}
       </View>
@@ -137,14 +137,14 @@ export default function TicketOrdersScreen() {
           }
           ListHeaderComponent={
             loading && !refreshing ? (
-              <EventsSkeleton />
+              <TicketSkeleton count={3} label="Loading your orders" />
             ) : error ? (
               <View style={s.errorRow}>
-                <ThemedText style={s.errorText} themeColor="textSecondary">
+                <ThemedText style={s.errorText} themeColor="textSecondary" accessibilityRole="alert">
                   {error}
                 </ThemedText>
-                <Pressable onPress={() => void load()} accessibilityRole="button">
-                  <ThemedText style={[s.retry, { color: theme.primary }]}>Retry</ThemedText>
+                <Pressable onPress={() => void load()} accessibilityRole="button" accessibilityLabel="Try again" style={s.retryBtn}>
+                  <ThemedText style={[s.retry, { color: theme.primary }]}>Try again</ThemedText>
                 </Pressable>
               </View>
             ) : undefined
@@ -178,13 +178,15 @@ const s = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: BorderRadius.lg,
     padding: Spacing.three,
+    minHeight: 72,
   },
   rowBody: { flex: 1, gap: 4 },
-  rowHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: Spacing.two },
-  orderNo: { fontSize: 16, fontWeight: "800" },
+  rowHead: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: Spacing.two },
+  orderNo: { fontSize: 16, fontWeight: "800", flexShrink: 1 },
   rowMeta: { fontSize: 14, lineHeight: 19 },
   countdown: { fontSize: 13, fontWeight: "800", fontVariant: ["tabular-nums"] },
   errorRow: { alignItems: "center", gap: Spacing.two, paddingTop: Spacing.five, paddingHorizontal: Spacing.four },
   errorText: { fontSize: 14, textAlign: "center" },
   retry: { fontWeight: "700", fontSize: 14 },
+  retryBtn: { minHeight: 44, justifyContent: "center", paddingHorizontal: Spacing.three },
 });
