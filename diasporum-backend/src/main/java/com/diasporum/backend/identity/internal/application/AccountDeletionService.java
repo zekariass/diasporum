@@ -135,8 +135,21 @@ public class AccountDeletionService {
         db.update("DELETE FROM email_verification_tokens WHERE user_id=?", userId);
         db.update("DELETE FROM password_reset_tokens WHERE user_id=?", userId);
         db.update("DELETE FROM profile_media WHERE user_id=?", userId);
+        UUID currentAddressId = db.query("SELECT current_address_id FROM profiles WHERE id=?",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, userId);
         db.update("UPDATE profiles SET username=NULL,display_name='Deleted user',bio=NULL,city=NULL,"
                 + "date_of_birth=NULL,current_address_id=NULL,updated_at=now() WHERE id=?", userId);
+        // The other modules' listeners can't touch the current address while the profile points at
+        // it (a trigger guards the link), so scrub it here once the pointer is gone. The row stays so
+        // anything else referencing it keeps a valid foreign key.
+        if (currentAddressId != null) {
+            db.update("UPDATE addresses a SET address_line_1=NULL,address_line_2=NULL,city=NULL,region=NULL,"
+                    + "postal_code=NULL,formatted_address='Address removed',latitude=NULL,longitude=NULL,"
+                    + "location=NULL,discovery_location=NULL,owner_user_id=NULL,updated_at=now() "
+                    + "WHERE a.id=? AND a.owner_user_id=? AND a.visibility='PRIVATE' "
+                    + "AND NOT EXISTS(SELECT 1 FROM profiles p WHERE p.current_address_id=a.id)",
+                    currentAddressId, userId);
+        }
         db.update("UPDATE users SET email='deleted-' || id || '@deleted.invalid',email_verified_at=NULL,"
                 + "account_status='DELETED',deleted_at=now(),updated_at=now() WHERE id=?", userId);
         db.update("UPDATE privacy_data_requests SET status='COMPLETED',completed_at=now(),"

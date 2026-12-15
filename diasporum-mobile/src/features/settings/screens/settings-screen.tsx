@@ -30,6 +30,8 @@ import { Toggle } from "@/shared/components/toggle";
 import { Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 
+import { accountDeletionErrorMessage } from "../utils/account-deletion-errors";
+
 export default function SettingsScreen() {
   const theme = useTheme();
   const router = useRouter();
@@ -132,7 +134,7 @@ export default function SettingsScreen() {
                 // The server has already revoked every session, this one included.
                 void auth.logout();
               } catch (cause) {
-                setError(message(cause, "Could not delete your account. Please try again."));
+                setError(accountDeletionErrorMessage(cause, "Could not delete your account. Please try again."));
               } finally {
                 setBusy(false);
               }

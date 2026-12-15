@@ -3,6 +3,7 @@ import { Alert } from "react-native";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { ApiError } from "@/core/api/api-error";
 import SettingsScreen from "@/features/settings/screens/settings-screen";
 import { ContactPrivacySection } from "@/features/settings/components/contact-privacy-section";
 
@@ -115,6 +116,26 @@ describe("SettingsScreen", () => {
     confirm.onPress!();
     await waitFor(() => expect(mockAuth.logout).toHaveBeenCalled());
     expect(mockAuthApi.requestAccountDeletion).toHaveBeenCalled();
+    alert.mockRestore();
+  });
+
+  it("explains in plain words why a seller can't delete their account yet", async () => {
+    const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    mockAuthApi.requestAccountDeletion.mockRejectedValueOnce(
+      new ApiError({ code: "CONFLICT", httpStatus: 409, backendCode: "ACCOUNT_DELETION_SELLER_PAYOUT_PENDING" }),
+    );
+    await mount(<SettingsScreen />);
+    await screen.findByText("Amharic");
+
+    await fireEvent.press(screen.getByLabelText("Delete account"));
+    const confirm = alert.mock.calls[0][2]!.find((b) => b.style === "destructive")!;
+    confirm.onPress!();
+
+    expect(
+      await screen.findByText("A payout to you is still on its way. Once it arrives, you can delete your account."),
+    ).toBeTruthy();
+    expect(mockAuth.logout).not.toHaveBeenCalled();
+    expect(screen.queryByText(/ACCOUNT_DELETION/)).toBeNull();
     alert.mockRestore();
   });
 });

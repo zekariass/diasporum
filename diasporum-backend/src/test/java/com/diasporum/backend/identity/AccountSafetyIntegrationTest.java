@@ -117,10 +117,26 @@ class AccountSafetyIntegrationTest {
                 .andExpect(status().isAccepted());
         jdbc.update("UPDATE privacy_data_requests SET scheduled_for=now() - interval '1 minute'"
                 + " WHERE user_id=?", userId);
+        // A private current address on the profile (other modules can't scrub it while it is linked).
+        UUID country = UUID.randomUUID();
+        jdbc.update("INSERT INTO countries(id,name,iso2,iso3) VALUES(?,?,?,?)", country, "Erasureland", "ZE", "ZEZ");
+        UUID address = UUID.randomUUID();
+        jdbc.update("INSERT INTO addresses(id,country_id,address_line_1,city,postal_code,formatted_address,"
+                + "latitude,longitude,owner_user_id,visibility) VALUES(?,?,?,?,?,?,?,?,?,'PRIVATE')",
+                address, country, "1 Home Street", "Hometown", "HT1 1AA", "1 Home Street, Hometown", 9.01, 38.75,
+                userId);
+        jdbc.update("INSERT INTO profiles(id,display_name,origin_country_id,current_country_id,trust_score)"
+                + " VALUES(?,?,?,?,0) ON CONFLICT (id) DO NOTHING", userId, "Leaving Person", country, country);
+        jdbc.update("UPDATE profiles SET current_country_id=?,current_address_id=? WHERE id=?", country, address,
+                userId);
 
         deletion.eraseDue();
 
         assertEquals("DELETED", accountStatus(userId));
+        assertNull(jdbc.queryForObject("SELECT current_address_id FROM profiles WHERE id=?", UUID.class, userId));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM addresses WHERE id=? AND address_line_1 IS NULL"
+                + " AND city IS NULL AND postal_code IS NULL AND latitude IS NULL AND owner_user_id IS NULL"
+                + " AND formatted_address='Address removed'", Integer.class, address));
         assertNotNull(jdbc.queryForObject("SELECT deleted_at FROM users WHERE id=?", java.sql.Timestamp.class,
                 userId));
         String storedEmail = jdbc.queryForObject("SELECT email FROM users WHERE id=?", String.class, userId);
