@@ -219,6 +219,13 @@ public class PaymentsAdminController {
         return admin.setPayeeAccountStatus(p.userId(), id, body.status(), body.reason());
     }
 
+    /** Manual-rail bank / mobile-money details in clear (audited; never shown to sellers). */
+    @GetMapping("/payee-accounts/{id}/manual-details")
+    public Map<String, Object> manualPayoutDetails(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID id) {
+        return admin.manualPayoutDetails(p.userId(), id);
+    }
+
     @GetMapping("/payouts")
     public List<Map<String, Object>> payouts(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @RequestParam(required = false) String status) {

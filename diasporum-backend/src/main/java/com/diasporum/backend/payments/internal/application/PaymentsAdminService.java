@@ -449,8 +449,30 @@ public class PaymentsAdminService {
                 + "revoked_at=CASE WHEN ?='REVOKED' THEN COALESCE(revoked_at,now()) ELSE NULL END,"
                 + "is_default=CASE WHEN ? IN ('REVOKED','REJECTED') THEN false ELSE is_default END,updated_at=now() "
                 + "WHERE id=?", s, reason, s, s, s, id)), "PAYOUT_ACCOUNT_NOT_FOUND");
+        if ("VERIFIED".equals(s)) {
+            // As for a connected account: the payee's first verified account becomes the default.
+            jdbc.update("UPDATE payee_payout_accounts SET is_default=true,updated_at=now() WHERE id=? "
+                    + "AND NOT EXISTS (SELECT 1 FROM payee_payout_accounts d WHERE d.marketplace_seller_id="
+                    + "payee_payout_accounts.marketplace_seller_id AND d.is_default)", id);
+        }
         audit(actor, "PAYMENTS_PAYEE_ACCOUNT_STATUS", "PAYEE_PAYOUT_ACCOUNT", id, Map.of("status", s, "reason", reason));
         return rows("SELECT * FROM payee_payout_accounts WHERE id=?", id).getFirst();
+    }
+
+    /**
+     * The bank / mobile-money details of a manual-rail payout account in clear, for the finance
+     * staff who verify the account or pay a payout to it. Every view is audited (no details in the
+     * audit row).
+     */
+    @Transactional
+    public Map<String, Object> manualPayoutDetails(UUID actor, UUID payoutAccountId) {
+        requireAdmin(actor);
+        Map<String, Object> details = payments.manualPayoutDetails(payoutAccountId);
+        if (details.isEmpty()) {
+            throw error(HttpStatus.NOT_FOUND, "MANUAL_PAYOUT_DETAILS_NOT_FOUND");
+        }
+        audit(actor, "PAYMENTS_MANUAL_PAYOUT_DETAILS_VIEWED", "PAYEE_PAYOUT_ACCOUNT", payoutAccountId, Map.of());
+        return details;
     }
 
     public List<Map<String, Object>> payouts(UUID actor, String status) {

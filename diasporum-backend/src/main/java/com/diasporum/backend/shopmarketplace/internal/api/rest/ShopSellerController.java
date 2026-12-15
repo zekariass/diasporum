@@ -595,7 +595,7 @@ public class ShopSellerController {
     public com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PayoutSettings registerPayoutAccount(
             @AuthenticationPrincipal DiasporumUserPrincipal p, @PathVariable UUID shopId,
             @RequestBody com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.RegisterPayoutAccountRequest body) {
-        return payouts.register(p.userId(), shopId, body.destinationType(), body.providerKey(), body.currencyCode());
+        return payouts.register(p.userId(), shopId, body);
     }
 
     @PostMapping("/shops/{shopId}/payout-accounts/{accountId}/default")

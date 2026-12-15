@@ -68,11 +68,13 @@ public class SellerService {
     private final PaymentProvider payments;
     private final PaymentsApi paymentsApi;
     private final ShopProperties properties;
+    private final SellerPayability payability;
 
     public SellerService(ShopSupport support, SellerAccessPolicy policy, MarketService markets,
             BusinessAccountsApi businesses, PaymentProvider payments, ShopProperties properties,
-            PaymentsApi paymentsApi) {
+            PaymentsApi paymentsApi, SellerPayability payability) {
         this.paymentsApi = paymentsApi;
+        this.payability = payability;
         this.jdbc = support.jdbc();
         this.support = support;
         this.policy = policy;
@@ -131,10 +133,13 @@ public class SellerService {
                 + "WHERE shop_id=? AND status='ACTIVE')", Boolean.class, firstShop.id(), firstShop.id()));
         steps.add(new OnboardingStep("SHIPPING", "Shipping & dispatch", firstShop == null ? "BLOCKED" : shipping ? "DONE" : "PENDING", null));
         PaymentAccount account = primary == null ? null : paymentAccount(primary.seller().id());
-        boolean paymentReady = account != null && account.chargesEnabled() && account.payoutsEnabled();
+        // A verified payout account on any live rail (connected account or manual payout) counts.
+        boolean paymentReady = primary != null && (account != null && account.chargesEnabled() && account.payoutsEnabled()
+                || payability.sellerPayable(primary.seller().id(), null));
         steps.add(new OnboardingStep("PAYMENTS", "Payment account", primary == null ? "BLOCKED"
-                : !payments.available() ? "BLOCKED" : paymentReady ? "DONE" : account == null ? "PENDING" : "ACTION_REQUIRED",
-                !payments.available() ? "Payment provider is not configured for this environment"
+                : paymentReady ? "DONE" : !payments.available() ? "BLOCKED" : account == null ? "PENDING" : "ACTION_REQUIRED",
+                paymentReady ? (account == null ? "Payout account verified" : account.onboardingStatus())
+                        : !payments.available() ? "Payment provider is not configured for this environment"
                         : account == null ? null : account.onboardingStatus()));
         steps.add(new OnboardingStep("PUBLISH", "Shop review & publish", firstShop == null ? "BLOCKED"
                 : "ACTIVE".equals(firstShop.status()) ? "DONE" : "PENDING_REVIEW".equals(firstShop.status()) ? "PENDING"
@@ -286,7 +291,9 @@ public class SellerService {
         boolean returns = policies.stream().anyMatch(p -> "RETURNS".equals(p.policyType()));
         checks.add(new ReadinessCheck("RETURNS_POLICY", returns, returns ? "Return policy published" : "Publish a return policy"));
         PaymentAccount account = paymentAccount(seller.id());
-        boolean paymentReady = account != null && account.chargesEnabled() && account.payoutsEnabled();
+        // Counts a verified payout account on any live rail, including a manual payout account.
+        boolean paymentReady = account != null && account.chargesEnabled() && account.payoutsEnabled()
+                || payability.sellerPayable(seller.id(), null);
         checks.add(new ReadinessCheck("PAYMENT_ACCOUNT", paymentReady, paymentReady ? "Payments and payouts enabled"
                 : account == null ? "Complete payment onboarding" : "Payment account: " + account.onboardingStatus()));
         Market market = markets.market(shop.primaryMarketCountryId());

@@ -44,6 +44,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * </pre>
  * Only one sweep per seller and currency is in flight at a time; the provider idempotency key is
  * the sweep's own id, so an uncertain outcome is resent with the same key and never pays twice.
+ *
+ * <p>On the manual payout rail a sweep is not sent: it waits as AWAITING_MANUAL_PAYMENT (reserved
+ * the same way) until finance staff mark it paid or failed ({@link ManualPayoutSettlementService}).
  */
 @Service
 public class BalanceSweepService {
@@ -131,7 +134,8 @@ public class BalanceSweepService {
         }
         // One sweep in flight at a time; after a definite rejection the next try waits a day.
         if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM marketplace_payouts WHERE "
-                + "marketplace_seller_id=? AND currency_code=? AND payout_type='" + SWEEP + "' AND (status='PENDING' "
+                + "marketplace_seller_id=? AND currency_code=? AND payout_type='" + SWEEP + "' AND (status IN "
+                + "('PENDING','AWAITING_MANUAL_PAYMENT') "
                 + "OR (status='FAILED' AND failure_code<>'PROVIDER_UNCERTAIN' AND updated_at>now()-interval '"
                 + REJECTION_BACKOFF + "')))", Boolean.class, sellerId, currency))) {
             return null;
@@ -153,18 +157,22 @@ public class BalanceSweepService {
         }
         PayoutResolution route = payments.resolvePayout(new PayeeRef(PaymentsApi.PAYEE_MARKETPLACE_SELLER, sellerId,
                 (UUID) seller[0]), (UUID) collection[1], currency, amount);
-        if (!route.isConnectedAccountTransfer() || !route.providerKey().equals(collection[0])
-                || route.sellerPaymentAccountId() == null || !verified(route.payeePayoutAccountId())) {
+        // Manual rail: the sweep waits for finance staff (AWAITING_MANUAL_PAYMENT) instead of a transfer.
+        boolean manual = route.isManualPayout();
+        boolean transfer = route.isConnectedAccountTransfer() && route.providerKey().equals(collection[0])
+                && route.sellerPaymentAccountId() != null;
+        if (!(manual || transfer) || !verified(route.payeePayoutAccountId())) {
             return null; // per-order payouts surface the blocking reason; the sweep simply waits
         }
         UUID payoutId = UUID.randomUUID();
         jdbc.update("INSERT INTO marketplace_payouts(id,marketplace_seller_id,payee_payout_account_id,payout_route_id,"
                 + "settlement_funding_route_id,provider_key,currency_code,amount_minor,status,idempotency_key,payout_type,"
-                + "seller_payment_account_id) VALUES(?,?,?,?,?,?,?,?,'PENDING',?,'" + SWEEP + "',?)", payoutId, sellerId,
+                + "seller_payment_account_id) VALUES(?,?,?,?,?,?,?,?,?,?,'" + SWEEP + "',?)", payoutId, sellerId,
                 route.payeePayoutAccountId(), route.payoutRouteId(), route.fundingRouteId(), route.providerKey(), currency,
-                amount, "sweep-" + payoutId, route.sellerPaymentAccountId());
+                amount, manual ? "AWAITING_MANUAL_PAYMENT" : "PENDING", "sweep-" + payoutId,
+                route.sellerPaymentAccountId());
         ledger.postForPayout("PAYOUT_RESERVATION", "reserve-payout-" + payoutId, payoutId, currency,
-                "Reserved for balance payout", List.of(Entry.seller(LedgerService.SELLER_PAYABLE, "DEBIT", sellerId, amount),
+                manual ? "Reserved for manual balance payout" : "Reserved for balance payout", List.of(Entry.seller(LedgerService.SELLER_PAYABLE, "DEBIT", sellerId, amount),
                         Entry.seller(LedgerService.SELLER_RESERVED, "CREDIT", sellerId, amount)));
         return payoutId;
     }

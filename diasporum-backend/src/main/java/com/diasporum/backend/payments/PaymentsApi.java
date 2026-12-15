@@ -20,6 +20,12 @@ public interface PaymentsApi {
 
     String PAYEE_MARKETPLACE_SELLER = "MARKETPLACE_SELLER";
 
+    /**
+     * The manual payout rail: finance staff pay the payee outside Diasporum (bank transfer or
+     * mobile-money send from the platform treasury) and mark each payout paid or failed.
+     */
+    String MANUAL_PAYOUT_PROVIDER = "MANUAL_PAYOUT";
+
     // ------------------------------------------------------------------ reference data
 
     /** ISO 4217 minor-unit digits; throws {@code CURRENCY_NOT_SUPPORTED} for unknown/inactive codes. */
@@ -95,6 +101,11 @@ public interface PaymentsApi {
             return resolved && "CONNECTED_ACCOUNT".equals(destinationType)
                     && "SAME_PROVIDER_BALANCE".equals(fundingMechanism);
         }
+
+        /** Paid by finance staff outside Diasporum to the payee's registered bank / mobile-money details. */
+        public boolean isManualPayout() {
+            return resolved && MANUAL_PAYOUT_PROVIDER.equals(providerKey);
+        }
     }
 
     /**
@@ -134,6 +145,32 @@ public interface PaymentsApi {
      */
     UUID registerExternalAccount(PayeeRef payee, String destinationType, String providerKey, String currencyCode,
             UUID actorUserId);
+
+    /**
+     * Registers bank / mobile-money details for the manual payout rail, in the payee's payout
+     * country. The account starts PENDING_VERIFICATION; it is used for payouts only once a platform
+     * admin has checked the details and set it VERIFIED. Numbers are stored encrypted and only
+     * masked values are ever returned. Errors: PAYOUT_METHOD_NOT_AVAILABLE (no live manual route for
+     * the country, destination type and currency), PAYOUT_DESTINATION_TYPE_INVALID,
+     * ACCOUNT_HOLDER_NAME_REQUIRED, BANK_NAME_REQUIRED, ACCOUNT_NUMBER_INVALID,
+     * MOBILE_MONEY_NUMBER_INVALID, PAYOUT_ACCOUNT_LIMIT_REACHED, PAYOUT_ENCRYPTION_UNAVAILABLE (503).
+     */
+    UUID registerManualPayoutAccount(PayeeRef payee, ManualPayoutDetails details, UUID actorUserId);
+
+    /** Seller-entered details for the manual rail. {@code mobileMoneyNumber} is optional for BANK_ACCOUNT. */
+    record ManualPayoutDetails(String destinationType, String currencyCode, String bankName, String accountHolderName,
+            String accountNumber, String mobileMoneyNumber) {
+        @Override
+        public String toString() {
+            return "ManualPayoutDetails[" + destinationType + "," + currencyCode + "]"; // never print numbers
+        }
+    }
+
+    /**
+     * Marks a payout account REJECTED (no longer default), e.g. after finance staff found its bank
+     * details wrong when a manual payout failed. Admin-set states are not overwritten by provider sync.
+     */
+    void rejectPayoutAccount(UUID payoutAccountId, String reason, UUID actorUserId);
 
     /** Only a VERIFIED account with an eligible route can become the default. */
     void setDefaultPayoutAccount(PayeeRef payee, UUID payoutAccountId, UUID actorUserId);

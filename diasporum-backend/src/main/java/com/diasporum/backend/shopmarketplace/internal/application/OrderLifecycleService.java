@@ -652,6 +652,10 @@ public class OrderLifecycleService {
             cancelBlockedOrderPayout(sellerOrderId);
             return;
         }
+        if (route.isManualPayout()) {
+            queueManualPayout(sellerOrderId, sellerId, currency, due, route);
+            return;
+        }
         String reason = route.resolved() ? "PAYOUT_RAIL_NOT_IMPLEMENTED:" + route.providerKey() : route.blockedReason();
         UUID payoutId = jdbc.query("INSERT INTO marketplace_payouts(marketplace_seller_id,currency_code,amount_minor,"
                 + "status,blocked_reason,idempotency_key,payee_payout_account_id,provider_key) "
@@ -675,6 +679,44 @@ public class OrderLifecycleService {
                     "Earnings are ready but cannot be paid out yet. Check your payout settings.", "SHOP", null,
                     "payout-blocked:" + sellerOrderId + ":" + recipient);
         }
+    }
+
+    /**
+     * Manual payout rail: the seller order's earnings wait as an AWAITING_MANUAL_PAYMENT payout,
+     * reserved in the ledger exactly like a transfer (DR SELLER.PAYABLE / CR SELLER.RESERVED), until
+     * finance staff mark it paid (PAYOUT_COMPLETED) or failed (PAYOUT_RESERVATION_RELEASE) in
+     * {@link ManualPayoutSettlementService}. A receivable is netted first, as for a transfer. A
+     * BLOCKED payout for the order becomes this payout (same row, same idempotency key).
+     */
+    private void queueManualPayout(UUID sellerOrderId, UUID sellerId, String currency, long due,
+            PayoutResolution route) {
+        ledger.lockSellerBalance(sellerId, currency);
+        long available = ledger.sellerBalance(sellerId, LedgerService.SELLER_PAYABLE, currency);
+        long amount = due - Math.min(due, Math.max(0, due - available));
+        if (amount <= 0) {
+            log.info("Seller order {} earnings fully netted against seller {} receivable", sellerOrderId, sellerId);
+            cancelBlockedOrderPayout(sellerOrderId);
+            return;
+        }
+        UUID payoutId = jdbc.query("INSERT INTO marketplace_payouts(marketplace_seller_id,currency_code,amount_minor,"
+                + "status,idempotency_key,payee_payout_account_id,payout_route_id,settlement_funding_route_id,provider_key) "
+                + "VALUES(?,?,?,'AWAITING_MANUAL_PAYMENT',?,?,?,?,?) ON CONFLICT(idempotency_key) DO UPDATE SET "
+                + "amount_minor=EXCLUDED.amount_minor,status='AWAITING_MANUAL_PAYMENT',blocked_reason=NULL,"
+                + "payee_payout_account_id=EXCLUDED.payee_payout_account_id,payout_route_id=EXCLUDED.payout_route_id,"
+                + "settlement_funding_route_id=EXCLUDED.settlement_funding_route_id,provider_key=EXCLUDED.provider_key,"
+                + "updated_at=now() WHERE marketplace_payouts.status IN ('BLOCKED','CANCELLED') RETURNING id",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, sellerId, currency, amount,
+                "seller-order:" + sellerOrderId, route.payeePayoutAccountId(), route.payoutRouteId(),
+                route.fundingRouteId(), route.providerKey());
+        if (payoutId == null) {
+            return; // this seller order already has a payout that was sent, paid or failed
+        }
+        jdbc.update("INSERT INTO marketplace_payout_items(payout_id,seller_order_id,amount_minor) VALUES(?,?,?) "
+                + "ON CONFLICT (payout_id,seller_order_id) DO UPDATE SET amount_minor=EXCLUDED.amount_minor",
+                payoutId, sellerOrderId, amount);
+        ledger.postForPayout("PAYOUT_RESERVATION", "reserve-payout-" + payoutId, payoutId, currency,
+                "Reserved for manual payout", List.of(Entry.seller(LedgerService.SELLER_PAYABLE, "DEBIT", sellerId, amount),
+                        Entry.seller(LedgerService.SELLER_RESERVED, "CREDIT", sellerId, amount)));
     }
 
     /**

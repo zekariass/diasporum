@@ -41,10 +41,12 @@ public class PaymentsService implements PaymentsApi {
 
     private final JdbcTemplate jdbc;
     private final PayoutRailRegistry rails;
+    private final ManualPayoutRail manual;
 
-    public PaymentsService(JdbcTemplate jdbc, PayoutRailRegistry rails) {
+    public PaymentsService(JdbcTemplate jdbc, PayoutRailRegistry rails, ManualPayoutRail manual) {
         this.jdbc = jdbc;
         this.rails = rails;
+        this.manual = manual;
     }
 
     static ResponseStatusException error(HttpStatus status, String code) {
@@ -396,6 +398,31 @@ public class PaymentsService implements PaymentsApi {
 
     @Override
     @Transactional
+    public UUID registerManualPayoutAccount(PayeeRef payee, ManualPayoutDetails details, UUID actorUserId) {
+        requireSellerPayee(payee);
+        actor(actorUserId);
+        return manual.register(payee, details, actorUserId, ROUTE_LIVE_SQL);
+    }
+
+    /** Clear manual payout details for finance staff (admin endpoint only; the caller audits). */
+    Map<String, Object> manualPayoutDetails(UUID payoutAccountId) {
+        return manual.clearDetails(payoutAccountId);
+    }
+
+    @Override
+    @Transactional
+    public void rejectPayoutAccount(UUID payoutAccountId, String reason, UUID actorUserId) {
+        actor(actorUserId);
+        int n = jdbc.update("UPDATE payee_payout_accounts SET verification_status='REJECTED',is_default=false,"
+                + "status_reason=?,updated_at=now() WHERE id=? AND revoked_at IS NULL", reason == null
+                        ? "Rejected by finance" : reason, payoutAccountId);
+        if (n == 0) {
+            throw error(HttpStatus.NOT_FOUND, "PAYOUT_ACCOUNT_NOT_FOUND");
+        }
+    }
+
+    @Override
+    @Transactional
     public void setDefaultPayoutAccount(PayeeRef payee, UUID payoutAccountId, UUID actorUserId) {
         requireSellerPayee(payee);
         actor(actorUserId);
@@ -421,7 +448,7 @@ public class PaymentsService implements PaymentsApi {
             throw error(HttpStatus.NOT_FOUND, "PAYOUT_ACCOUNT_NOT_FOUND");
         }
         boolean inFlight = Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM marketplace_payouts "
-                + "WHERE payee_payout_account_id=? AND status IN ('PENDING','PROCESSING')) OR EXISTS(SELECT 1 FROM "
+                + "WHERE payee_payout_account_id=? AND status IN ('PENDING','AWAITING_MANUAL_PAYMENT','PROCESSING')) OR EXISTS(SELECT 1 FROM "
                 + "seller_transfers WHERE payee_payout_account_id=? AND status IN ('PENDING','PROCESSING'))",
                 Boolean.class, payoutAccountId, payoutAccountId));
         if (inFlight) {

@@ -8,6 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.diasporum.backend.identity.IdentityTestSupport;
 import com.diasporum.backend.payments.PaymentsApi;
 import com.diasporum.backend.payments.PaymentsApi.PayeeRef;
+import com.diasporum.backend.payments.internal.application.PaymentsAdminService;
+import com.diasporum.backend.shopmarketplace.internal.application.BalanceSweepService;
+import com.diasporum.backend.shopmarketplace.internal.application.ManualPayoutSettlementService;
+import com.diasporum.backend.shopmarketplace.internal.application.SellerPayoutService;
 import com.diasporum.backend.shopmarketplace.internal.application.CartService;
 import com.diasporum.backend.shopmarketplace.internal.application.CatalogQueryService;
 import com.diasporum.backend.shopmarketplace.internal.application.CheckoutService;
@@ -23,7 +27,10 @@ import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Checkout
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PriceInput;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ProductCard;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ProductInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PayoutAccountView;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PayoutSettings;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.QuoteRequest;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.RegisterPayoutAccountRequest;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.SearchFilters;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.SellerProduct;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingMethodInput;
@@ -58,6 +65,7 @@ import org.testcontainers.utility.DockerImageName;
  */
 @SpringBootTest(properties = {"diasporum.shop.moderation-mode=AUTO_APPROVE",
         "diasporum.shop.jobs.enabled=false", "diasporum.shop.tax-environment=TEST",
+        "diasporum.payments.payout-data-key=" + ShopCountryCoverageIntegrationTest.PAYOUT_KEY,
         "diasporum.shop.payment-return-url=https://api.test/api/v1/shop/checkout/return?result=success&orderId={ORDER_ID}",
         "diasporum.shop.payment-cancel-url=https://api.test/api/v1/shop/checkout/return?result=cancelled&orderId={ORDER_ID}"})
 @Testcontainers
@@ -66,6 +74,7 @@ class ShopCountryCoverageIntegrationTest {
 
     private static final String ISSUER = "http://localhost:8081/realms/diasporum";
     private static final String KEY = RecordingPaymentProvider.KEY;
+    static final String PAYOUT_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
     @Container
     @ServiceConnection
@@ -82,6 +91,10 @@ class ShopCountryCoverageIntegrationTest {
     @Autowired OrderLifecycleService lifecycle;
     @Autowired PaymentService payments;
     @Autowired PaymentsApi paymentsApi;
+    @Autowired SellerPayoutService sellerPayouts;
+    @Autowired PaymentsAdminService paymentsAdmin;
+    @Autowired ManualPayoutSettlementService manualPayouts;
+    @Autowired BalanceSweepService sweeps;
     @Autowired ApplicationContext ctx;
     @Autowired JdbcTemplate jdbc;
 
@@ -374,5 +387,172 @@ class ShopCountryCoverageIntegrationTest {
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> checkout.place(buyerUser, quote.checkoutSessionId(), null, null));
         assertEquals("SELLER_NOT_PAYABLE:Addis Crafts", e.getReason());
+    }
+
+    // ------------------------------------------------------------------ manual payout rail
+
+    UUID manualAccountId;
+
+    /** Finance pays ET sellers' banks in USD from the treasury, funded from the GB collection account. */
+    void configureManualRail() {
+        jdbc.update("UPDATE payment_providers SET is_active=true,operational_status='OPERATIONAL' WHERE provider_key=?",
+                PaymentsApi.MANUAL_PAYOUT_PROVIDER);
+        capability(PaymentsApi.MANUAL_PAYOUT_PROVIDER, "PAYOUT_TO_BANK", et, "USD", null);
+        manualAccountId = account(PaymentsApi.MANUAL_PAYOUT_PROVIDER, "treasury");
+        jdbc.update("INSERT INTO marketplace_payout_routes(payee_country_id,currency_code,destination_type,"
+                + "provider_account_id,is_active) VALUES(?,'USD','BANK_ACCOUNT',?,true)", et, manualAccountId);
+        jdbc.update("INSERT INTO settlement_funding_routes(collection_account_id,payout_account_id,currency_code,"
+                + "funding_mechanism,is_active,compliance_approved_at,compliance_reference) "
+                + "VALUES(?,?,'USD','PLATFORM_TREASURY_TRANSFER',true,now(),'TREASURY-APPROVAL')", providerAccountId,
+                manualAccountId);
+    }
+
+    PayoutSettings registerBank(String accountNumber) {
+        return sellerPayouts.register(sellerUser, shopId, new RegisterPayoutAccountRequest("BANK_ACCOUNT",
+                "MANUAL_PAYOUT", "USD", "Dashen Bank", "Abebe Kebede", accountNumber, null));
+    }
+
+    /** A seller paid only by the manual rail: connected account not usable, bank details verified. */
+    UUID manualOnlySeller(UUID admin) {
+        configureManualRail();
+        makeUnpayable(sellerId);
+        UUID account = registerBank("1000 2345 6789").accounts().stream()
+                .filter(a -> "MANUAL_PAYOUT".equals(a.providerKey())).findFirst().orElseThrow().id();
+        paymentsAdmin.setPayeeAccountStatus(admin, account, "VERIFIED", "Bank letter checked by finance");
+        return account;
+    }
+
+    long balance(String account) {
+        String sign = "PLATFORM.CASH".equals(account) ? "CASE entry_side WHEN 'DEBIT' THEN 1 ELSE -1 END"
+                : "CASE entry_side WHEN 'CREDIT' THEN 1 ELSE -1 END";
+        return jdbc.queryForObject("SELECT COALESCE(sum(" + sign + "*amount_minor),0) FROM marketplace_ledger_entries "
+                + "WHERE ledger_account_code=?", Long.class, account);
+    }
+
+    /** Places, pays and releases one 35.00 USD order; returns the seller order. */
+    UUID releasedOrder() {
+        CheckoutQuote quote = quote("GB");
+        assertTrue(quote.canPlaceOrder(), () -> "blocking=" + quote.blockingIssues());
+        UUID orderId = checkout.place(buyerUser, quote.checkoutSessionId(), null, null).orderId();
+        provider.markPaid(jdbc.queryForObject("SELECT provider_checkout_id FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId));
+        payments.reconcilePayment(orderId);
+        UUID so = jdbc.queryForObject("SELECT id FROM seller_orders WHERE order_id=?", UUID.class, orderId);
+        lifecycle.releaseSellerOrder(so);
+        return so;
+    }
+
+    UUID awaitingPayout() {
+        return jdbc.queryForObject("SELECT id FROM marketplace_payouts WHERE status='AWAITING_MANUAL_PAYMENT'",
+                UUID.class);
+    }
+
+    @Test
+    void bankDetailsAreStoredEncryptedShownMaskedAndCountOnceAnAdminVerifiesThem() {
+        configureManualRail();
+        makeUnpayable(sellerId);
+        PayoutSettings settings = registerBank("1000 2345 6789");
+        assertTrue(settings.availableMethods().stream().anyMatch(m -> "MANUAL_PAYOUT".equals(m.providerKey())
+                && "BANK_ACCOUNT".equals(m.destinationType())));
+        PayoutAccountView account = settings.accounts().stream().filter(a -> "MANUAL_PAYOUT".equals(a.providerKey()))
+                .findFirst().orElseThrow();
+        assertEquals("Dashen Bank ****6789", account.displayLabel());
+        assertEquals("PENDING_VERIFICATION", account.verificationStatus());
+        assertFalse(account.eligibleForPayout());
+        String stored = jdbc.queryForObject("SELECT account_number_encrypted FROM payee_manual_payout_details "
+                + "WHERE payout_account_id=?", String.class, account.id());
+        assertTrue(stored.startsWith("v1:") && !stored.contains("6789"), stored);
+        assertFalse(catalog.shop(buyerUser, shopId).purchasable(), "unverified details do not make a seller payable");
+
+        UUID admin = admin();
+        paymentsAdmin.setPayeeAccountStatus(admin, account.id(), "VERIFIED", "Bank letter checked by finance");
+        assertTrue(catalog.shop(buyerUser, shopId).purchasable());
+        assertTrue(sellers.shopDetail(sellerUser, shopId).readiness().stream()
+                .anyMatch(c -> "PAYMENT_ACCOUNT".equals(c.key()) && c.ok()));
+        assertEquals("100023456789", paymentsAdmin.manualPayoutDetails(admin, account.id()).get("accountNumber"));
+        assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE action_key="
+                + "'PAYMENTS_MANUAL_PAYOUT_DETAILS_VIEWED' AND target_id=? AND metadata::text NOT LIKE '%6789%'",
+                Integer.class, account.id()));
+        assertEquals("PLATFORM_ADMIN_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> paymentsAdmin.manualPayoutDetails(sellerUser, account.id())).getReason());
+
+        assertEquals("ACCOUNT_NUMBER_INVALID", assertThrows(ResponseStatusException.class,
+                () -> registerBank("12")).getReason());
+        assertEquals("PAYOUT_METHOD_NOT_AVAILABLE", assertThrows(ResponseStatusException.class,
+                () -> sellerPayouts.register(sellerUser, shopId, new RegisterPayoutAccountRequest("MOBILE_MONEY",
+                        "MANUAL_PAYOUT", "USD", null, "Abebe Kebede", null, "+251911223344"))).getReason());
+    }
+
+    @Test
+    void aManualPayoutIsReservedThenMarkedPaidLikeATransfer() {
+        UUID admin = admin();
+        manualOnlySeller(admin);
+        UUID so = releasedOrder();
+        UUID payoutId = awaitingPayout();
+        assertEquals(3500L, jdbc.queryForObject("SELECT amount_minor FROM marketplace_payouts WHERE id=?", Long.class,
+                payoutId));
+        assertEquals(so, jdbc.queryForObject("SELECT seller_order_id FROM marketplace_payout_items WHERE payout_id=?",
+                UUID.class, payoutId));
+        assertEquals(0, (int) jdbc.queryForObject("SELECT count(*) FROM seller_transfers", Integer.class));
+        assertEquals(3500, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        var listed = manualPayouts.awaiting(admin);
+        assertEquals(1, listed.size());
+        assertEquals("Dashen Bank ****6789", listed.getFirst().get("destination_label"));
+        assertEquals("PLATFORM_ADMIN_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> manualPayouts.markPaid(sellerUser, payoutId, "FT26001", null)).getReason());
+
+        var paid = manualPayouts.markPaid(admin, payoutId, "FT26001", "CBE treasury transfer");
+        assertEquals("SUCCEEDED", paid.get("status"));
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("PLATFORM.CASH"), "the 35.00 collected left the platform once");
+        manualPayouts.markPaid(admin, payoutId, "FT26001", null); // replay: no second posting
+        assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions "
+                + "WHERE event_type='PAYOUT_COMPLETED' AND marketplace_payout_id=?", Integer.class, payoutId));
+        assertEquals("MANUAL_PAYOUT_NOT_AWAITING", assertThrows(ResponseStatusException.class,
+                () -> manualPayouts.markFailed(admin, payoutId, "bank returned it", false)).getReason());
+        assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE action_key="
+                + "'SHOP_MANUAL_PAYOUT_PAID' AND target_id=?", Integer.class, payoutId));
+        assertTrue(provider.transferAmountByKey.isEmpty(), "nothing was sent to a provider");
+    }
+
+    @Test
+    void aFailedManualPayoutReleasesTheMoneyAndTheBalanceSweepPaysItOnTheSameRail() {
+        UUID admin = admin();
+        manualOnlySeller(admin);
+        releasedOrder();
+        UUID first = awaitingPayout();
+        manualPayouts.markFailed(admin, first, "Bank returned the transfer", false);
+        assertEquals("FAILED", jdbc.queryForObject("SELECT status FROM marketplace_payouts WHERE id=?", String.class,
+                first));
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(3500, balance("SELLER.PAYABLE"));
+
+        UUID sweep = sweeps.createSweep(sellerId, "USD");
+        assertEquals("AWAITING_MANUAL_PAYMENT", jdbc.queryForObject("SELECT status FROM marketplace_payouts WHERE id=?",
+                String.class, sweep));
+        assertEquals("BALANCE_SWEEP", jdbc.queryForObject("SELECT payout_type FROM marketplace_payouts WHERE id=?",
+                String.class, sweep));
+        assertEquals(3500, balance("SELLER.RESERVED"));
+        assertEquals(null, sweeps.createSweep(sellerId, "USD"), "one unpaid sweep at a time");
+        assertEquals(0, sweeps.processSweeps(), "a manual sweep is never sent to a provider");
+
+        manualPayouts.markPaid(admin, sweep, "FT26002", null);
+        assertEquals(0, balance("SELLER.RESERVED"));
+        assertEquals(0, balance("SELLER.PAYABLE"));
+        assertEquals(0, balance("PLATFORM.CASH"));
+    }
+
+    @Test
+    void rejectingTheDetailsOfAFailedPayoutStopsFurtherPayoutsToThem() {
+        UUID admin = admin();
+        UUID account = manualOnlySeller(admin);
+        releasedOrder();
+        manualPayouts.markFailed(admin, awaitingPayout(), "Account closed at the bank", true);
+        assertEquals("REJECTED", jdbc.queryForObject("SELECT verification_status FROM payee_payout_accounts WHERE id=?",
+                String.class, account));
+        assertEquals(null, sweeps.createSweep(sellerId, "USD"));
+        assertEquals(3500, balance("SELLER.PAYABLE"), "the money waits for new details");
+        assertFalse(catalog.shop(buyerUser, shopId).purchasable());
     }
 }

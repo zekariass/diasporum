@@ -8453,15 +8453,23 @@ CREATE TABLE public.marketplace_payouts (
     payout_type text DEFAULT 'SELLER_ORDER'::text NOT NULL,
     seller_payment_account_id uuid,
     reversed_amount_minor bigint DEFAULT 0 NOT NULL,
+    settlement_reference text,
+    settlement_note text,
+    settled_by_user_id uuid,
+    settled_at timestamp with time zone,
+    CONSTRAINT ck_marketplace_payouts_manual_routed CHECK (((status <> 'AWAITING_MANUAL_PAYMENT'::text) OR ((provider_key = 'MANUAL_PAYOUT'::text) AND (payee_payout_account_id IS NOT NULL) AND (payout_route_id IS NOT NULL) AND (settlement_funding_route_id IS NOT NULL)))),
+    CONSTRAINT ck_marketplace_payouts_manual_settled CHECK (((provider_key IS DISTINCT FROM 'MANUAL_PAYOUT'::text) OR (status <> 'SUCCEEDED'::text) OR ((settlement_reference IS NOT NULL) AND (settled_at IS NOT NULL)))),
     CONSTRAINT ck_marketplace_payouts_reversed CHECK (((reversed_amount_minor >= 0) AND (reversed_amount_minor <= amount_minor))),
-    CONSTRAINT ck_marketplace_payouts_sweep_account CHECK (((payout_type <> 'BALANCE_SWEEP'::text) OR ((seller_payment_account_id IS NOT NULL) AND (status <> 'BLOCKED'::text)))),
+    CONSTRAINT ck_marketplace_payouts_status CHECK ((status = ANY (ARRAY['BLOCKED'::text, 'PENDING'::text, 'AWAITING_MANUAL_PAYMENT'::text, 'PROCESSING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'CANCELLED'::text, 'REVERSED'::text]))),
+    CONSTRAINT ck_marketplace_payouts_sweep_account CHECK (((payout_type <> 'BALANCE_SWEEP'::text) OR ((status <> 'BLOCKED'::text) AND ((seller_payment_account_id IS NOT NULL) OR (provider_key = 'MANUAL_PAYOUT'::text))))),
     CONSTRAINT ck_marketplace_payouts_type CHECK ((payout_type = ANY (ARRAY['SELLER_ORDER'::text, 'BALANCE_SWEEP'::text]))),
     CONSTRAINT marketplace_payouts_amount_minor_check CHECK ((amount_minor > 0)),
     CONSTRAINT marketplace_payouts_attempt_count_check CHECK ((attempt_count >= 0)),
     CONSTRAINT marketplace_payouts_check CHECK (((status <> 'BLOCKED'::text) OR (blocked_reason IS NOT NULL))),
     CONSTRAINT marketplace_payouts_check1 CHECK (((status <> ALL (ARRAY['PENDING'::text, 'PROCESSING'::text, 'SUCCEEDED'::text])) OR ((payee_payout_account_id IS NOT NULL) AND (provider_key IS NOT NULL) AND (payout_route_id IS NOT NULL) AND (settlement_funding_route_id IS NOT NULL)))),
     CONSTRAINT marketplace_payouts_check2 CHECK (((status <> 'SUCCEEDED'::text) OR ((completed_at IS NOT NULL) AND (provider_payout_id IS NOT NULL)))),
-    CONSTRAINT marketplace_payouts_status_check CHECK ((status = ANY (ARRAY['BLOCKED'::text, 'PENDING'::text, 'PROCESSING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'CANCELLED'::text, 'REVERSED'::text])))
+    CONSTRAINT marketplace_payouts_settlement_note_check CHECK (((settlement_note IS NULL) OR (length(settlement_note) <= 1000))),
+    CONSTRAINT marketplace_payouts_settlement_reference_check CHECK (((settlement_reference IS NULL) OR ((length(TRIM(BOTH FROM settlement_reference)) >= 3) AND (length(TRIM(BOTH FROM settlement_reference)) <= 120))))
 );
 
 
@@ -8477,6 +8485,20 @@ COMMENT ON TABLE public.marketplace_payouts IS 'Seller payouts that are not per-
 --
 
 COMMENT ON COLUMN public.marketplace_payouts.payout_type IS 'SELLER_ORDER: one seller order''s earnings (idempotency_key seller-order:<id>). BALANCE_SWEEP: the seller''s sweepable SELLER.PAYABLE balance in currency_code, paid by a transfer without source_transaction.';
+
+
+--
+-- Name: COLUMN marketplace_payouts.settlement_reference; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.marketplace_payouts.settlement_reference IS 'Manual rail: the bank / mobile-money reference finance staff recorded when marking the payout paid.';
+
+
+--
+-- Name: COLUMN marketplace_payouts.settlement_note; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.marketplace_payouts.settlement_note IS 'Manual rail: proof note when paid, or the failure reason when marked failed.';
 
 
 --
@@ -9333,6 +9355,37 @@ CREATE TABLE public.password_reset_tokens (
     CONSTRAINT password_reset_tokens_check2 CHECK (((revoked_at IS NULL) OR (revoked_at >= created_at))),
     CONSTRAINT password_reset_tokens_token_hash_check CHECK ((octet_length(token_hash) = 32))
 );
+
+
+--
+-- Name: payee_manual_payout_details; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.payee_manual_payout_details (
+    payout_account_id uuid NOT NULL,
+    bank_name text,
+    account_holder_name text NOT NULL,
+    account_number_encrypted text,
+    account_number_last4 text,
+    mobile_money_number_encrypted text,
+    mobile_money_last4 text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_manual_payout_details_destination CHECK (((account_number_encrypted IS NOT NULL) OR (mobile_money_number_encrypted IS NOT NULL))),
+    CONSTRAINT ck_manual_payout_details_last4 CHECK ((((account_number_encrypted IS NULL) = (account_number_last4 IS NULL)) AND ((mobile_money_number_encrypted IS NULL) = (mobile_money_last4 IS NULL)))),
+    CONSTRAINT payee_manual_payout_details_account_holder_name_check CHECK (((length(TRIM(BOTH FROM account_holder_name)) >= 2) AND (length(TRIM(BOTH FROM account_holder_name)) <= 140))),
+    CONSTRAINT payee_manual_payout_details_account_number_encrypted_check CHECK (((account_number_encrypted IS NULL) OR (account_number_encrypted ~~ 'v1:%'::text))),
+    CONSTRAINT payee_manual_payout_details_account_number_last4_check CHECK (((account_number_last4 IS NULL) OR (account_number_last4 ~ '^[A-Z0-9]{1,4}$'::text))),
+    CONSTRAINT payee_manual_payout_details_bank_name_check CHECK (((bank_name IS NULL) OR ((length(TRIM(BOTH FROM bank_name)) >= 2) AND (length(TRIM(BOTH FROM bank_name)) <= 120)))),
+    CONSTRAINT payee_manual_payout_details_mobile_money_last4_check CHECK (((mobile_money_last4 IS NULL) OR (mobile_money_last4 ~ '^[0-9]{1,4}$'::text))),
+    CONSTRAINT payee_manual_payout_details_mobile_money_number_encrypted_check CHECK (((mobile_money_number_encrypted IS NULL) OR (mobile_money_number_encrypted ~~ 'v1:%'::text)))
+);
+
+
+--
+-- Name: TABLE payee_manual_payout_details; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.payee_manual_payout_details IS 'Bank / mobile-money details of a MANUAL_PAYOUT payee payout account. Numbers are AES-256-GCM encrypted ("v1:" format, PAYOUT_DATA_ENCRYPTION_KEY); only the last four characters are kept in clear for masked display. Rows are immutable: changed details are a new payout account, verified again.';
 
 
 --
@@ -15154,6 +15207,14 @@ ALTER TABLE ONLY public.password_reset_tokens
 
 
 --
+-- Name: payee_manual_payout_details payee_manual_payout_details_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.payee_manual_payout_details
+    ADD CONSTRAINT payee_manual_payout_details_pkey PRIMARY KEY (payout_account_id);
+
+
+--
 -- Name: payee_payout_account_events payee_payout_account_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -18786,6 +18847,13 @@ CREATE INDEX ix_marketplace_payouts_account ON public.marketplace_payouts USING 
 
 
 --
+-- Name: ix_marketplace_payouts_awaiting_manual; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_marketplace_payouts_awaiting_manual ON public.marketplace_payouts USING btree (created_at) WHERE (status = 'AWAITING_MANUAL_PAYMENT'::text);
+
+
+--
 -- Name: ix_marketplace_payouts_due; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -18811,6 +18879,13 @@ CREATE INDEX ix_marketplace_payouts_route ON public.marketplace_payouts USING bt
 --
 
 CREATE INDEX ix_marketplace_payouts_seller ON public.marketplace_payouts USING btree (marketplace_seller_id, created_at DESC);
+
+
+--
+-- Name: ix_marketplace_payouts_settled_by; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_marketplace_payouts_settled_by ON public.marketplace_payouts USING btree (settled_by_user_id) WHERE (settled_by_user_id IS NOT NULL);
 
 
 --
@@ -21078,7 +21153,7 @@ CREATE INDEX ix_wishlists_user ON public.wishlists USING btree (user_id, created
 -- Name: uq_marketplace_payouts_pending_sweep; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX uq_marketplace_payouts_pending_sweep ON public.marketplace_payouts USING btree (marketplace_seller_id, currency_code) WHERE ((payout_type = 'BALANCE_SWEEP'::text) AND (status = 'PENDING'::text));
+CREATE UNIQUE INDEX uq_marketplace_payouts_pending_sweep ON public.marketplace_payouts USING btree (marketplace_seller_id, currency_code) WHERE ((payout_type = 'BALANCE_SWEEP'::text) AND (status = ANY (ARRAY['PENDING'::text, 'AWAITING_MANUAL_PAYMENT'::text])));
 
 
 --
@@ -22689,6 +22764,13 @@ CREATE TRIGGER trg_notification_preferences_updated_at BEFORE UPDATE ON public.n
 --
 
 CREATE TRIGGER trg_order_items_currency BEFORE INSERT OR UPDATE OF currency_code, seller_order_id ON public.order_items FOR EACH ROW EXECUTE FUNCTION public.validate_marketplace_child_currency();
+
+
+--
+-- Name: payee_manual_payout_details trg_payee_manual_payout_details_immutable; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_payee_manual_payout_details_immutable BEFORE DELETE OR UPDATE ON public.payee_manual_payout_details FOR EACH ROW EXECUTE FUNCTION public.prevent_append_only_mutation();
 
 
 --
@@ -26070,6 +26152,14 @@ ALTER TABLE ONLY public.marketplace_payouts
 
 
 --
+-- Name: marketplace_payouts marketplace_payouts_settled_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.marketplace_payouts
+    ADD CONSTRAINT marketplace_payouts_settled_by_user_id_fkey FOREIGN KEY (settled_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
 -- Name: marketplace_payouts marketplace_payouts_settlement_funding_route_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -26659,6 +26749,14 @@ ALTER TABLE ONLY public.orders
 
 ALTER TABLE ONLY public.password_reset_tokens
     ADD CONSTRAINT password_reset_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: payee_manual_payout_details payee_manual_payout_details_payout_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.payee_manual_payout_details
+    ADD CONSTRAINT payee_manual_payout_details_payout_account_id_fkey FOREIGN KEY (payout_account_id) REFERENCES public.payee_payout_accounts(id) ON DELETE RESTRICT;
 
 
 --

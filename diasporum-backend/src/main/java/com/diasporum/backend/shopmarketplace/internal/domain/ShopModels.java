@@ -540,7 +540,20 @@ public final class ShopModels {
             boolean isDefault, boolean eligibleForPayout, String ineligibleReason, Instant createdAt) {
     }
 
-    public record RegisterPayoutAccountRequest(String destinationType, String providerKey, String currencyCode) {
+    /**
+     * Registers a payout destination. For {@code providerKey} MANUAL_PAYOUT the seller's bank /
+     * mobile-money details are included (stored encrypted; responses only ever show them masked).
+     */
+    public record RegisterPayoutAccountRequest(String destinationType, String providerKey, String currencyCode,
+            String bankName, String accountHolderName, String accountNumber, String mobileMoneyNumber) {
+        public RegisterPayoutAccountRequest(String destinationType, String providerKey, String currencyCode) {
+            this(destinationType, providerKey, currencyCode, null, null, null, null);
+        }
+
+        @Override
+        public String toString() {
+            return "RegisterPayoutAccountRequest[" + destinationType + "," + providerKey + "," + currencyCode + "]";
+        }
     }
 
     public record OnboardingLink(String url, Instant expiresAt) {

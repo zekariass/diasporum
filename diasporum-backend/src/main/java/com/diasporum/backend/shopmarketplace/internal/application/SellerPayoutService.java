@@ -10,6 +10,7 @@ import com.diasporum.backend.payments.PaymentsApi.PayeeRef;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PayoutAccountView;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PayoutMethodView;
 import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PayoutSettings;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.RegisterPayoutAccountRequest;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -72,12 +73,29 @@ public class SellerPayoutService {
     @Transactional
     public PayoutSettings register(UUID actor, UUID shopId, String destinationType, String providerKey,
             String currencyCode) {
+        return register(actor, shopId, new RegisterPayoutAccountRequest(destinationType, providerKey, currencyCode));
+    }
+
+    /**
+     * Bank / mobile-money destinations. On the manual rail (MANUAL_PAYOUT) the request carries the
+     * details, which the payments module stores encrypted; the account then waits for a platform
+     * admin to verify it. Other rails register through their provider's beneficiary flow.
+     */
+    @Transactional
+    public PayoutSettings register(UUID actor, UUID shopId, RegisterPayoutAccountRequest in) {
         SellerAccessPolicy.Access access = policy.requireShop(actor, shopId, PAYMENTS);
-        if (destinationType == null || providerKey == null || currencyCode == null) {
+        if (in == null || in.destinationType() == null || in.providerKey() == null || in.currencyCode() == null) {
             throw badRequest("PAYOUT_ACCOUNT_REQUEST_INCOMPLETE");
         }
-        payments.registerExternalAccount(payee(access.sellerId()), destinationType.trim().toUpperCase(),
-                providerKey.trim().toUpperCase(), currencyCode.trim().toUpperCase(), actor);
+        String provider = in.providerKey().trim().toUpperCase();
+        if (PaymentsApi.MANUAL_PAYOUT_PROVIDER.equals(provider)) {
+            payments.registerManualPayoutAccount(payee(access.sellerId()), new PaymentsApi.ManualPayoutDetails(
+                    in.destinationType(), in.currencyCode(), in.bankName(), in.accountHolderName(), in.accountNumber(),
+                    in.mobileMoneyNumber()), actor);
+        } else {
+            payments.registerExternalAccount(payee(access.sellerId()), in.destinationType().trim().toUpperCase(),
+                    provider, in.currencyCode().trim().toUpperCase(), actor);
+        }
         return settings(actor, shopId);
     }
 
