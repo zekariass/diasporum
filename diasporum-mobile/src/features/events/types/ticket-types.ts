@@ -203,6 +203,8 @@ export interface TicketingSettings {
   effectiveFeeModel: FeePaidBy;
   refundPolicy: RefundPolicy;
   refundCutoffHours: number | null;
+  /** Currencies the platform enables for ticket sales. Absent on older backends. */
+  allowedCurrencies?: string[];
 }
 
 /** PUT body. Omitted currency keeps the current one; null feeModel = default. */

@@ -64,7 +64,9 @@ import tools.jackson.databind.ObjectMapper;
  */
 @SpringBootTest(properties = {
     "diasporum.events.ticketing.payout-data-key=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
-    "diasporum.events.ticketing.expiry-interval=PT24H"
+    "diasporum.events.ticketing.expiry-interval=PT24H",
+    // ETB is off by default until the ArifPay sandbox checklist has passed; this suite enables it.
+    "diasporum.events.ticketing.allowed-currencies=ETB,EUR"
 })
 @Testcontainers
 @org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc

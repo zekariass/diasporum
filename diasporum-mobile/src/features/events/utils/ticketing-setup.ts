@@ -17,8 +17,31 @@ import type {
 } from "../types/ticket-types";
 import { friendlyTicketMessage, ticketErrorCode } from "./ticket-errors";
 
-/** Offered as chips; any other ISO 4217 code can be typed. */
-export const COMMON_CURRENCIES = ["GBP", "EUR", "USD", "CAD", "AUD", "NGN", "ETB", "KES", "GHS", "ZAR"];
+/**
+ * Currencies tickets can be sold in when the server does not say (older backend). The server's
+ * allow-list (`TicketingSettings.allowedCurrencies`) wins: a currency joins it only after its
+ * live payment checks have passed, so the app never offers a free-text "other" code.
+ */
+export const DEFAULT_TICKET_CURRENCIES = ["AUD", "CAD", "EUR", "GBP", "USD"];
+
+/** The currencies to offer: the server's list, or the default when it sent none. */
+export function ticketCurrencyOptions(allowed: readonly string[] | null | undefined): string[] {
+  const list = allowed && allowed.length > 0 ? allowed : DEFAULT_TICKET_CURRENCIES;
+  return Array.from(new Set(list.map((c) => c.trim().toUpperCase()))).sort();
+}
+
+/**
+ * True when an event already uses a currency the platform no longer enables for paid sales: free
+ * tickets still work, paid checkout is refused until the organiser can switch (only possible while
+ * no ticket types exist) or support enables the currency.
+ */
+export function currencyPausedForPaidSales(
+  current: string | null | undefined,
+  allowed: readonly string[] | null | undefined,
+): boolean {
+  if (!current) return false;
+  return !ticketCurrencyOptions(allowed).includes(current.trim().toUpperCase());
+}
 
 export const REFUND_POLICIES: { value: RefundPolicy; label: string; hint: string }[] = [
   { value: "NO_REFUNDS", label: "No refunds", hint: "Buyers can't request a refund." },
@@ -406,6 +429,7 @@ const SETUP_ERROR_MESSAGES: Record<string, string> = {
   PROMO_CODE_NOT_FOUND: "This promo code no longer exists.",
   REFUND_POLICY_LOCKED: REFUND_LOCKED_NOTICE,
   TICKET_FEES_NOT_CONFIGURED: "Paid tickets can't be sold in this currency yet. Choose another currency, or sell free tickets only.",
+  TICKET_CURRENCY_NOT_SUPPORTED: "Tickets can't be sold in this currency yet. Choose one of the listed currencies.",
   EVENT_NOT_FOUND: "This event no longer exists.",
   TICKETING_CONSTRAINT_VIOLATION: "That change conflicts with existing sales. Refresh and try again.",
 };

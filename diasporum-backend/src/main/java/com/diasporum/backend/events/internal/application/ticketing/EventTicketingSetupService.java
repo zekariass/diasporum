@@ -57,19 +57,26 @@ public class EventTicketingSetupService {
     private final JdbcTemplate jdbc;
     private final TicketingAccess access;
     private final TicketFeeConfigs feeConfigs;
+    private final TicketingProperties properties;
 
     public EventTicketingSetupService(JdbcTemplate jdbc, TicketingAccess access,
-            TicketFeeConfigs feeConfigs) {
+            TicketFeeConfigs feeConfigs, TicketingProperties properties) {
         this.jdbc = jdbc;
         this.access = access;
         this.feeConfigs = feeConfigs;
+        this.properties = properties;
+    }
+
+    /** Currencies an organiser may choose for ticket sales (sorted, for the settings screen). */
+    public List<String> allowedCurrencies() {
+        return properties.allowedCurrencies().stream().sorted().toList();
     }
 
     // =================== records ===================
 
     public record TicketingSettings(UUID eventId, boolean ticketed, String currencyCode,
             String feeModel, String effectiveFeeModel, String refundPolicy,
-            Integer refundCutoffHours) {
+            Integer refundCutoffHours, List<String> allowedCurrencies) {
     }
 
     public record SettingsCommand(boolean ticketed, String currencyCode, String feeModel,
@@ -115,6 +122,13 @@ public class EventTicketingSetupService {
         }
         if (currency != null) {
             TicketMoney.digits(currency);
+        }
+        // Only currencies on the platform's list can be newly chosen, also while ticketing is off
+        // (it would otherwise be saved now and slip through when ticketing is turned on). An event
+        // that already uses another currency keeps it; checkout still refuses paid sales in it.
+        if (currency != null && !currency.equals(e.currencyCode())
+                && !properties.currencyAllowed(currency)) {
+            throw bad("TICKET_CURRENCY_NOT_SUPPORTED");
         }
         if (cmd.feeModel() != null && !FEE_MODELS.contains(cmd.feeModel())) {
             throw bad("TICKET_FEE_MODEL_INVALID");
@@ -168,7 +182,7 @@ public class EventTicketingSetupService {
         TicketedEvent e = access.requireManager(actor, eventId);
         String effective = e.feeModel() != null ? e.feeModel() : feeConfigs.forEvent(e).feeModel();
         return new TicketingSettings(e.id(), e.ticketed(), e.currencyCode(), e.feeModel(),
-                effective, e.refundPolicy(), e.refundCutoffHours());
+                effective, e.refundPolicy(), e.refundCutoffHours(), allowedCurrencies());
     }
 
     // =================== ticket types ===================

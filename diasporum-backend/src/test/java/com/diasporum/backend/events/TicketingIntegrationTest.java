@@ -434,6 +434,43 @@ class TicketingIntegrationTest {
     }
 
     @Test
+    void onlyAllowListedCurrenciesCanBeChosenForTicketSales() {
+        // A fresh event with no currency yet: unverified currencies are refused, listed ones work.
+        UUID fresh = jdbc.queryForObject("INSERT INTO events(country_id,community_id,visibility_scope,"
+                + "organizer_id,event_category_id,title,description,event_mode,starts_at,timezone,"
+                + "location_name,status,owner_user_id,created_by_user_id,published_at)"
+                + " SELECT country_id,community_id,visibility_scope,organizer_id,event_category_id,'Currency test',"
+                + "description,event_mode,starts_at,timezone,location_name,status,owner_user_id,"
+                + "created_by_user_id,published_at FROM events WHERE id=? RETURNING id", UUID.class, eventId);
+        for (String unverified : new String[] {"ISK", "UGX", "ETB", "JPY"}) {
+            assertEquals("TICKET_CURRENCY_NOT_SUPPORTED", code(() -> setup.updateSettings(organizer, fresh,
+                    new SettingsCommand(true, unverified, null, null, null))), unverified);
+        }
+        assertEquals("CURRENCY_INVALID", code(() -> setup.updateSettings(organizer, fresh,
+                new SettingsCommand(true, "XXQ", null, null, null))));
+        // Saving it while ticketing is off is refused too, or it could be switched on afterwards.
+        assertEquals("TICKET_CURRENCY_NOT_SUPPORTED", code(() -> setup.updateSettings(organizer, fresh,
+                new SettingsCommand(false, "ISK", null, null, null))));
+        var saved = setup.updateSettings(organizer, fresh, new SettingsCommand(true, "gbp", null, null, null));
+        assertEquals("GBP", saved.currencyCode());
+        assertEquals(List.of("AUD", "CAD", "EUR", "GBP", "USD"), saved.allowedCurrencies());
+        // Turning ticketing off never needs an allowed currency.
+        assertEquals(false, setup.updateSettings(organizer, fresh,
+                new SettingsCommand(false, null, null, null, null)).ticketed());
+    }
+
+    @Test
+    void paidCheckoutIsRefusedInACurrencyOutsideTheAllowListButFreeTicketsStillWork() {
+        UUID paid = ticketType("25.00", 10);
+        UUID free = ticketType("0.00", 10);
+        // An event that chose a currency before the list narrowed (or by direct data change).
+        jdbc.update("UPDATE events SET ticket_currency_code='ISK' WHERE id=?", eventId);
+        assertEquals("TICKET_CURRENCY_NOT_SUPPORTED", code(() -> buy(buyer, paid, 1, null)));
+        assertEquals(0, fake.createCalls.get());
+        assertEquals("PAID", buy(buyer, free, 1, null).status());
+    }
+
+    @Test
     void paidTicketsAreNotSoldInAMarketWithoutFeeConfiguration() {
         jdbc.update("DELETE FROM ticket_fee_configurations");
         UUID paid = ticketType("25.00", 10);

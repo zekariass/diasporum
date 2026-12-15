@@ -11,6 +11,9 @@ import {
   REFUND_FREEZE_WARNING,
   REFUND_LOCKED_NOTICE,
   currencyDigits,
+  currencyPausedForPaidSales,
+  DEFAULT_TICKET_CURRENCIES,
+  ticketCurrencyOptions,
   feePreviewFromQuote,
   promoErrors,
   ticketTypeErrors,
@@ -300,5 +303,26 @@ describe("refund policy and cancellation copy", () => {
     const msg = setupErrorMessage(err);
     expect(msg).not.toMatch(/REFUND_POLICY_LOCKED/);
     expect(msg).toMatch(/refund policy/i);
+  });
+});
+
+describe("ticket currency allow-list", () => {
+  it("offers the server's list, sorted and upper-cased, or the default when it sends none", () => {
+    expect(ticketCurrencyOptions(["usd", "GBP", "gbp"])).toEqual(["GBP", "USD"]);
+    expect(ticketCurrencyOptions(undefined)).toEqual(DEFAULT_TICKET_CURRENCIES);
+    expect(ticketCurrencyOptions([])).toEqual(DEFAULT_TICKET_CURRENCIES);
+    // Currencies that have not passed the live checks are not in the default list.
+    for (const c of ["ISK", "UGX", "ETB", "JPY"]) expect(DEFAULT_TICKET_CURRENCIES).not.toContain(c);
+  });
+
+  it("flags an event whose currency has left the list, but not a new or listed one", () => {
+    expect(currencyPausedForPaidSales("ISK", ["GBP", "USD"])).toBe(true);
+    expect(currencyPausedForPaidSales("gbp", ["GBP", "USD"])).toBe(false);
+    expect(currencyPausedForPaidSales(null, ["GBP"])).toBe(false);
+  });
+
+  it("explains the server refusal in plain words", () => {
+    const err = new ApiError({ code: "VALIDATION_ERROR", httpStatus: 400, backendCode: "TICKET_CURRENCY_NOT_SUPPORTED" });
+    expect(setupErrorMessage(err)).toMatch(/Choose one of the listed currencies/);
   });
 });

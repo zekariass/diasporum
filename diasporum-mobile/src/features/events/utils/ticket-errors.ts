@@ -40,6 +40,7 @@ export const TICKET_ERROR_MESSAGES: Record<string, string> = {
   PROVIDER_UNREACHABLE: "We couldn't reach the payment provider. Please try again.",
   TICKET_FEE_SPLIT_UNCONFIGURED: "Ticket sales aren't fully set up for this event yet.",
   TICKET_FEES_NOT_CONFIGURED: "Ticket sales aren't fully set up for this event yet.",
+  TICKET_CURRENCY_NOT_SUPPORTED: "Paid tickets for this event aren't available right now.",
   PAYMENT_AMOUNT_MISMATCH: "We couldn't confirm that payment automatically. If you were charged, check My orders in a moment or contact support.",
   // cancel
   ORDER_NOT_CANCELLABLE: "This order can no longer be cancelled.",
