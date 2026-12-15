@@ -86,6 +86,19 @@ const ACTION_MESSAGES: Record<string, string> = {
   PREMIUM_REQUIRED: "Listing your shop in communities beyond your own needs Premium.",
   SELLER_PERMISSION_REQUIRED: "Your role on this shop doesn't allow this. Setting prices and discount codes needs a shop admin.",
   COMMUNITY_MODULE_NOT_AVAILABLE: "The shop isn't available in this community.",
+  // Order lifecycle: buyer cancel past the ship-by date, seller cancelling a shipment, label purchase.
+  SELLER_ORDER_NOT_FOUND: "This order could not be found.",
+  SELLER_ORDER_NOT_CANCELLABLE: "This order can't be cancelled right now. It may already have shipped, been cancelled, or the seller's ship-by date hasn't passed yet.",
+  NOTHING_TO_CANCEL: "There's nothing left to cancel on this order — everything has already shipped or been cancelled.",
+  LABEL_VOID_REQUIRED: "This shipment has a shipping label. Void the label first, then cancel the shipment.",
+  SHIPMENT_NOT_CANCELLABLE: "This shipment can't be cancelled any more. Only shipments that haven't been handed to a carrier can be.",
+  LABEL_PURCHASE_IN_PROGRESS: "A shipping label is being bought for this shipment. Wait a minute and try again.",
+  SHIPPING_PROVIDER_UNAVAILABLE: "The shipping provider is temporarily unavailable. Try again shortly.",
+  SHIPMENT_CANCELLED: "This shipment was cancelled. Create a new shipment to buy a label.",
+  SELLER_ORDER_NOT_SHIPPABLE: "This order can't be shipped any more. It may be cancelled or fully refunded.",
+  // Shipping method editor.
+  BASE_RATE_REQUIRED: "Set a price for this shipping method. Enter 0 if delivery is free.",
+  METHOD_CURRENCY_REQUIRED: "Choose a currency for this shipping method's price.",
 };
 
 const TAX_ISSUES = new Set(["TAX_UNAVAILABLE", "TAX_PROVIDER_NOT_CONFIGURED", "TAX_PROVIDER_UNAVAILABLE", "TAX_CALCULATION_FAILED"]);

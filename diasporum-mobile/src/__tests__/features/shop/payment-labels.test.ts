@@ -111,4 +111,23 @@ describe("shop action reasons", () => {
     expect(checkoutIssueMessage("PRODUCT_UNAVAILABLE:Jacket")).toBe("“Jacket” is no longer available.");
     expect(shopReasonMessage("PRODUCT_UNAVAILABLE")).toBe("This item is no longer available.");
   });
+
+  it("describes every order-lifecycle and shipping-method code without showing it raw", () => {
+    const codes = [
+      "SELLER_ORDER_NOT_FOUND", "SELLER_ORDER_NOT_CANCELLABLE", "NOTHING_TO_CANCEL", "LABEL_VOID_REQUIRED",
+      "SHIPMENT_NOT_CANCELLABLE", "LABEL_PURCHASE_IN_PROGRESS", "SHIPPING_PROVIDER_UNAVAILABLE", "SHIPMENT_CANCELLED",
+      "SELLER_ORDER_NOT_SHIPPABLE", "BASE_RATE_REQUIRED", "METHOD_CURRENCY_REQUIRED",
+    ];
+    for (const code of codes) {
+      const message = shopReasonMessage(code);
+      expect(message).toBeTruthy();
+      expect(message).not.toContain(code);
+      expect(shopActionErrorMessage(apiError(409, code), "fallback")).toBe(message);
+    }
+    expect(shopReasonMessage("BASE_RATE_REQUIRED")).toMatch(/Enter 0 if delivery is free/);
+    expect(shopReasonMessage("LABEL_VOID_REQUIRED")).toMatch(/Void the label first/);
+    // A seller action has no shop name to put in the checkout wording.
+    expect(shopReasonMessage("SHIPPING_PROVIDER_UNAVAILABLE")).toBe("The shipping provider is temporarily unavailable. Try again shortly.");
+    expect(checkoutIssueMessage("SHIPPING_PROVIDER_UNAVAILABLE:Tsion Crafts")).toMatch(/Tsion Crafts/);
+  });
 });

@@ -29,7 +29,9 @@ import {
   OptionSheetField,
 } from "@/shared/components/option-sheet";
 import { Chip, formatMinorIn } from "../components/shop-ui";
-import { currencyExponent, fromMinor, toMinor } from "../utils/money-input";
+import { currencyExponent, fromMinor } from "../utils/money-input";
+import { shopActionErrorMessage } from "../utils/payment-labels";
+import { shippingMethodInput } from "../utils/shipping-method";
 import {
   AddressFields,
   CountryPickerModal,
@@ -42,7 +44,6 @@ import {
 } from "../components/shop-forms";
 import type {
   ShippingConfig,
-  ShippingMethodInput,
   ShippingMethodView,
   ShippingZoneView,
 } from "../types/shop-types";
@@ -56,13 +57,7 @@ const METHOD_TYPES: { key: string; label: string }[] = [
   { key: "SHIPPO_CALCULATED", label: "Live rates" },
 ];
 
-/** Seller-typed price → minor units of the currency (JPY 0 digits, KWD 3), or null when not a number. */
-function minorOf(text: string, exponent: number): number | null {
-  const minor = toMinor(text, exponent);
-  return Number.isFinite(minor) ? minor : null;
-}
-
-/** Minor units → the editable text a seller typed (inverse of minorOf). */
+/** Minor units → the editable text a seller typed (inverse of the price parser). */
 function textOf(minor: number | null | undefined, exponent: number): string {
   return minor != null ? fromMinor(minor, exponent) : "";
 }
@@ -72,13 +67,18 @@ function intOf(text: string): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+/** A form-validation message meant to be shown to the seller as is. */
+class FormError extends Error {}
+
 function methodSummary(m: ShippingMethodView, fallbackCurrency: string): string {
   const money = (minor: number) =>
     formatMinorIn(minor, m.currencyCode ?? fallbackCurrency);
   if (m.methodType === "FREE") return "Free";
   if (m.methodType === "SHIPPO_CALCULATED") return "Live carrier rates";
   const parts: string[] = [];
-  if (m.rules.baseRateMinor != null) parts.push(money(m.rules.baseRateMinor));
+  const freeRate = m.rules.baseRateMinor === 0 && (m.methodType === "EXTERNAL_CARRIER" || m.methodType === "FLAT_RATE");
+  if (freeRate) parts.push("Free");
+  else if (m.rules.baseRateMinor != null) parts.push(money(m.rules.baseRateMinor));
   if (m.rules.perKgRateMinor != null) parts.push(`+ ${money(m.rules.perKgRateMinor)}/kg`);
   if (m.rules.freeAboveMinor != null) parts.push(`free over ${money(m.rules.freeAboveMinor)}`);
   if (m.rules.transitMinDays != null) {
@@ -186,7 +186,7 @@ export default function SellerShippingScreen() {
       await load();
       return true;
     } catch (cause) {
-      Alert.alert(fail, ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      Alert.alert(fail, cause instanceof FormError ? cause.message : shopActionErrorMessage(cause, "Try again."));
       return false;
     } finally {
       setSaving(false);
@@ -270,35 +270,16 @@ export default function SellerShippingScreen() {
 
   const saveMethod = async () => {
     const ok = await run(async () => {
-      if (!methodName.trim() || !methodZoneId) throw new Error("Name the shipping method.");
-      const priced = methodType !== "FREE" && methodType !== "SHIPPO_CALCULATED";
-      if (priced && !currency) throw new Error("Your shop's market currency hasn't loaded yet. Try again.");
-      const digits = currencyExponent(currency);
-      const base = minorOf(baseRate, digits);
-      if (priced && base == null) throw new Error(`Set a base price in ${currency}.`);
-      if (methodType === "WEIGHT_BASED" && minorOf(perKg, digits) == null) {
-        throw new Error(`Set a per-kg rate in ${currency}.`);
-      }
-      if (methodType === "FREE_ABOVE_THRESHOLD" && minorOf(freeAbove, digits) == null) {
-        throw new Error(`Set the free-shipping threshold in ${currency}.`);
-      }
-      const input: ShippingMethodInput = {
-        name: methodName.trim(),
-        methodType,
-        currencyCode: priced ? currency : null,
-        rules: {
-          baseRateMinor: base,
-          perKgRateMinor: methodType === "WEIGHT_BASED" ? minorOf(perKg, digits) : null,
-          freeAboveMinor: methodType === "FREE_ABOVE_THRESHOLD" ? minorOf(freeAbove, digits) : null,
-          maxWeightGrams: intOf(maxWeight),
-          transitMinDays: intOf(transitMin),
-          transitMaxDays: intOf(transitMax),
-        },
-      };
+      if (!methodZoneId) throw new FormError("Name the shipping method.");
+      const built = shippingMethodInput({
+        name: methodName, methodType, currency, exponent: currencyExponent(currency),
+        baseRate, perKg, freeAbove, maxWeight, transitMin, transitMax,
+      });
+      if ("error" in built) throw new FormError(built.error);
       if (methodEditing) {
-        await api.updateMethod(shopId!, methodEditing.id, input);
+        await api.updateMethod(shopId!, methodEditing.id, built.input);
       } else {
-        await api.createMethod(shopId!, methodZoneId, input);
+        await api.createMethod(shopId!, methodZoneId, built.input);
       }
     }, "Could not save the method");
     if (ok) closeMethodForm();
@@ -380,8 +361,9 @@ export default function SellerShippingScreen() {
       ) : methodType === "FREE" ? null : (
         <FieldRow>
           <FieldCell>
-            <FormInput label={`Price (${currency})`} value={baseRate}
-              onChangeText={setBaseRate} keyboardType="decimal-pad" placeholder="4.99" />
+            <FormInput label={methodType === "EXTERNAL_CARRIER" ? `Price (${currency}) — 0 if free` : `Price (${currency})`}
+              value={baseRate} onChangeText={setBaseRate} keyboardType="decimal-pad"
+              placeholder={methodType === "EXTERNAL_CARRIER" ? "0 for free, or 4.99" : "4.99"} />
           </FieldCell>
           {methodType === "WEIGHT_BASED" ? (
             <FieldCell>
