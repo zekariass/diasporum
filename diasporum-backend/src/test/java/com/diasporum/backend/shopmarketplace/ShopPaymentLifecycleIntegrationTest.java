@@ -2815,4 +2815,116 @@ class ShopPaymentLifecycleIntegrationTest {
         assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM audit_logs "
                 + "WHERE action_key='SHOP_EARNINGS_RELEASED_EARLY' AND target_id=?", Integer.class, withCase));
     }
+
+    // ------------------------------------------------------------------ commission fee currency (item 4)
+
+    @Test
+    void aFixedCommissionFeeIsOnlyChargedInItsOwnCurrency() {
+        jdbc.update("INSERT INTO marketplace_commission_rules(fixed_fee_minor,currency_code,priority,status) "
+                + "VALUES(300,'USD',0,'ACTIVE')");
+        List<CommissionService.Line> lines = List.of(new CommissionService.Line(categoryId, 1000));
+        assertEquals(300, commission.commission(shopId, lines, 0, "USD"));
+        assertEquals(0, commission.commission(shopId, lines, 0, "EUR")); // a USD fee is not 300 euro cents
+    }
+
+    @Test
+    void aLegacyFixedFeeWithoutACurrencyIsNeverCharged() {
+        // Rules saved before V88 may have a fee and no currency; the NOT VALID check lets them stay.
+        jdbc.execute("ALTER TABLE marketplace_commission_rules DROP CONSTRAINT ck_marketplace_commission_rules_fee_currency");
+        try {
+            jdbc.update("INSERT INTO marketplace_commission_rules(commission_basis_points,fixed_fee_minor,priority,status) "
+                    + "VALUES(1000,300,0,'ACTIVE')");
+        } finally {
+            jdbc.execute("ALTER TABLE marketplace_commission_rules ADD CONSTRAINT ck_marketplace_commission_rules_fee_currency "
+                    + "CHECK (fixed_fee_minor IS NULL OR currency_code IS NOT NULL OR status = 'INACTIVE') NOT VALID");
+        }
+        List<CommissionService.Line> lines = List.of(new CommissionService.Line(categoryId, 1000));
+        assertEquals(100, commission.commission(shopId, lines, 0, "USD")); // the rate applies, the fee does not
+        assertEquals(100, commission.commission(shopId, lines, 0, "JPY"));
+        // The legacy rule can still be deactivated, but not re-saved active.
+        UUID ruleId = jdbc.queryForObject("SELECT id FROM marketplace_commission_rules", UUID.class);
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.update(
+                "UPDATE marketplace_commission_rules SET priority=1 WHERE id=?", ruleId));
+        admin.deactivateCommissionRule(admin(), ruleId);
+        assertEquals("INACTIVE", jdbc.queryForObject("SELECT status FROM marketplace_commission_rules WHERE id=?",
+                String.class, ruleId));
+    }
+
+    @Test
+    void aFixedCommissionFeeMustNameItsCurrency() {
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.update(
+                "INSERT INTO marketplace_commission_rules(fixed_fee_minor,priority,status) VALUES(300,0,'ACTIVE')"));
+        assertEquals("FIXED_FEE_CURRENCY_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> admin.createCommissionRule(admin(), new MarketplaceAdminService.CommissionRuleInput(null, null,
+                        null, 300L, null, null, null, null))).getReason());
+        assertEquals(300L, admin.createCommissionRule(admin(), new MarketplaceAdminService.CommissionRuleInput(null,
+                null, null, 300L, "USD", null, null, null)).fixedFeeMinor());
+    }
+
+    // ------------------------------------------------------------------ dispute fees (item 5)
+
+    private static Map<String, Object> balanceTx(long amount, long fee, String currency) {
+        return Map.of("id", "txn_" + UUID.randomUUID(), "amount", amount, "fee", fee, "currency", currency);
+    }
+
+    private long sellerAccountsTotal() {
+        return jdbc.queryForObject("SELECT COALESCE(sum(CASE entry_side WHEN 'CREDIT' THEN amount_minor ELSE -amount_minor "
+                + "END),0) FROM marketplace_ledger_entries WHERE ledger_account_code LIKE 'SELLER.%'", Long.class);
+    }
+
+    private void disputeEvent(String eventId, String type, Map<String, Object> object) {
+        provider.registerEvent(eventId, type, null, object);
+        payments.handleWebhook(eventId, "valid");
+    }
+
+    @Test
+    void aChargebackFeeIsBookedOnceToThePlatformAndNeverToTheSeller() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        String charge = jdbc.queryForObject("SELECT provider_charge_id FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId);
+        long sellerBefore = sellerAccountsTotal();
+        long cashBefore = balance("PLATFORM.CASH");
+        List<Map<String, Object>> withdrawn = List.of(balanceTx(-4500, 1500, "usd"));
+        disputeEvent("evt_fee_open", "charge.dispute.created", Map.of("id", "dp_fee", "charge", charge,
+                "amount", 4500, "currency", "usd", "balance_transactions", withdrawn));
+        assertEquals(1500, -balance("PLATFORM.DISPUTE_FEES")); // an expense: debit side
+        disputeEvent("evt_fee_withdrawn", "charge.dispute.funds_withdrawn", Map.of("id", "dp_fee", "charge", charge,
+                "amount", 4500, "currency", "usd", "balance_transactions", withdrawn));
+        payments.handleWebhook("evt_fee_withdrawn", "valid"); // redelivery
+        assertEquals(1500, -balance("PLATFORM.DISPUTE_FEES")); // the same fee is never booked twice
+        assertEquals(1500L, jdbc.queryForObject("SELECT provider_fee_minor FROM marketplace_disputes", Long.class));
+        Map<?, ?> open = (Map<?, ?>) ((List<?>) finance.failures(admin()).get("openDisputes")).getFirst();
+        assertEquals(1500L, ((Number) open.get("provider_fee_minor")).longValue()); // admins see the fee
+        assertEquals("USD", open.get("provider_fee_currency"));
+        assertEquals(4500 + 1500, cashBefore - balance("PLATFORM.CASH")); // matches the provider balance
+
+        // Won, and the provider gives the fee back: the expense nets to zero.
+        List<Map<String, Object>> reinstated = List.of(balanceTx(-4500, 1500, "usd"), balanceTx(4500, -1500, "usd"));
+        disputeEvent("evt_fee_reinstated", "charge.dispute.funds_reinstated", Map.of("id", "dp_fee", "charge", charge,
+                "amount", 4500, "currency", "usd", "balance_transactions", reinstated));
+        disputeEvent("evt_fee_closed", "charge.dispute.closed", Map.of("id", "dp_fee", "charge", charge, "status", "won",
+                "amount", 4500, "currency", "usd", "balance_transactions", reinstated));
+        assertEquals(0, balance("PLATFORM.DISPUTE_FEES"));
+        assertEquals(cashBefore, balance("PLATFORM.CASH"));
+        assertEquals(0L, jdbc.queryForObject("SELECT provider_fee_minor FROM marketplace_disputes", Long.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_entries e JOIN "
+                + "marketplace_ledger_transactions t ON t.id=e.ledger_transaction_id WHERE t.event_type='DISPUTE_FEE' "
+                + "AND e.seller_id IS NOT NULL", Integer.class));
+        assertEquals(sellerBefore, sellerAccountsTotal());
+    }
+
+    @Test
+    void aChargebackFeeInAnotherCurrencyIsRecordedButNotBooked() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        String charge = jdbc.queryForObject("SELECT provider_charge_id FROM marketplace_payments WHERE order_id=?",
+                String.class, orderId);
+        disputeEvent("evt_fx_fee", "charge.dispute.created", Map.of("id", "dp_fx", "charge", charge, "amount", 4500,
+                "currency", "usd", "balance_transactions", List.of(balanceTx(-4200, 1400, "eur"))));
+        assertEquals(0, balance("PLATFORM.DISPUTE_FEES"));
+        assertEquals("EUR", jdbc.queryForObject("SELECT provider_fee_currency_code FROM marketplace_disputes",
+                String.class));
+        assertEquals(1400L, jdbc.queryForObject("SELECT provider_fee_minor FROM marketplace_disputes", Long.class));
+    }
 }

@@ -8152,7 +8152,10 @@ CREATE TABLE public.marketplace_disputes (
     resolved_by_user_id uuid,
     resolution_note text,
     refund_id uuid,
+    provider_fee_minor bigint,
+    provider_fee_currency_code character(3),
     CONSTRAINT ck_marketplace_disputes_buyer_case CHECK (((dispute_type <> 'BUYER_SELLER_CASE'::text) OR ((seller_order_id IS NOT NULL) AND (opened_by_user_id IS NOT NULL) AND (buyer_statement IS NOT NULL) AND (reason_code = ANY (ARRAY['NOT_RECEIVED'::text, 'NOT_AS_DESCRIBED'::text, 'DAMAGED'::text, 'RETURN_REFUSED'::text, 'OTHER'::text]))))),
+    CONSTRAINT ck_marketplace_disputes_provider_fee CHECK ((((provider_fee_minor IS NULL) = (provider_fee_currency_code IS NULL)) AND ((provider_fee_currency_code IS NULL) OR (provider_fee_currency_code ~ '^[A-Z]{3}$'::text)))),
     CONSTRAINT ck_marketplace_disputes_resolution CHECK (((dispute_type <> 'BUYER_SELLER_CASE'::text) OR (status <> 'CLOSED'::text) OR ((resolved_at IS NOT NULL) AND (resolution = ANY (ARRAY['REFUNDED'::text, 'DECLINED'::text, 'WITHDRAWN'::text])) AND ((resolution <> 'REFUNDED'::text) OR (refund_id IS NOT NULL))))),
     CONSTRAINT ck_marketplace_disputes_seller_response CHECK (((seller_response IS NULL) = (seller_responded_at IS NULL))),
     CONSTRAINT ck_marketplace_disputes_text_lengths CHECK ((((buyer_statement IS NULL) OR ((length(buyer_statement) >= 1) AND (length(buyer_statement) <= 5000))) AND ((seller_response IS NULL) OR ((length(seller_response) >= 1) AND (length(seller_response) <= 5000))) AND ((resolution_note IS NULL) OR (length(resolution_note) <= 2000)))),
@@ -8175,6 +8178,13 @@ COMMENT ON COLUMN public.marketplace_disputes.evidence_due_at IS 'Chargeback: pr
 --
 
 COMMENT ON COLUMN public.marketplace_disputes.resolution IS 'BUYER_SELLER_CASE: REFUNDED | DECLINED | WITHDRAWN once CLOSED. Chargebacks: provider outcome text.';
+
+
+--
+-- Name: COLUMN marketplace_disputes.provider_fee_minor; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.marketplace_disputes.provider_fee_minor IS 'Net dispute fee the provider reported (its balance transactions), in provider_fee_currency_code. Booked to PLATFORM.DISPUTE_FEES when it is in the payment currency (the ledger books no FX).';
 
 
 --
@@ -8246,7 +8256,7 @@ CREATE TABLE public.marketplace_ledger_transactions (
     adjustment_reason text,
     seller_id uuid,
     marketplace_payout_id uuid,
-    CONSTRAINT ck_marketplace_ledger_event_type CHECK ((event_type = ANY (ARRAY['ORDER_PAYMENT'::text, 'SELLER_ORDER_SPLIT'::text, 'REFUND'::text, 'REFUND_FAILED'::text, 'LATE_PAYMENT_REFUND'::text, 'EARNINGS_RELEASE'::text, 'PAYOUT_RESERVATION'::text, 'PAYOUT_RESERVATION_RELEASE'::text, 'SELLER_TRANSFER'::text, 'PAYOUT_COMPLETED'::text, 'TRANSFER_REVERSAL'::text, 'DISPUTE_OPENED'::text, 'DISPUTE_WON'::text, 'DISPUTE_LOST'::text, 'PROVIDER_FEE'::text, 'FX_CONVERSION'::text, 'MANUAL_ADJUSTMENT'::text, 'SHIPPING_LABEL'::text, 'CHARGEBACK_HOLD'::text, 'CHARGEBACK_HOLD_RETURNED'::text]))),
+    CONSTRAINT ck_marketplace_ledger_event_type CHECK ((event_type = ANY (ARRAY['ORDER_PAYMENT'::text, 'SELLER_ORDER_SPLIT'::text, 'REFUND'::text, 'REFUND_FAILED'::text, 'LATE_PAYMENT_REFUND'::text, 'EARNINGS_RELEASE'::text, 'PAYOUT_RESERVATION'::text, 'PAYOUT_RESERVATION_RELEASE'::text, 'SELLER_TRANSFER'::text, 'PAYOUT_COMPLETED'::text, 'TRANSFER_REVERSAL'::text, 'DISPUTE_OPENED'::text, 'DISPUTE_WON'::text, 'DISPUTE_LOST'::text, 'PROVIDER_FEE'::text, 'FX_CONVERSION'::text, 'MANUAL_ADJUSTMENT'::text, 'SHIPPING_LABEL'::text, 'CHARGEBACK_HOLD'::text, 'CHARGEBACK_HOLD_RETURNED'::text, 'DISPUTE_FEE'::text]))),
     CONSTRAINT ck_marketplace_ledger_manual_adjustment CHECK (((event_type <> 'MANUAL_ADJUSTMENT'::text) OR ((actor_user_id IS NOT NULL) AND (length(TRIM(BOTH FROM adjustment_reason)) >= 10)))),
     CONSTRAINT ck_marketplace_ledger_tx_reference CHECK ((num_nonnulls(order_id, seller_order_id, payment_id, seller_id, marketplace_payout_id) >= 1)),
     CONSTRAINT marketplace_ledger_transactions_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
@@ -13741,6 +13751,14 @@ ALTER TABLE ONLY public.checkout_sessions
 
 ALTER TABLE public.featured_items
     ADD CONSTRAINT ck_featured_items_editorial_only CHECK ((feature_kind = 'EDITORIAL'::public.featured_item_kind)) NOT VALID;
+
+
+--
+-- Name: marketplace_commission_rules ck_marketplace_commission_rules_fee_currency; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.marketplace_commission_rules
+    ADD CONSTRAINT ck_marketplace_commission_rules_fee_currency CHECK (((fixed_fee_minor IS NULL) OR (currency_code IS NOT NULL) OR (status = 'INACTIVE'::text))) NOT VALID;
 
 
 --

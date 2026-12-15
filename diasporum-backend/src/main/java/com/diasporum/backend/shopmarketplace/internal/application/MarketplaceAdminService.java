@@ -571,8 +571,10 @@ public class MarketplaceAdminService {
         jdbc.update("INSERT INTO marketplace_commission_rules(id,shop_id,category_id,commission_basis_points,"
                 + "fixed_fee_minor,currency_code,priority,effective_from,effective_until) VALUES(?,?,?,?,?,?,?,?,?)",
                 id, in.shopId(), in.categoryId(), in.basisPoints(), in.fixedFeeMinor(), in.currencyCode(),
-                in.priority() == null ? 0 : in.priority(), in.effectiveFrom() == null ? Instant.now()
-                        : in.effectiveFrom(), in.effectiveUntil());
+                // JDBC cannot bind an Instant without a type: bind timestamps (this insert used to fail).
+                in.priority() == null ? 0 : in.priority(), java.sql.Timestamp.from(in.effectiveFrom() == null
+                        ? Instant.now() : in.effectiveFrom()),
+                in.effectiveUntil() == null ? null : java.sql.Timestamp.from(in.effectiveUntil()));
         audit(actor, "SHOP_COMMISSION_RULE_CREATED", "COMMISSION_RULE", id);
         return commissionRules(actor, null, null).stream().filter(r -> r.id().equals(id)).findFirst().orElseThrow();
     }

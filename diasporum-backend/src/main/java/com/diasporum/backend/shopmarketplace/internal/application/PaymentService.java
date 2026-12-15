@@ -11,6 +11,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class PaymentService {
+    private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
+    private static final String DISPUTE_FEES = "PLATFORM.DISPUTE_FEES";
+
     private final JdbcTemplate jdbc;
     private final ShopSupport support;
     private final OrderLifecycleService lifecycle;
@@ -106,8 +111,16 @@ public class PaymentService {
                 onCheckoutSettled(provider, String.valueOf(object.get("id")), false);
             case "account.updated" -> syncConnectedAccount(provider, String.valueOf(object.get("id")));
             case "payout.paid", "payout.failed", "payout.canceled", "payout.created" -> onPayout(provider, event, object);
-            case "charge.dispute.created" -> onDispute(object);
-            case "charge.dispute.closed" -> onDisputeClosed(object);
+            case "charge.dispute.created" -> {
+                onDispute(object);
+                recordDisputeFee(object);
+            }
+            case "charge.dispute.closed" -> {
+                onDisputeClosed(object);
+                recordDisputeFee(object);
+            }
+            case "charge.dispute.funds_withdrawn", "charge.dispute.funds_reinstated", "charge.dispute.updated" ->
+                recordDisputeFee(object);
             case "transfer.reversed" -> {
                 // A per-order transfer or a balance sweep; each lookup ignores the other's ids.
                 long reversed = ((Number) object.getOrDefault("amount_reversed", 0)).longValue();
@@ -286,6 +299,69 @@ public class PaymentService {
                     List.of(LedgerService.Entry.debit(OrderLifecycleService.CASH, (Long) dispute[2]),
                             LedgerService.Entry.credit("PLATFORM.DISPUTE_LOSSES", (Long) dispute[2])));
         }
+    }
+
+    /**
+     * Books the provider's chargeback fee to {@code PLATFORM.DISPUTE_FEES}. The fee is the sum of the
+     * {@code fee} of the dispute's balance transactions (a won dispute may carry a negative one: the fee
+     * given back), so each event carries the dispute's whole fee so far. Only the change since the last
+     * booking is posted, under a key naming both amounts, so redeliveries and out-of-order events post
+     * nothing twice. The platform bears the fee: no seller account is touched. A fee in another currency
+     * than the payment is stored on the dispute but not booked (the ledger books no FX).
+     */
+    private void recordDisputeFee(Map<String, Object> object) {
+        if (!(object.get("balance_transactions") instanceof List<?> transactions) || object.get("id") == null) {
+            return;
+        }
+        long fee = 0;
+        String feeCurrency = null;
+        for (Object item : transactions) {
+            if (!(item instanceof Map<?, ?> tx) || !(tx.get("fee") instanceof Number amount) || tx.get("currency") == null) {
+                continue;
+            }
+            String currency = String.valueOf(tx.get("currency")).toUpperCase();
+            if (feeCurrency != null && !feeCurrency.equals(currency)) {
+                log.warn("Dispute {} has fees in several currencies; not booked", object.get("id"));
+                return;
+            }
+            feeCurrency = currency;
+            fee += amount.longValue();
+        }
+        if (feeCurrency == null) {
+            return;
+        }
+        String providerDisputeId = String.valueOf(object.get("id"));
+        Object[] dispute = jdbc.query("SELECT d.id,d.payment_id,mp.currency_code::text,mp.order_id "
+                + "FROM marketplace_disputes d JOIN marketplace_payments mp ON mp.id=d.payment_id "
+                + "WHERE d.provider_dispute_id=? FOR UPDATE OF d", rs -> rs.next() ? new Object[] {rs.getObject(1, UUID.class),
+                        rs.getObject(2, UUID.class), rs.getString(3).trim(), rs.getObject(4, UUID.class)} : null,
+                providerDisputeId);
+        if (dispute == null) {
+            return; // not one of ours
+        }
+        jdbc.update("UPDATE marketplace_disputes SET provider_fee_minor=?,provider_fee_currency_code=?,updated_at=now() "
+                + "WHERE id=?", fee, feeCurrency, dispute[0]);
+        if (!feeCurrency.equals(dispute[2])) {
+            log.warn("Dispute {} fee is in {}, not the payment currency {}; recorded, not booked", providerDisputeId,
+                    feeCurrency, dispute[2]);
+            return;
+        }
+        String prefix = "dispute-fee-" + providerDisputeId + "-";
+        long booked = jdbc.queryForObject("SELECT COALESCE(sum(CASE e.entry_side WHEN 'DEBIT' THEN e.amount_minor "
+                + "ELSE -e.amount_minor END),0) FROM marketplace_ledger_entries e JOIN marketplace_ledger_transactions t "
+                + "ON t.id=e.ledger_transaction_id WHERE t.event_type='DISPUTE_FEE' AND e.ledger_account_code=? "
+                + "AND left(t.idempotency_key,?)=?", Long.class, DISPUTE_FEES, prefix.length(), prefix);
+        long change = fee - booked;
+        if (change == 0) {
+            return;
+        }
+        long amount = Math.abs(change);
+        ledger.post("DISPUTE_FEE", prefix + booked + "-" + fee, (UUID) dispute[3], null, (UUID) dispute[1],
+                feeCurrency, change > 0 ? "Chargeback fee" : "Chargeback fee returned", change > 0
+                        ? List.of(LedgerService.Entry.debit(DISPUTE_FEES, amount),
+                                LedgerService.Entry.credit(OrderLifecycleService.CASH, amount))
+                        : List.of(LedgerService.Entry.debit(OrderLifecycleService.CASH, amount),
+                                LedgerService.Entry.credit(DISPUTE_FEES, amount)));
     }
 
     /** Manual payment state reconciliation (order detail polling, admin repair, missed webhook job). */

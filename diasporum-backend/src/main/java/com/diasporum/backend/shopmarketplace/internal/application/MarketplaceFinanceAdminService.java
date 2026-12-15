@@ -110,7 +110,8 @@ public class MarketplaceFinanceAdminService {
                 + "GROUP BY e.seller_id,e.currency_code HAVING sum(CASE e.entry_side WHEN 'CREDIT' THEN e.amount_minor "
                 + "ELSE -e.amount_minor END) < 0"));
         out.put("openDisputes", jdbc.queryForList("SELECT id,payment_id,provider_dispute_id,amount_minor,"
-                + "currency_code::text AS currency,status,evidence_due_at FROM marketplace_disputes "
+                + "currency_code::text AS currency,status,evidence_due_at,provider_fee_minor,"
+                + "provider_fee_currency_code::text AS provider_fee_currency FROM marketplace_disputes "
                 + "WHERE status IN ('OPEN','NEEDS_RESPONSE','UNDER_REVIEW') ORDER BY created_at DESC LIMIT 200"));
         return out;
     }
