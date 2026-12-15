@@ -121,6 +121,26 @@ const lastByLabel = (label: string) => {
 beforeEach(() => jest.clearAllMocks());
 
 describe("EventTicketingScreen", () => {
+  it("only offers the currencies the platform allows, with no free-text code", async () => {
+    routeGets(settings({ allowedCurrencies: ["GBP", "USD"] }));
+    await mount();
+    expect(await screen.findByText("Leeds Habesha Night")).toBeTruthy();
+    await fireEvent(screen.getByLabelText("Sell tickets"), "valueChange", true);
+    await fireEvent.press(screen.getByRole("button", { name: "Currency" }));
+    expect(await screen.findByRole("radio", { name: "GBP" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "USD" })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "ETB" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "EUR" })).toBeNull();
+    expect(screen.queryByLabelText("Other currency")).toBeNull();
+  });
+
+  it("tells the organiser when the event's currency is paused for paid sales", async () => {
+    // With ticket types the currency is also locked; the paused notice is the one that matters.
+    routeGets(settings({ ticketed: true, currencyCode: "ISK", allowedCurrencies: ["GBP", "USD"] }), [ticketType()]);
+    await mount();
+    expect(await screen.findByText(/Paid tickets can't be sold in this currency right now/)).toBeTruthy();
+  });
+
   it("turns ticket sales on with a currency", async () => {
     routeGets(settings());
     mockClient.put.mockResolvedValue(settings({ ticketed: true, currencyCode: "GBP" }));

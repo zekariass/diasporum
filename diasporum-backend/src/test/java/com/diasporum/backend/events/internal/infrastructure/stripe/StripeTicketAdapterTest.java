@@ -75,7 +75,7 @@ class StripeTicketAdapterTest {
     private StripeTicketPaymentGateway gateway(String key) {
         return new StripeTicketPaymentGateway(new TicketingProperties(null, null, null,
                 new TicketingProperties.Stripe(key, "whsec", "http://127.0.0.1:"
-                        + server.getAddress().getPort())));
+                        + server.getAddress().getPort()), null));
     }
 
     private static Map<String, String> form(String body) {

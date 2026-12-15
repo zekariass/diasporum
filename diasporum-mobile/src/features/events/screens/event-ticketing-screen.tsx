@@ -18,7 +18,6 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -56,7 +55,7 @@ import type {
 } from "../types/ticket-types";
 import {
   CANCEL_EVENT_EXPLANATION,
-  COMMON_CURRENCIES,
+  currencyPausedForPaidSales,
   FEE_MODELS,
   FEE_RECEIVE_NOTE,
   isCurrencyCode,
@@ -68,6 +67,7 @@ import {
   REFUND_LOCKED_NOTICE,
   REFUND_POLICIES,
   refundPolicyLabel,
+  ticketCurrencyOptions,
   setupErrorMessage,
   ticketTypePriceLabel,
   ticketTypeWindowLabel,
@@ -154,6 +154,8 @@ export default function EventTicketingScreen() {
   const cancelled = !!e?.cancelledAt || e?.status === "DELETED";
   const isDraft = e?.status === "DRAFT";
   const currencyLocked = types.length > 0 && !!settings?.currencyCode;
+  const currencyOptions = ticketCurrencyOptions(settings?.allowedCurrencies);
+  const currencyPaused = currencyPausedForPaidSales(settings?.currencyCode, settings?.allowedCurrencies);
   const ready = !!settings?.ticketed && !!settings.currencyCode;
   const sold = types.reduce((n, t) => n + t.quantitySold, 0);
   // Buyers keep the refund terms they bought under: the backend refuses a
@@ -172,7 +174,7 @@ export default function EventTicketingScreen() {
     if (!draft || !settings) return;
     const currency = normaliseCurrency(draft.currency);
     if (draft.ticketed && !isCurrencyCode(currency)) {
-      setSettingsError("Choose the currency tickets are sold in (a 3-letter code like GBP).");
+      setSettingsError("Choose the currency tickets are sold in.");
       return;
     }
     const cutoff = parseCount(draft.cutoffHours);
@@ -386,45 +388,31 @@ export default function EventTicketingScreen() {
             <>
               <Field
                 label="Currency"
-                hint={currencyLocked ? "Locked because ticket types already use it." : undefined}
+                hint={
+                  currencyPaused
+                    ? "Paid tickets can't be sold in this currency right now. Free tickets still work."
+                    : currencyLocked
+                      ? "Locked because ticket types already use it."
+                      : undefined
+                }
               >
                 {currencyLocked ? (
                   <ThemedText style={styles.lockedValue}>{settings.currencyCode}</ThemedText>
                 ) : (
-                  <>
-                    <OptionSheetField
-                      title="Currency"
-                      options={COMMON_CURRENCIES.map((c) => ({
-                        id: c,
-                        label: c,
-                      }))}
-                      value={
-                        COMMON_CURRENCIES.includes(
-                          normaliseCurrency(draft.currency),
-                        )
-                          ? normaliseCurrency(draft.currency)
-                          : null
-                      }
-                      onChange={(currency) => {
-                        if (currency != null) setD({ currency });
-                      }}
-                      clearable={false}
-                      placeholder="Choose currency"
-                    />
-                    <TextInput
-                      value={COMMON_CURRENCIES.includes(normaliseCurrency(draft.currency)) ? "" : draft.currency}
-                      onChangeText={(currency) => setD({ currency: currency.toUpperCase() })}
-                      placeholder="Other (3-letter code)"
-                      placeholderTextColor={theme.textSecondary}
-                      autoCapitalize="characters"
-                      maxLength={3}
-                      accessibilityLabel="Other currency"
-                      style={[
-                        styles.otherInput,
-                        { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
-                      ]}
-                    />
-                  </>
+                  <OptionSheetField
+                    title="Currency"
+                    options={currencyOptions.map((c) => ({ id: c, label: c }))}
+                    value={
+                      currencyOptions.includes(normaliseCurrency(draft.currency))
+                        ? normaliseCurrency(draft.currency)
+                        : null
+                    }
+                    onChange={(currency) => {
+                      if (currency != null) setD({ currency });
+                    }}
+                    clearable={false}
+                    placeholder="Choose currency"
+                  />
                 )}
               </Field>
 
@@ -766,14 +754,6 @@ const styles = StyleSheet.create({
   },
   addText: { fontSize: 13, fontWeight: "700" },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
-  otherInput: {
-    marginTop: Spacing.two,
-    borderWidth: 1,
-    borderRadius: BorderRadius.md,
-    paddingHorizontal: Spacing.three,
-    minHeight: 48,
-    fontSize: 15,
-  },
   lockedValue: { fontSize: 16, lineHeight: 22, fontWeight: "700" },
   freezeNote: {
     fontSize: 13,

@@ -211,6 +211,11 @@ diasporum:
         return-url: ${DIASPORUM_EVENTS_TICKETING_ARIFPAY_RETURN_URL:}
         # Public URL of POST /api/v1/webhooks/ticket-payments/arifpay
         notify-url: ${DIASPORUM_EVENTS_TICKETING_ARIFPAY_NOTIFY_URL:}
+      # Currencies organisers can choose for tickets (comma separated ISO codes); setting this
+      # replaces the default list GBP,USD,CAD,EUR,AUD. Add a currency only after it has passed
+      # diasporum-backend/docs/events/ticketing-live-verification.md. An event that already uses a
+      # currency outside the list keeps issuing free tickets, but paid checkout is refused.
+      allowed-currencies: ${DIASPORUM_TICKET_ALLOWED_CURRENCIES:}
       # Checkout holds: a reservation keeps inventory for reservation-ttl; once
       # an order is created the hold is extended to payment-ttl. The expiry
       # worker (idempotent, guarded updates) releases holds and expires unpaid

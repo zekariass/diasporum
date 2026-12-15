@@ -155,14 +155,19 @@ public class TicketOrderService {
         UnitPricing unit = TicketFeeCalculator.unit((BigDecimal) type[0], e.currencyCode(), discount,
                 config, e.feeModel());
         OrderTotals totals = TicketFeeCalculator.totals(unit, quantity);
-        requireChargeable(unit, totals, config);
+        requireChargeable(unit, totals, config, e.currencyCode());
         return new QuoteView(e.currencyCode(), quantity, totals.subtotal(), totals.platformFee(),
                 totals.total(), unit.feePaidBy(), totals.discount(), applied, e.refundPolicy(),
                 TicketRefundService.refundDeadline(e), Math.max(0, (Integer) type[2]));
     }
 
-    private static void requireChargeable(UnitPricing unit, OrderTotals totals,
-            TicketFeeCalculator.FeeConfig config) {
+    private void requireChargeable(UnitPricing unit, OrderTotals totals,
+            TicketFeeCalculator.FeeConfig config, String currency) {
+        if (totals.total().signum() > 0 && !properties.currencyAllowed(currency)) {
+            // The currency was not enabled for paid sales (or was removed from the list since the
+            // organiser chose it). Free tickets never reach a payment provider, so they still work.
+            throw conflict("TICKET_CURRENCY_NOT_SUPPORTED");
+        }
         if ("SPLIT".equals(unit.feePaidBy()) && config.organiserSplitBps() == null) {
             throw conflict("TICKET_FEE_SPLIT_UNCONFIGURED");
         }
@@ -231,7 +236,7 @@ public class TicketOrderService {
         UnitPricing unit = TicketFeeCalculator.unit((BigDecimal) type[1], e.currencyCode(), discount,
                 config, e.feeModel());
         OrderTotals totals = TicketFeeCalculator.totals(unit, r.quantity());
-        requireChargeable(unit, totals, config);
+        requireChargeable(unit, totals, config, e.currencyCode());
         TicketPaymentGateway gateway = totals.total().signum() > 0 ? gateways.route(e) : null;
         if (totals.total().signum() > 0 && gateway == null) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
