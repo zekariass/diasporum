@@ -1,76 +1,60 @@
 /**
- * Events UI types — mirror the backend EventController DTOs
- * (see diasporum-mobile/src/features/events/types/event-types.ts)
- * plus presentational fields needed to reproduce the Eventbrite-style
- * layout (cover palette, price label). The presentational fields are
- * mock-only and can be dropped or mapped once a real API feeds these
- * screens.
+ * Public events — the shape the web pages work with, normalised from the backend's public,
+ * unauthenticated read-only API (`GET /api/v1/public/events[/{id}]`, documented in
+ * diasporum-backend/docs/events/public-api.md). That API only ever returns events the organiser
+ * opted to make public (published, not cancelled) and a deliberately limited set of fields.
  */
 
-export type RsvpStatus = "GOING" | "INTERESTED" | "NOT_GOING" | "WAITLISTED";
 export type EventMode = "IN_PERSON" | "ONLINE_EXTERNAL";
-export type VisibilityScope = "COMMUNITY" | "COUNTRY";
 
-export interface EventCategory {
-  id: string;
-  categoryKey: string;
-  displayName: string;
-  sortOrder: number;
+export interface PublicEventTickets {
+  /** Cheapest and dearest active ticket type, in major units (15.5 = 15.50). `0` = free. */
+  lowestPrice: number;
+  highestPrice: number;
+  /** ISO 4217 currency code, e.g. "EUR". */
+  currency: string;
 }
 
-export interface ParticipantCounts {
-  going: number;
-  interested: number;
-  waitlisted: number;
-  /** Who is expected: every valid ticket, plus GOING RSVPs from people with none. */
-  attending: number;
-}
-
-export interface OrganizerSummary {
+export interface PublicEvent {
   id: string;
-  displayName: string;
-  /** Presentational only — not in the backend payload. */
-  followers: number;
-}
-
-/** Event fields as serialized by the backend EventRow record. */
-export interface EventRow {
-  id: string;
-  countryId: string | null;
-  communityId: string;
-  visibilityScope: VisibilityScope;
-  organizerId: string;
-  categoryId: string;
   title: string;
+  /** Full text on the detail endpoint; a short plain-text summary on list items. */
   description: string;
   eventMode: EventMode;
+  /** ISO-8601 UTC instants. */
   startsAt: string;
   endsAt: string | null;
+  /** IANA zone the organiser entered the event in, e.g. "Europe/Berlin". */
   timezone: string;
-  locationName: string | null;
-  externalUrl: string | null;
-  capacity: number | null;
-  status: "DRAFT" | "PUBLISHED" | "DELETED";
-  cancelledAt: string | null;
-  cancelReason: string | null;
+  /** In-person events only. */
+  venueName: string | null;
+  /** ISO 3166-1 alpha-2, upper case. */
+  countryCode: string | null;
+  countryName: string | null;
+  /** Absolute URL of the cover (the API redirects it to a short-lived signed image), or null. */
+  coverUrl: string | null;
+  categoryKey: string | null;
+  categoryName: string | null;
+  organizerName: string | null;
+  organizerIsBusiness: boolean;
+  /** People expected, a count only. */
+  attending: number | null;
+  /** Non-null only for ticketed events that state a price range. */
+  tickets: PublicEventTickets | null;
 }
 
-/** Presentational extras layered on top of the backend shape. */
-export interface EventView {
-  event: EventRow;
-  category: EventCategory | null;
-  communityName: string;
-  counts: ParticipantCounts;
-  myRsvp: RsvpStatus | null;
-  saved: boolean;
-  organizer: OrganizerSummary;
-  /** Mock-only: Eventbrite cards show a price; Diasporum has no ticketing
-   * yet, so this is presentational until a ticketing milestone exists. */
-  priceCents: number | null;
-  currency: string;
-  /** Mock-only cover art palette index (1..8) used by <EventArt/>. */
-  coverPalette: number;
-  /** Mock-only listing badges. */
-  promoted: boolean;
-  almostFull: boolean;
+export interface PublicEventsPage {
+  items: PublicEvent[];
+  /** Pass back as `cursor` for the next page; null on the last one. */
+  nextCursor: string | null;
 }
+
+/**
+ * Result of a fetch. `unavailable` means the API could not be reached or answered with an
+ * error: pages show an honest "can't load events right now" state and are never filled with
+ * placeholder data.
+ */
+export type Loaded<T> = { status: "ok"; data: T } | { status: "not-found" } | { status: "unavailable" };
+
+/** A list fetch has no "not found": it either works or is unavailable. */
+export type Listed<T> = Exclude<Loaded<T>, { status: "not-found" }>;
