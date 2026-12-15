@@ -81,15 +81,33 @@ public class PaymentsAdminService {
         return out.toString();
     }
 
-    /** Rows with camelCase keys; char(n) values trimmed. */
+    /** Rows with camelCase keys; char(n) values trimmed; SQL arrays as lists so they serialize as JSON. */
     List<Map<String, Object>> rows(String sql, Object... args) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> row : jdbc.queryForList(sql, args)) {
             Map<String, Object> m = new LinkedHashMap<>();
-            row.forEach((k, v) -> m.put(camel(k), v instanceof String s ? s.trim() : v));
+            row.forEach((k, v) -> m.put(camel(k), plain(v)));
             out.add(m);
         }
         return out;
+    }
+
+    private static Object plain(Object v) {
+        if (v instanceof String s) {
+            return s.trim();
+        }
+        if (v instanceof java.sql.Array array) {
+            try {
+                List<Object> items = new ArrayList<>();
+                for (Object item : (Object[]) array.getArray()) {
+                    items.add(item instanceof String s ? s.trim() : item);
+                }
+                return items;
+            } catch (java.sql.SQLException e) {
+                throw new IllegalStateException("Could not read SQL array", e);
+            }
+        }
+        return v;
     }
 
     private static String code(String value, String field) {

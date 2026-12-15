@@ -645,7 +645,9 @@ class ShopCountryCoverageIntegrationTest {
         marketAdmin.updateMarket(admin, et, new MarketUpdate(null, null, null, null, null, null,
                 List.of("ETB", "GBP"), null));
 
-        paymentsAdmin.setSettlementCurrencies(admin, providerAccountId, List.of("GBP", "USD"));
+        // Returned as a plain list (not a JDBC array) so the admin API can serialize it.
+        assertEquals(List.of("GBP", "USD"), paymentsAdmin.setSettlementCurrencies(admin, providerAccountId,
+                List.of("GBP", "USD")).get("settlementCurrencies"));
         paymentsAdmin.setCollectionRouteActive(admin, route, true, null);
         marketAdmin.updateMarket(admin, et, new MarketUpdate(null, null, null, null, null, null,
                 List.of("ETB", "USD"), null));
