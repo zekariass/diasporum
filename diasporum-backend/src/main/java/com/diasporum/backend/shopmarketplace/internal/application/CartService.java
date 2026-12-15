@@ -41,9 +41,11 @@ public class CartService {
     private final CatalogQueryService catalog;
     private final SellerService sellers;
     private final SellerAccessPolicy policy;
+    private final SellerPayability payability;
 
     public CartService(ShopSupport support, MarketService markets, CatalogQueryService catalog, SellerService sellers,
-            SellerAccessPolicy policy) {
+            SellerAccessPolicy policy, SellerPayability payability) {
+        this.payability = payability;
         this.jdbc = support.jdbc();
         this.support = support;
         this.markets = markets;
@@ -61,6 +63,11 @@ public class CartService {
     record Line(UUID itemId, UUID shopId, String shopName, UUID sellerId, UUID logoId, UUID productId, UUID variantId,
             UUID categoryId, String productName, String variantLabel, String sku, String condition, UUID imageId,
             int quantity, Long unitPrice, Long compareAt, int available, Integer weightGrams, String issue) {
+        Line withIssue(String newIssue) {
+            return new Line(itemId, shopId, shopName, sellerId, logoId, productId, variantId, categoryId, productName,
+                    variantLabel, sku, condition, imageId, quantity, unitPrice, compareAt, available, weightGrams,
+                    newIssue);
+        }
     }
 
     List<Line> lines(UUID cartId, UUID marketCountryId, String currency) {
@@ -102,12 +109,12 @@ public class CartService {
         UUID owner = jdbc.query("SELECT user_id FROM shopping_carts WHERE id=?",
                 rs -> rs.next() ? rs.getObject(1, UUID.class) : null, cartId);
         Map<UUID, Boolean> own = new java.util.HashMap<>();
-        return lines.stream().map(l -> l.issue() == null && own.computeIfAbsent(l.sellerId(),
-                id -> policy.isSellerSide(owner, id))
-                ? new Line(l.itemId(), l.shopId(), l.shopName(), l.sellerId(), l.logoId(), l.productId(), l.variantId(),
-                        l.categoryId(), l.productName(), l.variantLabel(), l.sku(), l.condition(), l.imageId(),
-                        l.quantity(), l.unitPrice(), l.compareAt(), l.available(), l.weightGrams(), "CANNOT_BUY_OWN_PRODUCT")
-                : l).toList();
+        // A shop whose seller cannot be paid stays in the cart, flagged, so the rest can be bought.
+        java.util.Set<UUID> payable = payability.payableShops(lines.stream().map(Line::shopId).toList(), currency);
+        return lines.stream().map(l -> l.issue() != null ? l
+                : own.computeIfAbsent(l.sellerId(), id -> policy.isSellerSide(owner, id))
+                ? l.withIssue("CANNOT_BUY_OWN_PRODUCT")
+                : !payable.contains(l.shopId()) ? l.withIssue(SellerPayability.SELLER_NOT_PAYABLE) : l).toList();
     }
 
     UUID activeCartId(UUID userId, String currency) {
@@ -138,9 +145,12 @@ public class CartService {
             for (Line l : shopLines) {
                 Money unit = l.unitPrice() == null ? null : Money.of(l.unitPrice(), currency);
                 long lineTotal = l.unitPrice() == null ? 0 : l.unitPrice() * l.quantity();
-                if (l.issue() == null) {
+                // A line whose seller cannot be paid yet is flagged but still priced (as in the checkout
+                // quote): the shop is trading, only its payout is not ready, and checkout names it.
+                if (l.issue() == null || SellerPayability.SELLER_NOT_PAYABLE.equals(l.issue())) {
                     subtotal += lineTotal;
-                } else {
+                }
+                if (l.issue() != null) {
                     issues = true;
                 }
                 count += l.quantity();
@@ -312,7 +322,8 @@ public class CartService {
                 }, args.toArray());
         Map<UUID, ProductCard> byId = new LinkedHashMap<>();
         cards.forEach(c -> byId.put(c.id(), c));
-        return catalog.withImages(ids.stream().map(byId::get).filter(java.util.Objects::nonNull).toList());
+        return catalog.withImages(catalog.withPayability(ids.stream().map(byId::get).filter(java.util.Objects::nonNull)
+                .toList(), currency));
     }
 
     // ------------------------------------------------------------------ addresses

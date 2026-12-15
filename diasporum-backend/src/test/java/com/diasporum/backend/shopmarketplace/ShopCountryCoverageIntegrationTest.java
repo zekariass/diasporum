@@ -1,0 +1,378 @@
+package com.diasporum.backend.shopmarketplace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.diasporum.backend.identity.IdentityTestSupport;
+import com.diasporum.backend.payments.PaymentsApi;
+import com.diasporum.backend.payments.PaymentsApi.PayeeRef;
+import com.diasporum.backend.shopmarketplace.internal.application.CartService;
+import com.diasporum.backend.shopmarketplace.internal.application.CatalogQueryService;
+import com.diasporum.backend.shopmarketplace.internal.application.CheckoutService;
+import com.diasporum.backend.shopmarketplace.internal.application.OrderLifecycleService;
+import com.diasporum.backend.shopmarketplace.internal.application.PaymentService;
+import com.diasporum.backend.shopmarketplace.internal.application.ProductService;
+import com.diasporum.backend.shopmarketplace.internal.application.SellerService;
+import com.diasporum.backend.shopmarketplace.internal.application.ShippingConfigService;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.AddressInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.Cart;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.CartGroup;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.CheckoutQuote;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PriceInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ProductCard;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ProductInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.QuoteRequest;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.SearchFilters;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.SellerProduct;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingMethodInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingMethodView;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingProfileInput;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingRules;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShippingZoneView;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.ShopDetail;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.VariantInput;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.server.ResponseStatusException;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.DockerImageName;
+
+/**
+ * Shop country coverage on real migrated PostgreSQL: a payer country separate from the delivery
+ * market, per-shop payout readiness, the manual payout rail and the settlement-currency guard.
+ * The diaspora path is an Ethiopian market that also prices in USD, bought by a member paying from
+ * GB, with the platform contracted in GB. The payment provider is the recording test double.
+ */
+@SpringBootTest(properties = {"diasporum.shop.moderation-mode=AUTO_APPROVE",
+        "diasporum.shop.jobs.enabled=false", "diasporum.shop.tax-environment=TEST",
+        "diasporum.shop.payment-return-url=https://api.test/api/v1/shop/checkout/return?result=success&orderId={ORDER_ID}",
+        "diasporum.shop.payment-cancel-url=https://api.test/api/v1/shop/checkout/return?result=cancelled&orderId={ORDER_ID}"})
+@Testcontainers
+@Import(ShopPaymentLifecycleIntegrationTest.ProviderConfig.class)
+class ShopCountryCoverageIntegrationTest {
+
+    private static final String ISSUER = "http://localhost:8081/realms/diasporum";
+    private static final String KEY = RecordingPaymentProvider.KEY;
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer postgres = new PostgreSQLContainer(
+            DockerImageName.parse("postgis/postgis:17-3.5").asCompatibleSubstituteFor("postgres"));
+
+    @Autowired RecordingPaymentProvider provider;
+    @Autowired SellerService sellers;
+    @Autowired ProductService products;
+    @Autowired CartService carts;
+    @Autowired CheckoutService checkout;
+    @Autowired ShippingConfigService shipping;
+    @Autowired CatalogQueryService catalog;
+    @Autowired OrderLifecycleService lifecycle;
+    @Autowired PaymentService payments;
+    @Autowired PaymentsApi paymentsApi;
+    @Autowired ApplicationContext ctx;
+    @Autowired JdbcTemplate jdbc;
+
+    UUID et;
+    UUID gb;
+    UUID us;
+    UUID sellerUser;
+    UUID buyerUser;
+    UUID sellerId;
+    UUID shopId;
+    UUID methodId;
+    UUID variantId;
+    UUID productId;
+    UUID categoryId;
+    UUID providerAccountId;
+
+    @BeforeEach
+    void setup() {
+        provider.reset();
+        jdbc.execute("TRUNCATE tax_transaction_reversals,payment_reconciliation_items,payment_reconciliation_runs,"
+                + "marketplace_payout_attempts,marketplace_payout_items,marketplace_payouts,payee_payout_account_events,"
+                + "payee_payout_accounts,settlement_funding_routes,marketplace_payout_routes,marketplace_collection_routes,"
+                + "marketplace_payment_corridors,payment_provider_accounts,payment_provider_capability_history,"
+                + "payment_provider_capabilities,marketplace_ledger_entries,marketplace_ledger_transactions,"
+                + "seller_payout_records,seller_transfers,marketplace_refunds,marketplace_payment_transactions,"
+                + "marketplace_payments,marketplace_chargeback_allocations,marketplace_disputes,seller_payment_accounts,"
+                + "order_items,seller_orders,orders,checkout_items,checkout_sessions,inventory_reservations,"
+                + "inventory_movements,inventory_items,product_variant_prices,product_variant_attribute_values,"
+                + "product_variants,product_market_availability,product_media,products,shipping_method_rules,"
+                + "shipping_methods,shipping_zone_countries,shipping_zones,shop_shipping_profiles,inventory_locations,"
+                + "shop_policies,shop_media,shop_communities,shops,shopping_cart_items,shopping_carts,wishlist_items,"
+                + "wishlists,discount_redemptions,discount_codes,addresses,tax_calculations,marketplace_sellers,"
+                + "media_objects,marketplace_webhook_events,marketplace_country_settings,tax_provider_configurations,"
+                + "marketplace_commission_rules,product_categories CASCADE");
+        et = country("ET");
+        gb = country("GB");
+        us = country("US");
+        sellerUser = user("cc-seller");
+        buyerUser = user("cc-buyer");
+        // The ET market prices in ETB and, for the diaspora, in USD.
+        jdbc.update("INSERT INTO marketplace_country_settings(country_id,market_status,buyer_checkout_enabled,"
+                + "seller_onboarding_enabled,shipping_enabled,tax_enabled,default_currency,supported_currencies) "
+                + "VALUES(?,'ACTIVE',true,true,true,true,'ETB',ARRAY['ETB','USD'])", et);
+        jdbc.update("INSERT INTO tax_provider_configurations(provider_key,country_id,environment,is_enabled,"
+                + "non_secret_configuration) VALUES('NO_COLLECTION',?,'TEST',true,"
+                + "'{\"approvalReference\":\"test-approval\"}'::jsonb)", et);
+        categoryId = UUID.randomUUID();
+        jdbc.update("INSERT INTO product_categories(id,category_key,is_active) VALUES(?,?,true)", categoryId,
+                "cc-cat-" + categoryId.toString().substring(0, 8));
+        sellerId = sellers.createSeller(sellerUser, "INDIVIDUAL", null, et, "Addis Legal", "Addis Crafts").id();
+        shopId = sellers.createShop(sellerUser, sellerId, "Addis Crafts", "Handmade", et).shop().id();
+        sellers.updateShippingProfile(sellerUser, shopId, new ShippingProfileInput(
+                new AddressInput(et, "1 Bole Rd", null, "Addis Ababa", null, "1000"), 1, 3, null, null, null, null));
+        ShippingZoneView zone = shipping.saveZone(sellerUser, shopId, null, "Ethiopia", List.of(et));
+        ShippingMethodView method = shipping.saveMethod(sellerUser, shopId, zone.id(), null,
+                new ShippingMethodInput("Courier", "FLAT_RATE", "USD", new ShippingRules(500L, null, null, null, 2, 5)));
+        methodId = method.id();
+        sellers.updatePolicy(sellerUser, shopId, "RETURNS", "14-day returns.");
+        sellers.submitShop(sellerUser, shopId);
+        UUID image = UUID.randomUUID();
+        jdbc.update("INSERT INTO media_objects(id,owner_user_id,bucket_name,object_key,purpose,access_scope,status,"
+                + "mime_type) VALUES(?,?,'test-bucket',?,'PRODUCT','PUBLIC','READY','image/jpeg')", image, sellerUser,
+                "k/" + image);
+        SellerProduct product = products.create(sellerUser, shopId, new ProductInput(categoryId, "Scarf", "Woven",
+                "Brand", "NEW", Map.of(), List.of(), List.of(image), List.of(et),
+                List.of(new VariantInput(null, "One size", "SKU-SC", null, 200, null, null, null, List.of(),
+                        List.of(new PriceInput(et, "USD", 3000, null)), 5))));
+        products.publish(sellerUser, shopId, product.id());
+        productId = product.id();
+        variantId = product.variants().getFirst().id();
+        configureRouting();
+    }
+
+    /**
+     * The platform contracts the test provider in GB. ET sellers are paid by a (test-only) connected
+     * account in USD; GB payers may pay the ET market by card in USD.
+     */
+    private void configureRouting() {
+        jdbc.update("INSERT INTO payment_providers(provider_key,display_name,integration_type,is_active,adapter_status,"
+                + "operational_status) VALUES(?,'Test pay','API',true,'IMPLEMENTED','OPERATIONAL') "
+                + "ON CONFLICT (provider_key) DO UPDATE SET is_active=true,adapter_status='IMPLEMENTED',"
+                + "operational_status='OPERATIONAL'", KEY);
+        capability(KEY, "COLLECT_PAYMENT", gb, "USD", "CARD");
+        capability(KEY, "CONNECTED_ACCOUNT_ONBOARDING", et, "USD", null);
+        capability(KEY, "CREATE_TRANSFER", et, "USD", null);
+        providerAccountId = account(KEY, "platform");
+        jdbc.update("INSERT INTO marketplace_collection_routes(market_country_id,buyer_country_id,currency_code,"
+                + "payment_method,provider_account_id,is_active) VALUES(?,?,'USD','CARD',?,true)", et, gb,
+                providerAccountId);
+        jdbc.update("INSERT INTO marketplace_payout_routes(payee_country_id,currency_code,destination_type,"
+                + "provider_account_id,is_active) VALUES(?,'USD','CONNECTED_ACCOUNT',?,true)", et, providerAccountId);
+        jdbc.update("INSERT INTO settlement_funding_routes(collection_account_id,payout_account_id,currency_code,"
+                + "funding_mechanism,is_active,compliance_approved_at,compliance_reference) "
+                + "VALUES(?,?,'USD','SAME_PROVIDER_BALANCE',true,now(),'TEST-APPROVAL')", providerAccountId,
+                providerAccountId);
+        UUID spa = jdbc.queryForObject("INSERT INTO seller_payment_accounts(seller_id,provider_key,connected_account_id,"
+                + "account_type,onboarding_status,charges_enabled,payouts_enabled,details_submitted) "
+                + "VALUES(?,?,'acct_et','EXPRESS','COMPLETE',true,true,true) RETURNING id", UUID.class, sellerId, KEY);
+        paymentsApi.upsertConnectedAccount(new PayeeRef(PaymentsApi.PAYEE_MARKETPLACE_SELLER, sellerId, et), KEY, spa,
+                "acct_et", et, sellerUser);
+        paymentsApi.syncConnectedAccount(spa, true, true, false, false);
+    }
+
+    UUID capability(String providerKey, String capability, UUID country, String currency, String method) {
+        return jdbc.queryForObject("INSERT INTO payment_provider_capabilities(provider_key,capability,platform_country_id,"
+                + "country_id,currency_code,payment_method,verification_status,source_url,verified_on,is_enabled) "
+                + "VALUES(?,?,?,?,?,?,'VERIFIED_SUPPORTED','https://example.invalid/docs',current_date,true) RETURNING id",
+                UUID.class, providerKey, capability, gb, country, currency, method);
+    }
+
+    UUID account(String providerKey, String label) {
+        return jdbc.queryForObject("INSERT INTO payment_provider_accounts(provider_key,account_label,merchant_country_id,"
+                + "environment,secret_reference,status,compliance_approved_at,compliance_reference) "
+                + "VALUES(?,?,?,'TEST','TEST_SECRET','ACTIVE',now(),'TEST-APPROVAL') RETURNING id", UUID.class,
+                providerKey, label, gb);
+    }
+
+    UUID country(String iso2) {
+        return jdbc.queryForObject("SELECT id FROM countries WHERE iso2=?", UUID.class, iso2);
+    }
+
+    UUID user(String subject) {
+        UUID userId = IdentityTestSupport.provision(ctx, ISSUER, subject + "-" + UUID.randomUUID());
+        jdbc.update("UPDATE profiles SET profile_completed_at=now() WHERE id=?", userId);
+        return userId;
+    }
+
+    UUID admin() {
+        UUID admin = user("cc-admin");
+        jdbc.update("INSERT INTO global_user_roles(user_id,role_key,scope_type) VALUES(?,'PLATFORM_ADMIN','GLOBAL')", admin);
+        return admin;
+    }
+
+    UUID etAddress() {
+        return carts.createAddress(buyerUser, new AddressInput(et, "9 Piassa", null, "Addis Ababa", null, "1000")).id();
+    }
+
+    CheckoutQuote quote(String payerCountry) {
+        carts.add(buyerUser, variantId, 1, et, "USD");
+        return checkout.quote(buyerUser, new QuoteRequest(et, "USD", etAddress(), "Buyer", null,
+                Map.of(shopId, "METHOD:" + methodId), List.of(), payerCountry));
+    }
+
+    // ------------------------------------------------------------------ payer country
+
+    @Test
+    void aGbPayerPaysByCardForDeliveryInTheEthiopianMarketInUsd() {
+        CheckoutQuote quote = quote("GB");
+        assertTrue(quote.canPlaceOrder(), () -> "blocking=" + quote.blockingIssues());
+        assertEquals("GB", quote.payerCountry());
+        assertEquals("USD", quote.currencyCode());
+        assertEquals(3500, quote.totals().total().amountMinor());
+        assertEquals(1, quote.paymentMethods().size());
+        assertEquals("CARD", quote.paymentMethods().getFirst().paymentMethod());
+
+        UUID orderId = checkout.place(buyerUser, quote.checkoutSessionId(), null, "gb").orderId();
+        assertEquals(gb, jdbc.queryForObject("SELECT r.buyer_country_id FROM marketplace_payments mp "
+                + "JOIN marketplace_collection_routes r ON r.id=mp.collection_route_id WHERE mp.order_id=?", UUID.class,
+                orderId));
+        assertEquals("ET", jdbc.queryForObject("SELECT country_code FROM order_addresses WHERE order_id=? LIMIT 1",
+                String.class, orderId).trim());
+    }
+
+    @Test
+    void aPayerCountryWithoutACollectionRouteGetsAClearReason() {
+        CheckoutQuote quote = quote("US");
+        assertFalse(quote.canPlaceOrder());
+        assertEquals("US", quote.payerCountry());
+        assertTrue(quote.blockingIssues().contains("PAYMENT_UNAVAILABLE:NO_COLLECTION_ROUTE_FOR_PAYER_COUNTRY"),
+                () -> "blocking=" + quote.blockingIssues());
+        assertTrue(quote.paymentMethods().isEmpty());
+    }
+
+    @Test
+    void theBuyersResidenceIsThePayerCountryByDefault() {
+        jdbc.update("UPDATE profiles SET current_country_id=? WHERE id=?", gb, buyerUser);
+        CheckoutQuote quote = quote(null);
+        assertTrue(quote.canPlaceOrder(), () -> "blocking=" + quote.blockingIssues());
+        assertEquals("GB", quote.payerCountry());
+    }
+
+    @Test
+    void theDeliveryAddressMustStillBeInTheMarketAndThePayerCountryIsValidated() {
+        carts.add(buyerUser, variantId, 1, et, "USD");
+        UUID london = carts.createAddress(buyerUser, new AddressInput(gb, "1 Strand", null, "London", null, "WC2")).id();
+        ResponseStatusException mismatch = assertThrows(ResponseStatusException.class, () -> checkout.quote(buyerUser,
+                new QuoteRequest(et, "USD", london, "Buyer", null, Map.of(), List.of(), "GB")));
+        assertEquals("ADDRESS_MARKET_MISMATCH", mismatch.getReason());
+        ResponseStatusException invalid = assertThrows(ResponseStatusException.class, () -> checkout.quote(buyerUser,
+                new QuoteRequest(et, "USD", etAddress(), "Buyer", null, Map.of(), List.of(), "ZZ")));
+        assertEquals("INVALID_PAYER_COUNTRY", invalid.getReason());
+
+        CheckoutQuote quote = checkout.quote(buyerUser, new QuoteRequest(et, "USD", etAddress(), "Buyer", null,
+                Map.of(shopId, "METHOD:" + methodId), List.of(), "GB"));
+        assertTrue(quote.canPlaceOrder(), () -> "blocking=" + quote.blockingIssues());
+        ResponseStatusException changed = assertThrows(ResponseStatusException.class,
+                () -> checkout.place(buyerUser, quote.checkoutSessionId(), null, "US"));
+        assertEquals("CHECKOUT_PAYER_COUNTRY_CHANGED", changed.getReason());
+    }
+
+    // ------------------------------------------------------------------ per-shop payout readiness
+
+    void makeUnpayable(UUID seller) {
+        jdbc.update("UPDATE payee_payout_accounts SET verification_status='PENDING_VERIFICATION',is_default=false "
+                + "WHERE marketplace_seller_id=?", seller);
+    }
+
+    /** A second, payable ET shop: {shopId, methodId, variantId}. */
+    UUID[] secondShop() {
+        UUID owner = user("cc-seller2");
+        UUID seller = sellers.createSeller(owner, "INDIVIDUAL", null, et, "Gondar Legal", "Gondar Weaves").id();
+        UUID shop = sellers.createShop(owner, seller, "Gondar Weaves", "Weaving", et).shop().id();
+        sellers.updateShippingProfile(owner, shop, new ShippingProfileInput(
+                new AddressInput(et, "2 Piazza", null, "Gondar", null, "2000"), 1, 3, null, null, null, null));
+        ShippingZoneView zone = shipping.saveZone(owner, shop, null, "Ethiopia", List.of(et));
+        UUID method = shipping.saveMethod(owner, shop, zone.id(), null,
+                new ShippingMethodInput("Courier", "FLAT_RATE", "USD", new ShippingRules(500L, null, null, null, 2, 5))).id();
+        sellers.updatePolicy(owner, shop, "RETURNS", "14-day returns.");
+        sellers.submitShop(owner, shop);
+        UUID image = UUID.randomUUID();
+        jdbc.update("INSERT INTO media_objects(id,owner_user_id,bucket_name,object_key,purpose,access_scope,status,"
+                + "mime_type) VALUES(?,?,'test-bucket',?,'PRODUCT','PUBLIC','READY','image/jpeg')", image, owner,
+                "k/" + image);
+        SellerProduct product = products.create(owner, shop, new ProductInput(categoryId, "Basket", "Woven",
+                "Brand", "NEW", Map.of(), List.of(), List.of(image), List.of(et),
+                List.of(new VariantInput(null, "One size", "SKU-BK", null, 200, null, null, null, List.of(),
+                        List.of(new PriceInput(et, "USD", 2000, null)), 5))));
+        products.publish(owner, shop, product.id());
+        UUID spa = jdbc.queryForObject("INSERT INTO seller_payment_accounts(seller_id,provider_key,connected_account_id,"
+                + "account_type,onboarding_status,charges_enabled,payouts_enabled,details_submitted) "
+                + "VALUES(?,?,'acct_et2','EXPRESS','COMPLETE',true,true,true) RETURNING id", UUID.class, seller, KEY);
+        paymentsApi.upsertConnectedAccount(new PayeeRef(PaymentsApi.PAYEE_MARKETPLACE_SELLER, seller, et), KEY, spa,
+                "acct_et2", et, owner);
+        paymentsApi.syncConnectedAccount(spa, true, true, false, false);
+        return new UUID[] {shop, method, product.variants().getFirst().id()};
+    }
+
+    @Test
+    void aShopWhoseSellerCannotBePaidStaysVisibleButIsNotPurchasable() {
+        assertTrue(catalog.shop(buyerUser, shopId).purchasable());
+        assertTrue(catalog.product(buyerUser, productId, et, "USD").marketAvailability().purchasable());
+        makeUnpayable(sellerId);
+
+        ShopDetail shop = catalog.shop(buyerUser, shopId);
+        assertFalse(shop.purchasable());
+        assertEquals("SELLER_NOT_PAYABLE", shop.unavailableReason());
+        var availability = catalog.product(buyerUser, productId, et, "USD").marketAvailability();
+        assertFalse(availability.purchasable());
+        assertEquals("SELLER_NOT_PAYABLE", availability.reason());
+        List<ProductCard> cards = catalog.search(buyerUser, new SearchFilters(et, "USD", null, null, shopId, List.of(),
+                null, null, null, Map.of(), false, null, null), null, 20).items();
+        assertEquals(1, cards.size(), "the product stays listed");
+        assertFalse(cards.getFirst().purchasable());
+        assertEquals("SELLER_NOT_PAYABLE", cards.getFirst().unavailableReason());
+
+        Cart cart = carts.add(buyerUser, variantId, 1, et, "USD"); // adding is still allowed
+        assertEquals("SELLER_NOT_PAYABLE", cart.groups().getFirst().items().getFirst().issue());
+        assertTrue(cart.hasIssues());
+    }
+
+    @Test
+    void checkoutNamesTheUnpayableShopAndTheRestOfTheCartCanBeBoughtOnceItIsRemoved() {
+        UUID[] other = secondShop();
+        makeUnpayable(sellerId);
+        carts.add(buyerUser, variantId, 1, et, "USD");
+        carts.add(buyerUser, other[2], 1, et, "USD");
+        UUID address = etAddress();
+        Map<UUID, String> methods = Map.of(shopId, "METHOD:" + methodId, other[0], "METHOD:" + other[1]);
+        CheckoutQuote blocked = checkout.quote(buyerUser, new QuoteRequest(et, "USD", address, "Buyer", null, methods,
+                List.of(), "GB"));
+        assertFalse(blocked.canPlaceOrder());
+        // Only the unpayable shop blocks; both shops are still fully quoted (3000+500 and 2000+500).
+        assertEquals(List.of("SELLER_NOT_PAYABLE:Addis Crafts"), blocked.blockingIssues());
+        assertEquals(6000, blocked.totals().total().amountMinor());
+
+        Cart cart = carts.cart(buyerUser, et, "USD");
+        CartGroup unpayable = cart.groups().stream().filter(g -> g.shopId().equals(shopId)).findFirst().orElseThrow();
+        carts.remove(buyerUser, unpayable.items().getFirst().id(), et);
+        CheckoutQuote quote = checkout.quote(buyerUser, new QuoteRequest(et, "USD", address, "Buyer", null,
+                Map.of(other[0], "METHOD:" + other[1]), List.of(), "GB"));
+        assertTrue(quote.canPlaceOrder(), () -> "blocking=" + quote.blockingIssues());
+        assertEquals(2500, quote.totals().total().amountMinor());
+    }
+
+    @Test
+    void aSellerThatLosesItsPayoutAccountAfterTheQuoteCannotBePaidAtPlaceTime() {
+        CheckoutQuote quote = quote("GB");
+        assertTrue(quote.canPlaceOrder(), () -> "blocking=" + quote.blockingIssues());
+        makeUnpayable(sellerId);
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> checkout.place(buyerUser, quote.checkoutSessionId(), null, null));
+        assertEquals("SELLER_NOT_PAYABLE:Addis Crafts", e.getReason());
+    }
+}

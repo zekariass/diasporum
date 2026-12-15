@@ -6375,6 +6375,7 @@ CREATE TABLE public.checkout_sessions (
     expires_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    payer_country_id uuid,
     CONSTRAINT checkout_sessions_check CHECK ((discount_amount_minor <= subtotal_amount_minor)),
     CONSTRAINT checkout_sessions_check1 CHECK ((total_amount_minor = (((subtotal_amount_minor + shipping_amount_minor) - discount_amount_minor) + tax_amount_minor))),
     CONSTRAINT checkout_sessions_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
@@ -6385,6 +6386,13 @@ CREATE TABLE public.checkout_sessions (
     CONSTRAINT checkout_sessions_tax_amount_minor_check CHECK ((tax_amount_minor >= 0)),
     CONSTRAINT checkout_sessions_total_amount_minor_check CHECK ((total_amount_minor >= 0))
 );
+
+
+--
+-- Name: COLUMN checkout_sessions.payer_country_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.checkout_sessions.payer_country_id IS 'Country the buyer pays from (payment routing); may differ from the delivery country. NULL = delivery country (pre-V89).';
 
 
 --
@@ -17735,6 +17743,13 @@ CREATE INDEX ix_checkout_sessions_expiry ON public.checkout_sessions USING btree
 
 
 --
+-- Name: ix_checkout_sessions_payer_country; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_checkout_sessions_payer_country ON public.checkout_sessions USING btree (payer_country_id) WHERE (payer_country_id IS NOT NULL);
+
+
+--
 -- Name: ix_checkout_sessions_user_recent; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -24324,6 +24339,14 @@ ALTER TABLE ONLY public.checkout_sessions
 
 ALTER TABLE ONLY public.checkout_sessions
     ADD CONSTRAINT checkout_sessions_market_country_id_fkey FOREIGN KEY (market_country_id) REFERENCES public.marketplace_country_settings(country_id) ON DELETE RESTRICT;
+
+
+--
+-- Name: checkout_sessions checkout_sessions_payer_country_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.checkout_sessions
+    ADD CONSTRAINT checkout_sessions_payer_country_id_fkey FOREIGN KEY (payer_country_id) REFERENCES public.countries(id) ON DELETE RESTRICT;
 
 
 --

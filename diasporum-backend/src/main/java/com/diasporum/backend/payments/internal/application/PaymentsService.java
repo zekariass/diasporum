@@ -135,7 +135,13 @@ public class PaymentsService implements PaymentsApi {
                 ctx.amountMinor(), ctx.amountMinor());
         candidates = candidates.stream().filter(c -> executableProviders.contains(c.providerKey())).toList();
         if (candidates.isEmpty()) {
-            return new CollectionEligibility(List.of(), List.of("NO_COLLECTION_ROUTE"));
+            // The market sells in this currency, just not to buyers paying from this country.
+            boolean otherPayersServed = !buyerCountry.equals(ctx.marketCountryId()) && Boolean.TRUE.equals(
+                    jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM marketplace_collection_routes r "
+                            + "WHERE r.market_country_id=? AND r.currency_code=? AND " + ROUTE_LIVE_SQL + ")",
+                            Boolean.class, ctx.marketCountryId(), currency));
+            return new CollectionEligibility(List.of(), List.of(otherPayersServed
+                    ? "NO_COLLECTION_ROUTE_FOR_PAYER_COUNTRY" : "NO_COLLECTION_ROUTE"));
         }
         // Complete-route check: every payee must be payable from money collected on this account.
         Map<String, CollectionOption> byMethod = new LinkedHashMap<>();
@@ -232,6 +238,33 @@ public class PaymentsService implements PaymentsApi {
             return "NO_ELIGIBLE_PAYOUT_ROUTE";
         }
         return "NO_SETTLEMENT_FUNDING_ROUTE"; // payable in principle, but not from money held on this account
+    }
+
+    @Override
+    public Set<UUID> payableSellers(java.util.Collection<UUID> sellerIds, String currencyCode) {
+        List<UUID> ids = sellerIds == null ? List.of() : sellerIds.stream().filter(java.util.Objects::nonNull)
+                .distinct().toList();
+        if (ids.isEmpty()) {
+            return Set.of();
+        }
+        String currency = currencyCode == null || currencyCode.isBlank() ? null : currencyCode.trim().toUpperCase();
+        List<Object> args = new ArrayList<>(ids);
+        args.add(currency);
+        args.add(currency);
+        return new java.util.HashSet<>(jdbc.queryForList("SELECT DISTINCT ppa.marketplace_seller_id "
+                + "FROM payee_payout_accounts ppa JOIN payment_providers p ON p.provider_key=ppa.provider_key "
+                + "JOIN marketplace_payout_routes r ON r.payee_country_id=ppa.destination_country_id "
+                + "AND r.destination_type=ppa.destination_type "
+                + "AND (ppa.currency_code IS NULL OR r.currency_code=ppa.currency_code) "
+                + "JOIN payment_provider_accounts a ON a.id=r.provider_account_id AND a.provider_key=ppa.provider_key "
+                + "AND (ppa.provider_account_id IS NULL OR ppa.provider_account_id=a.id) "
+                + "WHERE ppa.payee_type='" + PAYEE_MARKETPLACE_SELLER + "' AND ppa.marketplace_seller_id IN ("
+                + String.join(",", java.util.Collections.nCopies(ids.size(), "?")) + ") "
+                + "AND ppa.verification_status='VERIFIED' AND ppa.revoked_at IS NULL "
+                + "AND (ppa.expires_at IS NULL OR ppa.expires_at>now()) "
+                + "AND (?::text IS NULL OR r.currency_code=?) "
+                + "AND " + ROUTE_LIVE_SQL + " AND " + PROVIDER_LIVE_SQL + " AND a.status='ACTIVE' "
+                + "AND " + PAYOUT_CAPABILITY_SQL, UUID.class, args.toArray()));
     }
 
     @Override

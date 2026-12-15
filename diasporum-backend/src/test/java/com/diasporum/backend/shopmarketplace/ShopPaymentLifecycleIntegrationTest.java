@@ -1028,7 +1028,8 @@ class ShopPaymentLifecycleIntegrationTest {
                 + "WHERE id=?", payeeAccountId);
         CheckoutQuote quote = quote(1);
         assertFalse(quote.canPlaceOrder());
-        assertTrue(quote.blockingIssues().contains("PAYMENT_UNAVAILABLE:PAYEE_HAS_NO_VERIFIED_PAYOUT_ACCOUNT"),
+        // The shop is named so the buyer knows which items to remove (per-shop payout readiness).
+        assertTrue(quote.blockingIssues().stream().anyMatch(i -> i.startsWith("SELLER_NOT_PAYABLE:")),
                 quote.blockingIssues()::toString);
     }
 

@@ -167,7 +167,8 @@ public class ShopBuyerController {
             @PathVariable UUID sessionId,
             @RequestBody(required = false)
             com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.PlaceOrderRequest body) {
-        return checkout.place(p.userId(), sessionId, body == null ? null : body.paymentOptionKey());
+        return checkout.place(p.userId(), sessionId, body == null ? null : body.paymentOptionKey(),
+                body == null ? null : body.payerCountry());
     }
 
     // ------------------------------------------------------------------ orders

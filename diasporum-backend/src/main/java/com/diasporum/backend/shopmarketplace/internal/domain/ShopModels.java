@@ -53,10 +53,28 @@ public final class ShopModels {
             List<AttributeOption> options) {
     }
 
+    /**
+     * {@code purchasable} = can be bought now; {@code unavailableReason} says why not
+     * ({@code SELLER_NOT_PAYABLE}: the shop's seller cannot be paid yet, {@code OUT_OF_STOCK}).
+     */
     public record ProductCard(UUID id, UUID shopId, String shopName, String name, String brand,
             String condition, UUID imageMediaId, String imageUrl, Money price, Money compareAtPrice,
             String variantSummary, long favouriteCount, boolean favourited, boolean available,
-            Instant publishedAt) {
+            Instant publishedAt, boolean purchasable, String unavailableReason) {
+        public ProductCard(UUID id, UUID shopId, String shopName, String name, String brand, String condition,
+                UUID imageMediaId, String imageUrl, Money price, Money compareAtPrice, String variantSummary,
+                long favouriteCount, boolean favourited, boolean available, Instant publishedAt) {
+            this(id, shopId, shopName, name, brand, condition, imageMediaId, imageUrl, price, compareAtPrice,
+                    variantSummary, favouriteCount, favourited, available, publishedAt, available,
+                    available ? null : "OUT_OF_STOCK");
+        }
+
+        /** The same card for a shop whose seller can ({@code true}) or cannot be paid. */
+        public ProductCard withSellerPayable(boolean payable) {
+            return payable ? this : new ProductCard(id, shopId, shopName, name, brand, condition, imageMediaId,
+                    imageUrl, price, compareAtPrice, variantSummary, favouriteCount, favourited, available,
+                    publishedAt, false, "SELLER_NOT_PAYABLE");
+        }
     }
 
     public record SearchFilters(UUID marketCountryId, String currencyCode, String q, UUID categoryId,
@@ -108,9 +126,11 @@ public final class ShopModels {
             List<String> tags, Instant publishedAt) {
     }
 
+    /** {@code purchasable} false with {@code unavailableReason} SELLER_NOT_PAYABLE: visible, not buyable yet. */
     public record ShopDetail(SellerBadge badge, String description, UUID coverMediaId,
             String coverUrl, List<MediaItem> gallery, Map<String, String> policies,
-            long productCount, Instant publishedAt, List<ShopCommunityView> communities) {
+            long productCount, Instant publishedAt, List<ShopCommunityView> communities,
+            boolean purchasable, String unavailableReason) {
     }
 
     /** A community the shop markets to; {@code home} = the shop's own community. */
@@ -294,7 +314,7 @@ public final class ShopModels {
     public record CheckoutQuote(UUID checkoutSessionId, UUID marketCountryId, String currencyCode,
             String status, List<CheckoutGroup> groups, CheckoutTotals totals, String taxStatus,
             String taxProvider, List<String> blockingIssues, boolean canPlaceOrder, Instant expiresAt,
-            AddressView shippingAddress, List<PaymentMethodOption> paymentMethods) {
+            AddressView shippingAddress, List<PaymentMethodOption> paymentMethods, String payerCountry) {
     }
 
     /**
@@ -306,12 +326,25 @@ public final class ShopModels {
     }
 
     /** Optional body of POST /checkout/{sessionId}/place. */
-    public record PlaceOrderRequest(String paymentOptionKey) {
+    public record PlaceOrderRequest(String paymentOptionKey, String payerCountry) {
+        public PlaceOrderRequest(String paymentOptionKey) {
+            this(paymentOptionKey, null);
+        }
     }
 
+    /**
+     * {@code payerCountry} (optional ISO2) is the country the buyer pays from, which decides the
+     * payment methods offered; it may differ from the delivery country (a diaspora member in GB
+     * paying for delivery in ET). The delivery address must still be in the market.
+     */
     public record QuoteRequest(UUID marketCountryId, String currencyCode, UUID shippingAddressId,
             String recipientName, String phone, Map<UUID, String> shippingSelections,
-            List<String> discountCodes) {
+            List<String> discountCodes, String payerCountry) {
+        public QuoteRequest(UUID marketCountryId, String currencyCode, UUID shippingAddressId, String recipientName,
+                String phone, Map<UUID, String> shippingSelections, List<String> discountCodes) {
+            this(marketCountryId, currencyCode, shippingAddressId, recipientName, phone, shippingSelections,
+                    discountCodes, null);
+        }
     }
 
     public record PlacedOrder(UUID orderId, String orderNumber, String status, String paymentStatus,

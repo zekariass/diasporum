@@ -97,6 +97,17 @@ public interface PaymentsApi {
         }
     }
 
+    /**
+     * The sellers among {@code sellerIds} that can be paid in {@code currencyCode} (null = in any
+     * currency): a VERIFIED, unexpired payout account whose provider is live, on an active payout
+     * route for its country, destination type and currency with an active provider account and the
+     * route's payout capabilities enabled. One query for any number of sellers, local tables only
+     * (no provider call), so discovery can use it per page. It does not check settlement funding or
+     * corridors, which depend on how a particular checkout is collected; checkout still re-checks
+     * the complete funds flow.
+     */
+    java.util.Set<UUID> payableSellers(java.util.Collection<UUID> sellerIds, String currencyCode);
+
     /** Payout methods a payee in this country could register (active route + enabled capability + adapter). */
     List<PayoutMethodOption> payoutMethods(UUID payeeCountryId);
 

@@ -73,10 +73,12 @@ public class CatalogQueryService {
     private final MarketService markets;
     private final SellerAccessPolicy policy;
     private final ShopCommunityService shopCommunities;
+    private final SellerPayability payability;
 
     public CatalogQueryService(ShopSupport support, MarketService markets, SellerAccessPolicy policy,
-            ShopCommunityService shopCommunities) {
+            ShopCommunityService shopCommunities, SellerPayability payability) {
         this.shopCommunities = shopCommunities;
+        this.payability = payability;
         this.jdbc = support.jdbc();
         this.support = support;
         this.markets = markets;
@@ -274,7 +276,7 @@ public class CatalogQueryService {
             Object[] last = rows.get(limit - 1);
             next = ShopSupport.cursor(sort, String.valueOf(last[0]), (UUID) last[1]);
         }
-        return new Page<>(withImages(cards), next);
+        return new Page<>(withImages(withPayability(cards, currency)), next);
     }
 
     ProductCard card(ResultSet rs, String currency) throws SQLException {
@@ -291,7 +293,17 @@ public class CatalogQueryService {
         Map<UUID, String> urls = support.urls(cards.stream().map(ProductCard::imageMediaId).toList());
         return cards.stream().map(c -> new ProductCard(c.id(), c.shopId(), c.shopName(), c.name(), c.brand(),
                 c.condition(), c.imageMediaId(), urls.get(c.imageMediaId()), c.price(), c.compareAtPrice(),
-                c.variantSummary(), c.favouriteCount(), c.favourited(), c.available(), c.publishedAt())).toList();
+                c.variantSummary(), c.favouriteCount(), c.favourited(), c.available(), c.publishedAt(),
+                c.purchasable(), c.unavailableReason())).toList();
+    }
+
+    /** Marks cards of shops whose seller cannot be paid in {@code currency} (one batch lookup). */
+    List<ProductCard> withPayability(List<ProductCard> cards, String currency) {
+        if (cards.isEmpty()) {
+            return cards;
+        }
+        java.util.Set<UUID> payable = payability.payableShops(cards.stream().map(ProductCard::shopId).toList(), currency);
+        return cards.stream().map(c -> c.withSellerPayable(payable.contains(c.shopId()))).toList();
     }
 
     // ------------------------------------------------------------------ product detail
@@ -354,6 +366,7 @@ public class CatalogQueryService {
         boolean anyStock = variants.stream().anyMatch(VariantView::available);
         String reason = !publiclyVisible ? "PRODUCT_NOT_PUBLISHED" : !marketEnabled ? "NOT_AVAILABLE_IN_MARKET"
                 : !anyPrice ? "NO_PRICE_FOR_MARKET" : !market.buyerCheckoutEnabled() ? "CHECKOUT_UNAVAILABLE_IN_MARKET"
+                : !payability.sellerPayable(p.sellerId(), currency) ? SellerPayability.SELLER_NOT_PAYABLE
                 : !anyStock ? "OUT_OF_STOCK" : null;
         MarketAvailability availability = new MarketAvailability(marketEnabled ? "ENABLED" : "UNAVAILABLE",
                 reason == null, reason);
@@ -505,9 +518,12 @@ public class CatalogQueryService {
                 gallery.forEach(g -> add(g.mediaId()));
             }
         });
+        // Visible either way; not buyable while the seller cannot be paid (in any currency).
+        boolean payable = payability.sellerPayable(sellerId, null);
         return new ShopDetail(badge, (String) row[0], (UUID) row[2], urls.get((UUID) row[2]),
                 gallery.stream().map(g -> new MediaItem(g.mediaId(), urls.get(g.mediaId()), g.role(), g.displayOrder(), null)).toList(),
-                policies(shopId), (Long) row[3], (Instant) row[1], shopCommunities.communities(shopId));
+                policies(shopId), (Long) row[3], (Instant) row[1], shopCommunities.communities(shopId), payable,
+                payable ? null : SellerPayability.SELLER_NOT_PAYABLE);
     }
 
     public Page<Review> productReviews(UUID productId, String cursor, Integer size) {
