@@ -23,7 +23,8 @@ import org.springframework.stereotype.Component;
  *   <li>seller orders not shipped well past their ship-by date have the unshipped part cancelled
  *       and refunded;</li>
  *   <li>held earnings are released, blocked payouts re-resolved, pending transfers sent;</li>
- *   <li>positive seller balances no per-order transfer will pay are swept to the seller.</li>
+ *   <li>positive seller balances no per-order transfer will pay are swept to the seller;</li>
+ *   <li>deleted accounts' deferred erasure steps are completed.</li>
  * </ul>
  * Each job holds a PostgreSQL session advisory lock while it runs, so with several instances
  * only one runs a given job at a time. Items are processed in their own transactions and
@@ -43,10 +44,12 @@ public class MarketplaceJobs {
     private final TaxService taxes;
     private final FulfilmentService fulfilment;
     private final BalanceSweepService sweeps;
+    private final AccountErasureService erasure;
 
     public MarketplaceJobs(ShopSupport support, OrderLifecycleService lifecycle, PaymentService payments,
             SellerOrderService sellerOrders, List<ShippingProvider> providers, TaxService taxes,
-            FulfilmentService fulfilment, BalanceSweepService sweeps) {
+            FulfilmentService fulfilment, BalanceSweepService sweeps, AccountErasureService erasure) {
+        this.erasure = erasure;
         this.fulfilment = fulfilment;
         this.sweeps = sweeps;
         this.jdbc = support.jdbc();
@@ -175,6 +178,21 @@ public class MarketplaceJobs {
             int sent = sweeps.processSweeps();
             if (created > 0 || sent > 0) {
                 log.info("Created {} and sent {} seller balance payouts", created, sent);
+            }
+        });
+    }
+
+    /**
+     * Finishes account erasures that had to wait: a deleted seller's payout details once their money
+     * has settled, and a deleted buyer's order addresses once their orders are finished and past
+     * the retention period.
+     */
+    @Scheduled(fixedDelayString = "${diasporum.shop.jobs.account-erasure-interval:PT1H}")
+    public void finishAccountErasures() {
+        exclusive("account-erasure", () -> {
+            int done = erasure.finishPending();
+            if (done > 0) {
+                log.info("Finished {} deferred account erasure steps", done);
             }
         });
     }
