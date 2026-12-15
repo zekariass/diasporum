@@ -176,6 +176,24 @@ export interface TicketRefund {
   processedAt: string | null;
 }
 
+/** A refund an admin has to pay by hand, with who to pay (admin endpoint only). */
+export interface ManualRefund {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  eventId: string;
+  eventTitle: string;
+  refundAmount: number;
+  currencyCode: string;
+  buyerName: string | null;
+  buyerEmail: string | null;
+  paymentProvider: string | null;
+  /** Set when the provider paid the refund and the money later came back. */
+  providerFailedAt: string | null;
+  providerFailureCode: string | null;
+  createdAt: string;
+}
+
 export interface RefundRequest {
   /** Omit / empty = every VALID ticket on the order. */
   ticketIds?: string[];

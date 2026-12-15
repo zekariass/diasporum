@@ -25,6 +25,8 @@ interface Options extends InterleaveOptions {
   limit?: number;
   reloadKey?: unknown;
   enabled?: boolean;
+  /** Community the list is narrowed to; the active community when none is. */
+  communityId?: string | null;
 }
 
 export function useSponsoredList<T>(
@@ -36,6 +38,7 @@ export function useSponsoredList<T>(
     limit = 2,
     reloadKey,
     enabled = true,
+    communityId,
     firstAfter = LIST_FIRST_AFTER,
     every = LIST_EVERY,
   }: Options = {},
@@ -43,7 +46,7 @@ export function useSponsoredList<T>(
   const { session } = useSession();
   const { slots, reportImpression, open } = useSponsoredSlots(
     placement,
-    session?.activeCommunityId,
+    communityId ?? session?.activeCommunityId,
     { limit, reloadKey, enabled },
   );
 

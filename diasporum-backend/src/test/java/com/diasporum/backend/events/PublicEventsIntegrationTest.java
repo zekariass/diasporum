@@ -125,6 +125,7 @@ class PublicEventsIntegrationTest {
                 .andExpect(jsonPath("$.ticketed").value(false))
                 .andExpect(jsonPath("$.tickets").doesNotExist())
                 .andExpect(jsonPath("$.attendeeCount").value(1))
+                .andExpect(jsonPath("$.updatedAt").isNotEmpty())
                 .andExpect(jsonPath("$.coverImageUrl").doesNotExist())
                 .andReturn().getResponse().getContentAsString();
 

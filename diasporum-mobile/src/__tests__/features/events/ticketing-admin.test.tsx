@@ -123,8 +123,9 @@ describe("ticketing admin helpers", () => {
   });
 });
 
-function routeGets(payouts: unknown[], accounts: unknown[]) {
+function routeGets(payouts: unknown[], accounts: unknown[], refunds: unknown[] = []) {
   mockClient.get.mockImplementation((path: string) => {
+    if (path === "/api/v1/admin/ticketing/ticket-refunds/manual") return Promise.resolve({ items: refunds });
     if (path.startsWith("/api/v1/admin/ticketing/payouts")) return Promise.resolve({ items: payouts });
     if (path.startsWith("/api/v1/admin/ticketing/payout-accounts")) return Promise.resolve({ items: accounts });
     if (path === "/api/v1/events/e1") return Promise.resolve({ event: { id: "e1", title: "Leeds Habesha Night" } });
@@ -184,6 +185,42 @@ describe("TicketingAdminScreen", () => {
     expect(await screen.findByText("No payouts waiting")).toBeTruthy();
   });
 
+  it("lists refunds to pay by hand with who to pay, and settles one with a reference", async () => {
+    routeGets([], [], [
+      {
+        id: "r1",
+        orderId: "o1",
+        orderNumber: "TKT-100",
+        eventId: "e1",
+        eventTitle: "Leeds Habesha Night",
+        refundAmount: 20,
+        currencyCode: "GBP",
+        buyerName: "Hana B",
+        buyerEmail: "hana@example.org",
+        paymentProvider: "STRIPE",
+        providerFailedAt: "2026-06-03T09:00:00Z",
+        providerFailureCode: "expired_or_canceled_card",
+        createdAt: "2026-06-02T09:00:00Z",
+      },
+    ]);
+    mockClient.post.mockResolvedValue({});
+    await mount();
+    await fireEvent.press(await screen.findByRole("tab", { name: "Refunds, 1 to pay" }, { timeout: 5000 }));
+    expect(screen.getByText(/bank returned this refund/)).toBeTruthy();
+    expect(screen.getByText("hana@example.org")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Mark as paid"));
+    await fireEvent.changeText(screen.getByLabelText("Transfer reference"), "BANK-7");
+    await fireEvent.press(screen.getAllByLabelText("Mark as paid").at(-1)!);
+    await waitFor(() =>
+      expect(mockClient.post).toHaveBeenCalledWith(
+        "/api/v1/admin/ticketing/ticket-refunds/r1/complete-manually",
+        { transferReference: "BANK-7" },
+        AUTH,
+      ),
+    );
+    expect(await screen.findByText("No refunds to pay")).toBeTruthy();
+  });
+
   it("verifies and rejects payout accounts", async () => {
     routeGets([], [account({ verificationStatus: "PENDING" }), account({ id: "acc2", accountHolderName: "Abebe K", verificationStatus: "PENDING" })]);
     mockClient.post.mockImplementation((path: string) =>
@@ -194,7 +231,7 @@ describe("TicketingAdminScreen", () => {
       ),
     );
     await mount();
-    await fireEvent.press(await screen.findByRole("tab", { name: "Payout accounts, 2 to verify" }, { timeout: 5000 }));
+    await fireEvent.press(await screen.findByRole("tab", { name: "Accounts, 2 to verify" }, { timeout: 5000 }));
     await fireEvent.press(screen.getAllByLabelText("Verify")[0]);
     await fireEvent.press(screen.getByLabelText("Verify account"));
     await waitFor(() =>

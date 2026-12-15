@@ -8,7 +8,7 @@
  * planned around silently disappears.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { Pressable, RefreshControl, SectionList, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
@@ -32,10 +32,6 @@ import { useEventSave, withSaved } from "../hooks/use-event-save";
 import { groupMyEvents, type MyEventsRole } from "../utils/event-groups";
 
 const PAGE_SIZE = 20;
-/** Sections that are not "what is coming": while none is loaded yet, more pages are fetched. */
-const BEHIND_YOU = new Set(["Past", "Cancelled"]);
-/** Pages fetched on the user's behalf looking for something upcoming (the server lists oldest first). */
-const MAX_AUTO_PAGES = 3;
 
 const itemId = (item: EventItem) => item.event.id;
 
@@ -66,7 +62,7 @@ export default function MyEventsScreen() {
     getId: itemId,
     failureMessage: "We couldn't load your events. Check your connection and try again.",
   });
-  const { items, updateItem, loadMore, hasMore, loading, loadingMore, refreshing } = list;
+  const { items, updateItem, loadMore, loading, loadingMore, refreshing } = list;
 
   const setSaved = useCallback(
     (eventId: string, saved: boolean) => updateItem(eventId, (row) => withSaved(row, saved)),
@@ -80,18 +76,6 @@ export default function MyEventsScreen() {
   );
 
   const sections = useMemo(() => groupMyEvents(items, role), [items, role]);
-
-  // The server lists oldest first, so a long history can fill the first pages
-  // with past events while the upcoming ones wait further down: keep fetching
-  // (a few pages) until something upcoming shows up.
-  const autoPages = useRef<Record<MyEventsRole, number>>({ organized: 0, participating: 0 });
-  const hasAhead = sections.some((s) => !BEHIND_YOU.has(s.title));
-  useEffect(() => {
-    if (loading || loadingMore || refreshing || !hasMore || hasAhead) return;
-    if (autoPages.current[role] >= MAX_AUTO_PAGES) return;
-    autoPages.current[role] += 1;
-    queueMicrotask(() => void loadMore());
-  }, [loading, loadingMore, refreshing, hasMore, hasAhead, role, loadMore]);
 
   return (
     <ThemedView style={[styles.root, { backgroundColor: theme.background }]}>

@@ -58,6 +58,28 @@ class TicketNotifications {
                 "EVENT", eventId, "ticket-refund:" + refundId + ":processed");
     }
 
+    /** A refund that was on its way came back: the buyer is told before they go looking for it. */
+    void refundReturned(UUID buyer, UUID eventId, String eventTitle, UUID refundId,
+            BigDecimal amount, String currency) {
+        if (buyer == null) {
+            return;
+        }
+        notifications.notify(buyer, "EVENT_UPDATE", "Refund for " + eventTitle + " was returned",
+                "Your bank could not accept " + amount.toPlainString() + " " + currency
+                        + ". You are still owed this refund and we will pay it another way.",
+                "EVENT", eventId, "ticket-refund:" + refundId + ":returned");
+    }
+
+    void refundPaidByHand(UUID buyer, UUID eventId, String eventTitle, UUID refundId,
+            BigDecimal amount, String currency) {
+        if (buyer == null) {
+            return;
+        }
+        notifications.notify(buyer, "EVENT_UPDATE", "Refund for " + eventTitle,
+                amount.toPlainString() + " " + currency + " has been sent to you another way.",
+                "EVENT", eventId, "ticket-refund:" + refundId + ":paid-by-hand");
+    }
+
     void refundRejected(UUID buyer, UUID eventId, String eventTitle, UUID refundId) {
         if (buyer == null) {
             return;

@@ -1,13 +1,13 @@
 /**
  * Platform-admin ticketing API — TicketingAdminController
  * (/api/v1/admin/ticketing): the payout queue and its transitions, and
- * payout account verification. Responses carry clear (unmasked) account
+ * payout account verification, and the refunds that must be paid by hand. Responses carry clear (unmasked) account
  * details because admins perform the manual transfer. 403
  * PLATFORM_ADMIN_REQUIRED for everyone else.
  */
 
 import type { ApiClient } from "@/core/api/api-client";
-import type { OrganiserPayout, PayoutAccount } from "../types/ticket-types";
+import type { ManualRefund, OrganiserPayout, PayoutAccount } from "../types/ticket-types";
 
 const AUTH = { authenticated: true } as const;
 const BASE = "/api/v1/admin/ticketing";
@@ -49,6 +49,13 @@ export function createTicketingAdminApi(client: ApiClient) {
 
     rejectAccount: (id: string, notes: string) =>
       client.post<PayoutAccount>(`${BASE}/payout-accounts/${id}/reject`, { notes }, AUTH),
+
+    /** Refunds the payment provider can't make, or made and got back from the bank. */
+    manualRefunds: () => client.get<{ items: ManualRefund[] }>(`${BASE}/ticket-refunds/manual`, AUTH),
+
+    /** Records that the buyer was paid outside the provider. */
+    completeManualRefund: (id: string, transferReference: string) =>
+      client.post<unknown>(`${BASE}/ticket-refunds/${id}/complete-manually`, { transferReference }, AUTH),
   };
 }
 

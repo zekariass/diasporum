@@ -5,6 +5,8 @@ import static com.diasporum.backend.events.internal.infrastructure.stripe.Stripe
 import static com.diasporum.backend.events.internal.infrastructure.stripe.StripeHttp.str;
 
 import com.diasporum.backend.events.internal.application.ticketing.TicketPaymentGateway;
+import com.diasporum.backend.events.internal.application.ticketing.TicketMoney;
+import com.diasporum.backend.payments.stripe.StripeAmounts;
 import com.diasporum.backend.payments.stripe.StripeErrors;
 import com.diasporum.backend.events.internal.application.ticketing.TicketingProperties;
 import com.diasporum.backend.events.internal.infrastructure.stripe.StripeHttp.StripeException;
@@ -61,8 +63,14 @@ public class StripeTicketPaymentGateway implements TicketPaymentGateway {
     @Override
     public Intent createPaymentIntent(String idempotencyKey, long amountMinor, String currency,
             Map<String, String> metadata) {
+        long amount;
+        try {
+            amount = toStripe(amountMinor, currency);
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, StripeAmounts.PRECISION_NOT_SUPPORTED);
+        }
         List<String[]> form = new ArrayList<>();
-        form.add(new String[]{"amount", Long.toString(toStripe(amountMinor, currency))});
+        form.add(new String[]{"amount", Long.toString(amount)});
         form.add(new String[]{"currency", currency.toLowerCase()});
         form.add(new String[]{"automatic_payment_methods[enabled]", "true"});
         metadata.forEach((k, v) -> form.add(new String[]{"metadata[" + k + "]", v}));
@@ -103,9 +111,15 @@ public class StripeTicketPaymentGateway implements TicketPaymentGateway {
     @Override
     public Refund refund(String idempotencyKey, String paymentIntentId, long amountMinor,
             String currency, Map<String, String> metadata) {
+        long amount;
+        try {
+            amount = toStripe(amountMinor, currency);
+        } catch (IllegalArgumentException e) {
+            return new Refund(null, "FAILED", StripeAmounts.PRECISION_NOT_SUPPORTED); // nothing was sent
+        }
         List<String[]> form = new ArrayList<>();
         form.add(new String[]{"payment_intent", paymentIntentId});
-        form.add(new String[]{"amount", Long.toString(toStripe(amountMinor, currency))});
+        form.add(new String[]{"amount", Long.toString(amount)});
         metadata.forEach((k, v) -> form.add(new String[]{"metadata[" + k + "]", v}));
         try {
             return refundOf(call("POST", "/v1/refunds", form, idempotencyKey));
@@ -130,20 +144,17 @@ public class StripeTicketPaymentGateway implements TicketPaymentGateway {
     }
 
     /**
-     * Stripe takes ISK and UGX as two-decimal amounts although the currencies have no minor unit
-     * (backward compatibility on their side): 5000 UGX is sent as 500000. Everything else is the
-     * ISO minor unit the caller already uses.
+     * Ticket amounts are ISO minor units; {@link StripeAmounts} turns them into what Stripe takes
+     * (ISK and UGX with two zero decimals, MGA without decimals). Null = already in Stripe units.
      */
     static long toStripe(long minor, String currency) {
-        return isTwoDecimalOnStripe(currency) ? minor * 100 : minor;
+        return currency == null ? minor
+                : StripeAmounts.toStripe(minor, currency, TicketMoney.digits(currency.trim().toUpperCase()));
     }
 
     static long fromStripe(long stripeAmount, String currency) {
-        return isTwoDecimalOnStripe(currency) ? stripeAmount / 100 : stripeAmount;
-    }
-
-    private static boolean isTwoDecimalOnStripe(String currency) {
-        return "ISK".equalsIgnoreCase(currency) || "UGX".equalsIgnoreCase(currency);
+        return currency == null ? stripeAmount
+                : StripeAmounts.fromStripe(stripeAmount, currency, TicketMoney.digits(currency.trim().toUpperCase()));
     }
 
     private static Intent intent(Map<String, Object> pi) {

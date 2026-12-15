@@ -184,7 +184,7 @@ export default function EventsScreen() {
     return map;
   }, [visibleItems, debouncedSearch]);
 
-  const sponsored = useSponsoredList("EVENTS_NATIVE", visibleItems, eventKey);
+  const sponsored = useSponsoredList("EVENTS_NATIVE", visibleItems, eventKey, { communityId });
 
   // Events' feature drawer on Discover: navigation + the discovery filters
   // (bound to this screen). events/_layout supplies the navigation-only

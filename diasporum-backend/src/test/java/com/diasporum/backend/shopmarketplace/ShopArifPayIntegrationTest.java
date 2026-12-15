@@ -227,7 +227,7 @@ class ShopArifPayIntegrationTest {
 
         @Override
         public String reverseTransaction(String providerTransactionId, String reference, long refundedAmountMinor,
-                String idempotencyKey) {
+                String currency, String idempotencyKey) {
             return "tax_rev_" + reference;
         }
     }

@@ -8,6 +8,7 @@ import com.diasporum.backend.events.internal.application.ticketing.TicketFeeAdmi
 import com.diasporum.backend.events.internal.application.ticketing.TicketFeeAdminService.FeeRuleCommand;
 import com.diasporum.backend.events.internal.application.ticketing.TicketFeeAdminService.FeeRuleView;
 import com.diasporum.backend.events.internal.application.ticketing.TicketRefundService;
+import com.diasporum.backend.events.internal.application.ticketing.TicketRefundService.ManualRefundView;
 import com.diasporum.backend.events.internal.application.ticketing.TicketRefundService.RefundView;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import jakarta.validation.Valid;
@@ -170,8 +171,8 @@ public class TicketingAdminController {
 
     // refunds
     @GetMapping("/ticket-refunds/manual")
-    public Map<String, List<RefundView>> manualRefunds(@AuthenticationPrincipal DiasporumUserPrincipal p) {
-        return Map.of("items", refunds.awaitingManualPayout(p.userId()));
+    public Map<String, List<ManualRefundView>> manualRefunds(@AuthenticationPrincipal DiasporumUserPrincipal p) {
+        return Map.of("items", refunds.manualPayoutQueue(p.userId()));
     }
 
     /** The buyer was paid back outside the provider (no refund API, e.g. ArifPay); records the reference. */

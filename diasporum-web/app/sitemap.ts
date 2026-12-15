@@ -22,6 +22,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     for (const event of events) {
       entries.push({
         url: new URL(eventPath(event.id), base).toString(),
+        ...(event.updatedAt ? { lastModified: event.updatedAt } : {}),
         changeFrequency: "weekly",
         priority: 0.6,
       });

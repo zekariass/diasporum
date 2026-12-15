@@ -74,8 +74,9 @@ Use a price with cents, e.g. 12.34, and buy 2. Stripe's minimum charge is 0.30 G
 8. - [ ] **Partial refund.** Refund one ticket. Stripe shows the same amount, that ticket no longer scans, the other does, and
          the organiser balance drops once.
 9. - [ ] **Full refund, pending card.** Stays processing, then completes after the webhook.
-10. - [ ] **Refund that fails later.** Known gap: once a refund is `PROCESSED`, a later failure from Stripe does not reopen it.
-          Record what happens and decide how finance will notice.
+10. - [ ] **Refund that fails later.** After the `refund.failed` webhook the refund is `PROCESSING` again, the buyer is told it
+          came back, and it is listed in the app under Ticketing admin → Refunds. The organiser balance does not change a
+          second time and the ticket stays void. Pay the buyer by hand and record the reference: the refund is done.
 11. - [ ] **Dispute.** Tickets are cancelled and the organiser is debited once. Win it in the dashboard (see Stripe's testing
           page): the debit is reversed and the tickets are valid again.
 12. - [ ] **Payout.** After the event ends and the fee rule's payout delay has passed, request, approve and complete a payout.
@@ -92,10 +93,10 @@ Source: <https://docs.stripe.com/currencies>. Do not add these without running t
 
 | Currency | Rule | State of the ticket code |
 |---|---|---|
-| ISK, UGX | No decimals, but Stripe wants them as two-decimal: 5 UGX is sent as `500` | Converted in `StripeTicketPaymentGateway`; unit tested, never run against Stripe |
+| ISK, UGX | No decimals, but Stripe wants them as two-decimal: 5 UGX is sent as `500` | Converted by `StripeAmounts`, shared with the shop; unit tested, never run against Stripe |
 | JPY, KRW and other zero-decimal | The amount is sent as it is | Not run |
-| MGA | Zero-decimal at Stripe, two decimals in ISO | **Not handled: would charge 100 times too much.** Do not enable |
-| BHD, JOD, KWD, OMR, TND | Three decimals; prices are stored with two | Not run |
+| MGA | Zero-decimal at Stripe, two decimals in ISO | Converted; an amount that is not a whole ariary is refused. Not run |
+| BHD, JOD, KWD, OMR, TND | Three decimals; prices are stored with two | Converted. Not run |
 
 For ISK and UGX check step 1 with particular care: a ticket for 5,000 UGX must show as UGX 5,000 in the dashboard, not 50 or
 500,000. Also refund it, because refunds are converted separately.
@@ -133,9 +134,9 @@ Only needed if you sell paid tickets for events in Ethiopia. Two things differ f
 8. - [ ] **Cancel, then pay.** Cancel in the app, then pay on the page that is still open. No ticket is issued, and a refund
          shows up for the admin.
 9. - [ ] **Expiry.** The payment page stops working when the order expires (the time is sent as Addis Ababa local time).
-10. - [ ] **Manual refund.** The refund is listed in `GET /api/v1/admin/ticketing/ticket-refunds/manual`. Pay the buyer back,
-          then `POST /api/v1/admin/ticketing/ticket-refunds/{id}/complete-manually` with the reference. The buyer is notified,
-          the ticket stops scanning and the organiser balance drops once.
+10. - [ ] **Manual refund.** The refund is listed in the app under Ticketing admin → Refunds, with the buyer's name and email.
+          Pay the buyer back, then mark it as paid with the reference. The buyer is notified, the ticket stops scanning and
+          the organiser balance drops once.
 
 `docs/shop-payments/arifpay.md` lists further open questions about ArifPay that apply here too.
 

@@ -100,6 +100,7 @@ export function normalizeEvent(raw: unknown, assetOrigin: string | null = null):
     organizerName: str(raw.organizerName),
     organizerIsBusiness: raw.organizerIsBusiness === true,
     attending: attending !== null && attending >= 0 ? Math.floor(attending) : null,
+    updatedAt: instant(raw.updatedAt),
     tickets: tickets(raw),
   };
 }

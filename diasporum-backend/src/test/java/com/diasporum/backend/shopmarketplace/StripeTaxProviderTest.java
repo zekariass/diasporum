@@ -97,8 +97,32 @@ class StripeTaxProviderTest {
     }
 
     @Test
+    void amountsAreConvertedToStripePrecisionAndTaxComesBackInWholeUnits() {
+        String shipping = TaxProvider.shippingReference(UUID.randomUUID());
+        TaxResult ugx = stripeTax.calculate(new TaxRequest("UGX", new TaxAddress("UG", null, "Kampala", null, "1 Rd"),
+                List.of(new TaxLine("item-1", 4000, 1, null)), List.of(new TaxShipping(shipping, 500))), Map.of());
+        assertTrue(calculationForm.get().contains("line_items[0][amount]=400000"), calculationForm.get());
+        assertTrue(calculationForm.get().contains("line_items[1][amount]=50000"), calculationForm.get());
+        // The stub answers 400 and 50 (4.00 and 0.50 UGX): whole shillings, and the total is their sum.
+        assertEquals(4, ugx.lineTaxes().get("item-1").taxMinor());
+        assertEquals(1, ugx.shippingTaxes().get(shipping).taxMinor());
+        assertEquals(5, ugx.totalTaxMinor());
+
+        TaxResult mga = stripeTax.calculate(new TaxRequest("MGA", new TaxAddress("MG", null, "Tana", null, "1 Rd"),
+                List.of(new TaxLine("item-1", 4000, 1, null)), List.of(new TaxShipping(shipping, 500))), Map.of());
+        assertTrue(calculationForm.get().contains("line_items[0][amount]=40&"), calculationForm.get());
+        assertEquals(40000, mga.lineTaxes().get("item-1").taxMinor());
+        assertEquals(45000, mga.totalTaxMinor());
+
+        stripeTax.reverseTransaction("tax_txn_1", "refund-1", 700, "UGX", "tax-reversal:1");
+        assertTrue(reversalForm.get().contains("flat_amount=-70000"), reversalForm.get());
+        assertThrows(TaxProvider.ReversalRejected.class,
+                () -> stripeTax.reverseTransaction("tax_txn_1", "refund-2", 1235, "KWD", "tax-reversal:2"));
+    }
+
+    @Test
     void aReversalIsAFlatTaxInclusiveAmountAndOnlyAClient4xxIsADefiniteRejection() {
-        assertEquals("tax_rev_1", stripeTax.reverseTransaction("tax_txn_1", "chargeback-a1", 2475,
+        assertEquals("tax_rev_1", stripeTax.reverseTransaction("tax_txn_1", "chargeback-a1", 2475, "USD",
                 "tax-reversal:chargeback-a1"));
         assertTrue(reversalForm.get().contains("mode=partial"), reversalForm.get());
         assertTrue(reversalForm.get().contains("original_transaction=tax_txn_1"), reversalForm.get());
@@ -108,12 +132,12 @@ class StripeTaxProviderTest {
 
         reversalStatus.set(400);
         TaxProvider.ReversalRejected rejected = assertThrows(TaxProvider.ReversalRejected.class,
-                () -> stripeTax.reverseTransaction("tax_txn_1", "chargeback-a1", 2475, "tax-reversal:chargeback-a1"));
+                () -> stripeTax.reverseTransaction("tax_txn_1", "chargeback-a1", 2475, "USD", "tax-reversal:chargeback-a1"));
         assertEquals("reference_already_used", rejected.getMessage());
         for (int uncertain : new int[] {409, 429, 500, 503}) {
             reversalStatus.set(uncertain);
             RuntimeException e = assertThrows(RuntimeException.class, () -> stripeTax.reverseTransaction("tax_txn_1",
-                    "chargeback-a1", 2475, "tax-reversal:chargeback-a1"));
+                    "chargeback-a1", 2475, "USD", "tax-reversal:chargeback-a1"));
             assertFalse(e instanceof TaxProvider.ReversalRejected, "status " + uncertain + " is uncertain");
         }
     }

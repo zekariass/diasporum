@@ -921,6 +921,14 @@ public class EventService {
         if (reason != null && reason.trim().length() > 1000) {
             throw bad("CANCEL_REASON_TOO_LONG");
         }
+        // Cancelling refunds every ticket that was not scanned, so it is not
+        // possible once the event is over (a day after the start when it has no
+        // end time, as for ticket sales). Single orders can still be refunded.
+        Instant over = e.endsAt() != null ? e.endsAt()
+                : e.startsAt().plus(java.time.Duration.ofHours(24));
+        if (!Instant.now().isBefore(over)) {
+            throw conflict("EVENT_ENDED");
+        }
         jdbc.update("UPDATE events SET cancelled_at=now(),cancel_reason=?,"
                 + "updated_at=now() WHERE id=?", reason, eventId);
         // Participants are told inside the same transaction; the actor and
@@ -1165,8 +1173,8 @@ public class EventService {
             args.add(mode);
         }
         if (location != null && !location.isBlank()) {
-            where += " AND e.location_name ILIKE ?";
-            args.add("%" + location.trim() + "%");
+            where += " AND e.location_name ILIKE ? ESCAPE '\\'";
+            args.add(contains(location));
         }
         Instant effectiveFrom = from != null ? from : Instant.now();
         // An event stays listed until it is over — ends_at when set,
@@ -1178,9 +1186,10 @@ public class EventService {
             args.add(Timestamp.from(to));
         }
         if (search != null && !search.isBlank()) {
-            where += " AND (e.title ILIKE ? OR e.description ILIKE ?)";
-            args.add("%" + search.trim() + "%");
-            args.add("%" + search.trim() + "%");
+            where += " AND (e.title ILIKE ? ESCAPE '\\'"
+                    + " OR e.description ILIKE ? ESCAPE '\\')";
+            args.add(contains(search));
+            args.add(contains(search));
         }
         if (freeOnly) {
             where += " AND e.is_ticketed AND EXISTS(SELECT 1 FROM event_ticket_types tt"
@@ -1631,6 +1640,12 @@ public class EventService {
                 .toList()), "page", page, "size", size);
     }
 
+    /** ILIKE pattern for "contains this text"; % and _ are matched as typed. */
+    private static String contains(String text) {
+        return "%" + text.trim().replace("\\", "\\\\").replace("%", "\\%")
+                .replace("_", "\\_") + "%";
+    }
+
     // =================== my events ===================
 
     /** role=organized (created/managed) or participating (active RSVP). */
@@ -1686,7 +1701,12 @@ public class EventService {
                         + " JOIN event_categories c ON c.id=e.event_category_id"
                         + scope
                         + (participating ? " WHERE e.status<>'DELETED'" : "")
-                        + " ORDER BY e.starts_at,e.id LIMIT ? OFFSET ?",
+                        // What is still ahead first, soonest first; then what
+                        // is over, most recent first.
+                        + " ORDER BY (COALESCE(e.ends_at,e.starts_at) < now()),"
+                        + "CASE WHEN COALESCE(e.ends_at,e.starts_at) >= now()"
+                        + " THEN e.starts_at END,e.starts_at DESC,e.id"
+                        + " LIMIT ? OFFSET ?",
                 (rs, i) -> new Listed(event(rs, i), cat(rs), counts(rs),
                         rs.getString("my_rsvp"), rs.getBoolean("saved"),
                         rs.getBoolean("sold_out")),

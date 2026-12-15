@@ -5,6 +5,8 @@ import static com.diasporum.backend.shopmarketplace.internal.infrastructure.Prov
 import static com.diasporum.backend.shopmarketplace.internal.infrastructure.ProviderHttp.obj;
 import static com.diasporum.backend.shopmarketplace.internal.infrastructure.ProviderHttp.str;
 
+import com.diasporum.backend.payments.PaymentsApi;
+import com.diasporum.backend.payments.stripe.StripeAmounts;
 import com.diasporum.backend.payments.stripe.StripeErrors;
 import com.diasporum.backend.shopmarketplace.internal.application.ShopProperties;
 import com.diasporum.backend.shopmarketplace.internal.application.TaxProvider;
@@ -20,14 +22,30 @@ import org.springframework.web.server.ResponseStatusException;
 /**
  * Stripe Tax calculation adapter (provider key {@code STRIPE_TAX}). Shipping is sent as
  * separate line items so each seller's shipping tax is attributable to that seller order.
+ * Amounts are converted between ISO minor units and Stripe's precision by {@link StripeAmounts},
+ * as for the payments themselves.
  */
 @Component
 public class StripeTaxProvider implements TaxProvider {
     private static final String SHIPPING_TAX_CODE = "txcd_92010001";
     private final ShopProperties.Stripe config;
+    private final PaymentsApi payments;
 
+    /** Standalone (tests): ISO exponents from {@link java.util.Currency}. */
     public StripeTaxProvider(ShopProperties properties) {
+        this(properties, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public StripeTaxProvider(ShopProperties properties, PaymentsApi payments) {
         this.config = properties.stripe();
+        this.payments = payments;
+    }
+
+    private int isoExponent(String currency) {
+        String code = currency.trim().toUpperCase();
+        return payments != null ? payments.currencyMinorUnit(code)
+                : java.util.Currency.getInstance(code).getDefaultFractionDigits();
     }
 
     @Override
@@ -45,6 +63,8 @@ public class StripeTaxProvider implements TaxProvider {
         if (!available()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "TAX_PROVIDER_UNAVAILABLE");
         }
+        String currency = request.currency();
+        int iso = isoExponent(currency);
         List<String[]> form = ProviderHttp.pairs();
         form.add(new String[] {"currency", request.currency().toLowerCase()});
         form.add(new String[] {"customer_details[address_source]", "shipping"});
@@ -56,7 +76,7 @@ public class StripeTaxProvider implements TaxProvider {
         int i = 0;
         for (TaxLine line : request.lines()) {
             String p = "line_items[" + i++ + "]";
-            put(form, p + "[amount]", String.valueOf(line.amountMinor()));
+            put(form, p + "[amount]", String.valueOf(StripeAmounts.toStripe(line.amountMinor(), currency, iso)));
             put(form, p + "[quantity]", String.valueOf(line.quantity()));
             put(form, p + "[reference]", line.reference());
             put(form, p + "[tax_behavior]", "exclusive");
@@ -64,7 +84,7 @@ public class StripeTaxProvider implements TaxProvider {
         }
         for (TaxShipping shipping : request.shipping()) {
             String p = "line_items[" + i++ + "]";
-            put(form, p + "[amount]", String.valueOf(shipping.amountMinor()));
+            put(form, p + "[amount]", String.valueOf(StripeAmounts.toStripe(shipping.amountMinor(), currency, iso)));
             put(form, p + "[reference]", shipping.reference());
             put(form, p + "[tax_behavior]", "exclusive");
             put(form, p + "[tax_code]", SHIPPING_TAX_CODE);
@@ -85,7 +105,8 @@ public class StripeTaxProvider implements TaxProvider {
         for (Object item : arr(lineItems.get("data"))) {
             Map<String, Object> line = obj(item);
             String reference = str(line.get("reference"));
-            long amount = lng(line.get("amount_tax")) == null ? 0 : lng(line.get("amount_tax"));
+            long amount = lng(line.get("amount_tax")) == null ? 0
+                    : StripeAmounts.fromStripe(lng(line.get("amount_tax")), currency, iso);
             Map<String, Object> breakdown = obj(arr(line.get("tax_breakdown")).stream().findFirst().orElse(null));
             Map<String, Object> jurisdiction = obj(breakdown.get("jurisdiction"));
             Map<String, Object> rate = obj(breakdown.get("tax_rate_details"));
@@ -98,7 +119,13 @@ public class StripeTaxProvider implements TaxProvider {
             (TaxProvider.isShippingReference(reference) ? shipping : lines).put(reference, tax);
         }
         Long total = lng(calculation.get("tax_amount_exclusive"));
-        return new TaxResult(id, lines, shipping, total == null ? 0 : total, "PROVIDER", "Stripe Tax calculation " + id);
+        // Where Stripe keeps more decimals than the currency has (ISK, UGX) each line is rounded to a
+        // whole unit, so the total is the sum of what is actually charged, not Stripe's own total.
+        long totalTax = StripeAmounts.stripeExponent(currency) > iso
+                ? java.util.stream.Stream.concat(lines.values().stream(), shipping.values().stream())
+                        .mapToLong(LineTax::taxMinor).sum()
+                : total == null ? 0 : StripeAmounts.fromStripe(total, currency, iso);
+        return new TaxResult(id, lines, shipping, totalTax, "PROVIDER", "Stripe Tax calculation " + id);
     }
 
     @Override
@@ -125,25 +152,31 @@ public class StripeTaxProvider implements TaxProvider {
 
     /**
      * {@code POST /v1/tax/transactions/create_reversal} in partial mode with a {@code flat_amount}:
-     * "the total amount to refund from the transaction, including taxes", sent negative in minor units.
+     * "the total amount to refund from the transaction, including taxes", sent negative in Stripe's precision.
      * Stripe spreads it pro rata over the transaction's lines, so the tax it reverses is the tax share
      * of that amount. A 4xx other than 409/429 is a definite rejection ({@link ReversalRejected}); a
      * transport error, 409, 429 or 5xx leaves the outcome unknown and propagates as is.
      */
     @Override
     public String reverseTransaction(String providerTransactionId, String reference, long refundedAmountMinor,
-            String idempotencyKey) {
+            String currency, String idempotencyKey) {
         if (!available()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "TAX_PROVIDER_UNAVAILABLE");
         }
         if (refundedAmountMinor <= 0) {
             throw new IllegalArgumentException("refundedAmountMinor must be positive");
         }
+        long refunded;
+        try {
+            refunded = StripeAmounts.toStripe(refundedAmountMinor, currency, isoExponent(currency));
+        } catch (IllegalArgumentException e) {
+            throw new ReversalRejected(StripeAmounts.PRECISION_NOT_SUPPORTED);
+        }
         List<String[]> form = ProviderHttp.pairs();
         form.add(new String[] {"mode", "partial"});
         form.add(new String[] {"original_transaction", providerTransactionId});
         form.add(new String[] {"reference", reference});
-        form.add(new String[] {"flat_amount", Long.toString(-refundedAmountMinor)});
+        form.add(new String[] {"flat_amount", Long.toString(-refunded)});
         Map<String, String> headers = Map.of("Authorization", "Bearer " + config.secretKey(),
                 "Idempotency-Key", idempotencyKey);
         Map<String, Object> reversal;

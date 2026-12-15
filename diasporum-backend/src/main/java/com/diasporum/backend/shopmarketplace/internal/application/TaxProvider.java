@@ -45,14 +45,14 @@ public interface TaxProvider {
     /**
      * Partially reverses a recorded tax transaction after a refund or a lost chargeback and returns
      * the provider's reversal id. {@code refundedAmountMinor} is the positive, tax-inclusive amount
-     * refunded (or disputed). Only called when {@link #recordsTransactions()} is true; must be safe
+     * refunded (or disputed), in ISO minor units of {@code currency}. Only called when {@link #recordsTransactions()} is true; must be safe
      * to retry under the same {@code idempotencyKey}, and {@code reference} is unique per reversal.
      * A definite provider rejection is thrown as {@link ReversalRejected}; any other exception means
      * the outcome is unknown (the provider may still have recorded it) and the caller resends it
      * with the same key, reference and amount.
      */
     default String reverseTransaction(String providerTransactionId, String reference, long refundedAmountMinor,
-            String idempotencyKey) {
+            String currency, String idempotencyKey) {
         return null;
     }
 
@@ -66,6 +66,7 @@ public interface TaxProvider {
     record TaxAddress(String countryIso2, String postalCode, String city, String region, String line1) {
     }
 
+    /** All amounts are ISO minor units of {@code currency}; adapters convert to the provider's precision. */
     record TaxLine(String reference, long amountMinor, int quantity, String taxCode) {
     }
 

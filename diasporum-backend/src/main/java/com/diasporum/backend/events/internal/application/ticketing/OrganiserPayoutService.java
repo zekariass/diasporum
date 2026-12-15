@@ -121,11 +121,15 @@ public class OrganiserPayoutService {
                 config.payoutDelayDays(), eligibleAt, config.configured(), blocked == null, blocked);
     }
 
-    /** Refunds already owed but not yet booked will debit the ledger; never pay them out. */
+    /**
+     * Refunds already owed but not yet booked will debit the ledger; never pay them out. One reopened
+     * after a late provider failure was booked the first time and must not count twice.
+     */
     private BigDecimal owedRefunds(UUID eventId) {
         return jdbc.queryForObject("SELECT coalesce(sum(r.refund_amount - r.platform_fee_refund),0)"
                 + " FROM ticket_refunds r JOIN ticket_orders o ON o.id=r.order_id WHERE o.event_id=?"
-                + " AND r.status IN ('PENDING','APPROVED','PROCESSING')", BigDecimal.class, eventId)
+                + " AND r.status IN ('PENDING','APPROVED','PROCESSING') AND r.provider_failed_at IS NULL",
+                BigDecimal.class, eventId)
                 .setScale(2);
     }
 
