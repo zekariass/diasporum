@@ -1,6 +1,7 @@
 package com.diasporum.backend.messaging.internal.realtime;
 
 import com.diasporum.backend.businessaccounts.BusinessAccountsApi;
+import com.diasporum.backend.messaging.MatchIdentityProvider;
 import com.diasporum.backend.social.SocialApi;
 import java.time.Instant;
 import java.util.HashSet;
@@ -44,12 +45,14 @@ public class OutboxDispatcher {
     private final BusinessAccountsApi businesses;
     private final OutboxProperties props;
     private final SocialApi social;
+    private final MatchIdentityProvider matchIdentities;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public OutboxDispatcher(JdbcTemplate jdbc,
             org.springframework.transaction.PlatformTransactionManager txm,
             AblyGateway ably, BusinessAccountsApi businesses,
-            OutboxProperties props, SocialApi social) {
+            OutboxProperties props, SocialApi social, MatchIdentityProvider matchIdentities) {
+        this.matchIdentities = matchIdentities;
         this.social = social;
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txm);
@@ -123,7 +126,8 @@ public class OutboxDispatcher {
         Map<String, Object> data = new LinkedHashMap<>(
                 mapper.readValue(e.payloadJson(), Map.class));
         Set<UUID> recipients = switch (e.eventType()) {
-            case "MATCHMAKING_MATCHED", "MATCHMAKING_UNMATCHED" ->
+            case "MATCHMAKING_MATCHED", "MATCHMAKING_UNMATCHED",
+                    "MATCHMAKING_REVEAL_UPDATED" ->
                     matchmakingRecipient(e, data);
             case "NOTIFICATION_CREATED" -> notificationRecipient(e, data);
             default -> "USER".equals(e.aggregateType())
@@ -138,10 +142,34 @@ public class OutboxDispatcher {
         }
         data.put("eventId", e.id().toString());
         data.put("type", e.eventType());
+        boolean dating = data.get("conversationId") != null && isDatingConversation(e.aggregateId());
         for (UUID userId : recipients) {
-            ably.publish("user:" + userId, e.eventType(), data);
+            ably.publish("user:" + userId, e.eventType(),
+                    dating ? pseudonymised(data, userId) : data);
         }
         markPublished(e.id());
+    }
+
+    private boolean isDatingConversation(UUID conversationId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM"
+                + " direct_conversations WHERE id=? AND context_type='MATCHMAKING_MATCH')",
+                Boolean.class, conversationId));
+    }
+
+    /**
+     * Payload ids of the other member of a dating chat, replaced by the handle
+     * {@code recipient} knows them by. The recipient's own id stays.
+     */
+    private Map<String, Object> pseudonymised(Map<String, Object> data, UUID recipient) {
+        var out = new LinkedHashMap<>(data);
+        for (String key : List.of("senderId", "readerId")) {
+            Object value = out.get(key);
+            if (value != null && !recipient.toString().equals(value)) {
+                out.put(key, matchIdentities.handle(recipient,
+                        UUID.fromString(String.valueOf(value))).toString());
+            }
+        }
+        return out;
     }
 
     /**
@@ -165,8 +193,8 @@ public class OutboxDispatcher {
     private Set<UUID> matchmakingRecipient(ClaimedEvent e,
             Map<String, Object> data) {
         UUID matchId = UUID.fromString(String.valueOf(data.get("matchId")));
-        String expectedStatus = "MATCHMAKING_MATCHED".equals(e.eventType())
-                ? "MATCHED" : "UNMATCHED";
+        String expectedStatus = "MATCHMAKING_UNMATCHED".equals(e.eventType())
+                ? "UNMATCHED" : "MATCHED";
         return jdbc.query("SELECT user_a_id,user_b_id FROM matchmaking_matches m"
                         + " WHERE m.id=? AND m.status::text=?"
                         + " AND (m.user_a_id=? OR m.user_b_id=?)"

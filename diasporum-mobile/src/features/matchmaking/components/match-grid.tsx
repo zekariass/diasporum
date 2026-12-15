@@ -1,7 +1,7 @@
 /**
- * MatchGrid — the two-column grid of mutual matches. Cards share the Browse
- * grid's proportions (portrait photo, bottom scrim, name + verified, location)
- * but carry a purple "Match" pill instead of a presence or like affordance.
+ * MatchGrid — the two-column grid of mutual matches. A card shows the photo,
+ * or the avatar while photos are private, and a pill that says when a photo
+ * request is waiting.
  * Tapping a card opens the existing match detail route.
  */
 
@@ -23,13 +23,32 @@ import { useTheme } from "@/hooks/use-theme";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import { type ThemeTokens, StaticColors, blackAlpha, whiteAlpha } from '@/constants/theme';
 import { Spacing } from "@/shared/theme/spacing";
+import { placeOf } from "../utils/person-meta";
+import { DatingAvatar } from "./dating-avatar";
 import type { MatchView } from "../types/matchmaking-types";
+
+/** What is worth knowing at a glance: an open photo request beats "Match". */
+function revealBadge(match: MatchView): {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+} {
+  switch (match.reveal?.state) {
+    case "REQUEST_RECEIVED":
+      return { icon: "images", label: "Wants to swap photos" };
+    case "REQUEST_SENT":
+      return { icon: "time", label: "Photo request sent" };
+    default:
+      return { icon: "heart", label: "Match" };
+  }
+}
 
 function MatchCard({ match }: { match: MatchView }) {
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const [failedPhoto, setFailedPhoto] = React.useState<string | null>(null);
   const { other } = match;
+  const place = placeOf(other);
+  const badge = revealBadge(match);
   const open = () =>
     router.push(`/(app)/matchmaking/matches/${match.id}` as never);
 
@@ -43,7 +62,7 @@ function MatchCard({ match }: { match: MatchView }) {
       <Pressable
         onPress={open}
         accessibilityRole="button"
-        accessibilityLabel={`View match with ${other.displayName}`}
+        accessibilityLabel={`View match with ${other.displayName}${badge.label === "Match" ? "" : `. ${badge.label}`}`}
         style={({ pressed }) => [styles.photoButton, pressed && styles.pressed]}
       >
         {other.photoUrl && failedPhoto !== other.photoUrl ? (
@@ -61,26 +80,19 @@ function MatchCard({ match }: { match: MatchView }) {
             style={[
               styles.photo,
               styles.photoFallback,
-              { backgroundColor: theme.primarySurface },
+              { backgroundColor: theme.brandSubtle },
             ]}
-            accessibilityLabel={`${other.displayName} photo hidden`}
           >
-            <View
-              style={[
-                styles.fallbackIcon,
-                { backgroundColor: theme.backgroundElement },
-              ]}
-            >
-              <Ionicons name="person" size={38} color={theme.primary} />
-            </View>
-            <ThemedText type="small" themeColor="textSecondary">
-              Photo kept private
-            </ThemedText>
+            <DatingAvatar
+              avatarKey={other.avatarKey}
+              name={other.displayName}
+              size={108}
+            />
           </View>
         )}
         <View style={styles.matchBadge} pointerEvents="none">
-          <Ionicons name="heart" size={11} color={theme.brand} />
-          <ThemedText style={styles.matchBadgeText}>Match</ThemedText>
+          <Ionicons name={badge.icon} size={11} color={theme.brand} />
+          <ThemedText style={styles.matchBadgeText}>{badge.label}</ThemedText>
         </View>
         <LinearGradient
           colors={[StaticColors.transparent, blackAlpha(0.45), blackAlpha(0.88)]}
@@ -103,7 +115,7 @@ function MatchCard({ match }: { match: MatchView }) {
               />
             ) : null}
           </View>
-          {other.publicLocation ? (
+          {place ? (
             <View style={styles.locationRow}>
               <Ionicons
                 name="location-sharp"
@@ -111,7 +123,7 @@ function MatchCard({ match }: { match: MatchView }) {
                 color={whiteAlpha(0.88)}
               />
               <ThemedText style={styles.meta} numberOfLines={1}>
-                {other.publicLocation}
+                {place}
               </ThemedText>
             </View>
           ) : null}
@@ -206,13 +218,6 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: Spacing.two,
-  },
-  fallbackIcon: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    alignItems: "center",
-    justifyContent: "center",
   },
   matchBadge: {
     position: "absolute",

@@ -14,6 +14,7 @@ export function useMatchmakingRealtime(onInvalidate: () => void) {
     const subscriptions = [
       realtime.on('MATCHMAKING_MATCHED', schedule),
       realtime.on('MATCHMAKING_UNMATCHED', schedule),
+      realtime.on('MATCHMAKING_REVEAL_UPDATED', schedule),
       realtime.onConnection((connected, recovered) => {
         if (connected && recovered) schedule();
       }),

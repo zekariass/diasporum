@@ -27,6 +27,9 @@ export default function MatchmakingEntryScreen() {
     }
   }, [eligibility?.reason]);
 
+  // Re-checks on focus run behind the list: replacing it would lose the
+  // member's place, and the backend enforces eligibility on every request.
+  if (eligibility?.eligible) return <DiscoveryScreen />;
   if (loading || (!eligibility && !error)) return <LoadingScreen message="Opening Dating" />;
   if (error || !eligibility) {
     return (
@@ -39,7 +42,6 @@ export default function MatchmakingEntryScreen() {
       </ThemedView>
     );
   }
-  if (eligibility.eligible) return <DiscoveryScreen />;
   // No stored DOB → collect it before anything else; saving refreshes
   // eligibility and the backend resolves the next step (18+ vs under-18).
   if (eligibility.reason === 'DOB_REQUIRED') {

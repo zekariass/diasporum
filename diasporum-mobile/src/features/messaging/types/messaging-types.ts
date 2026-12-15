@@ -5,7 +5,9 @@
  */
 
 export type PublicProfileType = 'USER' | 'BUSINESS_LISTING' | 'SHOP'
-  | 'SERVICE_PROVIDER' | 'ACCOUNT';
+  | 'SERVICE_PROVIDER' | 'ACCOUNT'
+  /** The other side of a dating chat; publicProfileId is the match. */
+  | 'MATCHMAKING_MATCH';
 
 /**
  * One conversation side as the viewer should render it. For a business side
@@ -13,6 +15,8 @@ export type PublicProfileType = 'USER' | 'BUSINESS_LISTING' | 'SHOP'
  * `displayName`/`avatarUrl`/`verified` resolve to the public business
  * surface (listing, shop, provider or the account itself) and
  * `publicProfileType`/`publicProfileId` point at the navigable surface.
+ * In a dating chat the other side is masked: `userId` is a per-viewer handle,
+ * `displayName` the nickname, and `avatarKey` the dating avatar.
  */
 export interface ParticipantView {
   side: 'A' | 'B';
@@ -23,6 +27,8 @@ export interface ParticipantView {
   avatarMediaId: string | null;
   /** Presigned public avatar/cover URL — may be null when media is disabled. */
   avatarUrl: string | null;
+  /** Platform avatar of the other side of a dating chat. */
+  avatarKey?: string | null;
   verified: boolean;
   publicProfileType: PublicProfileType | null;
   publicProfileId: string | null;
@@ -33,12 +39,13 @@ export type ConversationStatus = 'REQUESTED' | 'ACCEPTED' | 'DECLINED' | 'CLOSED
 export type ConversationContextType =
   | 'GENERAL' | 'PROPERTY_LISTING' | 'VEHICLE_LISTING' | 'BUSINESS_PROFILE'
   | 'EVENT' | 'JOB_LISTING' | 'SPARE_BAG_CONTACT' | 'SERVICE_REQUEST'
-  | 'COMMUNITY_HELP_POST' | 'SHOP' | 'SHOP_PRODUCT' | 'SHOP_ORDER';
+  | 'COMMUNITY_HELP_POST' | 'SHOP' | 'SHOP_PRODUCT' | 'SHOP_ORDER'
+  | 'MATCHMAKING_MATCH';
 
 /**
  * Derived inbox bucket — every conversation belongs to exactly one.
- * DATING covers matchmaking-linked threads (GENERAL context + match id);
- * DIRECT is GENERAL without a match link; the rest map to context types.
+ * DATING is the thread of a dating match, kept apart from a direct chat the
+ * same two people may have; DIRECT is GENERAL; the rest map to context types.
  * Used by the mailbox/excludeMailbox inbox filters.
  */
 export type ConversationMailbox =
@@ -221,7 +228,8 @@ export type MessagingEventType =
   | 'MESSAGE_CREATED' | 'MESSAGE_READ' | 'CONVERSATION_UPDATED'
   | 'TYPING_STARTED' | 'TYPING_STOPPED'
   | 'PRESENCE_ONLINE' | 'PRESENCE_OFFLINE'
-  | 'MATCHMAKING_MATCHED' | 'MATCHMAKING_UNMATCHED';
+  | 'MATCHMAKING_MATCHED' | 'MATCHMAKING_UNMATCHED'
+  | 'MATCHMAKING_REVEAL_UPDATED';
 
 export interface TypingEvent {
   type: 'TYPING_STARTED' | 'TYPING_STOPPED';

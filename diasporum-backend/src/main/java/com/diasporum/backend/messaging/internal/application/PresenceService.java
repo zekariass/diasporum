@@ -1,5 +1,6 @@
 package com.diasporum.backend.messaging.internal.application;
 
+import com.diasporum.backend.messaging.MatchIdentityProvider;
 import com.diasporum.backend.messaging.internal.realtime.AblyGateway;
 import com.diasporum.backend.social.SocialApi;
 import java.time.Instant;
@@ -37,12 +38,14 @@ public class PresenceService {
     private final SocialApi social;
     private final com.diasporum.backend.businessaccounts.BusinessAccountsApi businesses;
     private final JdbcTemplate jdbc;
+    private final MatchIdentityProvider matchIdentities;
 
     public PresenceService(PresenceTracker tracker, AblyGateway ably,
             MessagingService messaging, MessagingProperties props,
             SocialApi social,
             com.diasporum.backend.businessaccounts.BusinessAccountsApi businesses,
-            JdbcTemplate jdbc) {
+            JdbcTemplate jdbc, MatchIdentityProvider matchIdentities) {
+        this.matchIdentities = matchIdentities;
         this.social = social;
         this.tracker = tracker;
         this.ably = ably;
@@ -113,6 +116,7 @@ public class PresenceService {
                 java.util.List.of(side[0], side[2]));
         canonical.removeIf(java.util.Objects::isNull);
         Set<UUID> blocked = social.blockedWith(actor, canonical);
+        boolean dating = messaging.isDatingConversation(conversationId);
         Map<String, Boolean> out = new java.util.LinkedHashMap<>();
         for (int k = 0; k < 2; k++) {
             UUID user = side[k * 2];
@@ -121,7 +125,10 @@ public class PresenceService {
                 continue;
             }
             if (biz == null) {
-                out.put(user.toString(),
+                // In a dating chat the other member is keyed by the viewer's handle.
+                UUID key = dating && !user.equals(actor)
+                        ? matchIdentities.handle(actor, user) : user;
+                out.put(key.toString(),
                         !blocked.contains(user) && tracker.isTracked(user));
             } else {
                 boolean online = !blocked.contains(user)
@@ -147,24 +154,33 @@ public class PresenceService {
     }
 
     private void publishPresence(UUID userId, boolean online) {
-        String eventName = online ? "PRESENCE_ONLINE" : "PRESENCE_OFFLINE";
-        Map<String, Object> payload = Map.of(
-                "type", eventName,
-                "userId", userId.toString(),
-                "online", online);
         Set<UUID> partners;
+        Set<UUID> matches;
         try {
             partners = messaging.acceptedConversationPartnerIds(userId);
+            matches = messaging.datingPartnerIds(userId);
         } catch (Exception e) {
             log.warn("presence partner lookup failed for {}: {}", userId, e.getMessage());
             return;
         }
         for (UUID partnerId : partners) {
-            try {
-                ably.publish("user:" + partnerId, eventName, payload);
-            } catch (AblyGateway.AblyPublishException e) {
-                log.warn("presence publish to user:{} failed: {}", partnerId, e.getMessage());
-            }
+            publish(partnerId, userId, online);
+        }
+        // A match only learns that their handle is online, never which member it is.
+        for (UUID datingPartner : matches) {
+            publish(datingPartner, matchIdentities.handle(datingPartner, userId), online);
+        }
+    }
+
+    private void publish(UUID recipientId, UUID shownId, boolean online) {
+        String eventName = online ? "PRESENCE_ONLINE" : "PRESENCE_OFFLINE";
+        try {
+            ably.publish("user:" + recipientId, eventName, Map.of(
+                    "type", eventName,
+                    "userId", shownId.toString(),
+                    "online", online));
+        } catch (AblyGateway.AblyPublishException e) {
+            log.warn("presence publish to user:{} failed: {}", recipientId, e.getMessage());
         }
     }
 }

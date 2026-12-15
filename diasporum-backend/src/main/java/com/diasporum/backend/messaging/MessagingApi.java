@@ -15,17 +15,20 @@ public interface MessagingApi {
     /**
      * Creates or reuses the canonical GENERAL conversation between two
      * personal users and forces it to ACCEPTED. For internal module flows
-     * (e.g. matchmaking mutual-match activation) where mutual consent has
-     * already been established — privacy/message-request evaluation is
+     * where mutual consent has already been established — privacy/message-request evaluation is
      * deliberately bypassed by the caller's own policy. Reuses an existing
      * conversation including a previously REQUESTED/DECLINED one.
      */
     UUID ensureAcceptedGeneralConversation(UUID userAId, UUID userBId);
 
-    /** Match-aware variant that also maintains the unique conversation/match link. */
-    UUID ensureAcceptedGeneralConversation(UUID userAId, UUID userBId, UUID matchId);
+    /**
+     * Creates or returns the dating thread of a match. It is separate from any
+     * personal thread of the same two members, and shows them to each other only
+     * as {@link MatchIdentityProvider} allows.
+     */
+    UUID ensureMatchConversation(UUID userAId, UUID userBId, UUID matchId);
 
-    /** Returns the GENERAL conversation linked to a match, if one exists. */
+    /** Returns the dating thread of a match, if one exists. */
     java.util.Optional<UUID> conversationIdForMatch(UUID matchId);
 
     /**

@@ -6,6 +6,7 @@
  * pass media ids plus a resolver that turns an id into a displayable
  * URL (e.g. a signed download URL from their feature's media-cache),
  * so the same viewer works for feed media, avatars, chat photos, etc.
+ * Ids reported by `isVideo` play as videos.
  *
  * Usage:
  *   <PhotoViewerModal
@@ -31,6 +32,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
@@ -47,12 +49,14 @@ export interface PhotoViewerModalProps {
   resolve: (mediaId: string) => Promise<string>;
   /** Optional re-resolve used once after an image-load failure (expired URL). */
   refresh?: (mediaId: string) => Promise<string>;
+  /** Ids that are videos; they play with native controls. */
+  isVideo?: (mediaId: string) => boolean;
   initialIndex?: number;
   onClose: () => void;
 }
 
 export function PhotoViewerModal({
-  visible, mediaIds, resolve, refresh, initialIndex = 0, onClose,
+  visible, mediaIds, resolve, refresh, isVideo, initialIndex = 0, onClose,
 }: PhotoViewerModalProps) {
   const { width, height } = useWindowDimensions();
   const [index, setIndex] = useState(initialIndex);
@@ -130,9 +134,14 @@ export function PhotoViewerModal({
           getItemLayout={(_d, i) => ({ length: width, offset: width * i, index: i })}
           onMomentumScrollEnd={(e) =>
             setIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
-          renderItem={({ item }) => (
+          extraData={index}
+          // Android detaches clipped pages, and a video that loses its place in
+          // the layout while loading stays stretched or hidden.
+          removeClippedSubviews={false}
+          renderItem={({ item, index: at }) => (
             <View style={{ width, height }}>
-              <ViewerImage key={item} mediaId={item} resolve={resolve} refresh={refresh} />
+              <ViewerMedia key={item} mediaId={item} resolve={resolve} refresh={refresh}
+                video={isVideo?.(item) ?? false} active={at === index} />
             </View>
           )}
         />
@@ -158,10 +167,27 @@ export function PhotoViewerModal({
   );
 }
 
-function ViewerImage({ mediaId, resolve, refresh }: {
+/** Plays only while it is the page on screen. */
+function ViewerVideo({ uri, active }: { uri: string; active: boolean }) {
+  const player = useVideoPlayer(uri);
+  useEffect(() => {
+    if (active) player.play();
+    else player.pause();
+  }, [active, player]);
+  return (
+    // The player's own shutter: expo-video otherwise hides the picture on Android
+    // until a first frame at the final size, which it can miss.
+    <VideoView useExoShutter player={player} style={styles.image} contentFit="contain"
+      surfaceType="textureView" nativeControls accessibilityLabel="Video full screen" />
+  );
+}
+
+function ViewerMedia({ mediaId, resolve, refresh, video, active }: {
   mediaId: string;
   resolve: (mediaId: string) => Promise<string>;
   refresh?: (mediaId: string) => Promise<string>;
+  video: boolean;
+  active: boolean;
 }) {
   const theme = useTheme();
   const [uri, setUri] = useState<string | null>(null);
@@ -197,6 +223,7 @@ function ViewerImage({ mediaId, resolve, refresh }: {
       </View>
     );
   }
+  if (video) return <ViewerVideo uri={uri} active={active} />;
   return (
     <Image
       source={{ uri }}

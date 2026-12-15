@@ -19,6 +19,7 @@ import { __state as ablyState } from '../../../../__mocks__/ably';
 const mockClient = { get: jest.fn(), post: jest.fn(), put: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
 jest.mock('@/global.css', () => ({}));
+jest.mock('@/core/config/env', () => ({ appConfig: { apiBaseUrl: 'http://localhost:8080' } }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 jest.mock('expo-status-bar', () => ({ StatusBar: () => null }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'client-msg-rt' }));

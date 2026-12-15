@@ -1,6 +1,8 @@
 package com.diasporum.backend.matchmaking.internal.application;
 
 import com.diasporum.backend.community.CommunityApi;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryCommunity;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryOptionsView;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.Page;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.PublicProfileRow;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.PublicProfileView;
@@ -12,11 +14,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * Privacy-safe discovery, candidate detail, and received-LIKE projections.
- * Transactions are read/write because a first-time blurred derivative is
- * generated lazily inside the read path (idempotent single write).
- */
+/** Privacy-safe discovery, candidate detail, and received-LIKE projections. */
 @Service
 public class DiscoveryService {
 
@@ -25,10 +23,12 @@ public class DiscoveryService {
     private final MatchmakingProfileVisibilityService visibility;
     private final CommunityApi community;
     private final TaxonomyApi taxonomy;
+    private final CandidateHandles handles;
 
     public DiscoveryService(MatchmakingRepository repository, MatchmakingAccess access,
             MatchmakingProfileVisibilityService visibility, CommunityApi community,
-            TaxonomyApi taxonomy) {
+            TaxonomyApi taxonomy, CandidateHandles handles) {
+        this.handles = handles;
         this.taxonomy = taxonomy;
         this.repository = repository;
         this.access = access;
@@ -36,16 +36,37 @@ public class DiscoveryService {
         this.community = community;
     }
 
-    @Transactional
-    public Page<PublicProfileView> discover(UUID actor, String cursor, int size) {
+    @Transactional(readOnly = true)
+    public Page<PublicProfileView> discover(UUID actor, UUID countryId, UUID communityId,
+            String cursor, int size) {
         access.requireEligible(actor);
         var context = community.requireActiveModule(actor, "MATCHMAKING");
         int limit = MatchmakingSupport.limit(size);
         var selected = access.discoveryCommunities(actor);
         var scope = selected.isEmpty() ? List.of(context.communityId()) : selected;
-        List<PublicProfileRow> rows = repository.discover(actor, scope,
-                MatchmakingSupport.uuidCursor(cursor), limit + 1);
+        if (communityId != null) {
+            // Filtering narrows the member's own pools. Browsing a community they do
+            // not date in would show them people who cannot see them back (DAT-03).
+            if (!scope.contains(communityId)) {
+                throw community.isActiveMember(actor, communityId)
+                        ? MatchmakingSupport.conflict("MATCHMAKING_COMMUNITY_NOT_SELECTED")
+                        : MatchmakingSupport.forbidden("NOT_A_MEMBER");
+            }
+            scope = List.of(communityId);
+        }
+        List<PublicProfileRow> rows = repository.discover(actor, scope, countryId,
+                after(actor, cursor), limit + 1);
         return inCommunities(actor, profilePage(actor, rows, limit), scope);
+    }
+
+    /** What the discovery country and community pickers offer this member. */
+    @Transactional(readOnly = true)
+    public DiscoveryOptionsView options(UUID actor) {
+        access.requireAdult(actor);
+        var communities = repository.relatedCommunities(actor, access.discoveryCommunities(actor));
+        var countries = repository.discoveryCountries(actor, communities.stream()
+                .map(DiscoveryCommunity::countryId).distinct().toList());
+        return new DiscoveryOptionsView(countries, communities);
     }
 
     /** Names the community each candidate was found in. */
@@ -61,24 +82,24 @@ public class DiscoveryService {
                 .toList(), page.nextCursor());
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
     public Page<PublicProfileView> receivedLikes(UUID actor, String cursor, int size) {
         access.requireEligible(actor);
         int limit = MatchmakingSupport.limit(size);
         List<PublicProfileRow> rows = repository.receivedLikes(actor,
-                MatchmakingSupport.uuidCursor(cursor), limit + 1);
+                after(actor, cursor), limit + 1);
         return profilePage(actor, rows, limit);
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
     public Page<PublicProfileView> sentLikes(UUID actor, String cursor, int size) {
         access.requireEligible(actor);
         int limit = MatchmakingSupport.limit(size);
         return profilePage(actor, repository.sentLikes(actor,
-                MatchmakingSupport.uuidCursor(cursor), limit + 1), limit);
+                after(actor, cursor), limit + 1), limit);
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
     public PublicProfileView profile(UUID actor, UUID target) {
         access.requireEligible(actor);
         if (actor.equals(target)) {
@@ -103,7 +124,8 @@ public class DiscoveryService {
                 .orElseThrow(() -> MatchmakingSupport.notFound("MATCHMAKING_PROFILE_NOT_FOUND"));
     }
 
-    @Transactional
+    /** The member's own profile exactly as people in discovery see it. */
+    @Transactional(readOnly = true)
     public PublicProfileView preview(UUID actor) {
         access.requireAdult(actor);
         return repository.publicProfile(actor).map(row -> visibility.resolve(actor, row))
@@ -115,8 +137,14 @@ public class DiscoveryService {
         String next = null;
         if (rows.size() > limit) {
             rows = rows.subList(0, limit);
-            next = MatchmakingSupport.cursor(rows.get(rows.size() - 1).userId());
+            // Cursors carry the viewer's handle: a raw user id would undo it (DAT-01).
+            next = MatchmakingSupport.cursor(
+                    handles.toHandle(actor, rows.get(rows.size() - 1).userId()));
         }
         return new Page<>(visibility.resolveAll(actor, rows), next);
+    }
+
+    private UUID after(UUID actor, String cursor) {
+        return handles.fromHandle(actor, MatchmakingSupport.uuidCursor(cursor));
     }
 }

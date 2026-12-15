@@ -40,6 +40,8 @@ import {
   WANTS_CHILDREN,
   optionLabel,
 } from "../types/matchmaking-options";
+import { DatingAvatar } from "../components/dating-avatar";
+import { VideoThumbnail } from "../components/video-thumbnail";
 import { StaticColors } from '@/constants/theme';
 
 type TabKey =
@@ -140,11 +142,14 @@ export default function OwnProfileScreen() {
     id ? (references?.genders.find((g) => g.id === id)?.label ?? id) : null;
 
   const photos = profile?.photos ?? [];
-  const primary = photos.find((photo) => photo.isPrimary) ?? photos[0];
+  const primary = photos.find((photo) => photo.isPrimary);
   const editable =
     profile && ["DRAFT", "ACTIVE", "PAUSED"].includes(profile.status);
+  // As others see it: the nickname, unless the real name is shown.
   const displayName =
-    session?.profile?.displayName ?? profile?.anonymousAlias ?? "You";
+    (profile?.showRealName && session?.profile?.displayName) ||
+    profile?.anonymousAlias ||
+    "You";
   const location = [
     session?.profile?.city,
     countryLabel(session?.profile?.currentCountryId ?? null),
@@ -155,22 +160,23 @@ export default function OwnProfileScreen() {
   const photoCell = (
     photo: MatchmakingProfilePhoto,
     key: string,
-    hero = false,
   ) => (
     <View
       key={key}
       style={[
-        hero ? styles.heroPhoto : styles.photoCell,
+        styles.photoCell,
         { borderColor: theme.border, backgroundColor: theme.backgroundElement },
       ]}
     >
-      {photo.url ? (
+      {photo.url && photo.kind === "VIDEO" ? (
+        <VideoThumbnail uri={photo.url} label="Profile video" playSize={34} />
+      ) : photo.url ? (
         <Image
           source={{ uri: photo.url }}
           style={styles.photoImage}
           contentFit="cover"
           accessibilityLabel={
-            photo.isPrimary ? "Primary profile photo" : "Profile photo"
+            photo.isPrimary ? "Main profile photo" : "Profile photo"
           }
         />
       ) : (
@@ -178,9 +184,9 @@ export default function OwnProfileScreen() {
           <Ionicons name="hourglass" size={24} color={theme.textSecondary} />
         </View>
       )}
-      {photo.isPrimary && !hero ? (
+      {photo.isPrimary ? (
         <View style={[styles.primaryBadge, { backgroundColor: theme.primary }]}>
-          <ThemedText style={styles.primaryBadgeText}>Primary</ThemedText>
+          <ThemedText style={styles.primaryBadgeText}>Main</ThemedText>
         </View>
       ) : null}
     </View>
@@ -235,7 +241,7 @@ export default function OwnProfileScreen() {
 
   const detailItems = profile
     ? [
-        { icon: "mail" as const, label: "Email", value: session?.me.email },
+        { icon: "mail" as const, label: "Email · only you see this", value: session?.me.email },
         {
           icon: "location" as const,
           label: "Address",
@@ -248,7 +254,7 @@ export default function OwnProfileScreen() {
         },
         {
           icon: "calendar" as const,
-          label: "Date of birth",
+          label: "Date of birth · others see your age",
           value: birthDateLabel(dob)
             ? `${birthDateLabel(dob)}${age != null ? ` (${age})` : ""}`
             : null,
@@ -353,14 +359,21 @@ export default function OwnProfileScreen() {
   const privacyItems = profile
     ? [
         {
-          icon: "contrast" as const,
-          label: "Photos blurred until match",
-          value: yesNo(profile.blurPhotosUntilMatch) ?? "No",
+          icon: "images" as const,
+          label: "Photos",
+          value: profile.photosPublic
+            ? "Shown to everyone"
+            : "Private, swap with matches",
         },
         {
-          icon: "eye-off" as const,
-          label: "Name hidden until match",
-          value: yesNo(profile.hideNameUntilMatch) ?? "No",
+          icon: "person" as const,
+          label: "Name",
+          value: profile.showRealName ? "Real name" : "Nickname",
+        },
+        {
+          icon: "location" as const,
+          label: "City",
+          value: profile.showCity ? "Shown" : "Hidden",
         },
         {
           icon: "compass" as const,
@@ -391,22 +404,13 @@ export default function OwnProfileScreen() {
           ) : profile && references ? (
             <>
               <View style={styles.hero}>
-                {primary ? (
-                  photoCell(primary, "primary", true)
-                ) : (
-                  <View
-                    style={[
-                      styles.heroPhoto,
-                      styles.photoPending,
-                      {
-                        borderColor: theme.border,
-                        backgroundColor: theme.primarySurface,
-                      },
-                    ]}
-                  >
-                    <Ionicons name="person" size={38} color={theme.primary} />
-                  </View>
-                )}
+                {/* What discovery shows, so the privacy choice is visible. */}
+                <DatingAvatar
+                  photoUrl={profile.photosPublic ? primary?.url : null}
+                  avatarKey={profile.avatarKey}
+                  name="Your"
+                  size={96}
+                />
                 <View style={styles.heroCopy}>
                   <ThemedText
                     type="title"
@@ -415,6 +419,11 @@ export default function OwnProfileScreen() {
                   >
                     {displayName}
                     {age != null ? `, ${age}` : ""}
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {profile.photosPublic
+                      ? "Your photos are public"
+                      : "People see your avatar"}
                   </ThemedText>
                   <View style={styles.actionRow}>
                     {editable
@@ -464,7 +473,7 @@ export default function OwnProfileScreen() {
                 ) : null}
 
                 {tab === "bio" ? (
-                  session?.profile?.bio ? (
+                  profile.bio ? (
                     <View
                       style={[
                         styles.bioCard,
@@ -477,7 +486,7 @@ export default function OwnProfileScreen() {
                       <ThemedText style={styles.sectionHeading}>
                         About me
                       </ThemedText>
-                      <ThemedText>{session.profile.bio}</ThemedText>
+                      <ThemedText>{profile.bio}</ThemedText>
                     </View>
                   ) : (
                     <EmptyState
@@ -486,7 +495,7 @@ export default function OwnProfileScreen() {
                       icon="reader-outline"
                       action={routeCta(
                         "Add bio",
-                        "/(app)/matchmaking/edit-profile",
+                        "/(app)/matchmaking/edit-profile?tab=identity",
                       )}
                     />
                   )
@@ -500,11 +509,11 @@ export default function OwnProfileScreen() {
                   ) : (
                     <EmptyState
                       title="No photos yet"
-                      body="Add photos so members can see you."
+                      body="Photos are optional. They stay private until you show them or swap with a match."
                       icon="images-outline"
                       action={routeCta(
                         "Add photos",
-                        "/(app)/matchmaking/edit-profile",
+                        "/(app)/matchmaking/edit-profile?tab=photos",
                       )}
                     />
                   )
@@ -520,7 +529,7 @@ export default function OwnProfileScreen() {
                       icon="sparkles-outline"
                       action={routeCta(
                         "Edit lifestyle",
-                        "/(app)/matchmaking/edit-profile",
+                        "/(app)/matchmaking/edit-profile?tab=lifestyle",
                       )}
                     />
                   )
@@ -529,8 +538,8 @@ export default function OwnProfileScreen() {
                 {tab === "status" ? (
                   <>
                     <ThemedText type="small" themeColor="textSecondary">
-                      Privacy applies until a mutual match. Use Settings to
-                      manage discovery, blocked members, and profile visibility.
+                      This is what people in Dating see. Matches can ask to swap
+                      photos with you.
                     </ThemedText>
                     <ListCard items={privacyItems} />
                     {routeCta(
@@ -620,13 +629,6 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.xl,
     padding: Spacing.four,
     gap: Spacing.three,
-  },
-  heroPhoto: {
-    width: 112,
-    height: 142,
-    borderWidth: 1,
-    borderRadius: BorderRadius.xl,
-    overflow: "hidden",
   },
   photoCell: {
     width: 104,

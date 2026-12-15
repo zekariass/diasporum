@@ -3,6 +3,7 @@ package com.diasporum.backend.messaging;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -439,7 +440,7 @@ class MessagingModuleIntegrationTest {
     // =================== mailbox filter ===================
 
     /** Reciprocal LIKEs + eligible dating profiles → a MATCHED row whose
-     * insert trigger links a GENERAL conversation to the match. */
+     * own dating thread is opened through the module API. */
     private UUID matchedPair(UUID a, UUID b, String genderA, String genderB) {
         for (var e : java.util.Map.of(a, genderA, b, genderB).entrySet()) {
             jdbc.update("UPDATE profiles SET date_of_birth='1990-01-01',"
@@ -452,7 +453,6 @@ class MessagingModuleIntegrationTest {
             // Preferences must exist before the profile may go ACTIVE.
             jdbc.update("INSERT INTO matchmaking_preferences(user_id) VALUES(?)",
                     e.getKey());
-            // ...and so must a READY primary photo.
             UUID media = UUID.randomUUID();
             jdbc.update("INSERT INTO media_objects(id,owner_user_id,bucket_name,"
                     + "object_key,purpose,mime_type,status,uploaded_at)"
@@ -470,9 +470,7 @@ class MessagingModuleIntegrationTest {
                 "INSERT INTO matchmaking_matches(user_a_id,user_b_id)"
                 + " VALUES(least(?::uuid,?::uuid),greatest(?::uuid,?::uuid)) RETURNING id",
                 UUID.class, a, b, a, b);
-        // Match-linked conversation — the module API maintains the link (the
-        // schema no longer auto-creates it via trigger).
-        api.ensureAcceptedGeneralConversation(a, b, matchId);
+        api.ensureMatchConversation(a, b, matchId);
         return matchId;
     }
 
@@ -489,7 +487,7 @@ class MessagingModuleIntegrationTest {
         var communityConv = service.createConversation(u3,
                 new CreateConversationCommand("COMMUNITY_HELP_POST",
                         postRow.id(), null, null, null, "I can help", null));
-        // DATING — the match trigger links the GENERAL thread u1↔u3
+        // DATING — the match of u1 and u3 has its own thread
         matchedPair(u1, u3, "FEMALE", "MALE");
 
         // u1's full inbox: the direct thread + the match thread.
@@ -499,7 +497,11 @@ class MessagingModuleIntegrationTest {
         var dating = service.conversations(u1, null, 10, false, null,
                 MessagingService.MailboxFilter.of("DATING", null));
         assertEquals(1, dating.items().size());
-        assertEquals(u3, dating.items().get(0).other().userId());
+        // The other side of a dating thread is a pseudonym, never the member.
+        var match = dating.items().get(0).other();
+        assertNotEquals(u3, match.userId());
+        assertEquals("MATCHMAKING_MATCH", match.publicProfileType());
+        assertNotNull(match.avatarKey());
 
         // Main inbox excludes dating — the direct thread remains.
         var main = service.conversations(u1, null, 10, false, null,

@@ -5,6 +5,7 @@ import com.diasporum.backend.community.CommunityApi;
 import com.diasporum.backend.feed.FeedApi;
 import com.diasporum.backend.identity.IdentityApi;
 import com.diasporum.backend.media.MediaApi;
+import com.diasporum.backend.messaging.MatchIdentityProvider;
 import com.diasporum.backend.moderation.ModerationApi;
 import com.diasporum.backend.notifications.NotificationsApi;
 import com.diasporum.backend.shopmarketplace.ShopMarketplaceApi;
@@ -78,6 +79,7 @@ public class MessagingService {
     private final ModerationApi moderation;
     private final NotificationsApi notifications;
     private final ConversationIdentityResolver identityResolver;
+    private final MatchIdentityProvider matchIdentities;
 
     public MessagingService(JdbcTemplate jdbc, IdentityApi identity,
             SocialApi social, CommunityApi community,
@@ -85,7 +87,9 @@ public class MessagingService {
             ShopMarketplaceApi shopMarketplace,
             MessagingProperties props, ModerationApi moderation,
             NotificationsApi notifications,
-            ConversationIdentityResolver identityResolver) {
+            ConversationIdentityResolver identityResolver,
+            MatchIdentityProvider matchIdentities) {
+        this.matchIdentities = matchIdentities;
         this.moderation = moderation;
         this.notifications = notifications;
         this.jdbc = jdbc;
@@ -300,7 +304,12 @@ public class MessagingService {
             UUID participantBBizId, String contextType, UUID contextId,
             String status, UUID createdBy, long lastMessageSeq,
             Instant lastMessageAt, String lastMessagePreview,
-            Instant createdAt, boolean matchLinked) {
+            Instant createdAt) {
+
+        /** The chat of a dating match, where the other side is pseudonymous. */
+        boolean dating() {
+            return ConversationSections.DATING_CONTEXT.equals(contextType);
+        }
 
         /** Side ('A'/'B') this endpoint occupies, or null. */
         String sideOf(Endpoint e) {
@@ -345,14 +354,13 @@ public class MessagingService {
                 rs.getString("status"), rs.getObject("created_by", UUID.class),
                 rs.getLong("last_message_seq"),
                 ts(rs, "last_message_at"), rs.getString("last_message_preview"),
-                ts(rs, "created_at"), rs.getBoolean("match_linked"));
+                ts(rs, "created_at"));
     }
 
     private static final String CONV_COLS = "id,participant_a_id,participant_b_id,"
             + "participant_a_business_account_id,participant_b_business_account_id,"
             + "context_type,context_id,status::text,created_by,last_message_seq,"
-            + "last_message_at,last_message_preview,created_at,"
-            + "(matchmaking_match_id IS NOT NULL) AS match_linked";
+            + "last_message_at,last_message_preview,created_at";
 
     private static Instant ts(java.sql.ResultSet rs, String col)
             throws java.sql.SQLException {
@@ -373,11 +381,24 @@ public class MessagingService {
      * business surface — {@code business=true} with
      * {@code businessAccountId=null}; name/avatar/verified/public profile
      * resolve to the shop.
+     *
+     * <p>In a dating chat the other side is pseudonymous: {@code userId} is the
+     * viewer's dating handle for them, the name is their nickname (or real name
+     * if they show it), {@code avatarUrl} is null unless their photos are visible
+     * to the viewer, {@code avatarKey} names their platform avatar, and the
+     * profile link is the match ({@code MATCHMAKING_MATCH}).
      */
     public record ParticipantView(String side, UUID userId,
             UUID businessAccountId, String displayName, boolean business,
             UUID avatarMediaId, String avatarUrl, boolean verified,
-            String publicProfileType, UUID publicProfileId) {
+            String publicProfileType, UUID publicProfileId, String avatarKey) {
+
+        ParticipantView(String side, UUID userId, UUID businessAccountId, String displayName,
+                boolean business, UUID avatarMediaId, String avatarUrl, boolean verified,
+                String publicProfileType, UUID publicProfileId) {
+            this(side, userId, businessAccountId, displayName, business, avatarMediaId,
+                    avatarUrl, verified, publicProfileType, publicProfileId, null);
+        }
     }
 
     public record ConversationView(UUID id, String contextType, UUID contextId,
@@ -443,16 +464,15 @@ public class MessagingService {
 
     /**
      * Derived conversation "mailbox" buckets for inbox filtering. Every
-     * conversation maps to exactly one mailbox: matchmaking-linked threads
-     * are DATING (they stay GENERAL context by schema), unlinked GENERAL
-     * threads are DIRECT, and each context type maps to its own mailbox.
+     * conversation maps to exactly one mailbox: the thread of a match is
+     * DATING, GENERAL threads are DIRECT, and each other context type maps
+     * to its own mailbox.
      * Values are WHERE fragments on the direct_conversations alias every
      * filtered query uses ({@code dc}).
      */
     static final Map<String, String> MAILBOX_SQL = Map.ofEntries(
-            Map.entry("DIRECT",
-                    "dc.context_type='GENERAL' AND dc.matchmaking_match_id IS NULL"),
-            Map.entry("DATING", "dc.matchmaking_match_id IS NOT NULL"),
+            Map.entry("DIRECT", "dc.context_type='GENERAL'"),
+            Map.entry("DATING", "dc.context_type='MATCHMAKING_MATCH'"),
             Map.entry("SHOP",
                     "dc.context_type IN ('SHOP','SHOP_PRODUCT','SHOP_ORDER')"),
             Map.entry("PROPERTY", "dc.context_type='PROPERTY_LISTING'"),
@@ -1174,13 +1194,10 @@ public class MessagingService {
         var identities = identityResolver.resolveIdentities(pageRows);
         var contexts = identityResolver.contextSummaries(pageRows);
         // One profile lookup and one presign call per page (not per row).
-        var baseProfiles = baseProfiles(pageRows);
-        var profilesByConv = new java.util.HashMap<UUID,
-                Map<UUID, IdentityApi.ProfileSummary>>();
+        var profiles = profilesOf(pageRows);
+        var datingIdentities = datingIdentities(actor, pageRows);
         var mediaIds = new ArrayList<UUID>();
         for (ConversationRow c : pageRows) {
-            var profiles = withMatchAliases(c, baseProfiles);
-            profilesByConv.put(c.id(), profiles);
             mediaIds.addAll(sideMediaIds(c, profiles, identities));
         }
         var urls = mediaUrls(mediaIds);
@@ -1196,7 +1213,7 @@ public class MessagingService {
                         identities,
                         contexts.get(new ConversationIdentityResolver.ContextKey(
                                 c.contextType(), c.contextId())),
-                        profilesByConv.get(c.id()), urls);
+                        profiles, urls, datingIdentities);
                 }).toList();
         return new ConversationPage(items, next);
     }
@@ -1246,11 +1263,20 @@ public class MessagingService {
         return null;
     }
 
-    private ParticipantView participantView(String side, Endpoint e,
+    private ParticipantView participantView(UUID viewer, String side, Endpoint e,
             ConversationRow c,
             Map<UUID, IdentityApi.ProfileSummary> profiles,
             ConversationIdentityResolver.Identities identities,
-            Map<UUID, String> mediaUrls) {
+            Map<UUID, String> mediaUrls,
+            Map<UUID, MatchIdentityProvider.MatchIdentity> datingIdentities) {
+        if (c.dating()) {
+            var member = datingIdentities.get(e.userId());
+            return new ParticipantView(side, datingSenderId(viewer, e.userId()), null,
+                    datingName(member), false, null,
+                    member == null ? null : member.photoUrl(), false,
+                    "MATCHMAKING_MATCH", c.contextId(),
+                    member == null ? null : member.avatarKey());
+        }
         if (e.business()) {
             var idn = identities.business().get(
                     new ConversationIdentityResolver.SideKey(
@@ -1287,12 +1313,41 @@ public class MessagingService {
                 false, "USER", e.userId());
     }
 
+    /**
+     * The members of the dating chats in {@code rows} as {@code viewer} may know
+     * them, keyed by user id. Matchmaking owns the policy; one lookup per page.
+     */
+    private Map<UUID, MatchIdentityProvider.MatchIdentity> datingIdentities(UUID viewer,
+            java.util.Collection<ConversationRow> rows) {
+        var members = new java.util.HashSet<UUID>();
+        for (ConversationRow c : rows) {
+            if (c.dating()) {
+                members.add(c.participantAId());
+                members.add(c.participantBId());
+            }
+        }
+        return members.isEmpty() ? Map.of() : matchIdentities.identities(viewer, members);
+    }
+
+    private static String datingName(MatchIdentityProvider.MatchIdentity member) {
+        return member == null ? "Diasporum member" : member.displayName();
+    }
+
+    /** The viewer keeps their own id; the other member is only ever a handle. */
+    private UUID datingSenderId(UUID viewer, UUID member) {
+        return viewer.equals(member) ? member : matchIdentities.handle(viewer, member);
+    }
+
     /** Avatar/cover media ids of both conversation sides — batched so the
-     * presign call stays one round trip per page. */
+     * presign call stays one round trip per page. Dating chats have none: their
+     * pictures come from {@link #datingIdentities}. */
     private List<UUID> sideMediaIds(ConversationRow c,
             Map<UUID, IdentityApi.ProfileSummary> profiles,
             ConversationIdentityResolver.Identities identities) {
         var ids = new ArrayList<UUID>();
+        if (c.dating()) {
+            return ids;
+        }
         for (Endpoint e : new Endpoint[]{c.endpointA(), c.endpointB()}) {
             if (e.business()) {
                 var idn = identities.business().get(
@@ -1345,54 +1400,24 @@ public class MessagingService {
 
     private Map<UUID, IdentityApi.ProfileSummary> profilesOf(
             ConversationRow c) {
-        return withMatchAliases(c, baseProfiles(List.of(c)));
+        return profilesOf(List.of(c));
     }
 
-    /** Profile summaries of every participant across the rows - one lookup. */
-    private Map<UUID, IdentityApi.ProfileSummary> baseProfiles(
+    /** Profile summaries of every participant across the rows - one lookup.
+     * Dating chats are left out: their members are never shown by profile. */
+    private Map<UUID, IdentityApi.ProfileSummary> profilesOf(
             java.util.Collection<ConversationRow> rows) {
         var ids = new java.util.LinkedHashSet<UUID>();
         for (ConversationRow c : rows) {
-            ids.add(c.participantAId());
-            ids.add(c.participantBId());
+            if (!c.dating()) {
+                ids.add(c.participantAId());
+                ids.add(c.participantBId());
+            }
         }
         return identity.profileSummaries(List.copyOf(ids)).stream()
                 .collect(java.util.stream.Collectors.toMap(
                         IdentityApi.ProfileSummary::id, p -> p,
                         (x, y) -> x));
-    }
-
-    /**
-     * Matchmaking threads show the anonymous alias until the match opens the
-     * name; only those rows pay for the alias query and get their own copy of
-     * the (otherwise shared, read-only) profile map.
-     */
-    private Map<UUID, IdentityApi.ProfileSummary> withMatchAliases(
-            ConversationRow c, Map<UUID, IdentityApi.ProfileSummary> base) {
-        if (!c.matchLinked()) {
-            return base;
-        }
-        var profiles = new java.util.HashMap<>(base);
-        var aliases = jdbc.query("SELECT mp.user_id,CASE WHEN m.status='MATCHED'"
-                        + " OR mp.hide_name_until_match=false"
-                        + " THEN p.display_name ELSE mp.anonymous_alias END AS display_name"
-                        + " FROM direct_conversations dc"
-                        + " JOIN matchmaking_matches m ON m.id=dc.matchmaking_match_id"
-                        + " JOIN matchmaking_profiles mp"
-                        + " ON mp.user_id IN (dc.participant_a_id,dc.participant_b_id)"
-                        + " JOIN profiles p ON p.id=mp.user_id"
-                        + " WHERE dc.id=? AND dc.matchmaking_match_id IS NOT NULL",
-                (rs, i) -> new Object[]{rs.getObject(1, UUID.class), rs.getString(2)}, c.id());
-        for (Object[] alias : aliases) {
-            UUID id = (UUID) alias[0];
-            var original = profiles.get(id);
-            if (original != null) {
-                profiles.put(id, new IdentityApi.ProfileSummary(original.id(), null,
-                        (String) alias[1], original.accountStatus(), original.profileCompleted(),
-                        original.originCountryId(), original.currentCountryId(), null, null, null));
-            }
-        }
-        return profiles;
     }
 
     private ConversationView toView(ConversationRow c, UUID actor, Endpoint known) {
@@ -1446,7 +1471,7 @@ public class MessagingService {
         var urls = mediaUrls(sideMediaIds(c, profiles, identities));
         return toView(c, actor, known, lastReadSeq, archivedAt, mutedUntil,
                 unread, pendingRequestId, direction, identities, ctx,
-                profiles, urls);
+                profiles, urls, datingIdentities(actor, List.of(c)));
     }
 
     /** Final projection with profiles/media urls resolved by the caller, so a
@@ -1458,7 +1483,8 @@ public class MessagingService {
             ConversationIdentityResolver.Identities identities,
             ConversationIdentityResolver.ContextSummary ctx,
             Map<UUID, IdentityApi.ProfileSummary> profiles,
-            Map<UUID, String> urls) {
+            Map<UUID, String> urls,
+            Map<UUID, MatchIdentityProvider.MatchIdentity> datingIdentities) {
         Endpoint self = known != null ? known : resolveSide(c, actor, null);
         if (self == null) {
             throw notFound("CONVERSATION_NOT_FOUND");
@@ -1470,16 +1496,15 @@ public class MessagingService {
         }
         boolean hasContext = ctx != null && ctx.available();
         return new ConversationView(c.id(), c.contextType(), c.contextId(),
-                c.status(), participantView(mySide, self, c, profiles,
-                        identities, urls),
-                participantView("A".equals(mySide) ? "B" : "A", other, c,
-                        profiles, identities, urls),
+                c.status(), participantView(actor, mySide, self, c, profiles,
+                        identities, urls, datingIdentities),
+                participantView(actor, "A".equals(mySide) ? "B" : "A", other, c,
+                        profiles, identities, urls, datingIdentities),
                 c.lastMessageSeq(), c.lastMessageAt(), c.lastMessagePreview(),
                 unread, archivedAt, mutedUntil, pendingRequestId, direction,
                 c.createdAt(),
-                ConversationSections.sectionOf(c.contextType(), c.matchLinked()),
-                ConversationSections.marketplaceKindOf(c.contextType(),
-                        c.matchLinked()),
+                ConversationSections.sectionOf(c.contextType()),
+                ConversationSections.marketplaceKindOf(c.contextType()),
                 hasContext ? ctx.title() : null,
                 hasContext ? ctx.subtitle() : null);
     }
@@ -1516,15 +1541,16 @@ public class MessagingService {
             mediaIds.add(ctx.imageMediaId());
         }
         var urls = mediaUrls(mediaIds);
+        var dating = datingIdentities(actor, List.of(c));
         var participants = List.of(
-                participantView("A", c.endpointA(), c, profiles,
-                        identities, urls),
-                participantView("B", c.endpointB(), c, profiles,
-                        identities, urls));
+                participantView(actor, "A", c.endpointA(), c, profiles,
+                        identities, urls, dating),
+                participantView(actor, "B", c.endpointB(), c, profiles,
+                        identities, urls, dating));
         var out = new LinkedHashMap<String, Object>();
         out.put("conversation",
                 toView(c, actor, self, null, null, null, -1, null, null,
-                        identities, ctx, profiles, urls));
+                        identities, ctx, profiles, urls, dating));
         out.put("participants", participants);
         if (ctx != null) {
             out.put("context", new ContextView(ctx.title(), ctx.subtitle(),
@@ -1611,7 +1637,7 @@ public class MessagingService {
                     actor, clientMessageId).stream().findFirst();
             if (prior.isPresent()) {
                 MessageRow r = prior.get();
-                return toMessageView(r, c,
+                return toMessageView(r, c, actor, datingIdentities(actor, List.of(c)),
                         identityResolver.resolveIdentities(List.of(c)),
                         self.businessAccountId() == null ? Set.of()
                                 : Set.of(self.businessAccountId()),
@@ -1678,6 +1704,8 @@ public class MessagingService {
                 }
                 savedAtts = loadAttachments(List.of(id)).getOrDefault(id, List.of());
             }
+            // Dating chats store the sender's user id here like any other; the
+            // dispatcher swaps it for each recipient's handle before publishing.
             // Realtime payload carries the PUBLIC sender identity: the side's
             // representative user id (never the acting staff id) plus the
             // business display name. Actor fields ride along only when the
@@ -1854,7 +1882,9 @@ public class MessagingService {
     /** User IDs of all partners the user has ACCEPTED conversations with -
      * used by presence to fan out OFFLINE when a heartbeat times out.
      * Matches personal participants AND business-account participants where
-     * the user is an active member (not just the acting member). */
+     * the user is an active member (not just the acting member). Dating
+     * matches are separate ({@link #datingPartnerIds}): they may only be told
+     * about the user's dating handle. */
     public Set<UUID> acceptedConversationPartnerIds(UUID userId) {
         // Find business accounts the user may message as - presence typing
         // fan-out and partner lists must not leak to role-ineligible members.
@@ -1873,8 +1903,7 @@ public class MessagingService {
                 "SELECT participant_a_id,participant_a_business_account_id,"
                         + "participant_b_id,participant_b_business_account_id"
                         + " FROM direct_conversations"
-                        + " WHERE status='ACCEPTED'"
-                        + " AND matchmaking_chat_is_accessible(matchmaking_match_id)"
+                        + " WHERE status='ACCEPTED' AND context_type<>'MATCHMAKING_MATCH'"
                         + " AND (participant_a_id=? OR participant_b_id=?"
                         + " OR participant_a_business_account_id IN (" + bizPh + ")"
                         + " OR participant_b_business_account_id IN (" + bizPh + "))",
@@ -1900,6 +1929,24 @@ public class MessagingService {
         // Presence must never reach (or leak to) a blocked pair, either direction.
         partners.removeAll(social.blockedWith(userId, partners));
         return partners;
+    }
+
+    /** Members the user has an open dating chat with. */
+    public Set<UUID> datingPartnerIds(UUID userId) {
+        Set<UUID> partners = new java.util.HashSet<>(jdbc.queryForList(
+                "SELECT CASE WHEN participant_a_id=? THEN participant_b_id ELSE participant_a_id END"
+                        + " FROM direct_conversations WHERE status='ACCEPTED'"
+                        + " AND context_type='MATCHMAKING_MATCH'"
+                        + " AND matchmaking_chat_is_accessible(matchmaking_match_id)"
+                        + " AND (participant_a_id=? OR participant_b_id=?)",
+                UUID.class, userId, userId, userId));
+        partners.removeAll(social.blockedWith(userId, partners));
+        return partners;
+    }
+
+    /** Whether the conversation is the chat of a dating match. */
+    public boolean isDatingConversation(UUID conversationId) {
+        return requireConversation(conversationId).dating();
     }
 
     /**
@@ -1999,6 +2046,9 @@ public class MessagingService {
             return businesses.accountSummary(self.businessAccountId())
                     .map(s -> s.accountName()).orElse("A business");
         }
+        if (c.dating()) {
+            return datingName(matchIdentities.identities(actor, List.of(actor)).get(actor));
+        }
         if (isShopContext(c.contextType())) {
             // INDIVIDUAL seller sending as their shop - the customer-facing
             // name is the shop, not the owner's profile.
@@ -2097,11 +2147,19 @@ public class MessagingService {
      * messaging member of that business (staff sees colleagues' names) or
      * the business enabled customer-facing staff attribution.
      */
-    private MessageView toMessageView(MessageRow r, ConversationRow c,
+    private MessageView toMessageView(MessageRow r, ConversationRow c, UUID viewer,
+            Map<UUID, MatchIdentityProvider.MatchIdentity> datingIdentities,
             ConversationIdentityResolver.Identities identities,
             Set<UUID> viewerBizIds,
             Map<UUID, IdentityApi.ProfileSummary> profiles,
             List<AttachmentView> attachments) {
+        if (c.dating()) {
+            return new MessageView(r.id(), c.id(), r.sequenceNo(),
+                    datingSenderId(viewer, r.senderId()), null,
+                    datingName(datingIdentities.get(r.senderId())), null, null, null,
+                    r.body(), r.messageType(), r.replyToMessageId(), r.createdAt(),
+                    r.editedAt(), attachments);
+        }
         if (r.senderBizId() == null) {
             // INDIVIDUAL seller replying as their shop reads as the shop.
             var surface = identities.personalSellers().get(
@@ -2162,7 +2220,9 @@ public class MessagingService {
         var nameIds = new java.util.HashSet<UUID>();
         for (MessageRow r : page) {
             if (r.senderBizId() == null) {
-                nameIds.add(r.senderId());
+                if (!c.dating()) {
+                    nameIds.add(r.senderId());
+                }
             } else {
                 var idn = identities.business().get(
                         new ConversationIdentityResolver.SideKey(
@@ -2180,8 +2240,9 @@ public class MessagingService {
         Map<UUID, List<AttachmentView>> attMap = loadAttachments(page.stream()
                 .filter(m -> "MEDIA".equals(m.messageType()))
                 .map(MessageRow::id).toList());
+        var dating = datingIdentities(actor, List.of(c));
         var items = page.stream()
-                .map(r -> toMessageView(r, c, identities, viewerBizIds,
+                .map(r -> toMessageView(r, c, actor, dating, identities, viewerBizIds,
                         profiles, attMap.getOrDefault(r.id(), List.of())))
                 .collect(java.util.stream.Collectors.toCollection(
                         ArrayList::new));

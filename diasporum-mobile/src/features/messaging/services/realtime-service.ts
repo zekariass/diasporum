@@ -19,6 +19,7 @@ export type MessagingEventType =
   | 'PRESENCE_OFFLINE'
   | 'MATCHMAKING_MATCHED'
   | 'MATCHMAKING_UNMATCHED'
+  | 'MATCHMAKING_REVEAL_UPDATED'
   | 'NOTIFICATION_CREATED';
 
 export interface MessagingEvent {

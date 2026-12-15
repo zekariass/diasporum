@@ -231,6 +231,7 @@ export function useConversations(businessAccountId?: string,
         realtime.on('CONVERSATION_UPDATED', mark),
         realtime.on('MATCHMAKING_MATCHED', mark),
         realtime.on('MATCHMAKING_UNMATCHED', mark),
+        realtime.on('MATCHMAKING_REVEAL_UPDATED', mark),
       ];
       return () => offs.forEach(off => off());
     }
@@ -247,6 +248,7 @@ export function useConversations(businessAccountId?: string,
       realtime.on('CONVERSATION_UPDATED', schedule),
       realtime.on('MATCHMAKING_MATCHED', schedule),
       realtime.on('MATCHMAKING_UNMATCHED', schedule),
+      realtime.on('MATCHMAKING_REVEAL_UPDATED', schedule),
       realtime.onConnection((connected, recovered) => {
         if (connected && recovered) schedule();
       }),

@@ -487,7 +487,9 @@ CREATE TYPE public.notification_type AS ENUM (
     'AD_CAMPAIGN_REVIEW',
     'MODERATION_APPEAL',
     'TRANSLATION_READY',
-    'BILLING_RENEWAL_REMINDER'
+    'BILLING_RENEWAL_REMINDER',
+    'MATCHMAKING_REVEAL_REQUEST',
+    'MATCHMAKING_REVEAL_ACCEPTED'
 );
 
 
@@ -1241,7 +1243,7 @@ CREATE FUNCTION public.close_chat_for_match() RETURNS trigger
 BEGIN
     IF NEW.status<>'MATCHED' THEN
         UPDATE direct_conversations SET status='CLOSED',updated_at=now()
-          WHERE matchmaking_match_id=NEW.id AND context_type='GENERAL' AND status<>'CLOSED';
+          WHERE matchmaking_match_id=NEW.id AND status<>'CLOSED';
     END IF;
     RETURN NEW;
 END;
@@ -1571,6 +1573,22 @@ $$;
 
 
 --
+-- Name: matchmaking_default_avatar(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.matchmaking_default_avatar(p_user_id uuid, p_gender_key text) RETURNS text
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT a.avatar_key FROM matchmaking_avatars a
+     WHERE a.is_active
+     ORDER BY (a.gender_key IS NOT DISTINCT FROM p_gender_key) DESC,
+              (a.gender_key IS NULL) DESC,
+              md5(p_user_id::text || a.avatar_key), a.avatar_key
+     LIMIT 1;
+$$;
+
+
+--
 -- Name: matchmaking_erase_profile_data(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1582,6 +1600,8 @@ BEGIN
     -- profile is gone) and the member's own decision history.
     DELETE FROM matchmaking_swipes WHERE swiper_user_id=p_user_id OR target_user_id=p_user_id;
     DELETE FROM matchmaking_swipe_history WHERE swiper_user_id=p_user_id;
+    DELETE FROM matchmaking_photo_reveals r USING matchmaking_matches m
+     WHERE m.id=r.match_id AND (m.user_a_id=p_user_id OR m.user_b_id=p_user_id);
     DELETE FROM matchmaking_profile_photos WHERE user_id=p_user_id;
     DELETE FROM matchmaking_preferences WHERE user_id=p_user_id; -- cascades religion/language prefs
     -- Minimal tombstone: special-category and identifying attributes removed.
@@ -1594,8 +1614,9 @@ BEGIN
         marital_status=NULL, has_children=NULL, wants_children=NULL, smoking=NULL,
         drinking=NULL, activity_level=NULL, height_cm=NULL, marriage_timeline=NULL,
         long_distance_relationship=NULL, religion_importance=NULL,
-        willing_to_relocate=NULL, anonymous_alias='Diasporum member',
-        blur_photos_until_match=true, hide_name_until_match=true,
+        willing_to_relocate=NULL, anonymous_alias='Diasporum member', bio=NULL,
+        avatar_key=matchmaking_default_avatar(p_user_id, gender_key),
+        photos_public=false, show_real_name=false, show_city=false,
         matchmaking_visibility='OWN_COMMUNITY', activated_at=NULL, last_active_at=NULL,
         status=CASE WHEN suspension_reason='MODERATION' THEN status
                     ELSE 'DELETED'::matchmaking_profile_status END,
@@ -1625,7 +1646,8 @@ BEGIN
     IF OLD.is_primary THEN
         UPDATE matchmaking_profile_photos SET is_primary=true
         WHERE id = (SELECT id FROM matchmaking_profile_photos
-                    WHERE user_id=OLD.user_id ORDER BY sort_order, created_at LIMIT 1);
+                    WHERE user_id=OLD.user_id AND media_kind='PHOTO'
+                    ORDER BY sort_order, created_at LIMIT 1);
     END IF;
     RETURN OLD;
 END;
@@ -3689,6 +3711,9 @@ CREATE FUNCTION public.validate_matchmaking_profile() RETURNS trigger
     AS $$
 DECLARE v_owner uuid; v_address_visibility address_visibility;
 BEGIN
+    IF NEW.avatar_key IS NULL THEN
+        NEW.avatar_key := matchmaking_default_avatar(NEW.user_id, NEW.gender_key);
+    END IF;
     IF NEW.status='ACTIVE' AND NOT matchmaking_account_is_adult(NEW.user_id) THEN
         RAISE EXCEPTION 'Matchmaking requires an active account, confirmed date of birth and age 18+' USING ERRCODE='23514';
     END IF;
@@ -3697,11 +3722,6 @@ BEGIN
     END IF;
     IF NEW.status='ACTIVE' AND NOT EXISTS (SELECT 1 FROM matchmaking_preferences pref WHERE pref.user_id=NEW.user_id) THEN
         RAISE EXCEPTION 'Matchmaking preferences must be configured before profile activation' USING ERRCODE='23514';
-    END IF;
-    IF NEW.status='ACTIVE' AND NOT EXISTS (
-        SELECT 1 FROM matchmaking_profile_photos pp JOIN media_objects m ON m.id=pp.media_id
-        WHERE pp.user_id=NEW.user_id AND pp.is_primary AND m.status='READY') THEN
-        RAISE EXCEPTION 'An active matchmaking profile requires a READY primary photo' USING ERRCODE='23514';
     END IF;
     IF NEW.address_id IS NOT NULL THEN
         SELECT visibility,owner_user_id INTO v_address_visibility,v_owner FROM addresses WHERE id=NEW.address_id;
@@ -3732,8 +3752,9 @@ CREATE FUNCTION public.validate_matchmaking_profile_photo() RETURNS trigger
 DECLARE v_owner uuid; v_purpose text;
 BEGIN
     SELECT owner_user_id,purpose INTO v_owner,v_purpose FROM media_objects WHERE id=NEW.media_id;
-    IF v_owner IS DISTINCT FROM NEW.user_id OR v_purpose <> 'MATCHMAKING_PROFILE_PHOTO' THEN
-        RAISE EXCEPTION 'Matchmaking profile photo must be owned by the user and use MATCHMAKING_PROFILE_PHOTO purpose' USING ERRCODE='23514';
+    IF v_owner IS DISTINCT FROM NEW.user_id
+       OR v_purpose IS DISTINCT FROM 'MATCHMAKING_PROFILE_' || NEW.media_kind THEN
+        RAISE EXCEPTION 'Matchmaking profile media must be owned by the user and match its kind' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
 END;
@@ -6783,7 +6804,7 @@ CREATE TABLE public.direct_conversations (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT ck_direct_conversations_context_id_v10_15 CHECK ((((context_type = 'GENERAL'::text) AND (context_id IS NULL)) OR ((context_type <> 'GENERAL'::text) AND (context_id IS NOT NULL)))),
-    CONSTRAINT ck_direct_conversations_context_type_v10_15 CHECK ((context_type = ANY (ARRAY['GENERAL'::text, 'PROPERTY_LISTING'::text, 'VEHICLE_LISTING'::text, 'BUSINESS_PROFILE'::text, 'EVENT'::text, 'JOB_LISTING'::text, 'SPARE_BAG_CONTACT'::text, 'SERVICE_REQUEST'::text, 'COMMUNITY_HELP_POST'::text, 'SHOP'::text, 'SHOP_PRODUCT'::text, 'SHOP_ORDER'::text, 'SPARE_BAG_SENDER_REQUEST'::text, 'SPARE_BAG_TRAVELLER_JOURNEY'::text, 'AD_CAMPAIGN'::text]))),
+    CONSTRAINT ck_direct_conversations_context_type_v10_15 CHECK ((context_type = ANY (ARRAY['GENERAL'::text, 'PROPERTY_LISTING'::text, 'VEHICLE_LISTING'::text, 'BUSINESS_PROFILE'::text, 'EVENT'::text, 'JOB_LISTING'::text, 'SPARE_BAG_CONTACT'::text, 'SERVICE_REQUEST'::text, 'COMMUNITY_HELP_POST'::text, 'SHOP'::text, 'SHOP_PRODUCT'::text, 'SHOP_ORDER'::text, 'SPARE_BAG_SENDER_REQUEST'::text, 'SPARE_BAG_TRAVELLER_JOURNEY'::text, 'AD_CAMPAIGN'::text, 'MATCHMAKING_MATCH'::text]))),
     CONSTRAINT direct_conversations_check1 CHECK ((COALESCE(('B:'::text || (participant_a_business_account_id)::text), ('U:'::text || (participant_a_id)::text)) < COALESCE(('B:'::text || (participant_b_business_account_id)::text), ('U:'::text || (participant_b_id)::text)))),
     CONSTRAINT direct_conversations_last_message_seq_check CHECK ((last_message_seq >= 0))
 );
@@ -6807,7 +6828,7 @@ COMMENT ON COLUMN public.direct_conversations.participant_b_business_account_id 
 -- Name: COLUMN direct_conversations.context_type; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.direct_conversations.context_type IS 'GENERAL, PROPERTY_LISTING, VEHICLE_LISTING, BUSINESS_PROFILE, EVENT, JOB_LISTING, SPARE_BAG_CONTACT, SERVICE_REQUEST, COMMUNITY_HELP_POST, SHOP, SHOP_PRODUCT or SHOP_ORDER. Matchmaking uses GENERAL.';
+COMMENT ON COLUMN public.direct_conversations.context_type IS 'GENERAL, PROPERTY_LISTING, VEHICLE_LISTING, BUSINESS_PROFILE, EVENT, JOB_LISTING, SPARE_BAG_CONTACT, SERVICE_REQUEST, COMMUNITY_HELP_POST, SHOP, SHOP_PRODUCT, SHOP_ORDER or MATCHMAKING_MATCH. A match has its own thread (context_id = matchmaking_match_id), apart from any personal thread of the same two members.';
 
 
 --
@@ -8699,6 +8720,29 @@ CREATE TABLE public.marketplace_webhook_events (
 
 
 --
+-- Name: matchmaking_avatars; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.matchmaking_avatars (
+    avatar_key text NOT NULL,
+    label text NOT NULL,
+    gender_key text,
+    sort_order integer DEFAULT 0 NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT matchmaking_avatars_avatar_key_check CHECK ((avatar_key ~ '^[a-z0-9-]{1,40}$'::text)),
+    CONSTRAINT matchmaking_avatars_label_check CHECK (((length(TRIM(BOTH FROM label)) >= 1) AND (length(TRIM(BOTH FROM label)) <= 80)))
+);
+
+
+--
+-- Name: TABLE matchmaking_avatars; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.matchmaking_avatars IS 'Platform avatars for dating profiles. Artwork: classpath matchmaking/avatars/{avatar_key}.png. Deactivate rather than delete; profiles keep the key.';
+
+
+--
 -- Name: matchmaking_genders; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -8741,6 +8785,34 @@ CREATE TABLE public.matchmaking_matches (
 --
 
 COMMENT ON COLUMN public.matchmaking_matches.system_close_reason IS 'Set when the system (not a participant) closed the match because a participant became ineligible (ELIGIBILITY) or inactive (ACCOUNT). Such matches are restored to MATCHED when both sides are eligible again. closed_by is NULL for system closures.';
+
+
+--
+-- Name: matchmaking_photo_reveals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.matchmaking_photo_reveals (
+    match_id uuid NOT NULL,
+    status text NOT NULL,
+    requested_by uuid NOT NULL,
+    requested_at timestamp with time zone DEFAULT now() NOT NULL,
+    responded_at timestamp with time zone,
+    locked_until timestamp with time zone,
+    hidden_by uuid,
+    hidden_at timestamp with time zone,
+    cooldown_user_id uuid,
+    cooldown_until timestamp with time zone,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_matchmaking_photo_reveals_accepted CHECK (((status <> 'ACCEPTED'::text) OR ((responded_at IS NOT NULL) AND (locked_until IS NOT NULL)))),
+    CONSTRAINT matchmaking_photo_reveals_status_check CHECK ((status = ANY (ARRAY['REQUESTED'::text, 'ACCEPTED'::text, 'DECLINED'::text, 'CANCELLED'::text, 'HIDDEN'::text])))
+);
+
+
+--
+-- Name: TABLE matchmaking_photo_reveals; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.matchmaking_photo_reveals IS 'Match-level photo reveal, one row per match. ACCEPTED shows both members each other''s photos while the match is MATCHED; neither can hide before locked_until.';
 
 
 --
@@ -8828,7 +8900,10 @@ CREATE TABLE public.matchmaking_profile_photos (
     sort_order integer DEFAULT 0 NOT NULL,
     is_primary boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    media_kind text DEFAULT 'PHOTO'::text NOT NULL,
+    CONSTRAINT ck_matchmaking_profile_photos_primary_is_photo CHECK (((NOT is_primary) OR (media_kind = 'PHOTO'::text))),
+    CONSTRAINT matchmaking_profile_photos_media_kind_check CHECK ((media_kind = ANY (ARRAY['PHOTO'::text, 'VIDEO'::text])))
 );
 
 
@@ -8872,14 +8947,18 @@ CREATE TABLE public.matchmaking_profiles (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     visibility_scope public.visibility_scope DEFAULT 'COUNTRY'::public.visibility_scope NOT NULL,
     community_id uuid,
-    blur_photos_until_match boolean DEFAULT true NOT NULL,
-    hide_name_until_match boolean DEFAULT true NOT NULL,
     matchmaking_visibility text DEFAULT 'OWN_COMMUNITY'::text NOT NULL,
     suspension_reason text,
+    avatar_key text NOT NULL,
+    bio text,
+    photos_public boolean DEFAULT false NOT NULL,
+    show_real_name boolean DEFAULT false NOT NULL,
+    show_city boolean DEFAULT true NOT NULL,
     CONSTRAINT ck_matchmaking_profiles_suspension_reason CHECK (((status = 'SUSPENDED'::public.matchmaking_profile_status) = (suspension_reason IS NOT NULL))),
     CONSTRAINT ck_matchmaking_visibility_scope_v10 CHECK ((((visibility_scope = 'COMMUNITY'::public.visibility_scope) AND (community_id IS NOT NULL)) OR ((visibility_scope = ANY (ARRAY['COUNTRY'::public.visibility_scope, 'SELECTED_COMMUNITIES'::public.visibility_scope])) AND (community_id IS NULL)))),
     CONSTRAINT matchmaking_profiles_activity_level_check CHECK (((activity_level IS NULL) OR (activity_level = ANY (ARRAY['LOW'::text, 'MODERATE'::text, 'HIGH'::text, 'VERY_HIGH'::text, 'PREFER_NOT_TO_SAY'::text])))),
     CONSTRAINT matchmaking_profiles_anonymous_alias_check CHECK (((length(TRIM(BOTH FROM anonymous_alias)) >= 1) AND (length(TRIM(BOTH FROM anonymous_alias)) <= 80))),
+    CONSTRAINT matchmaking_profiles_bio_check CHECK (((bio IS NULL) OR (length(bio) <= 500))),
     CONSTRAINT matchmaking_profiles_drinking_check CHECK (((drinking IS NULL) OR (drinking = ANY (ARRAY['NO'::text, 'OCCASIONALLY'::text, 'YES'::text, 'PREFER_NOT_TO_SAY'::text])))),
     CONSTRAINT matchmaking_profiles_education_level_check CHECK (((education_level IS NULL) OR (education_level = ANY (ARRAY['SECONDARY'::text, 'VOCATIONAL'::text, 'UNDERGRADUATE'::text, 'POSTGRADUATE'::text, 'DOCTORATE'::text, 'OTHER'::text, 'PREFER_NOT_TO_SAY'::text])))),
     CONSTRAINT matchmaking_profiles_height_cm_check CHECK (((height_cm IS NULL) OR ((height_cm >= 80) AND (height_cm <= 250)))),
@@ -8896,6 +8975,13 @@ CREATE TABLE public.matchmaking_profiles (
 
 
 --
+-- Name: COLUMN matchmaking_profiles.anonymous_alias; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.matchmaking_profiles.anonymous_alias IS 'Nickname shown everywhere in dating unless show_real_name is on.';
+
+
+--
 -- Name: COLUMN matchmaking_profiles.matchmaking_visibility; Type: COMMENT; Schema: public; Owner: -
 --
 
@@ -8907,6 +8993,13 @@ COMMENT ON COLUMN public.matchmaking_profiles.matchmaking_visibility IS 'Control
 --
 
 COMMENT ON COLUMN public.matchmaking_profiles.suspension_reason IS 'Why the profile is SUSPENDED (required iff status=SUSPENDED). ELIGIBILITY/ACCOUNT are system suspensions restored to PAUSED automatically once matchmaking_account_is_adult() holds again; MODERATION is never auto-restored.';
+
+
+--
+-- Name: COLUMN matchmaking_profiles.photos_public; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.matchmaking_profiles.photos_public IS 'Public reveal: photos and videos are visible to everyone who can see the profile.';
 
 
 --
@@ -9005,7 +9098,7 @@ CREATE TABLE public.media_objects (
     deleted_at timestamp with time zone,
     CONSTRAINT media_objects_duration_ms_check CHECK (((duration_ms IS NULL) OR (duration_ms >= 0))),
     CONSTRAINT media_objects_height_px_check CHECK (((height_px IS NULL) OR (height_px > 0))),
-    CONSTRAINT media_objects_purpose_check CHECK ((purpose = ANY (ARRAY['AVATAR'::text, 'FEED_IMAGE'::text, 'FEED_VIDEO'::text, 'FEED_AUDIO'::text, 'BUSINESS'::text, 'EVENT'::text, 'JOB'::text, 'MATCHMAKING_PROFILE_PHOTO'::text, 'MATCHMAKING_PROFILE_BLURRED'::text, 'CHAT_ATTACHMENT'::text, 'SPARE_BAG_LISTING'::text, 'SPARE_BAG_SENDER'::text, 'SPARE_BAG_TRAVELLER'::text, 'SHOP'::text, 'PRODUCT'::text, 'AD_CREATIVE'::text, 'TICKET'::text, 'MODERATION_EVIDENCE'::text, 'DOCUMENT'::text, 'OTHER'::text, 'PROPERTY'::text, 'VEHICLE'::text, 'SERVICE_REQUEST'::text, 'MESSAGE_AUDIO'::text, 'MESSAGE_IMAGE'::text, 'MESSAGE_DOCUMENT'::text]))),
+    CONSTRAINT media_objects_purpose_check CHECK ((purpose = ANY (ARRAY['AVATAR'::text, 'FEED_IMAGE'::text, 'FEED_VIDEO'::text, 'FEED_AUDIO'::text, 'BUSINESS'::text, 'EVENT'::text, 'JOB'::text, 'MATCHMAKING_PROFILE_PHOTO'::text, 'MATCHMAKING_PROFILE_BLURRED'::text, 'MATCHMAKING_PROFILE_VIDEO'::text, 'CHAT_ATTACHMENT'::text, 'SPARE_BAG_LISTING'::text, 'SPARE_BAG_SENDER'::text, 'SPARE_BAG_TRAVELLER'::text, 'SHOP'::text, 'PRODUCT'::text, 'AD_CREATIVE'::text, 'TICKET'::text, 'MODERATION_EVIDENCE'::text, 'DOCUMENT'::text, 'OTHER'::text, 'PROPERTY'::text, 'VEHICLE'::text, 'SERVICE_REQUEST'::text, 'MESSAGE_AUDIO'::text, 'MESSAGE_IMAGE'::text, 'MESSAGE_DOCUMENT'::text]))),
     CONSTRAINT media_objects_size_bytes_check CHECK (((size_bytes IS NULL) OR (size_bytes >= 0))),
     CONSTRAINT media_objects_width_px_check CHECK (((width_px IS NULL) OR (width_px > 0)))
 );
@@ -14964,6 +15057,14 @@ ALTER TABLE ONLY public.marketplace_webhook_events
 
 
 --
+-- Name: matchmaking_avatars matchmaking_avatars_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_avatars
+    ADD CONSTRAINT matchmaking_avatars_pkey PRIMARY KEY (avatar_key);
+
+
+--
 -- Name: matchmaking_genders matchmaking_genders_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -14985,6 +15086,14 @@ ALTER TABLE ONLY public.matchmaking_matches
 
 ALTER TABLE ONLY public.matchmaking_matches
     ADD CONSTRAINT matchmaking_matches_user_a_id_user_b_id_key UNIQUE (user_a_id, user_b_id);
+
+
+--
+-- Name: matchmaking_photo_reveals matchmaking_photo_reveals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_photo_reveals
+    ADD CONSTRAINT matchmaking_photo_reveals_pkey PRIMARY KEY (match_id);
 
 
 --
@@ -26361,6 +26470,14 @@ ALTER TABLE ONLY public.marketplace_sellers
 
 
 --
+-- Name: matchmaking_avatars matchmaking_avatars_gender_key_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_avatars
+    ADD CONSTRAINT matchmaking_avatars_gender_key_fkey FOREIGN KEY (gender_key) REFERENCES public.matchmaking_genders(gender_key) ON DELETE RESTRICT;
+
+
+--
 -- Name: matchmaking_matches matchmaking_matches_closed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -26382,6 +26499,38 @@ ALTER TABLE ONLY public.matchmaking_matches
 
 ALTER TABLE ONLY public.matchmaking_matches
     ADD CONSTRAINT matchmaking_matches_user_b_id_fkey FOREIGN KEY (user_b_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: matchmaking_photo_reveals matchmaking_photo_reveals_cooldown_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_photo_reveals
+    ADD CONSTRAINT matchmaking_photo_reveals_cooldown_user_id_fkey FOREIGN KEY (cooldown_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: matchmaking_photo_reveals matchmaking_photo_reveals_hidden_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_photo_reveals
+    ADD CONSTRAINT matchmaking_photo_reveals_hidden_by_fkey FOREIGN KEY (hidden_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: matchmaking_photo_reveals matchmaking_photo_reveals_match_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_photo_reveals
+    ADD CONSTRAINT matchmaking_photo_reveals_match_id_fkey FOREIGN KEY (match_id) REFERENCES public.matchmaking_matches(id) ON DELETE CASCADE;
+
+
+--
+-- Name: matchmaking_photo_reveals matchmaking_photo_reveals_requested_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_photo_reveals
+    ADD CONSTRAINT matchmaking_photo_reveals_requested_by_fkey FOREIGN KEY (requested_by) REFERENCES public.users(id) ON DELETE CASCADE;
 
 
 --
@@ -26478,6 +26627,14 @@ ALTER TABLE ONLY public.matchmaking_profile_photos
 
 ALTER TABLE ONLY public.matchmaking_profiles
     ADD CONSTRAINT matchmaking_profiles_address_id_fkey FOREIGN KEY (address_id) REFERENCES public.addresses(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: matchmaking_profiles matchmaking_profiles_avatar_key_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_profiles
+    ADD CONSTRAINT matchmaking_profiles_avatar_key_fkey FOREIGN KEY (avatar_key) REFERENCES public.matchmaking_avatars(avatar_key) ON DELETE RESTRICT;
 
 
 --

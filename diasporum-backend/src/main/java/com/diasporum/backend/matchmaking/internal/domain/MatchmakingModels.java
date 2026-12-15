@@ -12,8 +12,10 @@ public final class MatchmakingModels {
 
     /**
      * Profile write command. Photos are managed through the dedicated photo
-     * endpoints, never through this record. {@code blurPhotosUntilMatch} /
-     * {@code hideNameUntilMatch} are the user-controlled privacy switches.
+     * endpoints, never through this record. {@code anonymousAlias} is the
+     * nickname. {@code photosPublic}, {@code showRealName} and {@code showCity}
+     * are the privacy switches; they and {@code avatarKey} keep their stored
+     * value when null.
      */
     public record ProfileCommand(String genderKey, UUID addressId,
             UUID nationalityCountryId, UUID religionId, String educationLevel,
@@ -21,8 +23,8 @@ public final class MatchmakingModels {
             Boolean hasChildren, String wantsChildren, String smoking, String drinking,
             String activityLevel, Integer heightCm, String marriageTimeline,
             Boolean longDistanceRelationship, String religionImportance,
-            Boolean willingToRelocate, Boolean blurPhotosUntilMatch,
-            Boolean hideNameUntilMatch, String anonymousAlias, String status) {
+            Boolean willingToRelocate, String anonymousAlias, String avatarKey, String bio,
+            Boolean photosPublic, Boolean showRealName, Boolean showCity, String status) {
     }
 
     public record ProfileView(UUID userId, String genderKey, UUID addressId,
@@ -31,8 +33,8 @@ public final class MatchmakingModels {
             Boolean hasChildren, String wantsChildren, String smoking, String drinking,
             String activityLevel, Integer heightCm, String marriageTimeline,
             Boolean longDistanceRelationship, String religionImportance,
-            Boolean willingToRelocate, Boolean blurPhotosUntilMatch,
-            Boolean hideNameUntilMatch, String anonymousAlias,
+            Boolean willingToRelocate, String anonymousAlias, String avatarKey, String bio,
+            boolean photosPublic, boolean showRealName, boolean showCity,
             String verificationStatus, String status, Instant activatedAt,
             Instant lastActiveAt, Instant createdAt, Instant updatedAt,
             List<ProfilePhotoView> photos, int maxProfilePhotos) {
@@ -44,19 +46,24 @@ public final class MatchmakingModels {
                     maritalStatus, hasChildren, wantsChildren, smoking, drinking,
                     activityLevel, heightCm, marriageTimeline,
                     longDistanceRelationship, religionImportance, willingToRelocate,
-                    blurPhotosUntilMatch, hideNameUntilMatch, anonymousAlias,
+                    anonymousAlias, avatarKey, bio, photosPublic, showRealName, showCity,
                     verificationStatus, status, activatedAt, lastActiveAt, createdAt,
                     updatedAt, photos, maxProfilePhotos);
         }
     }
 
-    /** One owned gallery photo. {@code url} is a presigned original rendition. */
-    public record ProfilePhotoView(UUID id, UUID mediaId, int sortOrder,
-            boolean isPrimary, String url) {
+    /** Gallery item kinds. Only a PHOTO can be the primary item. */
+    public static final String PHOTO = "PHOTO";
+    public static final String VIDEO = "VIDEO";
+
+    /** One owned gallery item. {@code url} is a presigned original rendition. */
+    public record ProfilePhotoView(UUID id, UUID mediaId, String kind, int sortOrder,
+            boolean isPrimary, String url, Long durationMs) {
     }
 
-    /** Photo collection plus the configured upload limit. */
-    public record ProfilePhotoListView(List<ProfilePhotoView> photos, int maxPhotos) {
+    /** The gallery plus the configured upload limits. */
+    public record ProfilePhotoListView(List<ProfilePhotoView> photos, int maxPhotos,
+            int maxVideos, long maxVideoDurationMs, boolean photosPublic) {
     }
 
     /** Gender is implicit (automatic opposite-gender discovery).
@@ -87,55 +94,64 @@ public final class MatchmakingModels {
      * Never serialised — the visibility service resolves the authorised view.
      */
     public record PublicProfileRow(UUID userId, String displayName, String anonymousAlias,
-            boolean hideNameUntilMatch, boolean blurPhotosUntilMatch,
+            String avatarKey, boolean showRealName, boolean photosPublic,
             String genderKey, Integer age, UUID nationalityCountryId, UUID religionId,
             String educationLevel, String occupation, String relationshipIntention,
             String maritalStatus, Boolean hasChildren, String wantsChildren,
             String smoking, String drinking, String activityLevel, Integer heightCm,
             String marriageTimeline, Boolean longDistanceRelationship,
             String religionImportance, Boolean willingToRelocate,
-            String verificationStatus, String bio, String publicLocation,
+            String verificationStatus, String bio, String city, String country,
             List<String> interests, List<String> languages) {
     }
 
-    /** Internal photo row (original media id only — resolved per viewer). */
-    public record ProfilePhotoRow(UUID id, UUID mediaId, int sortOrder,
+    /** Internal gallery row (original media id only — resolved per viewer). */
+    public record ProfilePhotoRow(UUID id, UUID mediaId, String kind, int sortOrder,
             boolean isPrimary, UUID userId) {
     }
 
-    /** Authorised photo rendition for one viewer relationship. */
-    public record PublicPhotoView(String url, boolean isPrimary, int sortOrder,
-            String rendition) {
+    /** A gallery item the viewer is allowed to see. */
+    public record PublicPhotoView(String url, String kind, boolean isPrimary, int sortOrder,
+            Long durationMs) {
     }
 
-    public record PublicProfileView(UUID userId, String displayName, String photoUrl,
-            List<PublicPhotoView> photos, boolean nameRevealed,
+    /**
+     * A dating profile as one viewer may see it. {@code displayName} is the
+     * nickname unless {@code nameRevealed}. While photos are hidden
+     * {@code photoUrl} is null, {@code photos} is empty and {@code hasHiddenPhotos}
+     * tells whether there is anything to reveal; clients show the avatar.
+     */
+    public record PublicProfileView(UUID userId, String displayName, String avatarKey,
+            String photoUrl, List<PublicPhotoView> photos, boolean hasHiddenPhotos,
+            boolean nameRevealed,
             String genderKey, Integer age, UUID nationalityCountryId, UUID religionId,
             String educationLevel, String occupation, String relationshipIntention,
             String maritalStatus, Boolean hasChildren, String wantsChildren,
             String smoking, String drinking, String activityLevel, Integer heightCm,
             String marriageTimeline, Boolean longDistanceRelationship,
             String religionImportance, Boolean willingToRelocate,
-            String verificationStatus, String bio, String publicLocation,
+            String verificationStatus, String bio, String city, String country,
             List<String> interests, List<String> languages, String communityName) {
 
         /** Same profile naming the dating community the viewer found it in. */
         public PublicProfileView withCommunity(String name) {
-            return new PublicProfileView(userId, displayName, photoUrl, photos, nameRevealed, genderKey,
+            return new PublicProfileView(userId, displayName, avatarKey, photoUrl, photos,
+                    hasHiddenPhotos, nameRevealed, genderKey,
                     age, nationalityCountryId, religionId, educationLevel, occupation,
                     relationshipIntention, maritalStatus, hasChildren, wantsChildren, smoking,
                     drinking, activityLevel, heightCm, marriageTimeline, longDistanceRelationship,
-                    religionImportance, willingToRelocate, verificationStatus, bio, publicLocation,
+                    religionImportance, willingToRelocate, verificationStatus, bio, city, country,
                     interests, languages, name);
         }
 
         /** Same profile with a different identifier (e.g. the viewer's candidate handle). */
         public PublicProfileView withUserId(UUID id) {
-            return new PublicProfileView(id, displayName, photoUrl, photos, nameRevealed, genderKey,
+            return new PublicProfileView(id, displayName, avatarKey, photoUrl, photos,
+                    hasHiddenPhotos, nameRevealed, genderKey,
                     age, nationalityCountryId, religionId, educationLevel, occupation,
                     relationshipIntention, maritalStatus, hasChildren, wantsChildren, smoking,
                     drinking, activityLevel, heightCm, marriageTimeline, longDistanceRelationship,
-                    religionImportance, willingToRelocate, verificationStatus, bio, publicLocation,
+                    religionImportance, willingToRelocate, verificationStatus, bio, city, country,
                     interests, languages, communityName);
         }
     }
@@ -152,7 +168,31 @@ public final class MatchmakingModels {
     }
 
     public record MatchView(UUID id, String status, PublicProfileView other,
-            Instant matchedAt, Instant closedAt, UUID conversationId) {
+            Instant matchedAt, Instant closedAt, UUID conversationId, RevealView reveal) {
+    }
+
+    /** Stored match-level reveal state; one row per match. */
+    public record RevealRow(UUID matchId, String status, UUID requestedBy, Instant requestedAt,
+            Instant respondedAt, Instant lockedUntil, UUID cooldownUserId, Instant cooldownUntil) {
+    }
+
+    /**
+     * The match-level photo reveal as one member sees it.
+     *
+     * @param state           NONE, REQUEST_SENT, REQUEST_RECEIVED or REVEALED
+     * @param requestedAt     when the open request was sent
+     * @param revealedAt      when both galleries opened
+     * @param lockedUntil     until when neither member can hide again (REVEALED only)
+     * @param canHide         REVEALED and the lock has passed
+     * @param canRequest      NONE and nothing stands in the way; otherwise see {@code blockedBy}
+     * @param blockedBy       PHOTOS_ALREADY_VISIBLE, OWN_PHOTO_REQUIRED, COOLDOWN or null
+     * @param nextRequestAt   when the COOLDOWN ends
+     * @param lockSeconds     the lock a new reveal would get, for explaining it beforehand
+     * @param ownPhotosPublic the viewer already shows their photos to everyone
+     */
+    public record RevealView(String state, Instant requestedAt, Instant revealedAt,
+            Instant lockedUntil, boolean canHide, boolean canRequest, String blockedBy,
+            Instant nextRequestAt, long lockSeconds, boolean ownPhotosPublic) {
     }
 
     public record SwipeRow(UUID swiperUserId, UUID targetUserId, String action,
@@ -185,6 +225,29 @@ public final class MatchmakingModels {
     public record ReferenceOption(String id, String label) {
     }
 
+    /** A platform avatar; its image is {@code /api/v1/matchmaking/avatars/{key}.png}. */
+    public record AvatarOption(String key, String label, String genderKey) {
+    }
+
+    /**
+     * Discovery picker choices. Countries are where the member's related
+     * communities are based, home first.
+     */
+    public record DiscoveryOptionsView(List<DiscoveryCountry> countries,
+            List<DiscoveryCommunity> communities) {
+    }
+
+    public record DiscoveryCountry(UUID id, String name, String flagEmoji, boolean home) {
+    }
+
+    /**
+     * A community sharing the member's origin or residence country.
+     * {@code state} is DATING (they date there), JOINED (member, dating off) or
+     * NOT_JOINED.
+     */
+    public record DiscoveryCommunity(UUID id, String name, UUID countryId, String state) {
+    }
+
     public record PrivateAddressOption(String id, String label, String countryId) {
     }
 
@@ -192,10 +255,10 @@ public final class MatchmakingModels {
             List<ReferenceOption> religions, List<ReferenceOption> countries,
             List<ReferenceOption> languages, List<PrivateAddressOption> addresses,
             java.util.Map<String, List<ReferenceOption>> profileOptions,
-            int maxProfilePhotos) {
+            int maxProfilePhotos, List<AvatarOption> avatars) {
         public ReferenceDataView(List<ReferenceOption> genders, List<ReferenceOption> religions,
                 List<ReferenceOption> countries, List<ReferenceOption> languages, List<PrivateAddressOption> addresses) {
-            this(genders, religions, countries, languages, addresses, java.util.Map.of(), 0);
+            this(genders, religions, countries, languages, addresses, java.util.Map.of(), 0, List.of());
         }
     }
 

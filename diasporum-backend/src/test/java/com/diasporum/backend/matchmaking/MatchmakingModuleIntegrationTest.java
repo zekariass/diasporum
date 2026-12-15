@@ -24,6 +24,7 @@ import com.diasporum.backend.matchmaking.internal.application.DiscoveryService;
 import com.diasporum.backend.matchmaking.internal.application.MatchService;
 import com.diasporum.backend.matchmaking.internal.application.MatchmakingPhotoService;
 import com.diasporum.backend.matchmaking.internal.application.MatchmakingProfileService;
+import com.diasporum.backend.matchmaking.internal.application.PhotoRevealService;
 import com.diasporum.backend.matchmaking.internal.application.PreferenceService;
 import com.diasporum.backend.matchmaking.internal.application.RecordSwipeService;
 import com.diasporum.backend.matchmaking.internal.application.RewindSwipeService;
@@ -123,6 +124,7 @@ class MatchmakingModuleIntegrationTest {
     @Autowired CancelLikeService cancelLikes;
     @Autowired RewindSwipeService rewinds;
     @Autowired MatchService matches;
+    @Autowired PhotoRevealService reveals;
     @Autowired com.diasporum.backend.matchmaking.internal.application.CandidateHandles handles;
     @Autowired UnmatchService unmatches;
     @Autowired MessagingService messagingService;
@@ -186,7 +188,7 @@ class MatchmakingModuleIntegrationTest {
         profiles.save(userId, profile(gender, "ACTIVE"));
     }
 
-    /** READY original in the gallery — activation requires a primary photo. */
+    /** READY photo in the gallery. Hidden from others unless the member reveals it. */
     private UUID seedPhoto(UUID userId) {
         UUID media = UUID.randomUUID();
         String key = "mm-test/" + media + ".png";
@@ -204,14 +206,15 @@ class MatchmakingModuleIntegrationTest {
     }
 
     private static ProfileCommand profile(String gender, String status) {
-        return profile(gender, false, false, status);
+        return profile(gender, null, null, null, status);
     }
 
-    private static ProfileCommand profile(String gender, boolean blurPhotos,
-            boolean hideName, String status) {
+    private static ProfileCommand profile(String gender, String avatarKey, Boolean photosPublic,
+            Boolean showRealName, String status) {
         return new ProfileCommand(gender, null, null, null, null, null, null, null,
                 false, "UNSURE", "NO", "NO", "MODERATE", 170, null, false,
-                "NOT_IMPORTANT", false, blurPhotos, hideName, "Member", status);
+                "NOT_IMPORTANT", false, "Nick " + gender.charAt(0), avatarKey, null, photosPublic,
+                showRealName, null, status);
     }
 
     private static byte[] testPng() throws Exception {
@@ -248,9 +251,7 @@ class MatchmakingModuleIntegrationTest {
         assertThrows(ResponseStatusException.class,
                 () -> profiles.save(u1, profile("FEMALE", "ACTIVE")));
         preferences.replace(u1, preference());
-        assertThrows(ResponseStatusException.class,
-                () -> profiles.save(u1, profile("FEMALE", "ACTIVE")));
-        seedPhoto(u1);
+        // A photo is optional: the avatar stands in for it.
         profiles.save(u1, profile("FEMALE", "ACTIVE"));
         assertEquals("ACTIVE", profiles.profile(u1).status());
         profiles.save(u1, profile("FEMALE", "PAUSED"));
@@ -277,15 +278,15 @@ class MatchmakingModuleIntegrationTest {
         activate(u2, "MALE");
         activate(u3, "FEMALE");
         // Automatic opposite-gender discovery — u1 only ever sees MALE profiles.
-        var all = discovery.discover(u1, null, 20).items();
+        var all = discovery.discover(u1, null, null, null, 20).items();
         assertEquals(1, all.size());
         assertEquals(u2, all.get(0).userId());
-        var page = discovery.discover(u1, null, 1);
+        var page = discovery.discover(u1, null, null, null, 1);
         assertEquals(1, page.items().size());
         assertNull(page.nextCursor());
 
         preferences.replace(u1, preference());
-        var compatible = discovery.discover(u1, null, 1);
+        var compatible = discovery.discover(u1, null, null, null, 1);
         assertEquals(1, compatible.items().size());
         assertEquals(u2, compatible.items().get(0).userId());
 
@@ -299,75 +300,318 @@ class MatchmakingModuleIntegrationTest {
                 .andExpect(jsonPath("$.items[0].photos").isArray());
     }
 
+    private String chatPhoto(UUID viewer, UUID conversation) {
+        return messagingService.conversations(viewer, null, 20, false).items().stream()
+                .filter(c -> c.id().equals(conversation)).findFirst().orElseThrow()
+                .other().avatarUrl();
+    }
+
+    private static void assertCode(String code, org.junit.jupiter.api.function.Executable call) {
+        assertEquals(code, assertThrows(ResponseStatusException.class, call).getReason());
+    }
+
+    private String revealState(UUID viewer, UUID matchId) {
+        return matches.detail(viewer, matchId).reveal().state();
+    }
+
+    private void endRevealLock(UUID matchId) {
+        jdbc.update("UPDATE matchmaking_photo_reveals SET locked_until=now()-interval '1 minute'"
+                + " WHERE match_id=?", matchId);
+    }
+
     @Test
-    void blurredPhotosRevealPrimaryOnIncomingLikeAndGalleryOnMatch() throws Exception {
-        profiles.save(u1, profile("FEMALE", true, true, "DRAFT"));
-        UUID first = seedPhoto(u1);
-        UUID second = seedPhoto(u1);
-        preferences.replace(u1, preference());
-        profiles.save(u1, profile("FEMALE", true, true, "ACTIVE"));
+    void avatarAndNicknameStandInForPhotosAndNameUntilTheMemberOptsIn() throws Exception {
+        activate(u1, "FEMALE");
         activate(u2, "MALE");
-        profiles.save(u2, profile("MALE", true, true, "ACTIVE"));
+        jdbc.update("UPDATE profiles SET display_name='Real Name' WHERE id=?", u1);
 
-        // Derivative is generated eagerly at attach, owned by the same user,
-        // under a deterministic key derived from the source — never the source
-        // key itself.
-        String originalKey = jdbc.queryForObject(
-                "SELECT object_key FROM media_objects WHERE id=?", String.class, first);
-        String blurredKey = "derivatives/" + UUID.nameUUIDFromBytes(
-                ("MATCHMAKING_PROFILE_BLURRED:" + originalKey)
-                        .getBytes(java.nio.charset.StandardCharsets.UTF_8)) + ".jpg";
-        assertNotNull(jdbc.queryForObject(
-                "SELECT id FROM media_objects WHERE object_key=?"
-                        + " AND purpose='MATCHMAKING_PROFILE_BLURRED' AND owner_user_id=?",
-                UUID.class, blurredKey, u1));
-        assertFalse(blurredKey.contains(originalKey));
-        assertNotNull(javax.imageio.ImageIO.read(
-                new java.io.ByteArrayInputStream(storage.get(blurredKey).orElseThrow())));
-
-        // Discovery: blurred renditions + alias — originals never exposed.
+        // Nothing chosen: a platform avatar is assigned and everything stays private.
         var card = discovery.profile(u2, u1);
-        assertEquals("Member", card.displayName());
+        assertNotNull(card.avatarKey());
+        assertEquals("Nick F", card.displayName());
         assertFalse(card.nameRevealed());
-        assertEquals("https://r2.test/get/" + blurredKey, card.photoUrl());
-        assertEquals(2, card.photos().size());
-        assertTrue(card.photos().stream().allMatch(p -> "BLURRED".equals(p.rendition())));
-        assertTrue(card.photos().stream().allMatch(p -> p.url() != null
-                && !p.url().contains(originalKey)));
+        assertNull(card.photoUrl());
+        assertTrue(card.photos().isEmpty());
+        assertTrue(card.hasHiddenPhotos());
 
-        // Incoming LIKE reveals ONLY the primary photo — the rest stay blurred
-        // and the hidden name stays behind the alias.
-        swipes.record(u1, u2, "LIKE");
-        var incoming = discovery.receivedLikes(u2, null, 20).items().getFirst();
-        assertEquals("Member", incoming.displayName());
-        assertEquals("https://r2.test/get/" + originalKey, incoming.photoUrl());
-        assertEquals("ORIGINAL", incoming.photos().stream()
-                .filter(p -> p.isPrimary()).findFirst().orElseThrow().rendition());
-        assertEquals("BLURRED", incoming.photos().stream()
-                .filter(p -> !p.isPrimary()).findFirst().orElseThrow().rendition());
-        // The sender gains nothing in return — u2 has protected settings.
-        var sentView = discovery.profile(u1, u2);
-        assertEquals("Member", sentView.displayName());
-        assertTrue(sentView.photos().stream().allMatch(p -> "BLURRED".equals(p.rendition())));
+        profiles.save(u1, profile("FEMALE", "braids", null, null, "ACTIVE"));
+        assertEquals("braids", discovery.profile(u2, u1).avatarKey());
+        assertCode("INVALID_MATCHMAKING_AVATAR",
+                () -> profiles.save(u1, profile("FEMALE", "no-such-avatar", null, null, "ACTIVE")));
 
-        // Mutual match: full name + gallery originals for both directions.
-        swipes.record(u2, u1, "LIKE");
-        var matchedView = discovery.profile(u2, u1);
-        assertTrue(matchedView.nameRevealed());
-        assertTrue(matchedView.photos().stream()
-                .allMatch(p -> "ORIGINAL".equals(p.rendition())
-                        && p.url().contains("mm-test/")));
+        // Public reveal shows the gallery to everyone; the name is a separate choice.
+        profiles.save(u1, profile("FEMALE", null, true, null, "ACTIVE"));
+        card = discovery.profile(u2, u1);
+        assertEquals("braids", card.avatarKey(), "a missing field keeps the stored value");
+        assertNotNull(card.photoUrl());
+        assertEquals(1, card.photos().size());
+        assertFalse(card.hasHiddenPhotos());
+        assertEquals("Nick F", card.displayName());
+        profiles.save(u1, profile("FEMALE", null, null, true, "ACTIVE"));
+        assertEquals("Real Name", discovery.profile(u2, u1).displayName());
 
-        // Blur off: originals are served during normal discovery, before any
-        // relationship exists.
-        profiles.save(u3, profile("FEMALE", false, false, "DRAFT"));
-        UUID third = seedPhoto(u3);
-        preferences.replace(u3, preference());
-        profiles.save(u3, profile("FEMALE", false, false, "ACTIVE"));
-        String thirdKey = jdbc.queryForObject(
-                "SELECT object_key FROM media_objects WHERE id=?", String.class, third);
-        var visible = discovery.profile(u2, u3);
-        assertEquals("https://r2.test/get/" + thirdKey, visible.photoUrl());
+        // Artwork needs no session; unknown keys do not reach the file system.
+        mvc.perform(get("/api/v1/matchmaking/avatars/braids.png"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_PNG));
+        mvc.perform(get("/api/v1/matchmaking/avatars/nope.png")).andExpect(status().isNotFound());
+        for (String key : jdbc.queryForList("SELECT avatar_key FROM matchmaking_avatars", String.class)) {
+            mvc.perform(get("/api/v1/matchmaking/avatars/{key}.png", key)).andExpect(status().isOk());
+        }
+    }
+
+    @Test
+    void publicRevealNeedsAPhotoAndEndsWithTheLastOne() {
+        profiles.save(u1, profile("FEMALE", "DRAFT"));
+        assertCode("MATCHMAKING_PHOTO_REQUIRED",
+                () -> profiles.save(u1, profile("FEMALE", null, true, null, "DRAFT")));
+        seedPhoto(u1);
+        assertTrue(profiles.save(u1, profile("FEMALE", null, true, null, "DRAFT")).photosPublic());
+        photoService.delete(u1, photoService.photos(u1).photos().getFirst().id());
+        // A photo added later must not become public without a new decision.
+        assertFalse(profiles.profile(u1).photosPublic());
+    }
+
+    @Test
+    void matchRevealIsMutualLockedAndReversibleOnlyAfterTheLock() throws Exception {
+        UUID matchId = matchPair();
+        // Matching alone reveals neither photos nor names.
+        var before = matches.detail(u1, matchId);
+        assertNull(before.other().photoUrl());
+        assertEquals("Nick M", before.other().displayName());
+        assertEquals("NONE", before.reveal().state());
+        assertTrue(before.reveal().canRequest());
+        assertEquals(24 * 3600, before.reveal().lockSeconds());
+
+        reveals.request(u1, matchId);
+        reveals.request(u1, matchId); // a retry changes nothing
+        assertEquals("REQUEST_SENT", revealState(u1, matchId));
+        assertEquals("REQUEST_RECEIVED", revealState(u2, matchId));
+        assertNull(matches.detail(u1, matchId).other().photoUrl(), "asking reveals nothing");
+        assertNull(matches.detail(u2, matchId).other().photoUrl());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM notifications WHERE"
+                + " recipient_user_id=? AND type='MATCHMAKING_REVEAL_REQUEST'", Integer.class, u2));
+        assertCode("MATCHMAKING_REVEAL_NOT_REQUESTED", () -> reveals.accept(u1, matchId));
+
+        mvc.perform(post("/api/v1/matchmaking/matches/{id}/reveal/accept", matchId)
+                        .with(authentication(auth(u2))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reveal.state").value("REVEALED"))
+                .andExpect(jsonPath("$.reveal.canHide").value(false))
+                .andExpect(jsonPath("$.other.userId").value(handles.toHandle(u2, u1).toString()))
+                .andExpect(jsonPath("$.other.photoUrl").isNotEmpty());
+        assertNotNull(matches.detail(u1, matchId).other().photoUrl());
+        assertEquals("Nick M", matches.detail(u1, matchId).other().displayName(),
+                "photos do not bring the name with them");
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM notifications WHERE"
+                + " recipient_user_id=? AND type='MATCHMAKING_REVEAL_ACCEPTED'", Integer.class, u1));
+
+        // Neither member can take it back within the lock.
+        assertCode("MATCHMAKING_REVEAL_LOCKED", () -> reveals.hide(u1, matchId));
+        assertCode("MATCHMAKING_REVEAL_LOCKED", () -> reveals.hide(u2, matchId));
+
+        endRevealLock(matchId);
+        assertTrue(matches.detail(u2, matchId).reveal().canHide());
+        reveals.hide(u2, matchId);
+        assertNull(matches.detail(u1, matchId).other().photoUrl());
+        assertNull(matches.detail(u2, matchId).other().photoUrl());
+        // The member it was hidden from waits; the one who hid may offer again.
+        assertEquals("COOLDOWN", matches.detail(u1, matchId).reveal().blockedBy());
+        assertNotNull(matches.detail(u1, matchId).reveal().nextRequestAt());
+        assertCode("MATCHMAKING_REVEAL_COOLDOWN", () -> reveals.request(u1, matchId));
+        reveals.request(u2, matchId);
+        reveals.request(u1, matchId); // both asked: that is an agreement
+        assertEquals("REVEALED", revealState(u2, matchId));
+    }
+
+    @Test
+    void matchRevealRequestCanBeDeclinedCancelledAndNeedsPhotosOnBothSides() {
+        UUID matchId = matchPair();
+        reveals.request(u1, matchId);
+        reveals.cancel(u1, matchId);
+        assertEquals("NONE", revealState(u2, matchId));
+        reveals.request(u1, matchId); // cancelling costs nothing
+        reveals.decline(u2, matchId);
+        assertCode("MATCHMAKING_REVEAL_COOLDOWN", () -> reveals.request(u1, matchId));
+        assertTrue(matches.detail(u2, matchId).reveal().canRequest());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM notifications WHERE"
+                + " type::text LIKE 'MATCHMAKING_REVEAL%' AND recipient_user_id=?", Integer.class, u1),
+                "a refusal is not announced");
+
+        photoService.delete(u2, photoService.photos(u2).photos().getFirst().id());
+        assertEquals("OWN_PHOTO_REQUIRED", matches.detail(u2, matchId).reveal().blockedBy());
+        assertCode("MATCHMAKING_PHOTO_REQUIRED", () -> reveals.request(u2, matchId));
+        jdbc.update("UPDATE matchmaking_photo_reveals SET cooldown_until=now()-interval '1 minute'"
+                + " WHERE match_id=?", matchId);
+        reveals.request(u1, matchId);
+        assertCode("MATCHMAKING_PHOTO_REQUIRED", () -> reveals.accept(u2, matchId));
+        seedPhoto(u2);
+        reveals.accept(u2, matchId);
+        assertEquals("REVEALED", revealState(u1, matchId));
+
+        assertCode("MATCHMAKING_MATCH_NOT_FOUND", () -> reveals.request(u3, matchId));
+    }
+
+    @Test
+    void matchRevealIsUnnecessaryWhilePhotosArePublicAndEndsWithTheMatch() {
+        UUID matchId = matchPair();
+        profiles.save(u2, profile("MALE", null, true, null, "ACTIVE"));
+        var fromPrivateSide = matches.detail(u1, matchId);
+        assertNotNull(fromPrivateSide.other().photoUrl());
+        assertEquals("PHOTOS_ALREADY_VISIBLE", fromPrivateSide.reveal().blockedBy());
+        assertCode("MATCHMAKING_PHOTOS_ALREADY_VISIBLE", () -> reveals.request(u1, matchId));
+
+        // u1 is still private, so u2 may ask.
+        reveals.request(u2, matchId);
+        reveals.accept(u1, matchId);
+        assertNotNull(matches.detail(u2, matchId).other().photoUrl());
+
+        // The lock binds hiding, never leaving: unmatching ends the reveal at once.
+        unmatches.unmatch(u1, matchId, null);
+        assertNull(matches.detail(u2, matchId).reveal());
+        assertNull(matches.detail(u2, matchId).other().photoUrl());
+        assertCode("MATCHMAKING_MATCH_NOT_ACTIVE", () -> reveals.hide(u1, matchId));
+    }
+
+    @Test
+    void matchChatKeepsTheNicknameAndStaysApartFromAPersonalThread() throws Exception {
+        jdbc.update("UPDATE profiles SET display_name='Real Name' WHERE id=?", u2);
+        UUID personal = messaging.ensureAcceptedGeneralConversation(u1, u2);
+        messagingService.sendMessage(u2, personal, "hello neighbour", null, null);
+
+        UUID matchId = matchPair();
+        UUID chat = matches.detail(u1, matchId).conversationId();
+        assertNotEquals(personal, chat);
+        messagingService.sendMessage(u2, chat, "hello match", null, null);
+
+        String handle = handles.toHandle(u1, u2).toString();
+        for (String path : List.of("", "/" + chat, "/" + chat + "/messages")) {
+            String body = mvc.perform(get("/api/v1/conversations" + path)
+                            .param("mailbox", "DATING").with(authentication(auth(u1))))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertTrue(body.contains(handle), path);
+            assertTrue(body.contains("Nick M"), path);
+            assertFalse(body.contains(u2.toString()), path);
+            assertFalse(body.contains("Real Name"), path);
+        }
+        assertEquals("Nick M", jdbc.queryForObject("SELECT title FROM notifications WHERE"
+                + " type='DM_MESSAGE' AND recipient_user_id=? AND target_id=?", String.class, u1, chat));
+
+        // The photo appears in the chat only once both agreed.
+        assertNull(chatPhoto(u1, chat));
+        reveals.request(u1, matchId);
+        reveals.accept(u2, matchId);
+        assertNotNull(chatPhoto(u1, chat));
+
+        // Unmatching closes the dating thread and leaves the personal one alone.
+        unmatches.unmatch(u2, matchId, null);
+        assertThrows(ResponseStatusException.class,
+                () -> messagingService.sendMessage(u1, chat, "still there?", null, null));
+        messagingService.sendMessage(u1, personal, "hi", null, null);
+    }
+
+    @Test
+    void videosJoinTheGalleryWithinLimitsAndNeverBecomePrimary() {
+        profiles.save(u1, profile("FEMALE", "DRAFT"));
+        UUID clip = video(u1, 12_000);
+        photoService.add(u1, clip);
+        var only = photoService.photos(u1).photos().getFirst();
+        assertEquals("VIDEO", only.kind());
+        assertFalse(only.isPrimary());
+        assertCode("MATCHMAKING_PRIMARY_MUST_BE_PHOTO", () -> photoService.setPrimary(u1, only.id()));
+        // A video alone has no still to show, so it does not count as a photo.
+        assertCode("MATCHMAKING_PHOTO_REQUIRED",
+                () -> profiles.save(u1, profile("FEMALE", null, true, null, "DRAFT")));
+
+        UUID tooLong = video(u1, 31_000);
+        assertCode("MATCHMAKING_VIDEO_TOO_LONG", () -> photoService.add(u1, tooLong));
+        photoService.add(u1, video(u1, 30_000));
+        UUID third = video(u1, 5_000);
+        assertCode("MATCHMAKING_VIDEO_LIMIT_REACHED", () -> photoService.add(u1, third));
+
+        seedPhoto(u1);
+        seedPhoto(u1);
+        var gallery = photoService.photos(u1);
+        assertEquals(4, gallery.photos().size());
+        var primary = gallery.photos().stream().filter(p -> p.isPrimary()).findFirst().orElseThrow();
+        assertEquals("PHOTO", primary.kind());
+        // Losing the primary promotes the next photo, not an earlier video.
+        assertEquals("PHOTO", photoService.delete(u1, primary.id()).photos().stream()
+                .filter(p -> p.isPrimary()).findFirst().orElseThrow().kind());
+    }
+
+    private UUID video(UUID owner, long durationMs) {
+        UUID media = UUID.randomUUID();
+        jdbc.update("INSERT INTO media_objects(id,owner_user_id,bucket_name,object_key,purpose,"
+                + "mime_type,status,duration_ms,uploaded_at) VALUES(?,?,'test-bucket',?,"
+                + "'MATCHMAKING_PROFILE_VIDEO','video/mp4','READY',?,now())",
+                media, owner, "mm-test/" + media + ".mp4", durationMs);
+        return media;
+    }
+
+    @Test
+    void discoveryFiltersByCountryAndCommunityAndOffersOnlyRelatedOnes() throws Exception {
+        activate(u1, "FEMALE");
+        activate(u2, "MALE");
+        activate(u3, "MALE");
+        UUID germany = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='DE'", UUID.class);
+        jdbc.update("INSERT INTO countries(name,iso2,iso3) VALUES('Italy','IT','ITA')"
+                + " ON CONFLICT(iso2) DO NOTHING");
+        UUID italy = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='IT'", UUID.class);
+        jdbc.update("INSERT INTO communities(name,slug,origin_country_id,destination_country_id)"
+                + " VALUES('Matchmaking ET in IT','mm-et-in-it',"
+                + "(SELECT id FROM countries WHERE iso2='ET'),?) ON CONFLICT(slug) DO NOTHING", italy);
+        UUID home = communityService.activeCommunityId(u1).orElseThrow();
+        UUID italian = jdbc.queryForObject("SELECT id FROM communities WHERE slug='mm-et-in-it'",
+                UUID.class);
+
+        assertEquals("NOT_JOINED", communityState(italian));
+        assertEquals("DATING", communityState(home));
+        assertCode("NOT_A_MEMBER", () -> discovery.discover(u1, null, italian, null, 20));
+        communityService.join(u1, italian);
+        communityService.join(u3, italian);
+        assertEquals("JOINED", communityState(italian));
+        assertCode("MATCHMAKING_COMMUNITY_NOT_SELECTED",
+                () -> discovery.discover(u1, null, italian, null, 20));
+
+        var both = new PreferenceCommand(18, 110, null, false, "ANY", "ANY",
+                List.of(), List.of(), List.of(home, italian));
+        preferences.replace(u1, both);
+        preferences.replace(u3, both);
+        assertEquals("DATING", communityState(italian));
+        assertEquals(2, discovery.discover(u1, null, null, null, 20).items().size());
+        var inItalian = discovery.discover(u1, null, italian, null, 20).items();
+        assertEquals(List.of(u3), inItalian.stream().map(p -> p.userId()).toList());
+        assertEquals("Matchmaking ET in IT", inItalian.getFirst().communityName());
+
+        // Country is where the member lives, whichever community they share.
+        jdbc.update("UPDATE profiles SET current_country_id=? WHERE id=?", italy, u3);
+        assertEquals(List.of(u3), discovery.discover(u1, italy, null, null, 20).items().stream()
+                .map(p -> p.userId()).toList());
+        assertEquals(List.of(u2), discovery.discover(u1, germany, null, null, 20).items().stream()
+                .map(p -> p.userId()).toList());
+        assertTrue(discovery.discover(u1, germany, italian, null, 20).items().isEmpty());
+
+        var countries = discovery.options(u1).countries();
+        assertEquals(germany, countries.getFirst().id());
+        assertTrue(countries.getFirst().home());
+        assertTrue(countries.stream().anyMatch(c -> c.id().equals(italy)));
+        mvc.perform(get("/api/v1/matchmaking/discover").param("countryId", italy.toString())
+                        .param("communityId", italian.toString()).with(authentication(auth(u1))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1));
+
+        // Paging works and its cursor does not carry anyone's user id.
+        var first = discovery.discover(u1, null, null, null, 1);
+        var second = discovery.discover(u1, null, null, first.nextCursor(), 1);
+        assertNotEquals(first.items().getFirst().userId(), second.items().getFirst().userId());
+        assertNull(second.nextCursor());
+        assertNotEquals(first.items().getFirst().userId().toString(), first.nextCursor());
+    }
+
+    private String communityState(UUID community) {
+        return discovery.options(u1).communities().stream().filter(c -> c.id().equals(community))
+                .findFirst().orElseThrow().state();
     }
 
     @Test
@@ -721,7 +965,7 @@ class MatchmakingModuleIntegrationTest {
         assertEquals(1, count("matchmaking_swipe_history"));
         assertEquals(u2, discovery.sentLikes(u1, null, 20).items().getFirst().userId());
         cancelLikes.cancel(u1, u2);
-        assertEquals(u2, discovery.discover(u1, null, 20).items().getFirst().userId());
+        assertEquals(u2, discovery.discover(u1, null, null, null, 20).items().getFirst().userId());
         swipes.record(u1, u2, "PASS");
         rewinds.rewind(u1);
         swipes.record(u1, u2, "LIKE");
@@ -736,15 +980,21 @@ class MatchmakingModuleIntegrationTest {
     void safePreviewAndMissingConfirmationAreEnforcedAcrossReadsAndChat() throws Exception {
         activate(u1, "FEMALE");
         activate(u2, "MALE");
-        jdbc.update("UPDATE profiles SET bio='A real biography',city='Private City' WHERE id=?", u2);
+        jdbc.update("UPDATE profiles SET bio='Find me at my shop',city='Private City' WHERE id=?", u2);
+        jdbc.update("UPDATE matchmaking_profiles SET bio='Likes hiking',show_city=false WHERE user_id=?", u2);
+        // The preview is what other members get: dating bio only, no hidden city or photo.
         var preview = discovery.preview(u2);
-        assertEquals("A real biography", preview.bio());
-        assertTrue(preview.publicLocation() == null || !preview.publicLocation().contains("Private City"));
-        assertNotNull(preview.photoUrl());
+        assertEquals("Likes hiking", preview.bio());
+        assertNull(preview.city());
+        assertEquals("Germany", preview.country());
+        assertNull(preview.photoUrl());
+        assertTrue(preview.hasHiddenPhotos());
+        jdbc.update("UPDATE matchmaking_profiles SET show_city=true WHERE user_id=?", u2);
+        assertEquals("Private City", discovery.preview(u2).city());
         swipes.record(u1, u2, "LIKE");
         var matched = swipes.record(u2, u1, "LIKE");
         jdbc.update("UPDATE profiles SET age_eligibility_confirmed_at=NULL WHERE id=?", u2);
-        for (String path : List.of("profile", "profile/preview", "preferences", "discover", "matches", "reference-data")) {
+        for (String path : List.of("profile", "profile/preview", "preferences", "discover", "discovery-options", "matches", "reference-data")) {
             mvc.perform(get("/api/v1/matchmaking/" + path).with(authentication(auth(u2))))
                     .andExpect(status().isForbidden());
         }
@@ -805,7 +1055,7 @@ class MatchmakingModuleIntegrationTest {
             communityService.setActiveCommunity(user, extended);
         }
 
-        var discovered = discovery.discover(u1, null, 20).items().stream()
+        var discovered = discovery.discover(u1, null, null, null, 20).items().stream()
                 .map(item -> item.userId()).toList();
         assertEquals(3, discovered.size());
         assertTrue(discovered.containsAll(List.of(u2, u3, passTarget)));
@@ -880,30 +1130,30 @@ class MatchmakingModuleIntegrationTest {
         communityService.join(u2, second);
 
         // Nothing selected: both are in their active community only.
-        var before = discovery.discover(u1, null, 20).items();
+        var before = discovery.discover(u1, null, null, null, 20).items();
         assertEquals(1, before.size());
         assertNotNull(before.get(0).communityName());
 
         // u2 dates only in the second community, so the home community no longer shows them,
         // although u2 is still a member of it, and u2 no longer sees u1 there either.
         preferences.replace(u2, preferenceIn(second));
-        assertTrue(discovery.discover(u1, null, 20).items().isEmpty());
-        assertTrue(discovery.discover(u2, null, 20).items().isEmpty());
+        assertTrue(discovery.discover(u1, null, null, null, 20).items().isEmpty());
+        assertTrue(discovery.discover(u2, null, null, null, 20).items().isEmpty());
         assertEquals("MATCHMAKING_PROFILE_NOT_FOUND", assertThrows(ResponseStatusException.class,
                 () -> swipes.record(u1, u2, "LIKE")).getReason());
 
         // Once u1 picks it too they find each other, and the card names that community.
         preferences.replace(u1, preferenceIn(second));
-        var found = discovery.discover(u1, null, 20).items();
+        var found = discovery.discover(u1, null, null, null, 20).items();
         assertEquals(1, found.size());
         assertEquals("Matchmaking pool in NL", found.get(0).communityName());
-        assertEquals(1, discovery.discover(u2, null, 20).items().size());
+        assertEquals(1, discovery.discover(u2, null, null, null, 20).items().size());
 
         // Leaving the only selected community falls back to the active one.
         jdbc.update("UPDATE community_memberships SET status='LEFT' WHERE community_id=? AND user_id=?",
                 second, u2);
         preferences.replace(u1, preferenceIn(home));
-        assertEquals(1, discovery.discover(u1, null, 20).items().size());
+        assertEquals(1, discovery.discover(u1, null, null, null, 20).items().size());
     }
 
     @Test
@@ -929,12 +1179,12 @@ class MatchmakingModuleIntegrationTest {
         jdbc.update("UPDATE matchmaking_preference_communities SET community_id=? WHERE user_id=?",
                 elsewhere, u2);
         assertTrue(preferences.preferences(u2).communityIds().isEmpty());
-        assertEquals(1, discovery.discover(u1, null, 20).items().size()); // found at home instead
+        assertEquals(1, discovery.discover(u1, null, null, null, 20).items().size()); // found at home instead
 
         // Viewing that community closes dating, and hides the viewer from it.
         communityService.setActiveCommunity(u2, elsewhere);
-        assertThrows(ResponseStatusException.class, () -> discovery.discover(u2, null, 20));
-        assertTrue(discovery.discover(u1, null, 20).items().isEmpty());
+        assertThrows(ResponseStatusException.class, () -> discovery.discover(u2, null, null, null, 20));
+        assertTrue(discovery.discover(u1, null, null, null, 20).items().isEmpty());
     }
 
     private static PreferenceCommand preferenceIn(UUID communityId) {
@@ -1037,6 +1287,7 @@ class MatchmakingModuleIntegrationTest {
         assertEquals(Boolean.TRUE, jdbc.queryForObject("SELECT height_cm IS NULL AND smoking IS NULL"
                 + " AND wants_children IS NULL AND has_children IS NULL AND activity_level IS NULL"
                 + " AND religion_importance IS NULL AND anonymous_alias='Diasporum member'"
+                + " AND bio IS NULL AND NOT photos_public AND NOT show_real_name AND NOT show_city"
                 + " FROM matchmaking_profiles WHERE user_id=?", Boolean.class, u1));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM matchmaking_profile_photos WHERE user_id=?", Integer.class, u1));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM matchmaking_preferences WHERE user_id=?", Integer.class, u1));

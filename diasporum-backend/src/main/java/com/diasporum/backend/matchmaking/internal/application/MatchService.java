@@ -5,6 +5,8 @@ import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.Match
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.MatchRow;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.MatchView;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.Page;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.PublicProfileView;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.RevealRow;
 import com.diasporum.backend.matchmaking.internal.infrastructure.persistence.MatchmakingRepository;
 import com.diasporum.backend.messaging.MessagingApi;
 import com.diasporum.backend.moderation.ModerationApi;
@@ -31,10 +33,13 @@ public class MatchService {
     private final ModerationApi moderation;
     private final SocialApi social;
     private final IdentityApi identity;
+    private final PhotoRevealService reveals;
 
     public MatchService(MatchmakingRepository repository, MatchmakingAccess access,
             MatchmakingProfileVisibilityService visibility, MessagingApi messaging,
-            ModerationApi moderation, SocialApi social, IdentityApi identity) {
+            ModerationApi moderation, SocialApi social, IdentityApi identity,
+            PhotoRevealService reveals) {
+        this.reveals = reveals;
         this.repository = repository;
         this.access = access;
         this.visibility = visibility;
@@ -44,7 +49,7 @@ public class MatchService {
         this.identity = identity;
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
     public Page<MatchView> matches(UUID actor, String cursor, int size) {
         access.requireAdult(actor);
         int limit = MatchmakingSupport.limit(size);
@@ -60,9 +65,11 @@ public class MatchService {
         }
         var resolved = visibility.resolveAll(actor,
                 rows.stream().map(MatchPageRow::other).toList());
+        var revealRows = repository.reveals(rows.stream().map(row -> row.match().id()).toList());
         var views = new java.util.ArrayList<MatchView>(rows.size());
         for (int i = 0; i < rows.size(); i++) {
-            views.add(view(rows.get(i).match(), resolved.get(i)));
+            MatchRow match = rows.get(i).match();
+            views.add(view(actor, match, resolved.get(i), revealRows.get(match.id())));
         }
         return new Page<>(views, next);
     }
@@ -88,7 +95,7 @@ public class MatchService {
         var resolved = visibility.resolve(actor,
                 repository.publicProfile(other).orElseThrow(
                         () -> MatchmakingSupport.notFound("MATCHMAKING_MATCH_NOT_FOUND")));
-        return view(match, resolved);
+        return view(actor, match, resolved, repository.reveal(matchId).orElse(null));
     }
 
     @Transactional
@@ -125,7 +132,7 @@ public class MatchService {
     }
 
     /**
-     * Users the caller blocked from Dating. Only the anonymous alias is returned and
+     * Users the caller blocked from Dating. Only the nickname is returned and
      * {@code id} is the viewer's candidate handle, so the list cannot unmask anyone.
      */
     @Transactional(readOnly = true)
@@ -153,10 +160,10 @@ public class MatchService {
         social.unblock(actor, target);
     }
 
-    private MatchView view(MatchRow match,
-            com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.PublicProfileView other) {
+    private MatchView view(UUID viewer, MatchRow match, PublicProfileView other, RevealRow reveal) {
         return new MatchView(match.id(), match.status(), other,
                 match.matchedAt(), match.closedAt(),
-                "MATCHED".equals(match.status()) ? messaging.conversationIdForMatch(match.id()).orElse(null) : null);
+                "MATCHED".equals(match.status()) ? messaging.conversationIdForMatch(match.id()).orElse(null) : null,
+                reveals.view(viewer, match, reveal));
     }
 }

@@ -27,6 +27,7 @@ import { ActionSheet } from "@/shared/components/social/action-sheet";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { profileRequestFrom } from "../components/profile-form";
+import { photosPublicHint, PRIVACY_COPY, type PrivacyChoices } from "../components/privacy-toggles";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { isMissingResource, matchmakingError } from "../services/matchmaking-errors";
 import {
@@ -139,13 +140,13 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
     );
   };
 
-  const savePrivacy = async (changes: { hideNameUntilMatch?: boolean; blurPhotosUntilMatch?: boolean }) => {
+  const savePrivacy = async (changes: Partial<PrivacyChoices>) => {
     if (!profile || !references) return;
     const before = profile;
     setProfile({ ...profile, ...changes });
     setError(null);
     try {
-      await api.saveProfile({ ...profileRequestFrom(before, references), ...changes });
+      setProfile(await api.saveProfile({ ...profileRequestFrom(before, references), ...changes }));
     } catch (cause) {
       setProfile(before);
       setError(matchmakingError(cause, "Could not change that privacy setting."));
@@ -197,6 +198,7 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
     }
   };
 
+  const hasPhoto = !!profile?.photos.some((item) => item.kind === "PHOTO");
   const goBack = () => (onBack ? onBack() : safeBackOrHome());
   const seeing = profile?.genderKey === "MALE"
     ? "You discover women, and women discover you."
@@ -264,13 +266,21 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
             </View>
 
             <ThemedText style={[TextStyles.overline, styles.heading]} themeColor="textSecondary">PRIVACY</ThemedText>
-            <SettingsRow icon="person-outline" title="Hide name until match"
-              subtitle={profile?.anonymousAlias ? `Shown as “${profile.anonymousAlias}”` : undefined}
-              trailing={<Toggle value={!!profile?.hideNameUntilMatch} disabled={!profile}
-                onValueChange={(v) => void savePrivacy({ hideNameUntilMatch: v })} accessibilityLabel="Hide name until match" />} />
-            <SettingsRow icon="eye-off-outline" title="Blur photos until match"
-              trailing={<Toggle value={!!profile?.blurPhotosUntilMatch} disabled={!profile}
-                onValueChange={(v) => void savePrivacy({ blurPhotosUntilMatch: v })} accessibilityLabel="Blur photos until match" />} />
+            <SettingsRow icon="images-outline" title={PRIVACY_COPY.photosPublic.label}
+              subtitle={photosPublicHint(!!profile?.photosPublic, hasPhoto)}
+              trailing={<Toggle value={!!profile?.photosPublic} disabled={!profile || !hasPhoto}
+                onValueChange={(v) => void savePrivacy({ photosPublic: v })} accessibilityLabel={PRIVACY_COPY.photosPublic.label} />} />
+            <SettingsRow icon="person-outline" title={PRIVACY_COPY.showRealName.label}
+              subtitle={profile?.showRealName ? PRIVACY_COPY.showRealName.on : `You appear as “${profile?.anonymousAlias ?? "your nickname"}”.`}
+              trailing={<Toggle value={!!profile?.showRealName} disabled={!profile}
+                onValueChange={(v) => void savePrivacy({ showRealName: v })} accessibilityLabel={PRIVACY_COPY.showRealName.label} />} />
+            <SettingsRow icon="business-outline" title={PRIVACY_COPY.showCity.label}
+              subtitle={PRIVACY_COPY.showCity[profile?.showCity ? "on" : "off"]}
+              trailing={<Toggle value={!!profile?.showCity} disabled={!profile}
+                onValueChange={(v) => void savePrivacy({ showCity: v })} accessibilityLabel={PRIVACY_COPY.showCity.label} />} />
+            <SettingsRow icon="happy-outline" title="Avatar, nickname and bio"
+              onPress={() => router.push("/(app)/matchmaking/edit-profile?tab=identity" as never)} />
+            <ThemedText style={[TextStyles.overline, styles.heading]} themeColor="textSecondary">WHO YOU SEE</ThemedText>
             <SettingsRow icon="location-outline" title="Maximum distance"
               value={preferences.maxDistanceKm === null ? "Any" : `${preferences.maxDistanceKm} km`}
               onPress={() => openPicker("distance")} />

@@ -7,21 +7,28 @@ export type MatchmakingStatus =
 export type SwipeAction = "LIKE" | "PASS";
 export type SwipeStatus = "ACTIVE" | "WITHDRAWN" | "REWOUND";
 export type MatchStatus = "MATCHED" | "UNMATCHED" | "CLOSED" | "BLOCKED";
-export type PhotoRendition = "ORIGINAL" | "BLURRED";
+export type ProfileMediaKind = "PHOTO" | "VIDEO";
 
-/** One owned gallery photo; `url` is the presigned original rendition. */
+/** One owned gallery item; `url` is presigned. */
 export interface MatchmakingProfilePhoto {
   id: string;
   mediaId: string;
+  kind: ProfileMediaKind;
   sortOrder: number;
   isPrimary: boolean;
   url: string | null;
+  /** Videos only. */
+  durationMs: number | null;
 }
 
-/** Photo collection plus the backend-configured upload limit. */
+/** Photos and videos plus the backend-configured limits for each. */
 export interface MatchmakingPhotoList {
   photos: MatchmakingProfilePhoto[];
   maxPhotos: number;
+  maxVideos: number;
+  maxVideoDurationMs: number;
+  /** Switched off by the server when the last photo is removed. */
+  photosPublic: boolean;
 }
 
 export interface MatchmakingProfile {
@@ -44,9 +51,16 @@ export interface MatchmakingProfile {
   longDistanceRelationship: boolean | null;
   religionImportance: string | null;
   willingToRelocate: boolean | null;
-  blurPhotosUntilMatch: boolean;
-  hideNameUntilMatch: boolean;
+  /** Everyone in Dating may see the photos; off means the avatar is shown. */
+  photosPublic: boolean;
+  /** Show the account name instead of the nickname. */
+  showRealName: boolean;
+  showCity: boolean;
+  /** The dating nickname. */
   anonymousAlias: string;
+  avatarKey: string | null;
+  /** Dating-only bio, separate from the main Diasporum profile. */
+  bio: string | null;
   verificationStatus:
     | "NOT_VERIFIED"
     | "PENDING"
@@ -79,7 +93,6 @@ export type MatchmakingProfileRequest = Omit<
 > & { status: "DRAFT" | "ACTIVE" | "PAUSED" };
 
 export interface SharedProfileDraft {
-  bio: string;
   city: string;
   currentCountryId: string | null;
   interestIds: string[];
@@ -109,26 +122,32 @@ export type MatchmakingPreferencesRequest = Omit<
 >;
 
 /**
- * One authorised photo rendition for the requesting viewer. `url` is
- * presigned against the specific permitted rendition only — the client
- * never decides which rendition it may see.
+ * One photo or video this viewer may see. The server leaves hidden media out
+ * entirely, so the client never receives a URL it must not show.
  */
 export interface PublicPhoto {
   url: string | null;
+  kind: ProfileMediaKind;
   isPrimary: boolean;
   sortOrder: number;
-  rendition: PhotoRendition;
+  durationMs: number | null;
 }
 
 export interface PublicMatchmakingProfile {
   bio?: string | null;
-  publicLocation?: string | null;
+  city?: string | null;
+  country?: string | null;
   interests?: string[];
   languages?: string[];
+  /** A per-viewer handle, never the account id. */
   userId: string;
+  /** The nickname unless `nameRevealed`. */
   displayName: string;
+  avatarKey: string | null;
   photoUrl: string | null;
   photos: PublicPhoto[];
+  /** The member has photos this viewer may not see yet. */
+  hasHiddenPhotos: boolean;
   nameRevealed: boolean;
   genderKey: string;
   age: number | null;
@@ -161,6 +180,34 @@ export interface PublicMatchmakingProfile {
   communityName?: string | null;
 }
 
+export type RevealState =
+  | "NONE"
+  | "REQUEST_SENT"
+  | "REQUEST_RECEIVED"
+  | "REVEALED";
+
+/** Why asking for a reveal is not possible right now. */
+export type RevealBlock =
+  | "PHOTOS_ALREADY_VISIBLE"
+  | "OWN_PHOTO_REQUIRED"
+  | "COOLDOWN";
+
+/** The private photo reveal between two matched people, seen by one of them. */
+export interface RevealView {
+  state: RevealState;
+  requestedAt: string | null;
+  revealedAt: string | null;
+  /** Neither person can hide the photos again before this time. */
+  lockedUntil: string | null;
+  canHide: boolean;
+  canRequest: boolean;
+  blockedBy: RevealBlock | null;
+  nextRequestAt: string | null;
+  /** The configured lock, for explaining the rule before it starts. */
+  lockSeconds: number;
+  ownPhotosPublic: boolean;
+}
+
 export interface MatchView {
   id: string;
   status: MatchStatus;
@@ -168,6 +215,8 @@ export interface MatchView {
   matchedAt: string;
   closedAt: string | null;
   conversationId: string | null;
+  /** Null once the match has ended. */
+  reveal: RevealView | null;
 }
 
 export interface SwipeResult {
@@ -214,6 +263,41 @@ export interface ReferenceOption {
   label: string;
 }
 
+/** A platform avatar shown while photos are private. */
+export interface AvatarOption {
+  key: string;
+  label: string;
+  genderKey: string | null;
+}
+
+export interface DiscoveryCountry {
+  id: string;
+  name: string;
+  flagEmoji: string | null;
+  home: boolean;
+}
+
+/** DATING: already dating there. JOINED: a member, dating off. */
+export type DiscoveryCommunityState = "DATING" | "JOINED" | "NOT_JOINED";
+
+export interface DiscoveryCommunity {
+  id: string;
+  name: string;
+  countryId: string;
+  state: DiscoveryCommunityState;
+}
+
+/** Choices for the country and community pickers above discovery. */
+export interface DiscoveryOptions {
+  countries: DiscoveryCountry[];
+  communities: DiscoveryCommunity[];
+}
+
+export interface DiscoveryFilter {
+  countryId?: string | null;
+  communityId?: string | null;
+}
+
 export interface PrivateAddressOption extends ReferenceOption {
   countryId: string;
 }
@@ -226,6 +310,7 @@ export interface MatchmakingReferenceData {
   addresses: PrivateAddressOption[];
   profileOptions?: Record<string, ReferenceOption[]>;
   maxProfilePhotos: number;
+  avatars?: AvatarOption[];
 }
 
 export interface PrivacySettings {

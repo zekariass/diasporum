@@ -16,7 +16,6 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import {
@@ -40,10 +39,6 @@ import { useSession } from "@/core/session/session-provider";
 import { createMessagingApi } from "@/features/messaging/services/messaging-api";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { useMatchmakingRealtime } from "../hooks/use-matchmaking-realtime";
-import {
-  discoveryModeSnapshot,
-  loadDiscoveryMode,
-} from "../utils/discovery-mode";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { Choice } from "../types/matchmaking-options";
 import type { ReferenceOption } from "../types/matchmaking-types";
@@ -588,7 +583,7 @@ export function SelectField({
   );
 }
 
-const REPORT_REASONS = [
+export const REPORT_REASONS = [
   "SPAM",
   "SCAM",
   "HARASSMENT",
@@ -597,7 +592,10 @@ const REPORT_REASONS = [
   "IMPERSONATION",
   "PRIVACY",
   "OTHER",
-].map((value) => ({ value, label: value.replaceAll("_", " ").toLowerCase() }));
+].map((value) => {
+  const words = value.replaceAll("_", " ").toLowerCase();
+  return { value, label: words.charAt(0).toUpperCase() + words.slice(1) };
+});
 
 export function SafetyActions({
   onReport,
@@ -834,50 +832,12 @@ export function ToggleRow({
         onValueChange={onChange}
         disabled={disabled}
         trackColor={{ false: theme.border, true: theme.primary }}
+        thumbColor={theme.staticWhite}
         accessibilityLabel={label}
       />
     </View>
   );
 }
-
-export function ProfilePhoto({
-  uri,
-  name,
-  size = 88,
-}: {
-  uri: string | null;
-  name: string;
-  size?: number;
-}) {
-  const styles = useThemedStyles(createStyles);
-  const theme = useTheme();
-  const style = { width: size, height: size, borderRadius: size / 2 };
-  if (uri) {
-    return (
-      <Image
-        source={{ uri }}
-        style={style}
-        contentFit="cover"
-        accessibilityLabel={`${name} profile photo`}
-        transition={150}
-      />
-    );
-  }
-  return (
-    <View
-      style={[
-        style,
-        styles.photoPlaceholder,
-        { backgroundColor: theme.primarySurface },
-      ]}
-      accessibilityLabel={`${name} photo hidden`}
-    >
-      <Ionicons name="person" size={size * 0.45} color={theme.primary} />
-    </View>
-  );
-}
-
-export type DiscoveryMode = "swipe" | "browse";
 
 export type DatingSection =
   | "home"
@@ -885,47 +845,6 @@ export type DatingSection =
   | "messages"
   | "likes"
   | "profile";
-
-/** Two stacked cards — the swipe-deck glyph. */
-export function SwipeGlyph({
-  active,
-  activeColor,
-  inactiveColor,
-  inactiveFill,
-}: {
-  active: boolean;
-  activeColor: string;
-  inactiveColor: string;
-  inactiveFill: string;
-}) {
-  const styles = useThemedStyles(createStyles);
-  const stroke = active ? activeColor : inactiveColor;
-  return (
-    <View
-      style={styles.swipeGlyph}
-      accessibilityElementsHidden
-      importantForAccessibility="no"
-    >
-      <View
-        style={[
-          styles.glyphCard,
-          styles.swipeCardBack,
-          { borderColor: stroke },
-        ]}
-      />
-      <View
-        style={[
-          styles.glyphCard,
-          styles.swipeCardFront,
-          {
-            borderColor: stroke,
-            backgroundColor: active ? activeColor : inactiveFill,
-          },
-        ]}
-      />
-    </View>
-  );
-}
 
 /** Overlapping hearts — the matches glyph. */
 export function MatchesGlyph({
@@ -1029,27 +948,16 @@ export function DatingBottomNavigation({
   active = "home",
   onHome,
   onLikes,
-  mode,
 }: {
   active?: DatingSection;
   onHome?: () => void;
   onLikes?: () => void;
-  /** Live discovery view mode; falls back to the persisted mode snapshot. */
-  mode?: DiscoveryMode;
 }) {
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   const scheme = useColorScheme();
   const insets = useSafeAreaInsets();
   const counts = useDatingBadgeCounts();
-  const [storedMode, setStoredMode] = useState<DiscoveryMode>(
-    discoveryModeSnapshot,
-  );
-  useEffect(() => {
-    if (mode !== undefined) return;
-    void loadDiscoveryMode().then(setStoredMode);
-  }, [mode]);
-  const discoverMode = mode ?? storedMode;
   const inactive = scheme === "dark" ? theme.categoryGeneral : theme.text;
   const inactiveFill = scheme === "dark" ? theme.borderDefault : AccentColors.mediaBlack;
   const separator =
@@ -1059,14 +967,11 @@ export function DatingBottomNavigation({
     const color = selected ? theme.primary : inactive;
     switch (key) {
       case "home":
-        return discoverMode === "browse" ? (
-          <Ionicons name="grid-outline" size={23} color={color} />
-        ) : (
-          <SwipeGlyph
-            active={selected}
-            activeColor={theme.primary}
-            inactiveColor={inactive}
-            inactiveFill={inactiveFill}
+        return (
+          <Ionicons
+            name={selected ? "compass" : "compass-outline"}
+            size={24}
+            color={color}
           />
         );
       case "matches":
@@ -1236,34 +1141,6 @@ export function DatingBottomNavigation({
   );
 }
 
-/** Static placeholder cards shown while discovery loads. */
-export function DiscoverySkeleton({ mode }: { mode: DiscoveryMode }) {
-  const styles = useThemedStyles(createStyles);
-  const theme = useTheme();
-  const placeholder = [
-    styles.skeleton,
-    { backgroundColor: theme.backgroundElement },
-  ];
-  if (mode === "swipe") {
-    return (
-      <View style={styles.skeletonDeck}>
-        <View style={[...placeholder, styles.skeletonCard]} />
-      </View>
-    );
-  }
-  return (
-    <View style={styles.skeletonGrid}>
-      {[0, 1, 2].map((row) => (
-        <View key={row} style={styles.skeletonGridRow}>
-          {[0, 1].map((col) => (
-            <View key={col} style={[...placeholder, styles.skeletonGridCard]} />
-          ))}
-        </View>
-      ))}
-    </View>
-  );
-}
-
 export function EmptyState({
   title,
   body,
@@ -1372,7 +1249,6 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   toggleRow: { flexDirection: "row", alignItems: "center", gap: Spacing.three },
   toggleCopy: { flex: 1, gap: 3 },
   toggleLabel: { fontSize: 15, fontWeight: "600" },
-  photoPlaceholder: { alignItems: "center", justifyContent: "center" },
   datingNav: { overflow: "visible" },
   datingNavSeparator: { height: StyleSheet.hairlineWidth },
   datingNavBar: {
@@ -1449,20 +1325,6 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     borderWidth: 1.5,
     borderColor: StaticColors.white,
   },
-  swipeGlyph: { width: 28, height: 24 },
-  glyphCard: {
-    position: "absolute",
-    width: 16,
-    height: 20,
-    borderWidth: 1.6,
-    borderRadius: 4,
-  },
-  swipeCardBack: { right: 2, top: 3, opacity: 0.7 },
-  swipeCardFront: {
-    left: 2,
-    top: 1,
-    transform: [{ rotate: "-12deg" }],
-  },
   matchesGlyph: { width: 34, height: 26 },
   matchesHeartBack: { position: "absolute", left: 0, top: 3, opacity: 0.55 },
   matchesHeartFront: { position: "absolute", right: 0, top: 4 },
@@ -1505,23 +1367,6 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   sheetContent: {
     paddingHorizontal: Spacing.three,
     paddingBottom: Spacing.four,
-  },
-  skeleton: { borderRadius: BorderRadius.lg },
-  skeletonDeck: { flex: 1, padding: Spacing.four },
-  skeletonCard: { flex: 1, borderRadius: BorderRadius.xl, opacity: 0.7 },
-  skeletonGrid: {
-    flex: 1,
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three * 0.3,
-    paddingTop: Spacing.two,
-    paddingBottom: Spacing.four,
-  },
-  skeletonGridRow: { flexDirection: "row", gap: Spacing.two },
-  skeletonGridCard: {
-    flex: 1,
-    aspectRatio: 0.75,
-    borderRadius: 20,
-    opacity: 0.7,
   },
   empty: {
     alignItems: "center",

@@ -13,6 +13,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { safeBack } from '@/core/navigation/safe-back';
 import { Avatar } from '@/features/feed/components/avatar';
+import { ChatRevealStrip } from '@/features/matchmaking/components/chat-reveal-strip';
+import { DatingAvatar } from '@/features/matchmaking/components/dating-avatar';
 
 import { StateView } from '@/shared/components/screen-states';
 
@@ -233,12 +235,17 @@ export default function ConversationScreen() {
       && conversation.pendingRequestDirection === 'OUTGOING' && !sentAnything);
   const otherIsPerson = !!conversation && !conversation.other.business;
   const otherBusiness = !!conversation && conversation.other.business;
+  const matchId = conversation?.other.publicProfileType === 'MATCHMAKING_MATCH'
+    ? conversation.other.publicProfileId : null;
   const selfBusiness = !!conversation && conversation.self.business;
   const openOther = () => {
     if (!conversation) return;
     const { publicProfileType, publicProfileId, userId } = conversation.other;
     if (publicProfileType === 'BUSINESS_LISTING' && publicProfileId) {
       router.push(`/(app)/businesses/${publicProfileId}` as never);
+    } else if (publicProfileType === 'MATCHMAKING_MATCH') {
+      // userId is a dating handle here: never a route to the social profile.
+      if (publicProfileId) router.push(`/(app)/matchmaking/matches/${publicProfileId}` as never);
     } else if (otherIsPerson) {
       router.push(`/(app)/people/${userId}` as never);
     }
@@ -307,6 +314,9 @@ export default function ConversationScreen() {
                 <View style={[styles.headerAvatar, styles.headerAvatarFallback, { backgroundColor: theme.primarySurface }]}>
                   <Ionicons name="storefront-outline" size={18} color={theme.primary} />
                 </View>
+              ) : conversation.other.avatarKey ? (
+                <DatingAvatar photoUrl={conversation.other.avatarUrl} avatarKey={conversation.other.avatarKey}
+                  name={title} size={36} />
               ) : (
                 <Avatar name={title} userId={otherIsPerson ? conversation.other.userId : null} size={36} />
               )}
@@ -328,6 +338,9 @@ export default function ConversationScreen() {
           </View>
         </View>
 
+        {matchId && conversation?.status === 'ACCEPTED' ? (
+          <ChatRevealStrip matchId={matchId} onRevealed={() => void reload()} />
+        ) : null}
         {context ? <ContextCard context={context} kind={conversation ? marketplaceKindOf(conversation) : null} /> : null}
 
         <KeyboardAvoidingView style={styles.flex}

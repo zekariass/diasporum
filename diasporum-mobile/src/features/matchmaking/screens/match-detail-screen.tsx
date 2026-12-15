@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
 import { ErrorState } from "@/shared/components/error-state";
@@ -10,13 +10,16 @@ import { PrimaryButton } from "@/shared/components/primary-button";
 import { MatchedBadge } from "@/shared/components/matched-badge";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { ProfileDetails } from "../components/candidate-profile";
 import {
   SafetyActions,
   ScreenHeader,
   Section,
 } from "../components/matchmaking-ui";
+import { RevealCard } from "../components/reveal-card";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
+import { useMatchmakingRealtime } from "../hooks/use-matchmaking-realtime";
 import { matchmakingError } from "../services/matchmaking-errors";
 import type {
   MatchView,
@@ -40,7 +43,6 @@ export default function MatchDetailScreen() {
   const [confirmUnmatch, setConfirmUnmatch] = useState(false);
 
   const load = useCallback(async () => {
-    setLoading(true);
     setError(null);
     try {
       const [detail, referenceData] = await Promise.all([
@@ -59,6 +61,19 @@ export default function MatchDetailScreen() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [load]);
+  // The other person may answer a photo request, or unmatch, at any moment.
+  const refresh = useCallback(() => {
+    api.match(matchId).then(setMatch).catch(() => {});
+  }, [api, matchId]);
+  useMatchmakingRealtime(refresh);
+  // Back from adding a photo, the request may have become possible.
+  const focusedBefore = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (focusedBefore.current) refresh();
+      focusedBefore.current = true;
+    }, [refresh]),
+  );
 
   const run = async (operation: () => Promise<void>) => {
     if (actingRef.current) return;
@@ -87,17 +102,35 @@ export default function MatchDetailScreen() {
         {loading ? (
           <ActivityIndicator style={styles.loader} color={theme.primary} />
         ) : error && !match ? (
-          <ErrorState message={error} onRetry={() => void load()} />
+          <ErrorState message={error} onRetry={() => {
+            setLoading(true);
+            void load();
+          }} />
         ) : match ? (
           <KeyboardAwareScrollView contentContainerStyle={styles.content}>
-            {!blocked && match.status === "MATCHED" ? <MatchedBadge /> : null}
-            <ThemedText themeColor="textSecondary">
-              {match.status === "MATCHED"
-                ? `Matched ${new Date(match.matchedAt).toLocaleDateString()}`
-                : `Match status: ${match.status}`}
-            </ThemedText>
+            {match.status === "MATCHED" && !blocked ? (
+              <View style={styles.matched}>
+                <MatchedBadge />
+                <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
+                  Since{" "}
+                  {new Date(match.matchedAt).toLocaleDateString(undefined, {
+                    day: "numeric",
+                    month: "short",
+                    year: "numeric",
+                  })}
+                </ThemedText>
+              </View>
+            ) : null}
             {!blocked ? (
-              <ProfileDetails profile={match.other} references={references} />
+              <>
+                <RevealCard match={match} onChange={setMatch} />
+                <ProfileDetails
+                  profile={match.other}
+                  references={references}
+                  showPhotoNote={false}
+                  reload={async () => (await api.match(matchId)).other}
+                />
+              </>
             ) : null}
             {match.status !== "MATCHED" ? (
               <ThemedText themeColor="textSecondary">
@@ -177,6 +210,7 @@ export default function MatchDetailScreen() {
 }
 
 const styles = StyleSheet.create({
+  matched: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
   root: { flex: 1 },
   loader: { marginTop: Spacing.six },
   content: {

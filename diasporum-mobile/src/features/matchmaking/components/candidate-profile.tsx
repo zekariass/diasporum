@@ -10,10 +10,11 @@ import {
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import {
   ACTIVITY_LEVELS,
   EDUCATION,
@@ -29,7 +30,10 @@ import type {
   MatchmakingReferenceData,
   PublicMatchmakingProfile,
 } from "../types/matchmaking-types";
-import { ProfilePhoto } from "./matchmaking-ui";
+import { placeOf } from "../utils/person-meta";
+import { DatingAvatar } from "./dating-avatar";
+import { ProfileMediaViewer, visibleMedia } from "./profile-media-viewer";
+import { VideoThumbnail } from "./video-thumbnail";
 
 const visibleOption = (
   value: string | null,
@@ -37,198 +41,160 @@ const visibleOption = (
 ) =>
   value && value !== "PREFER_NOT_TO_SAY" ? optionLabel(value, options, "") : "";
 
-export function CandidateCard({
+/** Name, age and verified mark, shared by both heroes. */
+function HeroName({
   profile,
-  onPress,
+  color,
+  badgeColor,
 }: {
   profile: PublicMatchmakingProfile;
-  onPress?: () => void;
+  color?: string;
+  badgeColor: string;
 }) {
-  const theme = useTheme();
-  const open =
-    onPress ??
-    (() =>
-      router.push(`/(app)/matchmaking/profile/${profile.userId}` as never));
   return (
-    <Pressable
-      onPress={open}
-      accessibilityRole="button"
-      accessibilityLabel={`View ${profile.displayName}'s Matchmaking profile`}
-      style={({ pressed }) => [
-        styles.card,
-        {
-          backgroundColor: theme.backgroundElement,
-          borderColor: theme.border,
-        },
-        pressed && styles.pressed,
-      ]}
-    >
-      <ProfilePhoto
-        uri={profile.photoUrl}
-        name={profile.displayName}
-        size={88}
-      />
-      <View style={styles.cardBody}>
-        <View style={styles.nameRow}>
-          <ThemedText type="subtitle" numberOfLines={1} style={styles.name}>
-            {profile.displayName}
-            {profile.age ? `, ${profile.age}` : ""}
-          </ThemedText>
-          {profile.verificationStatus === "VERIFIED" ? (
-            <Ionicons
-              name="checkmark-circle"
-              size={19}
-              color={theme.primary}
-              accessibilityLabel="Verified"
-            />
-          ) : null}
-        </View>
-        <ThemedText themeColor="textSecondary" numberOfLines={1}>
-          {optionLabel(
-            profile.relationshipIntention,
-            INTENTIONS,
-            "Relationship intention not specified",
-          )}
-        </ThemedText>
-        {profile.publicLocation ? (
-          <View style={styles.cardLocation}>
-            <Ionicons
-              name="location-outline"
-              size={14}
-              color={theme.textSecondary}
-            />
-            <ThemedText
-              type="small"
-              themeColor="textSecondary"
-              numberOfLines={1}
-            >
-              {profile.publicLocation}
-            </ThemedText>
-          </View>
-        ) : null}
-        {profile.bio ? (
-          <ThemedText type="small" numberOfLines={2} style={styles.cardBio}>
-            {profile.bio}
-          </ThemedText>
-        ) : null}
-      </View>
-      <Ionicons name="chevron-forward" size={20} color={theme.textSecondary} />
-    </Pressable>
+    <View style={styles.nameRow}>
+      <ThemedText style={[styles.heroName, color ? { color } : null]} numberOfLines={1}>
+        {profile.displayName}
+        {profile.age ? `, ${profile.age}` : ""}
+      </ThemedText>
+      {profile.verificationStatus === "VERIFIED" ? (
+        <Ionicons
+          name="checkmark-circle"
+          size={24}
+          color={badgeColor}
+          accessibilityLabel="Verified"
+        />
+      ) : null}
+    </View>
   );
 }
 
+/** The member's avatar and nickname while this viewer may not see photos. */
+function AvatarHero({
+  profile,
+  immersive,
+}: {
+  profile: PublicMatchmakingProfile;
+  immersive: boolean;
+}) {
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const place = placeOf(profile);
+  return (
+    <View
+      style={[
+        styles.avatarHero,
+        { backgroundColor: theme.brandSubtle },
+        immersive
+          ? [styles.heroImmersive, { paddingTop: insets.top + 56 }]
+          : { borderRadius: BorderRadius.xl },
+      ]}
+    >
+      <DatingAvatar
+        avatarKey={profile.avatarKey}
+        name={profile.displayName}
+        size={148}
+        online={profile.online}
+      />
+      <HeroName profile={profile} badgeColor={theme.brand} />
+      {place ? (
+        <View style={styles.heroLocation}>
+          <Ionicons name="location-outline" size={15} color={theme.textSecondary} />
+          <ThemedText style={TextStyles.secondary} themeColor="textSecondary" numberOfLines={1}>
+            {place}
+          </ThemedText>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** The photos and videos this viewer may see, as the server resolved them. */
 export function ProfileHero({
   profile,
   immersive = false,
-  onPress,
+  reload,
 }: {
   profile: PublicMatchmakingProfile;
   immersive?: boolean;
-  onPress?: () => void;
+  /** See ProfileMediaViewer. */
+  reload?: () => Promise<PublicMatchmakingProfile>;
 }) {
   const theme = useTheme();
-  const { width } = useWindowDimensions();
-  const [failedPhotos, setFailedPhotos] = React.useState<string[]>([]);
+  const window = useWindowDimensions();
+  const [containedWidth, setContainedWidth] = React.useState(0);
   const [activePhoto, setActivePhoto] = React.useState(0);
-  const intention = visibleOption(profile.relationshipIntention, INTENTIONS);
-  const heroHeight = Math.min(650, Math.max(470, width * 1.2));
-  // Server-authorised renditions only — the gallery is whatever the backend
-  // resolved for this viewer, so privacy is never decided here.
-  const gallery = (
-    profile.photos?.length
-      ? profile.photos.map((photo) => photo.url)
-      : [profile.photoUrl]
-  ).filter(
-    (url): url is string =>
-      typeof url === "string" && !failedPhotos.includes(url),
-  );
-  const heroWidth = immersive ? width : undefined;
+  const [openIndex, setOpenIndex] = React.useState<number | null>(null);
+  const media = visibleMedia(profile);
+  if (media.length === 0)
+    return <AvatarHero profile={profile} immersive={immersive} />;
 
+  const intention = visibleOption(profile.relationshipIntention, INTENTIONS);
+  const place = placeOf(profile);
+  const heroHeight = Math.min(650, Math.max(470, window.width * 1.2));
+  const pageWidth = immersive ? window.width : containedWidth;
   return (
-    <Pressable
-      onPress={onPress}
-      disabled={!onPress}
-      accessibilityRole={onPress ? "button" : undefined}
-      accessibilityLabel={
-        onPress ? `View ${profile.displayName}'s photo full screen` : undefined
-      }
-      style={({ pressed }) => [
+    <View
+      onLayout={(event) => setContainedWidth(event.nativeEvent.layout.width)}
+      style={[
         styles.heroCard,
         immersive
           ? [styles.heroImmersive, { height: heroHeight }]
           : styles.heroContained,
-        pressed && onPress && styles.heroPressed,
       ]}
     >
-      {gallery.length ? (
-        <ScrollView
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          scrollEnabled={gallery.length > 1}
-          scrollEventThrottle={16}
-          onMomentumScrollEnd={(event) =>
-            setActivePhoto(
-              Math.round(
-                event.nativeEvent.contentOffset.x /
-                  Math.max(1, heroWidth ?? width),
-              ),
-            )
-          }
-          style={styles.heroImage}
-        >
-          {gallery.map((url, index) => (
-            <Image
-              key={url}
-              source={{ uri: url }}
-              style={[
-                styles.heroImage,
-                heroWidth ? { width: heroWidth } : { aspectRatio: 0.8 },
-              ]}
-              contentFit="cover"
-              transition={180}
-              cachePolicy="memory-disk"
-              onError={() =>
-                setFailedPhotos((current) => [...current, url])
-              }
-              accessibilityLabel={`${profile.displayName}'s authorized profile photo ${index + 1}`}
-            />
-          ))}
-        </ScrollView>
-      ) : (
-        <View
-          style={[
-            styles.heroImage,
-            styles.hiddenPhoto,
-            { backgroundColor: theme.primarySurface },
-          ]}
-          accessibilityLabel={`${profile.displayName} photo hidden`}
-        >
-          <View
-            style={[
-              styles.hiddenPhotoIcon,
-              { backgroundColor: theme.backgroundElement },
-            ]}
-          >
-            <Ionicons name="person" size={62} color={theme.primary} />
-          </View>
-          <ThemedText themeColor="textSecondary">Photo kept private</ThemedText>
-        </View>
-      )}
-      {gallery.length > 1 ? (
+      <ScrollView
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        scrollEnabled={media.length > 1}
+        onMomentumScrollEnd={(event) =>
+          setActivePhoto(
+            Math.round(
+              event.nativeEvent.contentOffset.x / Math.max(1, pageWidth),
+            ),
+          )
+        }
+        style={styles.heroImage}
+      >
+        {media.map((item, index) => {
+          const kind = item.kind === "VIDEO" ? "video" : "photo";
+          const label = `${profile.displayName} ${kind} ${index + 1} of ${media.length}`;
+          return (
+            <Pressable
+              key={item.url}
+              onPress={() => setOpenIndex(index)}
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${label}`}
+              style={{ width: pageWidth || window.width, height: "100%" }}
+            >
+              {item.kind === "VIDEO" ? (
+                <VideoThumbnail uri={item.url} label={label} playSize={64} />
+              ) : (
+                <Image
+                  source={{ uri: item.url }}
+                  style={styles.heroImage}
+                  contentFit="cover"
+                  transition={180}
+                  cachePolicy="memory-disk"
+                  accessibilityLabel={label}
+                />
+              )}
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      {media.length > 1 ? (
         <View style={styles.photoDots} pointerEvents="none">
-          {gallery.map((url, index) => (
+          {media.map((item, index) => (
             <View
-              key={url}
+              key={item.url}
               style={[
                 styles.photoDot,
                 index === activePhoto && styles.photoDotActive,
               ]}
             />
           ))}
-          <ThemedText style={styles.photoCounter}>
-            {Math.min(activePhoto + 1, gallery.length)}/{gallery.length}
-          </ThemedText>
         </View>
       ) : null}
       <LinearGradient
@@ -237,11 +203,6 @@ export function ProfileHero({
         style={styles.heroScrim}
         pointerEvents="none"
       />
-      {gallery.length > 0 && onPress ? (
-        <View style={styles.expandPhoto} pointerEvents="none">
-          <Ionicons name="expand-outline" size={18} color={StaticColors.white} />
-        </View>
-      ) : null}
       <View style={styles.heroInfo} pointerEvents="none">
         {intention ? (
           <View style={styles.heroIntention}>
@@ -251,21 +212,12 @@ export function ProfileHero({
             </ThemedText>
           </View>
         ) : null}
-        <View style={styles.nameRow}>
-          <ThemedText style={styles.heroName} numberOfLines={1}>
-            {profile.displayName}
-            {profile.age ? `, ${profile.age}` : ""}
-          </ThemedText>
-          {profile.verificationStatus === "VERIFIED" ? (
-            <Ionicons
-              name="checkmark-circle"
-              size={24}
-              color={theme.categoryServices}
-              accessibilityLabel="Verified"
-            />
-          ) : null}
-        </View>
-        {profile.publicLocation ? (
+        <HeroName
+          profile={profile}
+          color={StaticColors.white}
+          badgeColor={theme.categoryServices}
+        />
+        {place ? (
           <View style={styles.heroLocation}>
             <Ionicons
               name="location-sharp"
@@ -273,12 +225,34 @@ export function ProfileHero({
               color={whiteAlpha(0.88)}
             />
             <ThemedText style={styles.heroMeta} numberOfLines={1}>
-              {profile.publicLocation}
+              {place}
             </ThemedText>
           </View>
         ) : null}
       </View>
-    </Pressable>
+      <ProfileMediaViewer
+        profile={profile}
+        index={openIndex}
+        reload={reload}
+        onClose={() => setOpenIndex(null)}
+      />
+    </View>
+  );
+}
+
+/** Says that photos exist and how they can be seen. */
+export function HiddenPhotosNote() {
+  const theme = useTheme();
+  return (
+    <View style={[styles.privacyNote, { backgroundColor: theme.surface }]}>
+      <Ionicons name="lock-closed-outline" size={18} color={theme.brand} />
+      <ThemedText
+        style={[TextStyles.caption, styles.privacyText]}
+        themeColor="textSecondary"
+      >
+        Photos are private. Once you match, you can ask to see each other’s.
+      </ThemedText>
+    </View>
   );
 }
 
@@ -321,10 +295,16 @@ export function ProfileDetails({
   profile,
   references,
   showHero = true,
+  showPhotoNote = true,
+  reload,
 }: {
   profile: PublicMatchmakingProfile;
   references?: MatchmakingReferenceData | null;
   showHero?: boolean;
+  /** Off where the photo reveal itself is offered. */
+  showPhotoNote?: boolean;
+  /** See ProfileMediaViewer. */
+  reload?: () => Promise<PublicMatchmakingProfile>;
 }) {
   const theme = useTheme();
   const referenceLabel = (
@@ -445,25 +425,10 @@ export function ProfileDetails({
     <View style={styles.details}>
       {showHero ? (
         <View style={styles.hero}>
-          <ProfileHero profile={profile} />
-          {profile.photos?.some((photo) => photo.rendition === "BLURRED") ? (
-            <View style={styles.privacyNote}>
-              <Ionicons
-                name="shield-checkmark-outline"
-                size={15}
-                color={theme.textSecondary}
-              />
-              <ThemedText
-                type="small"
-                themeColor="textSecondary"
-                style={styles.privacyText}
-              >
-                This member keeps their photos private until a mutual match
-              </ThemedText>
-            </View>
-          ) : null}
+          <ProfileHero profile={profile} reload={reload} />
         </View>
       ) : null}
+      {showPhotoNote && profile.hasHiddenPhotos ? <HiddenPhotosNote /> : null}
       {quickFacts.length ? (
         <DetailSection title="At a glance" icon="sparkles-outline">
           <View style={styles.tags}>
@@ -554,20 +519,7 @@ export function ProfileDetails({
 }
 
 const styles = StyleSheet.create({
-  card: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.three,
-    borderRadius: BorderRadius.xl,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: Spacing.three,
-  },
-  pressed: { opacity: 0.75 },
-  cardBody: { flex: 1, gap: 5 },
   nameRow: { flexDirection: "row", alignItems: "center", gap: Spacing.one },
-  name: { flexShrink: 1 },
-  cardLocation: { flexDirection: "row", alignItems: "center", gap: 3 },
-  cardBio: { lineHeight: 18, marginTop: 2 },
   details: { gap: Spacing.three },
   hero: { gap: Spacing.two },
   heroCard: {
@@ -584,7 +536,6 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 32,
     borderBottomRightRadius: 32,
   },
-  heroPressed: { opacity: 0.94 },
   heroImage: { width: "100%", height: "100%" },
   heroScrim: {
     position: "absolute",
@@ -615,7 +566,6 @@ const styles = StyleSheet.create({
   },
   heroIntentionText: { color: StaticColors.white, fontSize: 12, fontWeight: "700" },
   heroName: {
-    color: StaticColors.white,
     fontSize: 30,
     lineHeight: 36,
     fontWeight: "800",
@@ -623,28 +573,12 @@ const styles = StyleSheet.create({
   },
   heroLocation: { flexDirection: "row", alignItems: "center", gap: 4 },
   heroMeta: { color: whiteAlpha(0.9), fontSize: 14, fontWeight: "500" },
-  hiddenPhoto: {
+  avatarHero: {
     alignItems: "center",
     justifyContent: "center",
-    gap: Spacing.three,
-  },
-  hiddenPhotoIcon: {
-    width: 116,
-    height: 116,
-    borderRadius: 58,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  expandPhoto: {
-    position: "absolute",
-    right: Spacing.three,
-    bottom: 112,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: blackAlpha(0.35),
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.five,
   },
   photoDots: {
     position: "absolute",
@@ -663,18 +597,12 @@ const styles = StyleSheet.create({
     backgroundColor: whiteAlpha(0.45),
   },
   photoDotActive: { backgroundColor: StaticColors.white, width: 18 },
-  photoCounter: {
-    position: "absolute",
-    right: 12,
-    color: StaticColors.white,
-    fontSize: 11,
-    fontWeight: "700",
-  },
   privacyNote: {
     flexDirection: "row",
-    justifyContent: "center",
-    gap: 5,
-    paddingHorizontal: 12,
+    alignItems: "center",
+    gap: 10,
+    borderRadius: BorderRadius.lg,
+    padding: 14,
   },
   privacyText: { flexShrink: 1 },
   detailSection: {

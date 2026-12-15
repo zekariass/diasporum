@@ -509,6 +509,7 @@ export function ToggleCard({ icon, label, hint, value, onChange, disabled = fals
       </View>
       <Switch value={value} onValueChange={onChange} disabled={disabled}
         trackColor={{ false: theme.border, true: theme.primary }}
+        thumbColor={theme.staticWhite}
         accessibilityLabel={label} />
     </View>
   );

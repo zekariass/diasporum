@@ -16,6 +16,8 @@ export function usePagedMatchmaking<T>(
   fetcher: (cursor?: string) => Promise<Page<T>>,
   getId: (item: T) => string,
   fallback: string,
+  /** Off while the query is not known yet; the list stays in its loading state. */
+  enabled = true,
 ) {
   const [state, setState] = useState<PagedState<T>>({
     items: [],
@@ -32,12 +34,14 @@ export function usePagedMatchmaking<T>(
   const fetcherRef = useRef(fetcher);
   const getIdRef = useRef(getId);
   const fallbackRef = useRef(fallback);
+  const enabledRef = useRef(enabled);
 
   useEffect(() => {
     fetcherRef.current = fetcher;
     getIdRef.current = getId;
     fallbackRef.current = fallback;
-  }, [fallback, fetcher, getId]);
+    enabledRef.current = enabled;
+  }, [enabled, fallback, fetcher, getId]);
 
   useEffect(() => {
     mounted.current = true;
@@ -48,6 +52,7 @@ export function usePagedMatchmaking<T>(
 
   const load = useCallback(
     async (cursor: string | undefined, append: boolean) => {
+      if (!enabledRef.current) return;
       if (busy.current) {
         if (!append) reconcile.current = true;
         return;
@@ -139,6 +144,18 @@ export function usePagedMatchmaking<T>(
       items: current.items.filter((item) => getIdRef.current(item) !== id),
     }));
   }, []);
+  /** Puts back an item removed by mistake, where it was. */
+  const restore = useCallback((item: T, index: number) => {
+    mutations.current++;
+    setState((current) => {
+      const id = getIdRef.current(item);
+      if (current.items.some((other) => getIdRef.current(other) === id))
+        return current;
+      const items = [...current.items];
+      items.splice(Math.min(index, items.length), 0, item);
+      return { ...current, items };
+    });
+  }, []);
 
   useMatchmakingRealtime(refresh);
   useEffect(() => {
@@ -151,7 +168,7 @@ export function usePagedMatchmaking<T>(
       error: null,
     });
     refresh();
-  }, [fetcher, refresh]);
+  }, [enabled, fetcher, refresh]);
 
-  return { ...state, refresh, loadMore, retry, remove };
+  return { ...state, refresh, loadMore, retry, remove, restore };
 }
