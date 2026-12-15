@@ -214,6 +214,20 @@ function sellerLine(product: ProductCard): string {
   return used ? `${product.shopName} · ${used}` : product.shopName;
 }
 
+/** Stand-in for a listing without photos: a soft panel with a shopping-bag badge, not a flat block. */
+function ProductPlaceholder() {
+  const theme = useTheme();
+  return (
+    <View style={styles.placeholder} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <View style={[styles.placeholderBlob, styles.placeholderBlobTop, { backgroundColor: theme.categoryShop }]} />
+      <View style={[styles.placeholderBlob, styles.placeholderBlobBottom, { backgroundColor: theme.categoryShop }]} />
+      <View style={[styles.placeholderBadge, { backgroundColor: theme.surface }]}>
+        <Ionicons name="bag-handle-outline" size={26} color={theme.categoryShop} />
+      </View>
+    </View>
+  );
+}
+
 export function ShopProductCard({
   product,
   onPress,
@@ -237,7 +251,7 @@ export function ShopProductCard({
         {product.imageUrl ? (
           <Image source={{ uri: product.imageUrl }} style={styles.cardImage} resizeMode="cover" />
         ) : (
-          <Ionicons name="image-outline" size={28} color={theme.categoryShop} style={styles.cardIcon} />
+          <ProductPlaceholder />
         )}
         {onFavourite ? (
           <Pressable
@@ -463,7 +477,14 @@ const styles = StyleSheet.create({
   cardPressed: { opacity: 0.85 },
   cardImageWrap: { aspectRatio: 1, borderRadius: 12, overflow: "hidden", justifyContent: "center" },
   cardImage: { width: "100%", height: "100%" },
-  cardIcon: { alignSelf: "center" },
+  placeholder: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  placeholderBlob: { position: "absolute", borderRadius: 999, opacity: 0.08 },
+  placeholderBlobTop: { width: "70%", aspectRatio: 1, top: "-18%", left: "-14%" },
+  placeholderBlobBottom: { width: "60%", aspectRatio: 1, bottom: "-16%", right: "-12%" },
+  placeholderBadge: {
+    width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center",
+    shadowColor: StaticColors.black, shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 1,
+  },
   heart: {
     position: "absolute", top: 8, right: 8, width: 32, height: 32, borderRadius: 16,
     alignItems: "center", justifyContent: "center", shadowOpacity: 0.15, shadowRadius: 4,

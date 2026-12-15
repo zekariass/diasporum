@@ -1617,15 +1617,15 @@ class ShopPaymentLifecycleIntegrationTest {
                 + "total_tax_minor,status,committed_at) VALUES(?,?,'taxcalc_1','USD',0,'COMMITTED',now())", orderId,
                 RecordingTaxProvider.KEY);
         UUID refundId = lifecycle.refundSellerOrder(so, 700, "GOODWILL", null, "tax-reversal:1");
-        assertEquals(0, taxes.recordRefundReversals()); // the order's transaction is not filed yet
+        assertEquals(0, taxes.recordReversals()); // the order's transaction is not filed yet
         assertEquals(1, taxes.recordPaidTransactions());
 
         taxProvider.failReversals = true;
-        assertEquals(0, taxes.recordRefundReversals());
+        assertEquals(0, taxes.recordReversals());
         assertEquals(1, jdbc.queryForObject("SELECT attempts FROM tax_transaction_reversals WHERE refund_id=?",
                 Integer.class, refundId));
         taxProvider.failReversals = false;
-        assertEquals(1, taxes.recordRefundReversals());
+        assertEquals(1, taxes.recordReversals());
         assertEquals(1, taxProvider.reversals.size());
         Object[] reversal = taxProvider.reversals.getFirst();
         assertEquals("tax_txn_taxcalc_1", reversal[0]);
@@ -1633,7 +1633,7 @@ class ShopPaymentLifecycleIntegrationTest {
         assertEquals(700L, reversal[2]);
         assertEquals("RECORDED", jdbc.queryForObject("SELECT status FROM tax_transaction_reversals WHERE refund_id=?",
                 String.class, refundId));
-        assertEquals(0, taxes.recordRefundReversals());
+        assertEquals(0, taxes.recordReversals());
         assertEquals(1, taxProvider.reversals.size());
     }
 
@@ -2543,6 +2543,191 @@ class ShopPaymentLifecycleIntegrationTest {
         assertEquals(4500, balance(CHARGEBACK_RECOVERY));
         assertEquals(0, balance("SELLER.PENDING"));
         assertEquals(450, balance("PLATFORM.TAX_PAYABLE"));
+    }
+
+    /** Files the taxed order's committed calculation in the platform's tax account (recording double). */
+    private void fileTaxTransaction(UUID orderId) {
+        jdbc.update("UPDATE tax_calculations SET provider_key=? WHERE order_id=?", RecordingTaxProvider.KEY, orderId);
+        assertEquals(1, taxes.recordPaidTransactions());
+    }
+
+    private String chargebackTaxReversal(String column) {
+        return jdbc.queryForObject("SELECT " + column + "::text FROM tax_transaction_reversals "
+                + "WHERE chargeback_allocation_id IS NOT NULL", String.class);
+    }
+
+    @Test
+    void aLostChargebackOnAPlatformLiableOrderReversesItsTaxShareOnceInTheTaxFiling() {
+        platformLiableTax();
+        UUID orderId = placeTaxedOrder(); // 4000 + 500 shipping + 450 tax = 4950
+        pay(orderId);
+        fileTaxTransaction(orderId);
+        openChargeback(orderId, "dp_tax_lost", 2475); // half of the order
+        UUID allocation = allocation();
+        // Pro rata like a refund: half of the platform's tax; the seller bears only the rest.
+        assertEquals(225L, jdbc.queryForObject("SELECT tax_share_minor FROM marketplace_chargeback_allocations",
+                Long.class));
+        assertEquals(2250L, jdbc.queryForObject("SELECT seller_share_minor FROM marketplace_chargeback_allocations",
+                Long.class));
+        assertEquals(0, taxes.recordReversals()); // nothing while the dispute is open
+        assertEquals(450, balance("PLATFORM.TAX_PAYABLE"));
+
+        closeChargeback("dp_tax_lost", "lost");
+        closeChargeback("dp_tax_lost", "lost"); // redelivery books nothing twice
+        // The disputed sale's tax is no longer owed; the platform bore it in the dispute loss.
+        assertEquals(225, balance("PLATFORM.TAX_PAYABLE"));
+        assertEquals(2250, balance("PLATFORM.DISPUTE_LOSSES"));
+        assertEquals(0, balance("PLATFORM.DISPUTE_LOSSES") - balance(CHARGEBACK_RECOVERY)); // no commission here
+        assertEquals(1, (int) jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions "
+                + "WHERE event_type='DISPUTE_LOST'", Integer.class));
+
+        // The provider cannot be reached: the outcome is unknown, so it stays pending and is resent.
+        taxProvider.failReversals = true;
+        assertEquals(0, taxes.recordReversals());
+        assertEquals("PENDING", chargebackTaxReversal("status"));
+        assertEquals("1", chargebackTaxReversal("attempts"));
+        jdbc.update("UPDATE tax_transaction_reversals SET attempts=20"); // uncertain: no limit inside the key window
+        assertEquals(0, taxes.recordReversals());
+        assertEquals("PENDING", chargebackTaxReversal("status"));
+        taxProvider.failReversals = false;
+        assertEquals(1, taxes.recordReversals());
+        assertEquals(0, taxes.recordReversals());
+        assertEquals("RECORDED", chargebackTaxReversal("status"));
+
+        assertEquals(1, taxProvider.reversals.size());
+        Object[] reversal = taxProvider.reversals.getFirst();
+        assertTrue(((String) reversal[0]).startsWith("tax_txn_"));
+        assertEquals("chargeback-" + allocation, reversal[1]);
+        // The disputed amount, tax-inclusive: the provider reverses its 225 tax share.
+        assertEquals(2475L, reversal[2]);
+        assertEquals("tax-reversal:chargeback-" + allocation, reversal[3]);
+        // Every attempt carried the same reference, so the filing can never be reversed twice.
+        assertEquals(List.of("chargeback-" + allocation, "chargeback-" + allocation, "chargeback-" + allocation),
+                taxProvider.reversalCalls);
+    }
+
+    @Test
+    void aTaxReversalTheProviderRejectsGivesUpAfterItsAttemptsAndAnUncertainOneAfterTheKeyWindow() {
+        platformLiableTax();
+        UUID orderId = placeTaxedOrder();
+        pay(orderId);
+        fileTaxTransaction(orderId);
+        openChargeback(orderId, "dp_tax_retry", 4950);
+        closeChargeback("dp_tax_retry", "lost");
+        assertEquals(0, balance("PLATFORM.TAX_PAYABLE")); // the whole sale is undone
+
+        taxProvider.failReversals = true;
+        assertEquals(0, taxes.recordReversals());
+        jdbc.update("UPDATE tax_transaction_reversals SET attempts=20,created_at=now()-interval '21 hours'");
+        assertEquals(0, taxes.recordReversals());
+        assertEquals("FAILED", chargebackTaxReversal("status")); // past the key window: for manual filing
+
+        taxProvider.failReversals = false;
+        taxProvider.rejectReversals = true;
+        jdbc.update("UPDATE tax_transaction_reversals SET status='PENDING',attempts=8,created_at=now()");
+        assertEquals(0, taxes.recordReversals());
+        assertEquals("PENDING", chargebackTaxReversal("status"));
+        assertEquals(0, taxes.recordReversals());
+        assertEquals("FAILED", chargebackTaxReversal("status")); // a definite rejection is not retried forever
+        assertTrue(chargebackTaxReversal("last_error").contains("invalid_request_error"));
+        assertTrue(taxProvider.reversals.isEmpty());
+    }
+
+    @Test
+    void aLostChargebackOnASellerLiableOrderNeverTouchesThePlatformsTaxFiling() {
+        UUID orderId = placeTaxedOrder(); // automatic liability: SELLER
+        pay(orderId);
+        // Even if the order's calculation had been filed, a seller-liable tax is not the platform's to reverse.
+        jdbc.update("UPDATE tax_calculations SET provider_key=?,provider_transaction_id='tax_txn_seller',"
+                + "transaction_recorded_at=now() WHERE order_id=?", RecordingTaxProvider.KEY, orderId);
+        openChargeback(orderId, "dp_seller_tax", 4950);
+        closeChargeback("dp_seller_tax", "lost");
+        assertEquals(0L, jdbc.queryForObject("SELECT tax_share_minor FROM marketplace_chargeback_allocations",
+                Long.class));
+        assertEquals(4950L, jdbc.queryForObject("SELECT seller_share_minor FROM marketplace_chargeback_allocations",
+                Long.class));
+        assertEquals(0, taxes.recordReversals());
+        assertTrue(taxProvider.reversalCalls.isEmpty());
+        assertEquals(0, balance("PLATFORM.TAX_PAYABLE"));
+        assertEquals(0, (int) jdbc.queryForObject("SELECT count(*) FROM marketplace_ledger_transactions "
+                + "WHERE event_type='DISPUTE_LOST'", Integer.class));
+    }
+
+    @Test
+    void aWonChargebackOnAPlatformLiableOrderReversesNoTax() {
+        platformLiableTax();
+        UUID orderId = placeTaxedOrder();
+        pay(orderId);
+        fileTaxTransaction(orderId);
+        openChargeback(orderId, "dp_tax_won", 4950);
+        closeChargeback("dp_tax_won", "won");
+        assertEquals(0, taxes.recordReversals());
+        assertTrue(taxProvider.reversalCalls.isEmpty());
+        assertEquals(450, balance("PLATFORM.TAX_PAYABLE")); // still owed: the sale stands
+        assertEquals(0, balance("PLATFORM.DISPUTE_LOSSES"));
+    }
+
+    // ------------------------------------------------------------------ seller earnings view
+
+    @Test
+    void sellerEarningsShowEveryPayoutWithItsKindAndThePlatformsTaxShare() {
+        platformLiableTax();
+        tenPercentCommission();
+        jdbc.update("UPDATE marketplace_country_settings SET min_payout_amount_minor=0 WHERE country_id=?",
+                marketCountryId);
+        UUID orderId = placeTaxedOrder(); // 4950 = 4000 + 500 shipping + 450 tax; commission 450; net 4050
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        lifecycle.releaseSellerOrder(so);
+        lifecycle.processPendingTransfers();
+        finance.adjust(admin(), sellerId, new MarketplaceFinanceAdminService.AdjustmentInput("USD", 700L, "CREDIT",
+                "Goodwill credit for a late payout", "history-1"));
+        assertEquals(1, sweeps.sweepBalances());
+        assertEquals(1, sweeps.processSweeps());
+        // A second order whose seller is suspended at release: its payout waits, BLOCKED.
+        UUID second = placeOrder(1);
+        pay(second);
+        UUID secondSo = sellerOrder(second);
+        admin.moderateSeller(moderator(), sellerId, "SUSPEND", "Review");
+        lifecycle.releaseSellerOrder(secondSo);
+
+        var earned = earnings.earnings(sellerUser, shopId);
+        var history = earned.payoutHistory();
+        assertEquals(3, history.size(), () -> history.toString());
+        var order = history.stream().filter(p -> so.equals(p.sellerOrderId())).findFirst().orElseThrow();
+        assertEquals("ORDER_PAYOUT", order.kind());
+        assertEquals("PAID", order.status());
+        assertNull(order.reason());
+        assertEquals(4050, order.amount().amountMinor());
+        assertNotNull(order.paidAt());
+        assertEquals(4950, order.breakdown().orderTotal().amountMinor());
+        assertEquals(450, order.breakdown().commission().amountMinor());
+        assertEquals(450, order.breakdown().platformTaxMinor());
+        assertEquals(4050, order.breakdown().sellerNet().amountMinor());
+        assertEquals(0, order.breakdown().deductions().amountMinor());
+        var sweep = history.stream().filter(p -> "BALANCE_PAYOUT".equals(p.kind())).findFirst().orElseThrow();
+        assertEquals("PAID", sweep.status());
+        assertEquals(700, sweep.amount().amountMinor());
+        assertNull(sweep.sellerOrderId());
+        assertNull(sweep.breakdown());
+        var blocked = history.stream().filter(p -> secondSo.equals(p.sellerOrderId())).findFirst().orElseThrow();
+        assertEquals("ORDER_PAYOUT", blocked.kind());
+        assertEquals("BLOCKED", blocked.status());
+        assertEquals("SELLER_NOT_ACTIVE", blocked.reason());
+        assertNull(blocked.paidAt());
+
+        // The totals add up: gross sales + tax − commission − the platform's tax = the seller's net.
+        var usd = earned.totals().stream().filter(t -> "USD".equals(t.currencyCode())).findFirst().orElseThrow();
+        assertEquals(usd.sellerNet().amountMinor(), usd.grossSales().amountMinor() + usd.tax().amountMinor()
+                - usd.commission().amountMinor() - usd.platformTax().amountMinor());
+        assertEquals(900, usd.platformTax().amountMinor()); // both orders are platform-liable
+        assertEquals(0, usd.refunds().amountMinor());
+
+        var detail = sellerOrders.detail(sellerUser, shopId, so);
+        assertEquals(450, detail.platformTaxMinor());
+        assertEquals(detail.sellerNet().amountMinor(), detail.subtotal().amountMinor() + detail.shipping().amountMinor()
+                - detail.discount().amountMinor() + detail.tax().amountMinor() - detail.commission().amountMinor()
+                - detail.platformTaxMinor());
     }
 
     @Test

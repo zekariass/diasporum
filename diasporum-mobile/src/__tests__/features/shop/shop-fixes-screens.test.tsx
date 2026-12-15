@@ -42,7 +42,17 @@ jest.mock("expo-router", () => {
   };
 });
 jest.mock("@/core/session/session-provider", () => {
-  const session = { me: { id: "me" }, activeCommunityId: "community-1", profile: { currentCountryId: "gb", displayName: "Sara T." } };
+  const session = {
+    me: { id: "me" },
+    activeCommunityId: "community-1",
+    memberships: [{ communityId: "community-1", status: "ACTIVE" }],
+    access: {
+      defaultCommunityId: "community-1",
+      communities: [{ communityId: "community-1", communityName: "Ethiopians in UK", accessType: "DEFAULT",
+        originCountryId: "et", destinationCountryId: "gb", modules: {} }],
+    },
+    profile: { currentCountryId: "gb", displayName: "Sara T." },
+  };
   return { useSession: () => ({ apiClient: mockClient, session }) };
 });
 jest.mock("@/features/shop/services/payment-session", () => ({ openOrderPayment: jest.fn() }));
@@ -156,7 +166,7 @@ describe("Shop market selection", () => {
 
     markets = [MARKET];
     await fireEvent.press(screen.getByLabelText("Check again"));
-    expect(await screen.findByLabelText("Shopping in United Kingdom. Change country")).toBeTruthy();
+    expect(await screen.findByLabelText("Shopping in the United Kingdom. Change country")).toBeTruthy();
   });
 
   it("shows an error state with retry when markets fail to load", async () => {
@@ -169,7 +179,7 @@ describe("Shop market selection", () => {
   it("lets the buyer pick a market, searches in it and remembers the choice", async () => {
     markets = [MARKET, KENYA];
     await mount(<BrowseScreen />);
-    await fireEvent.press(await screen.findByLabelText("Shopping in United Kingdom. Change country"));
+    await fireEvent.press(await screen.findByLabelText("Shopping in the United Kingdom. Change country"));
     expect(screen.getByText("KES")).toBeTruthy();
     await fireEvent.press(screen.getByText("Kenya"));
 
@@ -185,7 +195,7 @@ describe("Shop browse stale responses", () => {
   it("ignores a slow response for filters the buyer has already left", async () => {
     let releaseFirst: (value: unknown) => void = () => {};
     searchHandler = (url) => {
-      if (url.includes("communityId=community-1")) {
+      if (!url.includes("communityId=")) {
         return Promise.resolve({ items: [card("p2", "Community jacket")], nextCursor: null });
       }
       return new Promise((resolve) => { releaseFirst = resolve; });
@@ -194,7 +204,10 @@ describe("Shop browse stale responses", () => {
     await waitFor(() => expect(mockClient.get).toHaveBeenCalledWith(
       expect.stringContaining("/api/v1/shop/products?"), { authenticated: true }));
 
-    await fireEvent.press(await screen.findByLabelText("Only shops in my community"));
+    // The first search is for the default community (community-1) and never resolves; switching the
+    // community picker to "All communities" starts a fresh one that does.
+    await fireEvent.press(await screen.findByLabelText("Community: Ethiopians in UK. Change community"));
+    await fireEvent.press(screen.getByLabelText("All communities"));
     expect(await screen.findByText("Community jacket")).toBeTruthy();
 
     await act(async () => {

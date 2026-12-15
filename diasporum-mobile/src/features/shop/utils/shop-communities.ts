@@ -1,6 +1,6 @@
 /**
  * Shop ↔ community targeting helpers — pure functions behind the seller's
- * community editor and the buyer "My community" discovery filter.
+ * community editor (the buyer's community picker lives in browse-community.ts).
  *
  * Targeting is a discovery filter only: buyers are never blocked from buying
  * outside their own community. A shop lists ≤10 communities with at most one
@@ -139,12 +139,4 @@ export function sameShopCommunitySelection(a: ShopCommunitySelection, b: ShopCom
   if (a.homeId !== b.homeId || a.selectedIds.length !== b.selectedIds.length) return false;
   const set = new Set(a.selectedIds);
   return b.selectedIds.every((id) => set.has(id));
-}
-
-/** The `communityId` search param for the buyer "My community" toggle (undefined = no filter). */
-export function communitySearchFilter(
-  enabled: boolean,
-  activeCommunityId: string | null | undefined,
-): string | undefined {
-  return enabled && activeCommunityId ? activeCommunityId : undefined;
 }

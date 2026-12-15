@@ -1,5 +1,6 @@
 package com.diasporum.backend.shopmarketplace.internal.api.rest;
 
+import com.diasporum.backend.shopmarketplace.internal.application.PaymentService;
 import com.diasporum.backend.shopmarketplace.internal.application.ShopProperties;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
@@ -22,17 +23,28 @@ import org.springframework.web.util.HtmlUtils;
 @RequestMapping("/api/v1/shop/checkout")
 public class ShopCheckoutReturnController {
     private final ShopProperties properties;
+    private final PaymentService payments;
 
-    public ShopCheckoutReturnController(ShopProperties properties) {
+    public ShopCheckoutReturnController(ShopProperties properties, PaymentService payments) {
         this.properties = properties;
+        this.payments = payments;
     }
 
+    /**
+     * For a provider without signed webhooks (ArifPay) the return also triggers a check of the
+     * payment with the provider's API; the redirect itself is never taken as proof of payment.
+     */
     @GetMapping(value = "/return", produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> paymentReturn(@RequestParam UUID orderId,
             @RequestParam(defaultValue = "success") String result) {
-        String outcome = "cancelled".equalsIgnoreCase(result) ? "cancelled" : "success";
+        boolean failed = "error".equalsIgnoreCase(result);
+        String outcome = failed || "cancelled".equalsIgnoreCase(result) ? "cancelled" : "success";
+        if ("success".equals(outcome)) {
+            payments.confirmOnReturn(orderId);
+        }
         String link = HtmlUtils.htmlEscape(properties.appOrderUrlFor(orderId, outcome));
-        String message = "success".equals(outcome) ? "Payment received. Returning you to Diasporum…"
+        String message = failed ? "The payment did not go through. Returning you to Diasporum…"
+                : "success".equals(outcome) ? "Payment received. Returning you to Diasporum…"
                 : "Payment cancelled. Returning you to Diasporum…";
         String html = "<!doctype html><html><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"

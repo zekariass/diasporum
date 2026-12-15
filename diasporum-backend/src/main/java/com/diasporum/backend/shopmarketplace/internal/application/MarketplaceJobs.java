@@ -23,7 +23,8 @@ import org.springframework.stereotype.Component;
  *   <li>seller orders not shipped well past their ship-by date have the unshipped part cancelled
  *       and refunded;</li>
  *   <li>held earnings are released, blocked payouts re-resolved, pending transfers sent;</li>
- *   <li>positive seller balances no per-order transfer will pay are swept to the seller.</li>
+ *   <li>positive seller balances no per-order transfer will pay are swept to the seller;</li>
+ *   <li>deleted accounts' deferred erasure steps are completed.</li>
  * </ul>
  * Each job holds a PostgreSQL session advisory lock while it runs, so with several instances
  * only one runs a given job at a time. Items are processed in their own transactions and
@@ -43,10 +44,12 @@ public class MarketplaceJobs {
     private final TaxService taxes;
     private final FulfilmentService fulfilment;
     private final BalanceSweepService sweeps;
+    private final AccountErasureService erasure;
 
     public MarketplaceJobs(ShopSupport support, OrderLifecycleService lifecycle, PaymentService payments,
             SellerOrderService sellerOrders, List<ShippingProvider> providers, TaxService taxes,
-            FulfilmentService fulfilment, BalanceSweepService sweeps) {
+            FulfilmentService fulfilment, BalanceSweepService sweeps, AccountErasureService erasure) {
+        this.erasure = erasure;
         this.fulfilment = fulfilment;
         this.sweeps = sweeps;
         this.jdbc = support.jdbc();
@@ -179,6 +182,21 @@ public class MarketplaceJobs {
         });
     }
 
+    /**
+     * Finishes account erasures that had to wait: a deleted seller's payout details once their money
+     * has settled, and a deleted buyer's order addresses once their orders are finished and past
+     * the retention period.
+     */
+    @Scheduled(fixedDelayString = "${diasporum.shop.jobs.account-erasure-interval:PT1H}")
+    public void finishAccountErasures() {
+        exclusive("account-erasure", () -> {
+            int done = erasure.finishPending();
+            if (done > 0) {
+                log.info("Finished {} deferred account erasure steps", done);
+            }
+        });
+    }
+
     /** Payouts blocked on configuration (no route, unverified account) are re-resolved. */
     @Scheduled(fixedDelayString = "${diasporum.shop.jobs.blocked-payout-interval:PT1H}")
     public void retryBlockedPayouts() {
@@ -187,15 +205,16 @@ public class MarketplaceJobs {
 
     /**
      * Paid orders' committed tax calculations are filed with the tax provider (Stripe Tax), then
-     * succeeded refunds are filed as reversals of those transactions.
+     * succeeded refunds and lost chargebacks are filed as reversals of those transactions.
      */
     @Scheduled(fixedDelayString = "${diasporum.shop.jobs.tax-transaction-interval:PT10M}")
     public void recordTaxTransactions() {
         exclusive("tax-transactions", () -> {
             int recorded = taxes.recordPaidTransactions();
-            int reversed = taxes.recordRefundReversals();
+            int reversed = taxes.recordReversals();
             if (recorded > 0 || reversed > 0) {
-                log.info("Recorded {} provider tax transactions and {} refund reversals", recorded, reversed);
+                log.info("Recorded {} provider tax transactions and {} refund/chargeback reversals", recorded,
+                        reversed);
             }
         });
     }

@@ -15,6 +15,7 @@ const METHOD_LABELS: Record<string, string> = {
   MOBILE_MONEY: "Mobile money",
   MPESA: "M-Pesa",
   TELEBIRR: "telebirr",
+  ARIFPAY: "ArifPay (telebirr, CBE Birr or card)",
 };
 
 const DESTINATION_LABELS: Record<string, string> = {
@@ -137,6 +138,8 @@ const PAYOUT_REASON_MESSAGES: Record<string, string> = {
   ACCOUNT_EXPIRED: "Expired — please reconnect.",
   ACCOUNT_REJECTED: "Rejected by the provider.",
   PROVIDER_UNAVAILABLE: "This provider is temporarily unavailable.",
+  // The seller account (or the shop) is under review; payouts resume when it's reinstated.
+  SELLER_NOT_ACTIVE: "Payouts are paused while your seller account is under review.",
 };
 
 export function titleCase(code: string): string {
@@ -150,6 +153,19 @@ export function titleCase(code: string): string {
 
 export function paymentMethodLabel(code: string): string {
   return METHOD_LABELS[code] ?? titleCase(code);
+}
+
+/**
+ * What the buyer sees for a refund. A refund that has not reached them yet reads "Being processed"
+ * (some providers, like ArifPay, have refunds sent by hand, which can take a few days).
+ */
+export function refundStatusLabel(status: string): string | undefined {
+  switch (status) {
+    case "REQUESTED": case "PENDING": return "Being processed";
+    case "SUCCEEDED": return "Refunded";
+    case "FAILED": case "CANCELLED": return "Not refunded";
+    default: return undefined;
+  }
 }
 
 export function payoutDestinationLabel(code: string): string {
@@ -214,6 +230,14 @@ export function checkoutErrorMessage(
 ): string {
   if (!backendCode) return fallback;
   return mapCheckoutIssue(backendCode, shopNames) ?? ACTION_MESSAGES[backendCode] ?? fallback;
+}
+
+/** Seller-facing sentence for a known blocked-payout / ineligible-account reason, or null. */
+export function knownPayoutReasonMessage(reason: string | null | undefined): string | null {
+  if (!reason) return null;
+  const base = reason.split(":", 1)[0];
+  if (base === "PAYOUT_RAIL_NOT_IMPLEMENTED") return "This payout method isn't supported yet.";
+  return PAYOUT_REASON_MESSAGES[base] ?? null;
 }
 
 /** Blocked-payout / ineligible-account reason → seller-facing sentence. */

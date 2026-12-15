@@ -664,12 +664,15 @@ public class CheckoutService {
         // A new key per attempt: an earlier attempt's session (if the provider created it before the
         // answer was lost) was never shown to the buyer and expires on its own.
         String key = "checkout-" + orderId + (attempt > 1 ? "-" + attempt : "");
+        // The delivery contact phone, for providers that ask for the payer's phone (ArifPay).
+        String phone = jdbc.query("SELECT phone_e164 FROM order_addresses WHERE order_id=? AND seller_order_id IS NULL "
+                + "LIMIT 1", rs -> rs.next() ? rs.getString(1) : null, orderId);
         HostedCheckout hosted;
         try {
             hosted = provider.createHostedCheckout(new HostedCheckoutRequest(key, (String) pay[5], lines,
                     "order-" + orderId, properties.paymentReturnUrlFor(orderId), properties.paymentCancelUrlFor(orderId),
                     Instant.now().plus(properties.hostedCheckoutTtl()), Map.of("orderId", orderId.toString(),
-                            "orderNumber", (String) pay[4])));
+                            "orderNumber", (String) pay[4]), phone));
         } catch (RuntimeException e) {
             jdbc.update("UPDATE marketplace_payments SET checkout_requested_at=NULL,updated_at=now() WHERE id=?",
                     paymentId);
@@ -832,7 +835,9 @@ public class CheckoutService {
         // of every transfer) and booked to PLATFORM.TAX_PAYABLE when the payment is split.
         String calculationProvider = jdbc.query("SELECT provider_key FROM tax_calculations WHERE checkout_session_id=? "
                 + "ORDER BY calculated_at DESC LIMIT 1", rs -> rs.next() ? rs.getString(1) : null, sessionId);
-        String taxLiableParty = tax.liableParty(marketCountryId, calculationProvider);
+        // A collector without a tax engine (ArifPay) cannot carry platform filing: AUTO resolves to SELLER.
+        String taxLiableParty = tax.liableParty(marketCountryId, calculationProvider,
+                paymentProvider == null || paymentProvider.supportsPlatformTaxFiling());
         boolean platformTax = TaxService.LIABLE_PLATFORM.equals(taxLiableParty);
         int seq = 1;
         for (Map.Entry<UUID, List<ItemSnapshot>> e : byShop.entrySet()) {
@@ -915,12 +920,14 @@ public class CheckoutService {
     }
 
     PlacedOrder placedView(UUID orderId) {
-        Object[] o = jdbc.query("SELECT o.order_number,o.status,mp.status FROM orders o LEFT JOIN marketplace_payments mp "
-                + "ON mp.order_id=o.id WHERE o.id=? ORDER BY mp.created_at DESC LIMIT 1",
-                rs -> rs.next() ? new Object[] {rs.getString(1), rs.getString(2), rs.getString(3)} : null, orderId);
+        Object[] o = jdbc.query("SELECT o.order_number,o.status,mp.status,mp.provider_key FROM orders o "
+                + "LEFT JOIN marketplace_payments mp ON mp.order_id=o.id WHERE o.id=? ORDER BY mp.created_at DESC LIMIT 1",
+                rs -> rs.next() ? new Object[] {rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)}
+                        : null, orderId);
         String url = jdbc.query("SELECT metadata->>'hostedUrl' FROM marketplace_payment_transactions t JOIN "
                 + "marketplace_payments mp ON mp.id=t.payment_id WHERE mp.order_id=? AND t.transaction_type='AUTHORIZATION' "
                 + "ORDER BY t.occurred_at DESC LIMIT 1", rs -> rs.next() ? rs.getString(1) : null, orderId);
-        return new PlacedOrder(orderId, (String) o[0], (String) o[1], o[2] == null ? null : (String) o[2], url);
+        return new PlacedOrder(orderId, (String) o[0], (String) o[1], o[2] == null ? null : (String) o[2], url,
+                (String) o[3], properties.paymentReturnUrlPrefix());
     }
 }

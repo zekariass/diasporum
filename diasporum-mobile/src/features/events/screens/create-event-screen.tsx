@@ -472,6 +472,9 @@ export default function CreateEventScreen() {
           <ScrollView
             contentContainerStyle={s.stepContent}
             showsVerticalScrollIndicator={false}
+            // The audience, host and topic pickers open sheets (with search boxes) from inside this
+            // ScrollView; without "handled" the first tap on a sheet row only closed the keyboard.
+            keyboardShouldPersistTaps="handled"
           >
             <PickerSection
               icon="earth-outline"

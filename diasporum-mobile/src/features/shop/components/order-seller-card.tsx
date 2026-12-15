@@ -23,6 +23,7 @@ import {
   shipByNote,
 } from "../utils/fulfilment";
 import { returnReasonLabel } from "../utils/returns";
+import { refundStatusLabel } from "../utils/payment-labels";
 import { orderCaseAction } from "../utils/cases";
 import type { RefundView, ReturnRequestView, SellerOrderView, Shipment } from "../types/shop-types";
 
@@ -240,7 +241,7 @@ export function RefundRow({ refund }: { refund: RefundView }) {
           <ThemedText type="small" style={{ color: theme.textSecondary }}>{refund.reason}</ThemedText>
         ) : null}
       </View>
-      <StatusPill status={refund.status} />
+      <StatusPill status={refund.status} label={refundStatusLabel(refund.status)} />
     </View>
   );
 }

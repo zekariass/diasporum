@@ -2008,6 +2008,22 @@ $$;
 
 
 --
+-- Name: prevent_manual_payout_details_mutation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.prevent_manual_payout_details_mutation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE' AND (pg_trigger_depth() > 1
+            OR COALESCE(current_setting('diasporum.erase_payout_details', true), 'off') = 'on') THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = '23514';
+END $$;
+
+
+--
 -- Name: prevent_marketplace_posted_ledger_mutation(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -7992,8 +8008,10 @@ CREATE TABLE public.marketplace_chargeback_allocations (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     resolved_at timestamp with time zone,
     transfer_reversal_amount_minor bigint,
+    tax_share_minor bigint DEFAULT 0 NOT NULL,
     CONSTRAINT ck_marketplace_chargeback_allocations_resolved CHECK (((status = 'HELD'::text) = (resolved_at IS NULL))),
     CONSTRAINT ck_marketplace_chargeback_allocations_reversal_status CHECK ((transfer_reversal_status = ANY (ARRAY['NOT_REQUIRED'::text, 'PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text]))),
+    CONSTRAINT ck_marketplace_chargeback_allocations_tax_share CHECK (((tax_share_minor >= 0) AND ((seller_share_minor + tax_share_minor) <= allocated_amount_minor))),
     CONSTRAINT marketplace_chargeback_alloc_transfer_reversal_amount_min_check CHECK (((transfer_reversal_amount_minor IS NULL) OR (transfer_reversal_amount_minor > 0))),
     CONSTRAINT marketplace_chargeback_allocations_allocated_amount_minor_check CHECK ((allocated_amount_minor >= 0)),
     CONSTRAINT marketplace_chargeback_allocations_check CHECK (((seller_share_minor >= 0) AND (seller_share_minor <= allocated_amount_minor))),
@@ -8001,6 +8019,13 @@ CREATE TABLE public.marketplace_chargeback_allocations (
     CONSTRAINT marketplace_chargeback_allocations_held_from_check CHECK ((held_from = ANY (ARRAY['SELLER.PENDING'::text, 'SELLER.PAYABLE'::text]))),
     CONSTRAINT marketplace_chargeback_allocations_status_check CHECK ((status = ANY (ARRAY['HELD'::text, 'CHARGED'::text, 'RETURNED'::text])))
 );
+
+
+--
+-- Name: COLUMN marketplace_chargeback_allocations.tax_share_minor; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.marketplace_chargeback_allocations.tax_share_minor IS 'Platform-liable tax part of allocated_amount_minor (0 on seller-liable orders). The platform bears it; a lost dispute takes it out of PLATFORM.TAX_PAYABLE and reverses it in the provider tax filing.';
 
 
 --
@@ -8268,7 +8293,7 @@ CREATE TABLE public.marketplace_ledger_transactions (
     adjustment_reason text,
     seller_id uuid,
     marketplace_payout_id uuid,
-    CONSTRAINT ck_marketplace_ledger_event_type CHECK ((event_type = ANY (ARRAY['ORDER_PAYMENT'::text, 'SELLER_ORDER_SPLIT'::text, 'REFUND'::text, 'REFUND_FAILED'::text, 'LATE_PAYMENT_REFUND'::text, 'EARNINGS_RELEASE'::text, 'PAYOUT_RESERVATION'::text, 'PAYOUT_RESERVATION_RELEASE'::text, 'SELLER_TRANSFER'::text, 'PAYOUT_COMPLETED'::text, 'TRANSFER_REVERSAL'::text, 'DISPUTE_OPENED'::text, 'DISPUTE_WON'::text, 'DISPUTE_LOST'::text, 'PROVIDER_FEE'::text, 'FX_CONVERSION'::text, 'MANUAL_ADJUSTMENT'::text, 'SHIPPING_LABEL'::text, 'CHARGEBACK_HOLD'::text, 'CHARGEBACK_HOLD_RETURNED'::text, 'DISPUTE_FEE'::text]))),
+    CONSTRAINT ck_marketplace_ledger_event_type CHECK ((event_type = ANY (ARRAY['ORDER_PAYMENT'::text, 'SELLER_ORDER_SPLIT'::text, 'REFUND'::text, 'REFUND_FAILED'::text, 'LATE_PAYMENT_REFUND'::text, 'EARNINGS_RELEASE'::text, 'PAYOUT_RESERVATION'::text, 'PAYOUT_RESERVATION_RELEASE'::text, 'SELLER_TRANSFER'::text, 'PAYOUT_COMPLETED'::text, 'TRANSFER_REVERSAL'::text, 'DISPUTE_OPENED'::text, 'DISPUTE_WON'::text, 'DISPUTE_LOST'::text, 'PROVIDER_FEE'::text, 'FX_CONVERSION'::text, 'MANUAL_ADJUSTMENT'::text, 'SHIPPING_LABEL'::text, 'CHARGEBACK_HOLD'::text, 'CHARGEBACK_HOLD_RETURNED'::text, 'DISPUTE_FEE'::text, 'MANUAL_REFUND_PAID'::text]))),
     CONSTRAINT ck_marketplace_ledger_manual_adjustment CHECK (((event_type <> 'MANUAL_ADJUSTMENT'::text) OR ((actor_user_id IS NOT NULL) AND (length(TRIM(BOTH FROM adjustment_reason)) >= 10)))),
     CONSTRAINT ck_marketplace_ledger_tx_reference CHECK ((num_nonnulls(order_id, seller_order_id, payment_id, seller_id, marketplace_payout_id) >= 1)),
     CONSTRAINT marketplace_ledger_transactions_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
@@ -8563,13 +8588,22 @@ CREATE TABLE public.marketplace_refunds (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     transfer_reversal_amount_minor bigint,
     tax_share_minor bigint DEFAULT 0 NOT NULL,
+    settlement_mode text DEFAULT 'PROVIDER'::text NOT NULL,
+    manual_reference text,
+    manual_note text,
+    manually_settled_by_user_id uuid,
+    manually_settled_at timestamp with time zone,
     CONSTRAINT ck_marketplace_refunds_item_needs_seller_order CHECK (((order_item_id IS NULL) OR (seller_order_id IS NOT NULL))),
+    CONSTRAINT ck_marketplace_refunds_manual_settlement CHECK ((((settlement_mode = 'MANUAL'::text) OR ((manual_reference IS NULL) AND (manually_settled_at IS NULL))) AND ((settlement_mode <> 'MANUAL'::text) OR (status <> 'SUCCEEDED'::text) OR ((manual_reference IS NOT NULL) AND (manually_settled_at IS NOT NULL))))),
     CONSTRAINT ck_marketplace_refunds_shares CHECK (((seller_share_minor IS NULL) OR (((seller_share_minor + commission_reversal_minor) + tax_share_minor) = amount_minor))),
     CONSTRAINT ck_marketplace_refunds_tax_share CHECK ((tax_share_minor >= 0)),
     CONSTRAINT marketplace_refunds_amount_minor_check CHECK ((amount_minor > 0)),
     CONSTRAINT marketplace_refunds_commission_reversal_minor_check CHECK ((commission_reversal_minor >= 0)),
     CONSTRAINT marketplace_refunds_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
+    CONSTRAINT marketplace_refunds_manual_note_check CHECK (((manual_note IS NULL) OR (length(manual_note) <= 1000))),
+    CONSTRAINT marketplace_refunds_manual_reference_check CHECK (((manual_reference IS NULL) OR ((length(TRIM(BOTH FROM manual_reference)) >= 3) AND (length(TRIM(BOTH FROM manual_reference)) <= 120)))),
     CONSTRAINT marketplace_refunds_seller_share_minor_check CHECK (((seller_share_minor IS NULL) OR (seller_share_minor >= 0))),
+    CONSTRAINT marketplace_refunds_settlement_mode_check CHECK ((settlement_mode = ANY (ARRAY['PROVIDER'::text, 'MANUAL'::text]))),
     CONSTRAINT marketplace_refunds_status_check CHECK ((status = ANY (ARRAY['REQUESTED'::text, 'PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'CANCELLED'::text]))),
     CONSTRAINT marketplace_refunds_transfer_reversal_amount_minor_check CHECK (((transfer_reversal_amount_minor IS NULL) OR (transfer_reversal_amount_minor > 0))),
     CONSTRAINT marketplace_refunds_transfer_reversal_status_check CHECK (((transfer_reversal_status IS NULL) OR (transfer_reversal_status = ANY (ARRAY['NOT_REQUIRED'::text, 'PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text]))))
@@ -8588,6 +8622,20 @@ COMMENT ON COLUMN public.marketplace_refunds.seller_order_id IS 'NULL only for w
 --
 
 COMMENT ON COLUMN public.marketplace_refunds.idempotency_key IS 'Logical refund identity (e.g. so-cancel:{id}, return:{id}); also the provider idempotency key suffix.';
+
+
+--
+-- Name: COLUMN marketplace_refunds.settlement_mode; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.marketplace_refunds.settlement_mode IS 'PROVIDER: sent through the collecting provider''s refund API. MANUAL: the provider has no refund API (ArifPay); the refund is owed (PLATFORM.REFUNDS_PAYABLE) until finance staff send it and mark it sent.';
+
+
+--
+-- Name: COLUMN marketplace_refunds.manual_reference; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.marketplace_refunds.manual_reference IS 'Bank / mobile-money / ArifPay dashboard reference of a manually sent refund.';
 
 
 --
@@ -9389,7 +9437,7 @@ CREATE TABLE public.payee_manual_payout_details (
 -- Name: TABLE payee_manual_payout_details; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.payee_manual_payout_details IS 'Bank / mobile-money details of a MANUAL_PAYOUT payee payout account. Numbers are AES-256-GCM encrypted ("v1:" format, PAYOUT_DATA_ENCRYPTION_KEY); only the last four characters are kept in clear for masked display. Rows are immutable: changed details are a new payout account, verified again.';
+COMMENT ON TABLE public.payee_manual_payout_details IS 'Bank / mobile-money details of a MANUAL_PAYOUT payee payout account. Numbers are AES-256-GCM encrypted ("v1:" format, PAYOUT_DATA_ENCRYPTION_KEY); only the last four characters are kept in clear for masked display. Rows never change: changed details are a new payout account, verified again. A row is deleted only when its account holder is erased (V93).';
 
 
 --
@@ -12045,7 +12093,7 @@ CREATE TABLE public.tax_registrations (
 CREATE TABLE public.tax_transaction_reversals (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     tax_calculation_id uuid NOT NULL,
-    refund_id uuid NOT NULL,
+    refund_id uuid,
     amount_minor bigint NOT NULL,
     currency_code character(3) NOT NULL,
     provider_reversal_id text,
@@ -12054,6 +12102,8 @@ CREATE TABLE public.tax_transaction_reversals (
     last_error text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     recorded_at timestamp with time zone,
+    chargeback_allocation_id uuid,
+    CONSTRAINT ck_tax_transaction_reversals_source CHECK (((refund_id IS NULL) <> (chargeback_allocation_id IS NULL))),
     CONSTRAINT tax_transaction_reversals_amount_minor_check CHECK ((amount_minor > 0)),
     CONSTRAINT tax_transaction_reversals_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT tax_transaction_reversals_check CHECK (((status = 'RECORDED'::text) = ((provider_reversal_id IS NOT NULL) AND (recorded_at IS NOT NULL)))),
@@ -12067,7 +12117,7 @@ CREATE TABLE public.tax_transaction_reversals (
 -- Name: TABLE tax_transaction_reversals; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.tax_transaction_reversals IS 'Provider tax-transaction reversals for refunds (amount is tax-inclusive, as refunded). FAILED = gave up after the maximum attempts; needs manual filing.';
+COMMENT ON TABLE public.tax_transaction_reversals IS 'Provider tax-transaction reversals for refunds and lost chargebacks (amount is tax-inclusive, as refunded or disputed). An uncertain provider outcome stays PENDING and is resent with the same idempotency key and reference; FAILED = gave up (definite rejections, or uncertain past the key window); needs manual filing.';
 
 
 --
@@ -16788,6 +16838,14 @@ ALTER TABLE ONLY public.matchmaking_profile_photos
 
 
 --
+-- Name: tax_transaction_reversals uq_tax_transaction_reversals_chargeback_allocation; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tax_transaction_reversals
+    ADD CONSTRAINT uq_tax_transaction_reversals_chargeback_allocation UNIQUE (chargeback_allocation_id);
+
+
+--
 -- Name: vehicle_variants uq_vehicle_variants_id_model; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -18924,6 +18982,13 @@ CREATE INDEX ix_marketplace_promotions_shop_status ON public.marketplace_promoti
 
 
 --
+-- Name: ix_marketplace_refunds_manual_queue; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_marketplace_refunds_manual_queue ON public.marketplace_refunds USING btree (created_at) WHERE ((settlement_mode = 'MANUAL'::text) AND (status = ANY (ARRAY['REQUESTED'::text, 'PENDING'::text])));
+
+
+--
 -- Name: ix_marketplace_refunds_order_item; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -18942,6 +19007,13 @@ CREATE INDEX ix_marketplace_refunds_payment ON public.marketplace_refunds USING 
 --
 
 CREATE INDEX ix_marketplace_refunds_seller_order ON public.marketplace_refunds USING btree (seller_order_id) WHERE (seller_order_id IS NOT NULL);
+
+
+--
+-- Name: ix_marketplace_refunds_settled_by; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_marketplace_refunds_settled_by ON public.marketplace_refunds USING btree (manually_settled_by_user_id) WHERE (manually_settled_by_user_id IS NOT NULL);
 
 
 --
@@ -22791,7 +22863,7 @@ CREATE TRIGGER trg_order_items_currency BEFORE INSERT OR UPDATE OF currency_code
 -- Name: payee_manual_payout_details trg_payee_manual_payout_details_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER trg_payee_manual_payout_details_immutable BEFORE DELETE OR UPDATE ON public.payee_manual_payout_details FOR EACH ROW EXECUTE FUNCTION public.prevent_append_only_mutation();
+CREATE TRIGGER trg_payee_manual_payout_details_immutable BEFORE DELETE OR UPDATE ON public.payee_manual_payout_details FOR EACH ROW EXECUTE FUNCTION public.prevent_manual_payout_details_mutation();
 
 
 --
@@ -26205,6 +26277,14 @@ ALTER TABLE ONLY public.marketplace_promotions
 
 
 --
+-- Name: marketplace_refunds marketplace_refunds_manually_settled_by_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.marketplace_refunds
+    ADD CONSTRAINT marketplace_refunds_manually_settled_by_user_id_fkey FOREIGN KEY (manually_settled_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
 -- Name: marketplace_refunds marketplace_refunds_order_item_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -28826,6 +28906,14 @@ ALTER TABLE ONLY public.tax_registrations
 
 ALTER TABLE ONLY public.tax_registrations
     ADD CONSTRAINT tax_registrations_seller_id_fkey FOREIGN KEY (seller_id) REFERENCES public.marketplace_sellers(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: tax_transaction_reversals tax_transaction_reversals_chargeback_allocation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tax_transaction_reversals
+    ADD CONSTRAINT tax_transaction_reversals_chargeback_allocation_id_fkey FOREIGN KEY (chargeback_allocation_id) REFERENCES public.marketplace_chargeback_allocations(id) ON DELETE RESTRICT;
 
 
 --

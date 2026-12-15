@@ -35,7 +35,17 @@ jest.mock("expo-router", () => {
   };
 });
 jest.mock("@/core/session/session-provider", () => {
-  const session = { me: { id: "me" }, activeCommunityId: "community-1", profile: { currentCountryId: "gb", displayName: "Sara T." } };
+  const session = {
+    me: { id: "me" },
+    activeCommunityId: "community-1",
+    memberships: [{ communityId: "community-1", status: "ACTIVE" }],
+    access: {
+      defaultCommunityId: "community-1",
+      communities: [{ communityId: "community-1", communityName: "Ethiopians in UK", accessType: "DEFAULT",
+        originCountryId: "et", destinationCountryId: "gb", modules: {} }],
+    },
+    profile: { currentCountryId: "gb", displayName: "Sara T." },
+  };
   return { useSession: () => ({ apiClient: mockClient, session }) };
 });
 jest.mock("@/features/shop/services/payment-session", () => ({ openOrderPayment: jest.fn() }));
@@ -110,33 +120,50 @@ describe("Shop discovery", () => {
 
     expect(await screen.findByText("Habesha kemis")).toBeTruthy();
     expect(screen.getByText("Tsion Crafts")).toBeTruthy();
-    expect(screen.getByText("For sale in United Kingdom")).toBeTruthy();
+    expect(screen.getByText("For sale in the United Kingdom")).toBeTruthy();
     expect(await screen.findByLabelText("Cart, 2 items")).toBeTruthy();
   });
 
-  it("lets a tap reach the country sheet while its search keyboard is open", async () => {
-    // The market sheet renders inside the chip row, and touches follow the React tree: with the
-    // ScrollView default ("never") the first tap on a country only closed the keyboard.
+  it("keeps the country picker out of any scroll container, so one tap reaches the sheet with the keyboard open", async () => {
+    // A sheet rendered inside a ScrollView gets its touches through that ScrollView, which by default
+    // spends the first tap closing the keyboard. The pickers sit in a plain row instead.
     await mount(<BrowseScreen />);
-    const chip = await screen.findByLabelText("Shopping in United Kingdom. Change country");
-    let node = chip.parent;
+    const card = await screen.findByLabelText("Shopping in the United Kingdom. Change country");
+    let node = card.parent;
     while (node && node.props.horizontal !== true) node = node.parent;
-    expect(node?.props.keyboardShouldPersistTaps).toBe("handled");
+    expect(node).toBeNull();
   });
 
-  it("narrows to the member's community from its chip", async () => {
+  it("starts in the member's community and drops the filter on 'All communities'", async () => {
     await mount(<BrowseScreen />);
     await screen.findByText("Habesha kemis");
+    expect(mockClient.get).toHaveBeenCalledWith(
+      expect.stringContaining("communityId=community-1"), { authenticated: true });
+    expect(screen.getByText("From shops linked to Ethiopians in UK")).toBeTruthy();
 
-    await fireEvent.press(screen.getByLabelText("Only shops in my community"));
+    await fireEvent.press(screen.getByLabelText("Community: Ethiopians in UK. Change community"));
+    mockClient.get.mockClear();
+    await fireEvent.press(screen.getByLabelText("All communities"));
 
-    await waitFor(() =>
-      expect(mockClient.get).toHaveBeenCalledWith(
-        expect.stringContaining("communityId=community-1"),
-        { authenticated: true },
-      ),
-    );
-    expect(await screen.findByText("From sellers in your community")).toBeTruthy();
+    await waitFor(() => expect(mockClient.get).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/shop/products?"), { authenticated: true }));
+    const search = mockClient.get.mock.calls.map(([url]) => url as string)
+      .filter((url) => url.startsWith("/api/v1/shop/products?"));
+    expect(search.length).toBeGreaterThan(0);
+    for (const url of search) expect(url).not.toContain("communityId");
+    expect(screen.queryByText(/From shops linked to/)).toBeNull();
+  });
+
+  it("has no category chip row and no 'My community' toggle on the main screen", async () => {
+    await mount(<BrowseScreen />);
+    await screen.findByText("Habesha kemis");
+    await waitFor(() => expect(mockClient.get).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/shop/categories"), expect.anything()));
+    expect(screen.queryByText("Clothing")).toBeNull();
+    expect(screen.queryByLabelText("Clothing")).toBeNull();
+    expect(screen.queryByLabelText("Only shops in my community")).toBeNull();
+    expect(screen.queryByText("My community")).toBeNull();
+    expect(screen.queryByLabelText("Applied filters")).toBeNull();
   });
 });
 

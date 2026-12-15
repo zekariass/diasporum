@@ -1,17 +1,21 @@
 /**
  * What Browse says when the grid is empty. The reason matters to the buyer: a search or filter
- * that matched nothing can be changed, but a market with nothing for sale yet needs a different
- * country, so that case names the country instead of suggesting another search.
+ * that matched nothing can be changed, a community with nothing yet can be widened to all
+ * communities, and a market with nothing for sale needs a different country, so each case says so.
  */
+import { countryInSentence } from "./country-grammar";
+
 export interface BrowseEmptyInput {
   /** The submitted search text ("" when none). */
   query: string;
-  /** "My community" is on. */
-  communityOnly: boolean;
-  /** A category or condition filter is on. */
+  /** The selected community's name; null/undefined for "All communities". */
+  communityName?: string | null;
+  /** A category, condition or sort filter from the drawer is on. */
   filtered: boolean;
   /** The market's country name, when a market is selected. */
   countryName?: string | null;
+  /** The market's ISO2 code, used to pick "the" correctly. */
+  countryIso2?: string | null;
 }
 
 export interface BrowseEmptyCopy {
@@ -19,15 +23,39 @@ export interface BrowseEmptyCopy {
   icon: "search" | "storefront-outline";
   title: string;
   message: string;
+  /** Offer a button that switches the community picker to "All communities". */
+  showAllCommunities?: boolean;
 }
 
-export function browseEmptyCopy({ query, communityOnly, filtered, countryName }: BrowseEmptyInput): BrowseEmptyCopy {
+export function browseEmptyCopy({
+  query, communityName, filtered, countryName, countryIso2,
+}: BrowseEmptyInput): BrowseEmptyCopy {
   const q = query.trim();
-  if (communityOnly) {
+  const country = countryInSentence(countryName, countryIso2);
+  if (communityName) {
+    if (q) {
+      return {
+        icon: "search",
+        title: "No results",
+        message: `Nothing found for "${q}" from shops linked to ${communityName}. Try all communities.`,
+        showAllCommunities: true,
+      };
+    }
+    if (filtered) {
+      return {
+        icon: "search",
+        title: "No results",
+        message: `Nothing matches these filters from shops linked to ${communityName}. Remove a filter or try all communities.`,
+        showAllCommunities: true,
+      };
+    }
     return {
-      icon: "search",
-      title: "No results",
-      message: "No items from shops in your community yet. Turn off “My community” to see everything.",
+      icon: "storefront-outline",
+      title: "Nothing here yet",
+      message: country
+        ? `No shops linked to ${communityName} have items for sale in ${country} yet. Try all communities to see everything on sale.`
+        : `No shops linked to ${communityName} have items for sale yet. Try all communities to see everything on sale.`,
+      showAllCommunities: true,
     };
   }
   if (q) return { icon: "search", title: "No results", message: `Nothing found for "${q}".` };
@@ -35,16 +63,16 @@ export function browseEmptyCopy({ query, communityOnly, filtered, countryName }:
     return {
       icon: "search",
       title: "No results",
-      message: countryName
-        ? `Nothing matches these filters in ${countryName}. Try removing a filter.`
+      message: country
+        ? `Nothing matches these filters in ${country}. Try removing a filter.`
         : "Nothing matches these filters. Try removing a filter.",
     };
   }
-  if (countryName) {
+  if (country) {
     return {
       icon: "storefront-outline",
-      title: `Nothing for sale in ${countryName} yet`,
-      message: `Items from sellers who deliver to ${countryName} will show up here. To shop somewhere else, change the country above.`,
+      title: `Nothing for sale in ${country} yet`,
+      message: `Items from sellers who deliver to ${country} will show up here. To shop somewhere else, change the country above.`,
     };
   }
   return { icon: "storefront-outline", title: "Nothing for sale yet", message: "Check back soon." };

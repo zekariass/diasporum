@@ -48,6 +48,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *  TRANSFER_REVERSAL    DR PLATFORM.CASH amount       CR SELLER.PAYABLE amount
  *  CHARGEBACK_HOLD      DR SELLER.PENDING|PAYABLE share   CR PLATFORM.CHARGEBACK_RECOVERY share
  *  CHARGEBACK_HOLD_RETURNED  exact reverse of the hold (chargeback won)
+ *  DISPUTE_LOST         DR TAX_PAYABLE tax-share      CR PLATFORM.DISPUTE_LOSSES tax-share
+ *                       (chargeback lost on a platform-liable seller order: the tax is no longer owed)
  *  PROVIDER_FEE         DR PLATFORM.PROVIDER_FEES fee CR PLATFORM.CASH fee   (fee in the payment currency only)
  * </pre>
  * SELLER.PAYABLE per seller is therefore what the platform still owes that seller; a negative
@@ -67,6 +69,12 @@ public class OrderLifecycleService {
     /** Tax collected on platform-liable seller orders (tax_liable_party PLATFORM), owed by the platform. */
     static final String TAX_PAYABLE = "PLATFORM.TAX_PAYABLE";
     /**
+     * Refunds owed to buyers that finance staff still have to send by hand, because the collecting
+     * provider has no refund API (ArifPay). Credited when the refund is booked; debited against
+     * PLATFORM.CASH when staff mark it sent ({@link ManualRefundService}).
+     */
+    static final String REFUNDS_PAYABLE = "PLATFORM.REFUNDS_PAYABLE";
+    /**
      * The seller's side of seller order {@code so}'s gross: everything the buyer paid for it except a
      * platform-liable tax. Seller net = this − commission.
      */
@@ -76,6 +84,8 @@ public class OrderLifecycleService {
     static final String PLATFORM_TAX_SQL = "(CASE WHEN so.tax_liable_party='PLATFORM' THEN so.tax_amount_minor ELSE 0 END)";
     /** Contra-account to PLATFORM.DISPUTE_LOSSES: the part of a chargeback the sellers bear. */
     static final String CHARGEBACK_RECOVERY = "PLATFORM.CHARGEBACK_RECOVERY";
+    /** Disputed amounts the provider took from the platform balance (DISPUTE_OPENED). */
+    static final String DISPUTE_LOSSES = "PLATFORM.DISPUTE_LOSSES";
     /** Seller share of a seller order's chargebacks that is held or charged (reduces what is paid out). */
     private static final String CHARGEBACK_SHARE_SQL = "COALESCE((SELECT sum(ca.seller_share_minor) FROM "
             + "marketplace_chargeback_allocations ca WHERE ca.seller_order_id=so.id AND ca.status IN ('HELD','CHARGED')),0)";
@@ -240,9 +250,10 @@ public class OrderLifecycleService {
             log.error("Marketplace payment {} amount mismatch: expected {} {}, provider {} {}", paymentId,
                     amount, currency, collected.amountMinor(), collected.currency());
             jdbc.update("UPDATE marketplace_payments SET status='PROCESSING',failure_code='AMOUNT_MISMATCH',"
-                    + "failure_message=?,updated_at=now() WHERE id=?", "Provider collected "
-                    + collected.amountMinor() + " " + collected.currency() + ", expected " + amount + " " + currency,
-                    paymentId);
+                    + "failure_message=?,updated_at=now() WHERE id=?", collected.amountMinor() < 0
+                            ? "Provider did not report the amount collected, expected " + amount + " " + currency
+                            : "Provider collected " + collected.amountMinor() + " " + collected.currency()
+                                    + ", expected " + amount + " " + currency, paymentId);
             return;
         }
         String orderStatus = jdbc.queryForObject("SELECT status FROM orders WHERE id=? FOR UPDATE", String.class, orderId);
@@ -765,6 +776,22 @@ public class OrderLifecycleService {
                 "LATE_PAYMENT_ON_" + orderStatus, key);
         String paymentIntent = jdbc.queryForObject("SELECT provider_payment_intent_id FROM marketplace_payments WHERE id=?",
                 String.class, paymentId);
+        PaymentProvider collector = providers.forPayment(paymentId);
+        if (collector != null && !collector.refundsAtProvider()) {
+            // No refund API (ArifPay): the whole payment is owed back and waits for finance staff.
+            jdbc.update("UPDATE marketplace_refunds SET settlement_mode='MANUAL',status='PENDING',processed_at=now(),"
+                    + "updated_at=now() WHERE id=?", refundId);
+            jdbc.update("UPDATE marketplace_payments SET status='REFUNDED',updated_at=now() WHERE id=?", paymentId);
+            ledger.post("LATE_PAYMENT_REFUND", "refund-" + refundId, orderId, null, paymentId, currency,
+                    "Refund owed for payment settled after order " + orderStatus,
+                    List.of(Entry.debit(CLEARING, amount), Entry.credit(REFUNDS_PAYABLE, amount)));
+            UUID customer = jdbc.queryForObject("SELECT customer_user_id FROM orders WHERE id=?", UUID.class, orderId);
+            support.notify(customer, "MARKETPLACE_ORDER_UPDATE", "Refund being processed",
+                    "Your payment arrived after the order was closed, so we're sending it back to you. "
+                            + "It can take a few working days to reach you.", "SHOP_ORDER", orderId,
+                    "late-payment-refund:" + paymentId);
+            return;
+        }
         PaymentProvider paymentProvider = providers.availableForPayment(paymentId);
         if (paymentProvider == null) {
             jdbc.update("UPDATE marketplace_refunds SET status='FAILED',failure_code='PROVIDER_UNAVAILABLE',updated_at=now() "
@@ -889,6 +916,12 @@ public class OrderLifecycleService {
                 } else if ("EXPIRED".equals(state.status()) || "FAILED".equals(state.status())) {
                     requiresNew.executeWithoutResult(s -> finalizeFailed((UUID) pay[0], state.failureCode(),
                             state.failureMessage()));
+                } else if (!collector.reportsCheckoutExpiry()) {
+                    // A provider that never reports its own expiry (ArifPay): the page outlived its
+                    // expiry and the hold its grace, so the order fails here and frees the stock. A
+                    // payment that still lands later is refunded in full (refundLatePayment).
+                    requiresNew.executeWithoutResult(s -> finalizeFailed((UUID) pay[0], "CHECKOUT_EXPIRED",
+                            "The payment page expired."));
                 }
                 return; // still OPEN at the provider: keep the order pending; only its hold has lapsed
             }
@@ -1028,17 +1061,27 @@ public class OrderLifecycleService {
                 + "transfer_reversal_status,requested_by_user_id,idempotency_key,commission_reversal_minor,seller_share_minor,"
                 + "tax_share_minor) VALUES(?,?,?,?,?,?,'REQUESTED','PENDING',?,?,?,?,?)", refundId, paymentId, sellerOrderId,
                 currency, amountMinor, reason, requestedBy, logicalKey, commissionShare, sellerShare, taxShare);
-        PaymentProvider paymentProvider = providers.availableForPayment(paymentId);
-        if (paymentProvider == null) {
-            throw conflict("PAYMENT_PROVIDER_UNAVAILABLE"); // rolls back the REQUESTED row; nothing was sent
+        PaymentProvider collector = providers.forPayment(paymentId);
+        // A provider without a refund API (ArifPay): the refund is owed and waits for finance staff to
+        // send it by hand (ManualRefundService); nothing is sent to the provider.
+        boolean manual = collector != null && !collector.refundsAtProvider();
+        RefundResult result;
+        if (manual) {
+            jdbc.update("UPDATE marketplace_refunds SET settlement_mode='MANUAL' WHERE id=?", refundId);
+            result = new RefundResult(null, "PENDING", null);
+        } else {
+            PaymentProvider paymentProvider = providers.availableForPayment(paymentId);
+            if (paymentProvider == null) {
+                throw conflict("PAYMENT_PROVIDER_UNAVAILABLE"); // rolls back the REQUESTED row; nothing was sent
+            }
+            if (amountMinor % paymentProvider.amountQuantum(currency) != 0) {
+                // KWD in whole 10 fils, for example: the provider could not refund this amount exactly.
+                throw badRequest(com.diasporum.backend.payments.stripe.StripeAmounts.PRECISION_NOT_SUPPORTED);
+            }
+            result = sendRefund(paymentProvider, "refund-" + logicalKey, (String) payment[1], amountMinor,
+                    currency, "requested_by_customer");
         }
-        if (amountMinor % paymentProvider.amountQuantum(currency) != 0) {
-            // KWD in whole 10 fils, for example: the provider could not refund this amount exactly.
-            throw badRequest(com.diasporum.backend.payments.stripe.StripeAmounts.PRECISION_NOT_SUPPORTED);
-        }
-        RefundResult result = sendRefund(paymentProvider, "refund-" + logicalKey, (String) payment[1], amountMinor,
-                currency, "requested_by_customer");
-        boolean uncertain = uncertain(result);
+        boolean uncertain = !manual && uncertain(result);
         if (!"SUCCEEDED".equals(result.status()) && !"PENDING".equals(result.status()) && !uncertain) {
             // Definite provider rejection: nothing moved. Roll back so the caller can retry/decide.
             throw conflict("REFUND_FAILED:" + (result.failureCode() == null ? "PROVIDER" : result.failureCode()));
@@ -1053,9 +1096,11 @@ public class OrderLifecycleService {
         // Before release the seller share comes out of held earnings; after release, out of the
         // available balance (which may go negative = receivable, recovered by transfer reversal below).
         String sellerAccount = (Boolean) so[6] ? LedgerService.SELLER_PAYABLE : LedgerService.SELLER_PENDING;
+        // A manual refund has not left the platform's account yet: it is owed (REFUNDS_PAYABLE) until
+        // staff send it, when ManualRefundService moves it out of PLATFORM.CASH.
         ledger.post("REFUND", "refund-" + refundId, orderId, sellerOrderId, paymentId, currency, "Refund " + refundId,
                 List.of(Entry.seller(sellerAccount, "DEBIT", sellerId, sellerShare), Entry.debit(COMMISSION, commissionShare),
-                        Entry.debit(TAX_PAYABLE, taxShare), Entry.credit(CASH, amountMinor)));
+                        Entry.debit(TAX_PAYABLE, taxShare), Entry.credit(manual ? REFUNDS_PAYABLE : CASH, amountMinor)));
 
         Reversal reversal = applySellerShareToTransfer(refundId.toString(), "refund-" + refundId,
                 "refund " + refundId, logicalKey, sellerOrderId, paymentId, sellerId, orderId, currency, sellerShare,
@@ -1084,8 +1129,14 @@ public class OrderLifecycleService {
         refreshPaymentRefundStatus(paymentId);
         refreshParentStatus(orderId);
         UUID customer = jdbc.queryForObject("SELECT customer_user_id FROM orders WHERE id=?", UUID.class, orderId);
-        support.notify(customer, "MARKETPLACE_ORDER_UPDATE", "Refund processed",
-                "A refund was processed for your order.", "SHOP_ORDER", orderId, "refund:" + refundId);
+        if (manual) {
+            support.notify(customer, "MARKETPLACE_ORDER_UPDATE", "Refund being processed",
+                    "We're sending your refund. It can take a few working days to reach you.", "SHOP_ORDER", orderId,
+                    "refund:" + refundId);
+        } else {
+            support.notify(customer, "MARKETPLACE_ORDER_UPDATE", "Refund processed",
+                    "A refund was processed for your order.", "SHOP_ORDER", orderId, "refund:" + refundId);
+        }
         return refundId;
     }
 
@@ -1291,7 +1342,7 @@ public class OrderLifecycleService {
         UUID orderId = (UUID) d[2];
         UUID paymentId = (UUID) d[3];
         record Part(UUID id, UUID sellerId, String currency, long gross, long commission, long net, long remaining,
-                long sellerExposure, boolean released, long platformTax) {
+                long sellerExposure, boolean released, long platformTax, long refunded) {
         }
         List<Part> parts = jdbc.query("SELECT so.id,so.seller_id,so.currency_code::text,"
                 + "so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor+so.tax_amount_minor,"
@@ -1305,7 +1356,7 @@ public class OrderLifecycleService {
                     long net = rs.getLong(6);
                     return new Part(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3).trim(),
                             gross, rs.getLong(5), net, Math.max(0, gross - rs.getLong(7)),
-                            Math.max(0, net - rs.getLong(8)), rs.getBoolean(9), rs.getLong(10));
+                            Math.max(0, net - rs.getLong(8)), rs.getBoolean(9), rs.getLong(10), rs.getLong(7));
                 }, orderId);
         long totalRemaining = parts.stream().mapToLong(Part::remaining).sum();
         if (totalRemaining <= 0) {
@@ -1324,14 +1375,17 @@ public class OrderLifecycleService {
             long allocated = cumulative - allocatedSoFar;
             allocatedSoFar = cumulative;
             long commissionPart = p.gross() <= 0 ? 0 : Math.multiplyExact(p.commission(), allocated) / p.gross();
-            // The seller never had a platform-liable tax, so the platform bears that part too.
-            long taxPart = p.gross() <= 0 ? 0 : Math.multiplyExact(p.platformTax(), allocated) / p.gross();
+            // The seller never had a platform-liable tax, so the platform bears that part too. It is
+            // pro rata after what refunds already gave back, exactly like a refund's tax_share_minor; a
+            // lost dispute takes it out of TAX_PAYABLE and reverses it in the tax filing (settleChargeback).
+            long taxPart = Math.min(allocated - commissionPart, commissionShare(p.platformTax(), p.gross(),
+                    p.refunded(), allocated));
             long sellerShare = Math.max(0, Math.min(allocated - commissionPart - taxPart, p.sellerExposure()));
             String heldFrom = p.released() ? LedgerService.SELLER_PAYABLE : LedgerService.SELLER_PENDING;
             UUID allocationId = jdbc.queryForObject("INSERT INTO marketplace_chargeback_allocations(dispute_id,"
                     + "seller_order_id,marketplace_seller_id,currency_code,allocated_amount_minor,seller_share_minor,"
-                    + "held_from) VALUES(?,?,?,?,?,?,?) RETURNING id", UUID.class, disputeId, p.id(), p.sellerId(),
-                    p.currency(), allocated, sellerShare, heldFrom);
+                    + "held_from,tax_share_minor) VALUES(?,?,?,?,?,?,?,?) RETURNING id", UUID.class, disputeId, p.id(),
+                    p.sellerId(), p.currency(), allocated, sellerShare, heldFrom, taxPart);
             if (sellerShare > 0) {
                 ledger.post("CHARGEBACK_HOLD", "chargeback-hold-" + allocationId, orderId, p.id(), paymentId,
                         p.currency(), "Seller share of chargeback held",
@@ -1359,12 +1413,14 @@ public class OrderLifecycleService {
     @Transactional
     public void settleChargeback(UUID disputeId, boolean won) {
         List<Object[]> holds = jdbc.query("SELECT ca.id,ca.seller_order_id,ca.marketplace_seller_id,"
-                + "ca.currency_code::text,ca.seller_share_minor,ca.held_from,d.payment_id,so.order_id "
+                + "ca.currency_code::text,ca.seller_share_minor,ca.held_from,d.payment_id,so.order_id,"
+                + "CASE WHEN so.tax_liable_party='PLATFORM' THEN ca.tax_share_minor ELSE 0 END "
                 + "FROM marketplace_chargeback_allocations ca JOIN marketplace_disputes d ON d.id=ca.dispute_id "
                 + "JOIN seller_orders so ON so.id=ca.seller_order_id WHERE ca.dispute_id=? AND ca.status='HELD' "
                 + "ORDER BY ca.id FOR UPDATE OF ca", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
                         rs.getObject(2, UUID.class), rs.getObject(3, UUID.class), rs.getString(4).trim(), rs.getLong(5),
-                        rs.getString(6), rs.getObject(7, UUID.class), rs.getObject(8, UUID.class)}, disputeId);
+                        rs.getString(6), rs.getObject(7, UUID.class), rs.getObject(8, UUID.class), rs.getLong(9)},
+                disputeId);
         for (Object[] h : holds) {
             UUID allocationId = (UUID) h[0];
             UUID sellerOrderId = (UUID) h[1];
@@ -1374,7 +1430,17 @@ public class OrderLifecycleService {
             String heldFrom = (String) h[5];
             UUID paymentId = (UUID) h[6];
             UUID orderId = (UUID) h[7];
+            long taxShare = (Long) h[8];
             Reversal reversal = new Reversal("NOT_REQUIRED", 0);
+            if (!won && taxShare > 0) {
+                // The disputed sale is undone, so its platform-liable tax is no longer owed: it leaves
+                // TAX_PAYABLE and reduces the platform's chargeback loss, which already bears it (the
+                // cash left at DISPUTE_OPENED; the seller's hold excludes it), so nothing is booked twice.
+                // TaxService.recordReversals reverses it in the filed tax transaction.
+                ledger.post("DISPUTE_LOST", "chargeback-tax-" + allocationId, orderId, sellerOrderId, paymentId,
+                        currency, "Chargeback lost; tax on the disputed sale no longer owed",
+                        List.of(Entry.debit(TAX_PAYABLE, taxShare), Entry.credit(DISPUTE_LOSSES, taxShare)));
+            }
             if (won) {
                 if (share > 0) {
                     // An open chargeback blocks release, so a PENDING hold is still unreleased here.
@@ -1459,7 +1525,9 @@ public class OrderLifecycleService {
      */
     public int retryUncertainRefunds() {
         int settled = 0;
+        // Manual refunds (no refund API) are never sent to the provider: finance staff settle them.
         for (UUID refundId : jdbc.queryForList("SELECT id FROM marketplace_refunds WHERE status='PENDING' "
+                + "AND settlement_mode='PROVIDER' "
                 + "AND provider_refund_id IS NULL AND created_at>now()-interval '" + RETRY_WINDOW + "' "
                 + "ORDER BY created_at LIMIT 50", UUID.class)) {
             if (runItem("retry-refund", refundId, () -> retryUncertainRefund(refundId))) {
@@ -1473,7 +1541,8 @@ public class OrderLifecycleService {
         Object[] r = jdbc.query("SELECT r.idempotency_key,r.amount_minor,r.seller_order_id,mp.provider_payment_intent_id,"
                 + "r.payment_id,r.currency_code::text FROM marketplace_refunds r JOIN marketplace_payments mp "
                 + "ON mp.id=r.payment_id WHERE r.id=? AND r.status='PENDING' AND r.provider_refund_id IS NULL "
-                + "FOR UPDATE OF r SKIP LOCKED", rs -> rs.next() ? new Object[] {rs.getString(1), rs.getLong(2),
+                + "AND r.settlement_mode='PROVIDER' FOR UPDATE OF r SKIP LOCKED",
+                rs -> rs.next() ? new Object[] {rs.getString(1), rs.getLong(2),
                         rs.getObject(3, UUID.class), rs.getString(4), rs.getObject(5, UUID.class),
                         rs.getString(6).trim()} : null, refundId);
         if (r == null) {
@@ -1543,6 +1612,7 @@ public class OrderLifecycleService {
         if (id == null && paymentIntentId != null && amountMinor != null && providerRefundId != null) {
             List<Object[]> open = jdbc.query("SELECT r.id,r.payment_id,r.currency_code::text FROM marketplace_refunds r "
                     + "JOIN marketplace_payments mp ON mp.id=r.payment_id WHERE r.provider_refund_id IS NULL "
+                    + "AND r.settlement_mode='PROVIDER' "
                     + "AND r.status IN ('REQUESTED','PENDING') AND mp.provider_payment_intent_id=? AND r.amount_minor=? "
                     + "FOR UPDATE OF r", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
                             rs.getObject(2, UUID.class), rs.getString(3).trim()}, paymentIntentId, amountMinor);
