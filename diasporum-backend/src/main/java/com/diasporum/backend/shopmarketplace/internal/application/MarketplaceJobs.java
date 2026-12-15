@@ -187,15 +187,16 @@ public class MarketplaceJobs {
 
     /**
      * Paid orders' committed tax calculations are filed with the tax provider (Stripe Tax), then
-     * succeeded refunds are filed as reversals of those transactions.
+     * succeeded refunds and lost chargebacks are filed as reversals of those transactions.
      */
     @Scheduled(fixedDelayString = "${diasporum.shop.jobs.tax-transaction-interval:PT10M}")
     public void recordTaxTransactions() {
         exclusive("tax-transactions", () -> {
             int recorded = taxes.recordPaidTransactions();
-            int reversed = taxes.recordRefundReversals();
+            int reversed = taxes.recordReversals();
             if (recorded > 0 || reversed > 0) {
-                log.info("Recorded {} provider tax transactions and {} refund reversals", recorded, reversed);
+                log.info("Recorded {} provider tax transactions and {} refund/chargeback reversals", recorded,
+                        reversed);
             }
         });
     }

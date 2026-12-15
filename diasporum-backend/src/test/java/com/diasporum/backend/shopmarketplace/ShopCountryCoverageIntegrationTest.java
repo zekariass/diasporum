@@ -10,6 +10,7 @@ import com.diasporum.backend.payments.PaymentsApi;
 import com.diasporum.backend.payments.PaymentsApi.PayeeRef;
 import com.diasporum.backend.payments.internal.application.PaymentsAdminService;
 import com.diasporum.backend.shopmarketplace.internal.application.BalanceSweepService;
+import com.diasporum.backend.shopmarketplace.internal.application.EarningsService;
 import com.diasporum.backend.shopmarketplace.internal.application.ManualPayoutSettlementService;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerPayoutService;
 import com.diasporum.backend.shopmarketplace.internal.application.CartService;
@@ -104,6 +105,7 @@ class ShopCountryCoverageIntegrationTest {
     @Autowired PaymentsAdminService paymentsAdmin;
     @Autowired ManualPayoutSettlementService manualPayouts;
     @Autowired BalanceSweepService sweeps;
+    @Autowired EarningsService earnings;
     @Autowired ApplicationContext ctx;
     @Autowired JdbcTemplate jdbc;
 
@@ -540,6 +542,20 @@ class ShopCountryCoverageIntegrationTest {
         UUID sweep = sweeps.createSweep(sellerId, "USD");
         assertEquals("AWAITING_MANUAL_PAYMENT", jdbc.queryForObject("SELECT status FROM marketplace_payouts WHERE id=?",
                 String.class, sweep));
+        // The seller sees both payouts on the manual rail: the failed order payout and the balance payout.
+        var history = earnings.earnings(sellerUser, shopId).payoutHistory();
+        var failed = history.stream().filter(p -> first.equals(p.id())).findFirst().orElseThrow();
+        assertEquals("MANUAL_PAYOUT", failed.kind());
+        assertEquals("FAILED", failed.status());
+        assertEquals("MANUAL_PAYOUT_FAILED", failed.reason());
+        assertEquals("Dashen Bank ****6789", failed.destinationLabel());
+        assertEquals(3500, failed.breakdown().sellerNet().amountMinor());
+        assertTrue(failed.sellerOrderId() != null);
+        var awaiting = history.stream().filter(p -> sweep.equals(p.id())).findFirst().orElseThrow();
+        assertEquals("MANUAL_PAYOUT", awaiting.kind());
+        assertEquals("AWAITING_MANUAL_PAYMENT", awaiting.status());
+        assertEquals(null, awaiting.sellerOrderId());
+        assertEquals(3500, awaiting.amount().amountMinor());
         assertEquals("BALANCE_SWEEP", jdbc.queryForObject("SELECT payout_type FROM marketplace_payouts WHERE id=?",
                 String.class, sweep));
         assertEquals(3500, balance("SELLER.RESERVED"));
@@ -547,6 +563,10 @@ class ShopCountryCoverageIntegrationTest {
         assertEquals(0, sweeps.processSweeps(), "a manual sweep is never sent to a provider");
 
         manualPayouts.markPaid(admin, sweep, "FT26002", null);
+        var paid = earnings.earnings(sellerUser, shopId).payoutHistory().stream().filter(p -> sweep.equals(p.id()))
+                .findFirst().orElseThrow();
+        assertEquals("PAID", paid.status());
+        assertTrue(paid.paidAt() != null);
         assertEquals(0, balance("SELLER.RESERVED"));
         assertEquals(0, balance("SELLER.PAYABLE"));
         assertEquals(0, balance("PLATFORM.CASH"));

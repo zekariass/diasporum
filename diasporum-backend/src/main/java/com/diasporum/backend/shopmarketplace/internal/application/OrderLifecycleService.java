@@ -48,6 +48,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *  TRANSFER_REVERSAL    DR PLATFORM.CASH amount       CR SELLER.PAYABLE amount
  *  CHARGEBACK_HOLD      DR SELLER.PENDING|PAYABLE share   CR PLATFORM.CHARGEBACK_RECOVERY share
  *  CHARGEBACK_HOLD_RETURNED  exact reverse of the hold (chargeback won)
+ *  DISPUTE_LOST         DR TAX_PAYABLE tax-share      CR PLATFORM.DISPUTE_LOSSES tax-share
+ *                       (chargeback lost on a platform-liable seller order: the tax is no longer owed)
  *  PROVIDER_FEE         DR PLATFORM.PROVIDER_FEES fee CR PLATFORM.CASH fee   (fee in the payment currency only)
  * </pre>
  * SELLER.PAYABLE per seller is therefore what the platform still owes that seller; a negative
@@ -76,6 +78,8 @@ public class OrderLifecycleService {
     static final String PLATFORM_TAX_SQL = "(CASE WHEN so.tax_liable_party='PLATFORM' THEN so.tax_amount_minor ELSE 0 END)";
     /** Contra-account to PLATFORM.DISPUTE_LOSSES: the part of a chargeback the sellers bear. */
     static final String CHARGEBACK_RECOVERY = "PLATFORM.CHARGEBACK_RECOVERY";
+    /** Disputed amounts the provider took from the platform balance (DISPUTE_OPENED). */
+    static final String DISPUTE_LOSSES = "PLATFORM.DISPUTE_LOSSES";
     /** Seller share of a seller order's chargebacks that is held or charged (reduces what is paid out). */
     private static final String CHARGEBACK_SHARE_SQL = "COALESCE((SELECT sum(ca.seller_share_minor) FROM "
             + "marketplace_chargeback_allocations ca WHERE ca.seller_order_id=so.id AND ca.status IN ('HELD','CHARGED')),0)";
@@ -1291,7 +1295,7 @@ public class OrderLifecycleService {
         UUID orderId = (UUID) d[2];
         UUID paymentId = (UUID) d[3];
         record Part(UUID id, UUID sellerId, String currency, long gross, long commission, long net, long remaining,
-                long sellerExposure, boolean released, long platformTax) {
+                long sellerExposure, boolean released, long platformTax, long refunded) {
         }
         List<Part> parts = jdbc.query("SELECT so.id,so.seller_id,so.currency_code::text,"
                 + "so.subtotal_amount_minor+so.shipping_amount_minor-so.discount_amount_minor+so.tax_amount_minor,"
@@ -1305,7 +1309,7 @@ public class OrderLifecycleService {
                     long net = rs.getLong(6);
                     return new Part(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3).trim(),
                             gross, rs.getLong(5), net, Math.max(0, gross - rs.getLong(7)),
-                            Math.max(0, net - rs.getLong(8)), rs.getBoolean(9), rs.getLong(10));
+                            Math.max(0, net - rs.getLong(8)), rs.getBoolean(9), rs.getLong(10), rs.getLong(7));
                 }, orderId);
         long totalRemaining = parts.stream().mapToLong(Part::remaining).sum();
         if (totalRemaining <= 0) {
@@ -1324,14 +1328,17 @@ public class OrderLifecycleService {
             long allocated = cumulative - allocatedSoFar;
             allocatedSoFar = cumulative;
             long commissionPart = p.gross() <= 0 ? 0 : Math.multiplyExact(p.commission(), allocated) / p.gross();
-            // The seller never had a platform-liable tax, so the platform bears that part too.
-            long taxPart = p.gross() <= 0 ? 0 : Math.multiplyExact(p.platformTax(), allocated) / p.gross();
+            // The seller never had a platform-liable tax, so the platform bears that part too. It is
+            // pro rata after what refunds already gave back, exactly like a refund's tax_share_minor; a
+            // lost dispute takes it out of TAX_PAYABLE and reverses it in the tax filing (settleChargeback).
+            long taxPart = Math.min(allocated - commissionPart, commissionShare(p.platformTax(), p.gross(),
+                    p.refunded(), allocated));
             long sellerShare = Math.max(0, Math.min(allocated - commissionPart - taxPart, p.sellerExposure()));
             String heldFrom = p.released() ? LedgerService.SELLER_PAYABLE : LedgerService.SELLER_PENDING;
             UUID allocationId = jdbc.queryForObject("INSERT INTO marketplace_chargeback_allocations(dispute_id,"
                     + "seller_order_id,marketplace_seller_id,currency_code,allocated_amount_minor,seller_share_minor,"
-                    + "held_from) VALUES(?,?,?,?,?,?,?) RETURNING id", UUID.class, disputeId, p.id(), p.sellerId(),
-                    p.currency(), allocated, sellerShare, heldFrom);
+                    + "held_from,tax_share_minor) VALUES(?,?,?,?,?,?,?,?) RETURNING id", UUID.class, disputeId, p.id(),
+                    p.sellerId(), p.currency(), allocated, sellerShare, heldFrom, taxPart);
             if (sellerShare > 0) {
                 ledger.post("CHARGEBACK_HOLD", "chargeback-hold-" + allocationId, orderId, p.id(), paymentId,
                         p.currency(), "Seller share of chargeback held",
@@ -1359,12 +1366,14 @@ public class OrderLifecycleService {
     @Transactional
     public void settleChargeback(UUID disputeId, boolean won) {
         List<Object[]> holds = jdbc.query("SELECT ca.id,ca.seller_order_id,ca.marketplace_seller_id,"
-                + "ca.currency_code::text,ca.seller_share_minor,ca.held_from,d.payment_id,so.order_id "
+                + "ca.currency_code::text,ca.seller_share_minor,ca.held_from,d.payment_id,so.order_id,"
+                + "CASE WHEN so.tax_liable_party='PLATFORM' THEN ca.tax_share_minor ELSE 0 END "
                 + "FROM marketplace_chargeback_allocations ca JOIN marketplace_disputes d ON d.id=ca.dispute_id "
                 + "JOIN seller_orders so ON so.id=ca.seller_order_id WHERE ca.dispute_id=? AND ca.status='HELD' "
                 + "ORDER BY ca.id FOR UPDATE OF ca", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
                         rs.getObject(2, UUID.class), rs.getObject(3, UUID.class), rs.getString(4).trim(), rs.getLong(5),
-                        rs.getString(6), rs.getObject(7, UUID.class), rs.getObject(8, UUID.class)}, disputeId);
+                        rs.getString(6), rs.getObject(7, UUID.class), rs.getObject(8, UUID.class), rs.getLong(9)},
+                disputeId);
         for (Object[] h : holds) {
             UUID allocationId = (UUID) h[0];
             UUID sellerOrderId = (UUID) h[1];
@@ -1374,7 +1383,17 @@ public class OrderLifecycleService {
             String heldFrom = (String) h[5];
             UUID paymentId = (UUID) h[6];
             UUID orderId = (UUID) h[7];
+            long taxShare = (Long) h[8];
             Reversal reversal = new Reversal("NOT_REQUIRED", 0);
+            if (!won && taxShare > 0) {
+                // The disputed sale is undone, so its platform-liable tax is no longer owed: it leaves
+                // TAX_PAYABLE and reduces the platform's chargeback loss, which already bears it (the
+                // cash left at DISPUTE_OPENED; the seller's hold excludes it), so nothing is booked twice.
+                // TaxService.recordReversals reverses it in the filed tax transaction.
+                ledger.post("DISPUTE_LOST", "chargeback-tax-" + allocationId, orderId, sellerOrderId, paymentId,
+                        currency, "Chargeback lost; tax on the disputed sale no longer owed",
+                        List.of(Entry.debit(TAX_PAYABLE, taxShare), Entry.credit(DISPUTE_LOSSES, taxShare)));
+            }
             if (won) {
                 if (share > 0) {
                     // An open chargeback blocks release, so a PENDING hold is still unreleased here.

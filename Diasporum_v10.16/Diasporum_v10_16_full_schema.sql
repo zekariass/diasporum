@@ -7992,8 +7992,10 @@ CREATE TABLE public.marketplace_chargeback_allocations (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     resolved_at timestamp with time zone,
     transfer_reversal_amount_minor bigint,
+    tax_share_minor bigint DEFAULT 0 NOT NULL,
     CONSTRAINT ck_marketplace_chargeback_allocations_resolved CHECK (((status = 'HELD'::text) = (resolved_at IS NULL))),
     CONSTRAINT ck_marketplace_chargeback_allocations_reversal_status CHECK ((transfer_reversal_status = ANY (ARRAY['NOT_REQUIRED'::text, 'PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text]))),
+    CONSTRAINT ck_marketplace_chargeback_allocations_tax_share CHECK (((tax_share_minor >= 0) AND ((seller_share_minor + tax_share_minor) <= allocated_amount_minor))),
     CONSTRAINT marketplace_chargeback_alloc_transfer_reversal_amount_min_check CHECK (((transfer_reversal_amount_minor IS NULL) OR (transfer_reversal_amount_minor > 0))),
     CONSTRAINT marketplace_chargeback_allocations_allocated_amount_minor_check CHECK ((allocated_amount_minor >= 0)),
     CONSTRAINT marketplace_chargeback_allocations_check CHECK (((seller_share_minor >= 0) AND (seller_share_minor <= allocated_amount_minor))),
@@ -8001,6 +8003,13 @@ CREATE TABLE public.marketplace_chargeback_allocations (
     CONSTRAINT marketplace_chargeback_allocations_held_from_check CHECK ((held_from = ANY (ARRAY['SELLER.PENDING'::text, 'SELLER.PAYABLE'::text]))),
     CONSTRAINT marketplace_chargeback_allocations_status_check CHECK ((status = ANY (ARRAY['HELD'::text, 'CHARGED'::text, 'RETURNED'::text])))
 );
+
+
+--
+-- Name: COLUMN marketplace_chargeback_allocations.tax_share_minor; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.marketplace_chargeback_allocations.tax_share_minor IS 'Platform-liable tax part of allocated_amount_minor (0 on seller-liable orders). The platform bears it; a lost dispute takes it out of PLATFORM.TAX_PAYABLE and reverses it in the provider tax filing.';
 
 
 --
@@ -12045,7 +12054,7 @@ CREATE TABLE public.tax_registrations (
 CREATE TABLE public.tax_transaction_reversals (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     tax_calculation_id uuid NOT NULL,
-    refund_id uuid NOT NULL,
+    refund_id uuid,
     amount_minor bigint NOT NULL,
     currency_code character(3) NOT NULL,
     provider_reversal_id text,
@@ -12054,6 +12063,8 @@ CREATE TABLE public.tax_transaction_reversals (
     last_error text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     recorded_at timestamp with time zone,
+    chargeback_allocation_id uuid,
+    CONSTRAINT ck_tax_transaction_reversals_source CHECK (((refund_id IS NULL) <> (chargeback_allocation_id IS NULL))),
     CONSTRAINT tax_transaction_reversals_amount_minor_check CHECK ((amount_minor > 0)),
     CONSTRAINT tax_transaction_reversals_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT tax_transaction_reversals_check CHECK (((status = 'RECORDED'::text) = ((provider_reversal_id IS NOT NULL) AND (recorded_at IS NOT NULL)))),
@@ -12067,7 +12078,7 @@ CREATE TABLE public.tax_transaction_reversals (
 -- Name: TABLE tax_transaction_reversals; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.tax_transaction_reversals IS 'Provider tax-transaction reversals for refunds (amount is tax-inclusive, as refunded). FAILED = gave up after the maximum attempts; needs manual filing.';
+COMMENT ON TABLE public.tax_transaction_reversals IS 'Provider tax-transaction reversals for refunds and lost chargebacks (amount is tax-inclusive, as refunded or disputed). An uncertain provider outcome stays PENDING and is resent with the same idempotency key and reference; FAILED = gave up (definite rejections, or uncertain past the key window); needs manual filing.';
 
 
 --
@@ -16785,6 +16796,14 @@ ALTER TABLE ONLY public.marketplace_chargeback_allocations
 
 ALTER TABLE ONLY public.matchmaking_profile_photos
     ADD CONSTRAINT uq_matchmaking_profile_photos_media UNIQUE (user_id, media_id);
+
+
+--
+-- Name: tax_transaction_reversals uq_tax_transaction_reversals_chargeback_allocation; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tax_transaction_reversals
+    ADD CONSTRAINT uq_tax_transaction_reversals_chargeback_allocation UNIQUE (chargeback_allocation_id);
 
 
 --
@@ -28826,6 +28845,14 @@ ALTER TABLE ONLY public.tax_registrations
 
 ALTER TABLE ONLY public.tax_registrations
     ADD CONSTRAINT tax_registrations_seller_id_fkey FOREIGN KEY (seller_id) REFERENCES public.marketplace_sellers(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: tax_transaction_reversals tax_transaction_reversals_chargeback_allocation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tax_transaction_reversals
+    ADD CONSTRAINT tax_transaction_reversals_chargeback_allocation_id_fkey FOREIGN KEY (chargeback_allocation_id) REFERENCES public.marketplace_chargeback_allocations(id) ON DELETE RESTRICT;
 
 
 --
