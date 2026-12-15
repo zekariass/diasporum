@@ -22,6 +22,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { openOrderPayment } from "../services/payment-session";
+import { opensInAppPaymentPage, shopPaymentRoute } from "../utils/hosted-checkout";
 import { formatMoney, ShopEmpty } from "../components/shop-ui";
 import type { AddressView, CheckoutQuote } from "../types/shop-types";
 import { checkoutErrorMessage, checkoutIssueMessage, paymentMethodLabel } from "../utils/payment-labels";
@@ -194,6 +195,11 @@ export default function CheckoutScreen() {
       // Pay from the same country the quote used; a different one is refused (CHECKOUT_PAYER_COUNTRY_CHANGED).
       const placed = await api.place(quote.checkoutSessionId, selectedPayment.optionKey,
         quote.payerCountry ?? undefined);
+      if (placed.paymentUrl && opensInAppPaymentPage(placed.paymentProvider)) {
+        // ArifPay: its page opens inside the app and closes on our return page.
+        router.replace(shopPaymentRoute(placed.orderId, placed.paymentUrl, placed.paymentReturnUrlPrefix) as never);
+        return;
+      }
       let outcome: "success" | "cancelled" | null = null;
       if (placed.paymentUrl) {
         try {

@@ -129,9 +129,10 @@ public class OrderService {
             throw notFound("ORDER_NOT_FOUND");
         }
         String currency = (String) o[3];
-        Object[] payment = jdbc.query("SELECT status,failure_message,provider_payment_intent_id FROM marketplace_payments "
-                + "WHERE order_id=? ORDER BY created_at DESC LIMIT 1", rs -> rs.next() ? new Object[] {rs.getString(1),
-                        rs.getString(2), rs.getString(3)} : null, orderId);
+        Object[] payment = jdbc.query("SELECT status,failure_message,provider_payment_intent_id,provider_key "
+                + "FROM marketplace_payments WHERE order_id=? ORDER BY created_at DESC LIMIT 1",
+                rs -> rs.next() ? new Object[] {rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)}
+                        : null, orderId);
         String paymentUrl = jdbc.query("SELECT t.metadata->>'hostedUrl' FROM marketplace_payment_transactions t JOIN "
                 + "marketplace_payments mp ON mp.id=t.payment_id WHERE mp.order_id=? AND mp.status IN "
                 + "('CREATED','REQUIRES_ACTION','PROCESSING') AND t.transaction_type='AUTHORIZATION' "
@@ -147,7 +148,7 @@ public class OrderService {
                         Money.of((Long) o[5], currency), Money.of((Long) o[7], currency), Money.of((Long) o[8], currency)),
                 (java.time.Instant) o[9], (java.time.Instant) o[10],
                 payment == null ? null : (String) payment[0], payment == null ? null : (String) payment[1], paymentUrl,
-                address, sellerOrders);
+                address, sellerOrders, payment == null ? null : (String) payment[3], properties.paymentReturnUrlPrefix());
     }
 
     /**

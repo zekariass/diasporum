@@ -5,9 +5,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Marketplace payment provider port (Stripe Connect separate charges and transfers is the
- * initial adapter). The mobile client never talks to the provider directly and never
- * calculates commissions, transfers or payouts.
+ * Marketplace payment provider port. Adapters: Stripe Connect (separate charges and transfers) and
+ * ArifPay (hosted checkout into the platform's account; sellers paid on the manual payout rail).
+ * The mobile client never talks to the provider directly and never calculates commissions,
+ * transfers or payouts.
  */
 public interface PaymentProvider {
 
@@ -87,12 +88,57 @@ public interface PaymentProvider {
     /** Verifies the provider signature before anything is persisted; throws on failure. */
     WebhookEvent verifyWebhook(String payload, String signatureHeader);
 
+    /**
+     * Whether {@link #refund} returns money through the provider. A provider without a refund API
+     * (ArifPay) answers false: its refunds are booked as owed (PLATFORM.REFUNDS_PAYABLE) and paid
+     * by finance staff from the manual-refund queue ({@code ManualRefundService}).
+     */
+    default boolean refundsAtProvider() {
+        return true;
+    }
+
+    /**
+     * Whether {@link #retrieveHostedCheckout} reports a page that lapsed as EXPIRED. When false, the
+     * expiry job fails an order whose page is still OPEN once its stock hold (which outlives the page)
+     * has lapsed: the page can no longer be paid.
+     */
+    default boolean reportsCheckoutExpiry() {
+        return true;
+    }
+
+    /**
+     * Whether orders collected by this provider may be filed with a tax engine in the platform's own
+     * account (Stripe Tax). When false, a market without an explicit tax liability (AUTO) makes the
+     * seller liable, and no tax transaction is filed for these orders.
+     */
+    default boolean supportsPlatformTaxFiling() {
+        return true;
+    }
+
+    /**
+     * Whether the buyer's return from the hosted page (an unauthenticated redirect) should trigger a
+     * check with the provider's API. The redirect itself never settles anything.
+     */
+    default boolean confirmsOnReturn() {
+        return false;
+    }
+
     record CheckoutLine(String name, long unitAmountMinor, int quantity) {
     }
 
+    /**
+     * @param payerPhone the buyer's contact phone (E.164) when given at checkout; providers that
+     *     ask for one (ArifPay) may use it, others ignore it
+     */
     record HostedCheckoutRequest(String idempotencyKey, String currency, List<CheckoutLine> lines,
             String transferGroup, String successUrl, String cancelUrl, Instant expiresAt,
-            Map<String, String> metadata) {
+            Map<String, String> metadata, String payerPhone) {
+
+        public HostedCheckoutRequest(String idempotencyKey, String currency, List<CheckoutLine> lines,
+                String transferGroup, String successUrl, String cancelUrl, Instant expiresAt,
+                Map<String, String> metadata) {
+            this(idempotencyKey, currency, lines, transferGroup, successUrl, cancelUrl, expiresAt, metadata, null);
+        }
     }
 
     record HostedCheckout(String providerCheckoutId, String url, Instant expiresAt) {

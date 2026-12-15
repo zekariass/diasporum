@@ -2,6 +2,7 @@ package com.diasporum.backend.shopmarketplace.internal.api.rest;
 
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import com.diasporum.backend.shopmarketplace.internal.application.ManualPayoutSettlementService;
+import com.diasporum.backend.shopmarketplace.internal.application.ManualRefundService;
 import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceFinanceAdminService;
 import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceFinanceAdminService.AdjustmentInput;
 import com.diasporum.backend.shopmarketplace.internal.application.MarketplaceFinanceAdminService.PayoutPolicy;
@@ -27,11 +28,25 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminShopFinanceController {
     private final MarketplaceFinanceAdminService finance;
     private final ManualPayoutSettlementService manualPayouts;
+    private final ManualRefundService manualRefunds;
 
     public AdminShopFinanceController(MarketplaceFinanceAdminService finance,
-            ManualPayoutSettlementService manualPayouts) {
+            ManualPayoutSettlementService manualPayouts, ManualRefundService manualRefunds) {
         this.finance = finance;
         this.manualPayouts = manualPayouts;
+        this.manualRefunds = manualRefunds;
+    }
+
+    /** Refunds the collecting provider cannot send (ArifPay), waiting for finance staff to send them. */
+    @GetMapping("/manual-refunds")
+    public List<Map<String, Object>> manualRefunds(@AuthenticationPrincipal DiasporumUserPrincipal p) {
+        return manualRefunds.awaiting(p.userId());
+    }
+
+    @PostMapping("/manual-refunds/{refundId}/paid")
+    public Map<String, Object> manualRefundPaid(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID refundId, @RequestBody ManualPaidBody body) {
+        return manualRefunds.markPaid(p.userId(), refundId, body.reference(), body.note());
     }
 
     public record ManualPaidBody(String reference, String note) {

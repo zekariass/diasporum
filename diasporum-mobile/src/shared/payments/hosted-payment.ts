@@ -9,6 +9,7 @@
 export const RETURN_PATHS = [
   "/api/v1/billing/checkout/return",
   "/api/v1/webhooks/ticket-payments/arifpay/return",
+  "/api/v1/shop/checkout/return",
 ] as const;
 
 /** Whether the WebView reached our return page (by the prefix the backend sent, or by path). */

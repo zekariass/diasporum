@@ -248,6 +248,13 @@ diasporum:
     payment-cancel-url: ${DIASPORUM_SHOP_PAYMENT_CANCEL_URL:}
     # Deep link the landing page opens in the app ({ORDER_ID} substituted).
     app-order-url: ${DIASPORUM_SHOP_APP_ORDER_URL:diasporummobile://shop/orders/{ORDER_ID}}
+    # ArifPay shop checkout (Ethiopia, ETB). Uses the ArifPay merchant key under
+    # diasporum.billing.arifpay and the payment-return/cancel URLs above; unavailable
+    # until this HTTPS URL is set. Which markets use it is decided by the payments
+    # routing tables (collection routes), not here.
+    arifpay:
+      # Public URL of POST /api/v1/shop/webhooks/arifpay
+      notify-url: ${DIASPORUM_SHOP_ARIFPAY_NOTIFY_URL:}
     # Stripe Connect onboarding return/refresh pages (blank = onboarding link refused).
     connect-return-url: ${DIASPORUM_SHOP_CONNECT_RETURN_URL:}
     connect-refresh-url: ${DIASPORUM_SHOP_CONNECT_REFRESH_URL:}

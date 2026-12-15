@@ -15,6 +15,7 @@ const METHOD_LABELS: Record<string, string> = {
   MOBILE_MONEY: "Mobile money",
   MPESA: "M-Pesa",
   TELEBIRR: "telebirr",
+  ARIFPAY: "ArifPay (telebirr, CBE Birr or card)",
 };
 
 const DESTINATION_LABELS: Record<string, string> = {
@@ -152,6 +153,19 @@ export function titleCase(code: string): string {
 
 export function paymentMethodLabel(code: string): string {
   return METHOD_LABELS[code] ?? titleCase(code);
+}
+
+/**
+ * What the buyer sees for a refund. A refund that has not reached them yet reads "Being processed"
+ * (some providers, like ArifPay, have refunds sent by hand, which can take a few days).
+ */
+export function refundStatusLabel(status: string): string | undefined {
+  switch (status) {
+    case "REQUESTED": case "PENDING": return "Being processed";
+    case "SUCCEEDED": return "Refunded";
+    case "FAILED": case "CANCELLED": return "Not refunded";
+    default: return undefined;
+  }
 }
 
 export function payoutDestinationLabel(code: string): string {

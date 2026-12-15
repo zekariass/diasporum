@@ -67,6 +67,18 @@ public record ShopProperties(
         return withOrder(paymentCancelUrl, orderId);
     }
 
+    /**
+     * The return page's address without its query (e.g. {@code https://api.example.com/api/v1/shop/checkout/return}):
+     * an app showing a hosted payment page in a WebView closes it when the page navigates here. Null when unset.
+     */
+    public String paymentReturnUrlPrefix() {
+        if (paymentReturnUrl == null || paymentReturnUrl.isBlank()) {
+            return null;
+        }
+        int query = paymentReturnUrl.indexOf('?');
+        return query < 0 ? paymentReturnUrl : paymentReturnUrl.substring(0, query);
+    }
+
     /** The app deep link for an order, with the payment {@code result} as a query parameter. */
     public String appOrderUrlFor(java.util.UUID orderId, String result) {
         String base = withOrder(appOrderUrl, orderId);

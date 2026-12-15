@@ -69,6 +69,12 @@ public class OrderLifecycleService {
     /** Tax collected on platform-liable seller orders (tax_liable_party PLATFORM), owed by the platform. */
     static final String TAX_PAYABLE = "PLATFORM.TAX_PAYABLE";
     /**
+     * Refunds owed to buyers that finance staff still have to send by hand, because the collecting
+     * provider has no refund API (ArifPay). Credited when the refund is booked; debited against
+     * PLATFORM.CASH when staff mark it sent ({@link ManualRefundService}).
+     */
+    static final String REFUNDS_PAYABLE = "PLATFORM.REFUNDS_PAYABLE";
+    /**
      * The seller's side of seller order {@code so}'s gross: everything the buyer paid for it except a
      * platform-liable tax. Seller net = this − commission.
      */
@@ -244,9 +250,10 @@ public class OrderLifecycleService {
             log.error("Marketplace payment {} amount mismatch: expected {} {}, provider {} {}", paymentId,
                     amount, currency, collected.amountMinor(), collected.currency());
             jdbc.update("UPDATE marketplace_payments SET status='PROCESSING',failure_code='AMOUNT_MISMATCH',"
-                    + "failure_message=?,updated_at=now() WHERE id=?", "Provider collected "
-                    + collected.amountMinor() + " " + collected.currency() + ", expected " + amount + " " + currency,
-                    paymentId);
+                    + "failure_message=?,updated_at=now() WHERE id=?", collected.amountMinor() < 0
+                            ? "Provider did not report the amount collected, expected " + amount + " " + currency
+                            : "Provider collected " + collected.amountMinor() + " " + collected.currency()
+                                    + ", expected " + amount + " " + currency, paymentId);
             return;
         }
         String orderStatus = jdbc.queryForObject("SELECT status FROM orders WHERE id=? FOR UPDATE", String.class, orderId);
@@ -769,6 +776,22 @@ public class OrderLifecycleService {
                 "LATE_PAYMENT_ON_" + orderStatus, key);
         String paymentIntent = jdbc.queryForObject("SELECT provider_payment_intent_id FROM marketplace_payments WHERE id=?",
                 String.class, paymentId);
+        PaymentProvider collector = providers.forPayment(paymentId);
+        if (collector != null && !collector.refundsAtProvider()) {
+            // No refund API (ArifPay): the whole payment is owed back and waits for finance staff.
+            jdbc.update("UPDATE marketplace_refunds SET settlement_mode='MANUAL',status='PENDING',processed_at=now(),"
+                    + "updated_at=now() WHERE id=?", refundId);
+            jdbc.update("UPDATE marketplace_payments SET status='REFUNDED',updated_at=now() WHERE id=?", paymentId);
+            ledger.post("LATE_PAYMENT_REFUND", "refund-" + refundId, orderId, null, paymentId, currency,
+                    "Refund owed for payment settled after order " + orderStatus,
+                    List.of(Entry.debit(CLEARING, amount), Entry.credit(REFUNDS_PAYABLE, amount)));
+            UUID customer = jdbc.queryForObject("SELECT customer_user_id FROM orders WHERE id=?", UUID.class, orderId);
+            support.notify(customer, "MARKETPLACE_ORDER_UPDATE", "Refund being processed",
+                    "Your payment arrived after the order was closed, so we're sending it back to you. "
+                            + "It can take a few working days to reach you.", "SHOP_ORDER", orderId,
+                    "late-payment-refund:" + paymentId);
+            return;
+        }
         PaymentProvider paymentProvider = providers.availableForPayment(paymentId);
         if (paymentProvider == null) {
             jdbc.update("UPDATE marketplace_refunds SET status='FAILED',failure_code='PROVIDER_UNAVAILABLE',updated_at=now() "
@@ -893,6 +916,12 @@ public class OrderLifecycleService {
                 } else if ("EXPIRED".equals(state.status()) || "FAILED".equals(state.status())) {
                     requiresNew.executeWithoutResult(s -> finalizeFailed((UUID) pay[0], state.failureCode(),
                             state.failureMessage()));
+                } else if (!collector.reportsCheckoutExpiry()) {
+                    // A provider that never reports its own expiry (ArifPay): the page outlived its
+                    // expiry and the hold its grace, so the order fails here and frees the stock. A
+                    // payment that still lands later is refunded in full (refundLatePayment).
+                    requiresNew.executeWithoutResult(s -> finalizeFailed((UUID) pay[0], "CHECKOUT_EXPIRED",
+                            "The payment page expired."));
                 }
                 return; // still OPEN at the provider: keep the order pending; only its hold has lapsed
             }
@@ -1032,17 +1061,27 @@ public class OrderLifecycleService {
                 + "transfer_reversal_status,requested_by_user_id,idempotency_key,commission_reversal_minor,seller_share_minor,"
                 + "tax_share_minor) VALUES(?,?,?,?,?,?,'REQUESTED','PENDING',?,?,?,?,?)", refundId, paymentId, sellerOrderId,
                 currency, amountMinor, reason, requestedBy, logicalKey, commissionShare, sellerShare, taxShare);
-        PaymentProvider paymentProvider = providers.availableForPayment(paymentId);
-        if (paymentProvider == null) {
-            throw conflict("PAYMENT_PROVIDER_UNAVAILABLE"); // rolls back the REQUESTED row; nothing was sent
+        PaymentProvider collector = providers.forPayment(paymentId);
+        // A provider without a refund API (ArifPay): the refund is owed and waits for finance staff to
+        // send it by hand (ManualRefundService); nothing is sent to the provider.
+        boolean manual = collector != null && !collector.refundsAtProvider();
+        RefundResult result;
+        if (manual) {
+            jdbc.update("UPDATE marketplace_refunds SET settlement_mode='MANUAL' WHERE id=?", refundId);
+            result = new RefundResult(null, "PENDING", null);
+        } else {
+            PaymentProvider paymentProvider = providers.availableForPayment(paymentId);
+            if (paymentProvider == null) {
+                throw conflict("PAYMENT_PROVIDER_UNAVAILABLE"); // rolls back the REQUESTED row; nothing was sent
+            }
+            if (amountMinor % paymentProvider.amountQuantum(currency) != 0) {
+                // KWD in whole 10 fils, for example: the provider could not refund this amount exactly.
+                throw badRequest(com.diasporum.backend.payments.stripe.StripeAmounts.PRECISION_NOT_SUPPORTED);
+            }
+            result = sendRefund(paymentProvider, "refund-" + logicalKey, (String) payment[1], amountMinor,
+                    currency, "requested_by_customer");
         }
-        if (amountMinor % paymentProvider.amountQuantum(currency) != 0) {
-            // KWD in whole 10 fils, for example: the provider could not refund this amount exactly.
-            throw badRequest(com.diasporum.backend.payments.stripe.StripeAmounts.PRECISION_NOT_SUPPORTED);
-        }
-        RefundResult result = sendRefund(paymentProvider, "refund-" + logicalKey, (String) payment[1], amountMinor,
-                currency, "requested_by_customer");
-        boolean uncertain = uncertain(result);
+        boolean uncertain = !manual && uncertain(result);
         if (!"SUCCEEDED".equals(result.status()) && !"PENDING".equals(result.status()) && !uncertain) {
             // Definite provider rejection: nothing moved. Roll back so the caller can retry/decide.
             throw conflict("REFUND_FAILED:" + (result.failureCode() == null ? "PROVIDER" : result.failureCode()));
@@ -1057,9 +1096,11 @@ public class OrderLifecycleService {
         // Before release the seller share comes out of held earnings; after release, out of the
         // available balance (which may go negative = receivable, recovered by transfer reversal below).
         String sellerAccount = (Boolean) so[6] ? LedgerService.SELLER_PAYABLE : LedgerService.SELLER_PENDING;
+        // A manual refund has not left the platform's account yet: it is owed (REFUNDS_PAYABLE) until
+        // staff send it, when ManualRefundService moves it out of PLATFORM.CASH.
         ledger.post("REFUND", "refund-" + refundId, orderId, sellerOrderId, paymentId, currency, "Refund " + refundId,
                 List.of(Entry.seller(sellerAccount, "DEBIT", sellerId, sellerShare), Entry.debit(COMMISSION, commissionShare),
-                        Entry.debit(TAX_PAYABLE, taxShare), Entry.credit(CASH, amountMinor)));
+                        Entry.debit(TAX_PAYABLE, taxShare), Entry.credit(manual ? REFUNDS_PAYABLE : CASH, amountMinor)));
 
         Reversal reversal = applySellerShareToTransfer(refundId.toString(), "refund-" + refundId,
                 "refund " + refundId, logicalKey, sellerOrderId, paymentId, sellerId, orderId, currency, sellerShare,
@@ -1088,8 +1129,14 @@ public class OrderLifecycleService {
         refreshPaymentRefundStatus(paymentId);
         refreshParentStatus(orderId);
         UUID customer = jdbc.queryForObject("SELECT customer_user_id FROM orders WHERE id=?", UUID.class, orderId);
-        support.notify(customer, "MARKETPLACE_ORDER_UPDATE", "Refund processed",
-                "A refund was processed for your order.", "SHOP_ORDER", orderId, "refund:" + refundId);
+        if (manual) {
+            support.notify(customer, "MARKETPLACE_ORDER_UPDATE", "Refund being processed",
+                    "We're sending your refund. It can take a few working days to reach you.", "SHOP_ORDER", orderId,
+                    "refund:" + refundId);
+        } else {
+            support.notify(customer, "MARKETPLACE_ORDER_UPDATE", "Refund processed",
+                    "A refund was processed for your order.", "SHOP_ORDER", orderId, "refund:" + refundId);
+        }
         return refundId;
     }
 
@@ -1478,7 +1525,9 @@ public class OrderLifecycleService {
      */
     public int retryUncertainRefunds() {
         int settled = 0;
+        // Manual refunds (no refund API) are never sent to the provider: finance staff settle them.
         for (UUID refundId : jdbc.queryForList("SELECT id FROM marketplace_refunds WHERE status='PENDING' "
+                + "AND settlement_mode='PROVIDER' "
                 + "AND provider_refund_id IS NULL AND created_at>now()-interval '" + RETRY_WINDOW + "' "
                 + "ORDER BY created_at LIMIT 50", UUID.class)) {
             if (runItem("retry-refund", refundId, () -> retryUncertainRefund(refundId))) {
@@ -1492,7 +1541,8 @@ public class OrderLifecycleService {
         Object[] r = jdbc.query("SELECT r.idempotency_key,r.amount_minor,r.seller_order_id,mp.provider_payment_intent_id,"
                 + "r.payment_id,r.currency_code::text FROM marketplace_refunds r JOIN marketplace_payments mp "
                 + "ON mp.id=r.payment_id WHERE r.id=? AND r.status='PENDING' AND r.provider_refund_id IS NULL "
-                + "FOR UPDATE OF r SKIP LOCKED", rs -> rs.next() ? new Object[] {rs.getString(1), rs.getLong(2),
+                + "AND r.settlement_mode='PROVIDER' FOR UPDATE OF r SKIP LOCKED",
+                rs -> rs.next() ? new Object[] {rs.getString(1), rs.getLong(2),
                         rs.getObject(3, UUID.class), rs.getString(4), rs.getObject(5, UUID.class),
                         rs.getString(6).trim()} : null, refundId);
         if (r == null) {
@@ -1562,6 +1612,7 @@ public class OrderLifecycleService {
         if (id == null && paymentIntentId != null && amountMinor != null && providerRefundId != null) {
             List<Object[]> open = jdbc.query("SELECT r.id,r.payment_id,r.currency_code::text FROM marketplace_refunds r "
                     + "JOIN marketplace_payments mp ON mp.id=r.payment_id WHERE r.provider_refund_id IS NULL "
+                    + "AND r.settlement_mode='PROVIDER' "
                     + "AND r.status IN ('REQUESTED','PENDING') AND mp.provider_payment_intent_id=? AND r.amount_minor=? "
                     + "FOR UPDATE OF r", (rs, i) -> new Object[] {rs.getObject(1, UUID.class),
                             rs.getObject(2, UUID.class), rs.getString(3).trim()}, paymentIntentId, amountMinor);

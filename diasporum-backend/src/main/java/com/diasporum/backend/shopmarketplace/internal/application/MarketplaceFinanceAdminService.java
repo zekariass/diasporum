@@ -95,6 +95,7 @@ public class MarketplaceFinanceAdminService {
         out.put("failedRefunds", jdbc.queryForList("SELECT id,payment_id,seller_order_id,currency_code::text AS currency,"
                 + "amount_minor,failure_code,updated_at FROM marketplace_refunds WHERE status='FAILED' "
                 + "OR transfer_reversal_status='FAILED' OR (status='PENDING' AND provider_refund_id IS NULL "
+                + "AND settlement_mode='PROVIDER' "
                 + "AND created_at<now()-interval '20 hours') OR (transfer_reversal_status='PENDING' "
                 + "AND transfer_reversal_amount_minor IS NOT NULL AND created_at<now()-interval '20 hours') "
                 + "ORDER BY updated_at DESC LIMIT 200"));
@@ -113,6 +114,14 @@ public class MarketplaceFinanceAdminService {
         out.put("failedManualPayouts", jdbc.queryForList("SELECT id,payout_type,marketplace_seller_id,"
                 + "currency_code::text AS currency,amount_minor,settlement_note AS reason,settled_at FROM marketplace_payouts "
                 + "WHERE provider_key='MANUAL_PAYOUT' AND status='FAILED' ORDER BY updated_at DESC LIMIT 200"));
+        // Refunds waiting to be sent by hand (no refund API at the collecting provider, e.g. ArifPay).
+        out.put("awaitingManualRefunds", jdbc.queryForList("SELECT id,payment_id,seller_order_id,"
+                + "currency_code::text AS currency,amount_minor,status,created_at FROM marketplace_refunds "
+                + "WHERE settlement_mode='MANUAL' AND status IN ('REQUESTED','PENDING') ORDER BY created_at LIMIT 200"));
+        // Payments the provider confirmed for another amount or currency than ordered: never fulfilled.
+        out.put("flaggedPayments", jdbc.queryForList("SELECT id,order_id,provider_key,amount_minor,"
+                + "currency_code::text AS currency,failure_message,updated_at FROM marketplace_payments "
+                + "WHERE failure_code='AMOUNT_MISMATCH' AND status='PROCESSING' ORDER BY updated_at DESC LIMIT 200"));
         out.put("openDisputes", jdbc.queryForList("SELECT id,payment_id,provider_dispute_id,amount_minor,"
                 + "currency_code::text AS currency,status,evidence_due_at,provider_fee_minor,"
                 + "provider_fee_currency_code::text AS provider_fee_currency FROM marketplace_disputes "
@@ -208,10 +217,14 @@ public class MarketplaceFinanceAdminService {
         int refunds = jdbc.update("INSERT INTO payment_reconciliation_items(run_id,item_type,reference_id,"
                 + "provider_reference,currency_code,expected_amount_minor,actual_amount_minor,status) "
                 + "SELECT ?,'REFUND',x.id,x.ref,x.cur,x.expected,l.amount," + status + " FROM (SELECT r.id,"
-                + "r.provider_refund_id AS ref,r.currency_code AS cur,r.amount_minor AS expected FROM marketplace_refunds r "
-                + "WHERE r.created_at>=? AND r.created_at<? AND r.status IN ('PENDING','SUCCEEDED')) x LEFT JOIN LATERAL ("
+                + "r.provider_refund_id AS ref,r.currency_code AS cur,r.amount_minor AS expected,r.settlement_mode AS mode "
+                + "FROM marketplace_refunds r WHERE r.created_at>=? AND r.created_at<? AND (r.status='SUCCEEDED' "
+                // A manual refund (no refund API) leaves PLATFORM.CASH only when staff send it (manual-refund-<id>);
+                // until then it is owed (PLATFORM.REFUNDS_PAYABLE) and listed in the manual refund queue.
+                + "OR (r.status='PENDING' AND r.settlement_mode='PROVIDER'))) x LEFT JOIN LATERAL ("
                 + "SELECT sum(e.amount_minor) AS amount FROM marketplace_ledger_transactions t JOIN marketplace_ledger_entries e "
-                + "ON e.ledger_transaction_id=t.id WHERE t.idempotency_key='refund-'||x.id "
+                + "ON e.ledger_transaction_id=t.id WHERE t.idempotency_key=CASE WHEN x.mode='MANUAL' "
+                + "THEN 'manual-refund-'||x.id ELSE 'refund-'||x.id END "
                 + "AND e.ledger_account_code='PLATFORM.CASH' AND e.entry_side='CREDIT') l ON true",
                 runId, Timestamp.from(from), Timestamp.from(to));
         int transfers = jdbc.update("INSERT INTO payment_reconciliation_items(run_id,item_type,reference_id,"
