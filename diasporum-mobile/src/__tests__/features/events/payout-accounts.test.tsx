@@ -17,7 +17,9 @@ import {
   accountSummary,
   availableMethods,
   emptyAccountDraft,
+  isSensitiveField,
   normaliseField,
+  verificationDetail,
 } from "@/features/events/utils/payout-accounts";
 
 jest.setTimeout(20000);
@@ -72,6 +74,30 @@ describe("payoutAccountsApi", () => {
   });
 });
 
+describe("sensitive payout fields", () => {
+  it("masks the numbers that identify the money account, not names or providers", () => {
+    for (const key of ["iban", "account_number", "sort_code", "routing_number", "card_number"]) {
+      expect(isSensitiveField(key)).toBe(true);
+    }
+    for (const key of ["bank_name", "swift_code", "mobile_money_provider", "branch_name"]) {
+      expect(isSensitiveField(key)).toBe(false);
+    }
+  });
+
+  it("explains each verification state in plain words", () => {
+    expect(verificationDetail("PENDING")).toMatch(/checking/i);
+    expect(verificationDetail("VERIFIED")).toMatch(/ready to receive payouts/i);
+    expect(verificationDetail("REJECTED", "Name does not match.")).toMatch(/Name does not match\./);
+    expect(verificationDetail("REJECTED")).toMatch(/Add a corrected account/);
+  });
+
+  it("points the error at the field that needs fixing", () => {
+    const d = { ...emptyAccountDraft("gb", "GBP", false), holder: "" };
+    expect(accountCommand(d, UK)).toMatchObject({ ok: false, field: "holder" });
+    expect(accountCommand({ ...d, holder: "Selam", currency: "G" }, UK)).toMatchObject({ ok: false, field: "currency" });
+  });
+});
+
 describe("accountCommand", () => {
   it("puts known columns top-level and the rest in bankDetails, normalised", () => {
     const d = {
@@ -98,6 +124,7 @@ describe("accountCommand", () => {
     expect(accountCommand({ ...d, fields: { account_number: "12345678" } }, UK)).toEqual({
       ok: false,
       error: "Enter the sort code.",
+      field: "sort_code",
     });
     expect(accountCommand({ ...d, fields: { sort_code: "12345", account_number: "12345678" } }, UK)).toMatchObject({
       ok: false,
@@ -216,6 +243,44 @@ describe("PayoutAccountsScreen", () => {
       ),
     );
     expect(screen.getByText("Bank account · ****5678")).toBeTruthy();
+    alert.mockRestore();
+  });
+
+  it("types account numbers masked, with a Show/Hide toggle, and keeps them out of autofill", async () => {
+    routeGets([]);
+    await mount();
+    await fireEvent.press(await screen.findByText("Add payout account"));
+    const input = await screen.findByLabelText("Account Number", {}, { timeout: 5000 });
+    expect(input.props.secureTextEntry).toBe(true);
+    expect(input.props.autoCorrect).toBe(false);
+    expect(input.props.autoComplete).toBe("off");
+    // A bank name is not secret, so it is never masked.
+    expect(screen.getByLabelText("Account holder name").props.secureTextEntry).toBeFalsy();
+    await fireEvent.press(screen.getByLabelText("Show Account Number"));
+    expect(screen.getByLabelText("Account Number").props.secureTextEntry).toBe(false);
+    expect(screen.getByLabelText("Hide Account Number")).toBeTruthy();
+  });
+
+  it("marks the field that is wrong instead of a generic message", async () => {
+    routeGets([]);
+    await mount();
+    await fireEvent.press(await screen.findByText("Add payout account"));
+    await screen.findByLabelText("Account Number", {}, { timeout: 5000 });
+    await fireEvent.changeText(screen.getByLabelText("Account holder name"), "Selam T");
+    await fireEvent.changeText(screen.getByLabelText("Sort Code"), "12");
+    await fireEvent.changeText(screen.getByLabelText("Account Number"), "12345678");
+    await fireEvent.press(screen.getByLabelText("Save payout account"));
+    expect(await screen.findByText(/Check the sort code/)).toBeTruthy();
+    expect(mockClient.post).not.toHaveBeenCalled();
+  });
+
+  it("tells a rejected account's owner what to do next and what deleting means", async () => {
+    routeGets([{ ...account, verificationStatus: "REJECTED", verificationNotes: "Name does not match." }]);
+    const alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
+    await mount();
+    expect(await screen.findByText(/Name does not match\./)).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Delete Bank account · ****5678"));
+    expect(alert.mock.calls[0][1]).toMatch(/already paid out isn't affected/);
     alert.mockRestore();
   });
 });

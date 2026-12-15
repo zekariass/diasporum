@@ -33,6 +33,17 @@ export const FEE_MODELS: { value: FeePaidBy; label: string; hint: string }[] = [
   { value: "SPLIT", label: "Split", hint: "The fee is shared between you and the buyer." },
 ];
 
+/** Shown beside the refund policy choice. The backend refuses a change once a ticket is sold. */
+export const REFUND_FREEZE_WARNING =
+  "Choose carefully: once a ticket has been sold the refund policy is locked, because buyers keep the terms they bought under.";
+
+export const REFUND_LOCKED_NOTICE =
+  "Tickets have already been sold, so the refund policy is locked. Buyers keep the terms they bought under.";
+
+/** Explains what cancelling an event does to money. Shared wording for every cancel prompt. */
+export const CANCEL_EVENT_EXPLANATION =
+  "If you cancel this event, every paid ticket is refunded to the buyer automatically, and nobody else can book. You don't need to refund anyone by hand. Money already refunded can't be paid out to you.";
+
 export function refundPolicyLabel(policy: RefundPolicy, cutoffHours: number | null): string {
   if (policy === "REFUND_UNTIL_CUTOFF") {
     return cutoffHours ? `Refunds until ${cutoffHours}h before the start` : "Refunds until a cut-off";
@@ -44,12 +55,35 @@ export function feeModelLabel(model: FeePaidBy): string {
   return FEE_MODELS.find((m) => m.value === model)?.label ?? model;
 }
 
-/** "12.50" / "12,50" / "12" → number; "" → null; anything else → NaN. */
-export function parseMoney(input: string): number | null {
+/**
+ * How many decimals prices in a currency can carry (GBP 2, JPY/UGX 0). Capped
+ * at 2, like the backend, whose amounts are stored with two decimals.
+ */
+export function currencyDigits(code: string | null | undefined): number {
+  if (!code) return 2;
+  try {
+    const digits = new Intl.NumberFormat("en", { style: "currency", currency: code.trim().toUpperCase() })
+      .resolvedOptions().maximumFractionDigits;
+    return Math.min(typeof digits === "number" ? digits : 2, 2);
+  } catch {
+    return 2;
+  }
+}
+
+/** "12.50" / "12,50" / "12" → number; "" → null; anything else (or too many decimals) → NaN. */
+export function parseMoney(input: string, digits = 2): number | null {
   const s = input.trim().replace(",", ".");
   if (!s) return null;
-  if (!/^\d+(\.\d{1,2})?$/.test(s)) return Number.NaN;
+  const pattern = digits <= 0 ? /^\d+$/ : new RegExp(`^\\d+(\\.\\d{1,${digits}})?$`);
+  if (!pattern.test(s)) return Number.NaN;
   return Number(s);
+}
+
+/** "Enter a price like 12 or 12.50" — or "a whole number" for currencies without decimals. */
+export function priceHint(currency: string | null | undefined): string {
+  return currencyDigits(currency) <= 0
+    ? "Enter a whole-number price, like 1500 (this currency has no decimals)."
+    : "Enter a price like 12 or 12.50.";
 }
 
 /** Positive whole number, "" → null, anything else → NaN. */
@@ -77,6 +111,15 @@ export function endOfLocalDay(date: string): string | undefined | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+/** "YYYY-MM-DD" → start of that local day as an ISO instant; "" → undefined. */
+export function startOfLocalDay(date: string): string | undefined | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date.trim());
+  if (!date.trim()) return undefined;
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 /** ISO instant → local "YYYY-MM-DD" for the date field. */
 export function localDate(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -95,6 +138,8 @@ export interface TicketTypeDraft {
   price: string;
   quantity: string;
   maxPerOrder: string;
+  /** "YYYY-MM-DD"; "" = on sale as soon as it's saved. */
+  salesStartDate: string;
   /** "YYYY-MM-DD"; "" = sales end when the event starts. */
   salesEndDate: string;
   active: boolean;
@@ -108,6 +153,7 @@ export function emptyTicketTypeDraft(): TicketTypeDraft {
     price: "",
     quantity: "",
     maxPerOrder: "10",
+    salesStartDate: "",
     salesEndDate: "",
     active: true,
   };
@@ -121,57 +167,95 @@ export function draftFromTicketType(t: TicketType): TicketTypeDraft {
     price: t.priceAmount === 0 ? "" : String(t.priceAmount),
     quantity: String(t.quantityTotal),
     maxPerOrder: String(t.maxPerOrder),
+    salesStartDate: localDate(t.salesStartAt),
     salesEndDate: localDate(t.salesEndAt),
     active: t.active,
   };
 }
 
-/** Validated request body, or the first problem as user copy. */
+export type TicketTypeField = "name" | "price" | "quantity" | "maxPerOrder" | "salesStart" | "salesEnd";
+export type TicketTypeErrors = Partial<Record<TicketTypeField, string>>;
+
+/** Per-field problems, so the form can mark the exact input. Empty = fine. */
+export function ticketTypeErrors(d: TicketTypeDraft, existing?: TicketType, currency?: string | null): TicketTypeErrors {
+  const errors: TicketTypeErrors = {};
+  const name = d.name.trim();
+  if (!name) errors.name = "Give the ticket type a name.";
+  else if (name.length > 150) errors.name = "Keep the name under 150 characters.";
+
+  if (!d.free) {
+    const price = parseMoney(d.price, currencyDigits(currency));
+    if (price === null || Number.isNaN(price)) errors.price = priceHint(currency) + " Or mark the ticket as free.";
+    else if (price === 0) errors.price = "Mark the ticket as free instead of a price of 0.";
+  }
+
+  const quantity = parseCount(d.quantity);
+  if (quantity === null || Number.isNaN(quantity) || quantity < 1) {
+    errors.quantity = "Enter how many tickets are available (at least 1).";
+  } else if (existing && quantity < existing.quantitySold + existing.quantityReserved) {
+    errors.quantity = `${existing.quantitySold + existing.quantityReserved} of these are already sold or held, so the total can't be lower.`;
+  }
+
+  const maxPerOrder = parseCount(d.maxPerOrder);
+  if (maxPerOrder === null || Number.isNaN(maxPerOrder) || maxPerOrder < 1) {
+    errors.maxPerOrder = "Enter a per-order limit of at least 1.";
+  } else if (!Number.isNaN(quantity) && quantity != null && maxPerOrder > quantity && quantity >= 1) {
+    errors.maxPerOrder = "The per-order limit can't be more than the tickets available.";
+  }
+
+  const start = startOfLocalDay(d.salesStartDate);
+  const end = endOfLocalDay(d.salesEndDate);
+  if (start === null) errors.salesStart = "Choose the date sales open.";
+  if (end === null) errors.salesEnd = "Choose the date sales close.";
+  const endChanged = !existing || d.salesEndDate !== localDate(existing.salesEndAt);
+  if (endChanged && typeof end === "string" && new Date(end).getTime() <= Date.now()) {
+    errors.salesEnd = "The sales end date must be in the future.";
+  }
+  if (typeof start === "string" && typeof end === "string" && new Date(end).getTime() <= new Date(start).getTime()) {
+    errors.salesEnd = "Sales must close after they open.";
+  }
+  return errors;
+}
+
+/** Validated request body, or the first problem as user copy (plus every field problem). */
 export function ticketTypeRequest(
   d: TicketTypeDraft,
   existing?: TicketType,
-): { ok: true; body: TicketTypeInput } | { ok: false; error: string } {
-  const name = d.name.trim();
-  if (!name) return { ok: false, error: "Give the ticket type a name." };
-  if (name.length > 150) return { ok: false, error: "Keep the name under 150 characters." };
-  const price = d.free ? 0 : parseMoney(d.price);
-  if (price === null || Number.isNaN(price)) {
-    return { ok: false, error: "Enter a price like 12 or 12.50, or mark the ticket as free." };
-  }
-  if (!d.free && price === 0) return { ok: false, error: "Mark the ticket as free instead of a price of 0." };
-  const quantity = parseCount(d.quantity);
-  if (quantity === null || Number.isNaN(quantity) || quantity < 1) {
-    return { ok: false, error: "Enter how many tickets are available (at least 1)." };
-  }
-  if (existing && quantity < existing.quantitySold + existing.quantityReserved) {
-    return {
-      ok: false,
-      error: `${existing.quantitySold + existing.quantityReserved} of these are already sold or held, so the total can't be lower.`,
-    };
-  }
-  const maxPerOrder = parseCount(d.maxPerOrder);
-  if (maxPerOrder === null || Number.isNaN(maxPerOrder) || maxPerOrder < 1) {
-    return { ok: false, error: "Enter a per-order limit of at least 1." };
-  }
-  const salesEnd = endOfLocalDay(d.salesEndDate);
-  if (salesEnd === null) return { ok: false, error: "Enter the sales end date as YYYY-MM-DD." };
-  if (salesEnd && new Date(salesEnd).getTime() <= Date.now()) {
-    return { ok: false, error: "The sales end date must be in the future." };
-  }
+  currency?: string | null,
+): { ok: true; body: TicketTypeInput } | { ok: false; error: string; errors: TicketTypeErrors } {
+  const errors = ticketTypeErrors(d, existing, currency);
+  const first = Object.values(errors)[0];
+  if (first) return { ok: false, error: first, errors };
+  const price = d.free ? 0 : (parseMoney(d.price, currencyDigits(currency)) as number);
   const body: TicketTypeInput = {
-    name,
+    name: d.name.trim(),
     description: d.description.trim() || null,
     priceAmount: price,
-    quantityTotal: quantity,
-    maxPerOrder,
+    quantityTotal: parseCount(d.quantity) as number,
+    maxPerOrder: parseCount(d.maxPerOrder) as number,
   };
-  if (salesEnd) body.salesEndAt = salesEnd;
+  // Dates are only sent when they were set or changed: the server keeps the
+  // current window otherwise (and can't clear one).
+  const start = startOfLocalDay(d.salesStartDate);
+  if (start && (!existing || d.salesStartDate !== localDate(existing.salesStartAt))) body.salesStartAt = start;
+  const end = endOfLocalDay(d.salesEndDate);
+  if (end && (!existing || d.salesEndDate !== localDate(existing.salesEndAt))) body.salesEndAt = end;
   if (existing) body.active = d.active;
   return { ok: true, body };
 }
 
 export function ticketTypePriceLabel(t: TicketType): string {
   return t.priceAmount === 0 ? "Free" : formatAmount(t.priceAmount, t.currencyCode);
+}
+
+/** "On sale from 3 Jun" / "Sales close 10 Jun" / "Sales ended" — what the sale window means right now. */
+export function ticketTypeWindowLabel(t: Pick<TicketType, "salesStartAt" | "salesEndAt">, now: number = Date.now()): string {
+  const short = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  if (t.salesStartAt && new Date(t.salesStartAt).getTime() > now) return `On sale from ${short(t.salesStartAt)}`;
+  if (t.salesEndAt) {
+    return new Date(t.salesEndAt).getTime() <= now ? "Sales ended" : `Sales close ${short(t.salesEndAt)}`;
+  }
+  return "";
 }
 
 // ── Promo code drafts ───────────────────────────────────────────────────────
@@ -215,48 +299,63 @@ export function draftFromPromo(p: PromoCode): PromoDraft {
   };
 }
 
-export function promoRequest(
-  d: PromoDraft,
-  existing?: PromoCode,
-): { ok: true; body: PromoCodeInput } | { ok: false; error: string } {
+export type PromoField = "code" | "value" | "maxUses" | "maxUsesPerUser" | "validUntil";
+export type PromoErrors = Partial<Record<PromoField, string>>;
+
+export function promoErrors(d: PromoDraft, existing?: PromoCode, currency?: string | null): PromoErrors {
+  const errors: PromoErrors = {};
   const code = d.code.trim().toUpperCase();
   if (!existing && (code.length < 2 || code.length > 50 || !/^[A-Z0-9_-]+$/.test(code))) {
-    return { ok: false, error: "Use 2–50 letters, numbers, - or _ for the code." };
+    errors.code = "Use 2–50 letters, numbers, - or _ for the code.";
   }
-  const value = parseMoney(d.value);
+  const percentage = d.discountType === "PERCENTAGE";
+  const value = parseMoney(d.value, percentage ? 2 : currencyDigits(currency));
   if (value === null || Number.isNaN(value) || value <= 0) {
-    return {
-      ok: false,
-      error: d.discountType === "PERCENTAGE" ? "Enter a discount between 1 and 100%." : "Enter the discount amount.",
-    };
-  }
-  if (d.discountType === "PERCENTAGE" && value > 100) {
-    return { ok: false, error: "A percentage discount can't be more than 100%." };
+    errors.value = percentage
+      ? "Enter a discount between 1 and 100%."
+      : currencyDigits(currency) <= 0
+        ? "Enter the discount as a whole amount."
+        : "Enter the discount amount, like 5 or 5.50.";
+  } else if (percentage && value > 100) {
+    errors.value = "A percentage discount can't be more than 100%.";
   }
   const maxUses = parseCount(d.maxUses);
   const perUser = parseCount(d.maxUsesPerUser);
-  if (Number.isNaN(maxUses) || maxUses === 0 || Number.isNaN(perUser) || perUser === 0) {
-    return { ok: false, error: "Usage limits must be whole numbers of at least 1 (or empty for no limit)." };
+  if (Number.isNaN(maxUses) || maxUses === 0) errors.maxUses = "Use a whole number of at least 1, or leave it empty for no limit.";
+  else if (existing && maxUses != null && maxUses < existing.usedCount) {
+    errors.maxUses = `This code was already used ${existing.usedCount} times, so the limit can't be lower.`;
   }
-  if (existing && maxUses != null && maxUses < existing.usedCount) {
-    return { ok: false, error: `This code was already used ${existing.usedCount} times, so the limit can't be lower.` };
+  if (Number.isNaN(perUser) || perUser === 0) errors.maxUsesPerUser = "Use a whole number of at least 1, or leave it empty for no limit.";
+  else if (maxUses != null && !Number.isNaN(maxUses) && perUser != null && perUser > maxUses) {
+    errors.maxUsesPerUser = "Uses per person can't be more than the total uses.";
   }
   const until = endOfLocalDay(d.validUntilDate);
-  if (until === null) return { ok: false, error: "Enter the end date as YYYY-MM-DD." };
-  if (until && new Date(until).getTime() <= Date.now()) {
-    return { ok: false, error: "The end date must be in the future." };
-  }
+  if (until === null) errors.validUntil = "Choose the last day the code works.";
+  else if (until && (!existing || d.validUntilDate !== localDate(existing.validUntil)) && new Date(until).getTime() <= Date.now()) errors.validUntil = "The end date must be in the future.";
+  return errors;
+}
+
+export function promoRequest(
+  d: PromoDraft,
+  existing?: PromoCode,
+  currency?: string | null,
+): { ok: true; body: PromoCodeInput } | { ok: false; error: string; errors: PromoErrors } {
+  const errors = promoErrors(d, existing, currency);
+  const first = Object.values(errors)[0];
+  if (first) return { ok: false, error: first, errors };
+  const percentage = d.discountType === "PERCENTAGE";
   const body: PromoCodeInput = {
-    discountValue: value,
-    maxUses,
-    maxUsesPerUser: perUser,
+    discountValue: parseMoney(d.value, percentage ? 2 : currencyDigits(currency)) as number,
+    maxUses: parseCount(d.maxUses),
+    maxUsesPerUser: parseCount(d.maxUsesPerUser),
     applicableTicketTypeIds: d.ticketTypeIds.length ? d.ticketTypeIds : null,
   };
+  const until = endOfLocalDay(d.validUntilDate);
   if (until) body.validUntil = until;
   if (existing) {
     body.active = d.active;
   } else {
-    body.code = code;
+    body.code = d.code.trim().toUpperCase();
     body.discountType = d.discountType;
   }
   return { ok: true, body };
@@ -275,7 +374,10 @@ export function promoUsageLabel(p: PromoCode): string {
 
 /** Setup-specific copy; codes shared with buying (e.g. TICKET_QUANTITY_INVALID) differ here. */
 const SETUP_ERROR_MESSAGES: Record<string, string> = {
-  NOT_EVENT_ORGANIZER: "Only the event's organisers can manage tickets.",
+  NOT_EVENT_ORGANIZER: "Only the event's organisers can manage tickets. If you manage this through a business account, check that the account is active.",
+  NOT_EVENT_FINANCE_MANAGER: "Only the event owner or a business finance manager can change the refund policy or fees.",
+  EVENT_ENDED: "This event has already ended, so its tickets can't be changed.",
+  FREE_TICKET_LIMIT_REACHED: "You've reached the limit for free tickets on this event. Set a price or lower the quantity.",
   EVENT_NOT_EDITABLE: "This event was cancelled or deleted, so its tickets can't be changed.",
   EVENT_NOT_TICKETED: "Turn on ticket sales and choose a currency first.",
   TICKET_CURRENCY_REQUIRED: "Choose the currency tickets are sold in.",
@@ -302,6 +404,9 @@ const SETUP_ERROR_MESSAGES: Record<string, string> = {
   PROMO_TICKET_TYPE_INVALID: "One of the selected ticket types isn't part of this event.",
   PROMO_MAX_USES_BELOW_USED: "This code was already used more times than that.",
   PROMO_CODE_NOT_FOUND: "This promo code no longer exists.",
+  REFUND_POLICY_LOCKED: REFUND_LOCKED_NOTICE,
+  TICKET_FEES_NOT_CONFIGURED: "Paid tickets can't be sold in this currency yet. Choose another currency, or sell free tickets only.",
+  EVENT_NOT_FOUND: "This event no longer exists.",
   TICKETING_CONSTRAINT_VIOLATION: "That change conflicts with existing sales. Refresh and try again.",
 };
 
@@ -310,3 +415,38 @@ export function setupErrorMessage(err: unknown, fallback = "Couldn't save. Pleas
   if (code && SETUP_ERROR_MESSAGES[code]) return SETUP_ERROR_MESSAGES[code];
   return friendlyTicketMessage(err, fallback);
 }
+
+// ── Fee preview ─────────────────────────────────────────────────────────────
+
+export interface FeePreview {
+  ticketPrice: number;
+  /** The part of the booking fee the buyer pays on top. */
+  bookingFee: number;
+  buyerPays: number;
+  /** Exactly what reaches the organiser, when the server's quote is enough to know it. */
+  youReceive: number | null;
+  feeModel: string;
+}
+
+/**
+ * Reads the server's one-ticket quote as "what the buyer pays / what you
+ * receive". The quote only carries the buyer's share of the fee, so the
+ * organiser's takings are exact only when the buyer pays all of it; otherwise
+ * `youReceive` is null and the copy explains that a fee comes off the payout.
+ */
+export function feePreviewFromQuote(q: { subtotalAmount: number; platformFeeAmount: number; totalAmount: number; feePaidBy: string }): FeePreview {
+  return {
+    ticketPrice: q.subtotalAmount,
+    bookingFee: q.platformFeeAmount,
+    buyerPays: q.totalAmount,
+    youReceive: q.feePaidBy === "BUYER_PAYS" ? q.subtotalAmount : null,
+    feeModel: q.feePaidBy,
+  };
+}
+
+/** What the organiser receives under each fee model, in plain words. */
+export const FEE_RECEIVE_NOTE: Record<FeePaidBy, string> = {
+  BUYER_PAYS: "You receive the full ticket price. The booking fee is added on top for the buyer.",
+  ORGANISER_ABSORBS: "The buyer pays only the ticket price. The booking fee is taken from what you receive.",
+  SPLIT: "The booking fee is shared: the buyer pays part on top of the price and the rest is taken from what you receive.",
+};

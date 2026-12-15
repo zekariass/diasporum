@@ -117,12 +117,20 @@ const account = {
 // Mutable so a reload after an action sees what the server would return.
 let mockRefunds: unknown[] = [];
 let mockPayouts: unknown[] = [];
+let mockTypes: unknown[] = [];
+let mockDetail: unknown = detail;
+let mockBreakdown: unknown = null;
 
-function routeGets({ s = summary(), refunds = [refund()] as unknown[] } = {}) {
+function routeGets({ s = summary(), refunds = [refund()] as unknown[], types = [] as unknown[], ev = detail as unknown } = {}) {
   mockRefunds = refunds;
   mockPayouts = [];
+  mockTypes = types;
+  mockDetail = ev;
+  mockBreakdown = null;
   mockClient.get.mockImplementation((path: string) => {
-    if (path === "/api/v1/events/e1") return Promise.resolve(detail);
+    if (path === "/api/v1/events/e1") return Promise.resolve(mockDetail);
+    if (path === "/api/v1/events/e1/ticketing/sales-breakdown" && mockBreakdown) return Promise.resolve(mockBreakdown);
+    if (path === "/api/v1/events/e1/ticketing/ticket-types") return Promise.resolve({ items: mockTypes });
     if (path === "/api/v1/events/e1/ticketing/summary") return Promise.resolve(s);
     if (path.startsWith("/api/v1/events/e1/ticketing/orders")) return Promise.resolve({ items: [order], nextCursor: null });
     if (path.startsWith("/api/v1/events/e1/ticketing/refunds")) return Promise.resolve({ items: mockRefunds });
@@ -246,5 +254,73 @@ describe("EventSalesScreen", () => {
     await fireEvent.press(screen.getByText("Set up tickets"));
     expect(mockRouter.push).toHaveBeenCalledWith("/(app)/events/ticketing/e1");
   });
-});
 
+  it("breaks sales down by ticket type", async () => {
+    routeGets({
+      types: [
+        { id: "t1", eventId: "e1", name: "Early bird", priceAmount: 10, currencyCode: "GBP", quantityTotal: 50, quantitySold: 30, quantityReserved: 0, quantityAvailable: 20, maxPerOrder: 5, active: true },
+        { id: "t2", eventId: "e1", name: "VIP", priceAmount: 0, currencyCode: "GBP", quantityTotal: 10, quantitySold: 0, quantityReserved: 0, quantityAvailable: 10, maxPerOrder: 2, active: false },
+      ],
+    });
+    await mount();
+    expect(await screen.findByText("By ticket type")).toBeTruthy();
+    expect(screen.getByText("Early bird")).toBeTruthy();
+    expect(screen.getByText("30 of 50 sold · 20 left")).toBeTruthy();
+    expect(screen.getByText("0 of 10 sold · 10 left · paused")).toBeTruthy();
+    expect(screen.getByText("Free")).toBeTruthy();
+  });
+
+  it("still shows the totals when the ticket types can't be loaded", async () => {
+    routeGets();
+    await mount();
+    expect(await screen.findByText("Tickets sold")).toBeTruthy();
+    expect(screen.queryByText("By ticket type")).toBeNull();
+  });
+
+  it("tells the organiser what to expect before the first sale", async () => {
+    routeGets({ s: summary({ ordersPaid: 0, ticketsSold: 0 }), refunds: [] });
+    await mount();
+    expect(await screen.findByText(/No tickets sold yet/)).toBeTruthy();
+  });
+
+  it("explains that a cancelled event refunds paid tickets automatically and pauses payouts", async () => {
+    routeGets({
+      refunds: [],
+      ev: { ...detail, event: { ...detail.event, cancelledAt: "2026-05-05T10:00:00Z" } },
+      s: summary({ payout: { ...summary().payout, eligible: false, blockedReason: "PAYOUT_BLOCKED_EVENT_CANCELLED" } }),
+    });
+    await mount();
+    expect(await screen.findByText(/refunded to buyers automatically/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("tab", { name: "Payouts" }));
+    expect(screen.getAllByText(/Payouts are paused for this event/).length).toBeGreaterThan(0);
+    expect(screen.getByLabelText("Request payout").props.accessibilityState?.disabled).toBeTruthy();
+  });
+
+  it("explains an open dispute instead of a vague message", async () => {
+    routeGets({
+      refunds: [],
+      s: summary({ payout: { ...summary().payout, eligible: false, blockedReason: "PAYOUT_BLOCKED_OPEN_DISPUTE" } }),
+    });
+    await mount();
+    await fireEvent.press(await screen.findByRole("tab", { name: "Payouts" }));
+    expect(screen.getAllByText(/open dispute/).length).toBeGreaterThan(0);
+  });
+
+  it("uses the per-type and per-day breakdown when the backend provides it", async () => {
+    routeGets({ refunds: [] });
+    mockBreakdown = {
+      eventId: "e1",
+      currencyCode: "GBP",
+      timezone: "Europe/London",
+      byType: [
+        { ticketTypeId: "t1", name: "Early bird", priceAmount: 10, active: true, quantityTotal: 50, quantitySold: 30, quantityReserved: 0, quantityAvailable: 20, checkedIn: 12, refunded: 2, grossRevenue: 300, discountsGiven: 0 },
+      ],
+      byDay: [{ date: "2026-05-01", orders: 2, tickets: 5, grossRevenue: 50 }],
+    };
+    await mount();
+    expect(await screen.findByText("By ticket type")).toBeTruthy();
+    expect(screen.getByText("12 checked in · 2 refunded · £300.00 sales")).toBeTruthy();
+    expect(screen.getByText("Sales by day")).toBeTruthy();
+    expect(screen.getByText("5 tickets · £50.00")).toBeTruthy();
+  });
+});

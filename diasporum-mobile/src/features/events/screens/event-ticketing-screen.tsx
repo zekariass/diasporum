@@ -36,6 +36,7 @@ import { ChoiceChip, Field, FormInput } from "@/shared/components/form-controls"
 import { OptionSheetField } from "@/shared/components/option-sheet";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
+import { useDiscardGuard } from "@/features/business-directory/hooks/use-discard-guard";
 
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { PromoCodeEditor } from "../components/promo-code-editor";
@@ -54,16 +55,22 @@ import type {
   TicketTypeInput,
 } from "../types/ticket-types";
 import {
+  CANCEL_EVENT_EXPLANATION,
   COMMON_CURRENCIES,
   FEE_MODELS,
+  FEE_RECEIVE_NOTE,
   isCurrencyCode,
   normaliseCurrency,
   parseCount,
   promoDiscountLabel,
   promoUsageLabel,
+  REFUND_FREEZE_WARNING,
+  REFUND_LOCKED_NOTICE,
   REFUND_POLICIES,
+  refundPolicyLabel,
   setupErrorMessage,
   ticketTypePriceLabel,
+  ticketTypeWindowLabel,
 } from "../utils/ticketing-setup";
 
 interface SettingsDraft {
@@ -130,7 +137,7 @@ export default function EventTicketingScreen() {
       setLoadError({
         forbidden,
         message: forbidden
-          ? "Only the event's organisers can manage tickets."
+          ? "Only the event's organisers can manage tickets. If you manage this through a business account, check that the account is active."
           : setupErrorMessage(err, "Check your connection and try again."),
       });
     } finally {
@@ -149,11 +156,15 @@ export default function EventTicketingScreen() {
   const currencyLocked = types.length > 0 && !!settings?.currencyCode;
   const ready = !!settings?.ticketed && !!settings.currencyCode;
   const sold = types.reduce((n, t) => n + t.quantitySold, 0);
+  // Buyers keep the refund terms they bought under: the backend refuses a
+  // change once a ticket is sold (REFUND_POLICY_LOCKED), so the control is off.
+  const refundLocked = sold > 0;
 
   const dirty =
     !!draft &&
     !!settings &&
     JSON.stringify(draft) !== JSON.stringify(draftFromSettings(settings));
+  useDiscardGuard(dirty && !cancelled, savingSettings);
 
   const setD = (patch: Partial<SettingsDraft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
 
@@ -298,7 +309,7 @@ export default function EventTicketingScreen() {
       <View style={styles.headerCopy}>
         <ThemedText style={styles.headerTitle}>Tickets</ThemedText>
         {e ? (
-          <ThemedText style={styles.headerSub} themeColor="textSecondary" numberOfLines={1}>
+          <ThemedText style={styles.headerSub} themeColor="textSecondary" numberOfLines={2}>
             {e.title}
           </ThemedText>
         ) : null}
@@ -353,7 +364,11 @@ export default function EventTicketingScreen() {
         }
       >
         {cancelled ? (
-          <Banner tone="error" icon="close-circle-outline" text="This event was cancelled, so its tickets can't be changed." />
+          <Banner
+            tone="error"
+            icon="close-circle-outline"
+            text="This event was cancelled, so its tickets can't be changed. Paid tickets are refunded to buyers automatically."
+          />
         ) : isDraft ? (
           <Banner tone="info" icon="information-circle-outline" text="Tickets go on sale when you publish the event." />
         ) : null}
@@ -415,20 +430,35 @@ export default function EventTicketingScreen() {
 
               <Field
                 label="Refunds"
-                hint={REFUND_POLICIES.find((p) => p.value === draft.refundPolicy)?.hint}
+                hint={
+                  refundLocked
+                    ? REFUND_LOCKED_NOTICE
+                    : REFUND_POLICIES.find((p) => p.value === draft.refundPolicy)?.hint
+                }
               >
-                <View style={styles.chips}>
-                  {REFUND_POLICIES.map((p) => (
-                    <ChoiceChip
-                      key={p.value}
-                      label={p.label}
-                      selected={draft.refundPolicy === p.value}
-                      onPress={() => setD({ refundPolicy: p.value })}
-                    />
-                  ))}
-                </View>
+                {refundLocked ? (
+                  <ThemedText style={styles.lockedValue} accessibilityLabel="Refund policy is locked">
+                    {refundPolicyLabel(settings.refundPolicy, settings.refundCutoffHours)} (locked)
+                  </ThemedText>
+                ) : (
+                  <>
+                    <View style={styles.chips}>
+                      {REFUND_POLICIES.map((p) => (
+                        <ChoiceChip
+                          key={p.value}
+                          label={p.label}
+                          selected={draft.refundPolicy === p.value}
+                          onPress={() => setD({ refundPolicy: p.value })}
+                        />
+                      ))}
+                    </View>
+                    <ThemedText style={[styles.freezeNote, { backgroundColor: theme.warningSurface, color: theme.warning }]}>
+                      {REFUND_FREEZE_WARNING}
+                    </ThemedText>
+                  </>
+                )}
               </Field>
-              {draft.refundPolicy === "REFUND_UNTIL_CUTOFF" ? (
+              {!refundLocked && draft.refundPolicy === "REFUND_UNTIL_CUTOFF" ? (
                 <FormInput
                   label="Hours before the start"
                   value={draft.cutoffHours}
@@ -440,9 +470,7 @@ export default function EventTicketingScreen() {
 
               <Field
                 label="Booking fee"
-                hint={
-                  FEE_MODELS.find((m) => m.value === (draft.feeModel ?? settings.effectiveFeeModel))?.hint
-                }
+                hint={FEE_RECEIVE_NOTE[draft.feeModel ?? settings.effectiveFeeModel]}
               >
                 <View style={styles.chips}>
                   {FEE_MODELS.map((m) => (
@@ -490,7 +518,7 @@ export default function EventTicketingScreen() {
                   <ItemRow
                     key={t.id}
                     title={t.name}
-                    subtitle={`${ticketTypePriceLabel(t)} · ${t.quantitySold} sold · ${t.quantityAvailable} left of ${t.quantityTotal}`}
+                    subtitle={`${ticketTypePriceLabel(t)} · ${t.quantitySold} sold · ${t.quantityAvailable} left of ${t.quantityTotal}${ticketTypeWindowLabel(t) ? ` · ${ticketTypeWindowLabel(t)}` : ""}`}
                     chip={!t.active ? { label: "Paused", tone: "warning" } : t.quantityAvailable === 0 ? { label: "Sold out", tone: "neutral" } : undefined}
                     disabled={cancelled}
                     onPress={() => setEditor({ kind: "type", existing: t })}
@@ -527,6 +555,21 @@ export default function EventTicketingScreen() {
                 ))
               )}
             </Section>
+
+            {!cancelled && !isDraft ? (
+              <View
+                style={[styles.cancelCard, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}
+                accessibilityLabel="About cancelling the event"
+              >
+                <Ionicons name="information-circle-outline" size={20} color={theme.textSecondary} />
+                <View style={styles.cancelCopy}>
+                  <ThemedText style={styles.cancelTitle}>If the event has to be cancelled</ThemedText>
+                  <ThemedText style={styles.cancelText} themeColor="textSecondary">
+                    {CANCEL_EVENT_EXPLANATION} You can cancel from the event page.
+                  </ThemedText>
+                </View>
+              </View>
+            ) : null}
           </>
         ) : settings.ticketed ? null : (
           <EmptyLine text="Turn on ticket sales and save to add ticket types and promo codes." />
@@ -546,7 +589,9 @@ export default function EventTicketingScreen() {
         <TicketTypeEditor
           key={editor.existing?.id ?? "new-type"}
           visible
+          eventId={id}
           currencyCode={settings.currencyCode}
+          feeModel={settings.effectiveFeeModel}
           existing={editor.existing}
           onClose={() => setEditor(null)}
           onSave={(b) => saveType(b, editor.existing)}
@@ -630,9 +675,7 @@ function ItemRow({
         accessibilityLabel={`Edit ${title}`}
       >
         <View style={styles.itemTitleRow}>
-          <ThemedText style={styles.itemTitle} numberOfLines={1}>
-            {title}
-          </ThemedText>
+          <ThemedText style={styles.itemTitle}>{title}</ThemedText>
           {chip ? <StatusChip label={chip.label} tone={chip.tone} /> : null}
         </View>
         <ThemedText style={styles.itemSub} themeColor="textSecondary">
@@ -695,7 +738,7 @@ const styles = StyleSheet.create({
   backBtn: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   headerCopy: { flex: 1, minWidth: 0 },
   headerTitle: { fontSize: 17, fontWeight: "700" },
-  headerSub: { fontSize: 13 },
+  headerSub: { fontSize: 13, lineHeight: 18 },
   content: { padding: Spacing.three, gap: Spacing.three, paddingBottom: Spacing.six },
   banner: {
     flexDirection: "row",
@@ -728,10 +771,29 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: BorderRadius.md,
     paddingHorizontal: Spacing.three,
-    height: 44,
+    minHeight: 48,
     fontSize: 15,
   },
-  lockedValue: { fontSize: 16, fontWeight: "700" },
+  lockedValue: { fontSize: 16, lineHeight: 22, fontWeight: "700" },
+  freezeNote: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: "600",
+    padding: Spacing.three,
+    borderRadius: BorderRadius.md,
+    overflow: "hidden",
+  },
+  cancelCard: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: Spacing.two,
+    padding: Spacing.three,
+    borderRadius: BorderRadius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  cancelCopy: { flex: 1, gap: 2 },
+  cancelTitle: { fontSize: 14, lineHeight: 20, fontWeight: "700" },
+  cancelText: { fontSize: 13, lineHeight: 19 },
   error: { fontSize: 13, lineHeight: 18 },
   itemRow: {
     flexDirection: "row",
@@ -739,9 +801,9 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: Spacing.two,
   },
-  itemMain: { flex: 1, minWidth: 0, minHeight: 44, justifyContent: "center", gap: 2 },
-  itemTitleRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  itemTitle: { fontSize: 15, fontWeight: "700", flexShrink: 1 },
+  itemMain: { flex: 1, minWidth: 0, minHeight: 48, justifyContent: "center", gap: 2, paddingVertical: Spacing.one },
+  itemTitleRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: Spacing.two },
+  itemTitle: { fontSize: 15, lineHeight: 21, fontWeight: "700", flexShrink: 1 },
   itemSub: { fontSize: 13, lineHeight: 18 },
   deleteBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   emptyLine: { fontSize: 14, lineHeight: 20 },

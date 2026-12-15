@@ -81,6 +81,9 @@ const ADMIN_ERROR_MESSAGES: Record<string, string> = {
   PLATFORM_ADMIN_REQUIRED: "Only Diasporum admins can do this.",
   PAYOUT_ACCOUNT_NOT_VERIFIED: "Verify the payout account before approving or paying this payout.",
   PAYOUT_INSUFFICIENT_BALANCE: "The event's balance no longer covers this payout (refunds came in). Reject it so the organiser can request again.",
+  PAYOUT_BLOCKED_EVENT_CANCELLED:
+    "This event was cancelled and buyers are still owed refunds, so this payout can't be approved yet. Reject it, or wait for the refunds to finish.",
+  PAYOUT_BLOCKED_OPEN_DISPUTE: "A buyer has an open dispute on this event. Resolve the dispute before approving this payout.",
   PAYOUT_STATE_INVALID: "This payout changed in the meantime. Refresh and try again.",
   FAILURE_REASON_REQUIRED: "Add a reason — the organiser will see it.",
   PAYOUT_NOT_FOUND: "This payout no longer exists.",

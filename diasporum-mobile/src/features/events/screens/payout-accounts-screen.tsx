@@ -24,7 +24,8 @@ import { useSession } from "@/core/session/session-provider";
 import type { CountryView } from "@/features/communities/types/community-types";
 import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
 import { useTheme } from "@/hooks/use-theme";
-import { ChoiceChip, Field, FormInput } from "@/shared/components/form-controls";
+import { ChoiceChip, Field } from "@/shared/components/form-controls";
+import { FormInput } from "@/shared/components/form-input";
 import {
   needsOptionSheet,
   OptionSheetField,
@@ -45,9 +46,12 @@ import {
   accountSummary,
   availableMethods,
   emptyAccountDraft,
+  DELETE_ACCOUNT_NOTE,
   fieldLabel,
   isNumericField,
+  isSensitiveField,
   METHOD_LABELS,
+  verificationDetail,
   verificationLabel,
   verificationTone,
   type PayoutAccountDraft,
@@ -85,7 +89,7 @@ export default function PayoutAccountsScreen() {
   }, [load]);
 
   const remove = (a: PayoutAccount) =>
-    Alert.alert("Delete payout account?", accountSummary(a), [
+    Alert.alert("Delete payout account?", `${accountSummary(a)}\n\n${DELETE_ACCOUNT_NOTE}`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
@@ -170,7 +174,7 @@ export default function PayoutAccountsScreen() {
             </View>
             <View style={styles.cardMain}>
               <View style={styles.titleRow}>
-                <ThemedText style={styles.title} numberOfLines={1}>
+                <ThemedText style={styles.title}>
                   {accountSummary(a)}
                 </ThemedText>
                 {a.isDefault ? <StatusChip label="Default" tone="info" /> : null}
@@ -183,9 +187,12 @@ export default function PayoutAccountsScreen() {
               <View style={styles.statusRow}>
                 <StatusChip label={verificationLabel(a.verificationStatus)} tone={verificationTone(a.verificationStatus)} />
               </View>
-              {a.verificationStatus === "REJECTED" && a.verificationNotes ? (
-                <ThemedText style={[styles.sub, { color: theme.error }]}>{a.verificationNotes}</ThemedText>
-              ) : null}
+              <ThemedText
+                style={[styles.sub, a.verificationStatus === "REJECTED" ? { color: theme.error } : null]}
+                themeColor={a.verificationStatus === "REJECTED" ? undefined : "textSecondary"}
+              >
+                {verificationDetail(a.verificationStatus, a.verificationNotes)}
+              </ThemedText>
             </View>
             <Pressable
               onPress={() => remove(a)}
@@ -267,6 +274,8 @@ function AddAccountSheet({
   const [countries, setCountries] = useState<CountryView[]>([]);
   const [requirements, setRequirements] = useState<PayoutFieldRequirement[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<PayoutAccountDraft>) => setDraft((d) => ({ ...d, ...patch }));
 
@@ -307,13 +316,16 @@ function AddAccountSheet({
     const built = accountCommand(draft, req, businessAccountId);
     if (!built.ok) {
       setError(built.error);
+      setErrorField(built.field ?? null);
       return;
     }
     setSaving(true);
     setError(null);
+    setErrorField(null);
     try {
       onCreated(await api.create(built.body));
     } catch (err) {
+      setErrorField(null);
       setError(accountErrorMessage(err));
     } finally {
       setSaving(false);
@@ -327,9 +339,14 @@ function AddAccountSheet({
       onClose={onClose}
       footer={
         <View style={styles.footer}>
-          {error ? (
+          {error && (!errorField || errorField === "country") ? (
             <ThemedText style={[styles.error, { color: theme.danger }]} accessibilityRole="alert">
               {error}
+            </ThemedText>
+          ) : null}
+          {error && errorField && errorField !== "country" ? (
+            <ThemedText style={[styles.error, { color: theme.danger }]} accessibilityRole="alert">
+              Some details need fixing. Check the field marked in red.
             </ThemedText>
           ) : null}
           <PrimaryButton label="Save payout account" onPress={() => void save()} loading={saving} />
@@ -379,6 +396,7 @@ function AddAccountSheet({
         placeholder="As shown on the account"
         autoCapitalize="words"
         maxLength={200}
+        error={errorField === "holder" ? error : null}
       />
       <FormInput
         label="Currency"
@@ -387,6 +405,8 @@ function AddAccountSheet({
         placeholder="GBP"
         autoCapitalize="characters"
         maxLength={3}
+        hint="The three-letter code of the account's currency."
+        error={errorField === "currency" ? error : null}
       />
       {draft.method === "OTHER" ? (
         <FormInput
@@ -396,11 +416,14 @@ function AddAccountSheet({
           placeholder="e.g. PayPal email, or bank details we don't list yet"
           multiline
           maxLength={1000}
+          error={errorField === "other" ? error : null}
         />
       ) : (
         fieldKeys.map((key) => {
           const required = req?.requiredFields.includes(key) ?? false;
           const label = fieldLabel(req, key);
+          const sensitive = isSensitiveField(key);
+          const hidden = sensitive && !revealed[key];
           return (
             <FormInput
               key={key}
@@ -411,6 +434,28 @@ function AddAccountSheet({
                 isNumericField(req, key) ? "number-pad" : key.includes("phone") ? "phone-pad" : "default"
               }
               autoCapitalize={key.includes("name") ? "words" : "characters"}
+              // Account numbers are typed masked and kept out of autofill and the keyboard's suggestions.
+              secureTextEntry={hidden}
+              autoCorrect={false}
+              spellCheck={false}
+              autoComplete="off"
+              importantForAutofill="no"
+              error={errorField === key ? error : null}
+              endAdornment={
+                sensitive ? (
+                  <Pressable
+                    onPress={() => setRevealed((r) => ({ ...r, [key]: !r[key] }))}
+                    hitSlop={6}
+                    style={styles.reveal}
+                    accessibilityRole="button"
+                    accessibilityLabel={hidden ? `Show ${label}` : `Hide ${label}`}
+                  >
+                    <ThemedText style={[styles.revealText, { color: theme.primary }]}>
+                      {hidden ? "Show" : "Hide"}
+                    </ThemedText>
+                  </Pressable>
+                ) : null
+              }
             />
           );
         })
@@ -422,7 +467,7 @@ function AddAccountSheet({
         onChange={(makeDefault) => set({ makeDefault })}
       />
       <ThemedText style={styles.note} themeColor="textSecondary">
-        Your details are encrypted and only shown masked. Diasporum verifies new accounts before sending money.
+        Your details are encrypted and only shown masked, even to you. Diasporum verifies new accounts before sending money.
       </ThemedText>
     </Sheet>
   );
@@ -439,10 +484,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   backBtn: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
-  headerTitle: { fontSize: 17, fontWeight: "700" },
+  headerTitle: { flex: 1, fontSize: 17, lineHeight: 23, fontWeight: "700" },
+  revealText: { fontSize: 13, lineHeight: 18, fontWeight: "700" },
+  reveal: { minHeight: 44, minWidth: 44, alignItems: "center", justifyContent: "center" },
   list: { padding: Spacing.three, gap: Spacing.three },
   emptyList: { flexGrow: 1 },
-  intro: { fontSize: 13, lineHeight: 19 },
+  intro: { fontSize: 13, lineHeight: 19, marginBottom: Spacing.one },
   card: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -453,13 +500,13 @@ const styles = StyleSheet.create({
   },
   icon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
   cardMain: { flex: 1, minWidth: 0, gap: 3 },
-  titleRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  title: { fontSize: 15, fontWeight: "700", flexShrink: 1 },
+  titleRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: Spacing.two },
+  title: { fontSize: 15, lineHeight: 21, fontWeight: "700", flexShrink: 1 },
   sub: { fontSize: 13, lineHeight: 18 },
-  statusRow: { flexDirection: "row", marginTop: 2 },
+  statusRow: { flexDirection: "row", flexWrap: "wrap", marginTop: 2 },
   deleteBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center", marginTop: -Spacing.two },
   footer: { gap: Spacing.two },
   error: { fontSize: 13, lineHeight: 18 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
-  note: { fontSize: 12, lineHeight: 17 },
+  note: { fontSize: 13, lineHeight: 19 },
 });

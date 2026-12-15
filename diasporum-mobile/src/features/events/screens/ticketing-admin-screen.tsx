@@ -310,7 +310,7 @@ export default function TicketingAdminScreen() {
                 accessibilityRole="link"
                 accessibilityLabel={`Open event ${eventTitles[p.eventId] || ""}`.trim()}
               >
-                <ThemedText style={[styles.event, { color: theme.primary }]} numberOfLines={1}>
+                <ThemedText style={[styles.event, { color: theme.primary }]} numberOfLines={2}>
                   {eventTitles[p.eventId] || "Open event"}
                 </ThemedText>
               </Pressable>
@@ -366,7 +366,7 @@ export default function TicketingAdminScreen() {
         renderItem={({ item: a }) => (
           <View style={[styles.card, { borderColor: theme.border }]}>
             <View style={styles.titleRow}>
-              <ThemedText style={styles.holder} numberOfLines={1}>
+              <ThemedText style={styles.holder}>
                 {a.accountHolderName ?? "Payout account"}
               </ThemedText>
               <StatusChip label={verificationLabel(a.verificationStatus)} tone={verificationTone(a.verificationStatus)} />
@@ -536,33 +536,34 @@ const styles = StyleSheet.create({
   backBtn: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   headerCopy: { flex: 1, minWidth: 0 },
   headerTitle: { fontSize: 17, fontWeight: "700" },
-  headerSub: { fontSize: 13 },
+  headerSub: { fontSize: 13, lineHeight: 18 },
   tabBar: { flexDirection: "row", borderBottomWidth: StyleSheet.hairlineWidth },
-  tab: { flex: 1, alignItems: "center", minHeight: 44, justifyContent: "flex-end", paddingTop: Spacing.two },
-  tabLabel: { fontSize: 14, fontWeight: "500", paddingBottom: Spacing.two },
+  tab: { flex: 1, alignItems: "center", minHeight: 48, justifyContent: "flex-end", paddingTop: Spacing.two, paddingHorizontal: Spacing.two },
+  tabLabel: { fontSize: 14, lineHeight: 20, fontWeight: "500", paddingBottom: Spacing.two, textAlign: "center" },
   tabLine: { height: 2, width: 40, borderRadius: 1 },
   filters: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two, paddingBottom: Spacing.one },
   list: { padding: Spacing.three, gap: Spacing.three, paddingBottom: Spacing.six },
   emptyList: { flexGrow: 1, padding: Spacing.three },
   card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: BorderRadius.lg, padding: Spacing.three, gap: 4 },
-  titleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: Spacing.two },
+  titleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: Spacing.two },
   amount: { fontSize: 22, lineHeight: 28, fontWeight: "800" },
-  holder: { fontSize: 16, fontWeight: "700", flexShrink: 1 },
-  event: { fontSize: 14, fontWeight: "700", minHeight: 24 },
+  holder: { fontSize: 16, lineHeight: 22, fontWeight: "700", flexShrink: 1 },
+  event: { fontSize: 14, lineHeight: 20, fontWeight: "700", minHeight: 44, textAlignVertical: "center" },
   sub: { fontSize: 13, lineHeight: 18 },
   details: { borderRadius: BorderRadius.md, padding: Spacing.three, gap: 4, marginTop: Spacing.two },
-  detailRow: { flexDirection: "row", gap: Spacing.two },
-  detailLabel: { width: 120, fontSize: 13 },
-  detailValue: { flex: 1, fontSize: 13, fontWeight: "600" },
+  detailRow: { flexDirection: "row", flexWrap: "wrap", columnGap: Spacing.two, rowGap: 2 },
+  detailLabel: { minWidth: 104, fontSize: 13, lineHeight: 18 },
+  detailValue: { flexGrow: 1, flexShrink: 1, flexBasis: 150, fontSize: 13, lineHeight: 18, fontWeight: "600" },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two, marginTop: Spacing.two },
   actionBtn: {
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one,
     borderRadius: BorderRadius.full,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  actionText: { fontSize: 13, fontWeight: "700" },
+  actionText: { fontSize: 13, lineHeight: 18, fontWeight: "700", textAlign: "center" },
   pressed: { opacity: 0.7 },
 });
