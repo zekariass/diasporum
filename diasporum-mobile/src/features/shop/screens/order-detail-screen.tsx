@@ -14,6 +14,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { openOrderPayment } from "../services/payment-session";
+import { opensInAppPaymentPage, shopPaymentRoute } from "../utils/hosted-checkout";
 import { formatMoney, SectionTitle, StatusPill } from "../components/shop-ui";
 import { OrderSellerCard } from "../components/order-seller-card";
 import { BUYER_CANCEL_TITLE, buyerCancelMessage } from "../utils/fulfilment";
@@ -74,6 +75,11 @@ export default function OrderDetailScreen() {
   const completePayment = useCallback(async () => {
     const current = orderRef.current;
     if (!current?.paymentUrl) return;
+    if (opensInAppPaymentPage(current.paymentProvider)) {
+      // ArifPay: its page opens inside the app; the order is checked again when it closes.
+      router.push(shopPaymentRoute(current.id, current.paymentUrl, current.paymentReturnUrlPrefix) as never);
+      return;
+    }
     setActing(true);
     try {
       const outcome = await openOrderPayment(current.paymentUrl, current.id);
@@ -84,7 +90,7 @@ export default function OrderDetailScreen() {
       setActing(false);
       void load();
     }
-  }, [load]);
+  }, [load, router]);
 
   const cancel = useCallback(() => {
     if (!id) return;

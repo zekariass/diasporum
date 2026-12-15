@@ -693,6 +693,10 @@ export interface PlacedOrder {
   status: string;
   paymentStatus: string | null;
   paymentUrl: string | null;
+  /** Provider that collects this order (e.g. STRIPE, ARIFPAY); decides how the payment page opens. */
+  paymentProvider?: string | null;
+  /** Start of the backend return page; the in-app payment page closes when it is reached. */
+  paymentReturnUrlPrefix?: string | null;
 }
 
 // ------------------------------------------------------------------ orders
@@ -923,6 +927,10 @@ export interface OrderDetail {
   paymentUrl: string | null;
   shippingAddress: OrderAddress | null;
   sellerOrders: SellerOrderView[];
+  /** Provider that collects this order (e.g. STRIPE, ARIFPAY). */
+  paymentProvider?: string | null;
+  /** Start of the backend return page, for the in-app payment page. */
+  paymentReturnUrlPrefix?: string | null;
 }
 
 // ------------------------------------------------------------------ seller orders
