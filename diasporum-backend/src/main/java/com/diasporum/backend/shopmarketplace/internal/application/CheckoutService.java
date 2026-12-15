@@ -69,14 +69,16 @@ public class CheckoutService {
     private final List<PaymentProvider> paymentProviders;
     private final OrderLifecycleService lifecycle;
     private final PaymentsApi payments;
+    private final AmountPrecision precision;
     private final SellerPayability payability;
     private final TransactionTemplate tx;
 
     public CheckoutService(ShopSupport support, MarketService markets, CartService carts, DiscountService discounts,
             ShippingQuoteService shipping, TaxService tax, CommissionService commission, ShopProperties properties,
             List<PaymentProvider> paymentProviders, OrderLifecycleService lifecycle, PaymentsApi payments,
-            SellerPayability payability, PlatformTransactionManager transactionManager) {
+            SellerPayability payability, AmountPrecision precision, PlatformTransactionManager transactionManager) {
         this.payability = payability;
+        this.precision = precision;
         this.jdbc = support.jdbc();
         this.support = support;
         this.markets = markets;
@@ -379,6 +381,15 @@ public class CheckoutService {
             }
         }
 
+        // Each shop's total is one line of the hosted checkout: the card provider must be able to
+        // charge it as it is (a price saved before the precision rule, or a tax that is not a whole
+        // 10 fils in KWD, can make it fractional).
+        for (CheckoutGroup g : groups) {
+            if (!precision.representable(g.total().amountMinor(), currency)) {
+                blocking.add(com.diasporum.backend.payments.stripe.StripeAmounts.PRECISION_NOT_SUPPORTED + ":"
+                        + g.shopName());
+            }
+        }
         List<PaymentMethodOption> methods = List.of();
         UUID payerCountryId = payerCandidates.getLast();
         if (blocking.isEmpty() && !groups.isEmpty()) {

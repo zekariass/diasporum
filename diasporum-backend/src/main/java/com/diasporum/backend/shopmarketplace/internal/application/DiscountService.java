@@ -28,8 +28,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class DiscountService {
     private final JdbcTemplate jdbc;
     private final SellerAccessPolicy policy;
+    private final AmountPrecision precision;
 
-    public DiscountService(ShopSupport support, SellerAccessPolicy policy) {
+    public DiscountService(ShopSupport support, SellerAccessPolicy policy, AmountPrecision precision) {
+        this.precision = precision;
         this.jdbc = support.jdbc();
         this.policy = policy;
     }
@@ -81,7 +83,7 @@ public class DiscountService {
         return list(actor, shopId).stream().filter(c -> c.id().equals(codeId)).findFirst().orElseThrow();
     }
 
-    private static String validate(DiscountCodeInput in) {
+    private String validate(DiscountCodeInput in) {
         if (in == null || trim(in.code()) == null) {
             throw badRequest("DISCOUNT_CODE_REQUIRED");
         }
@@ -104,6 +106,15 @@ public class DiscountService {
         }
         if ("FIXED_AMOUNT".equals(type) && (in.currencyCode() == null || !in.currencyCode().matches("^[A-Za-z]{3}$"))) {
             throw badRequest("FIXED_AMOUNT_REQUIRES_CURRENCY");
+        }
+        if ("FIXED_AMOUNT".equals(type)) {
+            long value;
+            try {
+                value = in.discountValue().longValueExact(); // minor units: a whole number
+            } catch (ArithmeticException e) {
+                throw badRequest("INVALID_DISCOUNT_VALUE");
+            }
+            precision.require(value, in.currencyCode().toUpperCase());
         }
         if (in.startsAt() == null || in.endsAt() == null || !in.endsAt().isAfter(in.startsAt())) {
             throw badRequest("INVALID_DISCOUNT_WINDOW");
@@ -156,6 +167,9 @@ public class DiscountService {
         if ("PERCENTAGE".equals(type)) {
             discount = BigDecimal.valueOf(shopSubtotalMinor).multiply((BigDecimal) row[2])
                     .divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP).longValueExact();
+            // Rounded down to an amount the card provider can charge (KWD: whole 10 fils), so the
+            // buyer never gets more than the advertised percentage.
+            discount = precision.down(discount, currency);
         } else {
             String codeCurrency = row[3] == null ? null : ((String) row[3]).trim();
             if (!currency.equals(codeCurrency)) {

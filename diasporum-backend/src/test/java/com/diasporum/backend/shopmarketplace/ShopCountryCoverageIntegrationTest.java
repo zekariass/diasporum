@@ -13,6 +13,8 @@ import com.diasporum.backend.shopmarketplace.internal.application.BalanceSweepSe
 import com.diasporum.backend.shopmarketplace.internal.application.ManualPayoutSettlementService;
 import com.diasporum.backend.shopmarketplace.internal.application.SellerPayoutService;
 import com.diasporum.backend.shopmarketplace.internal.application.CartService;
+import com.diasporum.backend.shopmarketplace.internal.application.DiscountService;
+import com.diasporum.backend.shopmarketplace.internal.domain.ShopModels.DiscountCodeInput;
 import com.diasporum.backend.shopmarketplace.internal.application.CatalogQueryService;
 import com.diasporum.backend.shopmarketplace.internal.application.CheckoutService;
 import com.diasporum.backend.shopmarketplace.internal.application.OrderLifecycleService;
@@ -92,6 +94,7 @@ class ShopCountryCoverageIntegrationTest {
     @Autowired PaymentService payments;
     @Autowired PaymentsApi paymentsApi;
     @Autowired SellerPayoutService sellerPayouts;
+    @Autowired DiscountService discounts;
     @Autowired PaymentsAdminService paymentsAdmin;
     @Autowired ManualPayoutSettlementService manualPayouts;
     @Autowired BalanceSweepService sweeps;
@@ -554,5 +557,22 @@ class ShopCountryCoverageIntegrationTest {
         assertEquals(null, sweeps.createSweep(sellerId, "USD"));
         assertEquals(3500, balance("SELLER.PAYABLE"), "the money waits for new details");
         assertFalse(catalog.shop(buyerUser, shopId).purchasable());
+    }
+
+    // ------------------------------------------------------------------ amount precision
+
+    @Test
+    void aFixedDiscountInAThreeDecimalCurrencyMustBeAWholeTenFils() {
+        java.time.Instant from = java.time.Instant.now().minusSeconds(60);
+        java.time.Instant until = java.time.Instant.now().plusSeconds(86400);
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> discounts.create(sellerUser,
+                shopId, new DiscountCodeInput("KWD1005", "FIXED_AMOUNT", new java.math.BigDecimal("1005"), "KWD", null,
+                        null, null, from, until)));
+        assertEquals(400, ex.getStatusCode().value());
+        assertEquals("AMOUNT_PRECISION_NOT_SUPPORTED", ex.getReason());
+        assertEquals("ACTIVE", discounts.create(sellerUser, shopId, new DiscountCodeInput("KWD1000", "FIXED_AMOUNT",
+                new java.math.BigDecimal("1000"), "KWD", null, null, null, from, until)).status());
+        assertEquals("ACTIVE", discounts.create(sellerUser, shopId, new DiscountCodeInput("USD1005", "FIXED_AMOUNT",
+                new java.math.BigDecimal("1005"), "USD", null, null, null, from, until)).status());
     }
 }

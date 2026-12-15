@@ -55,9 +55,11 @@ public class ProductService {
     private final CatalogQueryService catalog;
     private final InventoryService inventory;
     private final ShopProperties properties;
+    private final AmountPrecision precision;
 
     public ProductService(ShopSupport support, SellerAccessPolicy policy, CatalogQueryService catalog,
-            InventoryService inventory, ShopProperties properties) {
+            InventoryService inventory, ShopProperties properties, AmountPrecision precision) {
+        this.precision = precision;
         this.jdbc = support.jdbc();
         this.support = support;
         this.policy = policy;
@@ -530,6 +532,12 @@ public class ProductService {
                 throw badRequest("INVALID_PRICE_AMOUNT");
             }
             String currency = p.currencyCode().toUpperCase();
+            // Whatever a buyer is charged must be sendable to the card provider as it is (KWD in
+            // multiples of 10 fils, for example).
+            precision.require(p.amountMinor(), currency);
+            if (p.compareAtAmountMinor() != null) {
+                precision.require(p.compareAtAmountMinor(), currency);
+            }
             if (!keys.add(p.marketCountryId() + ":" + currency)) {
                 throw badRequest("DUPLICATE_PRICE");
             }

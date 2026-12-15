@@ -6,6 +6,8 @@ import static com.diasporum.backend.shopmarketplace.internal.infrastructure.Prov
 import static com.diasporum.backend.shopmarketplace.internal.infrastructure.ProviderHttp.obj;
 import static com.diasporum.backend.shopmarketplace.internal.infrastructure.ProviderHttp.str;
 
+import com.diasporum.backend.payments.PaymentsApi;
+import com.diasporum.backend.payments.stripe.StripeAmounts;
 import com.diasporum.backend.payments.stripe.StripeErrors;
 import com.diasporum.backend.payments.stripe.StripeSignatures;
 import com.diasporum.backend.shopmarketplace.internal.application.PaymentProvider;
@@ -24,14 +26,56 @@ import org.springframework.web.server.ResponseStatusException;
  * Stripe adapter: Checkout Sessions for the single customer charge, Connect hosted onboarding,
  * separate transfers per seller order, refunds, transfer reversals and signed webhooks.
  * The secret key never leaves the backend.
+ *
+ * <p>Every amount sent to or read from Stripe is converted between ISO minor units (Diasporum's
+ * {@code currencies.minor_unit}) and Stripe's precision by {@link StripeAmounts} (zero-decimal,
+ * three-decimal, ISK, MGA). An amount Stripe cannot represent is never rounded: the call is refused
+ * (checkout) or reported as a definite failure AMOUNT_PRECISION_NOT_SUPPORTED (refunds, transfers,
+ * reversals), before anything reaches Stripe.
  */
 @Component
 public class StripePaymentProvider implements PaymentProvider {
 
     private final ShopProperties.Stripe config;
+    private final PaymentsApi payments;
 
+    /** Standalone (tests): ISO exponents from {@link java.util.Currency}. */
     public StripePaymentProvider(ShopProperties properties) {
+        this(properties, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public StripePaymentProvider(ShopProperties properties, PaymentsApi payments) {
         this.config = properties.stripe();
+        this.payments = payments;
+    }
+
+    /** ISO 4217 minor-unit digits: the payments module's currency table, else the JDK's ISO data. */
+    int isoExponent(String currency) {
+        String code = currency.trim().toUpperCase();
+        if (payments != null) {
+            return payments.currencyMinorUnit(code);
+        }
+        return java.util.Currency.getInstance(code).getDefaultFractionDigits();
+    }
+
+    long toStripe(long isoMinor, String currency) {
+        return StripeAmounts.toStripe(isoMinor, currency, isoExponent(currency));
+    }
+
+    @Override
+    public long fromProviderAmount(long providerAmount, String currency) {
+        return currency == null ? providerAmount
+                : StripeAmounts.fromStripe(providerAmount, currency, isoExponent(currency));
+    }
+
+    @Override
+    public long amountQuantum(String currency) {
+        return StripeAmounts.quantum(currency, isoExponent(currency));
+    }
+
+    private static TransferResult precisionFailure() {
+        return new TransferResult(null, "FAILED", StripeAmounts.PRECISION_NOT_SUPPORTED);
     }
 
     @Override
@@ -76,7 +120,13 @@ public class StripePaymentProvider implements PaymentProvider {
             String p = "line_items[" + i++ + "]";
             add(form, p + "[quantity]", line.quantity());
             add(form, p + "[price_data][currency]", request.currency().toLowerCase());
-            add(form, p + "[price_data][unit_amount]", line.unitAmountMinor());
+            long unit;
+            try {
+                unit = toStripe(line.unitAmountMinor(), request.currency());
+            } catch (IllegalArgumentException e) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, StripeAmounts.PRECISION_NOT_SUPPORTED);
+            }
+            add(form, p + "[price_data][unit_amount]", unit);
             add(form, p + "[price_data][product_data][name]", line.name());
         }
         request.metadata().forEach((k, v) -> {
@@ -100,8 +150,8 @@ public class StripePaymentProvider implements PaymentProvider {
                 charge = str(call("GET", "/v1/payment_intents/" + paymentIntent, null, null).get("latest_charge"));
             }
             Object total = session.get("amount_total");
-            Long amount = total instanceof Number n ? n.longValue() : null;
             String currency = str(session.get("currency"));
+            Long amount = total instanceof Number n ? fromProviderAmount(n.longValue(), currency) : null;
             return new CheckoutStatus("PAID", paymentIntent, charge, null, null, amount,
                     currency == null ? null : currency.toUpperCase());
         }
@@ -139,7 +189,8 @@ public class StripePaymentProvider implements PaymentProvider {
             return java.util.Optional.empty();
         }
         Object rate = txn.get("exchange_rate");
-        return java.util.Optional.of(new ProcessingFee(balanceTransaction, fee, currency.toUpperCase(),
+        return java.util.Optional.of(new ProcessingFee(balanceTransaction, fromProviderAmount(fee, currency),
+                currency.toUpperCase(),
                 rate == null ? null : new java.math.BigDecimal(rate.toString())));
     }
 
@@ -198,8 +249,14 @@ public class StripePaymentProvider implements PaymentProvider {
     @Override
     public TransferResult transfer(String idempotencyKey, long amountMinor, String currency, String destination,
             String transferGroup, String sourceChargeId) {
+        long amount;
+        try {
+            amount = toStripe(amountMinor, currency);
+        } catch (IllegalArgumentException e) {
+            return precisionFailure(); // definite: nothing was sent
+        }
         List<String[]> form = ProviderHttp.pairs();
-        add(form, "amount", amountMinor);
+        add(form, "amount", amount);
         add(form, "currency", currency.toLowerCase());
         add(form, "destination", destination);
         add(form, "transfer_group", transferGroup);
@@ -212,8 +269,25 @@ public class StripePaymentProvider implements PaymentProvider {
         }
     }
 
+    /** Legacy form: {@code amountMinor} is passed through unconverted. Diasporum calls the currency form. */
     @Override
     public RefundResult refund(String idempotencyKey, String paymentIntentId, long amountMinor, String reason) {
+        return sendRefund(idempotencyKey, paymentIntentId, amountMinor, reason);
+    }
+
+    @Override
+    public RefundResult refund(String idempotencyKey, String paymentIntentId, long amountMinor, String currency,
+            String reason) {
+        long amount;
+        try {
+            amount = toStripe(amountMinor, currency);
+        } catch (IllegalArgumentException e) {
+            return new RefundResult(null, "FAILED", StripeAmounts.PRECISION_NOT_SUPPORTED);
+        }
+        return sendRefund(idempotencyKey, paymentIntentId, amount, reason);
+    }
+
+    private RefundResult sendRefund(String idempotencyKey, String paymentIntentId, long amountMinor, String reason) {
         List<String[]> form = ProviderHttp.pairs();
         add(form, "payment_intent", paymentIntentId);
         add(form, "amount", amountMinor);
@@ -231,8 +305,24 @@ public class StripePaymentProvider implements PaymentProvider {
         }
     }
 
+    /** Legacy form: {@code amountMinor} is passed through unconverted. Diasporum calls the currency form. */
     @Override
     public TransferResult reverseTransfer(String idempotencyKey, String transferId, long amountMinor) {
+        return sendReversal(idempotencyKey, transferId, amountMinor);
+    }
+
+    @Override
+    public TransferResult reverseTransfer(String idempotencyKey, String transferId, long amountMinor, String currency) {
+        long amount;
+        try {
+            amount = toStripe(amountMinor, currency);
+        } catch (IllegalArgumentException e) {
+            return precisionFailure(); // definite: the seller share stays a receivable, netted later
+        }
+        return sendReversal(idempotencyKey, transferId, amount);
+    }
+
+    private TransferResult sendReversal(String idempotencyKey, String transferId, long amountMinor) {
         List<String[]> form = ProviderHttp.pairs();
         add(form, "amount", amountMinor);
         try {

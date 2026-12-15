@@ -38,9 +38,11 @@ public class ShippingConfigService {
     private final SellerAccessPolicy policy;
     private final SellerService sellers;
     private final ShippingQuoteService quotes;
+    private final AmountPrecision precision;
 
     public ShippingConfigService(ShopSupport support, SellerAccessPolicy policy, SellerService sellers,
-            ShippingQuoteService quotes) {
+            ShippingQuoteService quotes, AmountPrecision precision) {
+        this.precision = precision;
         this.jdbc = support.jdbc();
         this.policy = policy;
         this.sellers = sellers;
@@ -201,6 +203,14 @@ public class ShippingConfigService {
                 || ("EXTERNAL_CARRIER".equals(type) && rules.baseRateMinor() > 0);
         if (priced && (currency == null || !currency.matches("^[A-Z]{3}$"))) {
             throw badRequest("METHOD_CURRENCY_REQUIRED");
+        }
+        if (currency != null) {
+            // A shipping rate is charged as it is, so it must be an amount the card provider can take.
+            for (Long amount : new Long[] {rules.baseRateMinor(), rules.perKgRateMinor(), rules.freeAboveMinor()}) {
+                if (amount != null) {
+                    precision.require(amount, currency);
+                }
+            }
         }
         final UUID id = methodId == null ? UUID.randomUUID() : methodId;
         try {

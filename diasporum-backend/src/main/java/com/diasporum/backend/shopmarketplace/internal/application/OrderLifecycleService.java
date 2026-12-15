@@ -1,5 +1,6 @@
 package com.diasporum.backend.shopmarketplace.internal.application;
 
+import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.badRequest;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.conflict;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.notFound;
 
@@ -770,7 +771,7 @@ public class OrderLifecycleService {
                     + "WHERE id=?", refundId);
             return; // stays visible to admins via the FAILED refund + settled payment on a cancelled order
         }
-        RefundResult result = sendRefund(paymentProvider, "refund-" + key, paymentIntent, amount, "duplicate");
+        RefundResult result = sendRefund(paymentProvider, "refund-" + key, paymentIntent, amount, currency, "duplicate");
         boolean uncertain = uncertain(result);
         boolean ok = "SUCCEEDED".equals(result.status()) || "PENDING".equals(result.status()) || uncertain;
         jdbc.update("UPDATE marketplace_refunds SET provider_refund_id=?,status=?,failure_code=?,processed_at=now(),"
@@ -1031,8 +1032,12 @@ public class OrderLifecycleService {
         if (paymentProvider == null) {
             throw conflict("PAYMENT_PROVIDER_UNAVAILABLE"); // rolls back the REQUESTED row; nothing was sent
         }
+        if (amountMinor % paymentProvider.amountQuantum(currency) != 0) {
+            // KWD in whole 10 fils, for example: the provider could not refund this amount exactly.
+            throw badRequest(com.diasporum.backend.payments.stripe.StripeAmounts.PRECISION_NOT_SUPPORTED);
+        }
         RefundResult result = sendRefund(paymentProvider, "refund-" + logicalKey, (String) payment[1], amountMinor,
-                "requested_by_customer");
+                currency, "requested_by_customer");
         boolean uncertain = uncertain(result);
         if (!"SUCCEEDED".equals(result.status()) && !"PENDING".equals(result.status()) && !uncertain) {
             // Definite provider rejection: nothing moved. Roll back so the caller can retry/decide.
@@ -1134,8 +1139,13 @@ public class OrderLifecycleService {
                 }
             } else if (providerTransferId != null && !"CANCELLED".equals(status)) {
                 long reversal = Math.min(Math.min(sellerShare, maxReversal), transferAmount - reversed);
+                PaymentProvider collector = reversal > 0 ? providers.availableForPayment(paymentId) : null;
+                if (collector != null) {
+                    // Only what the provider can represent is reversed (KWD: whole 10 fils); the rest
+                    // stays a receivable that later payouts net off.
+                    reversal -= Math.floorMod(reversal, collector.amountQuantum(currency));
+                }
                 if (reversal > 0) {
-                    PaymentProvider collector = providers.availableForPayment(paymentId);
                     reversalStatus = collector == null ? "FAILED" : sendReversal(collector, "reversal-" + logicalKey,
                             transferId, providerTransferId, reversal, ref, label, orderId, sellerOrderId, paymentId,
                             sellerId, currency);
@@ -1166,7 +1176,7 @@ public class OrderLifecycleService {
             String currency) {
         TransferResult r;
         try {
-            r = collector.reverseTransfer(key, providerTransferId, amount);
+            r = collector.reverseTransfer(key, providerTransferId, amount, currency);
         } catch (RuntimeException e) {
             log.warn("Transfer reversal for {} outcome uncertain: {}", label, e.toString());
             r = new TransferResult(null, "FAILED", StripeErrors.UNCERTAIN);
@@ -1428,9 +1438,9 @@ public class OrderLifecycleService {
      * idempotency key, resent by {@link #retryUncertainRefunds()} and matched by the refund webhook.
      */
     private RefundResult sendRefund(PaymentProvider provider, String idempotencyKey, String paymentIntentId,
-            long amountMinor, String reason) {
+            long amountMinor, String currency, String reason) {
         try {
-            return provider.refund(idempotencyKey, paymentIntentId, amountMinor, reason);
+            return provider.refund(idempotencyKey, paymentIntentId, amountMinor, currency, reason);
         } catch (RuntimeException e) {
             log.warn("Refund {} outcome uncertain: {}", idempotencyKey, e.toString());
             return new RefundResult(null, "FAILED", StripeErrors.UNCERTAIN);
@@ -1475,7 +1485,7 @@ public class OrderLifecycleService {
         }
         // Same key and same parameters as the first attempt, so the provider returns that refund.
         String reason = r[2] == null ? "duplicate" : "requested_by_customer";
-        RefundResult result = sendRefund(paymentProvider, "refund-" + r[0], (String) r[3], (Long) r[1], reason);
+        RefundResult result = sendRefund(paymentProvider, "refund-" + r[0], (String) r[3], (Long) r[1], (String) r[5], reason);
         if (uncertain(result) || result.providerRefundId() == null && !"FAILED".equals(result.status())) {
             return false; // still unknown
         }
@@ -1737,6 +1747,28 @@ public class OrderLifecycleService {
         PaymentProvider collector = providers.availableForPayment(paymentId);
         if (collector == null) {
             return; // stays PENDING until that provider is available again
+        }
+        long sendable = amount - Math.floorMod(amount, collector.amountQuantum(currency));
+        if (sendable != amount) {
+            // The provider takes only whole steps of this currency (KWD: 10 fils). The remainder goes
+            // back to the seller's available balance and is paid with a later balance payout.
+            if (attempts > 0) {
+                jdbc.update("UPDATE seller_transfers SET status='FAILED',failure_code='AMOUNT_CHANGED_AFTER_ATTEMPT',"
+                        + "updated_at=now() WHERE id=?", transferId);
+                return;
+            }
+            jdbc.update("UPDATE seller_transfers SET transfer_amount_minor=?,adjustment_amount_minor="
+                    + "adjustment_amount_minor+?,status=CASE WHEN ?=0 THEN 'CANCELLED' ELSE status END,"
+                    + "cancelled_at=CASE WHEN ?=0 THEN now() END,updated_at=now() WHERE id=?", sendable,
+                    amount - sendable, sendable, sendable, transferId);
+            if (reserved) {
+                releaseReservation(transferId, "quantized-" + sendable, orderId, sellerOrderId, paymentId, sellerId,
+                        currency, amount - sendable);
+            }
+            if (sendable == 0) {
+                return;
+            }
+            amount = sendable;
         }
         jdbc.update("UPDATE seller_transfers SET attempt_count=attempt_count+1,last_attempt_at=now(),updated_at=now() "
                 + "WHERE id=?", transferId);

@@ -164,6 +164,14 @@ public class BalanceSweepService {
         if (!(manual || transfer) || !verified(route.payeePayoutAccountId())) {
             return null; // per-order payouts surface the blocking reason; the sweep simply waits
         }
+        if (transfer) {
+            // Only whole provider steps can be transferred (KWD: 10 fils); the rest stays available.
+            PaymentProvider provider = providers.byKey(route.providerKey());
+            amount -= provider == null ? 0 : Math.floorMod(amount, provider.amountQuantum(currency));
+            if (amount <= 0) {
+                return null;
+            }
+        }
         UUID payoutId = UUID.randomUUID();
         jdbc.update("INSERT INTO marketplace_payouts(id,marketplace_seller_id,payee_payout_account_id,payout_route_id,"
                 + "settlement_funding_route_id,provider_key,currency_code,amount_minor,status,idempotency_key,payout_type,"
