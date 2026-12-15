@@ -39,6 +39,8 @@ function cartIssueMessage(item: CartItem): string | null {
     case "PRICE_UNAVAILABLE": return "No price in your currency";
     case "OUT_OF_STOCK": return "Out of stock";
     case "INSUFFICIENT_STOCK": return `Only ${item.availableQuantity} left — reduce the quantity`;
+    case "CANNOT_BUY_OWN_PRODUCT": return "You can't buy from your own shop — remove it";
+    case "SELLER_NOT_PAYABLE": return "This shop can't take orders yet. Remove it to check out";
     default: return item.issue.replaceAll("_", " ").toLowerCase();
   }
 }

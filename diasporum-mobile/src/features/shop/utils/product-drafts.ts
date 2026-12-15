@@ -2,7 +2,7 @@
  * Seller product editor draft models and conversion from/to the backend
  * SellerProduct / VariantInput shapes (pure — unit tested).
  */
-import { fromMinor, toMinor } from "./money-input";
+import { amountStepProblem, fromMinor, toMinor } from "./money-input";
 import type {
   AttributeDefinition,
   PriceInput,
@@ -119,6 +119,18 @@ export function variantInputFrom(
     ],
     ...(draft.id ? {} : { initialStock: Math.max(0, parseInt(draft.stock, 10) || 0) }),
   };
+}
+
+/**
+ * The step hint (e.g. "Use amounts in steps of 0.010.") when a variant's price or compare-at price is
+ * not an amount the card provider can charge in the shop's currency; null when they are all fine.
+ */
+export function variantPriceStepProblem(drafts: readonly VariantDraft[], currencyCode: string): string | null {
+  for (const draft of drafts) {
+    const problem = amountStepProblem(draft.price, currencyCode) ?? amountStepProblem(draft.compareAt, currencyCode);
+    if (problem) return problem;
+  }
+  return null;
 }
 
 const PUBLISH_ISSUE_LABELS: Record<string, string> = {

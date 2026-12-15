@@ -7,7 +7,11 @@ import { PrimaryButton } from "@/shared/components/primary-button";
 import { useTheme } from "@/hooks/use-theme";
 import { formatMoney, StatusPill } from "./shop-ui";
 import { payoutDestinationLabel, payoutReasonMessage } from "../utils/payment-labels";
-import type { Earnings, PaymentAccount, PayoutMethod, PayoutSettings } from "../types/shop-types";
+import { isManualPayoutMethod, manualPayoutMethods, MANUAL_PAYOUT_PROVIDER } from "../utils/manual-payout";
+import { ManualPayoutForm } from "./manual-payout-form";
+import type {
+  Earnings, PaymentAccount, PayoutMethod, PayoutSettings, RegisterPayoutAccountInput,
+} from "../types/shop-types";
 
 interface Props {
   earnings: Earnings | null;
@@ -15,7 +19,11 @@ interface Props {
   /** Provider onboarding state of a connected account, when one exists (requirements due etc.). */
   paymentAccount: PaymentAccount | null;
   busy: boolean;
+  /** The shop's market currency, the default for a bank or mobile money payout. */
+  shopCurrency?: string | null;
   onAddMethod: (method: PayoutMethod) => void;
+  /** Saves a bank / mobile money account on the manual rail; resolves true when it was saved. */
+  onAddManual: (input: RegisterPayoutAccountInput) => Promise<boolean>;
   onSetDefault: (accountId: string) => void;
   onRemove: (accountId: string) => void;
 }
@@ -25,15 +33,18 @@ interface Props {
  * ledger buckets, methods are only those eligible for the seller's verified country, and
  * account eligibility/reasons are computed server-side. No provider or country is hard-coded.
  */
-export function SellerPayoutPanel({ earnings, settings, paymentAccount, busy, onAddMethod, onSetDefault,
-  onRemove }: Props) {
+export function SellerPayoutPanel({ earnings, settings, paymentAccount, busy, shopCurrency, onAddMethod,
+  onAddManual, onSetDefault, onRemove }: Props) {
   const theme = useTheme();
   const card = { backgroundColor: theme.backgroundElement, borderRadius: 12, padding: 14, gap: 8 } as const;
   const accounts = settings?.accounts ?? [];
   const connectedPending = accounts.find((a) => a.destinationType === "CONNECTED_ACCOUNT"
     && a.onboardingStatus !== "COMPLETE");
+  const methods = settings?.availableMethods ?? [];
+  // Manual-rail methods need the bank / mobile money details, so they have their own form below.
+  const manual = manualPayoutMethods(methods);
   // Offer only methods the seller doesn't already hold an active account for.
-  const addable = (settings?.availableMethods ?? []).filter((m) => !accounts.some((a) =>
+  const addable = methods.filter((m) => !isManualPayoutMethod(m)).filter((m) => !accounts.some((a) =>
     a.destinationType === m.destinationType && a.providerKey === m.providerKey
     && (a.currencyCode == null || a.currencyCode === m.currencyCode)));
 
@@ -90,6 +101,12 @@ export function SellerPayoutPanel({ earnings, settings, paymentAccount, busy, on
               </ThemedText>
               <StatusPill status={a.verificationStatus} />
             </View>
+            {a.providerKey === MANUAL_PAYOUT_PROVIDER && a.verificationStatus !== "VERIFIED"
+              && a.verificationStatus !== "REJECTED" ? (
+              <ThemedText type="small" style={{ color: theme.textSecondary }}>
+                We&apos;re checking these details. Payouts to this account start once it&apos;s verified.
+              </ThemedText>
+            ) : null}
             {a.isDefault ? (
               <ThemedText type="small" style={{ color: theme.success }}>Default payout account</ThemedText>
             ) : null}
@@ -132,6 +149,10 @@ export function SellerPayoutPanel({ earnings, settings, paymentAccount, busy, on
         ) : null}
       </View>
 
+      {manual.length > 0 ? (
+        <ManualPayoutForm methods={methods} shopCurrency={shopCurrency} busy={busy} onSubmit={onAddManual} />
+      ) : null}
+
       {addable.length > 0 ? (
         <View style={card}>
           <ThemedText type="smallBold" style={{ color: theme.text }}>Add a payout method</ThemedText>
@@ -142,7 +163,7 @@ export function SellerPayoutPanel({ earnings, settings, paymentAccount, busy, on
               onPress={() => onAddMethod(m)} />
           ))}
         </View>
-      ) : settings && accounts.length === 0 ? (
+      ) : settings && accounts.length === 0 && manual.length === 0 ? (
         <View style={card}>
           <ThemedText type="small" style={{ color: theme.textSecondary }}>
             Payouts aren&apos;t available in your country yet. We&apos;ll let you know when they are.

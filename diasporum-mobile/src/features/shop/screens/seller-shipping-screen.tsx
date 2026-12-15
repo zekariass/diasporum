@@ -29,7 +29,7 @@ import {
   OptionSheetField,
 } from "@/shared/components/option-sheet";
 import { Chip, formatMinorIn } from "../components/shop-ui";
-import { currencyExponent, fromMinor } from "../utils/money-input";
+import { amountStepHint, currencyExponent, fromMinor } from "../utils/money-input";
 import { shopActionErrorMessage } from "../utils/payment-labels";
 import { shippingMethodInput } from "../utils/shipping-method";
 import {
@@ -379,6 +379,9 @@ export default function SellerShippingScreen() {
           ) : null}
         </FieldRow>
       )}
+      {methodType !== "FREE" && methodType !== "SHIPPO_CALCULATED" && amountStepHint(currency) ? (
+        <ThemedText type="small" style={{ color: theme.textSecondary }}>{amountStepHint(currency)}.</ThemedText>
+      ) : null}
       {methodType === "WEIGHT_BASED" ? (
         <FormInput label="Max weight (g, optional)" value={maxWeight}
           onChangeText={setMaxWeight} keyboardType="number-pad" />

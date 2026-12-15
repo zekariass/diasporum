@@ -15,6 +15,7 @@ import {
 import { Chip } from "./shop-ui";
 import type { AttributeDefinition } from "../types/shop-types";
 import type { PhotoDraft, VariantDraft } from "../utils/product-drafts";
+import { amountStepHint, amountStepProblem } from "../utils/money-input";
 import { StaticColors, blackAlpha } from '@/constants/theme';
 
 export {
@@ -23,6 +24,7 @@ export {
   publishIssueLabel,
   variantDraftFrom,
   variantInputFrom,
+  variantPriceStepProblem,
   type PhotoDraft,
   type VariantDraft,
 } from "../utils/product-drafts";
@@ -97,6 +99,9 @@ export function VariantCard({
   const theme = useTheme();
   const input = { borderWidth: 1, borderColor: theme.border, borderRadius: 10,
     paddingHorizontal: 12, paddingVertical: 10, color: theme.text } as const;
+  // Three-decimal currencies only take prices in steps of 0.010 (the card provider's limit).
+  const stepHint = amountStepHint(currencyCode);
+  const stepProblem = amountStepProblem(v.price, currencyCode) ?? amountStepProblem(v.compareAt, currencyCode);
   return (
     <View style={{ backgroundColor: theme.backgroundElement, borderRadius: 12, padding: 12, gap: 8 }}>
       {/* Variant-level attributes (Color, Size…) — these name the variant */}
@@ -162,6 +167,12 @@ export function VariantCard({
           editable={!priceLocked} accessibilityState={{ disabled: priceLocked }}
           placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }, priceLocked && { opacity: 0.5 }]} />
       </View>
+      {stepHint ? (
+        <ThemedText type="small" accessibilityRole={stepProblem ? "alert" : undefined}
+          style={{ color: stepProblem ? theme.error : theme.textSecondary }}>
+          {stepProblem ?? `${stepHint}.`}
+        </ThemedText>
+      ) : null}
       <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
         {v.id ? (
           <ThemedText type="small" style={{ color: theme.textSecondary, flex: 1 }}>

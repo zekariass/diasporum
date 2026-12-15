@@ -14,6 +14,7 @@ import { createShopApi } from "../services/shop-api";
 import { useResolvedMarketId } from "../services/use-market";
 import { RatingStars, SegmentedTabs, SellerTypeBadge, ShopProductCard, ShopUnavailableState } from "../components/shop-ui";
 import { isShopModuleUnavailable, shopActionErrorMessage } from "../utils/payment-labels";
+import { shopOrdersNotice } from "../utils/availability";
 import { ReviewList } from "../components/review-list";
 import { ReportSheet } from "../components/report-sheet";
 import { ShopCommunityChips } from "../components/shop-community-chips";
@@ -195,6 +196,16 @@ export default function ShopPageScreen() {
                       </>
                     ) : null}
                   </View>
+                  {shopOrdersNotice(shop) ? (
+                    <View accessibilityRole="alert"
+                      style={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12, borderRadius: 12,
+                        backgroundColor: theme.warningSurface }}>
+                      <Ionicons name="alert-circle-outline" size={18} color={theme.warning} />
+                      <ThemedText type="small" style={{ color: theme.text, flex: 1 }}>
+                        {shopOrdersNotice(shop)}
+                      </ThemedText>
+                    </View>
+                  ) : null}
                   {shop.description ? (
                     <ThemedText style={{ color: theme.textSecondary, lineHeight: 20, marginTop: 2 }}>
                       {shop.description}

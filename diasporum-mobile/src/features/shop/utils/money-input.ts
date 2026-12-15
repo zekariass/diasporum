@@ -28,3 +28,34 @@ export function toMinor(text: string, exponent: number): number {
 export function fromMinor(amountMinor: number, exponent: number): string {
   return (amountMinor / 10 ** exponent).toFixed(exponent);
 }
+
+/**
+ * Three-decimal currencies. The card provider takes these only in whole hundredths, so the backend
+ * (AmountPrecision) refuses prices, shipping rates and fixed discounts that aren't multiples of 10
+ * minor units (0.010).
+ */
+const THREE_DECIMAL_CURRENCIES = new Set(["BHD", "JOD", "KWD", "OMR", "TND"]);
+
+/** Smallest step, in minor units, a seller-entered amount may move in (1 except three-decimal currencies). */
+export function amountStepMinor(currencyCode: string | null | undefined): number {
+  return currencyCode && THREE_DECIMAL_CURRENCIES.has(currencyCode.trim().toUpperCase()) ? 10 : 1;
+}
+
+/** "Use amounts in steps of 0.010" for currencies with a coarser step, else null. */
+export function amountStepHint(currencyCode: string | null | undefined): string | null {
+  const step = amountStepMinor(currencyCode);
+  if (step === 1) return null;
+  return `Use amounts in steps of ${fromMinor(step, currencyExponent(currencyCode))}`;
+}
+
+/**
+ * The step hint when `text` parses to an amount that isn't a multiple of the currency's step; null
+ * for blank/invalid input (other checks report those) and for amounts that are allowed.
+ */
+export function amountStepProblem(text: string, currencyCode: string | null | undefined): string | null {
+  const step = amountStepMinor(currencyCode);
+  if (step === 1) return null;
+  const minor = toMinor(text, currencyExponent(currencyCode));
+  if (!Number.isFinite(minor) || minor % step === 0) return null;
+  return `${amountStepHint(currencyCode)}.`;
+}

@@ -29,6 +29,8 @@ const DESTINATION_LABELS: Record<string, string> = {
  */
 const REASON_MESSAGES: Record<string, string> = {
   NO_COLLECTION_ROUTE: "No payment method is available for this order in your country yet.",
+  // The buyer chose (or defaulted to) a country we can't take payments from.
+  NO_COLLECTION_ROUTE_FOR_PAYER_COUNTRY: "We can't take payments from that country yet. Choose the country your card is from.",
   CROSS_BORDER_CORRIDOR_NOT_APPROVED: "{seller} can't sell into your country yet.",
   PAYEE_HAS_NO_VERIFIED_PAYOUT_ACCOUNT: "{seller} hasn't finished setting up payouts.",
   NO_ELIGIBLE_PAYOUT_ROUTE: "{seller} can't receive payouts for this order.",
@@ -45,6 +47,10 @@ const SHOP_ISSUE_MESSAGES: Record<string, string> = {
   SHOP_SHIPPING_PROFILE_REQUIRED: "{shop} hasn't finished setting up delivery yet.",
   // The seller's account is suspended or closed; the backend sends the bare code (no shop name).
   SELLER_UNAVAILABLE: "{shop} isn't taking orders right now.",
+  // The seller has no verified payout route yet. The shop stays visible but its items can't be bought.
+  SELLER_NOT_PAYABLE: "{shop} can't take orders yet. Remove its items from your cart to continue.",
+  // A total in a three-decimal currency that isn't a multiple of 0.010 can't be charged.
+  AMOUNT_PRECISION_NOT_SUPPORTED: "The total from {shop} can't be charged in this currency yet. Remove its items, or ask the seller to adjust their prices.",
 };
 
 /** Cart-line issues of the form CODE:<product name>. {item} is that name. */
@@ -64,6 +70,8 @@ const REQUEST_MESSAGES: Record<string, string> = {
   SHIPPING_UNAVAILABLE_IN_MARKET: "Delivery isn't available in this country yet.",
   CART_EMPTY: "Your cart is empty.",
   CANNOT_BUY_OWN_PRODUCT: "You can't buy from your own shop.",
+  INVALID_PAYER_COUNTRY: "That country isn't valid. Choose where you're paying from again.",
+  CHECKOUT_PAYER_COUNTRY_CHANGED: "The country you're paying from changed, so your payment options were refreshed. Check them and pay again.",
 };
 
 /**
@@ -74,6 +82,7 @@ const REQUEST_MESSAGES: Record<string, string> = {
 const ACTION_MESSAGES: Record<string, string> = {
   PRODUCT_UNAVAILABLE: "This item is no longer available.",
   SELLER_UNAVAILABLE: "This seller isn't taking orders right now.",
+  SELLER_NOT_PAYABLE: "This shop can't take orders yet.",
   NOT_AVAILABLE_IN_MARKET: "This item isn't sold in your country.",
   PRICE_UNAVAILABLE: "This item has no price in your currency yet.",
   OUT_OF_STOCK: "This item is out of stock.",
@@ -99,6 +108,20 @@ const ACTION_MESSAGES: Record<string, string> = {
   // Shipping method editor.
   BASE_RATE_REQUIRED: "Set a price for this shipping method. Enter 0 if delivery is free.",
   METHOD_CURRENCY_REQUIRED: "Choose a currency for this shipping method's price.",
+  // Amount precision: three-decimal currencies (BHD, JOD, KWD, OMR, TND) only take steps of 0.010.
+  AMOUNT_PRECISION_NOT_SUPPORTED: "This currency only takes amounts in steps of 0.010. Round the amount and try again.",
+  INVALID_DISCOUNT_VALUE: "That discount amount isn't valid. Check it and try again.",
+  // Bank / mobile money payout accounts.
+  PAYOUT_DESTINATION_TYPE_INVALID: "Choose whether the payout goes to a bank account or a mobile money wallet.",
+  ACCOUNT_HOLDER_NAME_REQUIRED: "Enter the account holder's name, as it appears on the account.",
+  BANK_NAME_REQUIRED: "Enter the name of the bank.",
+  ACCOUNT_NUMBER_INVALID: "That account number doesn't look right. Use 4 to 34 letters and digits (an IBAN works too).",
+  MOBILE_MONEY_NUMBER_INVALID: "That mobile money number doesn't look right. Use the full number with country code, for example +251911234567.",
+  PAYOUT_ACCOUNT_LIMIT_REACHED: "You have too many open payout accounts. Remove one you don't use, then try again.",
+  PAYOUT_ENCRYPTION_UNAVAILABLE: "We can't store payout details securely right now. Try again later.",
+  PAYEE_PAYOUT_COUNTRY_UNKNOWN: "We don't know your payout country yet. Finish verifying your seller account first.",
+  MANUAL_PAYOUT_DETAILS_REQUIRED: "Add your bank or mobile money details to set up this payout.",
+  PAYOUT_METHOD_NOT_AVAILABLE: "That payout method isn't available for your country and currency.",
 };
 
 const TAX_ISSUES = new Set(["TAX_UNAVAILABLE", "TAX_PROVIDER_NOT_CONFIGURED", "TAX_PROVIDER_UNAVAILABLE", "TAX_CALCULATION_FAILED"]);

@@ -15,6 +15,9 @@ import {
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { useSession } from "@/core/session/session-provider";
+import { CountrySelectField } from "@/features/onboarding/components/country-select-field";
+import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
+import type { CountryView } from "@/features/communities/types/community-types";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
@@ -55,6 +58,16 @@ export default function CheckoutScreen() {
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [paymentOptionKey, setPaymentOptionKey] = useState<string | null>(null);
+  // "Paying from": the country the card is from, which decides the payment methods. Null = let the
+  // backend default it (profile country, then the delivery country); the quote says what it used.
+  const [payerCountry, setPayerCountry] = useState<string | null>(null);
+  const [countries, setCountries] = useState<CountryView[]>([]);
+  const [countriesLoading, setCountriesLoading] = useState(true);
+  const [countriesError, setCountriesError] = useState<string | null>(null);
+  const taxonomy = useMemo(() => createTaxonomyApi(apiClient), [apiClient]);
+  const payerIso2 = payerCountry ?? quote?.payerCountry ?? null;
+  const payerCountryId = payerIso2
+    ? countries.find((c) => c.iso2.toUpperCase() === payerIso2.toUpperCase())?.id ?? null : null;
   // Only methods the backend returned for this quote can be selected; a stale choice falls back to the first.
   const selectedPayment = quote?.paymentMethods.find((m) => m.optionKey === paymentOptionKey)
     ?? quote?.paymentMethods[0] ?? null;
@@ -74,7 +87,26 @@ export default function CheckoutScreen() {
 
   useEffect(() => { queueMicrotask(() => void load()); }, [load]);
 
-  const requote = useCallback(async (nextAddressId: string | null, nextSelections?: Record<string, string>, codes?: string[]) => {
+  const loadCountries = useCallback(async () => {
+    setCountriesLoading(true);
+    setCountriesError(null);
+    try {
+      setCountries((await taxonomy.countries({ active: true })).items);
+    } catch (cause) {
+      setCountriesError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load countries.");
+    } finally {
+      setCountriesLoading(false);
+    }
+  }, [taxonomy]);
+
+  useEffect(() => { queueMicrotask(() => void loadCountries()); }, [loadCountries]);
+
+  const requote = useCallback(async (
+    nextAddressId: string | null,
+    nextSelections?: Record<string, string>,
+    codes?: string[],
+    nextPayerCountry?: string | null,
+  ) => {
     if (!market || !nextAddressId) return;
     if (!recipient.trim() || phoneError) {
       setQuote(null);
@@ -83,12 +115,14 @@ export default function CheckoutScreen() {
     }
     setQuoting(true);
     const used = codes ?? appliedCodes;
+    const payer = nextPayerCountry === undefined ? payerCountry : nextPayerCountry;
     const price = (discountCodes: string[]) => api.quote({
       marketCountryId: market, shippingAddressId: nextAddressId,
       recipientName: recipient.trim(),
       ...(phoneValue ? { phone: phoneValue } : {}),
       shippingSelections: nextSelections ?? selections,
       discountCodes,
+      ...(payer ? { payerCountry: payer } : {}),
     });
     try {
       try {
@@ -111,7 +145,7 @@ export default function CheckoutScreen() {
     } finally {
       setQuoting(false);
     }
-  }, [api, market, recipient, phoneValue, phoneError, selections, appliedCodes]);
+  }, [api, market, recipient, phoneValue, phoneError, selections, appliedCodes, payerCountry]);
 
   useEffect(() => { queueMicrotask(() => { if (addressId) void requote(addressId); }); }, [addressId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -144,11 +178,22 @@ export default function CheckoutScreen() {
     void requote(addressId, selections, next);
   }, [discountCode, appliedCodes, addressId, selections, requote]);
 
+  const choosePayerCountry = useCallback((countryId: string) => {
+    const iso2 = countries.find((c) => c.id === countryId)?.iso2.toUpperCase();
+    if (!iso2 || iso2 === payerIso2?.toUpperCase()) return;
+    setPayerCountry(iso2);
+    // The payment methods depend on this country, so price the order again with it.
+    setPaymentOptionKey(null);
+    void requote(addressId, undefined, undefined, iso2);
+  }, [countries, payerIso2, addressId, requote]);
+
   const placeOrder = useCallback(async () => {
     if (!market || !addressId || !quote || !selectedPayment) return;
     setPlacing(true);
     try {
-      const placed = await api.place(quote.checkoutSessionId, selectedPayment.optionKey);
+      // Pay from the same country the quote used; a different one is refused (CHECKOUT_PAYER_COUNTRY_CHANGED).
+      const placed = await api.place(quote.checkoutSessionId, selectedPayment.optionKey,
+        quote.payerCountry ?? undefined);
       let outcome: "success" | "cancelled" | null = null;
       if (placed.paymentUrl) {
         try {
@@ -161,15 +206,18 @@ export default function CheckoutScreen() {
       // Whatever the browser result, land on the order — it refetches and shows payment state.
       router.replace(`/(app)/shop/orders/${placed.orderId}${outcome ? `?payment=${outcome}` : ""}` as never);
     } catch (cause) {
+      const code = ApiError.isApiError(cause) ? cause.backendCode : null;
       Alert.alert("Order failed", checkoutErrorMessage(
-        ApiError.isApiError(cause) ? cause.backendCode : null,
+        code,
         ApiError.isApiError(cause) ? cause.userMessage : "Try again.",
         quote.groups.map((g) => g.shopName),
       ));
+      // The quote no longer matches the payer country: price it again so the options are current.
+      if (code === "CHECKOUT_PAYER_COUNTRY_CHANGED") void requote(addressId);
     } finally {
       setPlacing(false);
     }
-  }, [api, market, addressId, quote, selectedPayment, router]);
+  }, [api, market, addressId, quote, selectedPayment, router, requote]);
 
   if (loading) return <LoadingScreen />;
 
@@ -256,6 +304,24 @@ export default function CheckoutScreen() {
               maxLength={24} accessibilityLabel="Phone number" style={inputStyle} />
             <ThemedText type="small" style={{ color: phoneError ? theme.error : theme.textSecondary }}>
               {phoneError ?? "Couriers may call this number if there is a problem delivering."}
+            </ThemedText>
+          </View>
+
+          <View style={{ gap: 6 }}>
+            <CountrySelectField
+              caption="Paying from"
+              placeholder="Choose the country your card is from"
+              sheetSubtitle="Decides which payment methods you can use"
+              icon="card-outline"
+              countries={countries}
+              value={payerCountryId}
+              onChange={choosePayerCountry}
+              loading={countriesLoading}
+              loadError={countriesError}
+              onRetry={() => void loadCountries()}
+            />
+            <ThemedText type="small" style={{ color: theme.textSecondary }}>
+              Paying from another country? Choose where your card is from.
             </ThemedText>
           </View>
 

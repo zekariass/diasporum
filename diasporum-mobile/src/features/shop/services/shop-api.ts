@@ -27,6 +27,7 @@ import type {
   ProductDetail,
   ProductInput,
   QuoteRequest,
+  RegisterPayoutAccountInput,
   RateView,
   ReportCreated,
   ReportInput,
@@ -153,10 +154,13 @@ export function createShopApi(client: ApiClient) {
 
     // ------------------------------ checkout / orders
     quote: (request: QuoteRequest) => client.post<CheckoutQuote>(`${ME}/checkout/quote`, request, auth),
-    /** `paymentOptionKey` comes from `CheckoutQuote.paymentMethods[].optionKey`. */
-    place: (sessionId: string, paymentOptionKey?: string) =>
+    /**
+     * `paymentOptionKey` comes from `CheckoutQuote.paymentMethods[].optionKey`; `payerCountry` is the
+     * quote's `payerCountry` (a different one is refused with CHECKOUT_PAYER_COUNTRY_CHANGED).
+     */
+    place: (sessionId: string, paymentOptionKey?: string, payerCountry?: string) =>
       client.post<PlacedOrder>(`${ME}/checkout/${sessionId}/place`,
-        paymentOptionKey ? { paymentOptionKey } : {}, auth),
+        { ...(paymentOptionKey ? { paymentOptionKey } : {}), ...(payerCountry ? { payerCountry } : {}) }, auth),
     orders: (filter?: string, cursor?: string) =>
       client.get<Page<OrderSummary>>(`${ME}/orders${query([
         ["filter", filter], ["cursor", cursor],
@@ -378,7 +382,7 @@ export function createShopApi(client: ApiClient) {
     // Payout settings — methods and eligibility are decided by the backend for the seller's verified country.
     payoutSettings: (shopId: string) =>
       client.get<PayoutSettings>(`${SELLER}/shops/${shopId}/payout-settings`, auth),
-    registerPayoutAccount: (shopId: string, body: { destinationType: string; providerKey: string; currencyCode: string }) =>
+    registerPayoutAccount: (shopId: string, body: RegisterPayoutAccountInput) =>
       client.post<PayoutSettings>(`${SELLER}/shops/${shopId}/payout-accounts`, body, auth),
     setDefaultPayoutAccount: (shopId: string, accountId: string) =>
       client.post<PayoutSettings>(`${SELLER}/shops/${shopId}/payout-accounts/${accountId}/default`, {}, auth),

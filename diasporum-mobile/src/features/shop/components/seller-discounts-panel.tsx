@@ -12,6 +12,7 @@ import { DatePickerField } from "@/shared/components/date-picker-field";
 import { useTheme } from "@/hooks/use-theme";
 import type { createShopApi } from "../services/shop-api";
 import type { DiscountCode } from "../types/shop-types";
+import { amountStepHint, amountStepProblem } from "../utils/money-input";
 import { shopActionErrorMessage } from "../utils/payment-labels";
 import { NO_PRICE_OR_DISCOUNT_ROLE_NOTE } from "../utils/seller-permissions";
 import { Chip, formatMinorIn, StatusPill } from "./shop-ui";
@@ -67,6 +68,8 @@ export function SellerDiscountsPanel({
     }
   };
 
+  // Fixed amounts are charged as they are, so three-decimal currencies need steps of 0.010.
+  const fixedAmountHint = draft.kind === "FIXED_AMOUNT" ? amountStepHint(draft.currency) : null;
   const amountPlaceholder = draft.kind === "PERCENTAGE" ? "Percent off (e.g. 10)" : "Amount off (e.g. 5.00)";
 
   return (
@@ -95,6 +98,12 @@ export function SellerDiscountsPanel({
             Makes the buyer’s delivery free from your shop.
           </ThemedText>
         )}
+        {fixedAmountHint ? (
+          <ThemedText type="small"
+            style={{ color: amountStepProblem(draft.value, draft.currency) ? theme.error : theme.textSecondary }}>
+            {fixedAmountHint}.
+          </ThemedText>
+        ) : null}
         {supportedCurrencies.length > 1 ? (
           <View style={{ gap: 4 }}>
             <ThemedText type="small" style={{ color: theme.textSecondary }}>Currency</ThemedText>

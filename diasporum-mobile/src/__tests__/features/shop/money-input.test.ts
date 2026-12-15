@@ -1,4 +1,11 @@
-import { currencyExponent, fromMinor, toMinor } from "@/features/shop/utils/money-input";
+import {
+  amountStepHint,
+  amountStepMinor,
+  amountStepProblem,
+  currencyExponent,
+  fromMinor,
+  toMinor,
+} from "@/features/shop/utils/money-input";
 
 describe("shop money input", () => {
   it("uses each currency's own minor-unit exponent", () => {
@@ -37,5 +44,30 @@ describe("shop money input", () => {
     expect(fromMinor(500, 0)).toBe("500");
     expect(fromMinor(1234, 3)).toBe("1.234");
     expect(fromMinor(1250, 2)).toBe("12.50");
+  });
+});
+
+describe("amount steps for three-decimal currencies", () => {
+  it("only BHD, JOD, KWD, OMR and TND move in steps of 10 minor units", () => {
+    for (const code of ["BHD", "JOD", "KWD", "OMR", "TND", "kwd"]) expect(amountStepMinor(code)).toBe(10);
+    for (const code of ["GBP", "EUR", "JPY", "ETB", null, undefined]) expect(amountStepMinor(code)).toBe(1);
+  });
+
+  it("hints at the step for those currencies and says nothing for the rest", () => {
+    expect(amountStepHint("KWD")).toBe("Use amounts in steps of 0.010");
+    expect(amountStepHint("GBP")).toBeNull();
+    expect(amountStepHint(null)).toBeNull();
+  });
+
+  it("flags only amounts that are not a multiple of the step", () => {
+    expect(amountStepProblem("5.005", "KWD")).toBe("Use amounts in steps of 0.010.");
+    expect(amountStepProblem("5.001", "OMR")).toBe("Use amounts in steps of 0.010.");
+    expect(amountStepProblem("5.010", "KWD")).toBeNull();
+    expect(amountStepProblem("5.01", "KWD")).toBeNull();
+    expect(amountStepProblem("5", "BHD")).toBeNull();
+    // Blank or unparseable input is somebody else's error; two-decimal currencies have no step.
+    expect(amountStepProblem("", "KWD")).toBeNull();
+    expect(amountStepProblem("abc", "KWD")).toBeNull();
+    expect(amountStepProblem("5.005", "GBP")).toBeNull();
   });
 });

@@ -77,6 +77,10 @@ export interface ProductCard {
   favourited: boolean;
   available: boolean;
   publishedAt: string;
+  /** Can be bought now. Absent on older backends. */
+  purchasable?: boolean;
+  /** Why not: SELLER_NOT_PAYABLE (shop can't take orders yet) or OUT_OF_STOCK. Absent on older backends. */
+  unavailableReason?: string | null;
 }
 
 export interface SearchFilters {
@@ -198,6 +202,9 @@ export interface ShopDetail {
   productCount: number;
   publishedAt: string | null;
   communities: ShopCommunityView[];
+  /** False with `unavailableReason` SELLER_NOT_PAYABLE: visible, but orders can't be taken yet. Absent on older backends. */
+  purchasable?: boolean;
+  unavailableReason?: string | null;
 }
 
 /** A community the shop markets to; `home` = the shop's own community. */
@@ -559,6 +566,7 @@ export interface CartItem {
   unitPrice: Money;
   lineTotal: Money;
   availableQuantity: number;
+  /** e.g. OUT_OF_STOCK, SELLER_NOT_PAYABLE (the shop can't take orders yet; remove it to check out). */
   issue: string | null;
 }
 
@@ -652,6 +660,11 @@ export interface CheckoutQuote {
    * (market, buyer country, currency, amount, every seller's payout route). Render only these.
    */
   paymentMethods: PaymentMethodOption[];
+  /**
+   * ISO2 of the country the buyer is paying from (what decides the payment methods offered). Defaults
+   * to the profile country, then the delivery country. Absent on older backends.
+   */
+  payerCountry?: string | null;
 }
 
 export interface PaymentMethodOption {
@@ -670,6 +683,8 @@ export interface QuoteRequest {
   phone?: string;
   shippingSelections?: Record<string, string>;
   discountCodes?: string[];
+  /** ISO2 of the country the card is from; omit to let the backend default it. */
+  payerCountry?: string;
 }
 
 export interface PlacedOrder {
@@ -1139,6 +1154,20 @@ export interface PayoutMethod {
   providerKey: string;
   providerDisplayName: string;
   currencyCode: string;
+}
+
+/**
+ * POST /seller/shops/{id}/payout-accounts. The manual rail (`providerKey` MANUAL_PAYOUT) carries the
+ * bank or mobile money details; other rails send only the first three fields.
+ */
+export interface RegisterPayoutAccountInput {
+  destinationType: string;
+  providerKey: string;
+  currencyCode: string;
+  bankName?: string;
+  accountHolderName?: string;
+  accountNumber?: string;
+  mobileMoneyNumber?: string;
 }
 
 export interface PayoutAccount {

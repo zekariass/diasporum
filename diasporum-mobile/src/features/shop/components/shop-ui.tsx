@@ -110,6 +110,9 @@ const STATUS_LABELS: Record<string, string> = {
   // buyer cases
   NEEDS_RESPONSE: "Needs response",
   UNDER_REVIEW: "Under review",
+  // payout accounts
+  PENDING_VERIFICATION: "Waiting for verification",
+  VERIFIED: "Verified",
 };
 
 export function statusLabel(status: string): string {
@@ -126,14 +129,14 @@ export function StatusPill({ status, label }: { status: string; label?: string }
   const tone = ((): { bg: ColorValue; fg: ColorValue } => {
     switch (status) {
       case "ACTIVE": case "PUBLISHED": case "PAID": case "DELIVERED": case "SUCCEEDED":
-      case "APPROVED": case "COMPLETED": case "FULFILLED": case "REFUNDED":
+      case "APPROVED": case "COMPLETED": case "FULFILLED": case "REFUNDED": case "VERIFIED":
         return { bg: theme.successSurface, fg: theme.success };
       case "PENDING_REVIEW": case "PROCESSING": case "ACCEPTED": case "IN_TRANSIT":
       case "OUT_FOR_DELIVERY": case "PAYMENT_PENDING": case "PENDING": case "REQUESTED":
       case "DISPATCHED": case "PARTIALLY_FULFILLED": case "RETURN_REQUESTED":
       case "LABEL_PENDING": case "READY_TO_DISPATCH": case "PARTIALLY_DISPATCHED":
       case "CANCEL_REQUESTED": case "AWAITING_RETURN": case "RETURN_IN_TRANSIT":
-      case "NEEDS_RESPONSE": case "UNDER_REVIEW": case "PARTIALLY_REFUNDED":
+      case "NEEDS_RESPONSE": case "UNDER_REVIEW": case "PARTIALLY_REFUNDED": case "PENDING_VERIFICATION":
         return { bg: theme.warningSurface, fg: theme.warning };
       case "REJECTED": case "SUSPENDED": case "CANCELLED": case "FAILED":
       case "PAYMENT_FAILED": case "RETURNED_TO_SENDER": case "LOST":

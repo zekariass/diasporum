@@ -78,15 +78,19 @@ export default function SellerManageScreen() {
       }
       if (active === "shipping") setShipping(await api.shippingConfig(shopId));
       if (active === "earnings") {
-        const [earn, account, settings] = await Promise.all([
+        const [earn, account, settings, detail, markets] = await Promise.all([
           api.earnings(shopId),
           // No payment account yet is a normal state, not an error.
           api.paymentAccount(shopId).catch(() => null),
           api.payoutSettings(shopId),
+          // The shop's market currency is the default for a bank / mobile money payout; optional.
+          api.shopDetail(shopId).catch(() => null),
+          api.markets().catch(() => [] as Market[]),
         ]);
         setEarnings(earn);
         setPaymentAccount(account);
         setPayoutSettings(settings);
+        setShopMarket(markets.find((m) => m.countryId === detail?.shop.primaryMarketCountryId) ?? null);
       }
       if (active === "discounts") {
         const [list, detail, markets] = await Promise.all([
@@ -105,14 +109,17 @@ export default function SellerManageScreen() {
 
   useEffect(() => { queueMicrotask(() => void load()); }, [load]);
 
-  const runPayoutAction = async (action: () => Promise<unknown>) => {
+  /** Runs a payout change and re-syncs; resolves false (after telling the seller why) when it failed. */
+  const runPayoutAction = async (action: () => Promise<unknown>): Promise<boolean> => {
     setPayoutBusy(true);
     try {
       await action();
       // Re-sync earnings/payout state; a failure surfaces as the tab's ErrorState.
       await load();
+      return true;
     } catch (cause) {
       Alert.alert("Payouts", shopActionErrorMessage(cause, "Try again."));
+      return false;
     } finally {
       setPayoutBusy(false);
     }
@@ -208,8 +215,9 @@ export default function SellerManageScreen() {
           ))}
           {!tabError && active === "earnings" && (earnings === null || payoutSettings === null ? <LoadingScreen /> : (
             <SellerPayoutPanel earnings={earnings} settings={payoutSettings} paymentAccount={paymentAccount}
-              busy={payoutBusy}
+              busy={payoutBusy} shopCurrency={shopMarket?.defaultCurrency}
               onAddMethod={(method) => void addPayoutMethod(method)}
+              onAddManual={(input) => runPayoutAction(() => api.registerPayoutAccount(shopId!, input))}
               onSetDefault={(id) => void runPayoutAction(() => api.setDefaultPayoutAccount(shopId!, id))}
               onRemove={(id) => void runPayoutAction(() => api.removePayoutAccount(shopId!, id))} />
           ))}

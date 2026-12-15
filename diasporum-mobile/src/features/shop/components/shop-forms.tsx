@@ -30,6 +30,8 @@ export function FormInput({
   keyboardType,
   multiline,
   autoCapitalize,
+  accessibilityLabel,
+  sensitive,
 }: {
   label?: string;
   value: string;
@@ -38,6 +40,9 @@ export function FormInput({
   keyboardType?: KeyboardTypeOptions;
   multiline?: boolean;
   autoCapitalize?: "none" | "sentences" | "words" | "characters";
+  accessibilityLabel?: string;
+  /** Account and wallet numbers: no autocorrect, suggestions or autofill that could keep a copy. */
+  sensitive?: boolean;
 }) {
   const theme = useTheme();
   return (
@@ -53,6 +58,9 @@ export function FormInput({
         keyboardType={keyboardType}
         multiline={multiline}
         autoCapitalize={autoCapitalize}
+        accessibilityLabel={accessibilityLabel}
+        {...(sensitive ? { autoCorrect: false, autoComplete: "off" as const, importantForAutofill: "no" as const,
+          textContentType: "none" as const, spellCheck: false } : {})}
         style={[
           styles.input,
           { borderColor: theme.border, color: theme.text },

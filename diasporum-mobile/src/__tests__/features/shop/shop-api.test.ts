@@ -127,3 +127,22 @@ describe("shop api — buyer cases and community targeting", () => {
     expect(client.get).toHaveBeenLastCalledWith("/api/v1/shop/products?marketCountryId=gb&size=20", auth);
   });
 });
+
+describe("shop api — payer country and manual payouts", () => {
+  it("places an order with the option and payer country the quote used", async () => {
+    await api.place("q-1", "opt-1", "GB");
+    expect(client.post).toHaveBeenCalledWith(
+      "/api/v1/shop/me/checkout/q-1/place", { paymentOptionKey: "opt-1", payerCountry: "GB" }, auth);
+    await api.place("q-2");
+    expect(client.post).toHaveBeenLastCalledWith("/api/v1/shop/me/checkout/q-2/place", {}, auth);
+  });
+
+  it("registers a manual payout account with the details in the body", async () => {
+    const body = {
+      destinationType: "BANK_ACCOUNT", providerKey: "MANUAL_PAYOUT", currencyCode: "ETB",
+      bankName: "Commercial Bank", accountHolderName: "Sara T", accountNumber: "1000123456789",
+    };
+    await api.registerPayoutAccount("shop-1", body);
+    expect(client.post).toHaveBeenCalledWith("/api/v1/shop/seller/shops/shop-1/payout-accounts", body, auth);
+  });
+});

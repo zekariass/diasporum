@@ -55,3 +55,24 @@ describe("shipping method input", () => {
       .toMatchObject({ maxWeightGrams: 2000, transitMinDays: 2, transitMaxDays: 5 });
   });
 });
+
+describe("shipping rates in three-decimal currencies", () => {
+  const kwd = { currency: "KWD", exponent: 3 };
+
+  it("accepts steps of 0.010 and refuses finer base rates, per-kg rates and thresholds", () => {
+    expect(ok({ ...kwd, baseRate: "1.250" }).rules?.baseRateMinor).toBe(1250);
+    expect(err({ ...kwd, baseRate: "1.255" })).toBe("Use amounts in steps of 0.010.");
+    expect(err({ ...kwd, methodType: "WEIGHT_BASED", baseRate: "1.250", perKg: "0.505" }))
+      .toBe("Use amounts in steps of 0.010.");
+    expect(err({ ...kwd, methodType: "FREE_ABOVE_THRESHOLD", baseRate: "1.250", freeAbove: "50.005" }))
+      .toBe("Use amounts in steps of 0.010.");
+  });
+
+  it("ignores leftover text in fields the method type does not use", () => {
+    expect(err({ ...kwd, baseRate: "1.250", perKg: "0.505", freeAbove: "9.999" })).toBeNull();
+  });
+
+  it("leaves two-decimal currencies alone", () => {
+    expect(ok({ baseRate: "4.55" }).rules?.baseRateMinor).toBe(455);
+  });
+});

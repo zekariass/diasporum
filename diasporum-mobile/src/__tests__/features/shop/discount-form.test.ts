@@ -84,3 +84,17 @@ describe("discount form", () => {
     expect(discountSummary({ discountType: "FIXED_AMOUNT", discountValue: 500, currencyCode: "JPY" }, fmt)).toBe("500 JPY off");
   });
 });
+
+describe("fixed discounts in three-decimal currencies", () => {
+  it("accepts steps of 0.010 and explains anything finer", () => {
+    expect(buildDiscountInput(draft({ kind: "FIXED_AMOUNT", value: "1.510", currency: "KWD" }), NOW))
+      .toMatchObject({ input: { discountValue: 1510, currencyCode: "KWD" } });
+    expect(buildDiscountInput(draft({ kind: "FIXED_AMOUNT", value: "1.505", currency: "KWD" }), NOW))
+      .toEqual({ error: "Use amounts in steps of 0.010." });
+    // Two-decimal currencies and percentages have no such step.
+    expect(buildDiscountInput(draft({ kind: "FIXED_AMOUNT", value: "1.55", currency: "GBP" }), NOW))
+      .toMatchObject({ input: { discountValue: 155 } });
+    expect(buildDiscountInput(draft({ kind: "PERCENTAGE", value: "12.5", currency: "KWD" }), NOW))
+      .toMatchObject({ input: { discountValue: 12.5 } });
+  });
+});

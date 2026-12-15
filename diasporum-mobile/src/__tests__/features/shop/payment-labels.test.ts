@@ -131,3 +131,45 @@ describe("shop action reasons", () => {
     expect(checkoutIssueMessage("SHIPPING_PROVIDER_UNAVAILABLE:Tsion Crafts")).toMatch(/Tsion Crafts/);
   });
 });
+
+describe("payer country, unpayable sellers, amount precision and payout-account codes", () => {
+  it("explains the payer-country errors a quote or place request can return", () => {
+    expect(checkoutErrorMessage("INVALID_PAYER_COUNTRY", "fallback")).toMatch(/isn't valid/);
+    expect(checkoutErrorMessage("CHECKOUT_PAYER_COUNTRY_CHANGED", "fallback")).toMatch(/pay again/);
+    expect(checkoutIssueMessage("PAYMENT_UNAVAILABLE:NO_COLLECTION_ROUTE_FOR_PAYER_COUNTRY"))
+      .toBe("We can't take payments from that country yet. Choose the country your card is from.");
+    // The plain no-route reason keeps its own wording.
+    expect(checkoutIssueMessage("PAYMENT_UNAVAILABLE:NO_COLLECTION_ROUTE")).toMatch(/in your country yet/);
+  });
+
+  it("names the shop whose seller can't take orders yet, and keeps its own wording for actions", () => {
+    expect(checkoutIssueMessage("SELLER_NOT_PAYABLE:Tsion Crafts"))
+      .toBe("Tsion Crafts can't take orders yet. Remove its items from your cart to continue.");
+    expect(checkoutErrorMessage("SELLER_NOT_PAYABLE:Tsion Crafts", "fallback"))
+      .toBe("Tsion Crafts can't take orders yet. Remove its items from your cart to continue.");
+    expect(shopReasonMessage("SELLER_NOT_PAYABLE")).toBe("This shop can't take orders yet.");
+  });
+
+  it("explains amount precision for a quote total and for a saved price", () => {
+    expect(checkoutIssueMessage("AMOUNT_PRECISION_NOT_SUPPORTED:Tsion Crafts")).toMatch(/total from Tsion Crafts/);
+    expect(shopActionErrorMessage(apiError(400, "AMOUNT_PRECISION_NOT_SUPPORTED"), "fallback"))
+      .toBe("This currency only takes amounts in steps of 0.010. Round the amount and try again.");
+    expect(shopActionErrorMessage(apiError(400, "INVALID_DISCOUNT_VALUE"), "fallback"))
+      .toBe("That discount amount isn't valid. Check it and try again.");
+  });
+
+  it("describes every manual payout account code without showing it raw", () => {
+    const codes = [
+      "PAYOUT_DESTINATION_TYPE_INVALID", "ACCOUNT_HOLDER_NAME_REQUIRED", "BANK_NAME_REQUIRED", "ACCOUNT_NUMBER_INVALID",
+      "MOBILE_MONEY_NUMBER_INVALID", "PAYOUT_ACCOUNT_LIMIT_REACHED", "PAYOUT_ENCRYPTION_UNAVAILABLE",
+      "PAYEE_PAYOUT_COUNTRY_UNKNOWN", "MANUAL_PAYOUT_DETAILS_REQUIRED", "PAYOUT_METHOD_NOT_AVAILABLE",
+    ];
+    for (const code of codes) {
+      const message = shopReasonMessage(code);
+      expect(message).toBeTruthy();
+      expect(message).not.toContain(code);
+      expect(shopActionErrorMessage(apiError(400, code), "fallback")).toBe(message);
+    }
+    expect(shopReasonMessage("MOBILE_MONEY_NUMBER_INVALID")).toMatch(/country code/);
+  });
+});

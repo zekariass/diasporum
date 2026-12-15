@@ -28,6 +28,7 @@ import {
   VariantCard,
   variantDraftFrom,
   variantInputFrom,
+  variantPriceStepProblem,
   type PhotoDraft,
   type VariantDraft,
 } from "../components/product-editor-parts";
@@ -237,6 +238,11 @@ export default function SellerProductEditorScreen() {
     if (!name.trim() || built.length === 0
         || built.some((v) => !Number.isFinite(v.prices[0].amountMinor) || v.prices[0].amountMinor <= 0)) {
       Alert.alert("Check details", "Name and a valid price for every variant are required.");
+      return;
+    }
+    const stepProblem = variantPriceStepProblem(variants, market.defaultCurrency);
+    if (stepProblem) {
+      Alert.alert("Check the price", stepProblem);
       return;
     }
     if (photos.some((p) => p.uploading)) {

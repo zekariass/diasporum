@@ -5,7 +5,7 @@
  * Pure so the rules can be tested without the screen.
  */
 import type { ShippingMethodInput } from "../types/shop-types";
-import { toMinor } from "./money-input";
+import { amountStepProblem, toMinor } from "./money-input";
 
 export interface ShippingMethodForm {
   name: string;
@@ -35,6 +35,14 @@ function intOf(text: string): number | null {
 
 export function shippingMethodInput(f: ShippingMethodForm): { input: ShippingMethodInput } | { error: string } {
   if (!f.name.trim()) return { error: "Name the shipping method." };
+  // Rates are charged as they are, so each must be an amount the card provider can take.
+  if (f.methodType !== "FREE" && f.methodType !== "SHIPPO_CALCULATED") {
+    const rates = [f.baseRate];
+    if (f.methodType === "WEIGHT_BASED") rates.push(f.perKg);
+    if (f.methodType === "FREE_ABOVE_THRESHOLD") rates.push(f.freeAbove);
+    const off = rates.map((t) => amountStepProblem(t, f.currency)).find(Boolean);
+    if (off) return { error: off };
+  }
   const type = f.methodType;
   const unpriced = type === "FREE" || type === "SHIPPO_CALCULATED";
   const base = minorOf(f.baseRate, f.exponent);

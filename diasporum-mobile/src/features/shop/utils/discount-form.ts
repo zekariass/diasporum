@@ -10,7 +10,7 @@
  *    so it uses the same currency exponent as the code.
  */
 import type { DiscountCodeInput } from "../types/shop-types";
-import { currencyExponent, toMinor } from "./money-input";
+import { amountStepProblem, currencyExponent, toMinor } from "./money-input";
 
 export type DiscountKind = "PERCENTAGE" | "FIXED_AMOUNT" | "FREE_SHIPPING";
 
@@ -105,6 +105,8 @@ export function buildDiscountInput(
   } else if (draft.kind === "FIXED_AMOUNT") {
     const minor = toMinor(draft.value, exponent);
     if (!Number.isFinite(minor) || minor <= 0) return { error: `Enter the amount off in ${currency}.` };
+    const off = amountStepProblem(draft.value, currency);
+    if (off) return { error: off };
     discountValue = minor;
   }
 

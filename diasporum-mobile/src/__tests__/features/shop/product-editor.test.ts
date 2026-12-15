@@ -1,4 +1,4 @@
-import { newVariant, variantDraftFrom, variantInputFrom } from "@/features/shop/utils/product-drafts";
+import { newVariant, variantDraftFrom, variantInputFrom, variantPriceStepProblem } from "@/features/shop/utils/product-drafts";
 import type { SellerVariant } from "@/features/shop/types/shop-types";
 
 const market = { countryId: "gb", currencyCode: "GBP", exponent: 2 };
@@ -33,5 +33,15 @@ describe("product editor variant mapping", () => {
     expect(input).not.toHaveProperty("id");
     expect(input.initialStock).toBe(4);
     expect(input.prices[0].amountMinor).toBe(500);
+  });
+});
+
+describe("price steps for three-decimal currencies", () => {
+  it("flags a price or compare-at price that is not a multiple of 0.010", () => {
+    const draft = (price: string, compareAt = "") => ({ ...newVariant(), price, compareAt });
+    expect(variantPriceStepProblem([draft("12.500"), draft("3", "4.250")], "KWD")).toBeNull();
+    expect(variantPriceStepProblem([draft("12.500"), draft("3.005")], "KWD")).toBe("Use amounts in steps of 0.010.");
+    expect(variantPriceStepProblem([draft("3", "4.255")], "BHD")).toBe("Use amounts in steps of 0.010.");
+    expect(variantPriceStepProblem([draft("3.005")], "GBP")).toBeNull();
   });
 });
