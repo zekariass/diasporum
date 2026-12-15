@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -10,250 +10,288 @@ import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
+import { ApiError } from "@/core/api/api-error";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import type {
   MatchmakingPhotoList,
   MatchmakingProfilePhoto,
 } from "../types/matchmaking-types";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
-import { pickAndUploadMatchmakingPhotos } from "../services/matchmaking-media-api";
+import {
+  pickAndUploadMatchmakingPhotos,
+  pickAndUploadMatchmakingVideo,
+} from "../services/matchmaking-media-api";
 import { matchmakingError } from "../services/matchmaking-errors";
 import { useSession } from "@/core/session/session-provider";
+import { VideoThumbnail } from "./video-thumbnail";
 import { StaticColors, blackAlpha } from '@/constants/theme';
 
+const COLUMNS = 3;
+
+type Cell =
+  | { type: "media"; item: MatchmakingProfilePhoto; index: number }
+  | { type: "add"; kind: "PHOTO" | "VIDEO" }
+  | { type: "space"; key: number };
+
 /**
- * Shared gallery manager used by onboarding and profile editing — photo
- * slots up to the backend-configured maximum, primary badge, accessible
- * reorder controls, remove and add. Every mutation goes through the
- * /profile/photos API; the returned list replaces local state so the server
- * stays the single source of truth (primary promotion included).
+ * Shared gallery manager used by setup and profile editing: photos and short
+ * videos up to the server's limits, with reorder, remove and choosing the main
+ * photo. Every change goes through the /profile/photos API and the returned
+ * list replaces local state, so the server stays the single source of truth.
  */
 export function MatchmakingPhotoManager({
-  photos,
-  maxPhotos,
+  gallery,
   onChange,
-  onError,
-  disabled,
+  disabled = false,
 }: {
-  photos: MatchmakingProfilePhoto[];
-  maxPhotos: number;
+  gallery: MatchmakingPhotoList;
   onChange: (list: MatchmakingPhotoList) => void;
-  onError?: (message: string) => void;
   disabled?: boolean;
 }) {
   const theme = useTheme();
   const api = useMatchmakingApi();
   const { apiClient } = useSession();
   const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [uploading, setUploading] = useState<"PHOTO" | "VIDEO" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { photos: items, maxPhotos, maxVideos, maxVideoDurationMs } = gallery;
+  const photoCount = items.filter((item) => item.kind === "PHOTO").length;
+  const videoCount = items.length - photoCount;
+  const locked = disabled || busy;
 
-  const fail = (cause: unknown, fallback: string) => {
-    const message = matchmakingError(cause, fallback);
-    setError(message);
-    onError?.(message);
-  };
+  // The profile response carries the items but not the video limits.
+  const report = useRef(onChange);
+  useEffect(() => {
+    report.current = onChange;
+  }, [onChange]);
+  useEffect(() => {
+    let live = true;
+    api
+      .photos()
+      .then((list) => {
+        if (live) report.current(list);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [api]);
 
-  const run = async (operation: () => Promise<MatchmakingPhotoList>) => {
+  const run = async (operation: () => Promise<MatchmakingPhotoList | null>) => {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      onChange(await operation());
+      const list = await operation();
+      if (list) onChange(list);
     } catch (cause) {
-      fail(cause, "The photos could not be updated.");
+      setError(
+        matchmakingError(
+          cause,
+          // Picking and reading a file fails with its own explanation.
+          cause instanceof Error && !ApiError.isApiError(cause)
+            ? cause.message
+            : "Your photos could not be updated.",
+        ),
+      );
     } finally {
       setBusy(false);
     }
   };
 
-  const add = () => {
-    setUploading(true);
+  const add = (kind: "PHOTO" | "VIDEO") => {
+    setUploading(kind);
     void run(async () => {
-      const remaining = Math.max(0, maxPhotos - photos.length);
-      const uploaded = await pickAndUploadMatchmakingPhotos(apiClient, remaining);
-      if (!uploaded.length) return { photos, maxPhotos };
+      const video =
+        kind === "VIDEO"
+          ? await pickAndUploadMatchmakingVideo(apiClient, maxVideoDurationMs)
+          : null;
+      const uploaded =
+        kind === "VIDEO"
+          ? video
+            ? [video]
+            : []
+          : await pickAndUploadMatchmakingPhotos(
+              apiClient,
+              Math.max(0, maxPhotos - photoCount),
+            );
       let list: MatchmakingPhotoList | null = null;
-      for (const item of uploaded) {
-        list = await api.addPhoto(item.assetId);
-      }
-      return list ?? { photos, maxPhotos };
-    }).finally(() => setUploading(false));
+      for (const item of uploaded) list = await api.addPhoto(item.assetId);
+      return list;
+    }).finally(() => setUploading(null));
   };
 
-  const remove = (photo: MatchmakingProfilePhoto) => {
+  const remove = (item: MatchmakingProfilePhoto) => {
+    const noun = item.kind === "VIDEO" ? "video" : "photo";
+    const lastPhoto = item.kind === "PHOTO" && photoCount === 1;
     Alert.alert(
-      photo.isPrimary ? "Remove primary photo?" : "Remove photo?",
-      photo.isPrimary
-        ? "The next photo in your gallery becomes your primary photo."
-        : "This photo will be removed from your profile.",
+      item.isPrimary ? "Remove your main photo?" : `Remove ${noun}?`,
+      lastPhoto
+        ? "Without a photo, everyone sees your avatar, including matches you swapped photos with."
+        : item.isPrimary
+          ? "The next photo becomes your main photo."
+          : `This ${noun} will be removed from your dating profile.`,
       [
         { text: "Cancel", style: "cancel" },
         {
           text: "Remove",
           style: "destructive",
-          onPress: () => void run(() => api.deletePhoto(photo.id)),
+          onPress: () => void run(() => api.deletePhoto(item.id)),
         },
       ],
     );
   };
 
-  const move = (photo: MatchmakingProfilePhoto, delta: -1 | 1) => {
-    const index = photos.findIndex((item) => item.id === photo.id);
+  const move = (index: number, delta: -1 | 1) => {
     const swap = index + delta;
-    if (index < 0 || swap < 0 || swap >= photos.length) return;
-    const ids = photos.map((item) => item.id);
+    if (swap < 0 || swap >= items.length) return;
+    const ids = items.map((item) => item.id);
     [ids[index], ids[swap]] = [ids[swap], ids[index]];
     void run(() => api.reorderPhotos(ids));
   };
 
-  const COLUMNS = 3;
-  const slots: (MatchmakingProfilePhoto | null)[] = [...photos];
-  while (slots.length < maxPhotos) slots.push(null);
-  const rows: (MatchmakingProfilePhoto | null)[][] = [];
-  for (let i = 0; i < slots.length; i += COLUMNS) {
-    rows.push(slots.slice(i, i + COLUMNS));
-  }
+  const cells: Cell[] = items.map((item, index) => ({
+    type: "media",
+    item,
+    index,
+  }));
+  if (photoCount < maxPhotos) cells.push({ type: "add", kind: "PHOTO" });
+  if (videoCount < maxVideos) cells.push({ type: "add", kind: "VIDEO" });
+  for (let key = 0; cells.length % COLUMNS !== 0; key++)
+    cells.push({ type: "space", key });
+  const rows: Cell[][] = [];
+  for (let i = 0; i < cells.length; i += COLUMNS)
+    rows.push(cells.slice(i, i + COLUMNS));
+
+  const mediaCell = (item: MatchmakingProfilePhoto, index: number) => {
+    const noun = item.kind === "VIDEO" ? "video" : "photo";
+    return (
+      <View
+        key={item.id}
+        style={[
+          styles.cell,
+          { borderColor: theme.border, backgroundColor: theme.backgroundElement },
+        ]}
+      >
+        {!item.url ? (
+          <View style={[StyleSheet.absoluteFill, styles.thumbPending]}>
+            <Ionicons name="hourglass" size={22} color={theme.textSecondary} />
+          </View>
+        ) : item.kind === "VIDEO" ? (
+          <VideoThumbnail
+            uri={item.url}
+            label={`Profile video ${index + 1}`}
+            playSize={34}
+          />
+        ) : (
+          <Image
+            source={{ uri: item.url }}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            accessibilityLabel={`Profile photo ${index + 1}`}
+          />
+        )}
+        {item.isPrimary ? (
+          <View style={[styles.primaryBadge, { backgroundColor: theme.brand }]}>
+            <ThemedText
+              style={[styles.primaryBadgeText, { color: theme.textOnBrand }]}
+            >
+              Main
+            </ThemedText>
+          </View>
+        ) : null}
+        <View style={styles.cellActions}>
+          {item.kind === "PHOTO" ? (
+            <IconAction
+              icon={item.isPrimary ? "star" : "star-outline"}
+              label={item.isPrimary ? "Main photo" : "Make main photo"}
+              disabled={locked || item.isPrimary}
+              color={StaticColors.white}
+              onPress={() => void run(() => api.setPrimaryPhoto(item.id))}
+            />
+          ) : null}
+          <IconAction
+            icon="chevron-back"
+            label={`Move ${noun} earlier`}
+            disabled={locked || index === 0}
+            color={StaticColors.white}
+            onPress={() => move(index, -1)}
+          />
+          <IconAction
+            icon="chevron-forward"
+            label={`Move ${noun} later`}
+            disabled={locked || index === items.length - 1}
+            color={StaticColors.white}
+            onPress={() => move(index, 1)}
+          />
+          <IconAction
+            icon="trash-outline"
+            label={`Remove ${noun}`}
+            disabled={locked}
+            color={StaticColors.white}
+            onPress={() => remove(item)}
+          />
+        </View>
+      </View>
+    );
+  };
+
+  const addCell = (kind: "PHOTO" | "VIDEO") => {
+    const noun = kind === "VIDEO" ? "video" : "photo";
+    const active = uploading === kind;
+    return (
+      <Pressable
+        key={`add-${kind}`}
+        accessibilityRole="button"
+        accessibilityLabel={active ? `Uploading ${noun}` : `Add ${noun}`}
+        disabled={locked}
+        onPress={() => add(kind)}
+        style={[
+          styles.cell,
+          styles.addCell,
+          { borderColor: theme.border, backgroundColor: theme.backgroundElement },
+          locked && !active && styles.actionDisabled,
+        ]}
+      >
+        {active ? (
+          <ActivityIndicator size="small" color={theme.brand} />
+        ) : (
+          <Ionicons
+            name={kind === "VIDEO" ? "videocam-outline" : "camera-outline"}
+            size={26}
+            color={theme.brand}
+          />
+        )}
+        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+          {active ? "Uploading…" : `Add ${noun}`}
+        </ThemedText>
+      </Pressable>
+    );
+  };
 
   return (
     <View style={styles.root}>
-      <View style={styles.header}>
-        <ThemedText type="small" themeColor="textSecondary">
-          {photos.length} of {maxPhotos} photos added
-        </ThemedText>
-      </View>
       <View style={styles.grid}>
         {rows.map((row, rowIndex) => (
           <View key={rowIndex} style={styles.row}>
-            {row.map((photo, index) => {
-              const globalIndex = rowIndex * COLUMNS + index;
-              return photo ? (
-                <View
-                  key={photo.id}
-                  style={[
-                    styles.cell,
-                    {
-                      borderColor: theme.border,
-                      backgroundColor: theme.backgroundElement,
-                    },
-                  ]}
-                >
-                  {photo.url ? (
-                    <Image
-                      source={{ uri: photo.url }}
-                      style={StyleSheet.absoluteFill}
-                      contentFit="cover"
-                      accessibilityLabel={`Profile photo ${globalIndex + 1}`}
-                    />
-                  ) : (
-                    <View
-                      style={[
-                        StyleSheet.absoluteFill,
-                        styles.thumbPending,
-                      ]}
-                    >
-                      <Ionicons
-                        name="hourglass"
-                        size={22}
-                        color={theme.textSecondary}
-                      />
-                    </View>
-                  )}
-                  {photo.isPrimary ? (
-                    <View
-                      style={[
-                        styles.primaryBadge,
-                        { backgroundColor: theme.primary },
-                      ]}
-                    >
-                      <ThemedText style={styles.primaryBadgeText}>
-                        Primary
-                      </ThemedText>
-                    </View>
-                  ) : null}
-                  <View style={styles.cellActions}>
-                    <IconAction
-                      icon={photo.isPrimary ? "star" : "star-outline"}
-                      label={photo.isPrimary ? "Primary photo" : "Make primary"}
-                      disabled={disabled || busy || photo.isPrimary}
-                      color={StaticColors.white}
-                      onPress={() =>
-                        void run(() => api.setPrimaryPhoto(photo.id))
-                      }
-                    />
-                    <IconAction
-                      icon="chevron-back"
-                      label="Move photo earlier"
-                      disabled={disabled || busy || globalIndex === 0}
-                      color={StaticColors.white}
-                      onPress={() => move(photo, -1)}
-                    />
-                    <IconAction
-                      icon="chevron-forward"
-                      label="Move photo later"
-                      disabled={
-                        disabled || busy || globalIndex === photos.length - 1
-                      }
-                      color={StaticColors.white}
-                      onPress={() => move(photo, 1)}
-                    />
-                    <IconAction
-                      icon="trash-outline"
-                      label="Remove photo"
-                      disabled={disabled || busy}
-                      color={StaticColors.white}
-                      onPress={() => remove(photo)}
-                    />
-                  </View>
-                </View>
+            {row.map((cell) =>
+              cell.type === "media" ? (
+                mediaCell(cell.item, cell.index)
+              ) : cell.type === "add" ? (
+                addCell(cell.kind)
               ) : (
-                <Pressable
-                  key={`empty-${globalIndex}`}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    uploading && globalIndex === photos.length
-                      ? "Uploading photo"
-                      : globalIndex === 0 && photos.length === 0
-                        ? "Add primary photo"
-                        : `Add photo ${globalIndex + 1}`
-                  }
-                  disabled={disabled || busy}
-                  onPress={add}
-                  style={[
-                    styles.cell,
-                    styles.addCell,
-                    {
-                      borderColor: theme.border,
-                      backgroundColor: theme.backgroundElement,
-                    },
-                  ]}
-                >
-                  {uploading && globalIndex === photos.length ? (
-                    <>
-                      <ActivityIndicator size="small" color={theme.primary} />
-                      <ThemedText
-                        type="small"
-                        themeColor="textSecondary"
-                        style={styles.uploadingText}
-                      >
-                        Uploading…
-                      </ThemedText>
-                    </>
-                  ) : (
-                    <Ionicons
-                      name={busy ? "hourglass" : "add"}
-                      size={26}
-                      color={theme.primary}
-                    />
-                  )}
-                </Pressable>
-              );
-            })}
+                <View key={`space-${cell.key}`} style={styles.space} />
+              ),
+            )}
           </View>
         ))}
       </View>
-      <ThemedText type="small" themeColor="textSecondary">
-        Your primary photo appears in discovery cards and to members you like.
+      <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+        {`${photoCount} of ${maxPhotos} photos`}
+        {maxVideos > 0
+          ? ` · ${videoCount} of ${maxVideos} videos, up to ${Math.round(maxVideoDurationMs / 1000)} seconds each`
+          : ""}
       </ThemedText>
       {error ? (
         <ThemedText
@@ -288,7 +326,12 @@ function IconAction({
       disabled={disabled}
       onPress={onPress}
       hitSlop={6}
-      style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
+      accessibilityState={{ disabled }}
+      style={({ pressed }) => [
+        styles.action,
+        disabled && styles.actionDisabled,
+        pressed && styles.actionPressed,
+      ]}
     >
       <Ionicons name={icon} size={16} color={color} />
     </Pressable>
@@ -297,7 +340,6 @@ function IconAction({
 
 const styles = StyleSheet.create({
   root: { gap: Spacing.two },
-  header: { flexDirection: "row", justifyContent: "flex-end" },
   grid: { gap: Spacing.two },
   row: { flexDirection: "row", gap: Spacing.two },
   cell: {
@@ -313,7 +355,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 4,
   },
-  uploadingText: { fontSize: 11 },
+  space: { flex: 1 },
   thumbPending: { alignItems: "center", justifyContent: "center" },
   primaryBadge: {
     position: "absolute",
@@ -323,7 +365,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 2,
   },
-  primaryBadgeText: { color: StaticColors.white, fontSize: 10, fontWeight: "700" },
+  primaryBadgeText: { fontSize: 10, fontWeight: "700" },
   cellActions: {
     position: "absolute",
     left: 0,
@@ -336,5 +378,6 @@ const styles = StyleSheet.create({
   },
   action: { padding: 4 },
   actionPressed: { opacity: 0.5 },
+  actionDisabled: { opacity: 0.4 },
   error: { fontSize: 13 },
 });

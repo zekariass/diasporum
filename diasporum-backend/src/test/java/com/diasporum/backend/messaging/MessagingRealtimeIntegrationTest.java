@@ -20,6 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.diasporum.backend.identity.IdentityTestSupport;
 import com.diasporum.backend.messaging.internal.application.MessagingService;
 import com.diasporum.backend.messaging.internal.application.PresenceService;
+import com.diasporum.backend.messaging.internal.application.TypingService;
 import com.diasporum.backend.messaging.internal.application.MessagingService.CreateConversationCommand;
 import com.diasporum.backend.messaging.internal.realtime.AblyGateway;
 import com.diasporum.backend.messaging.internal.realtime.AblyGateway.AblyPublishException;
@@ -79,6 +80,9 @@ class MessagingRealtimeIntegrationTest {
                     .asCompatibleSubstituteFor("postgres"));
 
     @Autowired MessagingService service;
+    @Autowired MessagingApi messagingApi;
+    @Autowired MatchIdentityProvider matchIdentities;
+    @Autowired TypingService typing;
     @Autowired OutboxDispatcher dispatcher;
     @Autowired PresenceService presence;
     @Autowired RealtimeTokenService tokens;
@@ -418,11 +422,8 @@ class MessagingRealtimeIntegrationTest {
     void blockedPairReceivesNeitherStaleMatchNorQueuedMessageEvents() {
         when(ably.isUsable()).thenReturn(true);
         UUID matchId = matchedPair();
-        allowAll(u2);
-        var conversation = service.createConversation(u1, general(u2));
-        jdbc.update("UPDATE direct_conversations SET matchmaking_match_id=? WHERE id=?",
-                matchId, conversation.id());
-        service.sendMessage(u1, conversation.id(), "queued before block", null, null);
+        UUID conversation = messagingApi.ensureMatchConversation(u1, u2, matchId);
+        service.sendMessage(u1, conversation, "queued before block", null, null);
         matchEvent(u1, "MATCHMAKING_MATCHED", matchId);
         matchEvent(u2, "MATCHMAKING_MATCHED", matchId);
         jdbc.update("INSERT INTO user_blocks(blocker_user_id,blocked_user_id) VALUES(?,?)",
@@ -437,20 +438,58 @@ class MessagingRealtimeIntegrationTest {
     }
 
     @Test
+    void datingThreadNamesMembersOnlyByHandleInRealtime() {
+        when(ably.isUsable()).thenReturn(true);
+        UUID conversation = messagingApi.ensureMatchConversation(u1, u2, matchedPair());
+        UUID u1AsSeenByU2 = matchIdentities.handle(u2, u1);
+
+        service.sendMessage(u1, conversation, "hello", null, null);
+        service.markRead(u2, conversation, 1L);
+        dispatcher.dispatch();
+        verify(ably).publish(eq("user:" + u2), eq("MESSAGE_CREATED"),
+                org.mockito.ArgumentMatchers.argThat(m ->
+                        u1AsSeenByU2.toString().equals(m.get("senderId"))));
+        verify(ably).publish(eq("user:" + u1), eq("MESSAGE_CREATED"),
+                org.mockito.ArgumentMatchers.argThat(m ->
+                        u1.toString().equals(m.get("senderId"))));
+        verify(ably).publish(eq("user:" + u1), eq("MESSAGE_READ"),
+                org.mockito.ArgumentMatchers.argThat(m -> matchIdentities.handle(u1, u2)
+                        .toString().equals(m.get("readerId"))));
+
+        typing.publishTyping(u1, conversation, true);
+        verify(ably).publish(eq("user:" + u2), eq("TYPING_STARTED"),
+                org.mockito.ArgumentMatchers.argThat(m ->
+                        u1AsSeenByU2.toString().equals(m.get("userId"))));
+
+        presence.heartbeat(u1);
+        assertEquals(java.util.Set.of(u2, u1AsSeenByU2).stream().map(UUID::toString)
+                        .collect(java.util.stream.Collectors.toSet()),
+                presence.conversationPresence(u2, conversation).keySet());
+        assertEquals(Boolean.TRUE, presence.conversationPresence(u2, conversation)
+                .get(u1AsSeenByU2.toString()));
+        verify(ably).publish(eq("user:" + u2), eq("PRESENCE_ONLINE"),
+                org.mockito.ArgumentMatchers.argThat(m ->
+                        u1AsSeenByU2.toString().equals(m.get("userId"))));
+        presence.goOffline(u1);
+
+        // Nothing u2 received names u1 by their account.
+        verify(ably, never()).publish(eq("user:" + u2), anyString(),
+                org.mockito.ArgumentMatchers.argThat(m -> m != null
+                        && m.toString().contains(u1.toString())));
+    }
+
+    @Test
     void closedMatchConsumesStaleMessagesButPublishesClosureInvalidation() {
         when(ably.isUsable()).thenReturn(true);
         UUID matchId = matchedPair();
-        allowAll(u2);
-        var conversation = service.createConversation(u1, general(u2));
-        jdbc.update("UPDATE direct_conversations SET matchmaking_match_id=? WHERE id=?",
-                matchId, conversation.id());
-        service.sendMessage(u1, conversation.id(), "queued before unmatch", null, null);
+        UUID conversation = messagingApi.ensureMatchConversation(u1, u2, matchId);
+        service.sendMessage(u1, conversation, "queued before unmatch", null, null);
         closeMatch(matchId);
         jdbc.update("INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,"
                 + "destination,payload,event_dedupe_key) VALUES('DIRECT_CONVERSATION',?,"
                 + "'CONVERSATION_UPDATED','ABLY',jsonb_build_object('conversationId',?::uuid,"
-                + "'status','CLOSED'),?)", conversation.id(), conversation.id(),
-                "test-closed:" + conversation.id());
+                + "'status','CLOSED'),?)", conversation, conversation,
+                "test-closed:" + conversation);
         dispatcher.dispatch();
         verify(ably, never()).publish(anyString(), eq("MESSAGE_CREATED"), anyMap());
         verify(ably).publish(eq("user:" + u1), eq("CONVERSATION_UPDATED"), anyMap());

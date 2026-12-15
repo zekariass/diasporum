@@ -194,10 +194,18 @@ diasporum:
       session-ttl: ${R2_UPLOAD_SESSION_TTL:PT15M}
       max-upload-bytes: ${R2_MAX_UPLOAD_BYTES:26214400}
   matchmaking:
-    # Maximum photos per dating profile, enforced server-side. Administrators
-    # can raise or lower this without a code change or migration; profiles
-    # above a lowered limit keep their photos but cannot add more.
+    # Maximum photos and videos per dating profile, enforced server-side.
+    # Administrators can raise or lower this without a code change or migration;
+    # profiles above a lowered limit keep their items but cannot add more.
     max-profile-photos: ${DIASPORUM_MATCHMAKING_MAX_PROFILE_PHOTOS:6}
+    # How many of those may be videos (0 turns videos off), and how long each may be.
+    max-profile-videos: ${DIASPORUM_MATCHMAKING_MAX_PROFILE_VIDEOS:2}
+    max-video-duration: ${DIASPORUM_MATCHMAKING_MAX_VIDEO_DURATION:PT30S}
+    # After two matches reveal their photos to each other, neither can hide them
+    # again for this long. Fixed per reveal when it is accepted.
+    reveal-lock: ${DIASPORUM_MATCHMAKING_REVEAL_LOCK:PT24H}
+    # Wait before asking the same match again after a decline or a hide.
+    reveal-request-cooldown: ${DIASPORUM_MATCHMAKING_REVEAL_REQUEST_COOLDOWN:PT24H}
     # Secret for per-viewer candidate handles (CandidateHandles). Required:
     # startup fails when empty. Rotating it invalidates handles held by clients
     # (they reload discovery), nothing stored depends on it.

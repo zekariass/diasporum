@@ -26,11 +26,41 @@ export function matchmakingError(error: unknown, fallback: string): string {
   if (/DISCOVERY_LOCATION/.test(code)) {
     return 'A distance limit needs your approximate location. Allow it, or clear the distance filter.';
   }
+  if (/INVALID_MATCHMAKING_AVATAR/.test(code)) {
+    return 'That avatar is no longer available. Choose another one.';
+  }
+  if (/PHOTOS_ALREADY_VISIBLE/.test(code)) {
+    return 'You can already see each other’s photos.';
+  }
+  if (/REVEAL_COOLDOWN/.test(code)) {
+    return 'You asked recently. Give them some time before asking again.';
+  }
+  if (/REVEAL_LOCKED/.test(code)) {
+    return 'Photos cannot be hidden again yet.';
+  }
+  if (/REVEAL_OTHER_PHOTO_MISSING/.test(code)) {
+    return 'They no longer have a photo to show.';
+  }
+  if (/REVEAL_NOT_(REQUESTED|ACTIVE)/.test(code)) {
+    return 'That photo request is no longer open.';
+  }
+  if (/VIDEO_LIMIT_REACHED/.test(code)) {
+    return 'You have reached the maximum number of videos.';
+  }
+  if (/VIDEO_TOO_LONG/.test(code)) {
+    return 'That video is too long. Choose a shorter one.';
+  }
+  if (/PRIMARY_MUST_BE_PHOTO/.test(code)) {
+    return 'Your main picture must be a photo, not a video.';
+  }
+  if (/COMMUNITY_NOT_SELECTED/.test(code)) {
+    return 'Turn on dating in that community to see people there.';
+  }
   if (/PHOTO_NOT_READY/.test(code)) {
     return 'Your selected photo is still processing. Wait for it to be ready, then try again.';
   }
-  if (/PRIMARY_PHOTO_REQUIRED/.test(code)) {
-    return 'Add a primary photo before continuing.';
+  if (/PRIMARY_PHOTO_REQUIRED|MATCHMAKING_PHOTO_REQUIRED/.test(code)) {
+    return 'Add a photo first.';
   }
   if (/PHOTO_LIMIT_REACHED/.test(code)) {
     return 'You have reached the maximum number of photos.';

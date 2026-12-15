@@ -91,16 +91,17 @@ public class MatchmakingProfileService {
         access.requireAdult(actor);
         if (command == null) throw MatchmakingSupport.bad("INVALID_MATCHMAKING_PROFILE");
         repository.actorLock(actor);
-        repository.profile(actor).ifPresent(current -> {
+        var stored = repository.profile(actor).orElse(null);
+        if (stored != null) {
             // A deleted (erased) profile can be created again from scratch.
-            if ("DRAFT".equals(command.status()) && !"DRAFT".equals(current.status())
-                    && !"DELETED".equals(current.status())) {
+            if ("DRAFT".equals(command.status()) && !"DRAFT".equals(stored.status())
+                    && !"DELETED".equals(stored.status())) {
                 throw MatchmakingSupport.conflict("MATCHMAKING_PROFILE_NOT_EDITABLE");
             }
-            if ("REJECTED".equals(current.verificationStatus()) || "REVOKED".equals(current.verificationStatus())) {
+            if ("REJECTED".equals(stored.verificationStatus()) || "REVOKED".equals(stored.verificationStatus())) {
                 throw MatchmakingSupport.forbidden("MATCHMAKING_NOT_ELIGIBLE");
             }
-        });
+        }
         var normalized = new ProfileCommand(command.genderKey(), command.addressId(),
                 command.nationalityCountryId(), command.religionId(), command.educationLevel(),
                 command.occupation(), command.relationshipIntention(), command.maritalStatus(),
@@ -108,24 +109,36 @@ public class MatchmakingProfileService {
                 command.drinking(), command.activityLevel(), command.heightCm(),
                 command.marriageTimeline(), command.longDistanceRelationship(),
                 command.religionImportance(), command.willingToRelocate(),
-                command.blurPhotosUntilMatch() == null || command.blurPhotosUntilMatch(),
-                command.hideNameUntilMatch() == null || command.hideNameUntilMatch(),
-                command.anonymousAlias(), command.status());
+                command.anonymousAlias() == null ? null : command.anonymousAlias().trim(),
+                command.avatarKey() != null ? command.avatarKey()
+                        : stored == null ? null : stored.avatarKey(),
+                command.bio() == null || command.bio().isBlank() ? null : command.bio().trim(),
+                command.photosPublic() != null ? command.photosPublic()
+                        : stored != null && stored.photosPublic(),
+                command.showRealName() != null ? command.showRealName()
+                        : stored != null && stored.showRealName(),
+                command.showCity() != null ? command.showCity()
+                        : stored == null || stored.showCity(),
+                command.status());
         validate(actor, normalized);
-        repository.profile(actor).ifPresent(current -> {
-            if ("SUSPENDED".equals(current.status())) {
-                throw MatchmakingSupport.conflict("MATCHMAKING_PROFILE_NOT_EDITABLE");
-            }
-        });
+        // A retired avatar stays usable by the members who already have it.
+        if (normalized.avatarKey() != null
+                && (stored == null || !normalized.avatarKey().equals(stored.avatarKey()))
+                && !repository.activeAvatar(normalized.avatarKey())) {
+            throw MatchmakingSupport.bad("INVALID_MATCHMAKING_AVATAR");
+        }
+        if (normalized.photosPublic() && !repository.hasReadyPhoto(actor)) {
+            throw MatchmakingSupport.bad("MATCHMAKING_PHOTO_REQUIRED");
+        }
+        if (stored != null && "SUSPENDED".equals(stored.status())) {
+            throw MatchmakingSupport.conflict("MATCHMAKING_PROFILE_NOT_EDITABLE");
+        }
         if ("ACTIVE".equals(command.status())) {
             if (!repository.adult(actor) || !repository.discoveryOptedIn(actor)) {
                 throw MatchmakingSupport.forbidden("MATCHMAKING_NOT_ELIGIBLE");
             }
             if (repository.preferences(actor).isEmpty()) {
                 throw MatchmakingSupport.bad("MATCHMAKING_PREFERENCES_REQUIRED");
-            }
-            if (!repository.hasReadyPrimaryPhoto(actor)) {
-                throw MatchmakingSupport.bad("MATCHMAKING_PRIMARY_PHOTO_REQUIRED");
             }
         }
         repository.upsertProfile(actor, normalized);
@@ -134,9 +147,9 @@ public class MatchmakingProfileService {
 
     /**
      * Deletes the member's dating profile: live matches close, and religion,
-     * family, lifestyle, location, photos (incl. blurred derivatives),
-     * preferences and swipe behaviour are erased (V44
-     * matchmaking_erase_profile_data). Erasure is not eligibility-gated — a
+     * family, lifestyle, location, nickname, photos and videos,
+     * preferences and swipe behaviour are erased
+     * (matchmaking_erase_profile_data). Erasure is not eligibility-gated — a
      * member who is no longer eligible (or is suspended) can still delete.
      * A minimal tombstone remains so matches/history/reports stay intact and a
      * moderation suspension or verification rejection cannot be bypassed by
@@ -178,6 +191,7 @@ public class MatchmakingProfileService {
         allowed(c.marriageTimeline(), TIMELINE);
         allowed(c.religionImportance(), RELIGION_IMPORTANCE);
         if (c.occupation() != null && c.occupation().length() > 160
+                || c.bio() != null && c.bio().length() > 500
                 || c.heightCm() != null && (c.heightCm() < 80 || c.heightCm() > 250)) {
             throw MatchmakingSupport.bad("INVALID_MATCHMAKING_PROFILE");
         }

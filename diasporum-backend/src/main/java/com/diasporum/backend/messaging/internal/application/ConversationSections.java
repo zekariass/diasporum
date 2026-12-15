@@ -30,6 +30,9 @@ final class ConversationSections {
     static final String SOCIAL = "SOCIAL";
     static final String MARKETPLACE = "MARKETPLACE";
 
+    /** Context type of a match's own thread; its {@code context_id} is the match. */
+    static final String DATING_CONTEXT = "MATCHMAKING_MATCH";
+
     /** Mailboxes that belong to the SOCIAL section; all others are MARKETPLACE. */
     static final Set<String> SOCIAL_MAILBOXES = Set.of("DIRECT", "DATING", "COMMUNITY");
 
@@ -38,12 +41,11 @@ final class ConversationSections {
 
     /**
      * Derived mailbox for a conversation — mirrors the {@code MAILBOX_SQL}
-     * predicates. Matchmaking-linked threads keep the GENERAL context type by
-     * schema, so the match link decides DATING vs DIRECT.
+     * predicates.
      */
-    static String mailboxOf(String contextType, boolean matchLinked) {
+    static String mailboxOf(String contextType) {
         if (contextType == null) {
-            return matchLinked ? "DATING" : "DIRECT";
+            return "DIRECT";
         }
         return switch (contextType) {
             case "SHOP", "SHOP_PRODUCT", "SHOP_ORDER" -> "SHOP";
@@ -55,7 +57,8 @@ final class ConversationSections {
             case "BUSINESS_PROFILE" -> "BUSINESS";
             case "COMMUNITY_HELP_POST" -> "COMMUNITY";
             case "SPARE_BAG_CONTACT", "SPARE_BAG_SENDER_REQUEST" -> "SPARE_BAG";
-            default -> matchLinked ? "DATING" : "DIRECT";
+            case DATING_CONTEXT -> "DATING";
+            default -> "DIRECT";
         };
     }
 
@@ -63,13 +66,13 @@ final class ConversationSections {
         return SOCIAL_MAILBOXES.contains(mailbox) ? SOCIAL : MARKETPLACE;
     }
 
-    static String sectionOf(String contextType, boolean matchLinked) {
-        return sectionOfMailbox(mailboxOf(contextType, matchLinked));
+    static String sectionOf(String contextType) {
+        return sectionOfMailbox(mailboxOf(contextType));
     }
 
     /** {@code null} for SOCIAL conversations; the mailbox name otherwise. */
-    static String marketplaceKindOf(String contextType, boolean matchLinked) {
-        String mailbox = mailboxOf(contextType, matchLinked);
+    static String marketplaceKindOf(String contextType) {
+        String mailbox = mailboxOf(contextType);
         return SOCIAL_MAILBOXES.contains(mailbox) ? null : mailbox;
     }
 

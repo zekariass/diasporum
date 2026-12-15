@@ -159,16 +159,19 @@ The living docs are `diasporum-backend/docs/shop-payments/` (ADR-001, system des
 (`DIASPORUM_MATCHMAKING_REPORT.md`)
 
 - Profile statuses users can set: `DRAFT`, `ACTIVE`, `PAUSED`. `SUSPENDED` and `DELETED` are system-managed.
-- Activation needs: an adult user, discovery opt-in, a saved preference record, valid owner-owned taxonomy/reference data, valid purpose-correct media, and a `READY` primary photo.
+- Activation needs: an adult user, discovery opt-in, a saved preference record, valid owner-owned taxonomy/reference data, and valid purpose-correct media. A photo is optional since V99: the platform avatar stands in.
 - Deleting a profile closes active matches and marks the profile `DELETED`. Pausing removes the profile from discovery but keeps existing matches viewable and unmatchable (the match list does not require discovery eligibility).
 - Discovery is reciprocal (both users must satisfy each other's requirements) and excludes blocked users. Candidate and match details return not-found rather than 403 to avoid disclosure.
-- Hidden names use the profile's anonymous alias. Unauthorised viewers get only a server-generated blurred derivative URL, never the original media ID, object key or URL; no matchmaking-owned blurred asset exists. Private address coordinates are never in public DTOs.
+- Identity (V99, replaces "hide name / blur until match"): everyone has a nickname (`anonymous_alias`) and a platform avatar (`matchmaking_avatars`, artwork in `resources/matchmaking/avatars`). Both are shown everywhere in Dating, also to matches, unless the member turns on `show_real_name`. The dating bio and `show_city` belong to the dating profile, not the main one. Private address coordinates are never in public DTOs.
+- Photos and videos have two levels. Public: `photos_public` shows them to everyone who can see the profile. Match: one person asks, the other accepts, and both see each other's (`matchmaking_photo_reveals`, one row per match); it is only offered while the other person's photos are not public. After accepting, neither can hide them for `DIASPORUM_MATCHMAKING_REVEAL_LOCK` (default 24 h, fixed per reveal when it is accepted); after that, hiding by one hides both. After a decline or a hide, asking again waits for `DIASPORUM_MATCHMAKING_REVEAL_REQUEST_COOLDOWN`. The lock never stops unmatching, blocking or deleting a photo. Viewers without access get no URL at all, only `hasHiddenPhotos`.
+- A match has its own conversation (`MATCHMAKING_MATCH`, context id = match), apart from a personal thread of the same two people. It names the other side by handle, nickname and avatar only, in REST, realtime and push.
+- Discovery is a list, not a card deck. It can be narrowed by the country people live in and by community; choosing a joined community turns dating on there, and one that is not joined opens its page.
 - A cancel-like only affects the actor's current outgoing active LIKE (history `LIKE_CANCELLED`, swipe `WITHDRAWN`). Rewind only affects the latest eligible unreversed swipe chosen by the server.
 - Mutual match is application-owned (V12 removed the automatic triggers): advisory transaction locks serialise pair mutations; match, friendship, conversation link, billing, notifications and outbox events commit in one transaction (`MATCHMAKING_MATCHED`, `MATCHMAKING_UNMATCHED`).
 - Unmatch locks the match, is idempotent, and changes match state only: friendship, accepted conversation and message history are preserved.
 - `SocialApi.isFriend` means durable friendship only. Mutual-follow checks use both `isFollowing(a, b)` and `isFollowing(b, a)`. Messaging checks reciprocal follows explicitly for `MUTUAL_FOLLOWERS`.
 - Reports use the shared moderation queue (details up to 4,000 chars, duplicates rejected).
-- Photos: at most one primary per profile (partial unique index), `(user_id, sort_order)` unique, deleting the primary auto-promotes the next via an `AFTER DELETE` trigger.
+- Photos: at most one primary per profile (partial unique index; a photo, never a video), `(user_id, sort_order)` unique, deleting the primary auto-promotes the next via an `AFTER DELETE` trigger.
 - Erasure: no profile-erasure flow beyond delete-and-close-matches exists (still on the backlog in the review plan).
 
 ## 8. Mobile conventions

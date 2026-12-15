@@ -58,7 +58,7 @@ public class NotificationService implements NotificationsApi {
                         + " AND category_key IN ('MATCHMAKING',?) AND NOT in_app_enabled)",
                 Boolean.class, recipientUserId, recipientUserId, type));
         if (!allowed || targetId == null) return false;
-        if ("MATCHMAKING_MATCH".equals(type)) {
+        if ("MATCHMAKING_MATCH".equals(type) || type.startsWith("MATCHMAKING_REVEAL_")) {
             allowed = Boolean.TRUE.equals(jdbc.queryForObject(
                     "SELECT EXISTS (SELECT 1 FROM matchmaking_matches WHERE id=?"
                             + " AND ? IN (user_a_id,user_b_id) AND status='MATCHED'"

@@ -72,6 +72,8 @@ public class SecurityConfig {
                 // Public website: read-only pages of events the organiser listed publicly.
                 .requestMatchers(HttpMethod.GET, "/api/v1/public/events",
                     "/api/v1/public/events/*", "/api/v1/public/events/*/cover").permitAll()
+                // Dating avatar artwork: the same static images for everyone.
+                .requestMatchers(HttpMethod.GET, "/api/v1/matchmaking/avatars/*").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/ticket-payments").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/ticket-payments/arifpay").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/webhooks/ticket-payments/arifpay/return").permitAll()

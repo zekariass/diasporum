@@ -348,10 +348,17 @@ export default function MatchmakingSettingsScreen() {
                   />
                   <SettingsRow
                     icon="eye-off-outline"
-                    title="Profile privacy"
-                    subtitle="Manage your hidden name and blurred photos"
+                    title="Photos and name"
+                    subtitle={[
+                      profile.photosPublic ? "Photos public" : "Photos private",
+                      profile.showRealName
+                        ? "real name shown"
+                        : `shown as ${profile.anonymousAlias}`,
+                    ].join(", ")}
                     onPress={() =>
-                      router.push("/(app)/matchmaking/edit-profile" as never)
+                      router.push(
+                        "/(app)/matchmaking/edit-profile?tab=privacy" as never,
+                      )
                     }
                   />
                   <SettingsRow

@@ -29,6 +29,7 @@ public class MediaService {
             Map.entry("FEED_IMAGE", List.of("image/jpeg", "image/png", "image/webp")),
             Map.entry("EVENT", List.of("image/jpeg", "image/png", "image/webp")),
             Map.entry("MATCHMAKING_PROFILE_PHOTO", List.of("image/jpeg", "image/png", "image/webp")),
+            Map.entry("MATCHMAKING_PROFILE_VIDEO", List.of("video/mp4", "video/quicktime")),
             Map.entry("MATCHMAKING_PROFILE_BLURRED", List.of("image/jpeg", "image/png", "image/webp")),
             Map.entry("BUSINESS", List.of("image/jpeg", "image/png", "image/webp")),
             Map.entry("FEED_VIDEO", List.of("video/mp4", "video/quicktime")),
@@ -115,8 +116,10 @@ public class MediaService {
                 HttpStatus.NOT_FOUND, "MEDIA_NOT_FOUND"));
     }
 
-    private String keyFor(UUID owner, String purpose, UUID assetId) {
-        return owner + "/" + purpose.toLowerCase() + "/" + assetId;
+    /** Keys end up in presigned URLs, so they never name the owner: a dating photo
+     * is shown to people who only know a nickname. */
+    private static String keyFor(String purpose, UUID assetId) {
+        return purpose.toLowerCase(java.util.Locale.ROOT) + "/" + assetId;
     }
 
     // ---- upload session ----
@@ -152,7 +155,7 @@ public class MediaService {
                     "AUDIO_TOO_LONG");
         }
         UUID assetId = UUID.randomUUID();
-        String key = keyFor(owner, purpose, assetId);
+        String key = keyFor(purpose, assetId);
         jdbc.update("INSERT INTO media_objects(id,owner_user_id,bucket_name,"
                         + "object_key,purpose,mime_type,duration_ms)"
                         + " VALUES(?,?,?,?,?,?,?)",

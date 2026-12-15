@@ -1,638 +1,460 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
-  Pressable,
+  RefreshControl,
   StyleSheet,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { ThemedView } from "@/components/themed-view";
+
 import { ThemedText } from "@/components/themed-text";
+import { ThemedView } from "@/components/themed-view";
+import { confirmCommunityAction } from "@/core/session/community-actions";
+import { useSession } from "@/core/session/session-provider";
+import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import { useTheme } from "@/hooks/use-theme";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
-import { CandidateCard } from "../components/candidate-profile";
-import { BrowseGrid } from "../components/browse-grid";
-import { MatchOverlay } from "../components/match-overlay";
-import { SwipeDeck, type SwipeDeckHandle } from "../components/swipe-deck";
+import { SegmentedControl } from "@/shared/components/segmented-control";
+import { ActionSheet } from "@/shared/components/social/action-sheet";
+import { useToast } from "@/shared/components/social/toast";
+import { Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { DiscoveryHeader } from "../components/discovery-header";
-import { useDiscoveryCommunities } from "../hooks/use-discovery-communities";
+import { DiscoveryPickers } from "../components/discovery-pickers";
+import { MatchOverlay } from "../components/match-overlay";
 import {
   DatingBottomNavigation,
-  DiscoverySkeleton,
   EmptyState,
-  type DiscoveryMode,
+  REPORT_REASONS,
 } from "../components/matchmaking-ui";
+import { PersonRow, PersonRowSkeleton } from "../components/person-row";
+import { ProfileMediaViewer } from "../components/profile-media-viewer";
+import { useDiscoveryFilter } from "../hooks/use-discovery-filter";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { usePagedMatchmaking } from "../hooks/use-paged-matchmaking";
 import { matchmakingError } from "../services/matchmaking-errors";
-import {
-  discoveryModeSnapshot,
-  loadDiscoveryMode,
-  saveDiscoveryMode,
-} from "../utils/discovery-mode";
 import type {
   PublicMatchmakingProfile,
-  SwipeAction,
   SwipeResult,
 } from "../types/matchmaking-types";
-import { useSession } from "@/core/session/session-provider";
-import { confirmCommunityAction } from "@/core/session/community-actions";
+import { takeDecisions } from "../utils/profile-decisions";
 
 const profileId = (profile: PublicMatchmakingProfile) => profile.userId;
 
 type DiscoveryTab = "discover" | "received" | "sent";
 
-function DecisionButton({
-  icon,
-  label,
-  color,
-  backgroundColor,
-  size,
-  disabled,
-  loading = false,
-  borderColor,
-  onPress,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  label: string;
-  color: string;
-  backgroundColor: string;
-  size: number;
-  disabled: boolean;
-  loading?: boolean;
-  borderColor?: string;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      style={({ pressed }) => [
-        styles.decisionButton,
-        {
-          width: size,
-          height: size,
-          borderRadius: size / 2,
-          backgroundColor,
-          borderWidth: borderColor ? 1 : 0,
-          borderColor,
-        },
-        (pressed || disabled) && { opacity: 0.45 },
-      ]}
-    >
-      {loading ? (
-        <ActivityIndicator color={color} size="small" />
-      ) : (
-        <Ionicons name={icon} size={size * 0.45} color={color} />
-      )}
-    </Pressable>
-  );
-}
-
 /**
- * Dating discovery — the shared profile queue rendered as a swipe deck
- * (Discover) or a two-column grid (Browse) under the Dating header and
- * mode selector. Rewind/Pass/Like actions sit under the deck; in Browse
- * each card carries its own Like control instead.
+ * Dating discovery: one list of people, narrowed by country and community.
+ * The same rows show received and sent likes. Liking keeps a person in place
+ * so a mistaken tap can be taken back; "Not interested" removes them, with undo.
  */
 export default function DiscoveryScreen() {
   const theme = useTheme();
+  const toast = useToast();
   const api = useMatchmakingApi();
   const { apiClient, session } = useSession();
   const routeParams = useLocalSearchParams<{ tab?: string }>();
   const [tab, setTab] = useState<DiscoveryTab>(() =>
     routeParams.tab === "received" ? "received" : "discover",
   );
-  const [viewMode, setViewMode] = useState<DiscoveryMode>(() =>
-    discoveryModeSnapshot(),
-  );
+  const filter = useDiscoveryFilter(api);
+  const { countryId, communityId, reload: reloadOptions } = filter;
   const fetcher = useCallback(
     (cursor?: string) =>
       tab === "discover"
-        ? api.discover(cursor)
+        ? api.discover({ countryId, communityId }, cursor)
         : tab === "sent"
           ? api.sentLikes(cursor)
           : api.receivedLikes(cursor),
-    [api, tab],
+    [api, communityId, countryId, tab],
   );
   const page = usePagedMatchmaking(
     fetcher,
     profileId,
-    "Matchmaking profiles could not be loaded.",
+    "Dating profiles could not be loaded.",
+    tab !== "discover" || filter.ready,
   );
-  const actingRef = useRef<string | null>(null);
-  const deckRef = useRef<SwipeDeckHandle>(null);
-  const [rewindDirection, setRewindDirection] = useState<
-    "left" | "right" | null
-  >(null);
+  const { refresh, remove, restore } = page;
+
+  const actingRef = useRef(false);
   const [acting, setActing] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [failedSwipe, setFailedSwipe] = useState<{
+  const [liked, setLiked] = useState<ReadonlySet<string>>(new Set());
+  const [menuFor, setMenuFor] = useState<PublicMatchmakingProfile | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [viewer, setViewer] = useState<{
     profile: PublicMatchmakingProfile;
-    action: SwipeAction;
+    index: number;
   } | null>(null);
-  const [lastLike, setLastLike] = useState<PublicMatchmakingProfile | null>(
-    null,
-  );
   const [match, setMatch] = useState<{
     result: SwipeResult;
     profile: PublicMatchmakingProfile;
   } | null>(null);
 
-  // Restore the persisted discovery mode (first mount hydrates the snapshot).
-  useEffect(() => {
-    let active = true;
-    void loadDiscoveryMode().then((mode) => {
-      if (active) setViewMode(mode);
+  const markLiked = useCallback((id: string, on: boolean) => {
+    setLiked((current) => {
+      const next = new Set(current);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
     });
-    return () => {
-      active = false;
-    };
   }, []);
 
-  const changeViewMode = (mode: DiscoveryMode) => {
-    setViewMode(mode);
-    saveDiscoveryMode(mode);
-  };
-
   const selectTab = (next: DiscoveryTab) => {
+    if (next === tab) refresh();
     setTab(next);
     setActionError(null);
-    setFailedSwipe(null);
   };
 
-  const swipe = async (
-    profile: PublicMatchmakingProfile,
-    action: SwipeAction,
+  /** One decision at a time, with its failure shown above the list. */
+  const run = async (
+    id: string,
+    fallback: string,
+    operation: () => Promise<void>,
   ) => {
     if (actingRef.current) return;
-    actingRef.current = profile.userId;
-    setActing(profile.userId);
+    actingRef.current = true;
+    setActing(id);
     setActionError(null);
     try {
-      if (action === "LIKE") {
-        const confirmed = await confirmCommunityAction(
-          apiClient,
-          session?.access,
-          {
-            actionKey: "EXTENDED_MATCHMAKING_LIKE",
-            title: `Like ${profile.displayName}?`,
-            confirmLabel: "Like",
-          },
-        );
-        if (!confirmed) return;
-      }
-      const result = await api.swipe(profile.userId, action);
-      setFailedSwipe(null);
-      page.remove(profile.userId);
+      await operation();
+    } catch (error) {
+      setActionError(matchmakingError(error, fallback));
+    } finally {
+      actingRef.current = false;
+      setActing(null);
+    }
+  };
+
+  const like = (profile: PublicMatchmakingProfile) =>
+    run(profile.userId, "Your like could not be sent.", async () => {
+      const confirmed = await confirmCommunityAction(
+        apiClient,
+        session?.access,
+        {
+          actionKey: "EXTENDED_MATCHMAKING_LIKE",
+          title: `Like ${profile.displayName}?`,
+          confirmLabel: "Like",
+        },
+      );
+      if (!confirmed) return;
+      const result = await api.swipe(profile.userId, "LIKE");
       if (result.matched) {
+        remove(profile.userId);
         setMatch({ result, profile });
-        setLastLike(null);
-      } else if (action === "LIKE") {
-        setLastLike(profile);
+      } else {
+        markLiked(profile.userId, true);
       }
-    } catch (error) {
-      setFailedSwipe({ profile, action });
-      setActionError(
-        matchmakingError(
-          error,
-          `${action === "LIKE" ? "Like" : "Pass"} could not be recorded.`,
-        ),
+    });
+
+  const cancelLike = (profile: PublicMatchmakingProfile) =>
+    run(profile.userId, "The like could not be cancelled.", async () => {
+      await api.cancelLike(profile.userId);
+      markLiked(profile.userId, false);
+      if (tab === "sent") remove(profile.userId);
+    });
+
+  const isLiked = (profile: PublicMatchmakingProfile) =>
+    tab === "sent" || liked.has(profile.userId);
+  const toggleLike = (profile: PublicMatchmakingProfile) =>
+    void (isLiked(profile) ? cancelLike(profile) : like(profile));
+
+  const undoPass = (profile: PublicMatchmakingProfile, index: number) =>
+    run(profile.userId, "That could not be undone.", async () => {
+      await api.rewind();
+      restore(profile, index);
+    });
+
+  const pass = (profile: PublicMatchmakingProfile) =>
+    run(profile.userId, "That could not be saved.", async () => {
+      const index = page.items.findIndex(
+        (item) => item.userId === profile.userId,
       );
-    } finally {
-      actingRef.current = null;
-      setActing(null);
-    }
+      await api.swipe(profile.userId, "PASS");
+      remove(profile.userId);
+      toast.show(`You won’t see ${profile.displayName} again`, {
+        actionLabel: "Undo",
+        onAction: () => void undoPass(profile, Math.max(0, index)),
+        duration: 7000,
+      });
+    });
+
+  const report = (profile: PublicMatchmakingProfile, reason: string) =>
+    run(profile.userId, "Your report could not be sent.", async () => {
+      await api.reportProfile(profile.userId, reason);
+      toast.show("Report sent. Your identity is kept private.");
+    });
+
+  const block = (profile: PublicMatchmakingProfile) =>
+    run(profile.userId, "This member could not be blocked.", async () => {
+      await api.block(profile.userId);
+      remove(profile.userId);
+      toast.show(`${profile.displayName} is blocked`);
+    });
+
+  // Coming back from a profile applies what was decided there and keeps the
+  // member's place; after anything else the list may be out of date.
+  const openedProfile = useRef<{ fromSent: boolean } | null>(null);
+  const focusedBefore = useRef(false);
+  const openProfile = (profile: PublicMatchmakingProfile) => {
+    openedProfile.current = { fromSent: tab === "sent" };
+    router.push(
+      `/(app)/matchmaking/profile/${profile.userId}${
+        isLiked(profile) ? "?liked=1" : ""
+      }` as never,
+    );
   };
-
-  const rewind = async () => {
-    if (actingRef.current) return;
-    actingRef.current = "rewind";
-    setActing("rewind");
-    setActionError(null);
-    try {
-      const result = await api.rewind();
-      setLastLike(null);
-      // The restored card slides back in from the edge it left through:
-      // passes flew left, likes flew right.
-      setRewindDirection(result.action === "PASS" ? "left" : "right");
-      page.refresh();
-    } catch (error) {
-      setActionError(
-        matchmakingError(error, "There is no eligible swipe to rewind."),
-      );
-    } finally {
-      actingRef.current = null;
-      setActing(null);
-    }
-  };
-
-  // The decision buttons drive the deck's exit animation; the swipe is
-  // submitted by the deck once the card leaves the screen.
-  const decide = (action: SwipeAction) => {
-    deckRef.current?.flyOut(action === "LIKE" ? 1 : -1);
-  };
-
-  const cancelLike = async (target = lastLike) => {
-    if (!target || actingRef.current) return;
-    actingRef.current = target.userId;
-    setActing(target.userId);
-    setActionError(null);
-    try {
-      await api.cancelLike(target.userId);
-      setLastLike(null);
-      page.refresh();
-    } catch (error) {
-      setActionError(
-        matchmakingError(error, "The like could not be cancelled."),
-      );
-    } finally {
-      actingRef.current = null;
-      setActing(null);
-    }
-  };
-
-  // Keep the deck stocked — prefetch the next page when few cards remain.
-  const { loading, loadingMore, error: pageError, nextCursor, loadMore } = page;
-  const remaining = page.items.length;
-  useEffect(() => {
-    if (
-      tab !== "sent" &&
-      viewMode === "swipe" &&
-      !loading &&
-      !loadingMore &&
-      !pageError &&
-      nextCursor &&
-      remaining < 4
-    ) {
-      loadMore();
-    }
-  }, [
-    tab,
-    viewMode,
-    loading,
-    loadingMore,
-    pageError,
-    nextCursor,
-    remaining,
-    loadMore,
-  ]);
-
-  // Returning from a candidate profile re-syncs the shared server-driven queue.
-  const firstFocus = useRef(true);
-  const { refresh } = page;
   useFocusEffect(
     useCallback(() => {
-      if (firstFocus.current) {
-        firstFocus.current = false;
+      const decisions = takeDecisions();
+      if (!focusedBefore.current) {
+        focusedBefore.current = true;
         return;
       }
+      if (openedProfile.current) {
+        const { fromSent } = openedProfile.current;
+        openedProfile.current = null;
+        for (const [id, decision] of decisions) {
+          if (decision === "GONE" || (fromSent && decision === "LIKE_CANCELLED"))
+            remove(id);
+          else markLiked(id, decision === "LIKED");
+        }
+        return;
+      }
+      void reloadOptions();
       refresh();
-    }, [refresh]),
+    }, [markLiked, refresh, reloadOptions, remove]),
   );
 
-  const dating = useDiscoveryCommunities(api, refresh);
-
-  const activeProfile = page.items[0];
-  const likeLabel = tab === "received" ? "Like back" : "Like";
-  // A member count is only meaningful once the whole queue has loaded —
-  // `items.length` is the reliable total exactly when there is no next page.
-  const memberCount =
-    page.nextCursor === null && !page.loading ? page.items.length : null;
-
-  const emptyState =
-    viewMode === "browse" && tab === "discover" ? (
+  const narrowed = Boolean(countryId || communityId);
+  const preferencesButton = (
+    <PrimaryButton
+      label="Review preferences"
+      variant="secondary"
+      onPress={() => router.push("/(app)/matchmaking/preferences" as never)}
+    />
+  );
+  const empty =
+    tab === "sent" ? (
       <EmptyState
-        title="No profiles found"
-        body="Try adjusting your preferences to discover more people."
+        title="No outgoing likes"
+        body="People you like appear here until you match or take the like back."
+      />
+    ) : tab === "received" ? (
+      <EmptyState
+        title="No likes yet"
+        body="When someone likes you, they appear here so you can like them back."
+      />
+    ) : narrowed ? (
+      <EmptyState
+        title="Nobody here yet"
+        body="Try another country or community, or look across all your dating communities."
+        icon="earth-outline"
         action={
           <PrimaryButton
-            label="Review preferences"
-            variant="secondary"
-            onPress={() =>
-              router.push("/(app)/matchmaking/preferences" as never)
-            }
+            label="Show everyone"
+            onPress={filter.showEveryone}
           />
         }
       />
     ) : (
       <EmptyState
-        title={
-          tab === "discover"
-            ? "You've seen everyone for now"
-            : tab === "sent"
-              ? "No outgoing likes"
-              : "No received likes yet"
-        }
-        body={
-          tab === "discover"
-            ? "Check back later or update your preferences to discover more people."
-            : tab === "sent"
-              ? "Your active likes appear here until matched or canceled."
-              : "Incoming active likes from compatible members will appear here."
-        }
-        action={
-          tab === "discover" ? (
-            <PrimaryButton
-              label="Review preferences"
-              variant="secondary"
-              onPress={() =>
-                router.push("/(app)/matchmaking/preferences" as never)
-              }
-            />
-          ) : undefined
-        }
+        title="You’ve seen everyone for now"
+        body="Choose another community above, or widen your age, distance and other preferences."
+        action={preferencesButton}
       />
     );
 
   return (
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top"]}>
-        <DiscoveryHeader
-          mode={viewMode}
-          onModeChange={changeViewMode}
-          communities={tab === "discover" ? dating.communities : []}
-          selected={dating.selected}
-          onToggleCommunity={(communityId) => void dating.toggle(communityId)}
-          notice={dating.notice}
-        />
-
-        {tab !== "discover" ? (
-          <View style={styles.likesSwitch}>
-            {(["received", "sent"] as const).map((item) => {
-              const selected = tab === item;
-              return (
-                <Pressable
-                  key={item}
-                  onPress={() => selectTab(item)}
-                  disabled={acting !== null}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected }}
-                  style={[
-                    styles.likesTab,
-                    selected && { backgroundColor: theme.primarySurface },
-                  ]}
-                >
-                  <ThemedText
-                    style={[
-                      styles.likesTabText,
-                      { color: selected ? theme.primary : theme.textSecondary },
-                    ]}
-                  >
-                    {item === "received" ? "Received" : "Sent"}
-                  </ThemedText>
-                </Pressable>
-              );
-            })}
+        <DiscoveryHeader title={tab === "discover" ? "Dating" : "Likes"} />
+        {tab === "discover" ? (
+          <DiscoveryPickers filter={filter} />
+        ) : (
+          <View style={styles.likes}>
+            <SegmentedControl
+              options={[
+                { value: "received", label: "Received" },
+                { value: "sent", label: "Sent" },
+              ]}
+              value={tab}
+              onChange={selectTab}
+            />
           </View>
-        ) : null}
+        )}
 
-        {viewMode === "browse" && tab === "discover" ? (
-          <View style={styles.browseHeading}>
-            <ThemedText style={styles.browseTitle}>Browse</ThemedText>
-            {memberCount !== null ? (
-              <ThemedText
-                type="small"
-                themeColor="textSecondary"
-                accessibilityLabel={`${memberCount} members`}
-              >
-                {memberCount} {memberCount === 1 ? "member" : "members"}
-              </ThemedText>
-            ) : null}
-          </View>
+        {actionError ? (
+          <ThemedText
+            style={[TextStyles.caption, styles.error, { color: theme.danger }]}
+            accessibilityRole="alert"
+          >
+            {actionError}
+          </ThemedText>
         ) : null}
 
         <View style={styles.content}>
-          <MatchOverlay
-            match={match?.result ?? null}
-            profile={match?.profile ?? null}
-            onOpenChat={(conversationId) => {
-              setMatch(null);
-              router.push(`/(app)/messages/${conversationId}` as never);
-            }}
-            onViewMatch={(matchId) => {
-              setMatch(null);
-              router.push(`/(app)/matchmaking/matches/${matchId}` as never);
-            }}
-            onDismiss={() => setMatch(null)}
-          />
-          {lastLike && !match ? (
-            <View
-              style={[
-                styles.sentCard,
-                { backgroundColor: theme.backgroundElement },
-              ]}
-            >
-              <ThemedText style={styles.sentText}>
-                Like sent to {lastLike.displayName}
-              </ThemedText>
-              <PrimaryButton
-                label="Cancel like"
-                variant="ghost"
-                loading={acting === lastLike.userId}
-                onPress={() => void cancelLike()}
-              />
-            </View>
-          ) : null}
-          {actionError || page.error ? (
-            <ThemedText
-              style={styles.error}
-              themeColor="error"
-              accessibilityRole="alert"
-            >
-              {actionError ?? page.error}
-            </ThemedText>
-          ) : null}
-          {failedSwipe ? (
-            <PrimaryButton
-              label={`Retry ${failedSwipe.action === "LIKE" ? "like" : "pass"} for ${failedSwipe.profile.displayName}`}
-              variant="secondary"
-              disabled={acting !== null}
-              onPress={() =>
-                void swipe(failedSwipe.profile, failedSwipe.action)
-              }
-            />
-          ) : null}
-          {page.error && page.items.length > 0 ? (
-            <PrimaryButton
-              label="Retry loading profiles"
-              variant="ghost"
-              onPress={page.retry}
-            />
-          ) : null}
           {page.loading ? (
-            <DiscoverySkeleton mode={viewMode} />
+            <PersonRowSkeleton />
           ) : page.error && page.items.length === 0 ? (
-            <ErrorState message={page.error} onRetry={page.refresh} />
-          ) : tab === "sent" ? (
-            <FlatList
-              style={styles.profileList}
-              data={page.items}
-              keyExtractor={profileId}
-              contentContainerStyle={styles.sentList}
-              refreshing={page.refreshing}
-              onRefresh={page.refresh}
-              onEndReached={page.loadMore}
-              ListEmptyComponent={emptyState}
-              renderItem={({ item }) => (
-                <View>
-                  <CandidateCard profile={item} />
-                  <PrimaryButton
-                    label={`Cancel like to ${item.displayName}`}
-                    variant="ghost"
-                    disabled={acting !== null}
-                    loading={acting === item.userId}
-                    onPress={() => void cancelLike(item)}
-                  />
-                </View>
-              )}
-            />
-          ) : viewMode === "swipe" ? (
-            <SwipeDeck
-              ref={deckRef}
-              items={page.items}
-              acting={acting !== null}
-              onSwipe={swipe}
-              rewindDirection={rewindDirection}
-              onRewindConsumed={() => setRewindDirection(null)}
-              empty={emptyState}
-            />
+            <ErrorState message={page.error} onRetry={refresh} />
           ) : (
-            <BrowseGrid
-              items={page.items}
-              refreshing={page.refreshing}
-              loadingMore={page.loadingMore}
-              onRefresh={page.refresh}
-              onLoadMore={page.loadMore}
-              onLike={(profile) => void swipe(profile, "LIKE")}
-              actingId={acting}
-              empty={emptyState}
+            <FlatList
+              data={page.items}
+              extraData={[acting, liked]}
+              keyExtractor={profileId}
+              renderItem={({ item }) => (
+                <PersonRow
+                  profile={item}
+                  liked={isLiked(item)}
+                  likeLabel={tab === "received" ? "Like back" : "Like"}
+                  busy={acting === item.userId}
+                  disabled={acting !== null}
+                  onOpen={openProfile}
+                  onOpenMedia={(profile, index) => setViewer({ profile, index })}
+                  onToggleLike={toggleLike}
+                  onMore={(profile) => {
+                    setMenuFor(profile);
+                    setMenuOpen(true);
+                  }}
+                />
+              )}
+              contentContainerStyle={styles.list}
+              refreshControl={
+                <RefreshControl
+                  refreshing={page.refreshing}
+                  onRefresh={refresh}
+                  tintColor={theme.brand}
+                />
+              }
+              onEndReached={page.loadMore}
+              onEndReachedThreshold={0.6}
+              ListEmptyComponent={empty}
+              ListFooterComponent={
+                page.loadingMore ? (
+                  <ActivityIndicator style={styles.footer} color={theme.brand} />
+                ) : page.error ? (
+                  <View style={styles.footer}>
+                    <ThemedText
+                      style={[TextStyles.caption, styles.center, { color: theme.danger }]}
+                      accessibilityRole="alert"
+                    >
+                      {page.error}
+                    </ThemedText>
+                    <PrimaryButton
+                      label="Load more people"
+                      variant="ghost"
+                      onPress={page.retry}
+                    />
+                  </View>
+                ) : undefined
+              }
+              initialNumToRender={8}
+              windowSize={9}
             />
           )}
         </View>
-
-        {viewMode === "swipe" && tab !== "sent" ? (
-          <View
-            style={styles.decisionBar}
-            accessibilityLabel="Profile actions"
-          >
-            <DecisionButton
-              icon="arrow-undo"
-              label="Rewind latest swipe"
-              color={theme.textSecondary}
-              backgroundColor={theme.surfaceRaised}
-              size={48}
-              disabled={acting !== null}
-              loading={acting === "rewind"}
-              onPress={() => void rewind()}
-            />
-            <DecisionButton
-              icon="close"
-              label={
-                activeProfile ? `Pass on ${activeProfile.displayName}` : "Pass"
-              }
-              color={theme.textPrimary}
-              backgroundColor={theme.surfaceRaised}
-              borderColor={theme.borderDefault}
-              size={60}
-              disabled={acting !== null || !activeProfile}
-              onPress={() => decide("PASS")}
-            />
-            <DecisionButton
-              icon="heart"
-              label={
-                activeProfile
-                  ? `${likeLabel} ${activeProfile.displayName}`
-                  : likeLabel
-              }
-              color={theme.textOnBrand}
-              backgroundColor={theme.brand}
-              size={68}
-              disabled={acting !== null || !activeProfile}
-              loading={acting !== null && acting === activeProfile?.userId}
-              onPress={() => decide("LIKE")}
-            />
-          </View>
-        ) : null}
 
         <DatingBottomNavigation
           active={tab === "discover" ? "home" : "likes"}
           onHome={() => selectTab("discover")}
           onLikes={() => selectTab("received")}
-          mode={viewMode}
         />
       </SafeAreaView>
+
+      <ActionSheet
+        visible={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        title={menuFor?.displayName}
+        groups={
+          menuFor
+            ? [
+                [
+                  {
+                    key: "view",
+                    label: "View profile",
+                    icon: "person-outline",
+                    onPress: () => openProfile(menuFor),
+                  },
+                  ...(isLiked(menuFor)
+                    ? []
+                    : [
+                        {
+                          key: "pass",
+                          label: "Not interested",
+                          icon: "eye-off-outline" as const,
+                          onPress: () => void pass(menuFor),
+                        },
+                      ]),
+                ],
+                [
+                  {
+                    key: "report",
+                    label: "Report",
+                    icon: "flag-outline",
+                    page: {
+                      title: "Why are you reporting this member?",
+                      items: REPORT_REASONS.map((reason) => ({
+                        key: reason.value,
+                        label: reason.label,
+                        onPress: () => void report(menuFor, reason.value),
+                      })),
+                    },
+                  },
+                  {
+                    key: "block",
+                    label: "Block",
+                    icon: "ban-outline",
+                    destructive: true,
+                    confirm: {
+                      message: `Block ${menuFor.displayName}? You won’t see each other in Dating any more.`,
+                      confirmLabel: "Block",
+                      confirmA11yLabel: "Confirm block",
+                    },
+                    onPress: () => void block(menuFor),
+                  },
+                ],
+              ]
+            : []
+        }
+      />
+      {viewer ? (
+        <ProfileMediaViewer
+          profile={viewer.profile}
+          index={viewer.index}
+          reload={() => api.candidate(viewer.profile.userId)}
+          onClose={() => setViewer(null)}
+        />
+      ) : null}
+      <MatchOverlay
+        match={match?.result ?? null}
+        profile={match?.profile ?? null}
+        onOpenChat={(conversationId) => {
+          setMatch(null);
+          router.push(`/(app)/messages/${conversationId}` as never);
+        }}
+        onViewMatch={(matchId) => {
+          setMatch(null);
+          router.push(`/(app)/matchmaking/matches/${matchId}` as never);
+        }}
+        onDismiss={() => setMatch(null)}
+      />
     </ThemedView>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  likesSwitch: {
-    flexDirection: "row",
-    alignSelf: "center",
-    padding: 3,
-    marginBottom: Spacing.two,
-    gap: 3,
-  },
-  likesTab: {
-    minWidth: 104,
-    minHeight: 36,
-    paddingHorizontal: Spacing.four,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: BorderRadius.full,
-  },
-  likesTabText: { fontSize: 13, fontWeight: "700" },
-  browseHeading: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    justifyContent: "space-between",
+  likes: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
+  content: { flex: 1 },
+  list: { flexGrow: 1, paddingBottom: Spacing.four },
+  footer: { paddingVertical: Spacing.three, alignItems: "center" },
+  center: { textAlign: "center" },
+  error: {
     paddingHorizontal: Spacing.three,
     paddingBottom: Spacing.two,
-  },
-  browseTitle: { fontSize: 22, lineHeight: 28, fontWeight: "700" },
-  content: { flex: 1 },
-  profileList: { flex: 1 },
-  sentList: { padding: Spacing.three, gap: Spacing.three, flexGrow: 1 },
-  sentCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginHorizontal: Spacing.three,
-    marginBottom: Spacing.two,
-    borderRadius: 16,
-    paddingLeft: Spacing.three,
-  },
-  sentText: { flex: 1, fontSize: 13 },
-  error: {
-    marginHorizontal: Spacing.four,
-    marginVertical: Spacing.two,
     textAlign: "center",
-  },
-  decisionBar: {
-    minHeight: 84,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: Spacing.four,
-    paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.two,
-    paddingBottom: Spacing.three,
-  },
-  decisionButton: {
-    alignItems: "center",
-    justifyContent: "center",
-    elevation: 3,
-    shadowOpacity: 0.12,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
   },
 });

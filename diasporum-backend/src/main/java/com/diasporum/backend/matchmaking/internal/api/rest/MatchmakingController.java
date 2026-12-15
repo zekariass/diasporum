@@ -7,11 +7,13 @@ import com.diasporum.backend.matchmaking.internal.application.EligibilityService
 import com.diasporum.backend.matchmaking.internal.application.MatchService;
 import com.diasporum.backend.matchmaking.internal.application.MatchmakingPhotoService;
 import com.diasporum.backend.matchmaking.internal.application.MatchmakingProfileService;
+import com.diasporum.backend.matchmaking.internal.application.PhotoRevealService;
 import com.diasporum.backend.matchmaking.internal.application.PreferenceService;
 import com.diasporum.backend.matchmaking.internal.application.RecordSwipeService;
 import com.diasporum.backend.matchmaking.internal.application.ReferenceDataService;
 import com.diasporum.backend.matchmaking.internal.application.RewindSwipeService;
 import com.diasporum.backend.matchmaking.internal.application.UnmatchService;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryOptionsView;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.EligibilityView;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.MatchView;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.Page;
@@ -63,13 +65,15 @@ public class MatchmakingController {
     private final ReferenceDataService referenceData;
     private final MatchmakingPhotoService photoService;
     private final CandidateHandles handles;
+    private final PhotoRevealService reveals;
 
     public MatchmakingController(MatchmakingProfileService profiles,
             EligibilityService eligibility, PreferenceService preferences, DiscoveryService discovery,
             RecordSwipeService swipes, CancelLikeService cancelLikes,
             RewindSwipeService rewinds, MatchService matches, UnmatchService unmatches,
             ReferenceDataService referenceData, MatchmakingPhotoService photoService,
-            CandidateHandles handles) {
+            CandidateHandles handles, PhotoRevealService reveals) {
+        this.reveals = reveals;
         this.handles = handles;
         this.profiles = profiles;
         this.photoService = photoService;
@@ -86,7 +90,7 @@ public class MatchmakingController {
 
     /**
      * Photos are managed exclusively through /profile/photos endpoints. Null
-     * privacy booleans default to the anonymous-by-default behaviour (true).
+     * avatar and privacy choices keep what is stored; a null bio clears it.
      */
     public record ProfileRequest(@NotBlank String genderKey, UUID addressId,
             UUID nationalityCountryId, UUID religionId, String educationLevel,
@@ -94,8 +98,9 @@ public class MatchmakingController {
             Boolean hasChildren, String wantsChildren, String smoking, String drinking,
             String activityLevel, @Min(80) @Max(250) Integer heightCm, String marriageTimeline,
             Boolean longDistanceRelationship, String religionImportance, Boolean willingToRelocate,
-            Boolean blurPhotosUntilMatch, Boolean hideNameUntilMatch,
             @NotBlank @Size(max = 80) String anonymousAlias,
+            @Size(max = 40) String avatarKey, @Size(max = 500) String bio,
+            Boolean photosPublic, Boolean showRealName, Boolean showCity,
             @NotBlank String status) {
     }
 
@@ -157,8 +162,9 @@ public class MatchmakingController {
                 request.smoking(), request.drinking(), request.activityLevel(), request.heightCm(),
                 request.marriageTimeline(), request.longDistanceRelationship(),
                 request.religionImportance(), request.willingToRelocate(),
-                request.blurPhotosUntilMatch(), request.hideNameUntilMatch(),
-                request.anonymousAlias(), request.status()));
+                request.anonymousAlias(), request.avatarKey(), request.bio(),
+                request.photosPublic(), request.showRealName(), request.showCity(),
+                request.status()));
     }
 
     // ---- photo gallery ----
@@ -239,9 +245,19 @@ public class MatchmakingController {
 
     @GetMapping("/discover")
     public Page<PublicProfileView> discover(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestParam(required = false) UUID countryId,
+            @RequestParam(required = false) UUID communityId,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int limit) {
-        return masked(principal.userId(), discovery.discover(principal.userId(), cursor, limit));
+        return masked(principal.userId(), discovery.discover(principal.userId(), countryId,
+                communityId, cursor, limit));
+    }
+
+    /** Countries and communities for the discovery pickers. */
+    @GetMapping("/discovery-options")
+    public DiscoveryOptionsView discoveryOptions(
+            @AuthenticationPrincipal DiasporumUserPrincipal principal) {
+        return discovery.options(principal.userId());
     }
 
     // Candidate ids are per-viewer handles on the wire (CandidateHandles): every
@@ -326,6 +342,43 @@ public class MatchmakingController {
                 request == null ? null : request.reason()));
     }
 
+    // ---- match-level photo reveal ----
+
+    @PostMapping("/matches/{matchId}/reveal")
+    public MatchView requestReveal(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID matchId) {
+        reveals.request(principal.userId(), matchId);
+        return match(principal, matchId);
+    }
+
+    @PostMapping("/matches/{matchId}/reveal/accept")
+    public MatchView acceptReveal(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID matchId) {
+        reveals.accept(principal.userId(), matchId);
+        return match(principal, matchId);
+    }
+
+    @PostMapping("/matches/{matchId}/reveal/decline")
+    public MatchView declineReveal(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID matchId) {
+        reveals.decline(principal.userId(), matchId);
+        return match(principal, matchId);
+    }
+
+    @PostMapping("/matches/{matchId}/reveal/cancel")
+    public MatchView cancelReveal(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID matchId) {
+        reveals.cancel(principal.userId(), matchId);
+        return match(principal, matchId);
+    }
+
+    @PostMapping("/matches/{matchId}/reveal/hide")
+    public MatchView hideReveal(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID matchId) {
+        reveals.hide(principal.userId(), matchId);
+        return match(principal, matchId);
+    }
+
     private PublicProfileView masked(UUID viewer, PublicProfileView profile) {
         return profile == null ? null : profile.withUserId(handles.toHandle(viewer, profile.userId()));
     }
@@ -334,10 +387,9 @@ public class MatchmakingController {
         return new Page<>(page.items().stream().map(p -> masked(viewer, p)).toList(), page.nextCursor());
     }
 
-    /** A live match reveals the other member; anything else keeps the handle. */
+    /** A match keeps the handle too: matching reveals neither photos nor identity. */
     private MatchView masked(UUID viewer, MatchView match) {
-        if (match == null || match.other() == null || "MATCHED".equals(match.status())) return match;
         return new MatchView(match.id(), match.status(), masked(viewer, match.other()),
-                match.matchedAt(), match.closedAt(), match.conversationId());
+                match.matchedAt(), match.closedAt(), match.conversationId(), match.reveal());
     }
 }

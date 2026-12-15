@@ -14,7 +14,6 @@ import {
 import {
   ScrollView,
   StyleSheet,
-  TextInput,
   View,
 } from "react-native";
 import { ThemedText } from "@/components/themed-text";
@@ -26,7 +25,6 @@ import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { profileChoices } from "../types/matchmaking-options";
 import type {
-  MatchmakingPhotoList,
   MatchmakingProfile,
   MatchmakingProfileRequest,
   MatchmakingReferenceData,
@@ -43,14 +41,16 @@ import {
 } from "./matchmaking-ui";
 import { confirmCountryMove } from "@/features/communities/utils/confirm-country-move";
 import { MatchmakingPhotoManager } from "./photo-manager";
-import { PrivacyNote, ToggleCard } from "./wizard-ui";
+import { useProfileGallery } from "../hooks/use-profile-gallery";
+import { AvatarPicker } from "./avatar-picker";
+import { DatingBioField } from "./dating-bio-field";
+import { PrivacyToggles } from "./privacy-toggles";
 
 export function useSharedProfileForm() {
   const { apiClient, session, updateProfile } = useSession();
   const api = useMemo(() => createProfileApi(apiClient), [apiClient]);
   const [catalog, setCatalog] = useState<ProfileCompatibility | null>(null);
   const [form, setForm] = useState<SharedProfileDraft>(() => ({
-    bio: session?.profile?.bio ?? "",
     city: session?.profile?.city ?? "",
     currentCountryId: session?.profile?.currentCountryId ?? null,
     interestIds: [],
@@ -121,7 +121,6 @@ export function useSharedProfileForm() {
       )
         return false;
       await updateProfile({
-        bio: form.bio,
         city: form.city,
         ...(form.currentCountryId
           ? { currentCountryId: form.currentCountryId }
@@ -206,7 +205,7 @@ export function SharedProfileFields({
 }: {
   state: ReturnType<typeof useSharedProfileForm>;
   references: MatchmakingReferenceData;
-  group?: "about" | "compatibility" | "location";
+  group?: "compatibility" | "location";
   compact?: boolean;
   framed?: boolean;
 }) {
@@ -232,22 +231,6 @@ export function SharedProfileFields({
             />
           ) : null}
         </>
-      ) : null}
-      {!group || group === "about" ? (
-        <Section
-          title="About you"
-          hint="This is your existing Diasporum biography. Changes also appear on your general profile."
-          compact={compact}
-          framed={framed}
-        >
-          <FormInput
-            label="About me"
-            value={form.bio}
-            multiline
-            maxLength={800}
-            onChangeText={(bio) => change({ bio })}
-          />
-        </Section>
       ) : null}
       {(!group || group === "compatibility") && catalog ? (
         <Section
@@ -355,9 +338,12 @@ export function profileRequestFrom(
     longDistanceRelationship: profile?.longDistanceRelationship ?? null,
     religionImportance: profile?.religionImportance ?? null,
     willingToRelocate: profile?.willingToRelocate ?? null,
-    blurPhotosUntilMatch: profile?.blurPhotosUntilMatch ?? false,
-    hideNameUntilMatch: profile?.hideNameUntilMatch ?? false,
+    photosPublic: profile?.photosPublic ?? false,
+    showRealName: profile?.showRealName ?? false,
+    showCity: profile?.showCity ?? true,
     anonymousAlias: profile?.anonymousAlias ?? "Diasporum member",
+    avatarKey: profile?.avatarKey ?? null,
+    bio: profile?.bio ?? null,
     status:
       profile?.status === "ACTIVE" || profile?.status === "PAUSED"
         ? profile.status
@@ -365,65 +351,23 @@ export function profileRequestFrom(
   };
 }
 
-type EditTab = "bio" | "details" | "photos" | "lifestyle" | "privacy";
-
-const EDIT_TABS: {
-  key: EditTab;
+const EDIT_TABS = [
+  { key: "identity", label: "Identity", icon: "happy-outline" },
+  { key: "photos", label: "Photos", icon: "images-outline" },
+  { key: "privacy", label: "Privacy", icon: "eye-outline" },
+  { key: "details", label: "Details", icon: "person-outline" },
+  { key: "lifestyle", label: "Lifestyle", icon: "git-branch-outline" },
+] as const satisfies {
+  key: string;
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
-}[] = [
-  { key: "bio", label: "Bio", icon: "reader" },
-  { key: "details", label: "Details", icon: "person-outline" },
-  { key: "photos", label: "Photos", icon: "images-outline" },
-  { key: "lifestyle", label: "Lifestyle", icon: "git-branch-outline" },
-  { key: "privacy", label: "Privacy", icon: "eye-outline" },
-];
+}[];
 
-function BioField({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  const theme = useTheme();
-  return (
-    <View style={styles.bioField}>
-      <ThemedText
-        type="small"
-        themeColor="textSecondary"
-        style={styles.bioLabel}
-      >
-        Bio
-      </ThemedText>
-      <View
-        style={[
-          styles.bioInputWrap,
-          { backgroundColor: theme.background, borderColor: theme.border },
-        ]}
-      >
-        <TextInput
-          value={value}
-          onChangeText={onChange}
-          multiline
-          maxLength={800}
-          textAlignVertical="top"
-          placeholder="Tell others about yourself..."
-          placeholderTextColor={theme.textSecondary}
-          accessibilityLabel="Bio"
-          style={[styles.bioInput, { color: theme.text }]}
-        />
-        <ThemedText
-          type="small"
-          themeColor="textSecondary"
-          style={styles.bioCounter}
-        >
-          {`${value.length}/800`}
-        </ThemedText>
-      </View>
-    </View>
-  );
-}
+export type EditTab = (typeof EDIT_TABS)[number]["key"];
+
+/** The tab a link asked for, e.g. "photos" from a photo swap. */
+export const editTab = (value: string | undefined): EditTab =>
+  EDIT_TABS.find((tab) => tab.key === value)?.key ?? "identity";
 
 export function ProfileForm({
   profile,
@@ -431,6 +375,7 @@ export function ProfileForm({
   status,
   saving,
   submitLabel,
+  initialTab = "identity",
   onSubmit,
 }: {
   profile: MatchmakingProfile | null;
@@ -438,6 +383,7 @@ export function ProfileForm({
   status: Extract<MatchmakingStatus, "DRAFT" | "ACTIVE" | "PAUSED">;
   saving: boolean;
   submitLabel: string;
+  initialTab?: EditTab;
   onSubmit: (request: MatchmakingProfileRequest) => void;
 }) {
   const theme = useTheme();
@@ -448,15 +394,16 @@ export function ProfileForm({
   const [height, setHeight] = useState(form.heightCm?.toString() ?? "");
   const shared = useSharedProfileForm();
   const [error, setError] = useState<string | null>(null);
-  const [gallery, setGallery] = useState<MatchmakingPhotoList>({
-    photos: profile?.photos ?? [],
-    maxPhotos: profile?.maxProfilePhotos ?? 6,
-  });
-  const [tab, setTab] = useState<EditTab>("bio");
+  const { gallery, setGallery, hasPhoto } = useProfileGallery(
+    profile,
+    references,
+  );
+  const [tab, setTab] = useState<EditTab>(initialTab);
 
   const completion = useMemo(() => {
     const checks = [
-      Boolean(shared.form.bio.trim()),
+      Boolean(form.bio?.trim()),
+      Boolean(form.avatarKey),
       Boolean(form.genderKey),
       Boolean(form.anonymousAlias.trim()),
       Boolean(form.nationalityCountryId),
@@ -471,14 +418,14 @@ export function ProfileForm({
       Boolean(form.smoking),
       Boolean(form.drinking),
       Boolean(form.activityLevel),
-      gallery.photos.length > 0,
+      hasPhoto,
       Boolean(shared.form.currentCountryId),
       Boolean(shared.form.city.trim()),
       shared.form.interestIds.length > 0,
       shared.form.languageIds.length > 0,
     ];
     return Math.round((checks.filter(Boolean).length / checks.length) * 100);
-  }, [form, gallery.photos.length, height, shared.form]);
+  }, [form, hasPhoto, height, shared.form]);
   const filledSegments = Math.round(completion / 20);
 
   const set = (
@@ -496,7 +443,7 @@ export function ProfileForm({
     const parsedHeight = height.trim() ? Number(height) : null;
     if (!form.genderKey || !form.anonymousAlias.trim()) {
       setError("Gender and a nickname are required.");
-      setTab("details");
+      setTab(form.genderKey ? "identity" : "details");
       return;
     }
     if (
@@ -515,6 +462,8 @@ export function ProfileForm({
       ...form,
       anonymousAlias: form.anonymousAlias.trim(),
       occupation: form.occupation?.trim() || null,
+      bio: form.bio?.trim() || null,
+      photosPublic: form.photosPublic && hasPhoto,
       heightCm: parsedHeight,
       status,
     });
@@ -568,40 +517,51 @@ export function ProfileForm({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {tab === "bio" ? (
-          <Section
-            title="About You"
-            hint="This is your existing Diasporum biography. Changes also appear on your general profile."
-            compact
-            framed
-          >
-            <BioField
-              value={shared.form.bio}
-              onChange={(bio) => shared.change({ bio })}
-            />
-          </Section>
-        ) : null}
-
-        {tab === "details" ? (
+        {tab === "identity" ? (
           <>
             <Section
-              title="Identity"
-              hint="Only the privacy-approved name and photos are shown to candidates."
+              title="Nickname and bio"
+              hint="Pick a nickname that does not give away who you are."
               compact
               framed
             >
-              <ChoiceChips
-                label="Gender"
-                choices={references.genders}
-                value={form.genderKey}
-                onChange={single("genderKey")}
-                required
-              />
               <FormInput
                 label="Nickname"
                 value={form.anonymousAlias}
                 maxLength={80}
                 onChangeText={(value) => set("anonymousAlias", value)}
+                required
+              />
+              <DatingBioField
+                value={form.bio}
+                onChange={(value) => set("bio", value)}
+              />
+            </Section>
+            <Section
+              title="Your avatar"
+              hint="Shown instead of a photo while your photos are private."
+              compact
+              framed
+            >
+              <AvatarPicker
+                avatars={references.avatars ?? []}
+                value={form.avatarKey}
+                genderKey={form.genderKey}
+                onChange={(key) => set("avatarKey", key)}
+                disabled={saving}
+              />
+            </Section>
+          </>
+        ) : null}
+
+        {tab === "details" ? (
+          <>
+            <Section title="You" compact framed>
+              <ChoiceChips
+                label="Gender"
+                choices={references.genders}
+                value={form.genderKey}
+                onChange={single("genderKey")}
                 required
               />
             </Section>
@@ -730,14 +690,17 @@ export function ProfileForm({
 
         {tab === "photos" ? (
           <Section
-            title="Your Photos"
-            hint="The primary photo leads your profile. Blurred versions are generated on Diasporum's servers — originals stay private until a match."
+            title="Your photos and videos"
+            hint={
+              form.photosPublic && hasPhoto
+                ? "Everyone who sees your profile sees these."
+                : "Private: only matches you swap photos with see these."
+            }
             compact
             framed
           >
             <MatchmakingPhotoManager
-              photos={gallery.photos}
-              maxPhotos={gallery.maxPhotos}
+              gallery={gallery}
               onChange={setGallery}
               disabled={saving}
             />
@@ -784,28 +747,15 @@ export function ProfileForm({
         {tab === "privacy" ? (
           <Section
             title="Privacy"
-            hint="You control what candidates see before a mutual match."
+            hint="What everyone in Dating can see about you."
             compact
             framed
           >
-            <ToggleCard
-              icon="contrast"
-              label="Blur my photos until matching"
-              hint="Candidates see a blurred version of your photos until you both like each other."
-              value={form.blurPhotosUntilMatch}
-              onChange={(value) => set("blurPhotosUntilMatch", value)}
+            <PrivacyToggles
+              value={form}
+              hasPhoto={hasPhoto}
+              onChange={set}
             />
-            <ToggleCard
-              icon="eye-off"
-              label="Hide my name until matching"
-              hint="Candidates see your nickname instead of your name until you match."
-              value={form.hideNameUntilMatch}
-              onChange={(value) => set("hideNameUntilMatch", value)}
-            />
-            <PrivacyNote>
-              When you like someone, they can see your primary photo. Your other
-              photos and hidden name stay private until you match.
-            </PrivacyNote>
           </Section>
         ) : null}
 
@@ -850,25 +800,6 @@ const styles = StyleSheet.create({
     padding: Spacing.three,
     paddingBottom: Spacing.four,
     gap: Spacing.three,
-  },
-  bioField: { gap: Spacing.two },
-  bioLabel: { fontWeight: "600" },
-  bioInputWrap: {
-    minHeight: 230,
-    borderWidth: 1,
-    borderRadius: BorderRadius.lg,
-  },
-  bioInput: {
-    minHeight: 228,
-    padding: Spacing.three,
-    paddingBottom: 44,
-    fontSize: 16,
-    lineHeight: 24,
-  },
-  bioCounter: {
-    position: "absolute",
-    right: Spacing.three,
-    bottom: Spacing.two,
   },
   footer: {
     padding: Spacing.three,
