@@ -146,22 +146,36 @@ public class TaxonomyService {
 
     public List<CommunityView> communities(Boolean active, UUID originCountryId,
             String search, int page, int size) {
+        return communities(active, originCountryId, null, search, page, size);
+    }
+
+    /** Catalogue page; `destinationCountryId` narrows it to the communities living in that country. */
+    public List<CommunityView> communities(Boolean active, UUID originCountryId, UUID destinationCountryId,
+            String search, int page, int size) {
         return jdbc.query("SELECT id,name,slug,origin_country_id,destination_country_id,"
                         + " description,is_active FROM communities"
                         + " WHERE (CAST(? AS boolean) IS NULL OR is_active=?) AND (CAST(? AS uuid) IS NULL OR origin_country_id=?)"
+                        + " AND (CAST(? AS uuid) IS NULL OR destination_country_id=?)"
                         + " AND (CAST(? AS text) IS NULL OR name ILIKE ? OR slug ILIKE ?)"
                         + " ORDER BY name LIMIT ? OFFSET ?",
                 (rs, i) -> community(rs), active, active, originCountryId,
-                originCountryId, search, "%" + nn(search) + "%", "%" + nn(search) + "%",
+                originCountryId, destinationCountryId, destinationCountryId,
+                search, "%" + nn(search) + "%", "%" + nn(search) + "%",
                 size, page * size);
     }
 
     public int countCommunities(Boolean active, UUID originCountryId, String search) {
+        return countCommunities(active, originCountryId, null, search);
+    }
+
+    public int countCommunities(Boolean active, UUID originCountryId, UUID destinationCountryId, String search) {
         return jdbc.queryForObject(
                 "SELECT count(*) FROM communities WHERE (CAST(? AS boolean) IS NULL OR is_active=?)"
                         + " AND (CAST(? AS uuid) IS NULL OR origin_country_id=?)"
+                        + " AND (CAST(? AS uuid) IS NULL OR destination_country_id=?)"
                         + " AND (CAST(? AS text) IS NULL OR name ILIKE ? OR slug ILIKE ?)",
                 Integer.class, active, active, originCountryId, originCountryId,
+                destinationCountryId, destinationCountryId,
                 search, "%" + nn(search) + "%", "%" + nn(search) + "%");
     }
 

@@ -62,9 +62,10 @@ export default function BrowseScreen() {
   const {
     market, markets, selectMarket, loading: marketLoading, error: marketError, reload: reloadMarkets,
   } = useMarket();
-  // Community picker: defaults to the buyer's home community; null = "All communities" (no filter).
+  // Community picker: follows the country picker (the communities living in that country, the buyer's
+  // home community by default); null = "All communities" (no filter).
   const { choices: communityChoices, selectedId: selectedCommunityId, selected: selectedCommunity, selectCommunity } =
-    useShopCommunity();
+    useShopCommunity(market?.countryId ?? null);
   const communityId = communityFilterParam(selectedCommunityId);
   const { width } = useWindowDimensions();
   const cardWidth = (width - Spacing.three * 2 - 12) / 2;

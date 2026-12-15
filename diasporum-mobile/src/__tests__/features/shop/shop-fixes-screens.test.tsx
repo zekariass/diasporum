@@ -42,7 +42,17 @@ jest.mock("expo-router", () => {
   };
 });
 jest.mock("@/core/session/session-provider", () => {
-  const session = { me: { id: "me" }, activeCommunityId: "community-1", profile: { currentCountryId: "gb", displayName: "Sara T." } };
+  const session = {
+    me: { id: "me" },
+    activeCommunityId: "community-1",
+    memberships: [{ communityId: "community-1", status: "ACTIVE" }],
+    access: {
+      defaultCommunityId: "community-1",
+      communities: [{ communityId: "community-1", communityName: "Ethiopians in UK", accessType: "DEFAULT",
+        originCountryId: "et", destinationCountryId: "gb", modules: {} }],
+    },
+    profile: { currentCountryId: "gb", displayName: "Sara T." },
+  };
   return { useSession: () => ({ apiClient: mockClient, session }) };
 });
 jest.mock("@/features/shop/services/payment-session", () => ({ openOrderPayment: jest.fn() }));
@@ -196,7 +206,7 @@ describe("Shop browse stale responses", () => {
 
     // The first search is for the default community (community-1) and never resolves; switching the
     // community picker to "All communities" starts a fresh one that does.
-    await fireEvent.press(await screen.findByLabelText("Community: Your community. Change community"));
+    await fireEvent.press(await screen.findByLabelText("Community: Ethiopians in UK. Change community"));
     await fireEvent.press(screen.getByLabelText("All communities"));
     expect(await screen.findByText("Community jacket")).toBeTruthy();
 

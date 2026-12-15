@@ -10,6 +10,7 @@ import * as SecureStore from "expo-secure-store";
 import BrowseScreen from "@/features/shop/screens/browse-screen";
 import { resetChosenMarketForTests } from "@/features/shop/services/market-preference";
 import { resetChosenCommunityForTests } from "@/features/shop/services/community-preference";
+import { resetCountryCommunitiesForTests } from "@/features/shop/hooks/use-country-communities";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), canGoBack: jest.fn(() => true) };
 const mockClient = { get: jest.fn(), post: jest.fn(), put: jest.fn(), patch: jest.fn(), delete: jest.fn() };
@@ -50,18 +51,19 @@ const market = (countryId: string, countryName: string, iso2: string, flagEmoji:
 const US = market("us", "United States", "US", "🇺🇸", "USD");
 const GB = market("gb", "United Kingdom", "GB", "🇬🇧", "GBP");
 const KE = market("ke", "Kenya", "KE", "🇰🇪", "KES");
+const CA = market("ca", "Canada", "CA", "🇨🇦", "CAD");
 const CARD = {
   id: "p1", shopId: "s1", shopName: "Tsion Crafts", name: "Habesha kemis", brand: null, condition: "NEW",
   imageMediaId: null, imageUrl: null, price: gbp(8500), compareAtPrice: null, variantSummary: null,
   favouriteCount: 0, favourited: false, available: true, publishedAt: "2026-01-01T00:00:00Z",
 };
 
-const ctx = (communityId: string, communityName: string) => ({
-  communityId, communityName, accessType: "DEFAULT", originCountryId: "et", destinationCountryId: "us", modules: {},
+const ctx = (communityId: string, communityName: string, destinationCountryId = "us") => ({
+  communityId, communityName, accessType: "DEFAULT", originCountryId: "et", destinationCountryId, modules: {},
 });
 const member = (communityId: string) => ({ communityId, status: "ACTIVE" });
 const sessionWith = (over: {
-  country?: string; home?: string | null; active?: string | null; communities?: [string, string][];
+  country?: string; home?: string | null; active?: string | null; communities?: [string, string, string?][];
 }) => ({
   me: { id: "me" },
   profile: { currentCountryId: over.country ?? "us", displayName: "Sara T." },
@@ -70,12 +72,14 @@ const sessionWith = (over: {
   access: {
     defaultCommunityId: over.home ?? null,
     activeCommunityId: over.active ?? null,
-    communities: (over.communities ?? []).map(([id, name]) => ctx(id, name)),
+    communities: (over.communities ?? []).map(([id, name, destination]) => ctx(id, name, destination)),
   },
 });
 const COMMUNITIES: [string, string][] = [["c-other", "Eritreans in US"], ["c-home", "Ethiopians in US"]];
 
-let markets: unknown[] = [US, GB, KE];
+let markets: unknown[] = [US, GB, KE, CA];
+/** What the community catalogue returns for a destination country. */
+let catalogue: Record<string, { id: string; name: string; originCountryId: string; destinationCountryId: string }[]> = {};
 let searchResult: { items: unknown[]; nextCursor: string | null } = { items: [CARD], nextCursor: null };
 
 const searchUrls = () => mockClient.get.mock.calls.map(([url]) => url as string)
@@ -94,9 +98,11 @@ beforeEach(() => {
   jest.clearAllMocks();
   resetChosenMarketForTests();
   resetChosenCommunityForTests();
+  resetCountryCommunitiesForTests();
   for (const key of Object.keys(mockStore)) delete mockStore[key];
   mockDrawer = null;
-  markets = [US, GB, KE];
+  markets = [US, GB, KE, CA];
+  catalogue = {};
   searchResult = { items: [CARD], nextCursor: null };
   mockSession = sessionWith({ home: "c-home", active: "c-other", communities: COMMUNITIES });
   mockClient.get.mockImplementation((url: string) => {
@@ -104,6 +110,10 @@ beforeEach(() => {
     if (url.startsWith("/api/v1/shop/categories")) return Promise.resolve([{ id: "cat-1", name: "Clothing" }]);
     if (url.startsWith("/api/v1/shop/products?")) return Promise.resolve(searchResult);
     if (url.startsWith("/api/v1/shop/me/cart/count")) return Promise.resolve({ count: 0 });
+    if (url.startsWith("/api/v1/taxonomy/communities?")) {
+      const destination = new URLSearchParams(url.split("?")[1]).get("destinationCountryId") ?? "";
+      return Promise.resolve({ items: catalogue[destination] ?? [], total: 0, page: 0, size: 100 });
+    }
     return Promise.resolve({ items: [], messages: 0 });
   });
   mockClient.post.mockResolvedValue({});
@@ -155,6 +165,9 @@ describe("Shop home pickers: defaults", () => {
     await screen.findByText("Habesha kemis");
     expect(screen.getByLabelText("Shopping in Kenya. Change country")).toBeTruthy();
     expect(screen.getByText("For sale in Kenya")).toBeTruthy();
+    // The buyer's communities live in the US, so in Kenya the community card starts on all.
+    expect(screen.getByLabelText("Community: all communities. Change community")).toBeTruthy();
+    expect(lastSearch()).not.toContain("communityId");
   });
 });
 
@@ -176,18 +189,18 @@ describe("Shop home pickers: community choice", () => {
     await fireEvent.press(screen.getByLabelText("Community: Ethiopians in US. Change community"));
     await fireEvent.press(screen.getByLabelText("Eritreans in US"));
     await waitFor(() => expect(lastSearch()).toContain("communityId=c-other"));
-    expect(SecureStore.setItemAsync).toHaveBeenCalledWith("dsp_shop_community", "c-other");
+    expect(SecureStore.setItemAsync).toHaveBeenCalledWith("dsp_shop_community_us", "c-other");
     expect(screen.getByText("From shops linked to Eritreans in US")).toBeTruthy();
 
     await fireEvent.press(screen.getByLabelText("Community: Eritreans in US. Change community"));
     await fireEvent.press(screen.getByLabelText("All communities"));
     await waitFor(() => expect(lastSearch()).not.toContain("communityId"));
-    expect(SecureStore.setItemAsync).toHaveBeenCalledWith("dsp_shop_community", "__all__");
+    expect(SecureStore.setItemAsync).toHaveBeenCalledWith("dsp_shop_community_us", "__all__");
     expect(screen.queryByText(/From shops linked to/)).toBeNull();
   });
 
   it("starts on a remembered choice, including an explicit 'All communities'", async () => {
-    mockStore.dsp_shop_community = "__all__";
+    mockStore.dsp_shop_community_us = "__all__";
     await mount();
     await screen.findByText("Habesha kemis");
     await waitFor(() => expect(screen.getByLabelText("Community: all communities. Change community")).toBeTruthy());
@@ -195,7 +208,7 @@ describe("Shop home pickers: community choice", () => {
   });
 
   it("ignores a remembered community the user no longer belongs to", async () => {
-    mockStore.dsp_shop_community = "c-gone";
+    mockStore.dsp_shop_community_us = "c-gone";
     await mount();
     await screen.findByText("Habesha kemis");
     expect(screen.getByLabelText("Community: Ethiopians in US. Change community")).toBeTruthy();
@@ -210,6 +223,94 @@ describe("Shop home pickers: community choice", () => {
     await fireEvent.press(screen.getByLabelText("🇰🇪 Kenya"));
     await waitFor(() => expect(lastSearch()).toContain("marketCountryId=ke"));
     expect(screen.getByText("For sale in Kenya")).toBeTruthy();
+  });
+});
+
+describe("Shop home pickers: the community follows the country", () => {
+  const eth = (id: string, name: string, destinationCountryId: string, originCountryId = "et") =>
+    ({ id, name, originCountryId, destinationCountryId });
+  const switchCountry = async (from: string, to: string) => {
+    await fireEvent.press(screen.getByLabelText(`Shopping in ${from}. Change country`));
+    await fireEvent.press(screen.getByLabelText(to));
+  };
+
+  it("moves to the community the buyer belongs to in the new country", async () => {
+    mockSession = sessionWith({
+      home: "c-home", active: "c-home",
+      communities: [["c-home", "Ethiopians in US"], ["c-gb", "Ethiopians in UK", "gb"]],
+    });
+    await mount();
+    await screen.findByText("Habesha kemis");
+    expect(screen.getByLabelText("Community: Ethiopians in US. Change community")).toBeTruthy();
+
+    await switchCountry("the United States", "🇬🇧 United Kingdom");
+    await waitFor(() => expect(lastSearch()).toContain("marketCountryId=gb"));
+    expect(screen.getByLabelText("Community: Ethiopians in UK. Change community")).toBeTruthy();
+    expect(lastSearch()).toContain("communityId=c-gb");
+    expect(lastSearch()).not.toContain("communityId=c-home");
+  });
+
+  it("never keeps the old country's community: Canada starts on all communities", async () => {
+    catalogue = { ca: [eth("ca-chn", "Chinese in Canada", "ca", "cn"), eth("ca-eth", "Ethiopians in Canada", "ca")] };
+    await mount();
+    await screen.findByText("Habesha kemis");
+    expect(lastSearch()).toContain("communityId=c-home");
+
+    await switchCountry("the United States", "🇨🇦 Canada");
+    await waitFor(() => expect(lastSearch()).toContain("marketCountryId=ca"));
+    expect(screen.getByLabelText("Community: all communities. Change community")).toBeTruthy();
+    expect(screen.queryByText("Ethiopians in US")).toBeNull();
+    expect(lastSearch()).not.toContain("communityId");
+    expect(searchUrls().filter((url) => url.includes("marketCountryId=ca"))
+      .every((url) => !url.includes("communityId"))).toBe(true);
+  });
+
+  it("lists the new country's communities, the buyer's own origin first, and filters by the one picked", async () => {
+    catalogue = { ca: [eth("ca-chn", "Chinese in Canada", "ca", "cn"), eth("ca-eth", "Ethiopians in Canada", "ca")] };
+    await mount();
+    await screen.findByText("Habesha kemis");
+    await switchCountry("the United States", "🇨🇦 Canada");
+    await waitFor(() => expect(lastSearch()).toContain("marketCountryId=ca"));
+
+    await fireEvent.press(screen.getByLabelText("Community: all communities. Change community"));
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(3));
+    expect(screen.getAllByRole("radio").map((row) => row.props.accessibilityLabel))
+      .toEqual(["All communities", "Ethiopians in Canada", "Chinese in Canada"]);
+    expect(screen.getByText("Every shop that sells in Canada")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Ethiopians in Canada"));
+    await waitFor(() => expect(lastSearch()).toContain("communityId=ca-eth"));
+    expect(SecureStore.setItemAsync).toHaveBeenCalledWith("dsp_shop_community_ca", "ca-eth");
+  });
+
+  it("remembers the community per country, so going back restores the home community", async () => {
+    catalogue = { ca: [eth("ca-eth", "Ethiopians in Canada", "ca")] };
+    await mount();
+    await screen.findByText("Habesha kemis");
+    await switchCountry("the United States", "🇨🇦 Canada");
+    await waitFor(() => expect(lastSearch()).toContain("marketCountryId=ca"));
+    await fireEvent.press(screen.getByLabelText("Community: all communities. Change community"));
+    await fireEvent.press(await screen.findByLabelText("Ethiopians in Canada"));
+    await waitFor(() => expect(lastSearch()).toContain("communityId=ca-eth"));
+
+    await switchCountry("Canada", "🇺🇸 United States");
+    await waitFor(() => expect(lastSearch()).toContain("marketCountryId=us"));
+    expect(screen.getByLabelText("Community: Ethiopians in US. Change community")).toBeTruthy();
+    expect(lastSearch()).toContain("communityId=c-home");
+  });
+
+  it("still works when the community catalogue can't be reached", async () => {
+    mockClient.get.mockImplementation((url: string) => {
+      if (url === "/api/v1/shop/markets") return Promise.resolve(markets);
+      if (url.startsWith("/api/v1/taxonomy/communities?")) return Promise.reject(new Error("offline"));
+      if (url.startsWith("/api/v1/shop/products?")) return Promise.resolve(searchResult);
+      return Promise.resolve({ items: [], count: 0 });
+    });
+    await mount();
+    await screen.findByText("Habesha kemis");
+    await switchCountry("the United States", "🇨🇦 Canada");
+    await waitFor(() => expect(lastSearch()).toContain("marketCountryId=ca"));
+    expect(screen.getByLabelText("Community: all communities. Change community")).toBeTruthy();
   });
 });
 

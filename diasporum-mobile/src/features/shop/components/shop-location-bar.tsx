@@ -101,15 +101,20 @@ export function ShopLocationBar({
   );
   const communityOptions = useMemo<OptionSheetOption[]>(
     () => [
-      { id: ALL_COMMUNITIES, label: "All communities", sublabel: "Items from every shop", icon: "globe-outline" },
+      {
+        id: ALL_COMMUNITIES,
+        label: "All communities",
+        sublabel: `Every shop that sells in ${countryInSentence(market.countryName, market.iso2)}`,
+        icon: "globe-outline",
+      },
       ...communities.map((c) => ({
         id: c.id,
         label: c.name,
-        sublabel: c.home ? "Your home community" : undefined,
+        sublabel: c.home ? "Your home community" : c.joined ? "Joined" : undefined,
         icon: (c.home ? "home-outline" : "people-outline") as OptionSheetOption["icon"],
       })),
     ],
-    [communities],
+    [communities, market.countryName, market.iso2],
   );
   const selected = communities.find((c) => c.id === selectedCommunityId) ?? null;
 

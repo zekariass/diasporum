@@ -44,6 +44,8 @@ export function createTaxonomyApi(client: ApiClient) {
 
     communities(params: {
       originCountryId?: string;
+      /** Only communities living in this country (e.g. "Ethiopians in Canada" for Canada). */
+      destinationCountryId?: string;
       search?: string;
       active?: boolean;
       page?: number;
@@ -52,6 +54,7 @@ export function createTaxonomyApi(client: ApiClient) {
       const q = new URLSearchParams();
       if (params.active !== undefined) q.set('active', String(params.active));
       if (params.originCountryId) q.set('originCountryId', params.originCountryId);
+      if (params.destinationCountryId) q.set('destinationCountryId', params.destinationCountryId);
       if (params.search) q.set('search', params.search);
       q.set('page', String(params.page ?? 0));
       q.set('size', String(params.size ?? 100));

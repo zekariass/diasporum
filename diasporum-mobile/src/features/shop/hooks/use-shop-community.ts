@@ -1,34 +1,45 @@
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useJoinedCommunities } from "@/features/communities/hooks/use-joined-communities";
 import {
   ALL_COMMUNITIES,
-  getChosenCommunity,
+  getChosenCommunities,
+  loadChosenCommunity,
   setChosenCommunity,
   subscribeChosenCommunity,
 } from "../services/community-preference";
 import { buildCommunityChoices, pickCommunity } from "../utils/browse-community";
+import { useCountryCommunities } from "./use-country-communities";
 
 /**
- * The community the Shop home is filtered by. Defaults to the buyer's home community (else the one
- * they are browsing, else "All communities"); a choice made with `selectCommunity` is remembered on
- * the device. `selectedId` null means "All communities".
+ * The community the Shop home is filtered by, for the country being shopped in — it follows the
+ * country picker. Offers the communities living in that country (the buyer's own first); defaults to
+ * their home community there (else the one they are browsing, another they joined, else "All
+ * communities"). A choice made with `selectCommunity` is remembered on the device for that country.
+ * `selectedId` null means "All communities".
  */
-export function useShopCommunity() {
-  const { communities, defaultCommunityId, activeCommunityId } = useJoinedCommunities();
-  const saved = useSyncExternalStore(subscribeChosenCommunity, getChosenCommunity, getChosenCommunity);
+export function useShopCommunity(countryId: string | null) {
+  const { communities: joined, defaultCommunityId, activeCommunityId } = useJoinedCommunities();
+  const { communities: catalogue, loading } = useCountryCommunities(countryId);
+  const saved = useSyncExternalStore(subscribeChosenCommunity, getChosenCommunities, getChosenCommunities);
+  useEffect(() => {
+    if (countryId) loadChosenCommunity(countryId);
+  }, [countryId]);
+  const savedHere = countryId ? saved[countryId] ?? null : null;
   const choices = useMemo(
-    () => buildCommunityChoices(communities, defaultCommunityId, activeCommunityId),
-    [communities, defaultCommunityId, activeCommunityId],
+    () => buildCommunityChoices({ countryId, joined, catalogue, homeId: defaultCommunityId }),
+    [countryId, joined, catalogue, defaultCommunityId],
   );
   const selectedId = useMemo(
-    () => pickCommunity(choices, saved, ALL_COMMUNITIES, defaultCommunityId, activeCommunityId),
-    [choices, saved, defaultCommunityId, activeCommunityId],
+    () => pickCommunity(choices, savedHere, ALL_COMMUNITIES, defaultCommunityId, activeCommunityId),
+    [choices, savedHere, defaultCommunityId, activeCommunityId],
   );
   const selected = useMemo(() => choices.find((c) => c.id === selectedId) ?? null, [choices, selectedId]);
   const selectCommunity = useCallback(
-    (id: string | null) => setChosenCommunity(id ?? ALL_COMMUNITIES),
-    [],
+    (id: string | null) => {
+      if (countryId) setChosenCommunity(countryId, id ?? ALL_COMMUNITIES);
+    },
+    [countryId],
   );
-  return { choices, selectedId, selected, selectCommunity };
+  return { choices, selectedId, selected, selectCommunity, loading };
 }

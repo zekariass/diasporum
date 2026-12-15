@@ -75,12 +75,13 @@ public class TaxonomyController {
     public Map<String, Object> communities(
             @RequestParam(required = false) Boolean active,
             @RequestParam(required = false) UUID originCountryId,
+            @RequestParam(required = false) UUID destinationCountryId,
             @RequestParam(required = false) String search,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size) {
         size = clamp(size, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
-        return page(service.communities(active, originCountryId, search, page, size),
-                service.countCommunities(active, originCountryId, search), page, size);
+        return page(service.communities(active, originCountryId, destinationCountryId, search, page, size),
+                service.countCommunities(active, originCountryId, destinationCountryId, search), page, size);
     }
 
     @GetMapping("/communities/{id}")

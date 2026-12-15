@@ -156,6 +156,20 @@ class TaxonomyIntegrationTest {
                                 api.findCountryByIso2("PT").orElseThrow().id().toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].slug").value("pt-in-de"));
+        // The destination filter is what the Shop's community picker uses for the chosen country.
+        mvc.perform(get("/api/v1/taxonomy/communities")
+                        .with(authentication(new UsernamePasswordAuthenticationToken(new DiasporumUserPrincipal(uid, UUID.randomUUID(), "test@test.com", List.of()), null, List.of())))
+                        .param("destinationCountryId",
+                                api.findCountryByIso2("PT").orElseThrow().id().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].slug").value("pt-in-de"));
+        mvc.perform(get("/api/v1/taxonomy/communities")
+                        .with(authentication(new UsernamePasswordAuthenticationToken(new DiasporumUserPrincipal(uid, UUID.randomUUID(), "test@test.com", List.of()), null, List.of())))
+                        .param("destinationCountryId",
+                                api.findCountryByIso2("DE").orElseThrow().id().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(0));
         mvc.perform(get("/api/v1/taxonomy/interests")
                         .with(authentication(new UsernamePasswordAuthenticationToken(new DiasporumUserPrincipal(uid, UUID.randomUUID(), "test@test.com", List.of()), null, List.of())))
                         .param("category", "outdoors"))

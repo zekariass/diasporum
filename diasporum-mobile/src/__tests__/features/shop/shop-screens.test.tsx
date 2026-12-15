@@ -35,7 +35,17 @@ jest.mock("expo-router", () => {
   };
 });
 jest.mock("@/core/session/session-provider", () => {
-  const session = { me: { id: "me" }, activeCommunityId: "community-1", profile: { currentCountryId: "gb", displayName: "Sara T." } };
+  const session = {
+    me: { id: "me" },
+    activeCommunityId: "community-1",
+    memberships: [{ communityId: "community-1", status: "ACTIVE" }],
+    access: {
+      defaultCommunityId: "community-1",
+      communities: [{ communityId: "community-1", communityName: "Ethiopians in UK", accessType: "DEFAULT",
+        originCountryId: "et", destinationCountryId: "gb", modules: {} }],
+    },
+    profile: { currentCountryId: "gb", displayName: "Sara T." },
+  };
   return { useSession: () => ({ apiClient: mockClient, session }) };
 });
 jest.mock("@/features/shop/services/payment-session", () => ({ openOrderPayment: jest.fn() }));
@@ -129,9 +139,9 @@ describe("Shop discovery", () => {
     await screen.findByText("Habesha kemis");
     expect(mockClient.get).toHaveBeenCalledWith(
       expect.stringContaining("communityId=community-1"), { authenticated: true });
-    expect(screen.getByText("From shops linked to Your community")).toBeTruthy();
+    expect(screen.getByText("From shops linked to Ethiopians in UK")).toBeTruthy();
 
-    await fireEvent.press(screen.getByLabelText("Community: Your community. Change community"));
+    await fireEvent.press(screen.getByLabelText("Community: Ethiopians in UK. Change community"));
     mockClient.get.mockClear();
     await fireEvent.press(screen.getByLabelText("All communities"));
 
