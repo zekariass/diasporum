@@ -43,8 +43,17 @@ public class CatalogQueryService {
     static final Set<String> CONDITIONS = Set.of("NEW", "LIKE_NEW", "USED_GOOD", "USED_FAIR", "REFURBISHED", "OTHER");
     static final Set<String> SORTS = Set.of("RELEVANCE", "NEWEST", "PRICE_ASC", "PRICE_DESC", "POPULAR");
 
+    /**
+     * The account behind a seller is still in good standing: the individual owner's user account is
+     * ACTIVE (not suspended, pending deletion or deleted), or the owning Business Account is ACTIVE.
+     * {@code marketplace_sellers.status} is moderation state and is not changed when an account is
+     * restricted, so every buyer-facing query must also apply this (alias {@code ms}).
+     */
+    static final String SELLER_ACCOUNT_ACTIVE = "(CASE WHEN ms.owner_user_id IS NOT NULL THEN EXISTS("
+            + "SELECT 1 FROM users su WHERE su.id=ms.owner_user_id AND su.account_status='ACTIVE' AND su.deleted_at IS NULL) "
+            + "ELSE EXISTS(SELECT 1 FROM business_accounts sba WHERE sba.id=ms.business_account_id AND sba.status='ACTIVE') END)";
     /** Visible, purchasable-catalogue predicate shared by search, wishlist and cart. */
-    static final String VISIBLE_SHOP = "s.status='ACTIVE' AND ms.status='ACTIVE'";
+    static final String VISIBLE_SHOP = "s.status='ACTIVE' AND ms.status='ACTIVE' AND " + SELLER_ACCOUNT_ACTIVE;
     static final String CATEGORY_TREE = "WITH RECURSIVE tree AS (SELECT id FROM product_categories WHERE id=? "
             + "UNION ALL SELECT c.id FROM product_categories c JOIN tree ON c.parent_id=tree.id) SELECT id FROM tree";
     static final String AVAILABLE_FOR_VARIANT = "(SELECT COALESCE(sum(GREATEST(ii.quantity_on_hand-COALESCE((SELECT sum(r.quantity) "
@@ -289,7 +298,7 @@ public class CatalogQueryService {
 
     private record ProductRow(UUID id, UUID shopId, UUID categoryId, String name, String slug, String description,
             String brand, String condition, Map<String, Object> attributes, String status, Instant publishedAt,
-            String shopStatus, String sellerStatus, UUID sellerId) {
+            String shopStatus, String sellerStatus, UUID sellerId, boolean sellerAccountActive) {
     }
 
     public ProductDetail product(UUID actor, UUID productId, UUID marketCountryId, String currencyCode) {
@@ -297,15 +306,17 @@ public class CatalogQueryService {
         String currency = markets.currency(market, currencyCode);
         ProductRow p = jdbc.query("SELECT p.id,p.shop_id,p.category_id,p.name,p.slug,p.description,p.brand,p.condition,"
                 + "p.attributes::text AS attrs,p.status,p.published_at,s.status AS shop_status,ms.status AS seller_status,"
-                + "s.seller_id FROM products p JOIN shops s ON s.id=p.shop_id JOIN marketplace_sellers ms ON ms.id=s.seller_id "
+                + "s.seller_id," + SELLER_ACCOUNT_ACTIVE + " AS seller_account_active FROM products p "
+                + "JOIN shops s ON s.id=p.shop_id JOIN marketplace_sellers ms ON ms.id=s.seller_id "
                 + "WHERE p.id=? AND p.deleted_at IS NULL", (rs, i) -> new ProductRow(rs.getObject("id", UUID.class),
                         rs.getObject("shop_id", UUID.class), rs.getObject("category_id", UUID.class), rs.getString("name"),
                         rs.getString("slug"), rs.getString("description"), rs.getString("brand"), rs.getString("condition"),
                         ShopSupport.map(rs.getString("attrs")), rs.getString("status"), instant(rs, "published_at"),
-                        rs.getString("shop_status"), rs.getString("seller_status"), rs.getObject("seller_id", UUID.class)),
+                        rs.getString("shop_status"), rs.getString("seller_status"), rs.getObject("seller_id", UUID.class),
+                        rs.getBoolean("seller_account_active")),
                 productId).stream().findFirst().orElseThrow(() -> notFound("PRODUCT_NOT_FOUND"));
         boolean publiclyVisible = ("PUBLISHED".equals(p.status()) || "OUT_OF_STOCK".equals(p.status()))
-                && "ACTIVE".equals(p.shopStatus()) && "ACTIVE".equals(p.sellerStatus());
+                && "ACTIVE".equals(p.shopStatus()) && "ACTIVE".equals(p.sellerStatus()) && p.sellerAccountActive();
         if (!publiclyVisible && policy.sellerAccess(actor, p.sellerId()).isEmpty()) {
             throw notFound("PRODUCT_NOT_FOUND");
         }
@@ -473,7 +484,9 @@ public class CatalogQueryService {
         SellerBadge badge = badge(shopId);
         UUID sellerId = jdbc.queryForObject("SELECT seller_id FROM shops WHERE id=?", UUID.class, shopId);
         String sellerStatus = jdbc.queryForObject("SELECT status FROM marketplace_sellers WHERE id=?", String.class, sellerId);
-        boolean visible = "ACTIVE".equals(badge.shopStatus()) && "ACTIVE".equals(sellerStatus);
+        boolean accountActive = Boolean.TRUE.equals(jdbc.queryForObject("SELECT " + SELLER_ACCOUNT_ACTIVE
+                + " FROM marketplace_sellers ms WHERE ms.id=?", Boolean.class, sellerId));
+        boolean visible = "ACTIVE".equals(badge.shopStatus()) && "ACTIVE".equals(sellerStatus) && accountActive;
         if (!visible && policy.sellerAccess(actor, sellerId).isEmpty()) {
             throw notFound("SHOP_NOT_FOUND");
         }

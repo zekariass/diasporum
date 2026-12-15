@@ -402,4 +402,111 @@ class ShopMarketplaceIntegrationTest {
         // Everything else under /api/v1/shop still requires a session.
         mvc.perform(get("/api/v1/shop/me/returns")).andExpect(status().isUnauthorized());
     }
+
+    // ------------------------------------------------------------------ seller roles
+
+    /** Turns the test shop's seller into a Business Account seller whose members hold the given roles. */
+    private UUID businessSeller(Map<UUID, String> members) {
+        UUID business = jdbc.queryForObject("INSERT INTO business_accounts(account_name,created_by_user_id) "
+                + "VALUES('Biz Co',?) RETURNING id", UUID.class, sellerUser);
+        // The creator becomes the accepted OWNER through the database trigger.
+        members.forEach((user, role) -> jdbc.update("INSERT INTO business_account_members(business_account_id,user_id,"
+                + "role_key,invited_by_user_id,updated_by_user_id,accepted_at) VALUES(?,?,?,?,?,now())", business, user,
+                role, sellerUser, sellerUser));
+        jdbc.update("UPDATE marketplace_sellers SET seller_type='BUSINESS',owner_user_id=NULL,business_account_id=? "
+                + "WHERE id=(SELECT seller_id FROM shops WHERE id=?)", business, shopId);
+        return business;
+    }
+
+    private ProductInput inputFor(SellerProduct product, String name, List<VariantInput> variants) {
+        return new ProductInput(categoryId, name, "Nice jacket", "Levis", "USED_GOOD", Map.of(), List.of("denim"),
+                product.media().stream().map(m -> m.mediaId()).toList(), List.of(marketCountryId), variants);
+    }
+
+    private VariantInput variant(SellerProduct product, long priceMinor) {
+        var v = product.variants().getFirst();
+        return new VariantInput(v.id(), v.label(), v.sku(), null, 500, null, null, null, List.of(),
+                List.of(new PriceInput(marketCountryId, "USD", priceMinor, null)), null);
+    }
+
+    @Test
+    void onlyShopAdministratorsChangePricesOrCreateDiscountCodes() {
+        SellerProduct product = publishedProduct(media(sellerUser));
+        UUID editor = user("shop-editor");
+        UUID manager = user("shop-listing-manager");
+        UUID administrator = user("shop-administrator");
+        businessSeller(Map.of(editor, "EDITOR", manager, "LISTING_MANAGER", administrator, "ADMINISTRATOR"));
+        UUID variantId = product.variants().getFirst().id();
+
+        for (UUID catalogueEditor : List.of(editor, manager)) {
+            // Descriptive edits that resubmit the same prices are fine.
+            products.update(catalogueEditor, shopId, product.id(), inputFor(product, "Denim Jacket", List.of(variant(product, 4000))));
+            // A different price, a withdrawn price or a price on a new variant is refused.
+            assertEquals("SELLER_PERMISSION_REQUIRED", assertThrows(ResponseStatusException.class, () -> products.update(
+                    catalogueEditor, shopId, product.id(), inputFor(product, "Denim Jacket", List.of(variant(product, 1))))).getReason());
+            assertEquals("SELLER_PERMISSION_REQUIRED", assertThrows(ResponseStatusException.class, () -> products.update(
+                    catalogueEditor, shopId, product.id(), inputFor(product, "Denim Jacket", List.of(
+                            new VariantInput(variantId, "M", "SKU-1", null, 500, null, null, null, List.of(), List.of(),
+                                    null))))).getReason());
+            assertEquals("SELLER_PERMISSION_REQUIRED", assertThrows(ResponseStatusException.class, () -> products.update(
+                    catalogueEditor, shopId, product.id(), inputFor(product, "Denim Jacket", List.of(variant(product, 4000),
+                            new VariantInput(null, "L", "SKU-L", null, null, null, null, null, List.of(),
+                                    List.of(new PriceInput(marketCountryId, "USD", 0, null)), null))))).getReason());
+            assertEquals(4000, jdbc.queryForObject("SELECT amount_minor FROM product_variant_prices WHERE variant_id=? "
+                    + "AND status='ACTIVE' AND effective_until IS NULL", Long.class, variantId));
+            // 100%-off codes (and any other code) are a pricing decision as well.
+            DiscountCodeInput free = new DiscountCodeInput("FREE" + catalogueEditor.toString().substring(0, 4), "PERCENTAGE",
+                    new BigDecimal("100"), null, null, null, null, java.time.Instant.now().minusSeconds(60),
+                    java.time.Instant.now().plusSeconds(86400));
+            assertEquals("SELLER_PERMISSION_REQUIRED", assertThrows(ResponseStatusException.class,
+                    () -> discounts.create(catalogueEditor, shopId, free)).getReason());
+        }
+        DiscountCode code = discounts.create(sellerUser, shopId, new DiscountCodeInput("TEN", "PERCENTAGE",
+                new BigDecimal("10"), null, null, null, null, java.time.Instant.now().minusSeconds(60),
+                java.time.Instant.now().plusSeconds(86400)));
+        assertEquals("SELLER_PERMISSION_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> discounts.setStatus(editor, shopId, code.id(), "PAUSED")).getReason());
+        assertEquals("ACTIVE", discounts.list(editor, shopId).getFirst().status()); // reading stays open
+
+        // Administrators (and the owner) price freely.
+        SellerProduct repriced = products.update(administrator, shopId, product.id(),
+                inputFor(product, "Denim Jacket", List.of(variant(product, 3500))));
+        assertEquals(3500, repriced.variants().getFirst().prices().getFirst().amount().amountMinor());
+        assertEquals("PAUSED", discounts.setStatus(administrator, shopId, code.id(), "PAUSED").status());
+    }
+
+    @Test
+    void theShopDispatchAddressCannotBeEditedThroughThePersonalAddressBook() throws Exception {
+        UUID administrator = user("shop-address-admin");
+        businessSeller(Map.of(administrator, "ADMINISTRATOR"));
+        sellers.updateShippingProfile(administrator, shopId, new ShippingProfileInput(
+                new AddressInput(marketCountryId, "5 Dispatch Way", null, "Depot City", null, "55555"), 1, 3, null, null,
+                null, null));
+        UUID addressId = sellers.shippingProfile(shopId).origin().id();
+        jdbc.update("UPDATE business_account_members SET revoked_at=now(),revoked_by_user_id=? WHERE user_id=?",
+                sellerUser, administrator);
+
+        AddressInput tampered = new AddressInput(marketCountryId, "1 Elsewhere", null, "Nowhere", null, "00000");
+        assertEquals("ADDRESS_MANAGED_BY_SHOP", assertThrows(ResponseStatusException.class,
+                () -> carts.updateAddress(administrator, addressId, tampered)).getReason());
+        assertEquals("ADDRESS_MANAGED_BY_SHOP", assertThrows(ResponseStatusException.class,
+                () -> carts.deleteAddress(administrator, addressId)).getReason());
+        mvc.perform(put("/api/v1/shop/me/addresses/" + addressId).with(asUser(administrator))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"countryId\":\"" + marketCountryId + "\",\"line1\":\"1 Elsewhere\","
+                                + "\"city\":\"Nowhere\",\"postalCode\":\"00000\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ADDRESS_MANAGED_BY_SHOP"));
+        assertEquals("5 Dispatch Way", sellers.shippingProfile(shopId).origin().line1());
+        // The seller route is policy-checked: a removed member cannot reach it either.
+        assertEquals(404, assertThrows(ResponseStatusException.class, () -> sellers.updateShippingProfile(administrator,
+                shopId, new ShippingProfileInput(tampered, 1, 3, null, null, null, null))).getStatusCode().value());
+
+        // Ordinary address-book entries are still editable and deletable.
+        UUID mine = carts.createAddress(administrator, new AddressInput(marketCountryId, "2 Home St", null, "Town", null,
+                "10001")).id();
+        assertEquals("3 Home St", carts.updateAddress(administrator, mine, new AddressInput(marketCountryId, "3 Home St",
+                null, "Town", null, "10001")).line1());
+        carts.deleteAddress(administrator, mine);
+    }
 }

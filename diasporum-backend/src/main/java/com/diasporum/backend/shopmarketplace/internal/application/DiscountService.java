@@ -1,6 +1,6 @@
 package com.diasporum.backend.shopmarketplace.internal.application;
 
-import static com.diasporum.backend.shopmarketplace.internal.application.SellerAccessPolicy.CATALOG_EDIT;
+import static com.diasporum.backend.shopmarketplace.internal.application.SellerAccessPolicy.SHOP_ADMIN;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.badRequest;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.conflict;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.instant;
@@ -51,7 +51,8 @@ public class DiscountService {
 
     @Transactional
     public DiscountCode create(UUID actor, UUID shopId, DiscountCodeInput in) {
-        policy.requireShop(actor, shopId, CATALOG_EDIT);
+        // A code is a price decision (up to 100% off): shop administrators only, not catalogue editors.
+        policy.requireShop(actor, shopId, SHOP_ADMIN);
         String code = validate(in);
         UUID id = UUID.randomUUID();
         try {
@@ -69,7 +70,7 @@ public class DiscountService {
 
     @Transactional
     public DiscountCode setStatus(UUID actor, UUID shopId, UUID codeId, String status) {
-        policy.requireShop(actor, shopId, CATALOG_EDIT);
+        policy.requireShop(actor, shopId, SHOP_ADMIN);
         String target = status == null ? "" : status.toUpperCase();
         if (!List.of("ACTIVE", "PAUSED", "CANCELLED").contains(target)) {
             throw badRequest("INVALID_DISCOUNT_STATUS");

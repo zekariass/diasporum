@@ -42,15 +42,16 @@ public class ShopMarketplaceApiImpl implements ShopMarketplaceApi {
 
     private Optional<ConversationEndpoint> sellerEndpointOfShop(UUID shopId) {
         return jdbc.query("SELECT ms.owner_user_id,ms.business_account_id FROM shops s "
-                + "JOIN marketplace_sellers ms ON ms.id=s.seller_id WHERE s.id=? AND s.status='ACTIVE' "
-                + "AND ms.status='ACTIVE'", rs -> rs.next() ? Optional.of(new ConversationEndpoint(
+                + "JOIN marketplace_sellers ms ON ms.id=s.seller_id WHERE s.id=? AND "
+                + CatalogQueryService.VISIBLE_SHOP, rs -> rs.next() ? Optional.of(new ConversationEndpoint(
                         rs.getObject(1, UUID.class), rs.getObject(2, UUID.class))) : Optional.empty(), shopId);
     }
 
     private Optional<ConversationEndpoint> sellerEndpointOfProduct(UUID productId) {
         return jdbc.query("SELECT ms.owner_user_id,ms.business_account_id FROM products p JOIN shops s "
                 + "ON s.id=p.shop_id JOIN marketplace_sellers ms ON ms.id=s.seller_id WHERE p.id=? "
-                + "AND p.deleted_at IS NULL AND s.status='ACTIVE' AND ms.status='ACTIVE'",
+                + "AND p.deleted_at IS NULL AND "
+                + CatalogQueryService.VISIBLE_SHOP,
                 rs -> rs.next() ? Optional.of(new ConversationEndpoint(rs.getObject(1, UUID.class),
                         rs.getObject(2, UUID.class))) : Optional.empty(), productId);
     }

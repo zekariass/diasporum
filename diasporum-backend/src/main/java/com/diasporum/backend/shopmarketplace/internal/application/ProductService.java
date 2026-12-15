@@ -2,8 +2,10 @@ package com.diasporum.backend.shopmarketplace.internal.application;
 
 import static com.diasporum.backend.shopmarketplace.internal.application.SellerAccessPolicy.CATALOG_EDIT;
 import static com.diasporum.backend.shopmarketplace.internal.application.SellerAccessPolicy.LISTING_LIFECYCLE;
+import static com.diasporum.backend.shopmarketplace.internal.application.SellerAccessPolicy.SHOP_ADMIN;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.badRequest;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.conflict;
+import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.forbidden;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.instant;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.notFound;
 import static com.diasporum.backend.shopmarketplace.internal.application.ShopSupport.placeholders;
@@ -207,11 +209,31 @@ public class ProductService {
             throw conflict("PRODUCT_REMOVED");
         }
         validateHeader(input);
+        String attributes = ShopSupport.json(validatedAttributes(input));
+        boolean approved = Boolean.TRUE.equals(jdbc.queryForObject("SELECT published_at IS NOT NULL FROM products WHERE id=?",
+                Boolean.class, productId));
+        boolean headerChanged = Boolean.TRUE.equals(jdbc.queryForObject("SELECT category_id IS DISTINCT FROM ? OR "
+                + "name IS DISTINCT FROM ? OR description IS DISTINCT FROM ? OR brand IS DISTINCT FROM ? OR "
+                + "condition IS DISTINCT FROM ? OR attributes IS DISTINCT FROM ?::jsonb FROM products WHERE id=?",
+                Boolean.class, input.categoryId(), input.name().trim(), trim(input.description()), trim(input.brand()),
+                condition(input.condition()), attributes, productId));
         jdbc.update("UPDATE products SET category_id=?,name=?,description=?,brand=?,condition=?,attributes=?::jsonb,"
                 + "updated_at=now() WHERE id=?", input.categoryId(), input.name().trim(), trim(input.description()),
-                trim(input.brand()), condition(input.condition()), ShopSupport.json(validatedAttributes(input)), productId);
-        applyContent(actor, access, shopId, productId, input, false);
-        if (("PUBLISHED".equals(status) || "OUT_OF_STOCK".equals(status)) && !publishIssues(shopId, productId).isEmpty()) {
+                trim(input.brand()), condition(input.condition()), attributes, productId);
+        boolean contentChanged = applyContent(actor, access, shopId, productId, input, false);
+        boolean live = "PUBLISHED".equals(status) || "OUT_OF_STOCK".equals(status);
+        if ((headerChanged || contentChanged) && !properties.autoApprove() && (live || "PAUSED".equals(status) && approved)) {
+            // Moderated content (name, description, brand, category, condition/attributes, tags, images) of an
+            // approved listing changed: it goes back through the same review a new submission does. The
+            // catalogue keeps one content version, so a live listing is hidden (PENDING_REVIEW) until a
+            // moderator approves it. A paused listing, or one that cannot be live right now, loses its approval
+            // marker instead, so publishing it later submits it for review rather than re-activating it.
+            if (live && publishIssues(shopId, productId).isEmpty()) {
+                jdbc.update("UPDATE products SET status='PENDING_REVIEW',updated_at=now() WHERE id=?", productId);
+            } else {
+                jdbc.update("UPDATE products SET status='PAUSED',published_at=NULL,updated_at=now() WHERE id=?", productId);
+            }
+        } else if (live && !publishIssues(shopId, productId).isEmpty()) {
             jdbc.update("UPDATE products SET status='PAUSED',updated_at=now() WHERE id=?", productId);
         } else {
             inventory.refreshProductStock(productId);
@@ -307,10 +329,14 @@ public class ProductService {
         return result;
     }
 
-    private void applyContent(UUID actor, Access access, UUID shopId, UUID productId, ProductInput in, boolean created) {
+    /** Writes tags, media, markets and variants; returns whether the moderated content (tags, media) changed. */
+    private boolean applyContent(UUID actor, Access access, UUID shopId, UUID productId, ProductInput in, boolean created) {
         // Tags
         List<String> tags = in.tags() == null ? List.of() : in.tags().stream().map(ShopSupport::trim)
                 .filter(t -> t != null && t.length() >= 2 && t.length() <= 50).distinct().limit(10).toList();
+        boolean changed = !jdbc.queryForList("SELECT t.tag_key FROM product_tag_assignments ta JOIN product_tags t "
+                + "ON t.id=ta.tag_id WHERE ta.product_id=? ORDER BY ta.sort_order", String.class, productId)
+                .equals(tags.stream().map(String::toLowerCase).toList());
         jdbc.update("DELETE FROM product_tag_assignments WHERE product_id=?", productId);
         int order = 0;
         for (String tag : tags) {
@@ -331,6 +357,8 @@ public class ProductService {
                 support.requireMedia(mediaId, actor, "PRODUCT");
             }
         }
+        changed |= !jdbc.queryForList("SELECT media_id FROM product_media WHERE product_id=? ORDER BY display_order",
+                UUID.class, productId).equals(media);
         jdbc.update("DELETE FROM product_media WHERE product_id=?", productId);
         order = 0;
         for (UUID mediaId : media) {
@@ -402,7 +430,7 @@ public class ProductService {
             }
             kept.add(variantId);
             replaceVariantAttributes(variantId, v.attributes(), variantDefs);
-            replacePrices(variantId, v.prices() == null ? List.of() : v.prices());
+            replacePrices(variantId, v.prices() == null ? List.of() : v.prices(), access.has(SHOP_ADMIN));
         }
         for (UUID removed : existing) {
             if (!kept.contains(removed)) {
@@ -410,6 +438,7 @@ public class ProductService {
                 jdbc.update("DELETE FROM shopping_cart_items WHERE variant_id=?", removed);
             }
         }
+        return changed;
     }
 
     private static Object[] concat(UUID first, List<UUID> rest) {
@@ -485,8 +514,13 @@ public class ProductService {
         }
     }
 
-    /** Explicit per-market/currency prices; changes close the previous row (immutable history). */
-    private void replacePrices(UUID variantId, List<PriceInput> prices) {
+    /**
+     * Explicit per-market/currency prices; changes close the previous row (immutable history). Setting,
+     * changing or withdrawing a price is a pricing decision reserved for shop administrators (Business
+     * Account OWNER/ADMINISTRATOR, or the individual seller): other catalogue editors may resubmit the
+     * prices as they are, but any difference is refused.
+     */
+    private void replacePrices(UUID variantId, List<PriceInput> prices, boolean mayChangePrices) {
         Set<String> keys = new HashSet<>();
         for (PriceInput p : prices) {
             if (p.marketCountryId() == null || p.currencyCode() == null || !p.currencyCode().matches("^[A-Za-z]{3}$")) {
@@ -507,6 +541,9 @@ public class ProductService {
                     && java.util.Objects.equals(current[2], p.compareAtAmountMinor())) {
                 continue;
             }
+            if (!mayChangePrices) {
+                throw forbidden("SELLER_PERMISSION_REQUIRED");
+            }
             if (current != null) {
                 jdbc.update("UPDATE product_variant_prices SET status='INACTIVE',effective_until=clock_timestamp() WHERE id=?",
                         current[0]);
@@ -523,6 +560,9 @@ public class ProductService {
                 + "AND effective_until IS NULL", rs -> {
                     String key = rs.getObject(2, UUID.class) + ":" + rs.getString(3).trim();
                     if (!keys.contains(key)) {
+                        if (!mayChangePrices) {
+                            throw forbidden("SELLER_PERMISSION_REQUIRED");
+                        }
                         jdbc.update("UPDATE product_variant_prices SET status='INACTIVE',effective_until=clock_timestamp() "
                                 + "WHERE id=?", rs.getObject(1, UUID.class));
                     }

@@ -645,11 +645,24 @@ public class CheckoutService {
         }
         // Seller payability (verified payout account on an eligible, funded route) is part of the
         // payment eligibility check; here only the shop and seller must still be trading.
+        UUID buyer = jdbc.query("SELECT user_id FROM checkout_sessions WHERE id=?",
+                rs -> rs.next() ? rs.getObject(1, UUID.class) : null, sessionId);
+        for (UUID sellerId : items.stream().map(ItemSnapshot::sellerId).distinct().toList()) {
+            if (carts.isOwnSeller(buyer, sellerId)) {
+                throw conflict("CANNOT_BUY_OWN_PRODUCT");
+            }
+        }
         for (UUID shopId : items.stream().map(ItemSnapshot::shopId).distinct().toList()) {
             Boolean ready = jdbc.queryForObject("SELECT ms.status='ACTIVE' AND s.status='ACTIVE' "
                     + "FROM shops s JOIN marketplace_sellers ms ON ms.id=s.seller_id WHERE s.id=?", Boolean.class, shopId);
             if (!Boolean.TRUE.equals(ready)) {
                 throw conflict("SELLER_CANNOT_RECEIVE_PAYMENT");
+            }
+            // The seller's user account was suspended/deleted or the business closed since the quote.
+            Boolean accountActive = jdbc.queryForObject("SELECT " + CatalogQueryService.SELLER_ACCOUNT_ACTIVE
+                    + " FROM shops s JOIN marketplace_sellers ms ON ms.id=s.seller_id WHERE s.id=?", Boolean.class, shopId);
+            if (!Boolean.TRUE.equals(accountActive)) {
+                throw conflict("SELLER_UNAVAILABLE");
             }
         }
     }

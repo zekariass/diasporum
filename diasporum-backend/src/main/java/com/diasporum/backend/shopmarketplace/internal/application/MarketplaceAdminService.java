@@ -223,8 +223,10 @@ public class MarketplaceAdminService {
             default -> "ACTIVE";
         };
         int updated = switch (normalized) {
-            case "APPROVE" -> jdbc.update("UPDATE shops SET status='ACTIVE',updated_at=now() WHERE id=? "
-                    + "AND status='PENDING_REVIEW'", shopId);
+            // published_at records that the shop's content was approved (a paused shop resumes without
+            // review only while it is set).
+            case "APPROVE" -> jdbc.update("UPDATE shops SET status='ACTIVE',published_at=COALESCE(published_at,now()),"
+                    + "updated_at=now() WHERE id=? AND status='PENDING_REVIEW'", shopId);
             case "REINSTATE" -> jdbc.update("UPDATE shops SET status='ACTIVE',updated_at=now() WHERE id=? "
                     + "AND status IN ('SUSPENDED','RESTRICTED')", shopId);
             default -> jdbc.update("UPDATE shops SET status=?,updated_at=now() WHERE id=? AND status<>'CLOSED'",

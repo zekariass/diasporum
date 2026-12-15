@@ -83,6 +83,28 @@ public class SellerAccessPolicy {
                 .filter(a -> !a.capabilities().isEmpty());
     }
 
+    /**
+     * Whether the user is on the selling side of {@code sellerId}: the individual owner, or any
+     * accepted, non-revoked member of the owning Business Account whatever their role. Used to keep
+     * sellers from buying from, or reviewing, their own shop.
+     */
+    public boolean isSellerSide(UUID actorUserId, UUID sellerId) {
+        if (actorUserId == null || sellerId == null) {
+            return false;
+        }
+        return jdbc.query("SELECT owner_user_id,business_account_id FROM marketplace_sellers WHERE id=?", rs -> {
+            if (!rs.next()) {
+                return false;
+            }
+            UUID owner = rs.getObject(1, UUID.class);
+            if (owner != null) {
+                return owner.equals(actorUserId);
+            }
+            UUID business = rs.getObject(2, UUID.class);
+            return business != null && businesses.membership(actorUserId, business).isPresent();
+        }, sellerId);
+    }
+
     /** Every seller entity the actor can currently act for. */
     public List<Access> accessibleSellers(UUID actorUserId) {
         List<Access> result = new ArrayList<>();

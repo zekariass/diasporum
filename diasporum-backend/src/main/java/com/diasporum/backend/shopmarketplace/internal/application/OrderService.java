@@ -589,6 +589,11 @@ public class OrderService {
         if (item == null || !actor.equals(item[2])) {
             throw notFound("ORDER_ITEM_NOT_FOUND");
         }
+        UUID reviewedSeller = jdbc.queryForObject("SELECT s.seller_id FROM products p JOIN shops s ON s.id=p.shop_id "
+                + "WHERE p.id=?", UUID.class, item[0]);
+        if (policy.isSellerSide(actor, reviewedSeller)) {
+            throw conflict("CANNOT_REVIEW_OWN_SHOP");
+        }
         if (!List.of("DELIVERED", "PARTIALLY_RETURNED", "RETURNED").contains(item[3])) {
             throw conflict("REVIEW_REQUIRES_DELIVERY");
         }
@@ -623,6 +628,10 @@ public class OrderService {
                         rs.getString(2), rs.getObject(3, UUID.class)} : null, sellerOrderId);
         if (so == null || !actor.equals(so[2])) {
             throw notFound("SELLER_ORDER_NOT_FOUND");
+        }
+        UUID reviewedSeller = jdbc.queryForObject("SELECT seller_id FROM shops WHERE id=?", UUID.class, so[0]);
+        if (policy.isSellerSide(actor, reviewedSeller)) {
+            throw conflict("CANNOT_REVIEW_OWN_SHOP");
         }
         if (!List.of("DELIVERED", "PARTIALLY_RETURNED", "RETURNED").contains(so[1])) {
             throw conflict("REVIEW_REQUIRES_DELIVERY");
