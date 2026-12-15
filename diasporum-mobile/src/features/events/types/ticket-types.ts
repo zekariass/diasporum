@@ -57,6 +57,12 @@ export interface TicketQuote {
   platformFeeAmount: number;
   totalAmount: number;
   feePaidBy: string;
+  /** Present when a promo code was sent with the quote (newer backends). */
+  discountAmount?: number;
+  promoCode?: string | null;
+  refundPolicy?: string | null;
+  refundableUntil?: string | null;
+  available?: number;
 }
 
 /** POST /api/v1/events/{eventId}/tickets/reserve → 201 */
@@ -130,6 +136,12 @@ export interface TicketOrder {
   /** Start of the backend return page the hosted page sends the buyer back to. */
   paymentReturnUrlPrefix?: string | null;
   tickets: IssuedTicket[] | null;
+  /** What the buyer should do next (newer backends). */
+  nextAction?: "PAY" | "VIEW_TICKETS" | "AWAIT_REFUND" | "NONE" | null;
+  /** Single-order view only: the event's refund rules and whether a request would be accepted now. */
+  refundPolicy?: string | null;
+  refundableUntil?: string | null;
+  refundRequestable?: boolean | null;
 }
 
 export interface CreateOrderRequest {

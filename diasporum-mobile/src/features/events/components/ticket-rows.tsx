@@ -4,7 +4,7 @@
  * selection to it.
  */
 import React from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
@@ -39,6 +39,8 @@ interface Props {
 
 export function TicketRows({ types, selection, onChange, disabled }: Props) {
   const theme = useTheme();
+  // At large text sizes the stepper drops under the ticket name so neither is squeezed.
+  const stacked = useWindowDimensions().fontScale > 1.3;
   const chosen = effectiveSelection(types, selection);
   return (
     <View style={s.list}>
@@ -47,7 +49,11 @@ export function TicketRows({ types, selection, onChange, disabled }: Props) {
         const open = a.kind === "available";
         const quantity = chosen?.type.id === t.id ? chosen.quantity : 0;
         const scarce = a.kind === "available" && a.remaining <= 10 ? a.label : null;
-        const detail = [t.description, scarce].filter(Boolean).join(" · ");
+        const limit =
+          a.kind === "available" && t.maxPerOrder > 0 && t.maxPerOrder < t.quantityAvailable
+            ? `Up to ${t.maxPerOrder} per order`
+            : null;
+        const detail = [t.description, scarce, limit].filter(Boolean).join(" · ");
         const set = (next: number) =>
           onChange(next > 0 ? { typeId: t.id, quantity: next } : null);
         return (
@@ -55,13 +61,14 @@ export function TicketRows({ types, selection, onChange, disabled }: Props) {
             key={t.id}
             style={[
               s.row,
+              stacked && s.rowStacked,
               quantity > 0
                 ? { borderColor: theme.brand, borderWidth: 1.5 }
                 : { borderColor: theme.borderDefault },
               !open && s.closed,
             ]}
           >
-            <View style={s.text}>
+            <View style={[s.text, stacked && s.textStacked]}>
               <ThemedText style={TextStyles.name}>{t.name}</ThemedText>
               {detail ? (
                 <ThemedText style={TextStyles.caption} themeColor="textSecondary">
@@ -73,7 +80,7 @@ export function TicketRows({ types, selection, onChange, disabled }: Props) {
               </ThemedText>
             </View>
             {open ? (
-              <View style={s.stepper}>
+              <View style={[s.stepper, stacked && s.stepperStacked]}>
                 <StepButton
                   icon="remove"
                   label={`Fewer ${t.name} tickets`}
@@ -91,7 +98,7 @@ export function TicketRows({ types, selection, onChange, disabled }: Props) {
                 />
               </View>
             ) : (
-              <View style={[s.pill, { backgroundColor: theme.backgroundSelected }]}>
+              <View style={[s.pill, stacked && s.pillStacked, { backgroundColor: theme.backgroundSelected }]}>
                 <ThemedText style={TextStyles.tabLabel} themeColor="textSecondary">
                   {a.label}
                 </ThemedText>
@@ -120,7 +127,7 @@ function StepButton({
     <Pressable
       onPress={onPress}
       disabled={disabled}
-      hitSlop={6}
+      hitSlop={4}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: !!disabled }}
@@ -141,19 +148,24 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     paddingHorizontal: Spacing.three,
     paddingVertical: 12,
+    minHeight: 64,
   },
   closed: { opacity: 0.6 },
   text: { flex: 1, gap: 2 },
   stepper: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
   step: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
   stepDisabled: { opacity: 0.35 },
-  quantity: { minWidth: 20, textAlign: "center" },
-  pill: { borderRadius: BorderRadius.full, paddingHorizontal: 8, paddingVertical: 2 },
+  quantity: { minWidth: 24, textAlign: "center" },
+  pill: { borderRadius: BorderRadius.full, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 1 },
+  rowStacked: { flexDirection: "column", alignItems: "stretch" },
+  textStacked: { flex: 0 },
+  stepperStacked: { alignSelf: "flex-start" },
+  pillStacked: { alignSelf: "flex-start" },
 });

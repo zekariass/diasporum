@@ -13,6 +13,11 @@ export const TICKET_ERROR_MESSAGES: Record<string, string> = {
   TICKET_SALES_CLOSED: "Sales for this ticket type aren't open right now.",
   MAX_PER_ORDER_EXCEEDED: "That's more than the per-order limit for this ticket type.",
   TICKET_QUANTITY_INVALID: "Choose at least one ticket.",
+  TICKET_HOLD_LIMIT_REACHED: "You already have the most tickets of this type that one person can hold. Finish or cancel your open order first.",
+  TOO_MANY_UNPAID_ORDERS: "You have unpaid orders for this event. Finish or cancel one in My orders, then try again.",
+  EVENT_ENDED: "This event has ended, so tickets are no longer on sale.",
+  FREE_TICKET_LIMIT_REACHED: "You already have the most free tickets one person can take for this event.",
+  EVENT_ALREADY_STARTED: "This event has already started.",
   TICKET_TYPE_NOT_FOUND: "This ticket type is no longer available.",
   EVENT_NOT_TICKETED: "Tickets aren't on sale for this event.",
   EVENT_NOT_PUBLISHED: "This event isn't published yet.",
@@ -34,6 +39,8 @@ export const TICKET_ERROR_MESSAGES: Record<string, string> = {
   PAYMENT_PROVIDER_ERROR: "The payment provider couldn't process this. Please try again.",
   PROVIDER_UNREACHABLE: "We couldn't reach the payment provider. Please try again.",
   TICKET_FEE_SPLIT_UNCONFIGURED: "Ticket sales aren't fully set up for this event yet.",
+  TICKET_FEES_NOT_CONFIGURED: "Ticket sales aren't fully set up for this event yet.",
+  PAYMENT_AMOUNT_MISMATCH: "We couldn't confirm that payment automatically. If you were charged, check My orders in a moment or contact support.",
   // cancel
   ORDER_NOT_CANCELLABLE: "This order can no longer be cancelled.",
   ORDER_ALREADY_PAID: "This order was already paid — your tickets are in your wallet.",
@@ -41,6 +48,7 @@ export const TICKET_ERROR_MESSAGES: Record<string, string> = {
   ORDER_NOT_FOUND: "This order couldn't be found.",
   // refunds
   REFUND_NOT_ALLOWED: "This event doesn't offer refunds.",
+  REFUND_HANDLED_BY_PROVIDER: "This refund is being handled by the payment provider.",
   REFUND_WINDOW_CLOSED: "The refund window for this event has closed.",
   REFUND_REASON_REQUIRED: "Please tell the organiser why you're requesting a refund.",
   ORDER_NOT_REFUNDABLE: "This order can't be refunded.",

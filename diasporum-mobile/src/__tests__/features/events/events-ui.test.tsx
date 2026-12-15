@@ -436,8 +436,9 @@ describe("Event detail screen", () => {
       );
     });
     await waitFor(() => {
-      expect(screen.getByText("Going ✓")).toBeTruthy();
+      expect(screen.getByText("You're going")).toBeTruthy();
     });
+    expect(screen.getByLabelText("Can't go")).toBeTruthy();
   });
 
   it("saves and unsaves the event through the header toggle", async () => {
@@ -470,7 +471,7 @@ describe("Event detail screen", () => {
 
     await renderScreen(<EventDetailScreen />);
 
-    expect(await screen.findByText("Failed to load event.")).toBeTruthy();
+    expect(await screen.findByText("We couldn't load this event. Please try again.")).toBeTruthy();
   });
 });
 
@@ -549,14 +550,15 @@ describe("Event detail ticketing", () => {
     await renderScreen(<EventDetailScreen />);
     expect(await screen.findByText("General admission")).toBeTruthy();
     expect(screen.getAllByText("€25.00").length).toBeGreaterThan(0);
-    expect(screen.getByLabelText("Checkout").props.accessibilityState).toEqual(
-      expect.objectContaining({ disabled: true }),
+    // Nothing chosen yet: the bar's button leads to the ticket types.
+    expect(screen.getByLabelText("Get tickets").props.accessibilityState).toEqual(
+      expect.objectContaining({ disabled: false }),
     );
 
     await fireEvent.press(screen.getByLabelText("More General admission tickets"));
     await fireEvent.press(screen.getByLabelText("More General admission tickets"));
     expect(await screen.findByText("€53.50")).toBeTruthy();
-    expect(screen.getByText("2 tickets · fees included")).toBeTruthy();
+    expect(screen.getByText("2 tickets · incl. €3.50 fee")).toBeTruthy();
     expect(mockClient.get).toHaveBeenCalledWith(
       "/api/v1/events/event-1/tickets/quote?ticketTypeId=type-1&quantity=2",
       { authenticated: true },

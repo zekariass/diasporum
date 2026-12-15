@@ -40,11 +40,12 @@ export function createTicketApi(client: ApiClient) {
       ),
 
     /** Server-side total for a selection; holds nothing. */
-    quote: (eventId: string, ticketTypeId: string, quantity: number) =>
+    quote: (eventId: string, ticketTypeId: string, quantity: number, promoCode?: string) =>
       client.get<TicketQuote>(
         `/api/v1/events/${eventId}/tickets/quote${query([
           ["ticketTypeId", ticketTypeId],
           ["quantity", quantity],
+          ["promoCode", promoCode],
         ])}`,
         AUTH,
       ),
