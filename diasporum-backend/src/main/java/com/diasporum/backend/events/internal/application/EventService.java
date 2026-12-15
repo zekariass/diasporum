@@ -89,7 +89,7 @@ public class EventService {
             String locationName, String externalUrl, Integer capacity,
             String status, Instant publishedAt, Instant cancelledAt,
             String cancelReason, Instant createdAt, Instant updatedAt,
-            UUID coverMediaId, UUID voiceRoomId) {
+            UUID coverMediaId, UUID voiceRoomId, boolean publicListing) {
     }
 
     public record CategoryRow(UUID id, UUID countryId, String categoryKey,
@@ -171,7 +171,7 @@ public class EventService {
             + "e.published_at,e.cancelled_at,e.cancel_reason,e.created_at,"
             + "e.updated_at,(SELECT em.media_id FROM event_media em"
             + " WHERE em.event_id=e.id AND em.is_cover LIMIT 1) AS cover_media_id,"
-            + "e.linked_voice_room_id AS voice_room_id";
+            + "e.linked_voice_room_id AS voice_room_id,e.public_listing";
 
     /** Sold-out flag for list queries — mirrors the buyer-side availability
      * rule: ticketed event with at least one active ticket type and none
@@ -213,7 +213,8 @@ public class EventService {
                 rs.getString("cancel_reason"), ts(rs, "created_at"),
                 ts(rs, "updated_at"),
                 rs.getObject("cover_media_id", UUID.class),
-                rs.getObject("voice_room_id", UUID.class));
+                rs.getObject("voice_room_id", UUID.class),
+                rs.getBoolean("public_listing"));
     }
 
     private static Instant ts(java.sql.ResultSet rs, String col)
@@ -392,13 +393,28 @@ public class EventService {
 
     // =================== creation ===================
 
-    @Transactional
     public EventItem create(UUID actor, UUID communityId, String visibilityScope,
             List<UUID> communityIds, UUID categoryId, UUID countryTopicCategoryId,
             String title, String description, String eventMode, Instant startsAt,
             Instant endsAt, String timezone, String locationName,
             String externalUrl, Integer capacity, UUID coverMediaId,
             UUID businessAccountId, boolean draft) {
+        return create(actor, communityId, visibilityScope, communityIds,
+                categoryId, countryTopicCategoryId, title, description,
+                eventMode, startsAt, endsAt, timezone, locationName,
+                externalUrl, capacity, coverMediaId, businessAccountId, draft,
+                false);
+    }
+
+    /** {@code publicListing} opts the event into the unauthenticated public
+     * web pages; it needs COUNTRY visibility. */
+    @Transactional
+    public EventItem create(UUID actor, UUID communityId, String visibilityScope,
+            List<UUID> communityIds, UUID categoryId, UUID countryTopicCategoryId,
+            String title, String description, String eventMode, Instant startsAt,
+            Instant endsAt, String timezone, String locationName,
+            String externalUrl, Integer capacity, UUID coverMediaId,
+            UUID businessAccountId, boolean draft, boolean publicListing) {
         if (!community.isActiveMember(actor, communityId)) {
             throw forbidden("NOT_A_MEMBER");
         }
@@ -412,6 +428,9 @@ public class EventService {
         }
         if (!VISIBILITIES.contains(visibilityScope)) {
             throw bad("INVALID_VISIBILITY");
+        }
+        if (publicListing && !"COUNTRY".equals(visibilityScope)) {
+            throw bad("PUBLIC_REQUIRES_COUNTRY_SCOPE");
         }
         // The explicit audience: the organising community is always listed so a
         // host can never lock its own members out; extra targets require the
@@ -460,9 +479,9 @@ public class EventService {
                         + "description,event_mode,starts_at,ends_at,timezone,"
                         + "location_name,external_url,capacity,status,"
                         + "published_at,owner_user_id,business_account_id,"
-                        + "created_by_user_id)"
+                        + "created_by_user_id,public_listing)"
                         + " VALUES(?,?,?,?::visibility_scope,?,?,?,?,?,?,"
-                        + "?::event_mode,?,?,?,?,?,?,?::content_status,?,?,?,?)",
+                        + "?::event_mode,?,?,?,?,?,?,?::content_status,?,?,?,?,?)",
                 id, c.destinationCountryId(), communityId, visibilityScope,
                 originId, actor, categoryId, countryTopicCategoryId, title,
                 description, eventMode, Timestamp.from(startsAt),
@@ -470,7 +489,8 @@ public class EventService {
                 locationName, externalUrl, capacity, status,
                 draft ? null : Timestamp.from(Instant.now()),
                 business == null ? actor : null,
-                business == null ? null : business.accountId(), actor);
+                business == null ? null : business.accountId(), actor,
+                publicListing);
         for (UUID target : targets) {
             jdbc.update("INSERT INTO event_listing_communities(event_id,"
                     + "community_id) VALUES(?,?)", id, target);
@@ -580,7 +600,6 @@ public class EventService {
      * promotion serializes with concurrent RSVP transactions and capacity is
      * never oversold.
      */
-    @Transactional
     public EventItem update(UUID actor, UUID eventId, String visibilityScope,
             List<UUID> communityIds, String title, String description,
             String eventMode, Instant startsAt,
@@ -588,6 +607,24 @@ public class EventService {
             String locationName, String externalUrl, Integer capacity,
             UUID categoryId, UUID countryTopicCategoryId,
             boolean clearCountryTopic, UUID coverMediaId, boolean clearCover) {
+        return update(actor, eventId, visibilityScope, communityIds, title,
+                description, eventMode, startsAt, endsAt, clearEndsAt,
+                timezone, locationName, externalUrl, capacity, categoryId,
+                countryTopicCategoryId, clearCountryTopic, coverMediaId,
+                clearCover, null);
+    }
+
+    /** {@code publicListing} null keeps the current flag; moving the event off
+     * COUNTRY visibility always clears it. */
+    @Transactional
+    public EventItem update(UUID actor, UUID eventId, String visibilityScope,
+            List<UUID> communityIds, String title, String description,
+            String eventMode, Instant startsAt,
+            Instant endsAt, boolean clearEndsAt, String timezone,
+            String locationName, String externalUrl, Integer capacity,
+            UUID categoryId, UUID countryTopicCategoryId,
+            boolean clearCountryTopic, UUID coverMediaId, boolean clearCover,
+            Boolean publicListing) {
         var e = requireManagedLocked(actor, eventId);
         if (e.cancelledAt() != null) {
             throw conflict("EVENT_CANCELLED");
@@ -601,6 +638,15 @@ public class EventService {
                 ? e.visibilityScope() : visibilityScope;
         if (communityIds != null && !"SELECTED_COMMUNITIES".equals(newScope)) {
             throw bad("COMMUNITIES_REQUIRE_SELECTED_SCOPE");
+        }
+        // Public web listing needs COUNTRY reach; leaving COUNTRY withdraws it.
+        boolean newPublic = publicListing != null ? publicListing
+                : e.publicListing();
+        if (!"COUNTRY".equals(newScope)) {
+            if (Boolean.TRUE.equals(publicListing)) {
+                throw bad("PUBLIC_REQUIRES_COUNTRY_SCOPE");
+            }
+            newPublic = false;
         }
         // Switching to an explicit audience always requires a fresh target
         // list; staying on the scope without ids keeps the stored rows.
@@ -683,13 +729,14 @@ public class EventService {
                         + "starts_at=?,ends_at=?,timezone=?,location_name=?,"
                         + "external_url=?,capacity=?,event_category_id=?,"
                         + "country_topic_category_id=?,origin_country_id=?,"
+                        + "public_listing=?,"
                         + (visibilityScope == null ? ""
                                 : "visibility_scope=?::visibility_scope,")
                         + "updated_at=now() WHERE id=?",
                 buildUpdateArgs(eventId, newTitle, newDescription, newMode,
                         newStarts, newEnds, newTz, newLocation, newUrl,
                         newCapacity, newCategory, newTopic, newOriginId,
-                        visibilityScope));
+                        newPublic, visibilityScope));
         // Listing rows mirror the resulting scope exactly: replaced when a
         // fresh list arrives, dropped when the audience stops being explicit.
         if (targets != null) {
@@ -752,7 +799,8 @@ public class EventService {
             String description, String mode, Instant startsAt, Instant endsAt,
             String timezone, String locationName, String externalUrl,
             Integer capacity, UUID categoryId, UUID countryTopicCategoryId,
-            UUID originCountryId, String visibilityScope) {
+            UUID originCountryId, boolean publicListing,
+            String visibilityScope) {
         List<Object> args = new ArrayList<>();
         args.add(title);
         args.add(description);
@@ -766,6 +814,7 @@ public class EventService {
         args.add(categoryId);
         args.add(countryTopicCategoryId);
         args.add(originCountryId);
+        args.add(publicListing);
         if (visibilityScope != null) {
             args.add(visibilityScope);
         }

@@ -69,6 +69,9 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/shop/webhooks/**").permitAll()
                 // Hosted-checkout landing page: hands the buyer back to the app; reads no data.
                 .requestMatchers(HttpMethod.GET, "/api/v1/shop/checkout/return").permitAll()
+                // Public website: read-only pages of events the organiser listed publicly.
+                .requestMatchers(HttpMethod.GET, "/api/v1/public/events",
+                    "/api/v1/public/events/*", "/api/v1/public/events/*/cover").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/ticket-payments").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/ticket-payments/arifpay").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/webhooks/ticket-payments/arifpay/return").permitAll()
