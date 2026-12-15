@@ -21,59 +21,76 @@ interface Props {
   style?: object;
 }
 
+/** Signed cover URLs are short-lived but reused for a while, so scrolling back
+ *  up a long list does not re-request every cover. An expired one is refreshed
+ *  by the one-shot retry in `handleError`. */
+const COVER_TTL_MS = 10 * 60 * 1000;
+const coverCache = new Map<string, { uri: string; at: number }>();
+
+function cachedCover(key: string): string | null {
+  const hit = coverCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > COVER_TTL_MS) {
+    coverCache.delete(key);
+    return null;
+  }
+  return hit.uri;
+}
+
+/** Test seam: forget remembered cover URLs. */
+export function resetEventCoverCache() {
+  coverCache.clear();
+}
+
+interface Fetched {
+  key: string;
+  uri: string | null;
+  failed: boolean;
+  retried: boolean;
+}
+
 export function EventCover({ eventId, coverMediaId, style }: Props) {
-  
   const theme = useTheme();
   const { apiClient } = useSession();
-  const [uri, setUri] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  const [retried, setRetried] = useState(false);
+  const key = `${eventId}:${coverMediaId ?? ""}`;
+  const [fetched, setFetched] = useState<Fetched | null>(null);
+
+  const current = fetched?.key === key ? fetched : null;
+  const uri = current?.uri ?? cachedCover(key);
+  const failed = current?.failed ?? false;
+  const needsFetch = !!coverMediaId && !uri && !failed;
 
   useEffect(() => {
+    if (!needsFetch) return;
     let cancelled = false;
-    // No synchronous resets here: the render guards below handle the
-    // no-cover case, and `loading || !uri` covers the pre-fetch state.
-    if (!coverMediaId) return;
-    const eventApi = createEventApi(apiClient);
-    eventApi
+    createEventApi(apiClient)
       .coverDownloadUrl(eventId)
       .then((r) => {
-        if (!cancelled) {
-          setUri(r.downloadUrl);
-          setFailed(false);
-          setLoading(false);
-        }
+        coverCache.set(key, { uri: r.downloadUrl, at: Date.now() });
+        if (!cancelled) setFetched({ key, uri: r.downloadUrl, failed: false, retried: false });
       })
       .catch(() => {
-        if (!cancelled) {
-          setFailed(true);
-          setLoading(false);
-        }
+        if (!cancelled) setFetched({ key, uri: null, failed: true, retried: false });
       });
     return () => {
       cancelled = true;
     };
-  }, [apiClient, eventId, coverMediaId]);
+  }, [apiClient, eventId, key, needsFetch]);
 
   const handleError = useCallback(() => {
-    if (retried) {
-      setFailed(true);
+    if (current?.retried) {
+      setFetched({ key, uri: null, failed: true, retried: true });
       return;
     }
-    setRetried(true);
-    setLoading(true);
+    coverCache.delete(key);
     createEventApi(apiClient)
       .coverDownloadUrl(eventId)
       .then((r) => {
-        setUri(r.downloadUrl);
-        setLoading(false);
+        coverCache.set(key, { uri: r.downloadUrl, at: Date.now() });
+        setFetched({ key, uri: r.downloadUrl, failed: false, retried: true });
       })
-      .catch(() => {
-        setFailed(true);
-        setLoading(false);
-      });
-  }, [retried, apiClient, eventId]);
+      .catch(() => setFetched({ key, uri: null, failed: true, retried: true }));
+  }, [current, apiClient, eventId, key]);
 
   if (!coverMediaId || failed) {
     return (
@@ -93,7 +110,7 @@ export function EventCover({ eventId, coverMediaId, style }: Props) {
       </View>
     );
   }
-  if (loading || !uri) {
+  if (!uri) {
     return (
       <View
         style={[

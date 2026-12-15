@@ -59,6 +59,45 @@ const TABS: {
   },
 ];
 
+function TabItem({
+  tab,
+  active,
+  onPress,
+}: {
+  tab: (typeof TABS)[number];
+  active: boolean;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="tab"
+      accessibilityLabel={tab.label}
+      accessibilityState={{ selected: active }}
+      style={s.tab}
+    >
+      <Ionicons
+        name={active ? tab.iconActive : tab.icon}
+        size={22}
+        color={active ? theme.brand : theme.textSecondary}
+      />
+      <ThemedText
+        maxFontSizeMultiplier={1.2}
+        style={[
+          s.tabLabel,
+          {
+            color: active ? theme.brand : theme.textSecondary,
+            fontWeight: active ? "700" : "500",
+          },
+        ]}
+      >
+        {tab.label}
+      </ThemedText>
+    </Pressable>
+  );
+}
+
 /** `active` is omitted on screens reached from a header link (e.g. My events). */
 export function EventsBottomNav({ active }: { active?: EventsTab }) {
   
@@ -78,7 +117,7 @@ export function EventsBottomNav({ active }: { active?: EventsTab }) {
       ]}
     >
       {TABS.slice(0, 2).map((tab) => (
-        <TabItem key={tab.key} tab={tab} active={active === tab.key} />
+        <TabItem key={tab.key} tab={tab} active={active === tab.key} onPress={() => router.replace(tab.href as never)} />
       ))}
 
       {/* Center create action — same pill treatment as the feed tab bar. */}
@@ -95,51 +134,16 @@ export function EventsBottomNav({ active }: { active?: EventsTab }) {
         >
           <Ionicons name="add" size={24} color={theme.text} />
         </Pressable>
-        <ThemedText style={[s.tabLabel, { color: theme.textSecondary }]}>
+        <ThemedText maxFontSizeMultiplier={1.2} style={[s.tabLabel, { color: theme.textSecondary }]}>
           Create
         </ThemedText>
       </View>
 
       {TABS.slice(2).map((tab) => (
-        <TabItem key={tab.key} tab={tab} active={active === tab.key} />
+        <TabItem key={tab.key} tab={tab} active={active === tab.key} onPress={() => router.replace(tab.href as never)} />
       ))}
     </View>
   );
-
-  function TabItem({
-    tab,
-    active: isActive,
-  }: {
-    tab: (typeof TABS)[number];
-    active: boolean;
-  }) {
-    return (
-      <Pressable
-        onPress={() => router.replace(tab.href as never)}
-        accessibilityRole="tab"
-        accessibilityLabel={tab.label}
-        accessibilityState={{ selected: isActive }}
-        style={s.tab}
-      >
-        <Ionicons
-          name={isActive ? tab.iconActive : tab.icon}
-          size={22}
-          color={isActive ? theme.brand : theme.textSecondary}
-        />
-        <ThemedText
-          style={[
-            s.tabLabel,
-            {
-              color: isActive ? theme.brand : theme.textSecondary,
-              fontWeight: isActive ? "700" : "500",
-            },
-          ]}
-        >
-          {tab.label}
-        </ThemedText>
-      </Pressable>
-    );
-  }
 }
 
 const s = StyleSheet.create({
@@ -148,7 +152,7 @@ const s = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: Spacing.two,
   },
-  tab: { flex: 1, alignItems: "center", gap: 2 },
+  tab: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2, minHeight: 44 },
   tabLabel: { fontSize: 11 },
   createWrap: { flex: 1, alignItems: "center", gap: 2 },
   createBtn: {

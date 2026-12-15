@@ -212,6 +212,32 @@ export function weekendSlot(startsAt: string, now: Date = new Date()): WeekendSl
   return at < monday.getTime() ? "weekend" : "later";
 }
 
+/**
+ * A short note such as "GMT+3" when the event's clock differs from the one on
+ * this device at that instant; empty when they agree. Lets a viewer in another
+ * country (or on an online event) know the listed time is not their local time.
+ */
+export function zoneNote(instant: string, timeZone: string, deviceZone: string = deviceTimezone()): string {
+  const at = new Date(instant);
+  if (Number.isNaN(at.getTime()) || !isSupportedZone(timeZone) || !isSupportedZone(deviceZone)) return "";
+  if (zoneOffsetMs(timeZone, at) === zoneOffsetMs(deviceZone, at)) return "";
+  try {
+    const part = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" })
+      .formatToParts(at)
+      .find((p) => p.type === "timeZoneName");
+    return part?.value ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** formatEventShort plus the zone note when the event's clock is not this device's. */
+export function formatEventShortWithZone(instant: string, timeZone: string): string {
+  const base = formatEventShort(instant, timeZone);
+  const note = zoneNote(instant, timeZone);
+  return base && note ? `${base} ${note}` : base;
+}
+
 /** "Sat · 18:30" — weekday + time; pair with eventDayBadge for the date. */
 export function formatEventTime(instant: string, timeZone: string): string {
   const p = partsInZone(instant, timeZone);

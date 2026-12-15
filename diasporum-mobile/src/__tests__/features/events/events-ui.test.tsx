@@ -345,7 +345,7 @@ describe("Events discovery screen", () => {
       ),
     );
 
-    await fireEvent.press(screen.getByLabelText("Community: All communities"));
+    await fireEvent.press(screen.getByLabelText("Community: all my communities. Change community"));
     await fireEvent.press(await screen.findByLabelText("Ethiopians in Berlin"));
     await waitFor(() =>
       expect(mockClient.get).toHaveBeenCalledWith(
@@ -374,7 +374,7 @@ describe("Events discovery screen", () => {
 
     await renderScreen(<EventsScreen />);
 
-    expect(await screen.findByText("No events yet")).toBeTruthy();
+    expect(await screen.findByText("No upcoming events yet")).toBeTruthy();
     expect(screen.getByLabelText("Create an event")).toBeTruthy();
   });
 
@@ -387,8 +387,8 @@ describe("Events discovery screen", () => {
 
     await renderScreen(<EventsScreen />);
 
-    expect(await screen.findByText("Failed to load events.")).toBeTruthy();
-    expect(screen.getByLabelText("Retry loading events")).toBeTruthy();
+    expect(await screen.findByText("Couldn't load events")).toBeTruthy();
+    expect(screen.getByLabelText("Try again")).toBeTruthy();
   });
 });
 

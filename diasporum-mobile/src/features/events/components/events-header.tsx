@@ -12,6 +12,7 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { FeatureDrawerButton } from "@/core/navigation/nav-drawer-button";
 import { Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 
 export interface HeaderAction {
   key: string;
@@ -94,17 +95,25 @@ const s = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    minHeight: 40,
+    minHeight: 44,
+    gap: Spacing.two,
   },
   circle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
     justifyContent: "center",
   },
-  actions: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
+  actions: {
+    flexShrink: 1,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: Spacing.two,
+  },
   menuButton: { borderWidth: StyleSheet.hairlineWidth },
   actionPill: {
     flexDirection: "row",
@@ -115,7 +124,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
-  actionText: { fontSize: 13, fontWeight: "700", lineHeight: 16 },
-  title: { fontSize: 30, fontWeight: "800", lineHeight: 36, marginTop: Spacing.two },
-  subtitle: { fontSize: 15, lineHeight: 21 },
+  actionText: { ...TextStyles.buttonSmall },
+  title: { ...TextStyles.largeTitle, marginTop: Spacing.two },
+  subtitle: { ...TextStyles.body },
 });
