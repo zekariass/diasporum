@@ -137,6 +137,8 @@ const PAYOUT_REASON_MESSAGES: Record<string, string> = {
   ACCOUNT_EXPIRED: "Expired — please reconnect.",
   ACCOUNT_REJECTED: "Rejected by the provider.",
   PROVIDER_UNAVAILABLE: "This provider is temporarily unavailable.",
+  // The seller account (or the shop) is under review; payouts resume when it's reinstated.
+  SELLER_NOT_ACTIVE: "Payouts are paused while your seller account is under review.",
 };
 
 export function titleCase(code: string): string {
@@ -214,6 +216,14 @@ export function checkoutErrorMessage(
 ): string {
   if (!backendCode) return fallback;
   return mapCheckoutIssue(backendCode, shopNames) ?? ACTION_MESSAGES[backendCode] ?? fallback;
+}
+
+/** Seller-facing sentence for a known blocked-payout / ineligible-account reason, or null. */
+export function knownPayoutReasonMessage(reason: string | null | undefined): string | null {
+  if (!reason) return null;
+  const base = reason.split(":", 1)[0];
+  if (base === "PAYOUT_RAIL_NOT_IMPLEMENTED") return "This payout method isn't supported yet.";
+  return PAYOUT_REASON_MESSAGES[base] ?? null;
 }
 
 /** Blocked-payout / ineligible-account reason → seller-facing sentence. */

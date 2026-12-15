@@ -9,6 +9,7 @@ import { formatMoney, StatusPill } from "./shop-ui";
 import { payoutDestinationLabel, payoutReasonMessage } from "../utils/payment-labels";
 import { isManualPayoutMethod, manualPayoutMethods, MANUAL_PAYOUT_PROVIDER } from "../utils/manual-payout";
 import { ManualPayoutForm } from "./manual-payout-form";
+import { SellerPayoutHistory } from "./seller-payout-history";
 import type {
   Earnings, PaymentAccount, PayoutMethod, PayoutSettings, RegisterPayoutAccountInput,
 } from "../types/shop-types";
@@ -82,6 +83,8 @@ export function SellerPayoutPanel({ earnings, settings, paymentAccount, busy, sh
           <ThemedText type="small" style={{ color: theme.textSecondary }}>{payoutReasonMessage(p.reason)}</ThemedText>
         </View>
       ))}
+
+      {earnings ? <SellerPayoutHistory items={earnings.payoutHistory ?? []} /> : null}
 
       <View style={card}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

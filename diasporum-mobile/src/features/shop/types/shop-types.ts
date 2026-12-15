@@ -966,6 +966,8 @@ export interface SellerOrderDetail {
   createdAt: string;
   shipBy: string | null;
   refundStatus: RefundStatus;
+  /** Tax collected and kept by Diasporum as the liable party (0 when the seller is; absent on older backends). */
+  platformTaxMinor?: number;
 }
 
 export interface ShipmentLineInput {
@@ -1116,6 +1118,10 @@ export interface EarningsTotals {
   transferred: Money;
   reversed: Money;
   paidOut: Money;
+  /** All tax collected on the shop's orders (grossSales excludes it). */
+  tax?: Money;
+  /** The part of `tax` the platform collected and keeps as the liable party. */
+  platformTax?: Money;
 }
 
 export interface Earnings {
@@ -1129,6 +1135,50 @@ export interface Earnings {
   balances: LedgerBalance[];
   /** Released earnings that cannot be paid out yet, with the backend's reason code. */
   blockedPayouts: BlockedPayout[];
+  /** Every payout to the seller, newest first (absent on older backends). */
+  payoutHistory?: SellerPayoutItem[];
+}
+
+/**
+ * ORDER_PAYOUT: one order's earnings. BALANCE_PAYOUT: the seller's available balance (seller-wide).
+ * MANUAL_PAYOUT: paid by Diasporum's finance team to registered bank / mobile money details.
+ */
+export type SellerPayoutKind = "ORDER_PAYOUT" | "BALANCE_PAYOUT" | "MANUAL_PAYOUT";
+
+/** Seller-facing payout status; `reason` is a code for BLOCKED and FAILED only (never shown as is). */
+export type SellerPayoutStatus = "BLOCKED" | "PENDING" | "PROCESSING" | "AWAITING_MANUAL_PAYMENT" | "PAID"
+  | "PARTIALLY_REVERSED" | "REVERSED" | "FAILED" | "CANCELLED";
+
+/**
+ * How an order payout comes from what the buyer paid: orderTotal − commission − platformTaxMinor =
+ * sellerNet; sellerNet − deductions (refunds, disputes, earlier debts) = the payout amount.
+ */
+export interface PayoutBreakdown {
+  orderTotal: Money;
+  commission: Money;
+  /** Tax collected and kept by Diasporum because it is the liable party (0 when the seller is). */
+  platformTaxMinor: number;
+  sellerNet: Money;
+  deductions: Money;
+}
+
+export interface SellerPayoutItem {
+  id: string;
+  kind: SellerPayoutKind | string;
+  status: SellerPayoutStatus | string;
+  reason: string | null;
+  amount: Money;
+  /** Taken back after it was paid (refunds or disputes). */
+  reversed: Money;
+  sellerOrderId: string | null;
+  sellerOrderNumber: string | null;
+  /** Set for payouts of one order. */
+  breakdown: PayoutBreakdown | null;
+  /** Masked destination, e.g. "Dashen Bank ****6789". */
+  destinationLabel: string | null;
+  createdAt: string;
+  paidAt: string | null;
+  updatedAt: string | null;
 }
 
 export interface LedgerBalance {
