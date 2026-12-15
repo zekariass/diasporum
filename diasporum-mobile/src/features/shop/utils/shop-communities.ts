@@ -12,6 +12,7 @@ import type {
   MembershipView,
 } from "@/features/communities/types/community-types";
 import type { ShopCommunitiesInput, ShopCommunityView } from "../types/shop-types";
+import { shopActionErrorMessage, shopReasonMessage } from "./payment-labels";
 
 /** Mirrors ShopCommunityService.MAX_COMMUNITIES. */
 export const MAX_SHOP_COMMUNITIES = 10;
@@ -31,13 +32,13 @@ export interface ShopCommunitySelection {
 const ERROR_MESSAGES: Record<string, string> = {
   TOO_MANY_COMMUNITIES: `A shop can target at most ${MAX_SHOP_COMMUNITIES} communities.`,
   COMMUNITY_NOT_AVAILABLE: "One of these communities is no longer available. Refresh and try again.",
-  HOME_COMMUNITY_MEMBERSHIP_REQUIRED: "Your home community must be one you're an active member of.",
 };
 
+/** Community-specific reasons first; the shared shop mapping covers membership, premium, permission and gate codes. */
 export function shopCommunityErrorMessage(cause: unknown, fallback = "Try again."): string {
   if (ApiError.isApiError(cause)) {
     const mapped = cause.backendCode ? ERROR_MESSAGES[cause.backendCode] : undefined;
-    return mapped ?? cause.userMessage;
+    return mapped ?? shopActionErrorMessage(cause, fallback);
   }
   return fallback;
 }
@@ -131,7 +132,7 @@ export function validateShopCommunities(
 }
 
 export function shopCommunityValidationMessage(code: string): string {
-  return ERROR_MESSAGES[code] ?? "Check your selection and try again.";
+  return ERROR_MESSAGES[code] ?? shopReasonMessage(code) ?? "Check your selection and try again.";
 }
 
 export function sameShopCommunitySelection(a: ShopCommunitySelection, b: ShopCommunitySelection): boolean {

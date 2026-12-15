@@ -10,10 +10,10 @@ import { LoadingScreen } from "@/shared/components/loading-screen";
 import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
-import { ShopEmpty, ShopProductCard } from "../components/shop-ui";
+import { ShopEmpty, ShopProductCard, ShopUnavailableState } from "../components/shop-ui";
+import { isShopModuleUnavailable, shopActionErrorMessage } from "../utils/payment-labels";
 import { MarketGate } from "../components/market-picker";
 import type { ProductCard } from "../types/shop-types";
 
@@ -30,6 +30,7 @@ export default function WishlistScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const loadingRef = useRef(false);
 
   const load = useCallback(async (nextCursor?: string) => {
@@ -39,8 +40,14 @@ export default function WishlistScreen() {
       const list = await api.wishlist(market.countryId);
       setItems(list);
       setError(null);
+      setUnavailable(false);
     } catch (cause) {
-      setError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load favourites.");
+      if (isShopModuleUnavailable(cause)) {
+        setUnavailable(true);
+        setError(null);
+      } else {
+        setError(shopActionErrorMessage(cause, "Could not load favourites."));
+      }
     } finally {
       loadingRef.current = false;
       setLoading(false);
@@ -79,7 +86,7 @@ export default function WishlistScreen() {
           </Pressable>
           <ThemedText style={{ color: theme.text, fontSize: 20, fontWeight: "700" }}>Favourites</ThemedText>
         </View>
-        {error ? <ErrorState message={error} onRetry={() => void load()} /> : (
+        {unavailable ? <ShopUnavailableState /> : error ? <ErrorState message={error} onRetry={() => void load()} /> : (
           <FlatList
             data={items}
             keyExtractor={(i) => i.id}

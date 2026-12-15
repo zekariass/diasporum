@@ -32,7 +32,16 @@ import {
   type VariantDraft,
 } from "../components/product-editor-parts";
 import { currencyExponent } from "../utils/money-input";
-import type { AttributeDefinition, Category, Market, SellerProduct } from "../types/shop-types";
+import {
+  isLiveProduct,
+  isMaterialProductEdit,
+  isPendingReview,
+  PRODUCT_EDIT_WARNING,
+  REVIEW_NOTE,
+} from "../utils/moderation";
+import { shopActionErrorMessage } from "../utils/payment-labels";
+import { canManagePricing, NO_PRICE_OR_DISCOUNT_ROLE_NOTE } from "../utils/seller-permissions";
+import type { AttributeDefinition, Category, Market, ProductInput, SellerProduct } from "../types/shop-types";
 
 // Must match products.condition CHECK in V28.
 const CONDITIONS = ["NEW", "LIKE_NEW", "USED_GOOD", "USED_FAIR", "REFURBISHED", "OTHER"];
@@ -70,6 +79,9 @@ export default function SellerProductEditorScreen() {
   const [variants, setVariants] = useState<VariantDraft[]>([newVariant()]);
   const [photos, setPhotos] = useState<PhotoDraft[]>([]);
   const [saving, setSaving] = useState(false);
+  /** The acting member's capabilities on this shop; null until loaded (controls stay enabled then). */
+  const [capabilities, setCapabilities] = useState<string[] | null>(null);
+  const canSetPrices = canManagePricing(capabilities);
   /** Product attributes to apply once the loaded product's category definitions arrive. */
   const pendingAttrs = useRef<{ categoryId: string; values: Record<string, string> } | null>(null);
 
@@ -83,6 +95,7 @@ export default function SellerProductEditorScreen() {
         productId ? api.sellerProduct(shopId, productId) : Promise.resolve(null),
       ]);
       setCategories(cats);
+      setCapabilities(detail.capabilities ?? null);
       // Prices are entered for the shop's primary market, not the user's profile country.
       try {
         setMarket(await api.market(detail.shop.primaryMarketCountryId));
@@ -171,6 +184,31 @@ export default function SellerProductEditorScreen() {
     setVariants((current) => current.map((v) => (v.key === key ? { ...v, ...patch } : v)));
   };
 
+  /** Saves, then shows the status the backend returned (a live item edited materially comes back PENDING_REVIEW). */
+  const persist = async (targetShopId: string, body: ProductInput) => {
+    setSaving(true);
+    try {
+      if (isEdit) {
+        const saved = await api.updateProduct(targetShopId, productId!, body);
+        const wasPending = isPendingReview(product?.status);
+        setProduct(saved);
+        if (isPendingReview(saved.status) && !wasPending) {
+          Alert.alert("Sent for review", REVIEW_NOTE, [{ text: "OK", onPress: () => router.back() }], {
+            onDismiss: () => router.back(),
+          });
+          return;
+        }
+      } else {
+        await api.createProduct(targetShopId, body);
+      }
+      router.back();
+    } catch (cause) {
+      Alert.alert("Could not save", shopActionErrorMessage(cause, "Try again."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const save = async () => {
     if (!shopId) return;
     if (!market) {
@@ -187,6 +225,12 @@ export default function SellerProductEditorScreen() {
       Alert.alert("Missing details", `Required: ${missing.map((d) => d.displayName).join(", ")}`);
       return;
     }
+    if (!canSetPrices && (!isEdit || variants.some((v) => !v.id))) {
+      Alert.alert("Ask a shop admin", isEdit
+        ? "Adding a variant means setting its price. " + NO_PRICE_OR_DISCOUNT_ROLE_NOTE
+        : "Every listing needs a price. " + NO_PRICE_OR_DISCOUNT_ROLE_NOTE);
+      return;
+    }
     const priced = { countryId: market.countryId, currencyCode: market.defaultCurrency,
       exponent: currencyExponent(market.defaultCurrency) };
     const built = variants.map((v) => variantInputFrom(v, variantDefs, priced));
@@ -200,7 +244,7 @@ export default function SellerProductEditorScreen() {
       return;
     }
     const marketCountryIds = Array.from(new Set([...(product?.marketCountryIds ?? []), market.countryId]));
-    const body = {
+    const body: ProductInput = {
       name: name.trim(),
       description: description.trim() || null,
       brand: brand.trim() || null,
@@ -214,16 +258,19 @@ export default function SellerProductEditorScreen() {
       marketCountryIds,
       variants: built,
     };
-    setSaving(true);
-    try {
-      if (isEdit) await api.updateProduct(shopId, productId!, body);
-      else await api.createProduct(shopId, body);
-      router.back();
-    } catch (cause) {
-      Alert.alert("Could not save", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
-    } finally {
-      setSaving(false);
+    // Material edits to a live listing hide it until a moderator approves it again: confirm first.
+    if (isEdit && product && isLiveProduct(product.status) && isMaterialProductEdit(product, {
+      name: body.name, description: body.description ?? null, brand: body.brand ?? null,
+      condition: body.condition ?? null, categoryId, attributes: (body.attributes ?? {}) as Record<string, string>,
+      tags: body.tags ?? [], mediaIds: body.mediaIds ?? [],
+    })) {
+      Alert.alert("Send back for review?", PRODUCT_EDIT_WARNING, [
+        { text: "Cancel", style: "cancel" },
+        { text: "Save changes", onPress: () => void persist(shopId, body) },
+      ]);
+      return;
     }
+    await persist(shopId, body);
   };
 
   if (loading) return <LoadingScreen />;
@@ -246,6 +293,19 @@ export default function SellerProductEditorScreen() {
           <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />
         ) : (
           <KeyboardAwareScrollView contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: insets.bottom + 24 }}>
+            {product && isPendingReview(product.status) ? (
+              <View style={{ backgroundColor: theme.warningSurface, borderRadius: 12, padding: 12, gap: 4 }}>
+                <ThemedText type="smallBold" style={{ color: theme.warning }}>In review</ThemedText>
+                <ThemedText type="small" style={{ color: theme.text }}>{REVIEW_NOTE}</ThemedText>
+              </View>
+            ) : null}
+            {!canSetPrices ? (
+              <View style={{ backgroundColor: theme.backgroundElement, borderRadius: 12, padding: 12 }}>
+                <ThemedText type="small" style={{ color: theme.textSecondary }}>
+                  {NO_PRICE_OR_DISCOUNT_ROLE_NOTE}
+                </ThemedText>
+              </View>
+            ) : null}
             {product && product.publishIssues.length > 0 ? (
               <View style={{ backgroundColor: theme.warningSurface, borderRadius: 12, padding: 12, gap: 6 }}>
                 <ThemedText type="smallBold" style={{ color: theme.warning }}>Before this can be published</ThemedText>
@@ -387,13 +447,16 @@ export default function SellerProductEditorScreen() {
               <ThemedText type="small" style={{ color: theme.textSecondary }}>
                 Variants{market ? ` · prices for ${market.countryName}` : ""}
               </ThemedText>
-              <Pressable onPress={() => setVariants((c) => [...c, newVariant()])}>
-                <ThemedText type="link" style={{ color: theme.primary }}>+ Add variant</ThemedText>
-              </Pressable>
+              {canSetPrices ? (
+                <Pressable onPress={() => setVariants((c) => [...c, newVariant()])}>
+                  <ThemedText type="link" style={{ color: theme.primary }}>+ Add variant</ThemedText>
+                </Pressable>
+              ) : null}
             </View>
             {variants.map((v, i) => (
               <VariantCard key={v.key} variant={v} index={i} variantDefs={variantDefs}
                 currencyCode={market?.defaultCurrency ?? null} canRemove={variants.length > 1}
+                priceLocked={!canSetPrices}
                 onChange={(patch) => updateVariant(v.key, patch)}
                 onRemove={() => setVariants((c) => c.filter((x) => x.key !== v.key))} />
             ))}

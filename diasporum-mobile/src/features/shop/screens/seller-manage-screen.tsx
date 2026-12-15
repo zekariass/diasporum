@@ -12,7 +12,6 @@ import { KeyboardAwareScrollView } from "@/shared/components/keyboard-aware-scro
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { ApiError } from "@/core/api/api-error";
 import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
 import type { CountryView } from "@/features/communities/types/community-types";
 import { createShopApi } from "../services/shop-api";
@@ -30,6 +29,8 @@ import type {
   PayoutSettings,
   ShippingConfig,
 } from "../types/shop-types";
+import { canManagePricing } from "../utils/seller-permissions";
+import { shopActionErrorMessage } from "../utils/payment-labels";
 import { SellerPayoutPanel } from "../components/seller-payout-panel";
 
 const TABS = ["inventory", "shipping", "earnings", "discounts"] as const;
@@ -55,6 +56,8 @@ export default function SellerManageScreen() {
   const [discounts, setDiscounts] = useState<DiscountCode[] | null>(null);
   /** The shop's market: its currency is the default for new discount codes. */
   const [shopMarket, setShopMarket] = useState<Market | null>(null);
+  /** The acting member's capabilities; null when unknown (controls stay available, the backend still decides). */
+  const [capabilities, setCapabilities] = useState<string[] | null>(null);
   const [lowOnly, setLowOnly] = useState(false);
   /** Error for the active tab's load; rendered as ErrorState with retry instead of a false empty state. */
   const [tabError, setTabError] = useState<string | null>(null);
@@ -92,10 +95,11 @@ export default function SellerManageScreen() {
           api.markets().catch(() => [] as Market[]),
         ]);
         setShopMarket(markets.find((m) => m.countryId === detail?.shop.primaryMarketCountryId) ?? null);
+        setCapabilities(detail?.capabilities ?? null);
         setDiscounts(list);
       }
     } catch (cause) {
-      setTabError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load this section.");
+      setTabError(shopActionErrorMessage(cause, "Could not load this section."));
     }
   }, [api, taxonomy, shopId, active, countries.length, lowOnly]);
 
@@ -108,7 +112,7 @@ export default function SellerManageScreen() {
       // Re-sync earnings/payout state; a failure surfaces as the tab's ErrorState.
       await load();
     } catch (cause) {
-      Alert.alert("Payouts", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      Alert.alert("Payouts", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setPayoutBusy(false);
     }
@@ -213,7 +217,7 @@ export default function SellerManageScreen() {
             <SellerDiscountsPanel api={api} shopId={shopId!} discounts={discounts}
               currency={shopMarket?.defaultCurrency ?? ""}
               supportedCurrencies={shopMarket?.supportedCurrencies ?? []}
-              onChange={setDiscounts} />
+              onChange={setDiscounts} canManage={canManagePricing(capabilities)} />
           ))}
         </KeyboardAwareScrollView>
       </SafeAreaView>

@@ -10,10 +10,10 @@ import { LoadingScreen } from "@/shared/components/loading-screen";
 import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { useResolvedMarketId } from "../services/use-market";
-import { RatingStars, SegmentedTabs, SellerTypeBadge, ShopProductCard } from "../components/shop-ui";
+import { RatingStars, SegmentedTabs, SellerTypeBadge, ShopProductCard, ShopUnavailableState } from "../components/shop-ui";
+import { isShopModuleUnavailable, shopActionErrorMessage } from "../utils/payment-labels";
 import { ReviewList } from "../components/review-list";
 import { ReportSheet } from "../components/report-sheet";
 import { ShopCommunityChips } from "../components/shop-community-chips";
@@ -40,6 +40,7 @@ export default function ShopPageScreen() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const loadingRef = useRef(false);
   const [tab, setTab] = useState<"items" | "reviews">("items");
   const [reporting, setReporting] = useState(false);
@@ -59,8 +60,14 @@ export default function ShopPageScreen() {
       });
       setCursor(page.nextCursor);
       setError(null);
+      setUnavailable(false);
     } catch (cause) {
-      setError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load this shop.");
+      if (isShopModuleUnavailable(cause)) {
+        setUnavailable(true);
+        setError(null);
+      } else {
+        setError(shopActionErrorMessage(cause, "Could not load this shop."));
+      }
     } finally {
       loadingRef.current = false;
       setLoading(false);
@@ -82,6 +89,15 @@ export default function ShopPageScreen() {
     );
   }
   if (loading) return <LoadingScreen />;
+  if (unavailable) {
+    return (
+      <ThemedView style={{ flex: 1 }}>
+        <SafeAreaView style={{ flex: 1 }}>
+          <ShopUnavailableState />
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
   if (error || !shop) {
     return (
       <ThemedView style={{ flex: 1 }}>

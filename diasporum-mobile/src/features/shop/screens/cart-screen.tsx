@@ -22,10 +22,10 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
-import { formatMoney, ShopEmpty } from "../components/shop-ui";
+import { formatMoney, ShopEmpty, ShopUnavailableState } from "../components/shop-ui";
+import { isShopModuleUnavailable, shopActionErrorMessage } from "../utils/payment-labels";
 import { MarketGate } from "../components/market-picker";
 import { cartDelivery, priceWord } from "../utils/delivery";
 import type { Cart, CartItem } from "../types/shop-types";
@@ -53,6 +53,7 @@ export default function CartScreen() {
   const [cart, setCart] = useState<Cart | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [code, setCode] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -61,8 +62,14 @@ export default function CartScreen() {
     try {
       setCart(await api.cart(market.countryId));
       setError(null);
+      setUnavailable(false);
     } catch (cause) {
-      setError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load your cart.");
+      if (isShopModuleUnavailable(cause)) {
+        setUnavailable(true);
+        setError(null);
+      } else {
+        setError(shopActionErrorMessage(cause, "Could not load your cart."));
+      }
     } finally {
       setLoading(false);
     }
@@ -75,7 +82,7 @@ export default function CartScreen() {
       setCart(quantity <= 0 ? await api.removeCartItem(itemId, market?.countryId ?? "")
         : await api.updateCartItem(itemId, quantity, market?.countryId ?? ""));
     } catch (cause) {
-      Alert.alert("Cart error", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      Alert.alert("Cart error", shopActionErrorMessage(cause, "Try again."));
     }
   }, [api, market]);
 
@@ -113,7 +120,7 @@ export default function CartScreen() {
           </Pressable>
         </View>
 
-        {error ? <ErrorState message={error} onRetry={() => void load()} /> :
+        {unavailable ? <ShopUnavailableState /> : error ? <ErrorState message={error} onRetry={() => void load()} /> :
          !cart || cart.groups.length === 0 ? (
           <ShopEmpty icon="cart-outline" title="Your cart is empty"
             message="Browse the marketplace to find items you love."

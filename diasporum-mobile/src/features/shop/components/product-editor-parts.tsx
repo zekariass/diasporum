@@ -80,6 +80,7 @@ export function VariantCard({
   variantDefs,
   currencyCode,
   canRemove,
+  priceLocked = false,
   onChange,
   onRemove,
 }: {
@@ -88,6 +89,8 @@ export function VariantCard({
   variantDefs: AttributeDefinition[];
   currencyCode: string | null;
   canRemove: boolean;
+  /** Roles without SHOP_ADMIN see prices but cannot change them. */
+  priceLocked?: boolean;
   onChange: (patch: Partial<VariantDraft>) => void;
   onRemove: () => void;
 }) {
@@ -152,10 +155,12 @@ export function VariantCard({
       <View style={{ flexDirection: "row", gap: 8 }}>
         <TextInput value={v.price} onChangeText={(t) => onChange({ price: t })}
           placeholder={`Price (${currencyCode ?? ""})`} keyboardType="decimal-pad"
-          placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
+          editable={!priceLocked} accessibilityState={{ disabled: priceLocked }}
+          placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }, priceLocked && { opacity: 0.5 }]} />
         <TextInput value={v.compareAt} onChangeText={(t) => onChange({ compareAt: t })}
           placeholder="Compare-at (optional)" keyboardType="decimal-pad"
-          placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }]} />
+          editable={!priceLocked} accessibilityState={{ disabled: priceLocked }}
+          placeholderTextColor={theme.textMuted} style={[input, { flex: 1 }, priceLocked && { opacity: 0.5 }]} />
       </View>
       <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
         {v.id ? (

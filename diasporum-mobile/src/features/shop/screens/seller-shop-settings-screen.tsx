@@ -17,6 +17,14 @@ import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { uploadShopImage } from "../services/shop-media";
 import { StatusPill } from "../components/shop-ui";
+import {
+  isLiveShop,
+  isMaterialShopTextEdit,
+  isPendingReview,
+  SHOP_REVIEW_NOTE,
+  SHOP_EDIT_WARNING,
+} from "../utils/moderation";
+import { shopActionErrorMessage } from "../utils/payment-labels";
 import { ShopPolicyEditor } from "../components/shop-policy-editor";
 import { ShopCommunitiesEditor } from "../components/shop-communities-editor";
 import { ShopTownSetting } from "../components/shop-town-setting";
@@ -64,17 +72,42 @@ export default function SellerShopSettingsScreen() {
 
   useEffect(() => { queueMicrotask(() => void load()); }, [load]);
 
-  const save = async () => {
-    if (!shopId || !name.trim()) return;
+  /** Tells the seller when an edit has put the shop back into review (status comes from the response). */
+  const noteReview = (before: string | undefined, after: SellerShopDetail) => {
+    if (isPendingReview(after.shop.status) && !isPendingReview(before)) {
+      Alert.alert("Sent for review", SHOP_REVIEW_NOTE);
+    }
+  };
+
+  const persistSave = async () => {
+    if (!shopId) return;
     setSaving(true);
     try {
-      await api.updateShop(shopId, name.trim(), description.trim() || undefined);
-      await load();
+      const before = detail?.shop.status;
+      const saved = await api.updateShop(shopId, name.trim(), description.trim() || undefined);
+      setDetail(saved);
+      setName(saved.shop.name);
+      setDescription(saved.shop.description ?? "");
+      noteReview(before, saved);
     } catch (cause) {
-      Alert.alert("Could not save", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      Alert.alert("Could not save", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setSaving(false);
     }
+  };
+
+  const save = () => {
+    if (!shopId || !name.trim()) return;
+    // A live shop edited materially is hidden until approved again: confirm first.
+    if (detail && isLiveShop(detail.shop.status)
+        && isMaterialShopTextEdit(detail.shop, name, description)) {
+      Alert.alert("Send back for review?", SHOP_EDIT_WARNING, [
+        { text: "Cancel", style: "cancel" },
+        { text: "Save changes", onPress: () => void persistSave() },
+      ]);
+      return;
+    }
+    void persistSave();
   };
 
   /** Applies at once, resending the saved name and description so unsaved edits stay unsaved. */
@@ -84,7 +117,7 @@ export default function SellerShopSettingsScreen() {
     try {
       setDetail(await api.updateShop(shopId, detail.shop.name, detail.shop.description ?? undefined, show));
     } catch (cause) {
-      Alert.alert("Could not save", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      Alert.alert("Could not save", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setSaving(false);
     }
@@ -93,10 +126,26 @@ export default function SellerShopSettingsScreen() {
   /** PUT /media replaces everything — always send the full current state with one field changed. */
   const saveMedia = async (patch: Partial<ShopMediaPayload>) => {
     if (!shopId || !detail) return;
-    setDetail(await api.updateShopMedia(shopId, buildShopMediaPayload(detail, patch)));
+    const saved = await api.updateShopMedia(shopId, buildShopMediaPayload(detail, patch));
+    setDetail(saved);
+    noteReview(detail.shop.status, saved);
   };
 
-  const pickImage = async (role: "logo" | "cover" | "gallery") => {
+  /** Photos are moderated content too: warn before changing them on a live shop. */
+  const confirmPhotoChange = (proceed: () => void) => {
+    if (detail && isLiveShop(detail.shop.status)) {
+      Alert.alert("Send back for review?", SHOP_EDIT_WARNING, [
+        { text: "Cancel", style: "cancel" },
+        { text: "Continue", onPress: proceed },
+      ]);
+      return;
+    }
+    proceed();
+  };
+
+  const pickImage = (role: "logo" | "cover" | "gallery") => confirmPhotoChange(() => void runPick(role));
+
+  const runPick = async (role: "logo" | "cover" | "gallery") => {
     if (!shopId || !detail) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
@@ -124,7 +173,7 @@ export default function SellerShopSettingsScreen() {
         : role === "cover" ? { coverMediaId: mediaIds[0] }
         : { galleryMediaIds: [...detail.gallery.map((g) => g.mediaId), ...mediaIds] });
     } catch (cause) {
-      Alert.alert("Upload failed", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      Alert.alert("Upload failed", shopActionErrorMessage(cause, "Try again."));
       void load();
     } finally {
       setUploading(null);
@@ -133,14 +182,16 @@ export default function SellerShopSettingsScreen() {
 
   const removeGalleryImage = (mediaId: string) => {
     if (!detail) return;
-    Alert.alert("Remove photo", "Remove this photo from your shop gallery?", [
+    const live = isLiveShop(detail.shop.status);
+    Alert.alert("Remove photo",
+      live ? `Remove this photo from your shop gallery? ${SHOP_EDIT_WARNING}` : "Remove this photo from your shop gallery?", [
       { text: "Cancel", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: async () => {
         setUploading("gallery");
         try {
           await saveMedia({ galleryMediaIds: detail.gallery.map((g) => g.mediaId).filter((id) => id !== mediaId) });
         } catch (cause) {
-          Alert.alert("Could not remove", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+          Alert.alert("Could not remove", shopActionErrorMessage(cause, "Try again."));
         } finally {
           setUploading(null);
         }
@@ -165,7 +216,7 @@ export default function SellerShopSettingsScreen() {
           }
           await load();
         } catch (cause) {
-          Alert.alert("Could not update", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+          Alert.alert("Could not update", shopActionErrorMessage(cause, "Try again."));
         } finally {
           setSaving(false);
         }
@@ -191,8 +242,16 @@ export default function SellerShopSettingsScreen() {
           <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />
         ) : (
           <KeyboardAwareScrollView contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: insets.bottom + 24 }}>
+            {isPendingReview(status) ? (
+              <View style={{ backgroundColor: theme.warningSurface, borderRadius: 12, padding: 12, gap: 4 }}>
+                <ThemedText type="smallBold" style={{ color: theme.warning }}>In review</ThemedText>
+                <ThemedText type="small" style={{ color: theme.text }}>
+                  {SHOP_REVIEW_NOTE}
+                </ThemedText>
+              </View>
+            ) : null}
             {/* storefront imagery */}
-            <Pressable onPress={() => void pickImage("cover")}
+            <Pressable onPress={() => pickImage("cover")}
               style={{ height: 120, borderRadius: 14, overflow: "hidden",
                 backgroundColor: theme.backgroundElement,
                 alignItems: "center", justifyContent: "center", gap: 6 }}>
@@ -208,7 +267,7 @@ export default function SellerShopSettingsScreen() {
               )}
             </Pressable>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-              <Pressable onPress={() => void pickImage("logo")}
+              <Pressable onPress={() => pickImage("logo")}
                 style={{ width: 72, height: 72, borderRadius: 36, overflow: "hidden",
                   backgroundColor: theme.backgroundElement,
                   alignItems: "center", justifyContent: "center" }}>
@@ -242,7 +301,7 @@ export default function SellerShopSettingsScreen() {
                   paddingHorizontal: 12, paddingVertical: 10, color: theme.text,
                   minHeight: 96, textAlignVertical: "top" }} />
             </View>
-            <PrimaryButton label="Save" onPress={() => void save()} loading={saving} disabled={!name.trim()} />
+            <PrimaryButton label="Save" onPress={save} loading={saving} disabled={!name.trim()} />
 
             <View style={{ gap: 8 }}>
               <ThemedText type="subtitle" style={{ color: theme.text }}>
@@ -266,7 +325,7 @@ export default function SellerShopSettingsScreen() {
                   </View>
                 ))}
                 {(detail?.gallery.length ?? 0) < MAX_SHOP_GALLERY ? (
-                  <Pressable onPress={() => void pickImage("gallery")} accessibilityLabel="Add gallery photos"
+                  <Pressable onPress={() => pickImage("gallery")} accessibilityLabel="Add gallery photos"
                     disabled={uploading != null}
                     style={{ width: 84, height: 84, borderRadius: 10, borderWidth: 1,
                       borderColor: theme.border, borderStyle: "dashed",
@@ -307,7 +366,9 @@ export default function SellerShopSettingsScreen() {
                 <ThemedText type="small" style={{ color: theme.textSecondary, marginTop: 8 }}>
                   {status === "ACTIVE"
                     ? "Pausing hides your items from buyers. Orders in progress still need fulfilment."
-                    : "Resuming republishes your shop if all setup checks pass."}
+                    : detail?.shop.publishedAt
+                      ? "Resuming republishes your shop if all setup checks pass."
+                      : "Your shop was edited while paused, so resuming sends it for review before it goes live."}
                 </ThemedText>
               </View>
             ) : null}

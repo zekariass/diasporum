@@ -10,9 +10,10 @@ import { ThemedText } from "@/components/themed-text";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { DatePickerField } from "@/shared/components/date-picker-field";
 import { useTheme } from "@/hooks/use-theme";
-import { ApiError } from "@/core/api/api-error";
 import type { createShopApi } from "../services/shop-api";
 import type { DiscountCode } from "../types/shop-types";
+import { shopActionErrorMessage } from "../utils/payment-labels";
+import { NO_PRICE_OR_DISCOUNT_ROLE_NOTE } from "../utils/seller-permissions";
 import { Chip, formatMinorIn, StatusPill } from "./shop-ui";
 import { FieldCell, FieldRow, FormInput } from "./shop-forms";
 import {
@@ -30,6 +31,7 @@ export function SellerDiscountsPanel({
   currency,
   supportedCurrencies,
   onChange,
+  canManage = true,
 }: {
   api: ReturnType<typeof createShopApi>;
   shopId: string;
@@ -38,6 +40,8 @@ export function SellerDiscountsPanel({
   currency: string;
   supportedCurrencies: string[];
   onChange: (discounts: DiscountCode[]) => void;
+  /** False for roles without SHOP_ADMIN: the list stays visible, creating and pausing codes do not. */
+  canManage?: boolean;
 }) {
   const theme = useTheme();
   const [draft, setDraft] = useState<DiscountDraft>(() => emptyDiscountDraft(currency));
@@ -57,7 +61,7 @@ export function SellerDiscountsPanel({
       setDraft(emptyDiscountDraft(draft.currency));
       onChange(await api.discounts(shopId));
     } catch (cause) {
-      Alert.alert("Could not create code", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      Alert.alert("Could not create code", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setSaving(false);
     }
@@ -67,6 +71,12 @@ export function SellerDiscountsPanel({
 
   return (
     <View style={{ gap: 10 }}>
+      {!canManage ? (
+        <View style={card}>
+          <ThemedText type="smallBold" style={{ color: theme.text }}>Discount codes are managed by a shop admin</ThemedText>
+          <ThemedText type="small" style={{ color: theme.textSecondary }}>{NO_PRICE_OR_DISCOUNT_ROLE_NOTE}</ThemedText>
+        </View>
+      ) : (
       <View style={card}>
         <ThemedText type="smallBold" style={{ color: theme.text }}>New discount code</ThemedText>
         <FormInput value={draft.code} onChangeText={(code) => patch({ code })}
@@ -117,6 +127,7 @@ export function SellerDiscountsPanel({
           hint="The code stops working at the end of this day." />
         <PrimaryButton label="Create code" loading={saving} onPress={() => void create()} />
       </View>
+      )}
 
       {discounts.map((d) => (
         <View key={d.id} style={{ ...card, gap: 6 }}>
@@ -133,7 +144,7 @@ export function SellerDiscountsPanel({
             Used {d.redemptionCount} time{d.redemptionCount === 1 ? "" : "s"}
             {d.totalUsageLimit != null ? ` of ${d.totalUsageLimit}` : ""}
           </ThemedText>
-          {d.status === "ACTIVE" || d.status === "PAUSED" ? (
+          {canManage && (d.status === "ACTIVE" || d.status === "PAUSED") ? (
             <PrimaryButton
               label={d.status === "ACTIVE" ? "Pause" : "Activate"}
               variant="secondary"
@@ -141,7 +152,7 @@ export function SellerDiscountsPanel({
                 .setDiscountStatus(shopId, d.id, d.status === "ACTIVE" ? "PAUSED" : "ACTIVE")
                 .then(() => api.discounts(shopId)).then(onChange)
                 .catch((cause: unknown) => Alert.alert("Could not update",
-                  ApiError.isApiError(cause) ? cause.userMessage : "Try again."))} />
+                  shopActionErrorMessage(cause, "Try again.")))} />
           ) : null}
         </View>
       ))}

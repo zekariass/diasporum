@@ -1,6 +1,10 @@
+import { ApiError } from "@/core/api/api-error";
 import {
   checkoutErrorMessage,
   checkoutIssueMessage,
+  isShopModuleUnavailable,
+  shopActionErrorMessage,
+  shopReasonMessage,
   paymentMethodLabel,
   payoutDestinationLabel,
   payoutReasonMessage,
@@ -65,5 +69,46 @@ describe("payment labels", () => {
     expect(payoutReasonMessage("ACCOUNT_SUSPENDED")).toBe("Suspended — contact support.");
     expect(payoutReasonMessage(null)).toBe("");
     expect(titleCase("NEW_REASON")).toBe("New Reason");
+  });
+});
+
+const apiError = (status: number, code: string) => ApiError.fromHttpResponse(status, { code, message: code });
+
+describe("shop action reasons", () => {
+  const CODES = [
+    "SELLER_UNAVAILABLE", "CANNOT_BUY_OWN_PRODUCT", "CANNOT_REVIEW_OWN_SHOP", "ADDRESS_MANAGED_BY_SHOP",
+    "NOT_A_MEMBER", "HOME_COMMUNITY_MEMBERSHIP_REQUIRED", "PREMIUM_REQUIRED", "SELLER_PERMISSION_REQUIRED",
+    "COMMUNITY_MODULE_NOT_AVAILABLE", "PRODUCT_UNAVAILABLE",
+  ];
+
+  it.each(CODES)("describes %s in plain words, never the raw code", (code) => {
+    const message = shopReasonMessage(code);
+    expect(message).toBeTruthy();
+    expect(message).not.toContain(code);
+    expect(message).toMatch(/[a-z]/);
+    // Forbidden (403) and conflict (409) responses both resolve through the same mapping.
+    expect(shopActionErrorMessage(apiError(409, code), "fallback")).toBe(message);
+    expect(shopActionErrorMessage(apiError(403, code), "fallback")).toBe(message);
+  });
+
+  it("uses the API client's safe message for unknown codes and the fallback for non-API errors", () => {
+    const unknown = apiError(409, "SOMETHING_NEW");
+    expect(shopActionErrorMessage(unknown, "fallback")).toBe(unknown.userMessage);
+    expect(shopActionErrorMessage(new Error("boom"), "fallback")).toBe("fallback");
+  });
+
+  it("recognises the community module gate only", () => {
+    expect(isShopModuleUnavailable(apiError(403, "COMMUNITY_MODULE_NOT_AVAILABLE"))).toBe(true);
+    expect(isShopModuleUnavailable(apiError(403, "SELLER_PERMISSION_REQUIRED"))).toBe(false);
+    expect(isShopModuleUnavailable(new Error("x"))).toBe(false);
+  });
+
+  it("covers the new codes in checkout too, and prefers the item wording for line issues", () => {
+    expect(checkoutErrorMessage("CANNOT_BUY_OWN_PRODUCT", "fallback")).toBe("You can't buy from your own shop.");
+    expect(checkoutErrorMessage("SELLER_UNAVAILABLE", "fallback")).toBe("This seller isn't taking orders right now.");
+    expect(checkoutIssueMessage("SELLER_UNAVAILABLE:Tsion Crafts")).toBe("Tsion Crafts isn't taking orders right now.");
+    expect(checkoutErrorMessage("COMMUNITY_MODULE_NOT_AVAILABLE", "fallback")).toMatch(/isn't available in this community/);
+    expect(checkoutIssueMessage("PRODUCT_UNAVAILABLE:Jacket")).toBe("“Jacket” is no longer available.");
+    expect(shopReasonMessage("PRODUCT_UNAVAILABLE")).toBe("This item is no longer available.");
   });
 });

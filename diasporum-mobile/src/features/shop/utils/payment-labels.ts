@@ -5,6 +5,7 @@
  * Nothing here filters, hides or enables an option — an unknown code is shown in a readable
  * title-cased form instead of being dropped.
  */
+import { ApiError } from "@/core/api/api-error";
 
 const METHOD_LABELS: Record<string, string> = {
   CARD: "Card",
@@ -42,6 +43,8 @@ const SHOP_ISSUE_MESSAGES: Record<string, string> = {
   SHIPPING_PROVIDER_UNAVAILABLE: "Delivery prices from {shop} are temporarily unavailable. Try again shortly.",
   SHIPPING_RATES_UNAVAILABLE: "Couldn't get delivery rates from {shop} for this address.",
   SHOP_SHIPPING_PROFILE_REQUIRED: "{shop} hasn't finished setting up delivery yet.",
+  // The seller's account is suspended or closed; the backend sends the bare code (no shop name).
+  SELLER_UNAVAILABLE: "{shop} isn't taking orders right now.",
 };
 
 /** Cart-line issues of the form CODE:<product name>. {item} is that name. */
@@ -60,6 +63,29 @@ const REQUEST_MESSAGES: Record<string, string> = {
   CHECKOUT_UNAVAILABLE_IN_MARKET: "Checkout isn't open in this country yet.",
   SHIPPING_UNAVAILABLE_IN_MARKET: "Delivery isn't available in this country yet.",
   CART_EMPTY: "Your cart is empty.",
+  CANNOT_BUY_OWN_PRODUCT: "You can't buy from your own shop.",
+};
+
+/**
+ * Reasons from shop actions outside the quote (add to cart, reviews, addresses, seller edits, the
+ * community gate): 403/409 responses whose ApiError `code` is the reason. These win over the
+ * checkout wording above, which is phrased for a whole order ("An item in your order…").
+ */
+const ACTION_MESSAGES: Record<string, string> = {
+  PRODUCT_UNAVAILABLE: "This item is no longer available.",
+  SELLER_UNAVAILABLE: "This seller isn't taking orders right now.",
+  NOT_AVAILABLE_IN_MARKET: "This item isn't sold in your country.",
+  PRICE_UNAVAILABLE: "This item has no price in your currency yet.",
+  OUT_OF_STOCK: "This item is out of stock.",
+  INSUFFICIENT_STOCK: "There isn't enough stock for that quantity.",
+  CANNOT_BUY_OWN_PRODUCT: "You can't buy from your own shop.",
+  CANNOT_REVIEW_OWN_SHOP: "You can't review your own shop or its products.",
+  ADDRESS_MANAGED_BY_SHOP: "This address is used by one of your shops for dispatch, so it can't be changed here. Edit it in the shop's shipping settings.",
+  NOT_A_MEMBER: "You need to be an active member of a community before you can list your shop in it.",
+  HOME_COMMUNITY_MEMBERSHIP_REQUIRED: "Your home community must be one you're an active member of.",
+  PREMIUM_REQUIRED: "Listing your shop in communities beyond your own needs Premium.",
+  SELLER_PERMISSION_REQUIRED: "Your role on this shop doesn't allow this. Setting prices and discount codes needs a shop admin.",
+  COMMUNITY_MODULE_NOT_AVAILABLE: "The shop isn't available in this community.",
 };
 
 const TAX_ISSUES = new Set(["TAX_UNAVAILABLE", "TAX_PROVIDER_NOT_CONFIGURED", "TAX_PROVIDER_UNAVAILABLE", "TAX_CALCULATION_FAILED"]);
@@ -150,7 +176,8 @@ export function checkoutErrorMessage(
   fallback: string,
   shopNames: readonly string[] = [],
 ): string {
-  return (backendCode ? mapCheckoutIssue(backendCode, shopNames) : null) ?? fallback;
+  if (!backendCode) return fallback;
+  return mapCheckoutIssue(backendCode, shopNames) ?? ACTION_MESSAGES[backendCode] ?? fallback;
 }
 
 /** Blocked-payout / ineligible-account reason → seller-facing sentence. */
@@ -159,4 +186,23 @@ export function payoutReasonMessage(reason: string | null | undefined): string {
   const base = reason.split(":", 1)[0];
   if (base === "PAYOUT_RAIL_NOT_IMPLEMENTED") return "This payout method isn't supported yet.";
   return PAYOUT_REASON_MESSAGES[base] ?? titleCase(base);
+}
+
+/** The Shop module is switched off for the viewer's active community (403 on browsing and buying routes). */
+export function isShopModuleUnavailable(cause: unknown): boolean {
+  return ApiError.isApiError(cause) && cause.backendCode === "COMMUNITY_MODULE_NOT_AVAILABLE";
+}
+
+/** Friendly sentence for a known shop reason code, or null. */
+export function shopReasonMessage(code: string | null | undefined): string | null {
+  return code ? (ACTION_MESSAGES[code] ?? mapCheckoutIssue(code, [])) : null;
+}
+
+/**
+ * Message for a failed shop action: a described reason code, else the API client's safe message,
+ * else the caller's fallback. Never shows a raw machine code.
+ */
+export function shopActionErrorMessage(cause: unknown, fallback: string): string {
+  if (!ApiError.isApiError(cause)) return fallback;
+  return shopReasonMessage(cause.backendCode) ?? cause.userMessage;
 }

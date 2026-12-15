@@ -25,9 +25,9 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
-import { conditionLabel, formatMoney, SellerTypeBadge } from "../components/shop-ui";
+import { conditionLabel, formatMoney, SellerTypeBadge, ShopUnavailableState } from "../components/shop-ui";
+import { isShopModuleUnavailable, shopActionErrorMessage } from "../utils/payment-labels";
 import { ReviewList } from "../components/review-list";
 import { ReportSheet } from "../components/report-sheet";
 import { deliveryLine, dispatchLine, priceWord } from "../utils/delivery";
@@ -52,6 +52,7 @@ export default function ProductDetailScreen() {
   const [product, setProduct] = useState<ProductDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [selectedVariant, setSelectedVariant] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [favourited, setFavourited] = useState(false);
@@ -71,8 +72,14 @@ export default function ProductDetailScreen() {
       // Start on something that can be bought.
       setSelectedVariant((detail.variants.find((v) => v.available) ?? detail.variants[0])?.id ?? null);
       setError(null);
+      setUnavailable(false);
     } catch (cause) {
-      setError(ApiError.isApiError(cause) ? cause.userMessage : "Could not load this item.");
+      if (isShopModuleUnavailable(cause)) {
+        setUnavailable(true);
+        setError(null);
+      } else {
+        setError(shopActionErrorMessage(cause, "Could not load this item."));
+      }
     } finally {
       setLoading(false);
     }
@@ -92,8 +99,7 @@ export default function ProductDetailScreen() {
         { text: "View cart", onPress: () => router.push("/(app)/shop/cart" as never) },
       ]);
     } catch (cause) {
-      Alert.alert("Could not add to cart",
-        ApiError.isApiError(cause) ? cause.userMessage : "Please try again.");
+      Alert.alert("Could not add to cart", shopActionErrorMessage(cause, "Please try again."));
     } finally {
       setAdding(false);
     }
@@ -123,6 +129,15 @@ export default function ProductDetailScreen() {
     );
   }
   if (loading) return <LoadingScreen />;
+  if (unavailable) {
+    return (
+      <ThemedView style={styles.root}>
+        <SafeAreaView style={styles.root}>
+          <ShopUnavailableState />
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
   if (error || !product) {
     return (
       <ThemedView style={styles.root}>

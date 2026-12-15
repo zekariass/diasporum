@@ -102,6 +102,8 @@ const STATUS_LABELS: Record<string, string> = {
   PARTIALLY_RETURNED: "Partly returned",
   PARTIALLY_REFUNDED: "Partly refunded",
   CANCEL_REQUESTED: "Cancel requested",
+  RETURNED_TO_SENDER: "Returned to sender",
+  LOST: "Lost in transit",
   AWAITING_RETURN: "Awaiting return",
   RETURN_IN_TRANSIT: "Return in transit",
   // buyer cases
@@ -113,7 +115,12 @@ export function statusLabel(status: string): string {
   return STATUS_LABELS[status] ?? status.replaceAll("_", " ").toLowerCase();
 }
 
-export function StatusPill({ status }: { status: string }) {
+/** Pill for a shipment: "failed" on its own reads as a payment problem, so say what failed. */
+export function ShipmentStatusPill({ status }: { status: string }) {
+  return <StatusPill status={status} label={status === "FAILED" ? "Delivery failed" : undefined} />;
+}
+
+export function StatusPill({ status, label }: { status: string; label?: string }) {
   const theme = useTheme();
   const tone = ((): { bg: ColorValue; fg: ColorValue } => {
     switch (status) {
@@ -128,7 +135,7 @@ export function StatusPill({ status }: { status: string }) {
       case "NEEDS_RESPONSE": case "UNDER_REVIEW":
         return { bg: theme.warningSurface, fg: theme.warning };
       case "REJECTED": case "SUSPENDED": case "CANCELLED": case "FAILED":
-      case "PAYMENT_FAILED": case "RETURNED_TO_SENDER":
+      case "PAYMENT_FAILED": case "RETURNED_TO_SENDER": case "LOST":
         return { bg: theme.errorSurface, fg: theme.error };
       default:
         return { bg: theme.backgroundElement, fg: theme.textSecondary };
@@ -137,7 +144,7 @@ export function StatusPill({ status }: { status: string }) {
   return (
     <View style={[styles.pill, { backgroundColor: tone.bg }]}>
       <Text style={[styles.pillText, { color: tone.fg }]}>
-        {statusLabel(status)}
+        {label ?? statusLabel(status)}
       </Text>
     </View>
   );
@@ -371,6 +378,14 @@ export function ShopEmpty({
       ) : null}
       {action}
     </ThemedView>
+  );
+}
+
+/** Calm stand-in when the Shop is switched off for the viewer's active community (not an error). */
+export function ShopUnavailableState() {
+  return (
+    <ShopEmpty icon="storefront-outline" title="Shop isn't available in this community"
+      message="The marketplace isn't open for your current community. Switch community to browse it — your orders and seller tools still work." />
   );
 }
 

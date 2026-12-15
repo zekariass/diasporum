@@ -103,6 +103,19 @@ describe("shopCommunityErrorMessage", () => {
     });
 });
 
+describe("shopCommunityErrorMessage (backend reasons)", () => {
+  it.each([
+    ["HOME_COMMUNITY_MEMBERSHIP_REQUIRED", /home community/i],
+    ["NOT_A_MEMBER", /active member/i],
+    ["PREMIUM_REQUIRED", /Premium/],
+    ["COMMUNITY_MODULE_NOT_AVAILABLE", /isn't available in this community/],
+  ])("maps %s", (code, pattern) => {
+    const message = shopCommunityErrorMessage(ApiError.fromHttpResponse(403, { code, message: code }));
+    expect(message).toMatch(pattern);
+    expect(message).not.toContain(code);
+  });
+});
+
 describe("communitySearchFilter", () => {
   it("passes the active community only when the toggle is on", () => {
     expect(communitySearchFilter(true, "comm-1")).toBe("comm-1");

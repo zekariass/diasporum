@@ -16,7 +16,6 @@ import { ThemedView } from "@/components/themed-view";
 import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
-import { ApiError } from "@/core/api/api-error";
 
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
@@ -24,7 +23,8 @@ import { ChoiceChip } from "@/shared/components/social/choice-chip";
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
 import { useShopUnread } from "../hooks/use-shop-unread";
-import { conditionLabel, ShopEmpty, ShopProductCard } from "../components/shop-ui";
+import { conditionLabel, ShopEmpty, ShopProductCard, ShopUnavailableState } from "../components/shop-ui";
+import { isShopModuleUnavailable, shopActionErrorMessage } from "../utils/payment-labels";
 import { MarketChip, MarketGate } from "../components/market-picker";
 import { ShopRightDrawer } from "../components/shop-filter-drawers";
 import { communitySearchFilter } from "../utils/shop-communities";
@@ -112,6 +112,8 @@ export default function BrowseScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The Shop module is off for the active community: show a calm state, not an error. */
+  const [unavailable, setUnavailable] = useState(false);
   /** Id of the newest request; a response for an older one (outdated filters) is dropped. */
   const requestRef = useRef(0);
   const pagingRef = useRef(false);
@@ -138,9 +140,15 @@ export default function BrowseScreen() {
       });
       setCursor(page.nextCursor);
       setError(null);
+      setUnavailable(false);
     } catch (cause) {
       if (requestId !== requestRef.current) return;
-      setError(ApiError.isApiError(cause) ? cause.userMessage : "Search failed.");
+      if (isShopModuleUnavailable(cause)) {
+        setUnavailable(true);
+        setError(null);
+      } else {
+        setError(shopActionErrorMessage(cause, "Search failed."));
+      }
     } finally {
       if (requestId === requestRef.current) {
         pagingRef.current = false;
@@ -324,6 +332,8 @@ export default function BrowseScreen() {
           ListEmptyComponent={
             loading ? (
               <ActivityIndicator color={theme.primary} style={styles.spinner} />
+            ) : unavailable ? (
+              <ShopUnavailableState />
             ) : error ? (
               <ErrorState message={error} onRetry={() => void load()} />
             ) : (
