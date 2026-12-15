@@ -16,6 +16,7 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
+import { countryInSentence } from "../utils/country-grammar";
 import { StaticColors } from '@/constants/theme';
 
 type MenuItem = {
@@ -121,7 +122,7 @@ export default function ShopProfileScreen() {
               </ThemedText>
               <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
                 {username ? `@${username} · ` : ""}
-                {market ? `Shopping in ${market.countryName}` : "Shopping"}
+                {market ? `Shopping in ${countryInSentence(market.countryName, market.iso2)}` : "Shopping"}
               </ThemedText>
             </View>
             <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />

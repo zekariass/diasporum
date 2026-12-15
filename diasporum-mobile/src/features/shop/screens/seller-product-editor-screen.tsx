@@ -33,6 +33,7 @@ import {
   type VariantDraft,
 } from "../components/product-editor-parts";
 import { currencyExponent } from "../utils/money-input";
+import { countryInSentence } from "../utils/country-grammar";
 import {
   isLiveProduct,
   isMaterialProductEdit,
@@ -451,7 +452,7 @@ export default function SellerProductEditorScreen() {
 
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
               <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                Variants{market ? ` · prices for ${market.countryName}` : ""}
+                Variants{market ? ` · prices for ${countryInSentence(market.countryName, market.iso2)}` : ""}
               </ThemedText>
               {canSetPrices ? (
                 <Pressable onPress={() => setVariants((c) => [...c, newVariant()])}>

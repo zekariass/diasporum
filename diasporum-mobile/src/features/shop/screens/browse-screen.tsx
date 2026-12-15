@@ -1,12 +1,14 @@
 /**
  * BrowseScreen — Figma "Shop — Discovery".
  * Route: /(app)/shop/browse
- * Large title with cart and menu, search, category chips and a two-column grid.
- * The menu opens the shop drawer (sort, condition, wishlist, orders, sell,
- * inbox); the app tab bar replaces the marketplace one on this screen.
+ * Large title with cart and menu, search, the Country and Community pickers and a
+ * two-column grid. Category, sort and condition live in the right drawer (which also
+ * holds the shop menu: wishlist, orders, sell, inbox); whatever is applied there shows
+ * as small removable chips under the pickers. The app tab bar replaces the marketplace
+ * one on this screen.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -20,15 +22,21 @@ import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { ChoiceChip } from "@/shared/components/social/choice-chip";
+import { PrimaryButton } from "@/shared/components/primary-button";
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
 import { useShopUnread } from "../hooks/use-shop-unread";
-import { conditionLabel, ShopEmpty, ShopProductCard, ShopUnavailableState } from "../components/shop-ui";
+import { ShopEmpty, ShopProductCard, ShopUnavailableState } from "../components/shop-ui";
 import { isShopModuleUnavailable, shopActionErrorMessage } from "../utils/payment-labels";
-import { MarketChip, MarketGate } from "../components/market-picker";
+import { MarketGate } from "../components/market-picker";
+import { ShopLocationBar } from "../components/shop-location-bar";
+import { BrowseSkeleton } from "../components/browse-skeleton";
+import { useShopCommunity } from "../hooks/use-shop-community";
+import { communityFilterParam } from "../utils/browse-community";
+import { appliedFilters, type AppliedFilterKey } from "../utils/applied-filters";
+import { countryInSentence } from "../utils/country-grammar";
 import { browseEmptyCopy } from "../utils/browse-empty";
 import { ShopRightDrawer } from "../components/shop-filter-drawers";
-import { communitySearchFilter } from "../utils/shop-communities";
 import { useNavigationDrawers } from "@/core/navigation/drawer-context";
 import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
 import { AppTabBar } from "@/core/navigation/app-tab-bar";
@@ -38,13 +46,6 @@ import { sponsoredRowKey, useSponsoredList } from "@/features/ads/hooks/use-spon
 
 type ProductPair = readonly ProductCard[];
 const pairKey = (pair: ProductPair) => pair.map((p) => p.id).join("+");
-
-const SORT_LABELS: Record<string, string> = {
-  NEWEST: "Newest",
-  POPULAR: "Popular",
-  PRICE_ASC: "Price ↑",
-  PRICE_DESC: "Price ↓",
-};
 
 /** Two products per grid row, so full-width ads can sit between rows. */
 export function pairProducts(items: readonly ProductCard[]): ProductPair[] {
@@ -56,15 +57,15 @@ export function pairProducts(items: readonly ProductCard[]): ProductPair[] {
 export default function BrowseScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const { apiClient, session } = useSession();
+  const { apiClient } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
   const {
     market, markets, selectMarket, loading: marketLoading, error: marketError, reload: reloadMarkets,
   } = useMarket();
-  // "My community" discovery filter — the user's active community from the session.
-  const activeCommunityId = session?.activeCommunityId ?? null;
-  const [myCommunity, setMyCommunity] = useState(false);
-  const communityId = communitySearchFilter(myCommunity, activeCommunityId);
+  // Community picker: defaults to the buyer's home community; null = "All communities" (no filter).
+  const { choices: communityChoices, selectedId: selectedCommunityId, selected: selectedCommunity, selectCommunity } =
+    useShopCommunity();
+  const communityId = communityFilterParam(selectedCommunityId);
   const { width } = useWindowDimensions();
   const cardWidth = (width - Spacing.three * 2 - 12) / 2;
   const searchRef = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -182,11 +183,19 @@ export default function BrowseScreen() {
 
   const heading = submitted
     ? `Results for “${submitted}”`
-    : myCommunity
-      ? "From sellers in your community"
-      : market
-        ? `For sale in ${market.countryName}`
-        : "For sale";
+    : market
+      ? `For sale in ${countryInSentence(market.countryName, market.iso2)}`
+      : "For sale";
+  const subheading = selectedCommunity ? `From shops linked to ${selectedCommunity.name}` : null;
+  const applied = useMemo(
+    () => appliedFilters({ categoryId, categories, condition, sort }),
+    [categoryId, categories, condition, sort],
+  );
+  const removeFilter = useCallback((key: AppliedFilterKey) => {
+    if (key === "category") setCategoryId(null);
+    else if (key === "condition") setCondition(null);
+    else setSort("RELEVANCE");
+  }, []);
 
   return (
     <ThemedView style={styles.root}>
@@ -251,54 +260,38 @@ export default function BrowseScreen() {
           )}
         </Pressable>
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          // The market chip's sheet renders inside this row, and touches follow the React tree:
-          // with the default "never", a tap on a sheet row while its search keyboard is open
-          // was taken by this ScrollView to close the keyboard and never reached the row.
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.chipRow}
-          style={styles.chips}
-        >
-          {market ? <MarketChip market={market} markets={markets} onSelect={selectMarket} /> : null}
-          <ChoiceChip label="All" selected={categoryId === null} onPress={() => setCategoryId(null)} />
-          {activeCommunityId ? (
-            <ChoiceChip
-              label="My community"
-              icon="people-outline"
-              selected={myCommunity}
-              accessibilityLabel="Only shops in my community"
-              onPress={() => setMyCommunity((on) => !on)}
-            />
-          ) : null}
-          {condition ? (
-            <ChoiceChip
-              label={conditionLabel(condition)}
-              selected
-              trailingIcon="close"
-              accessibilityLabel={`Remove ${conditionLabel(condition)} filter`}
-              onPress={() => setCondition(null)}
-            />
-          ) : null}
-          {SORT_LABELS[sort] ? (
-            <ChoiceChip
-              label={SORT_LABELS[sort]}
-              selected
-              trailingIcon="close"
-              accessibilityLabel={`Remove ${SORT_LABELS[sort]} sort`}
-              onPress={() => setSort("RELEVANCE")}
-            />
-          ) : null}
-          {categories.map((c) => (
-            <ChoiceChip
-              key={c.id}
-              label={c.name}
-              selected={categoryId === c.id}
-              onPress={() => setCategoryId(categoryId === c.id ? null : c.id)}
-            />
-          ))}
-        </ScrollView>
+        {market ? (
+          <ShopLocationBar
+            market={market}
+            markets={markets}
+            onSelectMarket={selectMarket}
+            communities={communityChoices}
+            selectedCommunityId={selectedCommunityId}
+            onSelectCommunity={selectCommunity}
+          />
+        ) : null}
+
+        {applied.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.chipRow}
+            style={styles.chips}
+            accessibilityLabel="Applied filters"
+          >
+            {applied.map((f) => (
+              <ChoiceChip
+                key={f.key}
+                label={f.label}
+                selected
+                trailingIcon="close"
+                accessibilityLabel={f.removeLabel}
+                onPress={() => removeFilter(f.key)}
+              />
+            ))}
+          </ScrollView>
+        ) : null}
 
         {!market ? (
           <MarketGate loading={marketLoading} error={marketError} onRetry={() => void reloadMarkets()} />
@@ -317,7 +310,14 @@ export default function BrowseScreen() {
           keyboardDismissMode="none"
           ListHeaderComponent={
             items.length > 0 ? (
-              <ThemedText style={styles.heading} accessibilityRole="header">{heading}</ThemedText>
+              <View style={styles.headingBlock}>
+                <ThemedText style={styles.heading} accessibilityRole="header">{heading}</ThemedText>
+                {subheading ? (
+                  <ThemedText style={[TextStyles.caption, { color: theme.textSecondary }]} numberOfLines={1}>
+                    {subheading}
+                  </ThemedText>
+                ) : null}
+              </View>
             ) : undefined
           }
           renderItem={({ item: row }) =>
@@ -336,18 +336,22 @@ export default function BrowseScreen() {
           }
           ListEmptyComponent={
             loading ? (
-              <ActivityIndicator color={theme.primary} style={styles.spinner} />
+              <BrowseSkeleton cardWidth={cardWidth} />
             ) : unavailable ? (
               <ShopUnavailableState />
             ) : error ? (
               <ErrorState message={error} onRetry={() => void load()} />
             ) : (
-              <ShopEmpty {...browseEmptyCopy({
-                query: submitted,
-                communityOnly: Boolean(communityId),
-                filtered: categoryId !== null || condition !== null,
-                countryName: market?.countryName,
-              })} />
+              <BrowseEmpty
+                copy={browseEmptyCopy({
+                  query: submitted,
+                  communityName: selectedCommunity?.name,
+                  filtered: applied.length > 0,
+                  countryName: market?.countryName,
+                  countryIso2: market?.iso2,
+                })}
+                onShowAllCommunities={() => selectCommunity(null)}
+              />
             )
           }
         />
@@ -355,6 +359,25 @@ export default function BrowseScreen() {
       </SafeAreaView>
       <AppTabBar active="discover" />
     </ThemedView>
+  );
+}
+
+function BrowseEmpty({
+  copy,
+  onShowAllCommunities,
+}: {
+  copy: ReturnType<typeof browseEmptyCopy>;
+  onShowAllCommunities: () => void;
+}) {
+  return (
+    <ShopEmpty
+      icon={copy.icon}
+      title={copy.title}
+      message={copy.message}
+      action={copy.showAllCommunities
+        ? <PrimaryButton label="Show all communities" variant="secondary" onPress={onShowAllCommunities} />
+        : undefined}
+    />
   );
 }
 
@@ -389,15 +412,15 @@ const styles = StyleSheet.create({
     height: 40,
     marginHorizontal: Spacing.three,
     marginTop: 4,
-    marginBottom: 12,
+    marginBottom: Spacing.two,
     paddingHorizontal: 12,
     borderRadius: BorderRadius.full,
   },
   searchInput: { flex: 1, padding: 0, ...TextStyles.body, lineHeight: 20 },
   chips: { flexGrow: 0, flexShrink: 0 },
-  chipRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two, paddingHorizontal: Spacing.three, paddingVertical: 4 },
+  chipRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two, paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
   list: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.four, gap: Spacing.three },
-  heading: { ...TextStyles.headline, paddingTop: 20 },
+  headingBlock: { paddingTop: Spacing.two, gap: 2 },
+  heading: { ...TextStyles.title },
   pair: { flexDirection: "row", gap: 12 },
-  spinner: { marginTop: Spacing.five },
 });

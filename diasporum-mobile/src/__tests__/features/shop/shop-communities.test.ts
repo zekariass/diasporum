@@ -2,7 +2,6 @@ import { ApiError } from "@/core/api/api-error";
 import {
   buildShopCommunitiesPayload,
   buildShopCommunityOptions,
-  communitySearchFilter,
   initialShopCommunitySelection,
   MAX_SHOP_COMMUNITIES,
   sameShopCommunitySelection,
@@ -113,13 +112,5 @@ describe("shopCommunityErrorMessage (backend reasons)", () => {
     const message = shopCommunityErrorMessage(ApiError.fromHttpResponse(403, { code, message: code }));
     expect(message).toMatch(pattern);
     expect(message).not.toContain(code);
-  });
-});
-
-describe("communitySearchFilter", () => {
-  it("passes the active community only when the toggle is on", () => {
-    expect(communitySearchFilter(true, "comm-1")).toBe("comm-1");
-    expect(communitySearchFilter(false, "comm-1")).toBeUndefined();
-    expect(communitySearchFilter(true, null)).toBeUndefined();
   });
 });
