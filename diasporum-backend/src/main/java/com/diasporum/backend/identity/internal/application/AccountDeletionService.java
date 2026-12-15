@@ -1,5 +1,6 @@
 package com.diasporum.backend.identity.internal.application;
 
+import com.diasporum.backend.identity.IdentityApi.AccountDeletionRequestedEvent;
 import com.diasporum.backend.identity.IdentityApi.AccountErasedEvent;
 import java.time.Duration;
 import java.time.Instant;
@@ -50,7 +51,11 @@ public class AccountDeletionService {
     public record DeletionRequested(String status, Instant scheduledFor) {
     }
 
-    /** Schedules erasure and signs the account out everywhere. Repeating it is harmless. */
+    /**
+     * Schedules erasure and signs the account out everywhere. Repeating it is harmless. A module
+     * may refuse the request while it still owes the user something (see
+     * {@link AccountDeletionRequestedEvent}); the refusal's machine code becomes the error.
+     */
     @Transactional
     public DeletionRequested request(UUID userId, String confirmation) {
         if (!CONFIRMATION.equals(confirmation)) {
@@ -60,6 +65,10 @@ public class AccountDeletionService {
                 + " FOR UPDATE", rs -> rs.next() ? rs.getString(1) : null, userId);
         if (status == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "ACCOUNT_NOT_FOUND");
+        }
+        if (!"DELETION_PENDING".equals(status)) {
+            // Modules that still owe the user money or work veto here, before anything changes.
+            events.publishEvent(new AccountDeletionRequestedEvent(userId));
         }
         Instant scheduledFor = Instant.now().plus(gracePeriod);
         db.update("INSERT INTO privacy_data_requests(user_id,request_type,status,request_channel,"

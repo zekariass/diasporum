@@ -74,6 +74,15 @@ public interface IdentityApi {
     record AccountErasedEvent(UUID userId) {
     }
 
+    /**
+     * Published synchronously, before an account is moved to DELETION_PENDING. A module that
+     * cannot let the account go yet (money owed to the user, orders still to fulfil) vetoes it by
+     * throwing a {@code ResponseStatusException} whose reason is a machine code; the deletion
+     * request then fails with that code and nothing changes.
+     */
+    record AccountDeletionRequestedEvent(UUID userId) {
+    }
+
     record CountriesChangedEvent(UUID profileId, UUID previousOriginCountryId,
             UUID previousCurrentCountryId, UUID originCountryId, UUID currentCountryId) {
     }

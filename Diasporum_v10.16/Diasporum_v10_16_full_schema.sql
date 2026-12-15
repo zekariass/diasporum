@@ -2008,6 +2008,22 @@ $$;
 
 
 --
+-- Name: prevent_manual_payout_details_mutation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.prevent_manual_payout_details_mutation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE' AND (pg_trigger_depth() > 1
+            OR COALESCE(current_setting('diasporum.erase_payout_details', true), 'off') = 'on') THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = '23514';
+END $$;
+
+
+--
 -- Name: prevent_marketplace_posted_ledger_mutation(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -9389,7 +9405,7 @@ CREATE TABLE public.payee_manual_payout_details (
 -- Name: TABLE payee_manual_payout_details; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.payee_manual_payout_details IS 'Bank / mobile-money details of a MANUAL_PAYOUT payee payout account. Numbers are AES-256-GCM encrypted ("v1:" format, PAYOUT_DATA_ENCRYPTION_KEY); only the last four characters are kept in clear for masked display. Rows are immutable: changed details are a new payout account, verified again.';
+COMMENT ON TABLE public.payee_manual_payout_details IS 'Bank / mobile-money details of a MANUAL_PAYOUT payee payout account. Numbers are AES-256-GCM encrypted ("v1:" format, PAYOUT_DATA_ENCRYPTION_KEY); only the last four characters are kept in clear for masked display. Rows never change: changed details are a new payout account, verified again. A row is deleted only when its account holder is erased (V93).';
 
 
 --
@@ -22791,7 +22807,7 @@ CREATE TRIGGER trg_order_items_currency BEFORE INSERT OR UPDATE OF currency_code
 -- Name: payee_manual_payout_details trg_payee_manual_payout_details_immutable; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER trg_payee_manual_payout_details_immutable BEFORE DELETE OR UPDATE ON public.payee_manual_payout_details FOR EACH ROW EXECUTE FUNCTION public.prevent_append_only_mutation();
+CREATE TRIGGER trg_payee_manual_payout_details_immutable BEFORE DELETE OR UPDATE ON public.payee_manual_payout_details FOR EACH ROW EXECUTE FUNCTION public.prevent_manual_payout_details_mutation();
 
 
 --

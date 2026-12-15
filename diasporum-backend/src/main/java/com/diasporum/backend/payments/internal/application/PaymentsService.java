@@ -467,4 +467,39 @@ public class PaymentsService implements PaymentsApi {
                 + "status_reason=?,updated_at=now() WHERE id=?", reason == null ? "Removed by payee" : reason,
                 payoutAccountId);
     }
+
+    /** Payouts and transfers that can still move money to (or need) the payout account. */
+    private static final String PAYOUT_IN_FLIGHT_SQL = "SELECT EXISTS(SELECT 1 FROM marketplace_payouts "
+            + "WHERE payee_payout_account_id=? AND status IN ('BLOCKED','PENDING','AWAITING_MANUAL_PAYMENT','PROCESSING')) "
+            + "OR EXISTS(SELECT 1 FROM seller_transfers WHERE payee_payout_account_id=? "
+            + "AND status IN ('PENDING','PROCESSING'))";
+
+    @Override
+    @Transactional
+    public int erasePayeePayoutData(PayeeRef payee) {
+        requireSellerPayee(payee);
+        List<UUID> accounts = jdbc.queryForList("SELECT id FROM payee_payout_accounts WHERE payee_type=? "
+                + "AND marketplace_seller_id=? ORDER BY created_at FOR UPDATE", UUID.class, payee.payeeType(),
+                payee.payeeId());
+        int kept = 0;
+        for (UUID id : accounts) {
+            if (Boolean.TRUE.equals(jdbc.queryForObject(PAYOUT_IN_FLIGHT_SQL, Boolean.class, id, id))) {
+                kept++;
+                continue;
+            }
+            // The only sanctioned deletion of the otherwise immutable details row (V93 guard).
+            jdbc.queryForObject("SELECT set_config('diasporum.erase_payout_details','on',true)", String.class);
+            jdbc.update("DELETE FROM payee_manual_payout_details WHERE payout_account_id=?", id);
+            jdbc.queryForObject("SELECT set_config('diasporum.erase_payout_details','off',true)", String.class);
+            // A connected account keeps its provider reference (needed to reverse transfers); a bank or
+            // mobile-money account's masked label names the bank and last digits, so it is cleared.
+            jdbc.update("UPDATE payee_payout_accounts SET verification_status='REVOKED',"
+                    + "revoked_at=COALESCE(revoked_at,now()),is_default=false,status_reason='Account holder erased',"
+                    + "display_label=CASE WHEN destination_type='CONNECTED_ACCOUNT' THEN display_label "
+                    + "ELSE 'Erased payout account' END,updated_at=now() WHERE id=? AND (verification_status<>'REVOKED' "
+                    + "OR is_default OR (destination_type<>'CONNECTED_ACCOUNT' "
+                    + "AND display_label IS DISTINCT FROM 'Erased payout account'))", id);
+        }
+        return kept;
+    }
 }

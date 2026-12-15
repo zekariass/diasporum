@@ -185,6 +185,18 @@ public interface PaymentsApi {
 
     void revokePayoutAccount(PayeeRef payee, UUID payoutAccountId, String reason, UUID actorUserId);
 
+    /**
+     * Erasure of a payee whose account holder has been erased (the caller decides that the payee is
+     * settled). Every payout account of the payee is revoked and made non-default; bank /
+     * mobile-money details of manual accounts are deleted and their masked label cleared. An
+     * account that still has a payout or transfer in flight is left untouched so the money can
+     * still be paid; call again once it has settled. Provider references of connected accounts and
+     * the audit trail are kept (needed to reverse transfers and to reconcile). Idempotent.
+     *
+     * @return the number of accounts kept because a payout was still in flight (0 = fully erased)
+     */
+    int erasePayeePayoutData(PayeeRef payee);
+
     record PayoutAccountView(UUID id, String destinationType, String providerKey, String providerDisplayName,
             UUID destinationCountryId, String currencyCode, String displayLabel, String verificationStatus,
             String onboardingStatus, boolean isDefault, boolean eligibleForPayout, String ineligibleReason,
