@@ -1,6 +1,6 @@
 /**
  * FeedHeader — Figma "Top App Bar / Home": what is being viewed on the
- * left (opens the community switcher), search and notifications on the right.
+ * left (opens the community switcher), notifications on the right.
  * The feature drawer stays reachable by swiping from the left edge; every
  * destination in it is also on the Discover tab.
  */
@@ -58,34 +58,24 @@ export function FeedHeader() {
         </View>
       </Pressable>
 
-      <View style={styles.actions}>
-        <Pressable
-          onPress={() => router.push("/(app)/(tabs)/explore" as never)}
-          style={({ pressed }) => [styles.action, pressed && styles.pressed]}
-          accessibilityRole="button"
-          accessibilityLabel="Search"
-        >
-          <Ionicons name="search-outline" size={22} color={theme.text} />
-        </Pressable>
-        <Pressable
-          onPress={() => router.push("/(app)/notifications" as never)}
-          style={({ pressed }) => [styles.action, pressed && styles.pressed]}
-          accessibilityRole="button"
-          accessibilityLabel={
-            notificationsUnread > 0
-              ? `Notifications, ${notificationsUnread} unread`
-              : "Notifications"
-          }
-        >
-          <Ionicons name="notifications-outline" size={22} color={theme.text} />
-          {notificationsUnread > 0 ? (
-            <View
-              testID="notifications-badge"
-              style={[styles.dot, { backgroundColor: theme.brand, borderColor: theme.background }]}
-            />
-          ) : null}
-        </Pressable>
-      </View>
+      <Pressable
+        onPress={() => router.push("/(app)/notifications" as never)}
+        style={({ pressed }) => [styles.action, pressed && styles.pressed]}
+        accessibilityRole="button"
+        accessibilityLabel={
+          notificationsUnread > 0
+            ? `Notifications, ${notificationsUnread} unread`
+            : "Notifications"
+        }
+      >
+        <Ionicons name="notifications-outline" size={22} color={theme.text} />
+        {notificationsUnread > 0 ? (
+          <View
+            testID="notifications-badge"
+            style={[styles.dot, { backgroundColor: theme.brand, borderColor: theme.background }]}
+          />
+        ) : null}
+      </Pressable>
     </View>
   );
 }
@@ -105,7 +95,6 @@ const styles = StyleSheet.create({
   allIcon: { width: 32, height: 32, borderRadius: BorderRadius.md, alignItems: "center", justifyContent: "center" },
   nameRow: { flexDirection: "row", alignItems: "center", gap: Space.xs },
   name: { flexShrink: 1 },
-  actions: { flexDirection: "row", alignItems: "center", gap: 2 },
   action: {
     width: 40,
     height: 40,
