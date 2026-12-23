@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useEffect, useMemo } from "react";
-import { subscribeFeedUpdates } from "@/features/feed/utils/feed-updates";
+import { subscribeFeedUpdates, subscribePostCreated } from "@/features/feed/utils/feed-updates";
 
 import { useSession } from "@/core/session/session-provider";
 import { createFeedApi } from "@/features/feed/services/feed-api";
@@ -35,7 +35,7 @@ export function useMyPosts(filters: MyPostsFilters, enabled: boolean) {
 
   const keyOf = useCallback((i: FeedItem) => i.sourceId, []);
   const col = useProfileCollection<FeedItem>(fetchPage, keyOf, enabled);
-  const { setItems } = col;
+  const { setItems, reload } = col;
   useEffect(
     () =>
       subscribeFeedUpdates(apiClient, (id, update) => {
@@ -45,6 +45,8 @@ export function useMyPosts(filters: MyPostsFilters, enabled: boolean) {
       }),
     [apiClient, setItems],
   );
+  // The profile tab stays mounted behind the composer, so pick up new posts.
+  useEffect(() => subscribePostCreated(apiClient, () => reload()), [apiClient, reload]);
 
   const updateItem = useCallback(
     (postId: string, updates: Partial<FeedItem>) => {

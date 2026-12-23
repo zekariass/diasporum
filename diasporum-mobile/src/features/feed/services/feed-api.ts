@@ -5,7 +5,7 @@
  */
 
 import type { ApiClient } from "@/core/api/api-client";
-import { publishFeedUpdate } from "../utils/feed-updates";
+import { publishFeedUpdate, publishPostCreated } from "../utils/feed-updates";
 import type {
   CommentPage,
   CommentRow,
@@ -164,7 +164,12 @@ export function createFeedApi(client: ApiClient) {
 
     // ---- posts ----
     createPost: (req: CreatePostRequest) =>
-      client.post<PostRow>("/api/v1/feed/posts", req, { authenticated: true }),
+      client
+        .post<PostRow>("/api/v1/feed/posts", req, { authenticated: true })
+        .then((post) => {
+          publishPostCreated(client, req.postType);
+          return post;
+        }),
 
     getPost: (postId: string) =>
       client.get<import("../types/feed-types").PostDetail>(
@@ -312,7 +317,12 @@ export function createFeedApi(client: ApiClient) {
 
     // ---- polls ----
     createPoll: (req: CreatePollRequest) =>
-      client.post<Poll>("/api/v1/feed/polls", req, { authenticated: true }),
+      client
+        .post<Poll>("/api/v1/feed/polls", req, { authenticated: true })
+        .then((poll) => {
+          publishPostCreated(client, "POLL");
+          return poll;
+        }),
 
     getPoll: (postId: string) =>
       client.get<Poll>(`/api/v1/feed/polls/${postId}`, { authenticated: true }),

@@ -30,6 +30,8 @@ interface CollectionState<T> {
 
 export interface ProfileCollection<T> extends CollectionState<T> {
   refresh(): void;
+  /** Quiet first-page reload, kept for after any request in flight. No-op until first opened. */
+  reload(): void;
   loadMore(): void;
   /** Item-level mutations (react/save/delete) applied in place. */
   setItems(updater: (items: T[]) => T[]): void;
@@ -52,6 +54,7 @@ export function useProfileCollection<T>(
     loaded: false,
   });
   const busy = useRef(false);
+  const queuedReload = useRef<(() => void) | null>(null);
 
   const request = useCallback(
     (token: string | null, append: boolean, isRefresh = false) => {
@@ -98,6 +101,9 @@ export function useProfileCollection<T>(
         })
         .finally(() => {
           busy.current = false;
+          const queued = queuedReload.current;
+          queuedReload.current = null;
+          queued?.();
         });
     },
     [fetchPage, keyOf],
@@ -114,6 +120,12 @@ export function useProfileCollection<T>(
 
   const refresh = useCallback(() => request(null, false, true), [request]);
 
+  const reload = useCallback(() => {
+    if (!started.current) return;
+    if (busy.current) queuedReload.current = () => request(null, false);
+    else request(null, false);
+  }, [request]);
+
   const loadMore = useCallback(() => {
     if (state.hasMore && !state.loadingMore && state.token != null) {
       request(state.token, true);
@@ -124,5 +136,5 @@ export function useProfileCollection<T>(
     setState((s) => ({ ...s, items: updater(s.items) }));
   }, []);
 
-  return { ...state, refresh, loadMore, setItems };
+  return { ...state, refresh, reload, loadMore, setItems };
 }

@@ -6,6 +6,10 @@
 import { act, renderHook, waitFor } from "@testing-library/react-native";
 
 import { useFeed } from "@/features/feed/hooks/use-feed";
+import { publishPostCreated } from "@/features/feed/utils/feed-updates";
+
+// One stable client, as in the app: it is what feed updates are keyed on.
+const mockApiClient = {};
 
 const mockFeedApi = {
   communityFeed: jest.fn(),
@@ -18,7 +22,7 @@ const mockFeedApi = {
 };
 
 jest.mock("@/core/session/session-provider", () => ({
-  useSession: () => ({ apiClient: {}, session: { activeCommunityId: "k1", me: { id: "me" } } }),
+  useSession: () => ({ apiClient: mockApiClient, session: { activeCommunityId: "k1", me: { id: "me" } } }),
 }));
 jest.mock("@/features/feed/services/feed-api", () => ({ createFeedApi: () => mockFeedApi }));
 
@@ -86,5 +90,34 @@ describe("useFeed", () => {
       await result.current.deletePost("a");
     });
     expect(result.current.items.map((i) => i.sourceId)).toEqual(["b"]);
+  });
+});
+
+describe("useFeed after the viewer posts", () => {
+  it("reloads the current feed so the new post shows without a pull to refresh", async () => {
+    const { result } = await renderHook(() => useFeed());
+    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    await act(async () => result.current.setMode("LATEST"));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    mockFeedApi.communityFeed.mockClear();
+    let respond: (page: unknown) => void = () => {};
+    mockFeedApi.communityFeed.mockReturnValueOnce(new Promise((resolve) => (respond = resolve)));
+
+    await act(async () => publishPostCreated(mockApiClient as never, "GENERAL"));
+    // Same mode and filters, and the posts already on screen stay there meanwhile.
+    expect(mockFeedApi.communityFeed).toHaveBeenCalledTimes(1);
+    expect(mockFeedApi.communityFeed.mock.calls[0].slice(0, 2)).toEqual(["k1", "LATEST"]);
+    expect(result.current.items.map((i) => i.sourceId)).toEqual(["a", "b"]);
+
+    await act(async () => respond({ items: [item("new"), item("a"), item("b")], nextCursor: null }));
+    expect(result.current.items.map((i) => i.sourceId)).toEqual(["new", "a", "b"]);
+  });
+
+  it("does not reload for a reel, which this feed never lists", async () => {
+    const { result } = await renderHook(() => useFeed());
+    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    mockFeedApi.communityFeed.mockClear();
+    await act(async () => publishPostCreated(mockApiClient as never, "REEL"));
+    expect(mockFeedApi.communityFeed).not.toHaveBeenCalled();
   });
 });

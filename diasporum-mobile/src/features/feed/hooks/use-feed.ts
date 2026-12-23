@@ -17,7 +17,7 @@ import type {
   ReactionKey,
 } from "../types/feed-types";
 import { ApiError } from "@/core/api/api-error";
-import { subscribeFeedUpdates } from "../utils/feed-updates";
+import { subscribeFeedUpdates, subscribePostCreated } from "../utils/feed-updates";
 
 interface FeedState {
   items: FeedItem[];
@@ -170,6 +170,21 @@ export function useFeed() {
       false,
     );
   }, [state.mode, state.categoryId, state.postType, fetch]);
+
+  // The viewer just posted: reload in place (current posts stay on screen until
+  // the new page arrives). Reels are not part of this feed.
+  useEffect(
+    () =>
+      subscribePostCreated(apiClient, (created) => {
+        if (created === "REEL") return;
+        void fetch(
+          { mode: state.mode, categoryId: state.categoryId, postType: state.postType },
+          null,
+          false,
+        );
+      }),
+    [apiClient, fetch, state.mode, state.categoryId, state.postType],
+  );
 
   const setMode = useCallback(
     (mode: FeedMode) => {
