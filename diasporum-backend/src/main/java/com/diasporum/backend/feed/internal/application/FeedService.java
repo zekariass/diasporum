@@ -2496,9 +2496,14 @@ public class FeedService {
         return p;
     }
 
-    /** Post detail plus its hashtags and attachment metadata. */
+    /**
+     * Post detail plus its hashtags and attachment metadata. categoryName is
+     * the practical category's display name (null when uncategorised), the
+     * same label the feed card shows.
+     */
     public record PostDetail(PostRow post, List<String> tags,
-            List<MediaAttachment> media, String viewerReaction, boolean saved) {
+            List<MediaAttachment> media, String viewerReaction, boolean saved,
+            String categoryName) {
     }
 
     public PostDetail postDetail(UUID viewer, UUID id) {
@@ -2521,7 +2526,10 @@ public class FeedService {
                 (rs, i) -> rs.getString(1), viewer, id).stream().findFirst().orElse(null);
         var saved = !jdbc.queryForList("SELECT 1 FROM post_saves"
                 + " WHERE user_id=? AND post_id=?", Integer.class, viewer, id).isEmpty();
-        return new PostDetail(p, tags, attachments, viewerReaction, saved);
+        var categoryName = p.categoryId() == null ? null
+                : jdbc.queryForList("SELECT name FROM country_categories WHERE id=?",
+                        String.class, p.categoryId()).stream().findFirst().orElse(null);
+        return new PostDetail(p, tags, attachments, viewerReaction, saved, categoryName);
     }
 
     /**

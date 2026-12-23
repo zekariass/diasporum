@@ -98,8 +98,11 @@ public class AuthController {
             HttpServletRequest http) {
         UUID userId = authService.register(req.email(), req.password(),
             clientType(http), deviceId(http), deviceName(http), ip(http), userAgent(http));
+        // verificationRequired tells clients whether to show "check your email" or
+        // sign the new account straight in (verification can be off in development).
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
-            "userId", userId, "message", "Registration successful."));
+            "userId", userId, "message", "Registration successful.",
+            "verificationRequired", authService.requiresEmailVerification()));
     }
 
     @PostMapping("/login")
