@@ -509,7 +509,7 @@ describe("Dating entry — server-driven eligibility", () => {
     expect(await screen.findByText("When is your birthday?")).toBeTruthy();
     expect(screen.queryByText("Matchmaking is for adults (18+)")).toBeNull();
     expect(screen.queryByText("Find meaningful connections")).toBeNull();
-    expect(screen.getByLabelText("Date")).toBeTruthy();
+    expect(screen.getByLabelText("Day")).toBeTruthy();
     expect(screen.getByLabelText("Month")).toBeTruthy();
     expect(screen.getByLabelText("Year")).toBeTruthy();
 
@@ -525,8 +525,8 @@ describe("Dating entry — server-driven eligibility", () => {
   async function pickBirthDate() {
     await fireEvent.press(screen.getByLabelText("Month"));
     await fireEvent.press(await screen.findByLabelText("Month: January"));
-    await fireEvent.press(screen.getByLabelText("Date"));
-    await fireEvent.press(await screen.findByLabelText("Date: 1"));
+    await fireEvent.press(screen.getByLabelText("Day"));
+    await fireEvent.press(await screen.findByLabelText("Day: 1"));
     await fireEvent.press(screen.getByLabelText("Year"));
     await fireEvent.press(await screen.findByLabelText("Year: 1990"));
   }

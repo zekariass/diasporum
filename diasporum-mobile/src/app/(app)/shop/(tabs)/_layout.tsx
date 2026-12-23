@@ -1,6 +1,6 @@
 /**
  * Shopping marketplace sections — one header (back, Shop, cart, menu) and a
- * row of section tabs (Browse · Sell · Inbox · Profile) above the screen,
+ * row of section tabs (Browse · Sell · Messages · Account) above the screen,
  * the app's own tab bar below it. The marketplace no longer swaps in a
  * bottom bar of its own: the app tab bar is the same everywhere.
  */
@@ -26,7 +26,9 @@ export default function ShopTabsLayout() {
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
         <ShopHeader />
-        <Tabs style={styles.root}>
+        {/* Back (header arrow or Android back) leaves Shop instead of
+            retracing the section tabs the user switched between. */}
+        <Tabs style={styles.root} options={{ backBehavior: "none" }}>
           <TabList style={sectionsStyle}>
             <TabTrigger name="browse" href="/shop/browse" asChild>
               <SectionTabButton label="Browse" />
@@ -35,10 +37,10 @@ export default function ShopTabsLayout() {
               <SectionTabButton label="Sell" />
             </TabTrigger>
             <TabTrigger name="inbox" href="/shop/inbox" asChild>
-              <SectionTabButton label="Inbox" badge={unread} />
+              <SectionTabButton label="Messages" badge={unread} />
             </TabTrigger>
             <TabTrigger name="profile" href="/shop/profile" asChild>
-              <SectionTabButton label="Profile" />
+              <SectionTabButton label="Account" />
             </TabTrigger>
           </TabList>
           <TabSlot />

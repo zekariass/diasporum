@@ -334,7 +334,7 @@ export default function OnboardingDetailsScreen() {
         <JourneyBand originFlag={originCountry?.flagEmoji} currentFlag={currentCountry?.flagEmoji} />
         <CountrySelectField
           caption="I’m from"
-          placeholder="Choose your country of origin"
+          placeholder="Choose a country"
           sheetSubtitle="Where your family and roots come from"
           icon="flag-outline"
           countries={countries}
@@ -347,7 +347,7 @@ export default function OnboardingDetailsScreen() {
         />
         <CountrySelectField
           caption="I live in"
-          placeholder="Choose your current country"
+          placeholder="Choose a country"
           sheetSubtitle="The country you call home today"
           icon="home-outline"
           countries={countries}

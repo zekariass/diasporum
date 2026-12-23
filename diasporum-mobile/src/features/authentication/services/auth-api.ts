@@ -60,8 +60,11 @@ async function publicPost<T>(
 export function createAuthApi(client: ApiClient) {
   return {
     // ---- Public endpoints ----
-    async register(email: string, password: string): Promise<{ userId: string }> {
-      const r = await publicPost<{ userId: string; message: string }>(
+    async register(
+      email: string,
+      password: string,
+    ): Promise<{ userId: string; verificationRequired?: boolean }> {
+      const r = await publicPost<{ userId: string; message: string; verificationRequired?: boolean }>(
         AUTH_ENDPOINTS.register, { email, password });
       if (r.status === 201 && r.body) return r.body;
       throw ApiError.fromHttpResponse(r.status, r.error ?? {});

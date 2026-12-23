@@ -8,6 +8,14 @@
 
 import * as Ably from 'ably';
 import type { ApiClient } from '@/core/api/api-client';
+import { ApiError } from '@/core/api/api-error';
+
+/**
+ * After the server says realtime is switched off (503 REALTIME_UNAVAILABLE),
+ * wait this long before trying again instead of letting the client retry
+ * every few seconds. REST stays authoritative meanwhile.
+ */
+const UNAVAILABLE_BACKOFF_MS = 10 * 60_000;
 
 export type MessagingEventType =
   | 'MESSAGE_CREATED'
@@ -57,6 +65,7 @@ class MessagingRealtime {
   private connHandlers = new Set<ConnectionHandler>();
   private seenEventIds = new Set<string>();
   private everConnected = false;
+  private unavailableUntil = 0;
 
   async acquire(apiClient: ApiClient, userId: string): Promise<void> {
     this.consumers++;
@@ -67,6 +76,7 @@ class MessagingRealtime {
     if (this.realtime || this.connecting) {
       return this.connecting ?? Promise.resolve();
     }
+    if (Date.now() < this.unavailableUntil) return Promise.resolve();
     this.connecting = this.connect(apiClient, userId)
       .catch(() => { /* realtime is best-effort; REST stays authoritative */ })
       .finally(() => {
@@ -86,6 +96,7 @@ class MessagingRealtime {
 
   disconnect(): void {
     this.consumers = 0;
+    this.unavailableUntil = 0;
     this.teardown();
     this.userId = null;
     this.everConnected = false;
@@ -118,7 +129,15 @@ class MessagingRealtime {
           apiClient
             .post<Record<string, unknown>>(TOKEN_PATH, {}, { authenticated: true })
             .then(t => callback(null, t as never))
-            .catch(e => callback(e instanceof Error ? e.message : String(e), null));
+            .catch(e => {
+              callback(e instanceof Error ? e.message : String(e), null);
+              if (ApiError.isApiError(e) && e.httpStatus === 503
+                  && e.backendCode === 'REALTIME_UNAVAILABLE') {
+                // Switched off server-side: stop the client's retry loop.
+                this.unavailableUntil = Date.now() + UNAVAILABLE_BACKOFF_MS;
+                setTimeout(() => this.teardown(), 0);
+              }
+            });
         },
         disconnectedRetryTimeout: 5000,
         suspendedRetryTimeout: 15000,

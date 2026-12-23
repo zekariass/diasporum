@@ -410,7 +410,10 @@ export function ShopEmpty({
   return (
     <ThemedView style={styles.empty}>
       <Ionicons name={icon} size={40} color={theme.textMuted} />
-      <ThemedText type="subtitle" style={{ color: theme.text }}>{title}</ThemedText>
+      {/* Same scale as the app's other empty states (the 32pt subtitle dwarfed the page). */}
+      <ThemedText style={[TextStyles.title, styles.emptyTitle, { color: theme.text }]} accessibilityRole="header">
+        {title}
+      </ThemedText>
       {message ? (
         <ThemedText type="small" style={[styles.emptyMsg, { color: theme.textSecondary }]}>
           {message}
@@ -509,6 +512,7 @@ const styles = StyleSheet.create({
   },
   headerText: { gap: 2, flex: 1 },
   empty: { alignItems: "center", justifyContent: "center", padding: 32, gap: 10 },
+  emptyTitle: { textAlign: "center" },
   emptyMsg: { textAlign: "center" },
   ratingRow: { flexDirection: "row", alignItems: "center", gap: 2 },
   section: { marginTop: 4, marginBottom: 2 },

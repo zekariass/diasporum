@@ -243,6 +243,7 @@ export default function ProfileScreen() {
         onSettings={() => router.push("/(app)/settings" as never)}
       />
       <ProfileHeader
+        userId={session?.me?.id ?? null}
         displayName={profile?.displayName ?? null}
         username={profile?.username ?? null}
         bio={profile?.bio ?? null}

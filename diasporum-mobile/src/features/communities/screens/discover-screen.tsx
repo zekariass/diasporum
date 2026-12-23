@@ -192,7 +192,7 @@ export default function DiscoverScreen() {
             ) : null}
           </View>
           {overview ? (
-            <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={2}>
               {summaryLine(overview)}
             </ThemedText>
           ) : null}

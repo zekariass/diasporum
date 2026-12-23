@@ -60,6 +60,7 @@ import {
   QUICK_DATES,
   type AppliedFilterKey,
 } from "../utils/event-discovery";
+import { NavBackButton } from "@/core/navigation/nav-drawer-button";
 
 const eventKey = (item: EventItem) => item.event.id;
 const itemId = (item: EventItem) => item.event.id;
@@ -257,9 +258,13 @@ export default function EventsScreen() {
       <StatusBar style="auto" />
       <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
         <View style={styles.topBar}>
-          <ThemedText style={TextStyles.largeTitle} accessibilityRole="header">
-            Events
-          </ThemedText>
+          {/* Events is pushed from Discover: back returns there, as in Shop. */}
+          <View style={styles.titleCluster}>
+            <NavBackButton background="transparent" />
+            <ThemedText style={TextStyles.largeTitle} accessibilityRole="header">
+              Events
+            </ThemedText>
+          </View>
           <Pressable
             onPress={openRight}
             accessibilityRole="button"
@@ -404,12 +409,13 @@ export default function EventsScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  titleCluster: { flexDirection: "row", alignItems: "center", gap: Spacing.one },
   topBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     minHeight: 56,
-    paddingLeft: Spacing.three,
+    paddingLeft: Spacing.two,
     paddingRight: Spacing.two,
   },
   iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },

@@ -487,6 +487,7 @@ export default function HomeFeedScreen() {
         <ComposerBar
           displayName={session?.profile?.displayName}
           avatarMediaId={session?.profile?.avatarMediaId}
+          userId={session?.me?.id}
         />
       )}
     </View>

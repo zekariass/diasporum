@@ -36,7 +36,8 @@ interface Example {
 const EXAMPLES: readonly Example[] = [
   { flag: '🇪🇹', name: 'Ethiopians in UK', at: { left: 22, top: 8 }, tilt: 4 },
   { flag: '🇳🇬', name: 'Nigerians in Canada', at: { right: 24, top: 46 }, tilt: -5 },
-  { flag: '🇮🇳', name: 'Indians in Germany', at: { left: 16, top: 92 }, tilt: -3 },
+  // Sits above the centre tile (top 113): lower than this and it covers the mark.
+  { flag: '🇮🇳', name: 'Indians in Germany', at: { left: 10, top: 62 }, tilt: -3 },
   { flag: '🇵🇭', name: 'Filipinos in UAE', at: { right: 14, top: 218 }, tilt: 4 },
   { flag: '🇧🇷', name: 'Brazilians in Portugal', at: { left: 22, top: 240 }, tilt: -4 },
   { flag: '🇸🇴', name: 'Somalis in Norway', at: { left: 140, top: 300 }, tilt: 3 },

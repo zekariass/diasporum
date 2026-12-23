@@ -20,6 +20,7 @@ import { timeAgo } from '@/features/feed/utils/time-ago';
 import { marketplaceKindOf, MARKETPLACE_KIND_META } from '../utils/conversation-section';
 import { SourceChip } from './source-chip';
 import type { ConversationView, ParticipantView } from '../types/messaging-types';
+import { useNow } from "@/hooks/use-now";
 
 /**
  * Inbox avatar: the participant's public image when available — a business
@@ -74,6 +75,7 @@ export function conversationLabel(item: ConversationView, preview: string): stri
 
 export function ConversationRow({ item }: { item: ConversationView }) {
   const theme = useTheme();
+  const now = useNow();
   const pending = item.status === 'REQUESTED';
   const preview = pending
     ? item.pendingRequestDirection === 'OUTGOING' ? 'Request sent' : 'Message request'
@@ -107,7 +109,7 @@ export function ConversationRow({ item }: { item: ConversationView }) {
             ) : null}
             <ThemedText style={[styles.rowTime, unread && { color: theme.brand }]}
               themeColor={unread ? undefined : 'textSecondary'}>
-              {timeAgo(when)}
+              {timeAgo(when, now)}
             </ThemedText>
           </View>
         </View>

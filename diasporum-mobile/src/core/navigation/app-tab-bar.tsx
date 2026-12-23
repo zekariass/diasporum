@@ -100,7 +100,7 @@ export function AppTabBar({ active }: { active?: AppTab }) {
         >
           <Ionicons name="add" size={24} color={theme.text} />
         </Pressable>
-        <Text style={[styles.tabLabel, { color: theme.textSecondary }]}>{t("tabs.create")}</Text>
+        <Text style={[styles.createLabel, { color: theme.textSecondary }]}>{t("tabs.create")}</Text>
       </View>
       {items.filter((t) => !LEFT_OF_CREATE.has(t.key)).map((tab) => (
         <TabItem
@@ -162,16 +162,20 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 6,
   },
-  tabItem: { flex: 1, alignItems: "center" },
-  tabLabel: { ...TextStyles.tabLabel, marginTop: 2 },
+  // Icon/label offsets match the bottom-tabs item in (tabs)/_layout.tsx so the
+  // bar does not jump when moving between a tab and a pushed section screen.
+  tabItem: { flex: 1, alignItems: "center", paddingTop: 7 },
+  tabLabel: { ...TextStyles.tabLabel, marginTop: 3 },
   createWrap: { flex: 1, alignItems: "center" },
+  // 32 tall so the Create label lines up with the other tab labels.
   createBtn: {
     width: 56,
-    height: 36,
+    height: 32,
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
+  createLabel: { ...TextStyles.tabLabel, marginTop: 2 },
   createPressed: { opacity: 0.7, transform: [{ scale: 0.96 }] },
   badge: {
     position: "absolute",

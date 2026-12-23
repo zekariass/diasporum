@@ -7,6 +7,7 @@ import {
   ScrollView,
   StyleSheet,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
@@ -64,6 +65,9 @@ interface LocationNotice {
 
 export default function BusinessesScreen() {
   const theme = useTheme();
+  // On narrow phones the labelled "Your business" pill squeezes the title to
+  // "Busin…"; there it collapses to its icon (the label stays for VoiceOver).
+  const compactOwner = useWindowDimensions().width < 400;
   const brandFill = useBrandFill();
   const router = useRouter();
   const { apiClient, session } = useSession();
@@ -399,14 +403,21 @@ export default function BusinessesScreen() {
             onPress={() => setMenuOpen(true)}
             style={({ pressed }) => [
               styles.ownerButton,
+              compactOwner && styles.ownerButtonCompact,
               { backgroundColor: brandFill },
               pressed && styles.pressed,
             ]}
           >
-            <Ionicons name="briefcase-outline" size={15} color={theme.textOnBrand} />
-            <ThemedText style={[styles.ownerButtonText, { color: theme.textOnBrand }]}>
-              Your business
-            </ThemedText>
+            <Ionicons
+              name="briefcase-outline"
+              size={compactOwner ? 18 : 15}
+              color={theme.textOnBrand}
+            />
+            {compactOwner ? null : (
+              <ThemedText style={[styles.ownerButtonText, { color: theme.textOnBrand }]}>
+                Your business
+              </ThemedText>
+            )}
           </Pressable>
         </View>
 
@@ -568,7 +579,7 @@ export default function BusinessesScreen() {
             )
           }
         />
-        <AppTabBar />
+        <AppTabBar active="discover" />
       </SafeAreaView>
 
       {filtersOpen ? (
@@ -706,6 +717,7 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.full,
     paddingHorizontal: Spacing.three,
   },
+  ownerButtonCompact: { width: 40, paddingHorizontal: 0, justifyContent: "center" },
   ownerButtonText: { fontSize: 13, fontWeight: "700" },
   controls: { gap: Spacing.two + 2, paddingBottom: Spacing.one },
   searchRow: {

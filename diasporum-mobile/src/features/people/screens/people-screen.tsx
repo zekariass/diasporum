@@ -101,6 +101,9 @@ export default function PeopleScreen() {
     try {
       const res = await fetchPage(which, page);
       const fresh = res.items.filter(p => p.id !== myId);
+      // You are a member of your own community but never listed, so leave
+      // yourself out of the count too ("Members 1" over "No members yet").
+      const total = which === 'members' ? Math.max(0, res.total - 1) : res.total;
       setTabs(prev => {
         const cur = prev[which];
         const seen = new Set(replace ? [] : cur.items.map(i => i.id));
@@ -109,9 +112,9 @@ export default function PeopleScreen() {
           ...prev,
           [which]: {
             items: merged,
-            total: res.total,
+            total,
             nextPage: page + 1,
-            hasMore: merged.length < res.total && fresh.length > 0,
+            hasMore: merged.length < total && fresh.length > 0,
             loaded: true,
           },
         };
@@ -259,7 +262,7 @@ export default function PeopleScreen() {
           <NavBackCluster />
           <View style={st.headerText}>
             <ThemedText style={st.title} accessibilityRole="header">People</ThemedText>
-            <ThemedText style={st.subtitle} themeColor="textSecondary" numberOfLines={1}>
+            <ThemedText style={st.subtitle} themeColor="textSecondary" numberOfLines={2}>
               {communityName ? `Connect with people in ${communityName}` : 'Discover, connect and grow together'}
             </ThemedText>
           </View>

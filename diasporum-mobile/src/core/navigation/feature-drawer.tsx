@@ -66,7 +66,7 @@ const SECTIONS: { title: string | null; items: DrawerFeature[] }[] = [
     items: [
       {
         key: "posts",
-        label: "Posts",
+        label: "Home",
         icon: "newspaper-outline",
         activeIcon: "newspaper",
         route: "/(app)/(tabs)",
@@ -85,7 +85,7 @@ const SECTIONS: { title: string | null; items: DrawerFeature[] }[] = [
     items: [
       {
         key: "people",
-        label: "People Connect",
+        label: "People",
         icon: "people-outline",
         activeIcon: "people",
         route: "/(app)/people",
@@ -141,7 +141,7 @@ const SECTIONS: { title: string | null; items: DrawerFeature[] }[] = [
       },
       {
         key: "shop",
-        label: "Shopping",
+        label: "Shop",
         icon: "bag-outline",
         activeIcon: "bag",
         route: "/(app)/shop",

@@ -254,6 +254,7 @@ export default function CommunityScreen() {
             <ComposerBar
               displayName={session?.profile?.displayName}
               avatarMediaId={session?.profile?.avatarMediaId}
+              userId={session?.me?.id}
               onPress={() => void compose()}
             />
           )}

@@ -42,6 +42,7 @@ const mockClient = {
 };
 const mockLocation = {
   requestForegroundPermissionsAsync: jest.fn(),
+  getForegroundPermissionsAsync: jest.fn(),
   getCurrentPositionAsync: jest.fn(),
 };
 let mockParams: Record<string, string> = {};
@@ -57,6 +58,7 @@ jest.mock("@/features/business-directory/components/banner-crop-modal", () => ({
 }));
 jest.mock("expo-location", () => ({
   requestForegroundPermissionsAsync: () => mockLocation.requestForegroundPermissionsAsync(),
+  getForegroundPermissionsAsync: () => mockLocation.getForegroundPermissionsAsync(),
   getCurrentPositionAsync: (options?: unknown) => mockLocation.getCurrentPositionAsync(options),
   Accuracy: { Balanced: 3 },
 }));
@@ -197,6 +199,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockParams = {};
   mockLocation.requestForegroundPermissionsAsync.mockResolvedValue({ granted: true });
+  // Not yet asked: opening the directory must not show the system prompt.
+  mockLocation.getForegroundPermissionsAsync.mockResolvedValue({ status: "undetermined", granted: false });
   mockLocation.getCurrentPositionAsync.mockResolvedValue({
     coords: { latitude: 52.520008, longitude: 13.404954 },
   });
@@ -305,6 +309,12 @@ describe("Business Directory discovery", () => {
 
     expect(screen.getByText("Verified Shop")).toBeTruthy();
     expect(screen.queryByText("Stale Result")).toBeNull();
+  });
+
+  it("does not ask for location just for opening the directory", async () => {
+    await renderScreen(<BusinessesScreen />);
+    await screen.findByText("Habesha Cafe");
+    expect(mockLocation.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
   });
 
   it("asks for the device location when sorting by nearest without coordinates", async () => {

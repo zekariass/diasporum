@@ -48,9 +48,11 @@ export function ProfileActionsBar({
 }) {
   return (
     <View style={styles.bar}>
-      <BarButton icon="globe-outline" label="Switch community" onPress={onSwitchCommunity} />
+      {/* Globe means Language in Settings; this switches community. */}
+      <BarButton icon="swap-horizontal-outline" label="Switch community" onPress={onSwitchCommunity} />
       <View style={styles.barRight}>
-        <BarButton icon="paper-plane-outline" label="Invite friends" onPress={onInvite} />
+        {/* Not the paper plane: posts use that for Share. */}
+        <BarButton icon="person-add-outline" label="Invite friends" onPress={onInvite} />
         <BarButton icon="settings-outline" label="Settings" onPress={onSettings} />
       </View>
     </View>
@@ -130,6 +132,7 @@ function OutlineButton({ label, onPress }: { label: string; onPress: () => void 
 }
 
 export function ProfileHeader({
+  userId,
   displayName,
   username,
   bio,
@@ -144,6 +147,8 @@ export function ProfileHeader({
   onEdit,
   onShare,
 }: {
+  /** Profile owner, so the avatar colour matches their posts. */
+  userId: string | null;
   displayName: string | null;
   username: string | null;
   bio: string | null;
@@ -183,7 +188,7 @@ export function ProfileHeader({
           ) : null}
         </View>
         <Pressable onPress={onAvatarPress} accessibilityRole="button" accessibilityLabel="Change profile photo">
-          <Avatar name={displayName} mediaId={avatarMediaId} size={72} />
+          <Avatar name={displayName} mediaId={avatarMediaId} userId={userId} size={72} />
         </Pressable>
       </View>
 

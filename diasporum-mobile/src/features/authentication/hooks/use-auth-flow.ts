@@ -102,12 +102,25 @@ export function useAuthFlow() {
     [api, finish, run]
   );
 
+  /**
+   * Creates the account. Resolves "verify" when the server wants the email
+   * confirmed first, "signed-in" when it does not (the new account is then
+   * signed straight in), or false on failure.
+   */
   const register = useCallback(
-    (email: string, password: string) =>
-      run(async () => {
-        await api.register(email.trim(), password);
-      }),
-    [api, run]
+    async (email: string, password: string): Promise<'verify' | 'signed-in' | false> => {
+      let outcome: 'verify' | 'signed-in' = 'verify';
+      const ok = await run(async () => {
+        const r = await api.register(email.trim(), password);
+        // Older servers omit the flag: they always require verification.
+        if (r.verificationRequired === false) {
+          await finish(await api.login(email.trim(), password));
+          outcome = 'signed-in';
+        }
+      });
+      return ok ? outcome : false;
+    },
+    [api, finish, run]
   );
 
   const clearError = useCallback(() => setState((s) => ({ ...s, error: null, errorCode: null })), []);

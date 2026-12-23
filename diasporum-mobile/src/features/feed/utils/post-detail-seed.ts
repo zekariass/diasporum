@@ -24,6 +24,7 @@ export interface PostDetailSeed {
   viewerReaction: ReactionKey | null;
   saved: boolean;
   author: ProfileSummary | null;
+  categoryName: string | null;
 }
 
 const seeds = new Map<string, PostDetailSeed>();
@@ -83,6 +84,7 @@ export function seedPostDetail(item: FeedItem): void {
     viewerReaction: item.viewerReaction,
     saved: item.saved,
     author: item.author,
+    categoryName: (item.payload?.categoryName as string | undefined) ?? null,
   });
 }
 

@@ -14,6 +14,7 @@ import { ScreenHeader } from "../components/matchmaking-ui";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { matchmakingError } from "../services/matchmaking-errors";
 import type { MatchmakingEligibility } from "../types/matchmaking-types";
+import { TextStyles } from "@/shared/theme/text-styles";
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -143,7 +144,7 @@ export default function DatingStatusScreen({
           >
             <Ionicons name={icon} size={34} color={theme.brand} />
           </View>
-          <ThemedText type="title" style={styles.center}>
+          <ThemedText style={[TextStyles.largeTitle, styles.center]} accessibilityRole="header">
             {title}
           </ThemedText>
           <ThemedText themeColor="textSecondary" style={styles.body}>
@@ -158,6 +159,7 @@ export default function DatingStatusScreen({
             <PrimaryButton
               label={action}
               loading={busy}
+              style={styles.cta}
               onPress={() => {
                 if (eligibility.reason === "AGE_CONFIRMATION_REQUIRED")
                   void confirmAge();
@@ -176,6 +178,7 @@ export default function DatingStatusScreen({
             <PrimaryButton
               label={secondary}
               variant="secondary"
+              style={styles.cta}
               onPress={() => {
                 router.push(
                   eligibility.reason === "PROFILE_PAUSED"
@@ -208,5 +211,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   center: { textAlign: "center" },
+  cta: { alignSelf: "stretch" },
   body: { textAlign: "center", fontSize: 15, lineHeight: 22, maxWidth: 330 },
 });

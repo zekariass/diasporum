@@ -90,11 +90,11 @@ export function DobSelect({ value, onChange }: {
   const optionLabel = (option: Option) =>
     open === 'year' ? `Year: ${option.label}`
     : open === 'month' ? `Month: ${option.label}`
-    : `Date: ${option.label}`;
+    : `Day: ${option.label}`;
 
   return (
     <View style={styles.row}>
-      {renderField('day', 'Date', day != null ? String(day) : null, 1)}
+      {renderField('day', 'Day', day != null ? String(day) : null, 1)}
       {renderField('month', 'Month', month != null ? MONTHS[month].label : null, 1.6)}
       {renderField('year', 'Year', year != null ? String(year) : null, 1.1)}
 

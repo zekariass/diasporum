@@ -72,7 +72,7 @@ export function PremiumPostingBanner({ extended: forThisCommunity }: { extended?
         </View>
       </View>
       <View style={[styles.reply, { borderBottomColor: theme.divider }]}>
-        <Avatar name={session?.profile?.displayName} mediaId={session?.profile?.avatarMediaId} size={32} />
+        <Avatar name={session?.profile?.displayName} mediaId={session?.profile?.avatarMediaId} userId={session?.me?.id} size={32} />
         <Ionicons name="lock-closed-outline" size={16} color={theme.textMuted} />
         <ThemedText style={[TextStyles.secondary, styles.replyText]} themeColor="textMuted">
           Replying is free · posting needs Premium

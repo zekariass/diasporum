@@ -73,7 +73,7 @@ export function CommunityListItem({
           <ThemedText
             style={styles.sub}
             themeColor="textSecondary"
-            numberOfLines={1}
+            numberOfLines={2}
           >
             {subLabel}
           </ThemedText>

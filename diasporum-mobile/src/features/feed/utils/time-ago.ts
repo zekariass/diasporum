@@ -4,6 +4,7 @@
  */
 import { relativeTime } from "@/shared/utils/intl";
 
-export function timeAgo(iso: string): string {
-  return relativeTime(iso);
+/** Pass `now` from `useNow()` in components so the label keeps counting up. */
+export function timeAgo(iso: string, now?: number): string {
+  return relativeTime(iso, now);
 }

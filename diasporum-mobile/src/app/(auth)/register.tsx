@@ -43,8 +43,11 @@ export default function RegisterScreen() {
   const submit = async () => {
     setTouched(true);
     if (!valid || state.isLoading) return;
-    if (!(await register(email, password))) return;
-    // Email verification is mandatory: the account can sign in once the link is confirmed.
+    const outcome = await register(email, password);
+    if (!outcome) return;
+    // Signed straight in (verification off): the auth gate moves on to onboarding.
+    if (outcome === 'signed-in') return;
+    // Otherwise the account can sign in once the emailed link is confirmed.
     router.replace({ pathname: '/(auth)/verify-email', params: { email: email.trim() } } as never);
   };
 

@@ -165,10 +165,12 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     fontFamily: Fonts.bold,
   },
   tabLabel: { ...TextStyles.tabLabel, marginTop: 2 },
-  createWrap: { flex: 1, alignItems: "center", justifyContent: "center" },
+  // Top-aligned and 32 tall so the Create label sits on the same line as the
+  // other tab labels (a centered 36pt button pushed it ~5pt lower).
+  createWrap: { flex: 1, alignItems: "center", justifyContent: "flex-start" },
   createBtn: {
     width: 56,
-    height: 36,
+    height: 32,
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",

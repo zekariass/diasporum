@@ -41,6 +41,7 @@ import {
   notificationTone,
   toneColors,
 } from "../utils/notification-route";
+import { useNow } from "@/hooks/use-now";
 
 function NotificationRow({
   item,
@@ -55,7 +56,8 @@ function NotificationRow({
 }) {
   const theme = useTheme();
   const tone = toneColors(notificationTone(item.type), theme);
-  const time = timeAgo(item.createdAt);
+  const now = useNow();
+  const time = timeAgo(item.createdAt, now);
   return (
     <Pressable
       onPress={() => onPress(item)}

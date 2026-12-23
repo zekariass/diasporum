@@ -59,6 +59,7 @@ import { PollCard } from "./poll-card";
 import { IdentityLine } from "@/shared/components/social/identity-line";
 import { CategoryBadge, categoryAccent, showsCategoryBadge } from "@/shared/components/social/category-badge";
 import { haptic } from "@/shared/utils/haptics";
+import { useNow } from "@/hooks/use-now";
 
 const TYPE_LABEL: Record<string, string> = {
   ANNOUNCEMENT: "Announcement",
@@ -448,6 +449,7 @@ export const PostItem = React.memo(function PostItem({
   const [confirmClose, setConfirmClose] = useState(false);
   const theme = useTheme();
   const { apiClient, session } = useSession();
+  const now = useNow();
   const socialApi = React.useMemo(() => createSocialApi(apiClient), [apiClient]);
   const feedApi = React.useMemo(() => createFeedApi(apiClient), [apiClient]);
   const tx = usePostTranslation(item.sourceId, item.body, item.title);
@@ -464,9 +466,15 @@ export const PostItem = React.memo(function PostItem({
       : item.targetMode !== "SINGLE_COMMUNITY"
         ? TARGET_MODE_BADGE[item.targetMode]
         : null;
-  const handle = item.author?.username ?? item.author?.displayName ?? "member";
-  const reacted = !!item.viewerReaction;
   const authorId = item.author?.id ?? null;
+  // The signed-in user's own posts show their current name and photo, so an
+  // edit shows up at once instead of after the list is next refetched.
+  const me = authorId != null && authorId === session?.me?.id ? session?.profile : null;
+  const authorName = me?.displayName ?? item.author?.displayName;
+  const authorUsername = me?.username ?? item.author?.username;
+  const authorMediaId = me ? me.avatarMediaId : item.author?.avatarMediaId;
+  const handle = authorUsername ?? authorName ?? "member";
+  const reacted = !!item.viewerReaction;
   const isOwn = isOwner || (authorId != null && authorId === session?.me.id);
   const [following, setFollowing] = useState<boolean | null>(() =>
     authorId ? (followStates.get(authorId) ?? null) : null,
@@ -560,8 +568,8 @@ export const PostItem = React.memo(function PostItem({
           accessibilityLabel={authorId && !isOwn ? `Open ${handle}'s profile` : undefined}
         >
           <Avatar
-            name={item.author?.displayName ?? item.author?.username}
-            mediaId={item.author?.avatarMediaId}
+            name={authorName ?? authorUsername}
+            mediaId={authorMediaId}
             userId={item.author?.id}
             size={SocialLayout.avatarFeed}
             badgeSlot={!isOwn}
@@ -575,9 +583,9 @@ export const PostItem = React.memo(function PostItem({
       {/* Content column */}
       <View style={styles.body}>
         <IdentityLine
-          displayName={item.author?.displayName}
-          username={item.author?.username}
-          time={timeAgo(item.publishedAt)}
+          displayName={authorName}
+          username={authorUsername}
+          time={timeAgo(item.publishedAt, now)}
           onMore={() => (menuOpen ? closeMenu() : openMenu())}
           moreRef={moreRef}
         />
