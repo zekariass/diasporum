@@ -150,6 +150,12 @@ export default function HomeFeedScreen() {
   // reasons: Android shows at most three buttons).
   const [reporting, setReporting] = useState<FeedItem | null>(null);
   const reportPost = useCallback((item: FeedItem) => setReporting(item), []);
+  // Read the report target only through optional chaining. A `reporting!.x`
+  // access (even inside a callback) lets the React Compiler assume `reporting`
+  // is non-null and hoist an unguarded `reporting.contentType` into render,
+  // which crashes the feed while nothing is being reported.
+  const reportingSourceId = reporting?.sourceId ?? null;
+  const reportingIsPoll = reporting?.contentType === "POLL";
 
   // ── Feed content ──────────────────────────────────────────────────────────
 
@@ -572,18 +578,16 @@ export default function HomeFeedScreen() {
       </SafeAreaView>
       <ReportSheet
         visible={reporting != null}
-        title={
-          reporting?.contentType === "POLL"
-            ? t("report.titlePoll")
-            : t("report.titlePost")
-        }
+        title={reportingIsPoll ? t("report.titlePoll") : t("report.titlePost")}
         reasons={POST_REPORT_REASONS}
         onClose={() => setReporting(null)}
         onSubmit={({ reason, details }) =>
-          feedApi.reportPost(reporting!.sourceId, {
-            reason: reason as ReportReason,
-            ...(details ? { details } : {}),
-          })
+          reportingSourceId == null
+            ? Promise.resolve()
+            : feedApi.reportPost(reportingSourceId, {
+                reason: reason as ReportReason,
+                ...(details ? { details } : {}),
+              })
         }
       />
     </ThemedView>
