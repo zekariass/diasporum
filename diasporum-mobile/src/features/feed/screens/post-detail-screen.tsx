@@ -1087,7 +1087,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   // actions do as counts widen.
   actionSpacer: { width: 16, flexShrink: 1 },
   saveAction: { marginLeft: "auto" },
-  categoryRow: { flexDirection: "row", marginTop: Spacing.two },
+  categoryRow: { flexDirection: "row", marginTop: Spacing.two, marginBottom: Spacing.two },
   action: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 28, flexShrink: 0 },
   actionPressed: { opacity: 0.55 },
   // Pinned to the trailing edge, where the feed card keeps its "…".

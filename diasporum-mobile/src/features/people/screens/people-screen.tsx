@@ -37,6 +37,7 @@ import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 import { displayNameOf, PersonRow } from '../components/person-row';
 import { useRelationships } from '../hooks/use-relationships';
 import { createPeopleApi, type PersonSuggestion } from '../services/people-api';
+import { AppTabBar } from '@/core/navigation/app-tab-bar';
 
 type Tab = 'members' | 'following' | 'followers';
 const TABS: { key: Tab; label: string }[] = [
@@ -380,6 +381,8 @@ export default function PeopleScreen() {
           />
         )}
       </SafeAreaView>
+      {/* Reached from Discover, like Events and Shop, so it keeps the app tab bar. */}
+      <AppTabBar active="discover" />
     </ThemedView>
   );
 }
