@@ -23,8 +23,8 @@ public class MessagingApiImpl implements MessagingApi {
     }
 
     @Override
-    public UUID ensureAcceptedGeneralConversation(UUID userAId, UUID userBId, UUID matchId) {
-        return matchConversations.ensureAcceptedGeneralConversation(userAId, userBId, matchId);
+    public UUID ensureMatchConversation(UUID userAId, UUID userBId, UUID matchId) {
+        return matchConversations.ensureMatchConversation(userAId, userBId, matchId);
     }
 
     @Override

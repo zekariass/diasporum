@@ -5,7 +5,7 @@ import { matchmakingError } from "../services/matchmaking-errors";
 import type { MatchmakingEligibility } from "../types/matchmaking-types";
 
 /**
- * Resolves the server-computed Dating entry state once per mount. The backend is
+ * Resolves the server-computed Dating entry state on every focus. The backend is
  * authoritative for eligibility — no cached profile flags or client-side guesses.
  */
 export function useMatchmakingEligibility() {

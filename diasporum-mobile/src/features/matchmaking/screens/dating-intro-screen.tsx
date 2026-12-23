@@ -121,11 +121,11 @@ export default function DatingIntroScreen() {
           <View style={styles.bullets}>
             <FeatureBullet
               icon="shield-checkmark-outline"
-              text="Private by default — you control name and photo visibility"
+              text="Start with a nickname and an avatar. Your photos stay private until you show them"
             />
             <FeatureBullet
               icon="heart-half-outline"
-              text="Swipe or browse — mutual likes open a conversation"
+              text="Browse people by country and community. Mutual likes open a chat"
             />
             <FeatureBullet
               icon="checkmark-circle-outline"

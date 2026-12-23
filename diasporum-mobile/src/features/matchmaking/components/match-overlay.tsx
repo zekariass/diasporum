@@ -6,7 +6,6 @@
 
 import React from "react";
 import { Modal, Pressable, StyleSheet, View } from "react-native";
-import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
@@ -15,6 +14,7 @@ import type {
   PublicMatchmakingProfile,
   SwipeResult,
 } from "../types/matchmaking-types";
+import { DatingAvatar } from "./dating-avatar";
 import { StaticColors, whiteAlpha, blackAlpha } from '@/constants/theme';
 
 function OverlayButton({
@@ -89,25 +89,14 @@ export function MatchOverlay({
                 { backgroundColor: theme.primary, opacity: 0.3 },
               ]}
             />
-            {profile.photoUrl ? (
-              <Image
-                source={{ uri: profile.photoUrl }}
-                style={styles.photo}
-                contentFit="cover"
-                accessibilityLabel={`${profile.displayName} profile photo`}
+            <View style={styles.photo}>
+              <DatingAvatar
+                photoUrl={profile.photoUrl}
+                avatarKey={profile.avatarKey}
+                name={profile.displayName}
+                size={PHOTO}
               />
-            ) : (
-              <View
-                style={[
-                  styles.photo,
-                  styles.photoFallback,
-                  { backgroundColor: theme.primaryDark },
-                ]}
-                accessibilityLabel={`${profile.displayName} photo hidden`}
-              >
-                <Ionicons name="person" size={64} color={StaticColors.white} />
-              </View>
-            )}
+            </View>
             <View
               style={[styles.heartBadge, { backgroundColor: theme.primary }]}
             >
@@ -121,6 +110,9 @@ export function MatchOverlay({
           </ThemedText>
           <ThemedText style={styles.nameLine}>
             Say hello to {profile.displayName}
+            {profile.hasHiddenPhotos
+              ? " — you can ask to see each other’s photos"
+              : ""}
           </ThemedText>
 
           <View style={styles.actions}>
@@ -154,7 +146,7 @@ const PHOTO = 156;
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: blackAlpha(0.92),
+    backgroundColor: blackAlpha(0.97),
     alignItems: "center",
     justifyContent: "center",
     padding: Spacing.four,
@@ -184,13 +176,10 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.full,
   },
   photo: {
-    width: PHOTO,
-    height: PHOTO,
-    borderRadius: PHOTO / 2,
+    borderRadius: (PHOTO + 8) / 2,
     borderWidth: 4,
     borderColor: whiteAlpha(0.9),
   },
-  photoFallback: { alignItems: "center", justifyContent: "center" },
   heartBadge: {
     position: "absolute",
     bottom: 22,
@@ -204,11 +193,13 @@ const styles = StyleSheet.create({
     borderColor: StaticColors.white,
   },
   headline: {
+    // Full width: Android measures bold italic text too narrow and wraps it.
+    alignSelf: "stretch",
     color: StaticColors.white,
     fontSize: 40,
+    lineHeight: 50,
     fontWeight: "900",
     fontStyle: "italic",
-    letterSpacing: 0.5,
     textAlign: "center",
   },
   subline: {
@@ -217,13 +208,14 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   nameLine: {
-    color: whiteAlpha(0.65),
-    fontSize: 13,
+    color: whiteAlpha(0.75),
+    fontSize: 14,
+    lineHeight: 20,
     textAlign: "center",
     marginTop: -Spacing.two,
     marginBottom: Spacing.three,
   },
-  actions: { alignSelf: "stretch", gap: Spacing.two, maxWidth: 340 },
+  actions: { width: "100%", maxWidth: 340, gap: Spacing.two },
   button: {
     minHeight: 52,
     borderRadius: BorderRadius.full,

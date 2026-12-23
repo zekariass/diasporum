@@ -1,5 +1,8 @@
 package com.diasporum.backend.matchmaking.internal.infrastructure.persistence;
 
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.AvatarOption;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryCommunity;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryCountry;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.HistorySwipe;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.MatchPageRow;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.MatchRow;
@@ -12,6 +15,7 @@ import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.Publi
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.PrivateAddressOption;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ReferenceDataView;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ReferenceOption;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.RevealRow;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.SwipeRow;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -32,7 +36,7 @@ public class MatchmakingRepository {
     private static final UUID ZERO_UUID = new UUID(0, 0);
     private final JdbcTemplate jdbc;
 
-    /** Anonymous aliases for dating profiles, keyed by user id (missing profiles omitted). */
+    /** Nicknames of dating profiles, keyed by user id (missing profiles omitted). */
     public java.util.Map<UUID, String> aliases(java.util.Collection<UUID> userIds) {
         if (userIds == null || userIds.isEmpty()) return java.util.Map.of();
         var out = new java.util.HashMap<UUID, String>();
@@ -57,11 +61,11 @@ public class MatchmakingRepository {
                 + "relationship_intention,marital_status,has_children,wants_children,"
                 + "smoking,drinking,activity_level,height_cm,marriage_timeline,"
                 + "long_distance_relationship,religion_importance,willing_to_relocate,"
-                + "blur_photos_until_match,hide_name_until_match,"
-                + "anonymous_alias,status,activated_at,last_active_at) VALUES(?,?,?,?,?,?,?,"
+                + "anonymous_alias,avatar_key,bio,photos_public,show_real_name,show_city,"
+                + "status,activated_at,last_active_at) VALUES(?,?,?,?,?,?,?,"
                 + "?,?,?,?,?,?,?,"
-                + "?,?,?,?,?,?,?,"
-                + "?,?::matchmaking_profile_status,"
+                + "?,?,?,?,?,"
+                + "?,?,?,?,?,?,?::matchmaking_profile_status,"
                 + "CASE WHEN ?='ACTIVE' THEN now() ELSE NULL END,"
                 + "CASE WHEN ?='ACTIVE' THEN now() ELSE NULL END) "
                 + "ON CONFLICT(user_id) DO UPDATE SET gender_key=EXCLUDED.gender_key,"
@@ -75,9 +79,10 @@ public class MatchmakingRepository {
                 + "long_distance_relationship=EXCLUDED.long_distance_relationship,"
                 + "religion_importance=EXCLUDED.religion_importance,"
                 + "willing_to_relocate=EXCLUDED.willing_to_relocate,"
-                + "blur_photos_until_match=EXCLUDED.blur_photos_until_match,"
-                + "hide_name_until_match=EXCLUDED.hide_name_until_match,"
-                + "anonymous_alias=EXCLUDED.anonymous_alias,status=EXCLUDED.status,"
+                + "anonymous_alias=EXCLUDED.anonymous_alias,avatar_key=EXCLUDED.avatar_key,"
+                + "bio=EXCLUDED.bio,photos_public=EXCLUDED.photos_public,"
+                + "show_real_name=EXCLUDED.show_real_name,show_city=EXCLUDED.show_city,"
+                + "status=EXCLUDED.status,"
                 + "activated_at=CASE WHEN EXCLUDED.status='ACTIVE'"
                 + " THEN COALESCE(matchmaking_profiles.activated_at,now())"
                 + " ELSE matchmaking_profiles.activated_at END,"
@@ -87,9 +92,25 @@ public class MatchmakingRepository {
                 c.educationLevel(), c.occupation(), c.relationshipIntention(), c.maritalStatus(),
                 c.hasChildren(), c.wantsChildren(), c.smoking(), c.drinking(), c.activityLevel(),
                 c.heightCm(), c.marriageTimeline(), c.longDistanceRelationship(),
-                c.religionImportance(), c.willingToRelocate(), c.blurPhotosUntilMatch(),
-                c.hideNameUntilMatch(),
-                c.anonymousAlias(), c.status(), c.status(), c.status());
+                c.religionImportance(), c.willingToRelocate(), c.anonymousAlias(),
+                c.avatarKey(), c.bio(), c.photosPublic(), c.showRealName(), c.showCity(),
+                c.status(), c.status(), c.status());
+    }
+
+    public void hidePublicPhotos(UUID userId) {
+        jdbc.update("UPDATE matchmaking_profiles SET photos_public=false,updated_at=now()"
+                + " WHERE user_id=? AND photos_public", userId);
+    }
+
+    public List<AvatarOption> avatars() {
+        return jdbc.query("SELECT avatar_key,label,gender_key FROM matchmaking_avatars"
+                        + " WHERE is_active ORDER BY sort_order,avatar_key",
+                (rs, row) -> new AvatarOption(rs.getString("avatar_key"),
+                        rs.getString("label"), rs.getString("gender_key")));
+    }
+
+    public boolean activeAvatar(String avatarKey) {
+        return exists("SELECT 1 FROM matchmaking_avatars WHERE avatar_key=? AND is_active", avatarKey);
     }
 
     /** Erases the member's dating data, leaving a tombstone (V44). */
@@ -100,7 +121,8 @@ public class MatchmakingRepository {
     /** Every live matchmaking photo/derivative the member owns (for erasure). */
     public List<UUID> matchmakingMediaIds(UUID userId) {
         return jdbc.queryForList("SELECT id FROM media_objects WHERE owner_user_id=?"
-                + " AND purpose IN ('MATCHMAKING_PROFILE_PHOTO','MATCHMAKING_PROFILE_BLURRED')"
+                + " AND purpose IN ('MATCHMAKING_PROFILE_PHOTO','MATCHMAKING_PROFILE_BLURRED',"
+                + "'MATCHMAKING_PROFILE_VIDEO')"
                 + " AND status<>'DELETED'", UUID.class, userId);
     }
 
@@ -272,15 +294,17 @@ public class MatchmakingRepository {
 
     /**
      * Discovery feed across {@code communityIds}: a candidate is in scope only when
-     * they are in one of those communities' dating pools.
+     * they are in one of those communities' dating pools, and lives in
+     * {@code countryId} when one is given.
      */
     public List<PublicProfileRow> discover(UUID actor, List<UUID> communityIds,
-            UUID after, int limit) {
+            UUID countryId, UUID after, int limit) {
         String ph = String.join(",", java.util.Collections.nCopies(communityIds.size(), "?"));
         String sql = PUBLIC_SELECT + " WHERE mp.user_id>? AND mp.user_id<>?"
                 + " AND EXISTS(SELECT 1 FROM community_memberships cm"
                 + " WHERE cm.user_id=mp.user_id AND cm.community_id IN (" + ph + ")"
                 + " AND " + IN_DATING_POOL + ")"
+                + (countryId == null ? "" : " AND p.current_country_id=?")
                 + " AND matchmaking_user_is_eligible(mp.user_id)"
                 + " AND matchmaking_users_compatible(?,mp.user_id)"
                 + " AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE"
@@ -295,13 +319,54 @@ public class MatchmakingRepository {
         var args = new java.util.ArrayList<Object>(List.of(
                 after == null ? ZERO_UUID : after, actor));
         args.addAll(communityIds);
+        if (countryId != null) {
+            args.add(countryId);
+        }
         args.addAll(List.of(actor, actor, actor, actor, actor, actor, limit));
         return jdbc.query(sql, (rs, row) -> publicProfile(rs, row), args.toArray());
+    }
+
+    /**
+     * Active communities sharing the member's origin or residence country, each with
+     * its base country. {@code dating} are the ones the member currently dates in.
+     */
+    public List<DiscoveryCommunity> relatedCommunities(UUID actor, Collection<UUID> dating) {
+        return jdbc.query("SELECT c.id,c.name,c.destination_country_id,"
+                        + " EXISTS(SELECT 1 FROM community_memberships cm WHERE cm.community_id=c.id"
+                        + " AND cm.user_id=p.id AND cm.status='ACTIVE') AS joined"
+                        + " FROM communities c JOIN profiles p ON p.id=?"
+                        + " WHERE c.is_active AND (c.origin_country_id=p.origin_country_id"
+                        + " OR c.destination_country_id=p.current_country_id)"
+                        + " ORDER BY c.name,c.id",
+                (rs, row) -> {
+                    UUID id = rs.getObject("id", UUID.class);
+                    return new DiscoveryCommunity(id, rs.getString("name"),
+                            rs.getObject("destination_country_id", UUID.class),
+                            dating.contains(id) ? "DATING"
+                                    : rs.getBoolean("joined") ? "JOINED" : "NOT_JOINED");
+                }, actor);
+    }
+
+    /** The given countries plus the member's own residence, home first. */
+    public List<DiscoveryCountry> discoveryCountries(UUID actor, Collection<UUID> countryIds) {
+        return jdbc.query("SELECT co.id,co.name,co.flag_emoji,"
+                        + " (co.id=p.current_country_id) IS TRUE AS home"
+                        + " FROM countries co JOIN profiles p ON p.id=?"
+                        + " WHERE co.id=ANY(?) OR co.id=p.current_country_id"
+                        + " ORDER BY home DESC,co.name,co.id",
+                (rs, row) -> new DiscoveryCountry(rs.getObject("id", UUID.class),
+                        rs.getString("name"), rs.getString("flag_emoji"), rs.getBoolean("home")),
+                actor, countryIds.toArray(new UUID[0]));
     }
 
     public Optional<PublicProfileRow> publicProfile(UUID userId) {
         return jdbc.query(PUBLIC_SELECT + " WHERE mp.user_id=?",
                 (rs, row) -> publicProfile(rs, row), userId).stream().findFirst();
+    }
+
+    public List<PublicProfileRow> publicProfiles(Collection<UUID> userIds) {
+        return jdbc.query(PUBLIC_SELECT + " WHERE mp.user_id=ANY(?)",
+                (rs, row) -> publicProfile(rs, row), (Object) userIds.toArray(new UUID[0]));
     }
 
     public List<PublicProfileRow> receivedLikes(UUID actor, UUID after, int limit) {
@@ -452,6 +517,79 @@ public class MatchmakingRepository {
                 actor, reason, matchId) == 1;
     }
 
+    // ---- match-level photo reveal ----
+
+    public Optional<RevealRow> reveal(UUID matchId) {
+        return jdbc.query("SELECT * FROM matchmaking_photo_reveals WHERE match_id=?",
+                (rs, row) -> reveal(rs), matchId).stream().findFirst();
+    }
+
+    /** Reveal rows of a page of matches, keyed by match id. */
+    public java.util.Map<UUID, RevealRow> reveals(Collection<UUID> matchIds) {
+        var out = new java.util.HashMap<UUID, RevealRow>();
+        if (matchIds.isEmpty()) return out;
+        jdbc.query("SELECT * FROM matchmaking_photo_reveals WHERE match_id=ANY(?)",
+                rs -> { out.put(rs.getObject("match_id", UUID.class), reveal(rs)); },
+                (Object) matchIds.toArray(new UUID[0]));
+        return out;
+    }
+
+    /** The members among {@code others} with whom {@code viewer} has an accepted reveal in a live match. */
+    public java.util.Set<UUID> revealedWith(UUID viewer, Collection<UUID> others) {
+        if (others.isEmpty()) return java.util.Set.of();
+        UUID[] ids = others.toArray(new UUID[0]);
+        return java.util.Set.copyOf(jdbc.queryForList("SELECT CASE WHEN m.user_a_id=? THEN m.user_b_id"
+                + " ELSE m.user_a_id END FROM matchmaking_matches m"
+                + " JOIN matchmaking_photo_reveals r ON r.match_id=m.id AND r.status='ACCEPTED'"
+                + " WHERE m.status='MATCHED' AND ((m.user_a_id=? AND m.user_b_id=ANY(?))"
+                + " OR (m.user_b_id=? AND m.user_a_id=ANY(?)))", UUID.class,
+                viewer, viewer, ids, viewer, ids));
+    }
+
+    /** Opens a request. The cooldown of an earlier decline or hide is over or belongs to the other member. */
+    public void requestReveal(UUID matchId, UUID actor, Instant now) {
+        jdbc.update("INSERT INTO matchmaking_photo_reveals(match_id,status,requested_by,requested_at,"
+                        + "updated_at) VALUES(?,'REQUESTED',?,?,?) ON CONFLICT(match_id) DO UPDATE SET"
+                        + " status='REQUESTED',requested_by=EXCLUDED.requested_by,"
+                        + "requested_at=EXCLUDED.requested_at,responded_at=NULL,locked_until=NULL,"
+                        + "hidden_by=NULL,hidden_at=NULL,cooldown_user_id=NULL,cooldown_until=NULL,"
+                        + "updated_at=EXCLUDED.updated_at",
+                matchId, actor, Timestamp.from(now), Timestamp.from(now));
+    }
+
+    public void acceptReveal(UUID matchId, Instant now, Instant lockedUntil) {
+        jdbc.update("UPDATE matchmaking_photo_reveals SET status='ACCEPTED',responded_at=?,"
+                        + "locked_until=?,updated_at=? WHERE match_id=?",
+                Timestamp.from(now), Timestamp.from(lockedUntil), Timestamp.from(now), matchId);
+    }
+
+    public void declineReveal(UUID matchId, Instant now, UUID cooldownUser, Instant cooldownUntil) {
+        jdbc.update("UPDATE matchmaking_photo_reveals SET status='DECLINED',responded_at=?,"
+                        + "cooldown_user_id=?,cooldown_until=?,updated_at=? WHERE match_id=?",
+                Timestamp.from(now), cooldownUser, Timestamp.from(cooldownUntil),
+                Timestamp.from(now), matchId);
+    }
+
+    public void cancelReveal(UUID matchId, Instant now) {
+        jdbc.update("UPDATE matchmaking_photo_reveals SET status='CANCELLED',updated_at=?"
+                + " WHERE match_id=?", Timestamp.from(now), matchId);
+    }
+
+    public void hideReveal(UUID matchId, UUID actor, Instant now, UUID cooldownUser,
+            Instant cooldownUntil) {
+        jdbc.update("UPDATE matchmaking_photo_reveals SET status='HIDDEN',hidden_by=?,hidden_at=?,"
+                        + "cooldown_user_id=?,cooldown_until=?,updated_at=? WHERE match_id=?",
+                actor, Timestamp.from(now), cooldownUser, Timestamp.from(cooldownUntil),
+                Timestamp.from(now), matchId);
+    }
+
+    private static RevealRow reveal(ResultSet rs) throws SQLException {
+        return new RevealRow(rs.getObject("match_id", UUID.class), rs.getString("status"),
+                rs.getObject("requested_by", UUID.class), instant(rs, "requested_at"),
+                instant(rs, "responded_at"), instant(rs, "locked_until"),
+                rs.getObject("cooldown_user_id", UUID.class), instant(rs, "cooldown_until"));
+    }
+
     public void outbox(UUID recipient, String eventType, UUID matchId, String dedupeKey) {
         jdbc.update("INSERT INTO outbox_events(aggregate_type,aggregate_id,event_type,destination,"
                 + "destination_key,payload,event_dedupe_key) VALUES('USER',?,?,'ABLY',?,"
@@ -500,11 +638,12 @@ public class MatchmakingRepository {
     // ---- profile photos ----
 
     public List<ProfilePhotoRow> photos(UUID userId) {
-        return jdbc.query("SELECT id,media_id,sort_order,is_primary"
+        return jdbc.query("SELECT id,media_id,media_kind,sort_order,is_primary"
                         + " FROM matchmaking_profile_photos WHERE user_id=?"
                         + " ORDER BY sort_order,id",
                 (rs, row) -> new ProfilePhotoRow(rs.getObject("id", UUID.class),
-                        rs.getObject("media_id", UUID.class), rs.getInt("sort_order"),
+                        rs.getObject("media_id", UUID.class), rs.getString("media_kind"),
+                        rs.getInt("sort_order"),
                         rs.getBoolean("is_primary"), userId), userId);
     }
 
@@ -517,11 +656,12 @@ public class MatchmakingRepository {
         String ph = placeholders(userIds.size());
         var byUser = new java.util.LinkedHashMap<UUID, List<ProfilePhotoRow>>();
         List<ProfilePhotoRow> rows = jdbc.query(
-                "SELECT id,user_id,media_id,sort_order,is_primary"
+                "SELECT id,user_id,media_id,media_kind,sort_order,is_primary"
                         + " FROM matchmaking_profile_photos WHERE user_id IN (" + ph + ")"
                         + " ORDER BY user_id,sort_order,id",
                 (rs, row) -> new ProfilePhotoRow(rs.getObject("id", UUID.class),
-                        rs.getObject("media_id", UUID.class), rs.getInt("sort_order"),
+                        rs.getObject("media_id", UUID.class), rs.getString("media_kind"),
+                        rs.getInt("sort_order"),
                         rs.getBoolean("is_primary"),
                         rs.getObject("user_id", UUID.class)),
                 userIds.toArray());
@@ -533,10 +673,11 @@ public class MatchmakingRepository {
     }
 
     public Optional<ProfilePhotoRow> photo(UUID userId, UUID photoId) {
-        return jdbc.query("SELECT id,media_id,sort_order,is_primary"
+        return jdbc.query("SELECT id,media_id,media_kind,sort_order,is_primary"
                         + " FROM matchmaking_profile_photos WHERE user_id=? AND id=?",
                 (rs, row) -> new ProfilePhotoRow(rs.getObject("id", UUID.class),
-                        rs.getObject("media_id", UUID.class), rs.getInt("sort_order"),
+                        rs.getObject("media_id", UUID.class), rs.getString("media_kind"),
+                        rs.getInt("sort_order"),
                         rs.getBoolean("is_primary"), userId), userId, photoId)
                 .stream().findFirst();
     }
@@ -545,23 +686,24 @@ public class MatchmakingRepository {
         return count("SELECT count(*) FROM matchmaking_profile_photos WHERE user_id=?", userId);
     }
 
-    public boolean hasReadyPrimaryPhoto(UUID userId) {
+    /** Whether the member has a photo to show; a video alone does not count. */
+    public boolean hasReadyPhoto(UUID userId) {
         return exists("SELECT 1 FROM matchmaking_profile_photos pp"
                 + " JOIN media_objects m ON m.id=pp.media_id AND m.status='READY'"
-                + " WHERE pp.user_id=? AND pp.is_primary", userId);
+                + " WHERE pp.user_id=? AND pp.media_kind='PHOTO'", userId);
     }
 
-    public ProfilePhotoRow insertPhoto(UUID userId, UUID mediaId, boolean primary) {
+    public ProfilePhotoRow insertPhoto(UUID userId, UUID mediaId, String kind, boolean primary) {
         if (primary) {
             jdbc.update("UPDATE matchmaking_profile_photos SET is_primary=false"
                     + " WHERE user_id=? AND is_primary", userId);
         }
         UUID id = jdbc.queryForObject(
-                "INSERT INTO matchmaking_profile_photos(user_id,media_id,sort_order,is_primary)"
-                        + " VALUES(?,?,(SELECT COALESCE(max(sort_order),-1)+1"
+                "INSERT INTO matchmaking_profile_photos(user_id,media_id,media_kind,sort_order,is_primary)"
+                        + " VALUES(?,?,?,(SELECT COALESCE(max(sort_order),-1)+1"
                         + " FROM matchmaking_profile_photos WHERE user_id=?),?)"
                         + " RETURNING id",
-                UUID.class, userId, mediaId, userId, primary);
+                UUID.class, userId, mediaId, kind, userId, primary);
         return photo(userId, id).orElseThrow();
     }
 
@@ -636,8 +778,9 @@ public class MatchmakingRepository {
                 rs.getString("activity_level"), rs.getObject("height_cm", Integer.class),
                 rs.getString("marriage_timeline"), rs.getObject("long_distance_relationship", Boolean.class),
                 rs.getString("religion_importance"), rs.getObject("willing_to_relocate", Boolean.class),
-                rs.getBoolean("blur_photos_until_match"), rs.getBoolean("hide_name_until_match"),
-                rs.getString("anonymous_alias"), rs.getString("verification_status"),
+                rs.getString("anonymous_alias"), rs.getString("avatar_key"), rs.getString("bio"),
+                rs.getBoolean("photos_public"), rs.getBoolean("show_real_name"),
+                rs.getBoolean("show_city"), rs.getString("verification_status"),
                 rs.getString("status"), instant(rs, "activated_at"), instant(rs, "last_active_at"),
                 instant(rs, "created_at"), instant(rs, "updated_at"), List.of(), 0);
     }
@@ -668,8 +811,9 @@ public class MatchmakingRepository {
 
     private PublicProfileRow publicProfile(ResultSet rs, int row) throws SQLException {
         return new PublicProfileRow(rs.getObject("user_id", UUID.class), rs.getString("display_name"),
-                rs.getString("anonymous_alias"), rs.getBoolean("hide_name_until_match"),
-                rs.getBoolean("blur_photos_until_match"), rs.getString("gender_key"),
+                rs.getString("anonymous_alias"), rs.getString("avatar_key"),
+                rs.getBoolean("show_real_name"), rs.getBoolean("photos_public"),
+                rs.getString("gender_key"),
                 rs.getObject("age", Integer.class), rs.getObject("nationality_country_id", UUID.class),
                 rs.getObject("religion_id", UUID.class), rs.getString("education_level"),
                 rs.getString("occupation"), rs.getString("relationship_intention"),
@@ -678,7 +822,8 @@ public class MatchmakingRepository {
                 rs.getString("activity_level"), rs.getObject("height_cm", Integer.class),
                 rs.getString("marriage_timeline"), rs.getObject("long_distance_relationship", Boolean.class),
                 rs.getString("religion_importance"), rs.getObject("willing_to_relocate", Boolean.class),
-                rs.getString("verification_status"), rs.getString("bio"), rs.getString("public_location"),
+                rs.getString("verification_status"), rs.getString("bio"),
+                rs.getString("city"), rs.getString("country"),
                 List.of((String[]) rs.getArray("interests").getArray()),
                 List.of((String[]) rs.getArray("languages").getArray()));
     }
@@ -689,22 +834,20 @@ public class MatchmakingRepository {
      * representation per viewer. Photos are joined separately in batches.
      */
     private static final String PUBLIC_COLUMNS = "mp.user_id,"
-            + " p.display_name,mp.anonymous_alias,mp.hide_name_until_match,"
-            + "mp.blur_photos_until_match,"
+            + " p.display_name,mp.anonymous_alias,mp.avatar_key,mp.show_real_name,mp.photos_public,"
             + " mp.gender_key,extract(year FROM age(current_date,p.date_of_birth))::integer AS age,"
             + " mp.nationality_country_id,mp.religion_id,mp.education_level,mp.occupation,"
             + " mp.relationship_intention,mp.marital_status,mp.has_children,mp.wants_children,"
             + " mp.smoking,mp.drinking,mp.activity_level,mp.height_cm,mp.marriage_timeline,"
             + " mp.long_distance_relationship,mp.religion_importance,mp.willing_to_relocate,"
-            + " mp.verification_status,p.bio,"
-            + " concat_ws(', ',CASE WHEN ups.show_city THEN NULLIF(p.city,'') END,country.name) AS public_location,"
+            + " mp.verification_status,mp.bio,"
+            + " CASE WHEN mp.show_city THEN NULLIF(p.city,'') END AS city,country.name AS country,"
             + " ARRAY(SELECT i.display_name FROM user_interests ui JOIN interests i ON i.id=ui.interest_id"
             + " WHERE ui.user_id=mp.user_id AND i.is_active ORDER BY i.display_name) AS interests,"
             + " ARRAY(SELECT l.display_name FROM user_languages ul JOIN languages l ON l.id=ul.language_id"
             + " WHERE ul.user_id=mp.user_id AND l.is_active ORDER BY l.display_name) AS languages";
     private static final String PUBLIC_FROM = " FROM matchmaking_profiles mp"
             + " JOIN profiles p ON p.id=mp.user_id"
-            + " JOIN user_privacy_settings ups ON ups.user_id=mp.user_id"
             + " LEFT JOIN countries country ON country.id=p.current_country_id";
     private static final String PUBLIC_SELECT = "SELECT " + PUBLIC_COLUMNS + PUBLIC_FROM;
 }

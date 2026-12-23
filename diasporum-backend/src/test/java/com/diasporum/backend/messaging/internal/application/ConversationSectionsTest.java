@@ -14,58 +14,61 @@ import org.springframework.web.server.ResponseStatusException;
 /** The context type to inbox section table - pure, no database. */
 class ConversationSectionsTest {
 
-    private record Case(String contextType, boolean matchLinked, String mailbox,
+    private record Case(String contextType, String mailbox,
             String section, String kind) {
     }
 
     private static final List<Case> TABLE = List.of(
-            new Case("GENERAL", false, "DIRECT", "SOCIAL", null),
-            new Case("GENERAL", true, "DATING", "SOCIAL", null),
-            new Case("COMMUNITY_HELP_POST", false, "COMMUNITY", "SOCIAL", null),
-            new Case("SHOP", false, "SHOP", "MARKETPLACE", "SHOP"),
-            new Case("SHOP_PRODUCT", false, "SHOP", "MARKETPLACE", "SHOP"),
-            new Case("SHOP_ORDER", false, "SHOP", "MARKETPLACE", "SHOP"),
-            new Case("EVENT", false, "EVENT", "MARKETPLACE", "EVENT"),
-            new Case("BUSINESS_PROFILE", false, "BUSINESS", "MARKETPLACE", "BUSINESS"),
-            new Case("SERVICE_REQUEST", false, "SERVICE", "MARKETPLACE", "SERVICE"),
+            new Case("GENERAL", "DIRECT", "SOCIAL", null),
+            new Case("MATCHMAKING_MATCH", "DATING", "SOCIAL", null),
+            new Case("COMMUNITY_HELP_POST", "COMMUNITY", "SOCIAL", null),
+            new Case("SHOP", "SHOP", "MARKETPLACE", "SHOP"),
+            new Case("SHOP_PRODUCT", "SHOP", "MARKETPLACE", "SHOP"),
+            new Case("SHOP_ORDER", "SHOP", "MARKETPLACE", "SHOP"),
+            new Case("EVENT", "EVENT", "MARKETPLACE", "EVENT"),
+            new Case("BUSINESS_PROFILE", "BUSINESS", "MARKETPLACE", "BUSINESS"),
+            new Case("SERVICE_REQUEST", "SERVICE", "MARKETPLACE", "SERVICE"),
             // Retired marketplaces stay readable, so they still need a home.
-            new Case("PROPERTY_LISTING", false, "PROPERTY", "MARKETPLACE", "PROPERTY"),
-            new Case("VEHICLE_LISTING", false, "VEHICLE", "MARKETPLACE", "VEHICLE"),
-            new Case("JOB_LISTING", false, "JOB", "MARKETPLACE", "JOB"),
-            new Case("SPARE_BAG_CONTACT", false, "SPARE_BAG", "MARKETPLACE", "SPARE_BAG"),
-            new Case("SPARE_BAG_SENDER_REQUEST", false, "SPARE_BAG", "MARKETPLACE", "SPARE_BAG"));
+            new Case("PROPERTY_LISTING", "PROPERTY", "MARKETPLACE", "PROPERTY"),
+            new Case("VEHICLE_LISTING", "VEHICLE", "MARKETPLACE", "VEHICLE"),
+            new Case("JOB_LISTING", "JOB", "MARKETPLACE", "JOB"),
+            new Case("SPARE_BAG_CONTACT", "SPARE_BAG", "MARKETPLACE", "SPARE_BAG"),
+            new Case("SPARE_BAG_SENDER_REQUEST", "SPARE_BAG", "MARKETPLACE", "SPARE_BAG"));
 
     @Test
     void everyContextTypeLandsInTheDocumentedSection() {
         for (Case c : TABLE) {
             assertEquals(c.mailbox(),
-                    ConversationSections.mailboxOf(c.contextType(), c.matchLinked()),
+                    ConversationSections.mailboxOf(c.contextType()),
                     c.contextType() + " mailbox");
             assertEquals(c.section(),
-                    ConversationSections.sectionOf(c.contextType(), c.matchLinked()),
+                    ConversationSections.sectionOf(c.contextType()),
                     c.contextType() + " section");
             assertEquals(c.kind(),
-                    ConversationSections.marketplaceKindOf(c.contextType(), c.matchLinked()),
+                    ConversationSections.marketplaceKindOf(c.contextType()),
                     c.contextType() + " kind");
         }
     }
 
     @Test
     void socialConversationsCarryNoMarketplaceKind() {
-        assertNull(ConversationSections.marketplaceKindOf("GENERAL", false));
-        assertNull(ConversationSections.marketplaceKindOf("GENERAL", true));
-        assertNull(ConversationSections.marketplaceKindOf("COMMUNITY_HELP_POST", false));
+        assertNull(ConversationSections.marketplaceKindOf("GENERAL"));
+        assertNull(ConversationSections.marketplaceKindOf("MATCHMAKING_MATCH"));
+        assertNull(ConversationSections.marketplaceKindOf("COMMUNITY_HELP_POST"));
     }
 
     @Test
     void everyCreatableContextTypeMapsToAKnownMailbox() {
         for (String type : MessagingService.CONTEXT_TYPES) {
-            for (boolean linked : new boolean[]{false, true}) {
-                String mailbox = ConversationSections.mailboxOf(type, linked);
-                assertTrue(MessagingService.MAILBOX_SQL.containsKey(mailbox),
-                        type + " -> " + mailbox + " has no MAILBOX_SQL entry");
-            }
+            String mailbox = ConversationSections.mailboxOf(type);
+            assertTrue(MessagingService.MAILBOX_SQL.containsKey(mailbox),
+                    type + " -> " + mailbox + " has no MAILBOX_SQL entry");
         }
+    }
+
+    @Test
+    void callersCannotCreateADatingThread() {
+        assertFalse(MessagingService.CONTEXT_TYPES.contains(ConversationSections.DATING_CONTEXT));
     }
 
     @Test
@@ -82,7 +85,7 @@ class ConversationSectionsTest {
     @Test
     void sectionFilterBuildsAClauseOverItsMailboxesOnly() {
         var social = MessagingService.MailboxFilter.of(null, "DATING", "social").clause();
-        assertTrue(social.contains("dc.matchmaking_match_id IS NOT NULL"),
+        assertTrue(social.contains("dc.context_type='MATCHMAKING_MATCH'"),
                 "DATING is excluded explicitly");
         assertTrue(social.contains("dc.context_type='COMMUNITY_HELP_POST'"));
         assertFalse(social.contains("'SHOP'"), "no marketplace mailbox in the social clause");
@@ -90,7 +93,7 @@ class ConversationSectionsTest {
         var market = MessagingService.MailboxFilter.of(null, null, "MARKETPLACE").clause();
         assertTrue(market.contains("dc.context_type='EVENT'"));
         assertFalse(market.contains("COMMUNITY_HELP_POST"));
-        assertFalse(market.contains("matchmaking_match_id"));
+        assertFalse(market.contains("MATCHMAKING_MATCH"));
     }
 
     @Test

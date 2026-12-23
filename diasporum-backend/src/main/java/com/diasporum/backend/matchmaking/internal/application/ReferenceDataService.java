@@ -29,6 +29,6 @@ public class ReferenceDataService {
         var data = repository.referenceData(actor);
         return new ReferenceDataView(data.genders(), data.religions(), data.countries(),
                 data.languages(), data.addresses(), MatchmakingProfileService.profileOptions(),
-                properties.maxProfilePhotos());
+                properties.maxProfilePhotos(), repository.avatars());
     }
 }

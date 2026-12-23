@@ -16,12 +16,15 @@ import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
 import { profileChoices } from "../types/matchmaking-options";
 import type {
-  MatchmakingPhotoList,
   MatchmakingProfile,
   MatchmakingProfileRequest,
   MatchmakingReferenceData,
 } from "../types/matchmaking-types";
 import { matchmakingError } from "../services/matchmaking-errors";
+import { useProfileGallery } from "../hooks/use-profile-gallery";
+import { AvatarPicker } from "./avatar-picker";
+import { DatingBioField } from "./dating-bio-field";
+import { PrivacyToggles } from "./privacy-toggles";
 import { MatchmakingPhotoManager } from "./photo-manager";
 import { loadWizardDraft, saveWizardDraft } from "../utils/wizard-progress";
 import {
@@ -68,9 +71,14 @@ const STEPS = [
   {
     key: "alias",
     icon: "chatbubble-ellipses",
-    title: "What should we call you?",
-    description:
-      "A nickname keeps your name private until you choose otherwise.",
+    title: "Choose a nickname",
+    description: "People in Dating see this name, not your real one.",
+  },
+  {
+    key: "avatar",
+    icon: "happy",
+    title: "Pick your avatar",
+    description: "It stands in for your photo until you decide to show it.",
   },
   {
     key: "intention",
@@ -136,7 +144,7 @@ const STEPS = [
     key: "about",
     icon: "chatbubble",
     title: "Tell your story",
-    description: "Optional — start with the biography already on your profile.",
+    description: "Optional — a few lines people read before they like you.",
   },
   {
     key: "compatibility",
@@ -155,15 +163,15 @@ const STEPS = [
   {
     key: "photos",
     icon: "camera",
-    title: "Add your photo",
+    title: "Add photos if you like",
     description:
-      "Optional — choose a photo that feels like you. You control who sees it.",
+      "Optional — they stay private until you show them or swap with a match.",
   },
   {
     key: "privacy",
     icon: "shield-checkmark",
     title: "You stay in control",
-    description: "Decide what candidates can see before you go live.",
+    description: "Decide what everyone can see. You can change this any time.",
   },
   {
     key: "participation",
@@ -175,10 +183,10 @@ const STEPS = [
 ] as const;
 
 const STAGES = [
-  { title: "Basic profile", icon: "person", start: 0, end: 13 },
-  { title: "Location", icon: "location", start: 14, end: 14 },
-  { title: "Photo", icon: "camera", start: 15, end: 15 },
-  { title: "Privacy", icon: "shield-checkmark", start: 16, end: 17 },
+  { title: "Basic profile", icon: "person", start: 0, end: 14 },
+  { title: "Location", icon: "location", start: 15, end: 15 },
+  { title: "Photos", icon: "camera", start: 16, end: 16 },
+  { title: "Privacy", icon: "shield-checkmark", start: 17, end: 18 },
 ] as const;
 
 const stageAt = (step: number) =>
@@ -234,10 +242,10 @@ export function SetupWizard({
   const [submitting, setSubmitting] = useState(false);
   const shared = useSharedProfileForm();
   const { restore: restoreShared } = shared;
-  const [gallery, setGallery] = useState<MatchmakingPhotoList>({
-    photos: profile?.photos ?? [],
-    maxPhotos: profile?.maxProfilePhotos ?? references.maxProfilePhotos ?? 6,
-  });
+  const { gallery, setGallery, hasPhoto } = useProfileGallery(
+    profile,
+    references,
+  );
   const [galleryReady, setGalleryReady] = useState(() => profile != null);
   const gallerySyncing = useRef(false);
 
@@ -270,6 +278,8 @@ export function SetupWizard({
     ...form,
     anonymousAlias: form.anonymousAlias.trim(),
     occupation: form.occupation?.trim() || null,
+    bio: form.bio?.trim() || null,
+    photosPublic: form.photosPublic && hasPhoto,
     heightCm: parsedHeight,
     status: "DRAFT",
   });
@@ -377,8 +387,7 @@ export function SetupWizard({
     if (key === "location" && !shared.form.currentCountryId) {
       return "Choose your current country to continue.";
     }
-    // Photos stay optional here — activation enforces a READY primary photo
-    // server-side, and the preview step explains if none was added yet.
+    // Photos are optional: without one the avatar is shown.
     return null;
   };
 
@@ -491,10 +500,18 @@ export function SetupWizard({
           onChangeText={(value) => set("anonymousAlias", value)}
         />
         <PrivacyNote>
-          Candidates see this nickname, not your real name, while name
-          visibility is hidden or blurred.
+          Avoid your full name or a handle you use elsewhere. Matches see this
+          nickname too, unless you choose to show your real name.
         </PrivacyNote>
       </>
+    ),
+    avatar: (
+      <AvatarPicker
+        avatars={references.avatars ?? []}
+        value={form.avatarKey}
+        genderKey={form.genderKey}
+        onChange={(key) => set("avatarKey", key)}
+      />
     ),
     intention: (
       <OptionCardGroup
@@ -679,8 +696,7 @@ export function SetupWizard({
       <>
         {galleryReady ? (
           <MatchmakingPhotoManager
-            photos={gallery.photos}
-            maxPhotos={gallery.maxPhotos}
+            gallery={gallery}
             onChange={setGallery}
           />
         ) : (
@@ -689,19 +705,13 @@ export function SetupWizard({
           </View>
         )}
         <PrivacyNote>
-          Your first photo becomes the primary photo used in discovery cards
-          and shown to members you like. Blurred versions for other members
-          are generated on Diasporum&apos;s servers — your originals are never
-          shared without a match.
+          Nobody sees these until you show your photos to everyone, or agree to
+          swap photos with a match.
         </PrivacyNote>
       </>
     ),
     about: (
-      <SharedProfileFields
-        state={shared}
-        references={references}
-        group="about"
-      />
+      <DatingBioField value={form.bio} onChange={(bio) => set("bio", bio)} />
     ),
     compatibility: (
       <SharedProfileFields
@@ -718,26 +728,7 @@ export function SetupWizard({
       />
     ),
     privacy: (
-      <>
-        <ToggleCard
-          icon="contrast"
-          label="Blur my photos until matching"
-          hint="Candidates see a blurred version of your photos until you both like each other."
-          value={form.blurPhotosUntilMatch}
-          onChange={(value) => set("blurPhotosUntilMatch", value)}
-        />
-        <ToggleCard
-          icon="eye-off"
-          label="Hide my name until matching"
-          hint="Candidates see your nickname instead of your name until you match."
-          value={form.hideNameUntilMatch}
-          onChange={(value) => set("hideNameUntilMatch", value)}
-        />
-        <PrivacyNote>
-          When you like someone, they can see your primary photo. Your other
-          photos and hidden name stay private until you match.
-        </PrivacyNote>
-      </>
+      <PrivacyToggles value={form} hasPhoto={hasPhoto} onChange={set} />
     ),
     participation: (
       <>

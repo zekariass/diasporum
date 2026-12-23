@@ -1,5 +1,8 @@
 package com.diasporum.backend.matchmaking.internal.application;
 
+import static com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.PHOTO;
+import static com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.VIDEO;
+
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ProfilePhotoListView;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ProfilePhotoRow;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ProfilePhotoView;
@@ -8,17 +11,19 @@ import com.diasporum.backend.media.MediaApi;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Owner-side gallery management. All mutations run in one transaction; the
- * configured limit ({@code diasporum.matchmaking.max-profile-photos}) is
- * enforced here — never by the client. Media ownership, purpose and READY
- * status are validated through {@link MediaApi} and the
- * {@code validate_matchmaking_profile_photo} trigger.
+ * Owner-side management of the photo and video gallery. All mutations run in one
+ * transaction; the configured limits ({@link MatchmakingProperties}) are enforced
+ * here — never by the client. Media ownership, purpose and READY status are
+ * validated through {@link MediaApi} and the
+ * {@code validate_matchmaking_profile_photo} trigger. Who may see the gallery is
+ * decided by {@link MatchmakingProfileVisibilityService}.
  */
 @Service
 @EnableConfigurationProperties(MatchmakingProperties.class)
@@ -62,28 +67,51 @@ public class MatchmakingPhotoService {
         if (repository.photoCount(actor) >= properties.maxProfilePhotos()) {
             throw MatchmakingSupport.conflict("MATCHMAKING_PHOTO_LIMIT_REACHED");
         }
-        if (!media.validateForAttach(mediaId, actor, "MATCHMAKING_PROFILE_PHOTO")
-                || !media.isReady(mediaId)) {
-            throw MatchmakingSupport.bad("INVALID_MATCHMAKING_MEDIA");
-        }
-        if (repository.photos(actor).stream()
-                .anyMatch(p -> p.mediaId().equals(mediaId))) {
+        String kind = kindOf(actor, mediaId);
+        var gallery = repository.photos(actor);
+        if (gallery.stream().anyMatch(p -> p.mediaId().equals(mediaId))) {
             throw MatchmakingSupport.conflict("MATCHMAKING_PHOTO_ALREADY_ATTACHED");
         }
-        boolean first = repository.photoCount(actor) == 0;
-        repository.insertPhoto(actor, mediaId, first);
-        // Eagerly produce the blurred derivative so restricted views are fast;
-        // derivation failures degrade lazily at read time instead of blocking
-        // the owner's upload.
-        media.blurredImageDerivative(mediaId, "MATCHMAKING_PROFILE_BLURRED");
+        if (VIDEO.equals(kind)) {
+            requireVideoAllowed(gallery, mediaId);
+        }
+        // The first photo leads the gallery; a video never does.
+        boolean primary = PHOTO.equals(kind) && gallery.stream().noneMatch(ProfilePhotoRow::isPrimary);
+        repository.insertPhoto(actor, mediaId, kind, primary);
         return view(actor);
+    }
+
+    private String kindOf(UUID actor, UUID mediaId) {
+        if (media.isReady(mediaId)) {
+            if (media.validateForAttach(mediaId, actor, "MATCHMAKING_PROFILE_PHOTO")) {
+                return PHOTO;
+            }
+            if (media.validateForAttach(mediaId, actor, "MATCHMAKING_PROFILE_VIDEO")) {
+                return VIDEO;
+            }
+        }
+        throw MatchmakingSupport.bad("INVALID_MATCHMAKING_MEDIA");
+    }
+
+    private void requireVideoAllowed(List<ProfilePhotoRow> gallery, UUID mediaId) {
+        if (gallery.stream().filter(p -> VIDEO.equals(p.kind())).count()
+                >= properties.maxProfileVideos()) {
+            throw MatchmakingSupport.conflict("MATCHMAKING_VIDEO_LIMIT_REACHED");
+        }
+        Long durationMs = media.asset(mediaId).map(MediaApi.AssetView::durationMs).orElse(null);
+        if (durationMs == null || durationMs > properties.maxVideoDuration().toMillis()) {
+            throw MatchmakingSupport.bad("MATCHMAKING_VIDEO_TOO_LONG");
+        }
     }
 
     @Transactional
     public ProfilePhotoListView setPrimary(UUID actor, UUID photoId) {
         access.requireAdult(actor);
-        repository.photo(actor, photoId).orElseThrow(
+        var item = repository.photo(actor, photoId).orElseThrow(
                 () -> MatchmakingSupport.notFound("MATCHMAKING_PHOTO_NOT_FOUND"));
+        if (!PHOTO.equals(item.kind())) {
+            throw MatchmakingSupport.bad("MATCHMAKING_PRIMARY_MUST_BE_PHOTO");
+        }
         repository.setPrimaryPhoto(actor, photoId);
         return view(actor);
     }
@@ -106,7 +134,7 @@ public class MatchmakingPhotoService {
     @Transactional
     public ProfilePhotoListView delete(UUID actor, UUID photoId) {
         access.requireAdult(actor);
-        var profile = repository.profile(actor).orElseThrow(
+        repository.profile(actor).orElseThrow(
                 () -> MatchmakingSupport.notFound("MATCHMAKING_PROFILE_NOT_FOUND"));
         repository.photo(actor, photoId).orElseThrow(
                 () -> MatchmakingSupport.notFound("MATCHMAKING_PHOTO_NOT_FOUND"));
@@ -114,24 +142,30 @@ public class MatchmakingPhotoService {
         // attachment is removed. The AFTER DELETE trigger promotes the next
         // photo when the primary is deleted.
         repository.deletePhoto(actor, photoId);
-        if ("ACTIVE".equals(profile.status()) && !repository.hasReadyPrimaryPhoto(actor)) {
-            throw MatchmakingSupport.conflict("MATCHMAKING_PRIMARY_PHOTO_REQUIRED");
+        if (!repository.hasReadyPhoto(actor)) {
+            // Nothing left to show. Turning the public reveal off means a photo
+            // added later is not published without the member choosing it again.
+            repository.hidePublicPhotos(actor);
         }
         return view(actor);
     }
 
     private ProfilePhotoListView view(UUID actor) {
         var rows = repository.photos(actor);
-        // Only READY assets are presignable; photos still processing return a
+        // Only READY assets are presignable; items still processing return a
         // null url so the client can show its pending state.
-        var readyIds = media.assets(rows.stream().map(ProfilePhotoRow::mediaId).toList())
+        var assets = media.assets(rows.stream().map(ProfilePhotoRow::mediaId).toList())
                 .stream().filter(a -> "READY".equals(a.status()))
-                .map(MediaApi.AssetView::id).toList();
-        var urls = media.authorizedDownloadUrls(readyIds);
+                .collect(Collectors.toMap(MediaApi.AssetView::id, Function.identity()));
+        var urls = media.authorizedDownloadUrls(assets.keySet());
         var views = rows.stream()
-                .map(row -> new ProfilePhotoView(row.id(), row.mediaId(),
-                        row.sortOrder(), row.isPrimary(), urls.get(row.mediaId())))
+                .map(row -> new ProfilePhotoView(row.id(), row.mediaId(), row.kind(),
+                        row.sortOrder(), row.isPrimary(), urls.get(row.mediaId()),
+                        assets.containsKey(row.mediaId())
+                                ? assets.get(row.mediaId()).durationMs() : null))
                 .toList();
-        return new ProfilePhotoListView(views, properties.maxProfilePhotos());
+        return new ProfilePhotoListView(views, properties.maxProfilePhotos(),
+                properties.maxProfileVideos(), properties.maxVideoDuration().toMillis(),
+                repository.profile(actor).map(p -> p.photosPublic()).orElse(false));
     }
 }

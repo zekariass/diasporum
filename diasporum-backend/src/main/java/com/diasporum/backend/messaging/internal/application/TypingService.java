@@ -1,5 +1,6 @@
 package com.diasporum.backend.messaging.internal.application;
 
+import com.diasporum.backend.messaging.MatchIdentityProvider;
 import com.diasporum.backend.messaging.internal.realtime.AblyGateway;
 import java.util.Map;
 import java.util.Set;
@@ -27,8 +28,11 @@ public class TypingService {
     private final JdbcTemplate jdbc;
     private final AblyGateway ably;
     private final MessagingService messaging;
+    private final MatchIdentityProvider matchIdentities;
 
-    public TypingService(JdbcTemplate jdbc, AblyGateway ably, MessagingService messaging) {
+    public TypingService(JdbcTemplate jdbc, AblyGateway ably, MessagingService messaging,
+            MatchIdentityProvider matchIdentities) {
+        this.matchIdentities = matchIdentities;
         this.jdbc = jdbc;
         this.ably = ably;
         this.messaging = messaging;
@@ -75,18 +79,21 @@ public class TypingService {
                     "NOT_CONVERSATION_PARTICIPANT");
         }
         String eventName = typing ? "TYPING_STARTED" : "TYPING_STOPPED";
-        Map<String, Object> payload = identity[1] == null
-                ? Map.of("type", eventName,
-                        "conversationId", conversationId.toString(),
-                        "userId", identity[0].toString())
-                : Map.of("type", eventName,
-                        "conversationId", conversationId.toString(),
-                        "userId", identity[0].toString(),
-                        "businessAccountId", identity[1].toString());
+        boolean dating = messaging.isDatingConversation(conversationId);
 
         // Publish to every OTHER participant's personal channel.
         for (UUID recipientId : allParticipants) {
             if (recipientId.equals(actor)) continue;
+            // A match knows the typist only by their dating handle.
+            UUID typist = dating ? matchIdentities.handle(recipientId, identity[0]) : identity[0];
+            Map<String, Object> payload = identity[1] == null
+                    ? Map.of("type", eventName,
+                            "conversationId", conversationId.toString(),
+                            "userId", typist.toString())
+                    : Map.of("type", eventName,
+                            "conversationId", conversationId.toString(),
+                            "userId", typist.toString(),
+                            "businessAccountId", identity[1].toString());
             try {
                 ably.publish("user:" + recipientId, eventName, payload);
             } catch (AblyGateway.AblyPublishException e) {

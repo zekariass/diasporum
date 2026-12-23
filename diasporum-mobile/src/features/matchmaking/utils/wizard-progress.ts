@@ -46,13 +46,10 @@ function validRequest(value: unknown): value is MatchmakingProfileRequest {
     r.anonymousAlias.length > 80
   )
     return false;
-  if (
-    (r.blurPhotosUntilMatch != null &&
-      typeof r.blurPhotosUntilMatch !== "boolean") ||
-    (r.hideNameUntilMatch != null && typeof r.hideNameUntilMatch !== "boolean")
-  )
+  if (r.bio != null && (typeof r.bio !== "string" || r.bio.length > 500))
     return false;
   const strings = [
+    "avatarKey",
     "addressId",
     "nationalityCountryId",
     "religionId",
@@ -76,9 +73,14 @@ function validRequest(value: unknown): value is MatchmakingProfileRequest {
   )
     return false;
   if (
-    ["hasChildren", "longDistanceRelationship", "willingToRelocate"].some(
-      (key) => r[key] != null && typeof r[key] !== "boolean",
-    )
+    [
+      "hasChildren",
+      "longDistanceRelationship",
+      "willingToRelocate",
+      "photosPublic",
+      "showRealName",
+      "showCity",
+    ].some((key) => r[key] != null && typeof r[key] !== "boolean")
   )
     return false;
   return (
@@ -92,8 +94,11 @@ function validRequest(value: unknown): value is MatchmakingProfileRequest {
 const requestKeys = [
   "genderKey",
   "anonymousAlias",
-  "blurPhotosUntilMatch",
-  "hideNameUntilMatch",
+  "avatarKey",
+  "bio",
+  "photosPublic",
+  "showRealName",
+  "showCity",
   "status",
   "addressId",
   "nationalityCountryId",
@@ -123,8 +128,6 @@ function sharedDraft(value: unknown): SharedProfileDraft | undefined {
     v.length <= 30 &&
     v.every((id) => typeof id === "string" && id.length <= 80);
   if (
-    typeof s.bio !== "string" ||
-    s.bio.length > 800 ||
     typeof s.city !== "string" ||
     s.city.length > 120 ||
     (s.currentCountryId !== null &&
@@ -135,7 +138,6 @@ function sharedDraft(value: unknown): SharedProfileDraft | undefined {
   )
     return undefined;
   return {
-    bio: s.bio,
     city: s.city,
     currentCountryId: s.currentCountryId,
     interestIds: s.interestIds,
@@ -159,7 +161,9 @@ export async function loadWizardDraft(
       version?: number;
     };
     if (
-      (parsed.version != null && parsed.version !== 4) ||
+      // Version 4 drafts lack the avatar, bio and reveal choices, which then
+      // keep their defaults; everything else still applies.
+      (parsed.version != null && ![4, 5].includes(parsed.version)) ||
       !Number.isInteger(parsed.step) ||
       (parsed.step ?? -1) < 0 ||
       (parsed.step ?? 0) > 50 ||
@@ -195,7 +199,7 @@ export async function saveWizardDraft(
 ): Promise<void> {
   if (!userId) return;
   const key = keyFor(userId);
-  const snapshot = JSON.stringify({ ...draft, version: 4 });
+  const snapshot = JSON.stringify({ ...draft, version: 5 });
   await serialize(key, async () => {
     if (Platform.OS === "web")
       globalThis.sessionStorage?.setItem(key, snapshot);

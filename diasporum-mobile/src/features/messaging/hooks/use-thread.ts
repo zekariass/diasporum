@@ -226,6 +226,7 @@ export function useThread(conversationId: string, viewerUserId: string) {
       }),
       realtime.on('MATCHMAKING_MATCHED', () => void refreshDetail()),
       realtime.on('MATCHMAKING_UNMATCHED', () => void refreshDetail()),
+      realtime.on('MATCHMAKING_REVEAL_UPDATED', () => void refreshDetail()),
       realtime.on('TYPING_STARTED', e => {
         if (e.conversationId !== conversationId || e.userId === viewerUserId) return;
         const uid = e.userId!;

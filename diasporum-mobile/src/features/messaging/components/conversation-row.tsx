@@ -14,6 +14,7 @@ import { Spacing } from '@/shared/theme/spacing';
 import { TextStyles } from '@/shared/theme/text-styles';
 import { MatchedBadge } from '@/shared/components/matched-badge';
 import { CountBadge } from '@/shared/components/screen-states';
+import { DatingAvatar } from '@/features/matchmaking/components/dating-avatar';
 import { timeAgo } from '@/features/feed/utils/time-ago';
 import { marketplaceKindOf, MARKETPLACE_KIND_META } from '../utils/conversation-section';
 import { SourceChip } from './source-chip';
@@ -22,11 +23,15 @@ import type { ConversationView, ParticipantView } from '../types/messaging-types
 /**
  * Inbox avatar: the participant's public image when available — a business
  * shows its logo/cover, a person their profile photo — with a storefront
- * fallback for business sides and an initial for personal sides.
+ * fallback for business sides and an initial for personal sides. A dating match
+ * shows their photo when revealed, otherwise the avatar they chose.
  */
 export function ParticipantAvatar({ participant }: { participant: ParticipantView }) {
   const theme = useTheme();
-  const { displayName, business, avatarUrl } = participant;
+  const { displayName, business, avatarUrl, avatarKey } = participant;
+  if (avatarKey) {
+    return <DatingAvatar photoUrl={avatarUrl} avatarKey={avatarKey} name={displayName} size={48} />;
+  }
   const initial = (displayName || '?').trim().charAt(0).toUpperCase();
   return (
     <View style={[styles.avatar, { backgroundColor: business ? theme.primarySurface : theme.backgroundElement }]}>

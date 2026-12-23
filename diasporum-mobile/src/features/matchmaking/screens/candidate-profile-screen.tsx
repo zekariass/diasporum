@@ -17,7 +17,6 @@ import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
 import { ApiError } from "@/core/api/api-error";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
@@ -32,6 +31,7 @@ import type {
   SwipeAction,
   SwipeResult,
 } from "../types/matchmaking-types";
+import { recordDecision } from "../utils/profile-decisions";
 import { StaticColors, blackAlpha, whiteAlpha } from '@/constants/theme';
 
 function DecisionButton({
@@ -89,7 +89,7 @@ export default function CandidateProfileScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const api = useMatchmakingApi();
-  const params = useLocalSearchParams<{ userId: string }>();
+  const params = useLocalSearchParams<{ userId: string; liked?: string }>();
   const userId = String(params.userId);
   const [profile, setProfile] = useState<PublicMatchmakingProfile | null>(null);
   const [references, setReferences] = useState<MatchmakingReferenceData | null>(
@@ -98,12 +98,12 @@ export default function CandidateProfileScreen() {
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(false);
   const actingRef = useRef(false);
-  const [liked, setLiked] = useState(false);
+  // Opened from a list where this member is already liked.
+  const [liked, setLiked] = useState(params.liked === "1");
   const [blocked, setBlocked] = useState(false);
   const [match, setMatch] = useState<SwipeResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [safetyOpen, setSafetyOpen] = useState(false);
-  const [photoOpen, setPhotoOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -139,6 +139,10 @@ export default function CandidateProfileScreen() {
     setError(null);
     try {
       const result = await api.swipe(profile.userId, action);
+      recordDecision(
+        profile.userId,
+        action === "LIKE" && !result.matched ? "LIKED" : "GONE",
+      );
       if (result.matched) setMatch(result);
       else if (action === "LIKE") setLiked(true);
       else safeBackOrHome();
@@ -159,6 +163,7 @@ export default function CandidateProfileScreen() {
     setError(null);
     try {
       await api.cancelLike(profile.userId);
+      recordDecision(profile.userId, "LIKE_CANCELLED");
       setLiked(false);
     } catch (cancelError) {
       setError(
@@ -170,7 +175,6 @@ export default function CandidateProfileScreen() {
     }
   };
 
-  const resolvePhoto = useCallback(async (uri: string) => uri, []);
   const showDecisionBar = Boolean(profile) && !blocked && !match;
 
   if (loading || (error && !profile) || !profile) {
@@ -218,9 +222,7 @@ export default function CandidateProfileScreen() {
               <ProfileHero
                 profile={profile}
                 immersive
-                onPress={
-                  profile.photoUrl ? () => setPhotoOpen(true) : undefined
-                }
+                reload={() => api.candidate(userId)}
               />
               <View style={styles.profileContent}>
                 <ProfileDetails
@@ -419,26 +421,13 @@ export default function CandidateProfileScreen() {
           }
           onBlock={async () => {
             await api.block(userId);
+            recordDecision(userId, "GONE");
             setBlocked(true);
             setMatch(null);
             setSafetyOpen(false);
           }}
         />
 
-        <PhotoViewerModal
-          visible={photoOpen}
-          mediaIds={
-            profile.photos?.length
-              ? profile.photos
-                  .map((photo) => photo.url)
-                  .filter((url): url is string => Boolean(url))
-              : profile.photoUrl
-                ? [profile.photoUrl]
-                : []
-          }
-          resolve={resolvePhoto}
-          onClose={() => setPhotoOpen(false)}
-        />
         <MatchOverlay
           match={match}
           profile={profile}

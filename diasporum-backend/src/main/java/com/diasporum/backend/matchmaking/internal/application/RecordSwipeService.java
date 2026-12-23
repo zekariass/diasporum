@@ -98,7 +98,7 @@ public class RecordSwipeService {
         }
 
         UUID matchId = repository.insertMatch(actor, target);
-        UUID conversationId = messaging.ensureAcceptedGeneralConversation(actor, target, matchId);
+        UUID conversationId = messaging.ensureMatchConversation(actor, target, matchId);
         notifyMatch(actor, matchId);
         notifyMatch(target, matchId);
         repository.outbox(actor, "MATCHMAKING_MATCHED", matchId,

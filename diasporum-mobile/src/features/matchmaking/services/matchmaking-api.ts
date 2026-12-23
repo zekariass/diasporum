@@ -1,6 +1,8 @@
 import type { ApiClient } from "@/core/api/api-client";
 import type {
   BlockedUser,
+  DiscoveryFilter,
+  DiscoveryOptions,
   MatchmakingEligibility,
   MatchmakingPhotoList,
   MatchmakingPreferences,
@@ -23,7 +25,16 @@ function page(path: string, cursor?: string, limit = 20): string {
   return `${path}?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
 }
 
+const param = (name: string, value?: string | null) =>
+  value ? `&${name}=${encodeURIComponent(value)}` : "";
+
 export function createMatchmakingApi(client: ApiClient) {
+  const reveal = (matchId: string, step = "") =>
+    client.post<MatchView>(
+      `${ROOT}/matches/${encodeURIComponent(matchId)}/reveal${step}`,
+      {},
+      AUTH,
+    );
   return {
     eligibility: () =>
       client.get<MatchmakingEligibility>(`${ROOT}/eligibility`, AUTH),
@@ -67,11 +78,15 @@ export function createMatchmakingApi(client: ApiClient) {
       ),
     referenceData: () =>
       client.get<MatchmakingReferenceData>(`${ROOT}/reference-data`, AUTH),
-    discover: (cursor?: string) =>
+    discover: (filter: DiscoveryFilter = {}, cursor?: string) =>
       client.get<Page<PublicMatchmakingProfile>>(
-        page(`${ROOT}/discover`, cursor),
+        page(`${ROOT}/discover`, cursor) +
+          param("countryId", filter.countryId) +
+          param("communityId", filter.communityId),
         AUTH,
       ),
+    discoveryOptions: () =>
+      client.get<DiscoveryOptions>(`${ROOT}/discovery-options`, AUTH),
     candidate: (userId: string) =>
       client.get<PublicMatchmakingProfile>(
         `${ROOT}/profiles/${encodeURIComponent(userId)}`,
@@ -106,6 +121,13 @@ export function createMatchmakingApi(client: ApiClient) {
         `${ROOT}/matches/${encodeURIComponent(matchId)}`,
         AUTH,
       ),
+    /** Asks to exchange photos; if they already asked, both are revealed. */
+    requestReveal: (matchId: string) => reveal(matchId),
+    acceptReveal: (matchId: string) => reveal(matchId, "/accept"),
+    declineReveal: (matchId: string) => reveal(matchId, "/decline"),
+    cancelReveal: (matchId: string) => reveal(matchId, "/cancel"),
+    /** Hides both people's photos again, once the lock has passed. */
+    hideReveal: (matchId: string) => reveal(matchId, "/hide"),
     unmatch: (matchId: string, reason?: string) =>
       client.post<MatchView>(
         `${ROOT}/matches/${encodeURIComponent(matchId)}/unmatch`,

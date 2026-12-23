@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useLocalSearchParams } from "expo-router";
 import { safeBackOrHome } from "@/core/navigation/safe-back";
 import { Ionicons } from "@expo/vector-icons";
 import { ThemedView } from "@/components/themed-view";
@@ -8,7 +9,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ErrorState } from "@/shared/components/error-state";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
-import { ProfileForm } from "../components/profile-form";
+import { editTab, ProfileForm } from "../components/profile-form";
 import { EmptyState } from "../components/matchmaking-ui";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { matchmakingError } from "../services/matchmaking-errors";
@@ -21,6 +22,7 @@ import type {
 export default function EditProfileScreen() {
   const theme = useTheme();
   const api = useMatchmakingApi();
+  const { tab } = useLocalSearchParams<{ tab?: string }>();
   const [profile, setProfile] = useState<MatchmakingProfile | null>(null);
   const [references, setReferences] = useState<MatchmakingReferenceData | null>(
     null,
@@ -129,6 +131,7 @@ export default function EditProfileScreen() {
                 }
                 saving={saving}
                 submitLabel="Save Changes"
+                initialTab={editTab(tab)}
                 onSubmit={save}
               />
             </>
