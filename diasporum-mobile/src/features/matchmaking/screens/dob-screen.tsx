@@ -58,9 +58,9 @@ export default function DatingDobScreen({ onSaved }: { onSaved: () => void }) {
           onBack={safeBackOrHome} />
         <ScrollView contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled">
-          <View style={[styles.iconWrap, { backgroundColor: theme.primarySurface }]}
+          <View style={[styles.iconWrap, { backgroundColor: theme.brandSubtle }]}
             accessibilityElementsHidden importantForAccessibility="no">
-            <Ionicons name="calendar" size={44} color={theme.primary} />
+            <Ionicons name="calendar" size={44} color={theme.brand} />
           </View>
 
           <ThemedText type="title" style={styles.center}>When is your birthday?</ThemedText>

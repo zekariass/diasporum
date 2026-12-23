@@ -107,7 +107,7 @@ export default function EditProfileScreen() {
 
         <View style={styles.screenBody}>
           {loading ? (
-            <ActivityIndicator style={styles.loader} color={theme.primary} />
+            <ActivityIndicator style={styles.loader} color={theme.brand} />
           ) : error && (!profile || !references) ? (
             <ErrorState message={error} onRetry={() => void load()} />
           ) : profile && references && editable ? (

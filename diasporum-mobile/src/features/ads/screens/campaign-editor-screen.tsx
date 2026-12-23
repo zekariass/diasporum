@@ -366,7 +366,7 @@ export default function CampaignEditorScreen() {
   if (!form) {
     return (
       <AdsShell title={title}>
-        <ActivityIndicator accessibilityLabel="Loading campaign editor" color={theme.primary} />
+        <ActivityIndicator accessibilityLabel="Loading campaign editor" color={theme.brand} />
       </AdsShell>
     );
   }
@@ -583,8 +583,8 @@ export default function CampaignEditorScreen() {
                   accessibilityLabel="Add another creative"
                   style={styles.inlineAction}
                 >
-                  <Ionicons name="add" size={16} color={theme.primary} />
-                  <ThemedText style={[styles.inlineActionText, { color: theme.primary }]}>Add</ThemedText>
+                  <Ionicons name="add" size={16} color={theme.brand} />
+                  <ThemedText style={[styles.inlineActionText, { color: theme.brand }]}>Add</ThemedText>
                 </Pressable>
               ) : undefined
             }
@@ -611,7 +611,7 @@ export default function CampaignEditorScreen() {
                       accessibilityLabel={`Edit ${creative.name}`}
                       hitSlop={8}
                     >
-                      <Ionicons name="create-outline" size={19} color={theme.primary} />
+                      <Ionicons name="create-outline" size={19} color={theme.brand} />
                     </Pressable>
                   </View>
                 ))}

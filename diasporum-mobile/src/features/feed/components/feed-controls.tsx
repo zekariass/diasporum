@@ -9,6 +9,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import type { FeedMode } from "../types/feed-types";
+import { haptic } from "@/shared/utils/haptics";
 
 const MODES: { key: FeedMode; label: string }[] = [
   { key: "FOR_YOU", label: "For you" },
@@ -34,7 +35,10 @@ export function FeedModeTabs({
         return (
           <Pressable
             key={m.key}
-            onPress={() => onChange(m.key)}
+            onPress={() => {
+              if (!active) haptic.selection();
+              onChange(m.key);
+            }}
             hitSlop={{ top: 6, bottom: 4, left: 8, right: 8 }}
             style={({ pressed }) => [
               styles.tab,
@@ -60,7 +64,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-end",
     gap: Space.xl,
-    height: 40,
+    minHeight: 40,
     paddingLeft: Space.lg,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },

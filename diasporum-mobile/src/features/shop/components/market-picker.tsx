@@ -29,7 +29,7 @@ export function MarketGate({
   if (loading) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-        <ActivityIndicator color={theme.primary} />
+        <ActivityIndicator color={theme.brand} />
       </View>
     );
   }

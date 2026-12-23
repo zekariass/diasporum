@@ -34,7 +34,7 @@ function OverlayButton({
       accessibilityLabel={label}
       style={({ pressed }) => [
         styles.button,
-        variant === "primary" && { backgroundColor: theme.primary },
+        variant === "primary" && { backgroundColor: theme.brand },
         pressed && styles.buttonPressed,
       ]}
     >
@@ -80,13 +80,13 @@ export function MatchOverlay({
             <View
               style={[
                 styles.halo,
-                { backgroundColor: theme.primary, opacity: 0.18 },
+                { backgroundColor: theme.brand, opacity: 0.18 },
               ]}
             />
             <View
               style={[
                 styles.haloInner,
-                { backgroundColor: theme.primary, opacity: 0.3 },
+                { backgroundColor: theme.brand, opacity: 0.3 },
               ]}
             />
             <View style={styles.photo}>
@@ -98,7 +98,7 @@ export function MatchOverlay({
               />
             </View>
             <View
-              style={[styles.heartBadge, { backgroundColor: theme.primary }]}
+              style={[styles.heartBadge, { backgroundColor: theme.brand }]}
             >
               <Ionicons name="heart" size={22} color={StaticColors.white} />
             </View>

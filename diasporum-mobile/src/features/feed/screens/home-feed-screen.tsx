@@ -7,8 +7,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
-  Animated,
   FlatList,
   Pressable,
   RefreshControl,
@@ -40,11 +38,7 @@ import { openPostDetail } from "../utils/post-detail-seed";
 import { useSession } from "@/core/session/session-provider";
 import { Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
-import type {
-  FeedItem,
-  Poll,
-  ReportReason,
-} from "../types/feed-types";
+import type { FeedItem, Poll, ReportReason } from "../types/feed-types";
 import { ApiError } from "@/core/api/api-error";
 import { SponsoredCard } from "@/features/ads/components/sponsored-card";
 import { useSponsoredSlots } from "@/features/ads/hooks/use-sponsored-slots";
@@ -52,7 +46,6 @@ import {
   interleaveSponsored,
   type SponsoredRow,
 } from "@/features/ads/utils/sponsored-rows";
-import { BackHomeStrip } from "../components/back-home-strip";
 import { PulseCard } from "../components/pulse-card";
 import { useCommunityPulse } from "../hooks/use-community-pulse";
 import { FeaturePreviewCard } from "../components/feature-preview-card";
@@ -60,21 +53,31 @@ import {
   useFeedPreviews,
   type FeaturePreview,
 } from "../hooks/use-feature-previews";
+import { appAlert } from "@/shared/components/alert-host";
+import { ReportSheet } from "@/shared/components/report-sheet";
+import { REPORT_REASON_LABELS } from "../strings";
+import { t } from "@/core/i18n";
 
 type FeedRow =
   | SponsoredRow<FeedItem>
-  | { kind: "home-time"; key: string }
   | { kind: "pulse"; key: string }
   | { kind: "preview"; key: string; preview: FeaturePreview };
 
 /** Sponsored slots requested per feed load (backend clamps to 1..5). */
 const FEED_AD_SLOTS = 3;
 
-/** Pulse row lands after the 6th organic post — past the first ad slot. */
-const PULSE_AFTER_ITEMS = 1;
+/**
+ * Ambient cards (community pulse, feature previews) sit midway between the
+ * sponsored slots (after posts 3, 11, 19…), so the timeline never shows two
+ * non-post cards within four posts of each other.
+ */
+const AMBIENT_AFTER = [7, 15, 23] as const;
 
-/** Feature previews only on feeds with enough content to interleave into. */
-const PREVIEW_MIN_ITEMS = 4;
+/** Report reasons in the shape the shared ReportSheet takes. */
+const POST_REPORT_REASONS = REPORT_REASON_LABELS.map((r) => ({
+  code: r.reason,
+  label: r.label,
+}));
 
 /** Inserts `row` after the `nth` content row; appends when the feed is shorter. */
 function insertAfterContent(rows: FeedRow[], nth: number, row: FeedRow): FeedRow[] {
@@ -109,18 +112,6 @@ const FILTER_INTRO: Record<
   },
 };
 
-const REPORT_REASONS: ReportReason[] = [
-  "SPAM",
-  "SCAM",
-  "HARASSMENT",
-  "HATE",
-  "SEXUAL_MISCONDUCT",
-  "MISINFORMATION",
-  "IMPERSONATION",
-  "PRIVACY",
-  "OTHER",
-];
-
 export default function HomeFeedScreen() {
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
@@ -130,9 +121,6 @@ export default function HomeFeedScreen() {
   const viewingAll = useViewingAll();
   const feedApi = React.useMemo(() => createFeedApi(apiClient), [apiClient]);
 
-
-  // Smooth cross-fade — useState initializer avoids the react-hooks/refs lint error
-  const [fadeAnim] = useState(() => new Animated.Value(1));
 
   const updatePoll = useCallback(
     (item: FeedItem, poll: Poll) => {
@@ -149,45 +137,19 @@ export default function HomeFeedScreen() {
         const updated = await feedApi.closePoll(item.sourceId);
         updatePoll(item, updated);
       } catch (cause) {
-        Alert.alert(
-          "Could not close poll",
-          ApiError.isApiError(cause) ? cause.userMessage : "Please try again.",
+        appAlert(
+          t("feed.couldNotClosePoll"),
+          ApiError.isApiError(cause) ? cause.userMessage : t("feed.tryAgain"),
         );
       }
     },
     [feedApi, updatePoll],
   );
 
-  const reportPost = useCallback(
-    (item: FeedItem) => {
-      const kind = item.contentType === "POLL" ? "poll" : "post";
-      Alert.alert(`Report ${kind}`, `Why are you reporting this ${kind}?`, [
-        ...REPORT_REASONS.map((reason) => ({
-          text: reason.toLowerCase().replaceAll("_", " "),
-          onPress: () => {
-            void feedApi
-              .reportPost(item.sourceId, { reason })
-              .then(() =>
-                Alert.alert(
-                  "Report submitted",
-                  "Our moderation team will review it.",
-                ),
-              )
-              .catch((cause) =>
-                Alert.alert(
-                  `Could not report ${kind}`,
-                  ApiError.isApiError(cause)
-                    ? cause.userMessage
-                    : "Please try again.",
-                ),
-              );
-          },
-        })),
-        { text: "Cancel", style: "cancel" as const },
-      ]);
-    },
-    [feedApi],
-  );
+  // Report opens the shared reason sheet (a native alert can't list nine
+  // reasons: Android shows at most three buttons).
+  const [reporting, setReporting] = useState<FeedItem | null>(null);
+  const reportPost = useCallback((item: FeedItem) => setReporting(item), []);
 
   // ── Feed content ──────────────────────────────────────────────────────────
 
@@ -278,23 +240,20 @@ export default function HomeFeedScreen() {
       return base as FeedRow[];
     }
     let next = base as FeedRow[];
-    // The home-country clock sits below the first post, with the other ambient rows.
-    next = insertAfterContent(next, PULSE_AFTER_ITEMS, { kind: "home-time", key: "home-time" });
-    // Pulse lands after the first content row — right below the top post,
-    // whatever the feed length (never past a pulse-less empty list).
-    if (pulse != null && !viewingAll) {
-      next = insertAfterContent(next, PULSE_AFTER_ITEMS, {
-        kind: "pulse",
-        key: "pulse",
-      });
+    const ambient: FeedRow[] = [];
+    if (pulse != null && !viewingAll) ambient.push({ kind: "pulse", key: "pulse" });
+    for (const preview of previews) {
+      ambient.push({ kind: "preview", key: `preview:${preview.key}`, preview });
     }
-    if (feed.items.length >= PREVIEW_MIN_ITEMS) {
-      for (const preview of previews) {
-        next = insertAfterContent(next, preview.afterContent, {
-          kind: "preview",
-          key: `preview:${preview.key}`,
-          preview,
-        });
+    // Insert from the deepest slot up so earlier positions stay put.
+    const placed = ambient.slice(0, AMBIENT_AFTER.length);
+    for (let i = placed.length - 1; i >= 0; i--) {
+      const after = AMBIENT_AFTER[i];
+      if (feed.items.length > after) {
+        next = insertAfterContent(next, after, placed[i]);
+      } else if (i === 0 && placed[i].kind === "pulse") {
+        // A small community still gets its pulse, after its last post.
+        next = insertAfterContent(next, feed.items.length, placed[i]);
       }
     }
     return next;
@@ -349,10 +308,7 @@ export default function HomeFeedScreen() {
           onDelete={() =>
             void feed.deletePost(item.sourceId).then((ok) => {
               if (!ok) {
-                Alert.alert(
-                  "Couldn't delete post",
-                  "It has been restored. Please try again.",
-                );
+                appAlert(t("feed.couldNotDelete"), t("feed.restored"));
               }
             })
           }
@@ -384,9 +340,6 @@ export default function HomeFeedScreen() {
           <SponsoredCard slot={row.slot} onPress={openAd} variant="post" />
         );
       }
-      if (row.kind === "home-time") {
-        return <BackHomeStrip />;
-      }
       if (row.kind === "pulse" && pulse != null) {
         return (
           <PulseCard
@@ -408,7 +361,7 @@ export default function HomeFeedScreen() {
       return (
         <View>
           <ThemedText style={styles.source} themeColor="textSecondary" numberOfLines={1}>
-            From {source}
+            {t("feed.from", { name: source })}
           </ThemedText>
           {renderPost(row.item)}
         </View>
@@ -499,10 +452,10 @@ export default function HomeFeedScreen() {
           <View
             style={[
               styles.filterIcon,
-              { backgroundColor: theme.primarySurface },
+              { backgroundColor: theme.brandSubtle },
             ]}
           >
-            <Ionicons name={intro.icon} size={20} color={theme.primary} />
+            <Ionicons name={intro.icon} size={20} color={theme.brand} />
           </View>
           <View style={styles.filterCopy}>
             <ThemedText style={styles.filterTitle}>{intro.title}</ThemedText>
@@ -542,8 +495,7 @@ export default function HomeFeedScreen() {
         <FeedHeader />
         <FeedModeTabs mode={feed.mode} onChange={feed.setMode} />
 
-        {/* Animated container cross-fades between content experiences */}
-        <Animated.View style={[styles.content, { opacity: fadeAnim }]}>
+        <View style={styles.content}>
           <FlatList
               ref={listRef}
               data={rows}
@@ -601,13 +553,13 @@ export default function HomeFeedScreen() {
                   <ThemedText
                     style={[styles.footerText, { color: theme.textSecondary }]}
                   >
-                    {feed.error} Pull to retry.
+                    {t("feed.pullToRetry", { message: feed.error })}
                   </ThemedText>
                 ) : !feed.hasMore && feed.items.length > 0 ? (
                   <ThemedText
                     style={[styles.footerText, { color: theme.textSecondary }]}
                   >
-                    You&apos;re all caught up
+                    {t("feed.caughtUp")}
                   </ThemedText>
                 ) : (
                   <View style={styles.footer} />
@@ -616,8 +568,24 @@ export default function HomeFeedScreen() {
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
             />
-        </Animated.View>
+        </View>
       </SafeAreaView>
+      <ReportSheet
+        visible={reporting != null}
+        title={
+          reporting?.contentType === "POLL"
+            ? t("report.titlePoll")
+            : t("report.titlePost")
+        }
+        reasons={POST_REPORT_REASONS}
+        onClose={() => setReporting(null)}
+        onSubmit={({ reason, details }) =>
+          feedApi.reportPost(reporting!.sourceId, {
+            reason: reason as ReportReason,
+            ...(details ? { details } : {}),
+          })
+        }
+      />
     </ThemedView>
   );
 }

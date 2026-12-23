@@ -121,7 +121,7 @@ export function SellerPayoutPanel({ earnings, settings, paymentAccount, busy, sh
             <View style={{ flexDirection: "row", gap: 14 }}>
               {!a.isDefault && a.eligibleForPayout ? (
                 <Pressable onPress={() => onSetDefault(a.id)} disabled={busy}>
-                  <ThemedText type="small" style={{ color: theme.primary }}>Make default</ThemedText>
+                  <ThemedText type="small" style={{ color: theme.brand }}>Make default</ThemedText>
                 </Pressable>
               ) : null}
               <Pressable onPress={() => onRemove(a.id)} disabled={busy}>

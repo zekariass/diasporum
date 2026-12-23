@@ -45,8 +45,8 @@ export function PlacementSelector({
             style={({ pressed }) => [
               styles.card,
               {
-                borderColor: error && !on ? theme.error : on ? theme.primary : theme.border,
-                backgroundColor: on ? theme.primarySurface : theme.background,
+                borderColor: error && !on ? theme.error : on ? theme.brand : theme.border,
+                backgroundColor: on ? theme.brandSubtle : theme.background,
               },
               pressed && styles.pressed,
             ]}
@@ -54,13 +54,13 @@ export function PlacementSelector({
             <View
               style={[
                 styles.iconWrap,
-                { backgroundColor: on ? theme.primary : theme.backgroundElement },
+                { backgroundColor: on ? theme.brand : theme.backgroundElement },
               ]}
             >
               <Ionicons
                 name={placementIcon(placement.code)}
                 size={20}
-                color={on ? theme.onPrimary : theme.primary}
+                color={on ? theme.textOnBrand : theme.brand}
               />
             </View>
             <View style={styles.copy}>
@@ -72,7 +72,7 @@ export function PlacementSelector({
             <Ionicons
               name={on ? "checkbox" : "square-outline"}
               size={22}
-              color={on ? theme.primary : theme.textMuted}
+              color={on ? theme.brand : theme.textMuted}
             />
           </Pressable>
         );

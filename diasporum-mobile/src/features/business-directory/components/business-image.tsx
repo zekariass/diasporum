@@ -78,7 +78,7 @@ function BusinessImageInner({
   if (!uri) {
     return (
       <View style={placeholderStyle} accessibilityLabel={`Loading ${label.toLowerCase()}`}>
-        <ActivityIndicator color={theme.primary} />
+        <ActivityIndicator color={theme.brand} />
       </View>
     );
   }

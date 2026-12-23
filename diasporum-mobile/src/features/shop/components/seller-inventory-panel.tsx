@@ -3,7 +3,7 @@
  * a low-stock-only filter and per-row stock movement history.
  */
 import React, { useState } from "react";
-import { ActivityIndicator, Alert, Pressable, Switch, View } from "react-native";
+import { ActivityIndicator, Pressable, Switch, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
@@ -23,6 +23,7 @@ import {
 } from "./shop-forms";
 import type { ShopApi } from "../services/shop-api";
 import type { InventoryLocation, InventoryMovement, InventoryRow } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 type MovementState = { loading: true } | { loading: false; error: string | null; items: InventoryMovement[] };
 
@@ -97,15 +98,15 @@ export function SellerInventoryPanel({
     const threshold = adjustThreshold.trim() ? parseInt(adjustThreshold, 10) : null;
     const hasDelta = Number.isFinite(delta) && delta !== 0;
     if (!hasDelta && threshold == null) {
-      Alert.alert("Adjustment", "Enter a quantity change (+/-) or a low-stock threshold.");
+      appAlert("Adjustment", "Enter a quantity change (+/-) or a low-stock threshold.");
       return;
     }
     if (hasDelta && !adjustReason.trim()) {
-      Alert.alert("Adjustment", "A reason is required for stock changes.");
+      appAlert("Adjustment", "A reason is required for stock changes.");
       return;
     }
     if ((adjustType === "DAMAGE" || adjustType === "WRITE_OFF") && hasDelta && delta > 0) {
-      Alert.alert("Adjustment", "Damage and write-offs must decrease stock.");
+      appAlert("Adjustment", "Damage and write-offs must decrease stock.");
       return;
     }
     setSaving(true);
@@ -122,7 +123,7 @@ export function SellerInventoryPanel({
       if (historyId === row.inventoryItemId) void loadHistory(row.inventoryItemId);
       await onChanged();
     } catch (cause) {
-      Alert.alert("Could not adjust stock", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      appAlert("Could not adjust stock", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
     } finally {
       setSaving(false);
     }
@@ -131,7 +132,7 @@ export function SellerInventoryPanel({
   const saveLocation = async () => {
     const address = addressDraftToInput(locationAddress);
     if (!locationName.trim() || !address) {
-      Alert.alert("Location", "Name the location and complete its address.");
+      appAlert("Location", "Name the location and complete its address.");
       return;
     }
     setSaving(true);
@@ -142,7 +143,7 @@ export function SellerInventoryPanel({
       setLocationAddress(emptyAddressDraft());
       await onChanged();
     } catch (cause) {
-      Alert.alert("Could not add location", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      appAlert("Could not add location", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
     } finally {
       setSaving(false);
     }
@@ -155,8 +156,8 @@ export function SellerInventoryPanel({
         <ThemedText type="smallBold" style={{ color: theme.text, flex: 1 }}>Locations</ThemedText>
         <Pressable onPress={() => setLocationFormOpen((o) => !o)}
           style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          <Ionicons name="add-circle-outline" size={18} color={theme.primary} />
-          <ThemedText type="smallBold" style={{ color: theme.primary }}>Add</ThemedText>
+          <Ionicons name="add-circle-outline" size={18} color={theme.brand} />
+          <ThemedText type="smallBold" style={{ color: theme.brand }}>Add</ThemedText>
         </Pressable>
       </View>
       {locations.map((loc) => (
@@ -169,7 +170,7 @@ export function SellerInventoryPanel({
         </View>
       ))}
       {locationFormOpen ? (
-        <View style={[card, { borderWidth: 1, borderColor: theme.primary, gap: 8 }]}>
+        <View style={[card, { borderWidth: 1, borderColor: theme.brand, gap: 8 }]}>
           <FormInput label="Location name" value={locationName}
             onChangeText={setLocationName} placeholder="e.g. Home, Studio, Warehouse" />
           <AddressFields draft={locationAddress} countries={countries}
@@ -214,11 +215,11 @@ export function SellerInventoryPanel({
               <Pressable onPress={() => toggleHistory(row)} hitSlop={6}
                 accessibilityLabel={`Stock history for ${row.productName}`}>
                 <Ionicons name="time-outline" size={18}
-                  color={historyId === row.inventoryItemId ? theme.text : theme.primary} />
+                  color={historyId === row.inventoryItemId ? theme.text : theme.brand} />
               </Pressable>
               <Pressable onPress={() => (adjustingId === row.inventoryItemId ? setAdjustingId(null) : openAdjust(row))}
                 accessibilityLabel={`Adjust ${row.productName}`} hitSlop={6}>
-                <Ionicons name="create-outline" size={18} color={theme.primary} />
+                <Ionicons name="create-outline" size={18} color={theme.brand} />
               </Pressable>
             </View>
             {historyId === row.inventoryItemId ? (

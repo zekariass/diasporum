@@ -99,7 +99,7 @@ export function PerformanceChart({
         <Path
           d={geometry.line}
           fill="none"
-          stroke={theme.primary}
+          stroke={theme.brand}
           strokeWidth={3}
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -110,7 +110,7 @@ export function PerformanceChart({
             cx={coord.x}
             cy={coord.y}
             r={index === geometry.coords.length - 1 ? 4 : 2.5}
-            fill={theme.primary}
+            fill={theme.brand}
             stroke={theme.surface}
             strokeWidth={1.5}
           />

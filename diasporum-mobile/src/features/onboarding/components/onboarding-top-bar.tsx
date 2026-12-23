@@ -28,7 +28,7 @@ export function StepIndicator({ current }: { current: number }) {
       {ONBOARDING_STEP_LABELS.map((label, i) => (
         <View
           key={label}
-          style={[styles.segment, { backgroundColor: i <= current ? theme.primary : theme.primarySurface }]}
+          style={[styles.segment, { backgroundColor: i <= current ? theme.brand : theme.brandSubtle }]}
         />
       ))}
     </View>

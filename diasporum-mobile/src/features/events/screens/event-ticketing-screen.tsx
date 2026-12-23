@@ -13,7 +13,6 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -72,6 +71,7 @@ import {
   ticketTypePriceLabel,
   ticketTypeWindowLabel,
 } from "../utils/ticketing-setup";
+import { appAlert } from "@/shared/components/alert-host";
 
 interface SettingsDraft {
   ticketed: boolean;
@@ -202,7 +202,7 @@ export default function EventTicketingScreen() {
       }
     };
     if (settings.ticketed && !draft.ticketed && sold > 0) {
-      Alert.alert(
+      appAlert(
         "Stop selling tickets?",
         `${sold} ticket${sold === 1 ? " has" : "s have"} already been sold. Those stay valid, but nobody else can buy.`,
         [
@@ -231,7 +231,7 @@ export default function EventTicketingScreen() {
   };
 
   const deleteType = (t: TicketType) => {
-    Alert.alert(
+    appAlert(
       `Delete ${t.name}?`,
       t.quantitySold + t.quantityReserved > 0
         ? "This ticket type has sales, so it will be paused instead of deleted."
@@ -247,7 +247,7 @@ export default function EventTicketingScreen() {
               if (res.deleted) setTypes((prev) => prev.filter((x) => x.id !== t.id));
               else setTypes((prev) => prev.map((x) => (x.id === t.id ? { ...x, active: false } : x)));
             } catch (err) {
-              Alert.alert("Couldn't delete", setupErrorMessage(err));
+              appAlert("Couldn't delete", setupErrorMessage(err));
             }
           },
         },
@@ -271,7 +271,7 @@ export default function EventTicketingScreen() {
   };
 
   const deletePromo = (p: PromoCode) => {
-    Alert.alert(
+    appAlert(
       `Delete ${p.code}?`,
       p.usedCount > 0
         ? "This code has been used, so it will be turned off instead of deleted."
@@ -287,7 +287,7 @@ export default function EventTicketingScreen() {
               if (res.deleted) setPromos((prev) => prev.filter((x) => x.id !== p.id));
               else setPromos((prev) => prev.map((x) => (x.id === p.id ? { ...x, active: false } : x)));
             } catch (err) {
-              Alert.alert("Couldn't delete", setupErrorMessage(err));
+              appAlert("Couldn't delete", setupErrorMessage(err));
             }
           },
         },
@@ -621,12 +621,12 @@ function Section({
         {action ? (
           <Pressable
             onPress={action.onPress}
-            style={({ pressed }) => [styles.addBtn, { backgroundColor: theme.primarySurface }, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.addBtn, { backgroundColor: theme.brandSubtle }, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel={`${action.label} ${title.toLowerCase().replace(/s$/, "")}`}
           >
-            <Ionicons name={action.icon} size={16} color={theme.primary} />
-            <ThemedText style={[styles.addText, { color: theme.primary }]}>{action.label}</ThemedText>
+            <Ionicons name={action.icon} size={16} color={theme.brand} />
+            <ThemedText style={[styles.addText, { color: theme.brand }]}>{action.label}</ThemedText>
           </Pressable>
         ) : null}
       </View>
@@ -695,8 +695,8 @@ function Banner({
   text: string;
 }) {
   const theme = useTheme();
-  const bg = tone === "error" ? theme.errorSurface : theme.primarySurface;
-  const fg = tone === "error" ? theme.error : theme.primary;
+  const bg = tone === "error" ? theme.errorSurface : theme.brandSubtle;
+  const fg = tone === "error" ? theme.error : theme.brand;
   return (
     <View style={[styles.banner, { backgroundColor: bg }]}>
       <Ionicons name={icon} size={18} color={fg} />

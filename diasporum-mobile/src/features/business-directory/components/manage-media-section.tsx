@@ -9,7 +9,6 @@ import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
 import { useMemo, useState } from "react";
 import {
-  Alert,
   Pressable,
   StyleSheet,
   Text,
@@ -34,7 +33,8 @@ import {
 } from "./directory-ui";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
-import { StaticColors } from '@/constants/theme';
+import { StaticColors, Fonts } from '@/constants/theme';
+import { appAlert } from "@/shared/components/alert-host";
 
 export interface ManageMediaSectionProps {
   businessId: string;
@@ -181,7 +181,7 @@ export function ManageMediaSection({
   };
 
   const removeGalleryPhoto = (item: BusinessMedia) => {
-    Alert.alert("Remove photo", "Remove this photo from the gallery?", [
+    appAlert("Remove photo", "Remove this photo from the gallery?", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Remove",
@@ -300,7 +300,7 @@ function MediaSlot({
         <Ionicons name="image-outline" size={26} color={theme.textMuted} />
       )}
       <View
-        style={[styles.slotBadge, { backgroundColor: theme.primary }]}
+        style={[styles.slotBadge, { backgroundColor: theme.brand }]}
       >
         <Ionicons name="camera" size={12} color={StaticColors.white} />
       </View>
@@ -405,7 +405,7 @@ const styles = StyleSheet.create({
   },
   galleryThumb: { width: 72, height: 72, borderRadius: BorderRadius.sm },
   galleryMeta: { flex: 1, gap: Spacing.one },
-  galleryTitle: { fontSize: 14, fontWeight: "600" },
+  galleryTitle: { fontSize: 14, fontFamily: Fonts.semiBold },
   galleryActions: { flexDirection: "row", gap: Spacing.two, alignItems: "center" },
   removeButton: { padding: Spacing.one },
 });

@@ -168,7 +168,7 @@ export default function SetupScreen() {
               title="Dating setup"
               subtitle="Private by default, visible only on your terms"
             />
-            <ActivityIndicator style={styles.loader} color={theme.primary} />
+            <ActivityIndicator style={styles.loader} color={theme.brand} />
           </>
         ) : error && !references ? (
           <>

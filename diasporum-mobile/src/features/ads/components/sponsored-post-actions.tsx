@@ -223,25 +223,25 @@ export function SponsoredPostActions({
             styles.translateAction,
             {
               backgroundColor:
-                translate.phase === "translated" ? theme.primary : theme.primarySurface,
+                translate.phase === "translated" ? theme.brand : theme.brandSubtle,
             },
             pressed && styles.actionPressed,
           ]}
           hitSlop={8}
         >
           {translate.busy ? (
-            <ActivityIndicator size="small" color={theme.primary} />
+            <ActivityIndicator size="small" color={theme.brand} />
           ) : (
             <Ionicons
               name="language"
               size={18}
-              color={translate.phase === "translated" ? theme.onPrimary : theme.primary}
+              color={translate.phase === "translated" ? theme.textOnBrand : theme.brand}
             />
           )}
           <ThemedText
             style={[
               styles.count,
-              { color: translate.phase === "translated" ? theme.onPrimary : theme.primary },
+              { color: translate.phase === "translated" ? theme.textOnBrand : theme.brand },
             ]}
           >
             Translate
@@ -263,11 +263,11 @@ export function SponsoredPostActions({
         <Ionicons
           name={saved ? "bookmark" : "bookmark-outline"}
           size={20}
-          color={saved ? theme.primary : theme.textSecondary}
+          color={saved ? theme.brand : theme.textSecondary}
         />
         {isPoll ? (
           <ThemedText
-            style={[styles.count, { color: saved ? theme.primary : theme.textSecondary }]}
+            style={[styles.count, { color: saved ? theme.brand : theme.textSecondary }]}
           >
             {saved ? "Saved" : "Save"}
           </ThemedText>

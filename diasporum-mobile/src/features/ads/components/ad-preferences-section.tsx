@@ -71,7 +71,7 @@ export function AdPreferencesSection() {
           value={enabled ?? false}
           onValueChange={(v) => void toggle(v)}
           disabled={enabled === null || saving}
-          trackColor={{ true: theme.primary }}
+          trackColor={{ true: theme.brand }}
           accessibilityLabel="Personalised ads"
         />
       </View>

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Pressable, TextInput, View } from "react-native";
+import { Pressable, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -19,6 +19,7 @@ import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { defaultOnboardingMarket, MarketPicker, OnboardingSteps } from "../components/onboarding-steps";
 import type { SellerOnboarding } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 /** A business the user can open a shop for: an existing BUSINESS seller, or a Business Account to register. */
 type BusinessChoice =
@@ -105,7 +106,7 @@ export default function SellerOnboardingScreen() {
       const shop = await shopApi.createShop({ sellerId, name: name.trim(), marketCountryId: marketId });
       router.replace(`/(app)/shop/seller?shopId=${shop.shop.id}` as never);
     } catch (cause) {
-      Alert.alert("Could not create shop", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      appAlert("Could not create shop", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
       void load();
     } finally {
       setBusy(false);
@@ -195,10 +196,10 @@ export default function SellerOnboardingScreen() {
                         style={({ pressed }) => [{
                           flexDirection: "row", alignItems: "center", gap: 10,
                           borderWidth: 1, borderRadius: 10, padding: 12,
-                          borderColor: selectedKey === c.key ? theme.primary : theme.border,
+                          borderColor: selectedKey === c.key ? theme.brand : theme.border,
                         }, pressed && { opacity: 0.85 }]}>
                         <Ionicons name={selectedKey === c.key ? "radio-button-on" : "radio-button-off"}
-                          size={20} color={selectedKey === c.key ? theme.primary : theme.textMuted} />
+                          size={20} color={selectedKey === c.key ? theme.brand : theme.textMuted} />
                         <View style={{ flex: 1 }}>
                           <ThemedText style={{ color: theme.text }}>{c.name}</ThemedText>
                           <ThemedText type="small" style={{ color: theme.textSecondary }}>
@@ -209,7 +210,7 @@ export default function SellerOnboardingScreen() {
                     ))
                     )}
                     <Pressable onPress={() => router.push("/(app)/business/create" as never)}>
-                      <ThemedText style={{ color: theme.primary, marginTop: 2 }}>
+                      <ThemedText style={{ color: theme.brand, marginTop: 2 }}>
                         + Create another Business Account
                       </ThemedText>
                     </Pressable>

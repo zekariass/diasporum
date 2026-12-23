@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { Alert, Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -16,6 +16,7 @@ import { createShopApi } from "../services/shop-api";
 import { SellerTypeBadge, StatusPill } from "../components/shop-ui";
 import { isPendingReview, SHOP_REVIEW_NOTE } from "../utils/moderation";
 import type { Dashboard, PaymentAccount, SellerShop, SellerShopDetail } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 /** Seller workspace hub — readiness checks, stats, navigation to all seller tools. */
 export default function SellerDashboardScreen() {
@@ -101,7 +102,7 @@ export default function SellerDashboardScreen() {
                   backgroundColor: theme.backgroundElement, opacity: pressed ? 0.8 : 1,
                 })}>
                 <Ionicons name={choice.sellerType === "BUSINESS" ? "briefcase" : "storefront"}
-                  size={26} color={theme.primary} />
+                  size={26} color={theme.brand} />
                 <View style={{ flex: 1, gap: 4 }}>
                   <ThemedText type="smallBold" style={{ color: theme.text }}>{choice.name}</ThemedText>
                   <StatusPill status={choice.status} />
@@ -149,7 +150,7 @@ export default function SellerDashboardScreen() {
       await api.submitShop(shop.id);
       await load();
     } catch (cause) {
-      Alert.alert("Could not publish", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      appAlert("Could not publish", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
     } finally {
       setPublishing(false);
     }
@@ -270,7 +271,7 @@ export default function SellerDashboardScreen() {
               <View key={label} style={{ flex: 1, backgroundColor: theme.backgroundElement,
                 borderRadius: 14, padding: 12, gap: 6 }}>
                 <Ionicons name={icon} size={16}
-                  color={label === "Low stock" && value > 0 ? theme.warning : theme.primary} />
+                  color={label === "Low stock" && value > 0 ? theme.warning : theme.brand} />
                 <ThemedText type="smallBold" style={{ color: theme.text, fontSize: 18 }}>
                   {value}
                 </ThemedText>
@@ -289,7 +290,7 @@ export default function SellerDashboardScreen() {
                 })}>
                 <View style={{ width: 32, height: 32, borderRadius: 10,
                   backgroundColor: theme.background, alignItems: "center", justifyContent: "center" }}>
-                  <Ionicons name={item.icon} size={17} color={theme.primary} />
+                  <Ionicons name={item.icon} size={17} color={theme.brand} />
                 </View>
                 <ThemedText style={{ color: theme.text, flex: 1 }}>{item.label}</ThemedText>
                 <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />

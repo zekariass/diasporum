@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -16,6 +16,7 @@ import { StatusPill } from "../components/shop-ui";
 import { CaseDetailBody } from "../components/case-card";
 import { canWithdrawCase, caseErrorMessage } from "../utils/cases";
 import type { BuyerCaseView } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 /** Buyer case detail — statement, seller response, outcome; withdraw while open. */
 export default function CaseDetailScreen() {
@@ -51,14 +52,14 @@ export default function CaseDetailScreen() {
 
   const withdraw = () => {
     if (!item) return;
-    Alert.alert("Withdraw case", "Close this case without a refund? You can't reopen it.", [
+    appAlert("Withdraw case", "Close this case without a refund? You can't reopen it.", [
       { text: "Keep case", style: "cancel" },
       { text: "Withdraw", style: "destructive", onPress: async () => {
         setWithdrawing(true);
         try {
           setItem(await api.withdrawCase(item.id));
         } catch (cause) {
-          Alert.alert("Could not withdraw", caseErrorMessage(cause));
+          appAlert("Could not withdraw", caseErrorMessage(cause));
           void load();
         } finally {
           setWithdrawing(false);
@@ -98,15 +99,15 @@ export default function CaseDetailScreen() {
         </View>
         <ScrollView contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: insets.bottom + 24 }}
           refreshControl={<RefreshControl refreshing={refreshing}
-            onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.primary} />}>
+            onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.brand} />}>
           <View style={{ backgroundColor: theme.backgroundElement, borderRadius: 14, padding: 14 }}>
             <CaseDetailBody item={item} perspective="buyer" />
           </View>
 
           <Pressable onPress={() => router.push(`/(app)/shop/orders/${item.orderId}` as never)}
             accessibilityRole="link" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Ionicons name="receipt-outline" size={16} color={theme.primary} />
-            <ThemedText type="small" style={{ color: theme.primary }}>View order</ThemedText>
+            <Ionicons name="receipt-outline" size={16} color={theme.brand} />
+            <ThemedText type="small" style={{ color: theme.brand }}>View order</ThemedText>
           </Pressable>
 
           {canWithdrawCase(item) ? (

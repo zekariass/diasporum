@@ -1,7 +1,6 @@
 import React from "react";
 import {
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -14,6 +13,7 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { blackAlpha } from '@/constants/theme';
+import { SheetModal } from "@/shared/components/sheet-modal";
 
 /** Keyboard-safe bottom-sheet wrapper shared by dashboard filter/sort sheets. */
 export function Sheet({
@@ -40,7 +40,7 @@ export function Sheet({
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   return (
-    <Modal
+    <SheetModal
       visible={visible}
       transparent
       animationType="slide"
@@ -121,7 +121,7 @@ export function Sheet({
           ) : null}
         </View>
       </KeyboardAvoidingView>
-    </Modal>
+    </SheetModal>
   );
 }
 

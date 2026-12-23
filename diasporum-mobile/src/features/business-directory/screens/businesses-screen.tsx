@@ -468,7 +468,7 @@ export default function BusinessesScreen() {
               hitSlop={{ top: 8, bottom: 8, right: 8 }}
               style={({ pressed }) => [styles.metaButton, pressed && styles.pressed]}
             >
-              <Ionicons name="location" size={15} color={theme.primary} />
+              <Ionicons name="location" size={15} color={theme.brand} />
               <ThemedText style={styles.locationText} numberOfLines={1}>
                 {locationLabel}
               </ThemedText>
@@ -506,8 +506,8 @@ export default function BusinessesScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={refresh}
-              tintColor={theme.primary}
-              colors={[theme.primary]}
+              tintColor={theme.brand}
+              colors={[theme.brand]}
             />
           }
           onEndReached={() => void loadMore()}
@@ -528,7 +528,7 @@ export default function BusinessesScreen() {
                 ) : null}
                 {loading ? (
                   <View style={styles.updating} accessibilityLiveRegion="polite">
-                    <ActivityIndicator size="small" color={theme.primary} />
+                    <ActivityIndicator size="small" color={theme.brand} />
                     <ThemedText type="small" themeColor="textSecondary">
                       Updating results…
                     </ThemedText>
@@ -558,7 +558,7 @@ export default function BusinessesScreen() {
                   onPress={() => void loadMore()}
                   style={({ pressed }) => [pressed && styles.pressed]}
                 >
-                  <ThemedText style={[styles.loadMoreText, { color: theme.primary }]}>
+                  <ThemedText style={[styles.loadMoreText, { color: theme.brand }]}>
                     Load more
                   </ThemedText>
                 </Pressable>
@@ -656,8 +656,8 @@ function SortSheet({
             styles.sortRow,
             { borderColor: theme.border },
             selected === option.sort && {
-              borderColor: theme.primary,
-              backgroundColor: theme.primarySurface,
+              borderColor: theme.brand,
+              backgroundColor: theme.brandSubtle,
             },
             pressed && styles.pressed,
           ]}
@@ -665,18 +665,18 @@ function SortSheet({
           <Ionicons
             name={option.icon}
             size={18}
-            color={selected === option.sort ? theme.primary : theme.textSecondary}
+            color={selected === option.sort ? theme.brand : theme.textSecondary}
           />
           <ThemedText
             style={[
               styles.sortRowText,
-              selected === option.sort && { color: theme.primary },
+              selected === option.sort && { color: theme.brand },
             ]}
           >
             {sortLabel(option.sort)}
           </ThemedText>
           {selected === option.sort ? (
-            <Ionicons name="checkmark" size={18} color={theme.primary} />
+            <Ionicons name="checkmark" size={18} color={theme.brand} />
           ) : null}
         </Pressable>
       ))}

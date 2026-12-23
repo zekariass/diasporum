@@ -31,8 +31,8 @@ export function FeaturePreviewCard({ preview }: { preview: FeaturePreview }) {
       testID={`preview-${preview.key}`}
     >
       <View style={styles.header}>
-        <View style={[styles.headerIcon, { backgroundColor: theme.primarySurface }]}>
-          <Ionicons name={preview.icon} size={22} color={theme.primary} />
+        <View style={[styles.headerIcon, { backgroundColor: theme.brandSubtle }]}>
+          <Ionicons name={preview.icon} size={22} color={theme.brand} />
         </View>
         <View style={styles.headerCopy}>
           <ThemedText style={styles.headerTitle}>{preview.title}</ThemedText>
@@ -56,14 +56,14 @@ export function FeaturePreviewCard({ preview }: { preview: FeaturePreview }) {
             accessibilityLabel={row.title}
           >
             {row.badge ? (
-              <View style={[styles.rowBadge, { backgroundColor: theme.primarySurface }]}>
+              <View style={[styles.rowBadge, { backgroundColor: theme.brandSubtle }]}>
                 {row.badge.caption ? (
-                  <ThemedText style={[styles.rowBadgeCaption, { color: theme.primary }]}>
+                  <ThemedText style={[styles.rowBadgeCaption, { color: theme.brand }]}>
                     {row.badge.caption}
                   </ThemedText>
                 ) : null}
                 <ThemedText
-                  style={[styles.rowBadgeText, { color: theme.primary }]}
+                  style={[styles.rowBadgeText, { color: theme.brand }]}
                   numberOfLines={1}
                 >
                   {row.badge.text}
@@ -93,16 +93,16 @@ export function FeaturePreviewCard({ preview }: { preview: FeaturePreview }) {
         onPress={() => router.push(preview.route as never)}
         style={({ pressed }) => [
           styles.footerBtn,
-          { backgroundColor: theme.primarySurface },
+          { backgroundColor: theme.brandSubtle },
           pressed && styles.pressed,
         ]}
         accessibilityRole="button"
         accessibilityLabel={preview.ctaLabel}
       >
-        <ThemedText style={[styles.footerLabel, { color: theme.primary }]}>
+        <ThemedText style={[styles.footerLabel, { color: theme.brand }]}>
           {preview.ctaLabel}
         </ThemedText>
-        <Ionicons name="arrow-forward" size={18} color={theme.primary} />
+        <Ionicons name="arrow-forward" size={18} color={theme.brand} />
       </Pressable>
     </View>
   );

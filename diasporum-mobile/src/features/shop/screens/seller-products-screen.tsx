@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, FlatList, Image, Pressable, RefreshControl, ScrollView, TextInput, View } from "react-native";
+import { Image } from "expo-image";
+import { FlatList, Pressable, RefreshControl, ScrollView, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -16,6 +17,7 @@ import type { SellerProductRow } from "../types/shop-types";
 import { isPendingReview } from "../utils/moderation";
 import { shopActionErrorMessage } from "../utils/payment-labels";
 import { StaticColors } from '@/constants/theme';
+import { appAlert } from "@/shared/components/alert-host";
 
 // Mirrors ProductService.STATUSES (REMOVED is moderator-only and hidden by default).
 const STATUS_FILTERS = [
@@ -91,7 +93,7 @@ export default function SellerProductsScreen() {
       else await api.archiveProduct(shopId!, row.id);
       void load();
     } catch (cause) {
-      Alert.alert("Could not update", shopActionErrorMessage(cause, "Try again."));
+      appAlert("Could not update", shopActionErrorMessage(cause, "Try again."));
     }
   }, [api, shopId, load]);
 
@@ -108,7 +110,7 @@ export default function SellerProductsScreen() {
           <Pressable
             onPress={() => router.push(`/(app)/shop/seller/product-editor?shopId=${shopId}` as never)}
             accessibilityLabel="New product"
-            style={{ backgroundColor: theme.primary, borderRadius: 10, padding: 8 }}>
+            style={{ backgroundColor: theme.brand, borderRadius: 10, padding: 8 }}>
             <Ionicons name="add" size={20} color={StaticColors.white} />
           </Pressable>
         </View>
@@ -137,7 +139,7 @@ export default function SellerProductsScreen() {
             data={rows}
             keyExtractor={(r) => r.id}
             refreshControl={<RefreshControl refreshing={refreshing}
-              onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.primary} />}
+              onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.brand} />}
             contentContainerStyle={{ padding: 16, gap: 10 }}
             onEndReachedThreshold={0.5}
             onEndReached={() => { if (cursor) void load(cursor); }}
@@ -147,7 +149,7 @@ export default function SellerProductsScreen() {
                 <Pressable
                   onPress={() => router.push(`/(app)/shop/seller/product-editor?shopId=${shopId}&productId=${row.id}` as never)}
                   style={{ flexDirection: "row", gap: 12, alignItems: "center", flex: 1 }}>
-                  <Image source={{ uri: row.imageUrl ?? undefined }}
+                  <Image transition={150} source={{ uri: row.imageUrl ?? undefined }}
                     style={{ width: 48, height: 60, borderRadius: 8,
                       backgroundColor: theme.backgroundSelected }} />
                   <View style={{ flex: 1, gap: 3 }}>
@@ -171,7 +173,7 @@ export default function SellerProductsScreen() {
                     const actions = row.status === "PUBLISHED"
                       ? [{ label: "Pause", action: "pause" as const }, { label: "Archive", action: "archive" as const }]
                       : [{ label: "Publish", action: "publish" as const }, { label: "Archive", action: "archive" as const }];
-                    Alert.alert(row.name, undefined, [
+                    appAlert(row.name, undefined, [
                       ...actions.map((a) => ({ text: a.label, onPress: () => void changeStatus(row, a.action) })),
                       { text: "Cancel", style: "cancel" as const },
                     ]);

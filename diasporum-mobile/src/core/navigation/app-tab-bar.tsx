@@ -8,7 +8,7 @@
 import React, { useState, type ComponentProps } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { useTheme } from "@/hooks/use-theme";
@@ -16,6 +16,10 @@ import { CreateSheet } from "@/shared/components/create-sheet";
 import { useActivity } from "@/features/notifications/hooks/use-activity";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import type { ThemeTokens } from '@/constants/theme';
+import { Fonts } from "@/constants/theme";
+import { TextStyles } from "@/shared/theme/text-styles";
+import { haptic } from "@/shared/utils/haptics";
+import { t, type TranslationKey } from "@/core/i18n";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -26,29 +30,29 @@ const LEFT_OF_CREATE = new Set<AppTab>(["home", "discover"]);
 
 const TABS: {
   key: AppTab;
-  label: string;
+  label: TranslationKey;
   icon: IconName;
   iconActive: IconName;
   href: string;
 }[] = [
-  { key: "home", label: "Home", icon: "home-outline", iconActive: "home", href: "/(app)/(tabs)" },
+  { key: "home", label: "tabs.home", icon: "home-outline", iconActive: "home", href: "/(app)/(tabs)" },
   {
     key: "discover",
-    label: "Discover",
+    label: "tabs.discover",
     icon: "compass-outline",
     iconActive: "compass",
     href: "/(app)/(tabs)/discover",
   },
   {
     key: "messages",
-    label: "Inbox",
+    label: "tabs.inbox",
     icon: "chatbubble-ellipses-outline",
     iconActive: "chatbubble-ellipses",
     href: "/(app)/(tabs)/messages",
   },
   {
     key: "profile",
-    label: "Profile",
+    label: "tabs.profile",
     icon: "person-outline",
     iconActive: "person",
     href: "/(app)/(tabs)/profile",
@@ -59,7 +63,6 @@ const TABS: {
 export function AppTabBar({ active }: { active?: AppTab }) {
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
-  const router = useRouter();
   const insets = useSafeAreaInsets();
   const [createOpen, setCreateOpen] = useState(false);
   const { messagesUnread } = useActivity();
@@ -83,9 +86,12 @@ export function AppTabBar({ active }: { active?: AppTab }) {
       ))}
       <View style={styles.createWrap}>
         <Pressable
-          onPress={() => setCreateOpen(true)}
+          onPress={() => {
+            haptic.light();
+            setCreateOpen(true);
+          }}
           accessibilityRole="button"
-          accessibilityLabel="Create"
+          accessibilityLabel={t("tabs.create")}
           style={({ pressed }) => [
             styles.createBtn,
             { backgroundColor: theme.backgroundElement },
@@ -94,7 +100,7 @@ export function AppTabBar({ active }: { active?: AppTab }) {
         >
           <Ionicons name="add" size={24} color={theme.text} />
         </Pressable>
-        <Text style={[styles.tabLabel, { color: theme.textSecondary }]}>Create</Text>
+        <Text style={[styles.tabLabel, { color: theme.textSecondary }]}>{t("tabs.create")}</Text>
       </View>
       {items.filter((t) => !LEFT_OF_CREATE.has(t.key)).map((tab) => (
         <TabItem
@@ -104,7 +110,10 @@ export function AppTabBar({ active }: { active?: AppTab }) {
           badge={tab.key === "messages" ? messagesUnread : 0}
         />
       ))}
-      <CreateSheet visible={createOpen} onClose={() => setCreateOpen(false)} />
+      {/* Mounted only while open: most screens never open it. */}
+      {createOpen ? (
+        <CreateSheet visible onClose={() => setCreateOpen(false)} />
+      ) : null}
     </View>
   );
 
@@ -118,12 +127,16 @@ export function AppTabBar({ active }: { active?: AppTab }) {
     badge: number;
   }) {
     const color = isActive ? theme.text : theme.textSecondary;
+    const label = t(tab.label);
     return (
       <Pressable
-        onPress={() => router.replace(tab.href as never)}
+        onPress={() => {
+          if (!isActive) haptic.selection();
+          router.replace(tab.href as never);
+        }}
         accessibilityRole="tab"
         accessibilityLabel={
-          badge > 0 ? `${tab.label}, ${badge} unread` : tab.label
+          badge > 0 ? `${label}, ${badge} unread` : label
         }
         accessibilityState={{ selected: isActive }}
         style={styles.tabItem}
@@ -136,7 +149,7 @@ export function AppTabBar({ active }: { active?: AppTab }) {
             </View>
           ) : null}
         </View>
-        <Text style={[styles.tabLabel, { color }]}>{tab.label}</Text>
+        <Text style={[styles.tabLabel, { color }]} numberOfLines={1}>{label}</Text>
       </Pressable>
     );
   }
@@ -150,7 +163,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     paddingTop: 6,
   },
   tabItem: { flex: 1, alignItems: "center" },
-  tabLabel: { fontSize: 10, lineHeight: 13, fontWeight: "600", marginTop: 2 },
+  tabLabel: { ...TextStyles.tabLabel, marginTop: 2 },
   createWrap: { flex: 1, alignItems: "center" },
   createBtn: {
     width: 56,
@@ -172,5 +185,5 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     justifyContent: "center",
     backgroundColor: theme.brand,
   },
-  badgeText: { color: theme.textOnBrand, fontSize: 9, fontWeight: "800", lineHeight: 12 },
+  badgeText: { color: theme.textOnBrand, fontSize: 9, fontFamily: Fonts.bold, lineHeight: 12 },
 });

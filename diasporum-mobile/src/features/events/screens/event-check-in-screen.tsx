@@ -467,10 +467,10 @@ export default function EventCheckInScreen() {
           </View>
           {counts ? (
             <View
-              style={[styles.counter, { backgroundColor: theme.primarySurface }]}
+              style={[styles.counter, { backgroundColor: theme.brandSubtle }]}
               accessibilityLabel={`${counts.checkedIn} of ${counts.sold} checked in`}
             >
-              <ThemedText style={[styles.counterText, { color: theme.primary }]}>
+              <ThemedText style={[styles.counterText, { color: theme.brand }]}>
                 {counts.checkedIn} / {counts.sold}
               </ThemedText>
             </View>

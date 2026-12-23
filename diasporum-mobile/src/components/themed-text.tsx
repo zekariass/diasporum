@@ -3,6 +3,7 @@ import { StyleSheet, Text, type TextProps } from 'react-native';
 import { Fonts, ThemeColor, type ThemeTokens } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useThemedStyles } from '@/hooks/use-themed-styles';
+import { interFace } from '@/shared/theme/fonts';
 
 export type ThemedTextProps = TextProps & {
   type?: 'default' | 'title' | 'small' | 'smallBold' | 'subtitle' | 'link' | 'linkPrimary' | 'code';
@@ -13,7 +14,13 @@ export function ThemedText({ style, type = 'default', themeColor, ...rest }: The
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
 
-  return <Text style={[{ color: theme[themeColor ?? 'text'] }, styles[type], style]} {...rest} />;
+  // interFace: a `fontWeight` picks the matching Inter file (see fonts.ts).
+  return (
+    <Text
+      style={interFace([{ color: theme[themeColor ?? 'text'] }, styles[type], style])}
+      {...rest}
+    />
+  );
 }
 
 const createStyles = (theme: ThemeTokens) => StyleSheet.create({

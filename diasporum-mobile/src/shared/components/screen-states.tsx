@@ -20,13 +20,19 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { useReduceMotion } from "@/hooks/use-reduce-motion";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
-/** Looping opacity pulse for skeleton placeholders. */
+/** Looping opacity pulse for skeleton placeholders; still under Reduce Motion. */
 export function usePulse(): Animated.Value {
   const [pulse] = useState(() => new Animated.Value(1));
+  const reduce = useReduceMotion();
   useEffect(() => {
+    if (reduce) {
+      pulse.setValue(0.7);
+      return;
+    }
     const animation = Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, { toValue: 0.45, duration: 650, useNativeDriver: true }),
@@ -35,7 +41,7 @@ export function usePulse(): Animated.Value {
     );
     animation.start();
     return () => animation.stop();
-  }, [pulse]);
+  }, [pulse, reduce]);
   return pulse;
 }
 
@@ -124,15 +130,15 @@ export function StateView({
           onPress={onAction}
           style={({ pressed }) => [
             styles.primaryBtn,
-            { backgroundColor: theme.primary },
+            { backgroundColor: theme.brand },
             pressed && styles.pressed,
           ]}
           accessibilityRole="button"
         >
           {actionIcon ? (
-            <Ionicons name={actionIcon} size={17} color={theme.onPrimary} />
+            <Ionicons name={actionIcon} size={17} color={theme.textOnBrand} />
           ) : null}
-          <ThemedText style={[styles.primaryText, { color: theme.onPrimary }]}>
+          <ThemedText style={[styles.primaryText, { color: theme.textOnBrand }]}>
             {actionLabel}
           </ThemedText>
         </Pressable>
@@ -147,7 +153,7 @@ export function StateView({
           ]}
           accessibilityRole="button"
         >
-          <ThemedText style={[styles.secondaryText, { color: theme.primary }]}>
+          <ThemedText style={[styles.secondaryText, { color: theme.brand }]}>
             {secondaryLabel}
           </ThemedText>
         </Pressable>
@@ -170,11 +176,11 @@ export function CountBadge({
   if (count <= 0) return null;
   return (
     <View
-      style={[styles.badge, { backgroundColor: theme.primary }, style]}
+      style={[styles.badge, { backgroundColor: theme.brand }, style]}
       testID={testID}
       accessibilityLabel={`${count} unread`}
     >
-      <ThemedText style={[styles.badgeText, { color: theme.onPrimary }]} maxFontSizeMultiplier={1.2}>
+      <ThemedText style={[styles.badgeText, { color: theme.textOnBrand }]} maxFontSizeMultiplier={1.2}>
         {count > 99 ? "99+" : count}
       </ThemedText>
     </View>

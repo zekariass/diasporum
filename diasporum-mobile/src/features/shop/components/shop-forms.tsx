@@ -6,7 +6,6 @@
 import React, { useMemo, useState } from "react";
 import {
   FlatList,
-  Modal,
   Pressable,
   StyleSheet,
   TextInput,
@@ -19,6 +18,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { ThemedText } from "@/components/themed-text";
 import type { CountryView } from "@/features/communities/types/community-types";
 import type { AddressInput } from "../types/shop-types";
+import { SheetModal } from "@/shared/components/sheet-modal";
 
 // ------------------------------------------------------------------ inputs
 
@@ -113,14 +113,14 @@ export function CountryPickerModal({
   }, [countries, search]);
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <SheetModal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={[styles.pickerRoot, { backgroundColor: theme.background }]}>
         <View style={styles.pickerHeader}>
           <ThemedText type="subtitle" style={{ color: theme.text, flex: 1 }}>
             {multiple ? "Select countries" : "Select country"}
           </ThemedText>
           <Pressable onPress={onClose} accessibilityLabel="Done" hitSlop={8}>
-            <ThemedText type="smallBold" style={{ color: theme.primary }}>Done</ThemedText>
+            <ThemedText type="smallBold" style={{ color: theme.brand }}>Done</ThemedText>
           </Pressable>
         </View>
         <TextInput
@@ -151,7 +151,7 @@ export function CountryPickerModal({
                   {item.flagEmoji ? `${item.flagEmoji} ` : ""}{item.name}
                 </ThemedText>
                 {isSelected ? (
-                  <Ionicons name="checkmark-circle" size={20} color={theme.primary} />
+                  <Ionicons name="checkmark-circle" size={20} color={theme.brand} />
                 ) : (
                   <Ionicons name="ellipse-outline" size={20} color={theme.textMuted} />
                 )}
@@ -160,7 +160,7 @@ export function CountryPickerModal({
           }}
         />
       </View>
-    </Modal>
+    </SheetModal>
   );
 }
 

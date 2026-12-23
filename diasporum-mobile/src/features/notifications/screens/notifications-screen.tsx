@@ -217,8 +217,8 @@ export default function NotificationsScreen() {
               accessibilityRole="button"
               accessibilityLabel="Mark all notifications as read"
             >
-              <Ionicons name="checkmark-done" size={18} color={theme.primary} />
-              <ThemedText style={[TextStyles.labelSmall, { color: theme.primary }]}>
+              <Ionicons name="checkmark-done" size={18} color={theme.brand} />
+              <ThemedText style={[TextStyles.labelSmall, { color: theme.brand }]}>
                 Mark all read
               </ThemedText>
             </Pressable>

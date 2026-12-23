@@ -72,7 +72,7 @@ beforeEach(() => {
 });
 
 describe("navigation drawers", () => {
-  it("makes openRight (button or right-edge swipe) a no-op when no feature drawer is registered", async () => {
+  it("makes openRight (header button) a no-op when no feature drawer is registered", async () => {
     await renderWithDrawers(null);
     await fireEvent.press(screen.getByLabelText("right"));
     expect(state()).toBe("none");

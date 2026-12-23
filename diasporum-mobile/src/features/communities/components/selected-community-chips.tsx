@@ -30,13 +30,13 @@ export function SelectedCommunityChips({
           style={[
             styles.chip,
             {
-              borderColor: theme.primary,
-              backgroundColor: theme.primarySurface,
+              borderColor: theme.brand,
+              backgroundColor: theme.brandSubtle,
             },
           ]}
         >
           <ThemedText
-            style={[styles.chipText, { color: theme.primary }]}
+            style={[styles.chipText, { color: theme.brand }]}
             numberOfLines={1}
           >
             {community.name}
@@ -48,7 +48,7 @@ export function SelectedCommunityChips({
               accessibilityRole="button"
               accessibilityLabel={`Remove ${community.name}`}
             >
-              <Ionicons name="close" size={14} color={theme.primary} />
+              <Ionicons name="close" size={14} color={theme.brand} />
             </Pressable>
           ) : null}
         </View>

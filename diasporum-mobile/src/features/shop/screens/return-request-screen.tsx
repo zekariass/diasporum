@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Image, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Image } from "expo-image";
+import { Pressable, ScrollView, TextInput, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -32,6 +33,7 @@ import {
 } from "../utils/returns";
 import type { SellerOrderView } from "../types/shop-types";
 import { blackAlpha, StaticColors } from '@/constants/theme';
+import { appAlert } from "@/shared/components/alert-host";
 
 interface PhotoDraft {
   uri: string;
@@ -87,7 +89,7 @@ export default function ReturnRequestScreen() {
   const addPhotos = async () => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert("Photos", "Photo library access is required.");
+      appAlert("Photos", "Photo library access is required.");
       return;
     }
     const remaining = MAX_RETURN_PHOTOS - photos.length;
@@ -103,7 +105,7 @@ export default function ReturnRequestScreen() {
         setPhotos((current) => current.map((p) => (p.uri === asset.uri ? { ...p, mediaId } : p)));
       } catch {
         setPhotos((current) => current.filter((p) => p.uri !== asset.uri));
-        Alert.alert("Upload failed", "One photo could not be uploaded.");
+        appAlert("Upload failed", "One photo could not be uploaded.");
       }
     }
   };
@@ -111,13 +113,13 @@ export default function ReturnRequestScreen() {
   const submit = async () => {
     if (!sellerOrder) return;
     if (photos.some((p) => !p.mediaId)) {
-      Alert.alert("Photos", "Wait for photos to finish uploading.");
+      appAlert("Photos", "Wait for photos to finish uploading.");
       return;
     }
     const body = buildReturnRequest(sellerOrder.items, drafts, reason, description,
       photos.map((p) => p.mediaId!).filter(Boolean));
     if (!body) {
-      Alert.alert("Return request", reason
+      appAlert("Return request", reason
         ? "Select at least one item to return." : "Choose a reason for the return.");
       return;
     }
@@ -126,7 +128,7 @@ export default function ReturnRequestScreen() {
       await api.requestReturn(sellerOrder.id, body);
       router.back();
     } catch (cause) {
-      Alert.alert("Return failed", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      appAlert("Return failed", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
     } finally {
       setSubmitting(false);
     }
@@ -172,8 +174,8 @@ export default function ReturnRequestScreen() {
                     accessibilityRole="checkbox" accessibilityState={{ checked: draft.selected }}
                     style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                     <Ionicons name={draft.selected ? "checkbox" : "square-outline"} size={22}
-                      color={draft.selected ? theme.primary : theme.textMuted} />
-                    <Image source={{ uri: item.imageUrl ?? undefined }}
+                      color={draft.selected ? theme.brand : theme.textMuted} />
+                    <Image transition={150} source={{ uri: item.imageUrl ?? undefined }}
                       style={{ width: 40, height: 50, borderRadius: 6, backgroundColor: theme.backgroundSelected }} />
                     <View style={{ flex: 1 }}>
                       <ThemedText numberOfLines={2} style={{ color: theme.text }}>{item.productName}</ThemedText>
@@ -239,7 +241,7 @@ export default function ReturnRequestScreen() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {photos.map((p) => (
                 <View key={p.uri} style={{ width: 76, height: 76, borderRadius: 10, overflow: "hidden" }}>
-                  <Image source={{ uri: p.uri }} style={{ width: 76, height: 76, opacity: p.mediaId ? 1 : 0.5 }} />
+                  <Image transition={150} source={{ uri: p.uri }} style={{ width: 76, height: 76, opacity: p.mediaId ? 1 : 0.5 }} />
                   <Pressable accessibilityLabel="Remove photo"
                     onPress={() => setPhotos((c) => c.filter((x) => x.uri !== p.uri))}
                     style={{ position: "absolute", top: 2, right: 2, backgroundColor: blackAlpha(0.67),

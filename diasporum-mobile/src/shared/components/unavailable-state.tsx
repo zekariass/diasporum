@@ -11,6 +11,7 @@ import { ThemedView } from "@/components/themed-view";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
 import { PrimaryButton } from "./primary-button";
+import { t } from "@/core/i18n";
 
 export function UnavailableState({
   feature,
@@ -30,11 +31,10 @@ export function UnavailableState({
     <ThemedView style={styles.container} accessibilityLiveRegion="polite">
       <Ionicons name="lock-closed-outline" size={40} color={theme.textSecondary} />
       <ThemedText type="subtitle" style={styles.center}>
-        {feature ? `${feature} isn't available here` : "Not available here"}
+        {feature ? t("unavailable.titleFor", { feature }) : t("unavailable.title")}
       </ThemedText>
       <ThemedText type="small" themeColor="textSecondary" style={styles.message}>
-        This feature isn&apos;t turned on for the community you&apos;re viewing. Switch
-        communities or head back to something that is.
+        {t("unavailable.body")}
       </ThemedText>
       <View style={styles.actions}>
         <PrimaryButton label={primaryLabel} onPress={onPrimary} />

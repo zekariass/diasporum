@@ -420,7 +420,7 @@ export default function BranchFormScreen() {
             />
             {locationNotice ? <Notice tone="warning" body={locationNotice} /> : null}
             {state.latitude.trim() && state.longitude.trim() && !errors.latitude && !errors.longitude ? (
-              <MetaItem icon="pin" label={`${state.latitude}, ${state.longitude}`} color={theme.primary} />
+              <MetaItem icon="pin" label={`${state.latitude}, ${state.longitude}`} color={theme.brand} />
             ) : null}
             <DirectoryButton
               label="Use my current location"

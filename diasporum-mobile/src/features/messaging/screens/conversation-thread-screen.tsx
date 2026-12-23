@@ -73,8 +73,8 @@ function ContextCard({ context, kind }: {
       {context.imageUrl ? (
         <Image source={{ uri: context.imageUrl }} style={styles.contextImage} />
       ) : (
-        <View style={[styles.contextImage, styles.contextImageFallback, { backgroundColor: theme.primarySurface }]}>
-          <Ionicons name="pricetag-outline" size={18} color={theme.primary} />
+        <View style={[styles.contextImage, styles.contextImageFallback, { backgroundColor: theme.brandSubtle }]}>
+          <Ionicons name="pricetag-outline" size={18} color={theme.brand} />
         </View>
       )}
       <View style={styles.contextBody}>
@@ -113,7 +113,7 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
     const failed = p.status === 'failed';
     return (
       <View style={[styles.bubbleRow, styles.rowMine]}>
-        <View style={[styles.bubble, { backgroundColor: failed ? theme.errorSurface : theme.primary, opacity: failed ? 1 : 0.65 }]}>
+        <View style={[styles.bubble, { backgroundColor: failed ? theme.errorSurface : theme.brand, opacity: failed ? 1 : 0.65 }]}>
           {p.body ? <ThemedText style={[styles.bubbleText, { color: failed ? theme.error : theme.textOnBrand }]}>{p.body}</ThemedText> : null}
           {p.attachmentIds.length > 0 && (
             <ThemedText style={[styles.bubbleMeta, { color: failed ? theme.error : theme.textOnBrand }]}>
@@ -142,7 +142,7 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
 
   return (
     <View style={[styles.bubbleRow, mine ? styles.rowMine : styles.rowTheirs]}>
-      <View style={[styles.bubble, mine ? { backgroundColor: theme.primary } : { backgroundColor: theme.backgroundElement }]}>
+      <View style={[styles.bubble, mine ? { backgroundColor: theme.brand } : { backgroundColor: theme.backgroundElement }]}>
         {senderLabel ? (
           <ThemedText style={[styles.senderLabel, { color: theme.textSecondary }]}>
             {senderLabel}
@@ -311,8 +311,8 @@ export default function ConversationScreen() {
               {otherBusiness && conversation.other.avatarUrl ? (
                 <Image source={{ uri: conversation.other.avatarUrl }} style={styles.headerAvatar} />
               ) : otherBusiness ? (
-                <View style={[styles.headerAvatar, styles.headerAvatarFallback, { backgroundColor: theme.primarySurface }]}>
-                  <Ionicons name="storefront-outline" size={18} color={theme.primary} />
+                <View style={[styles.headerAvatar, styles.headerAvatarFallback, { backgroundColor: theme.brandSubtle }]}>
+                  <Ionicons name="storefront-outline" size={18} color={theme.brand} />
                 </View>
               ) : conversation.other.avatarKey ? (
                 <DatingAvatar photoUrl={conversation.other.avatarUrl} avatarKey={conversation.other.avatarKey}
@@ -326,7 +326,7 @@ export default function ConversationScreen() {
             <View style={styles.headerNameRow}>
               <ThemedText style={styles.headerTitle} numberOfLines={1}>{title}</ThemedText>
               {otherBusiness && conversation?.other.verified ? (
-                <Ionicons name="checkmark-circle" size={15} color={theme.primary}
+                <Ionicons name="checkmark-circle" size={15} color={theme.brand}
                   accessibilityLabel="Verified business" />
               ) : null}
               {conversation?.matched ? <MatchedBadge compact /> : null}
@@ -346,7 +346,7 @@ export default function ConversationScreen() {
         <KeyboardAvoidingView style={styles.flex}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0}>
         {loading && !conversation ? (
-          <View style={styles.center}><ActivityIndicator color={theme.primary} /></View>
+          <View style={styles.center}><ActivityIndicator color={theme.brand} /></View>
         ) : error && items.length === 0 && !conversation ? (
           <StateView
             icon="cloud-offline-outline"
@@ -385,13 +385,13 @@ export default function ConversationScreen() {
             onEndReached={loadOlder}
             onEndReachedThreshold={0.4}
             contentContainerStyle={styles.listContent}
-            ListFooterComponent={loadingOlder ? <ActivityIndicator color={theme.primary} style={styles.older} /> : undefined}
+            ListFooterComponent={loadingOlder ? <ActivityIndicator color={theme.brand} style={styles.older} /> : undefined}
             ListHeaderComponent={
               <>
                 <TypingIndicator visible={anyoneTyping} />
                 {requestBanner ? (
-                  <View style={[styles.banner, { backgroundColor: theme.primarySurface }]}>
-                    <ThemedText style={[styles.bannerText, { color: theme.primary }]}>{requestBanner}</ThemedText>
+                  <View style={[styles.banner, { backgroundColor: theme.brandSubtle }]}>
+                    <ThemedText style={[styles.bannerText, { color: theme.brand }]}>{requestBanner}</ThemedText>
                   </View>
                 ) : null}
               </>
@@ -436,7 +436,7 @@ export default function ConversationScreen() {
                 accessibilityLabel="Message input"
               />
               <Pressable
-                style={[styles.sendBtn, { backgroundColor: theme.primary, opacity: canSubmit ? 1 : 0.4 }]}
+                style={[styles.sendBtn, { backgroundColor: theme.brand, opacity: canSubmit ? 1 : 0.4 }]}
                 onPress={onSend}
                 disabled={!canSubmit}
                 accessibilityRole="button"

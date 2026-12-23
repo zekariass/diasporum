@@ -48,14 +48,14 @@ export function CommunityListItem({
           {
             backgroundColor: selected
               ? theme.brand
-              : theme.primarySurface,
+              : theme.brandSubtle,
           },
         ]}
       >
         <ThemedText
           style={[
             styles.badgeText,
-            { color: selected ? theme.textOnBrand : theme.primary },
+            { color: selected ? theme.textOnBrand : theme.brand },
           ]}
           numberOfLines={1}
         >
@@ -64,7 +64,7 @@ export function CommunityListItem({
       </View>
       <View style={styles.texts}>
         <ThemedText
-          style={[styles.name, selected && { color: theme.primary }]}
+          style={[styles.name, selected && { color: theme.brand }]}
           numberOfLines={2}
         >
           {community.name}
@@ -84,7 +84,7 @@ export function CommunityListItem({
           style={[
             multi ? styles.checkBox : styles.radio,
             {
-              borderColor: selected ? theme.primary : theme.border,
+              borderColor: selected ? theme.brand : theme.border,
               backgroundColor: selected
                 ? theme.brand
                 : "transparent",
@@ -107,9 +107,9 @@ export function CommunityListItem({
     styles.row,
     {
       backgroundColor: selected
-        ? theme.primarySurface
+        ? theme.brandSubtle
         : theme.backgroundElement,
-      borderColor: selected ? theme.primary : "transparent",
+      borderColor: selected ? theme.brand : "transparent",
     },
     disabled && styles.disabled,
   ];

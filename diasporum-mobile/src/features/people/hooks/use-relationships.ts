@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Alert } from "react-native";
+
 import { router } from "expo-router";
 
 import { ApiError } from "@/core/api/api-error";
@@ -14,6 +14,7 @@ import type { RelationshipView } from "@/features/profile/services/social-api";
 import { messagingErrorMessage } from "@/features/messaging/utils/messaging-errors";
 import { openDirectConversation } from "@/features/messaging/utils/open-direct-conversation";
 import { createPeopleApi, RELATIONSHIP_BATCH } from "../services/people-api";
+import { appAlert } from "@/shared/components/alert-host";
 
 export const NO_RELATIONSHIP: RelationshipView = {
   following: false,
@@ -86,9 +87,9 @@ export function useRelationships() {
       } catch (err) {
         set(id, { following: wasFollowing });
         if (ApiError.isApiError(err) && err.backendCode === "FOLLOW_NOT_ALLOWED") {
-          Alert.alert("Can't follow", `${name} isn't accepting new followers.`);
+          appAlert("Can't follow", `${name} isn't accepting new followers.`);
         } else if (!wasFollowing) {
-          Alert.alert("Couldn't follow", messagingErrorMessage(err, "Please try again."));
+          appAlert("Couldn't follow", messagingErrorMessage(err, "Please try again."));
         }
       } finally {
         setBusy((b) => {
@@ -110,7 +111,7 @@ export function useRelationships() {
         const conversationId = await openDirectConversation(apiClient, id);
         router.push(`/(app)/messages/${conversationId}` as never);
       } catch (err) {
-        Alert.alert("Can't start a conversation", messagingErrorMessage(err, "Please try again."));
+        appAlert("Can't start a conversation", messagingErrorMessage(err, "Please try again."));
       } finally {
         setMessaging(null);
       }

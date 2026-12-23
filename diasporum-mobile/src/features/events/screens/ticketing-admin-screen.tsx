@@ -16,7 +16,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Pressable,
   RefreshControl,
@@ -56,6 +55,7 @@ import {
   type PayoutAction,
 } from "../utils/ticketing-admin";
 import { money, payoutStatusLabel, payoutStatusTone } from "../utils/ticket-sales";
+import { appAlert } from "@/shared/components/alert-host";
 
 type Tab = "payouts" | "refunds" | "accounts";
 
@@ -153,7 +153,7 @@ export default function TicketingAdminScreen() {
     try {
       replacePayout(await call());
     } catch (err) {
-      Alert.alert("Couldn't update payout", adminErrorMessage(err));
+      appAlert("Couldn't update payout", adminErrorMessage(err));
     } finally {
       setBusy(null);
     }
@@ -163,7 +163,7 @@ export default function TicketingAdminScreen() {
     const amount = money(p.netPayoutAmount, p.currencyCode);
     switch (action) {
       case "approve":
-        Alert.alert("Approve payout?", `${amount} will move to processing. Send the transfer, then mark it as paid.`, [
+        appAlert("Approve payout?", `${amount} will move to processing. Send the transfer, then mark it as paid.`, [
           { text: "Cancel", style: "cancel" },
           { text: "Approve", onPress: () => void run(p.id, () => api.approvePayout(p.id)) },
         ]);
@@ -338,7 +338,7 @@ export default function TicketingAdminScreen() {
                 accessibilityRole="link"
                 accessibilityLabel={`Open event ${eventTitles[p.eventId] || ""}`.trim()}
               >
-                <ThemedText style={[styles.event, { color: theme.primary }]} numberOfLines={2}>
+                <ThemedText style={[styles.event, { color: theme.brand }]} numberOfLines={2}>
                   {eventTitles[p.eventId] || "Open event"}
                 </ThemedText>
               </Pressable>
@@ -399,7 +399,7 @@ export default function TicketingAdminScreen() {
               accessibilityRole="link"
               accessibilityLabel={`Open event ${r.eventTitle}`}
             >
-              <ThemedText style={[styles.event, { color: theme.primary }]} numberOfLines={2}>
+              <ThemedText style={[styles.event, { color: theme.brand }]} numberOfLines={2}>
                 {r.eventTitle}
               </ThemedText>
             </Pressable>
@@ -501,12 +501,12 @@ export default function TicketingAdminScreen() {
                   accessibilityLabel={count ? `${label}, ${count} ${t === "refunds" ? "to pay" : "to verify"}` : label}
                 >
                   <ThemedText
-                    style={[styles.tabLabel, active && { color: theme.primary, fontWeight: "700" }]}
+                    style={[styles.tabLabel, active && { color: theme.brand, fontWeight: "700" }]}
                     themeColor={active ? undefined : "textSecondary"}
                   >
                     {count ? `${label} (${count})` : label}
                   </ThemedText>
-                  <View style={[styles.tabLine, active && { backgroundColor: theme.primary }]} />
+                  <View style={[styles.tabLine, active && { backgroundColor: theme.brand }]} />
                 </Pressable>
               );
             })}

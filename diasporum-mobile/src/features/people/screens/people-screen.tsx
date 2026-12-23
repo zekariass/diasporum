@@ -303,12 +303,12 @@ export default function PeopleScreen() {
                 accessibilityLabel={`${t.label}${count != null ? `, ${count}` : ''}`}
                 accessibilityState={{ selected: isActive }}
               >
-                <ThemedText style={[st.segLabel, { color: isActive ? theme.primary : theme.textSecondary }]} numberOfLines={1}>
+                <ThemedText style={[st.segLabel, { color: isActive ? theme.brand : theme.textSecondary }]} numberOfLines={1}>
                   {t.label}
                 </ThemedText>
                 {count != null && (
-                  <View style={[st.segCount, { backgroundColor: isActive ? theme.primarySurface : theme.backgroundSelected }]}>
-                    <ThemedText style={[st.segCountText, { color: isActive ? theme.primary : theme.textSecondary }]}>
+                  <View style={[st.segCount, { backgroundColor: isActive ? theme.brandSubtle : theme.backgroundSelected }]}>
+                    <ThemedText style={[st.segCountText, { color: isActive ? theme.brand : theme.textSecondary }]}>
                       {count}
                     </ThemedText>
                   </View>

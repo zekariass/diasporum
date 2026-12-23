@@ -54,3 +54,12 @@ describe("BackHomeStrip", () => {
     expect(screen.root?.props.accessibilityLabel).toMatch(/^Back home:/);
   });
 });
+
+describe("BackHomeStrip compact (feed header chip)", () => {
+  it("shows the flag and hours:minutes, without seconds or the country name", async () => {
+    await render(<BackHomeStrip compact />);
+    const label = (screen.root?.props.accessibilityLabel ?? "") as string;
+    expect(label).toMatch(/^Time in Ethiopia: \d{1,2}:\d{2}$/);
+    expect(screen.queryByText(/Ethiopia/)).toBeNull();
+  });
+});

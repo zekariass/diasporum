@@ -81,10 +81,10 @@ export function ChoiceChip({ label, selected, onPress, icon }: { label: string; 
       accessibilityLabel={label}
       accessibilityState={{ selected }}
       onPress={onPress}
-      style={[styles.chip, { borderColor: selected ? theme.primary : theme.border, backgroundColor: selected ? theme.primarySurface : theme.background }]}
+      style={[styles.chip, { borderColor: selected ? theme.brand : theme.border, backgroundColor: selected ? theme.brandSubtle : theme.background }]}
     >
-      {icon ? <Ionicons name={icon} size={16} color={selected ? theme.primary : theme.textSecondary} /> : null}
-      <ThemedText type="smallBold" style={{ color: selected ? theme.primary : theme.text }}>{label}</ThemedText>
+      {icon ? <Ionicons name={icon} size={16} color={selected ? theme.brand : theme.textSecondary} /> : null}
+      <ThemedText type="smallBold" style={{ color: selected ? theme.brand : theme.text }}>{label}</ThemedText>
     </Pressable>
   );
 }
@@ -128,8 +128,8 @@ export function SegmentedControl<T extends string>({ label, values, value, onCha
               onPress={() => onChange(item.value)}
               style={[styles.segmentItem, selected && { backgroundColor: theme.background }]}
             >
-              {item.icon ? <Ionicons name={item.icon} size={17} color={selected ? theme.primary : theme.textSecondary} /> : null}
-              <ThemedText type="smallBold" style={{ color: selected ? theme.primary : theme.textSecondary }}>{item.label}</ThemedText>
+              {item.icon ? <Ionicons name={item.icon} size={17} color={selected ? theme.brand : theme.textSecondary} /> : null}
+              <ThemedText type="smallBold" style={{ color: selected ? theme.brand : theme.textSecondary }}>{item.label}</ThemedText>
             </Pressable>
           );
         })}
@@ -143,11 +143,11 @@ export function StepProgress({ step, titles }: { step: number; titles: readonly 
   return (
     <View style={styles.progress} accessibilityLabel={`Step ${step + 1} of ${titles.length}: ${titles[step]}`}>
       <View style={styles.progressCopy}>
-        <ThemedText type="smallBold" style={{ color: theme.primary }}>Step {step + 1} of {titles.length}</ThemedText>
+        <ThemedText type="smallBold" style={{ color: theme.brand }}>Step {step + 1} of {titles.length}</ThemedText>
       </View>
       <View style={styles.progressTrack}>
         {titles.map((title, index) => (
-          <View key={title} style={[styles.progressSegment, { backgroundColor: index <= step ? theme.primary : theme.backgroundSelected }]} />
+          <View key={title} style={[styles.progressSegment, { backgroundColor: index <= step ? theme.brand : theme.backgroundSelected }]} />
         ))}
       </View>
     </View>
@@ -188,7 +188,7 @@ export function DateField({ label, value, onChange, optional = false }: { label:
           style={[styles.dateText, { color: theme.text }]}
         />
         <Pressable accessibilityRole="button" accessibilityLabel={`Choose ${label}`} onPress={() => setOpen(true)} style={styles.calendarButton}>
-          <Ionicons name="calendar-outline" size={20} color={theme.primary} />
+          <Ionicons name="calendar-outline" size={20} color={theme.brand} />
         </Pressable>
       </View>
       {open && Platform.OS === "android" ? (
@@ -199,7 +199,7 @@ export function DateField({ label, value, onChange, optional = false }: { label:
           <Pressable onPress={() => undefined} style={[styles.dateCard, { backgroundColor: theme.background }]}>
             <ThemedText type="smallBold">{label}</ThemedText>
             <DateTimePicker value={asDate(value)} mode="date" display="spinner" onChange={change} accessibilityLabel={`${label} picker`} />
-            <Pressable accessibilityRole="button" accessibilityLabel={`Done ${label}`} onPress={() => setOpen(false)} style={[styles.doneButton, { backgroundColor: theme.primary }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Done ${label}`} onPress={() => setOpen(false)} style={[styles.doneButton, { backgroundColor: theme.brand }]}>
               <ThemedText type="smallBold" style={{ color: StaticColors.white }}>Done</ThemedText>
             </Pressable>
           </Pressable>
@@ -218,7 +218,7 @@ export function DetailRow({ icon, label, value }: { icon: keyof typeof Ionicons.
   const theme = useTheme();
   return (
     <View style={styles.detailRow}>
-      <Ionicons name={icon} size={19} color={theme.primary} />
+      <Ionicons name={icon} size={19} color={theme.brand} />
       <View style={styles.detailCopy}>
         <ThemedText type="small" themeColor="textSecondary">{label}</ThemedText>
         <ThemedText type="smallBold">{value}</ThemedText>

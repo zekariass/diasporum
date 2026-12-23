@@ -5,7 +5,8 @@
  * problem to the marketplace / view the open case).
  */
 import React from "react";
-import { Image, Pressable, View } from "react-native";
+import { Image } from "expo-image";
+import { Pressable, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Linking from "expo-linking";
 
@@ -55,7 +56,7 @@ export function OrderSellerCard({
   onCancelUnshipped: () => void;
 }) {
   const theme = useTheme();
-  const link = { color: theme.primary } as const;
+  const link = { color: theme.brand } as const;
   const caseAction = orderCaseAction(so);
   const refund = refundBadge(so.refundStatus);
   const shipBy = so.canCancelUnshipped ? null
@@ -76,7 +77,7 @@ export function OrderSellerCard({
       ) : null}
       {so.items.map((item) => (
         <View key={item.id} style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
-          <Image source={{ uri: item.imageUrl ?? undefined }}
+          <Image transition={150} source={{ uri: item.imageUrl ?? undefined }}
             style={{ width: 44, height: 55, borderRadius: 8, backgroundColor: theme.backgroundSelected }} />
           <View style={{ flex: 1 }}>
             <ThemedText numberOfLines={2} style={{ color: theme.text }}>{item.productName}</ThemedText>
@@ -188,7 +189,7 @@ function ShipmentBlock({ shipment }: { shipment: Shipment }) {
   return (
     <View style={{ gap: 6, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 10 }}>
       <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-        <Ionicons name="cube-outline" size={16} color={theme.primary} />
+        <Ionicons name="cube-outline" size={16} color={theme.brand} />
         <ThemedText type="small" style={{ color: theme.text, flex: 1 }}>
           {[shipment.carrierName, shipment.trackingNumber].filter(Boolean).join(" · ") || "Shipment"}
         </ThemedText>
@@ -199,7 +200,7 @@ function ShipmentBlock({ shipment }: { shipment: Shipment }) {
       ) : null}
       {shipment.trackingUrl ? (
         <Pressable onPress={() => void Linking.openURL(shipment.trackingUrl!)}>
-          <ThemedText type="small" style={{ color: theme.primary }}>Track shipment</ThemedText>
+          <ThemedText type="small" style={{ color: theme.brand }}>Track shipment</ThemedText>
         </Pressable>
       ) : null}
       {events.length > 0 ? (
@@ -208,7 +209,7 @@ function ShipmentBlock({ shipment }: { shipment: Shipment }) {
             <View key={`${event.eventCode}-${event.occurredAt}`} style={{ flexDirection: "row", gap: 10 }}>
               <View style={{ alignItems: "center", width: 14 }}>
                 <View style={{ width: 8, height: 8, borderRadius: 4, marginTop: 5,
-                  backgroundColor: index === 0 ? theme.primary : theme.textMuted }} />
+                  backgroundColor: index === 0 ? theme.brand : theme.textMuted }} />
                 {index < events.length - 1 ? (
                   <View style={{ flex: 1, width: 1.5, backgroundColor: theme.border }} />
                 ) : null}

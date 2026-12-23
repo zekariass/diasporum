@@ -65,14 +65,14 @@ const CountryRow = memo(function CountryRow({
       accessibilityState={{ selected }}
       style={({ pressed }) => [
         styles.row,
-        selected && { backgroundColor: theme.primarySurface },
+        selected && { backgroundColor: theme.brandSubtle },
         pressed && !selected && { backgroundColor: theme.backgroundElement },
       ]}>
       <CountryFlag emoji={country.flagEmoji} />
       <View style={styles.rowText}>
         <ThemedText
           numberOfLines={1}
-          style={[styles.rowName, selected && { color: theme.primary }]}>
+          style={[styles.rowName, selected && { color: theme.brand }]}>
           {country.name}
         </ThemedText>
         {country.demonym ? (
@@ -84,8 +84,8 @@ const CountryRow = memo(function CountryRow({
       <View
         style={[
           styles.radio,
-          { borderColor: selected ? theme.primary : theme.border },
-          selected && { backgroundColor: theme.primary },
+          { borderColor: selected ? theme.brand : theme.border },
+          selected && { backgroundColor: theme.brand },
         ]}>
         {selected ? <Ionicons name="checkmark" size={14} color={StaticColors.white} /> : null}
       </View>
@@ -247,8 +247,8 @@ export function CountryPickerSheet({
         )}
         ListEmptyComponent={
           <View style={styles.state}>
-            <View style={[styles.stateIcon, { backgroundColor: theme.primarySurface }]}>
-              <Ionicons name="search" size={24} color={theme.primary} />
+            <View style={[styles.stateIcon, { backgroundColor: theme.brandSubtle }]}>
+              <Ionicons name="search" size={24} color={theme.brand} />
             </View>
             <ThemedText style={styles.stateTitle}>No countries match “{query.trim()}”</ThemedText>
             <ThemedText style={styles.stateBody} themeColor="textSecondary">
@@ -288,8 +288,8 @@ export function CountryPickerSheet({
               <View style={[styles.handle, { backgroundColor: theme.border }]} />
             </View>
             <View style={styles.header}>
-              <View style={[styles.headerIcon, { backgroundColor: theme.primarySurface }]}>
-                <Ionicons name={icon} size={20} color={theme.primary} />
+              <View style={[styles.headerIcon, { backgroundColor: theme.brandSubtle }]}>
+                <Ionicons name={icon} size={20} color={theme.brand} />
               </View>
               <View style={styles.headerText}>
                 <ThemedText style={styles.title} accessibilityRole="header">{title}</ThemedText>

@@ -10,7 +10,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, TextInput, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
@@ -39,6 +39,7 @@ import { subscribeFeedUpdates } from '../utils/feed-updates';
 import { MediaImage } from '../components/media-image';
 import { timeAgo } from '../utils/time-ago';
 import { blackAlpha } from '@/constants/theme';
+import { appAlert } from "@/shared/components/alert-host";
 
 type Cat = 'people' | 'communities' | 'posts' | 'reels';
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -186,7 +187,7 @@ export default function ExploreScreen() {
         setJoined((prev) => new Set(prev).add(c.id));
         setWelcome({ id: c.id, name: c.name });
       } catch (e) {
-        Alert.alert(
+        appAlert(
           joined.has(c.id) ? "Couldn't switch community" : "Couldn't join",
           ApiError.isApiError(e) ? e.userMessage : 'Please try again.',
         );
@@ -242,8 +243,8 @@ export default function ExploreScreen() {
       const isBusy = joining === item.id;
       return (
         <View style={[s.row, { borderBottomColor: theme.border }]}>
-          <View style={[s.communityMark, { backgroundColor: theme.primarySurface }]}>
-            <ThemedText style={[s.communityLetter, { color: theme.primary }]}>
+          <View style={[s.communityMark, { backgroundColor: theme.brandSubtle }]}>
+            <ThemedText style={[s.communityLetter, { color: theme.brand }]}>
               {item.name.charAt(0).toUpperCase()}
             </ThemedText>
           </View>
@@ -427,7 +428,7 @@ export default function ExploreScreen() {
               accessibilityRole="button"
               accessibilityLabel="Open Matchmaking"
             >
-              <Ionicons name="heart-outline" size={20} color={theme.primary} />
+              <Ionicons name="heart-outline" size={20} color={theme.brand} />
             </Pressable>
             <Pressable
               onPress={() => router.push('/(app)/businesses' as never)}
@@ -435,7 +436,7 @@ export default function ExploreScreen() {
               accessibilityRole="button"
               accessibilityLabel="Explore businesses"
             >
-              <Ionicons name="storefront-outline" size={20} color={theme.primary} />
+              <Ionicons name="storefront-outline" size={20} color={theme.brand} />
             </Pressable>
           </View>
         </View>
@@ -472,12 +473,12 @@ export default function ExploreScreen() {
                 accessibilityState={{ selected: active }}
               >
                 <ThemedText
-                  style={[s.catLabel, active && { color: theme.primary, fontWeight: '700' }]}
+                  style={[s.catLabel, active && { color: theme.brand, fontWeight: '700' }]}
                   themeColor={active ? undefined : 'textSecondary'}
                 >
                   {c.label}
                 </ThemedText>
-                <View style={[s.catLine, active && { backgroundColor: theme.primary }]} />
+                <View style={[s.catLine, active && { backgroundColor: theme.brand }]} />
               </Pressable>
             );
           })}
@@ -491,7 +492,7 @@ export default function ExploreScreen() {
             setWelcome(null);
             void setActiveCommunity(id)
               .then(() => router.navigate("/(app)/(tabs)" as never))
-              .catch(() => Alert.alert("Couldn't switch community", "Please try again."));
+              .catch(() => appAlert("Couldn't switch community", "Please try again."));
           }}
         />
       </SafeAreaView>

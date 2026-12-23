@@ -84,10 +84,10 @@ export function TargetingEditor({ api, targets, labels, onChange, onLabel }: Pro
                 onPress={() => setPicking(d.key)}
                 accessibilityRole="button"
                 accessibilityLabel={`Add ${d.title.toLowerCase()}`}
-                style={[styles.add, { borderColor: theme.primary }]}
+                style={[styles.add, { borderColor: theme.brand }]}
               >
-                <Ionicons name="add" size={16} color={theme.primary} />
-                <ThemedText style={[styles.addText, { color: theme.primary }]}>Add</ThemedText>
+                <Ionicons name="add" size={16} color={theme.brand} />
+                <ThemedText style={[styles.addText, { color: theme.brand }]}>Add</ThemedText>
               </Pressable>
             </View>
             {rules.length > 0 ? (
@@ -101,7 +101,7 @@ export function TargetingEditor({ api, targets, labels, onChange, onLabel }: Pro
                       style={[
                         styles.rule,
                         {
-                          backgroundColor: excluded ? theme.errorSurface : theme.primarySurface,
+                          backgroundColor: excluded ? theme.errorSurface : theme.brandSubtle,
                         },
                       ]}
                     >

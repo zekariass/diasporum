@@ -658,34 +658,34 @@ export function EventForm({
                 ) : null}
                 <View style={[s.coverChangeBadge, { backgroundColor: theme.background }]}>
                   {picking ? (
-                    <ActivityIndicator size="small" color={theme.primary} />
+                    <ActivityIndicator size="small" color={theme.brand} />
                   ) : (
-                    <Ionicons name="camera-outline" size={17} color={theme.primary} />
+                    <Ionicons name="camera-outline" size={17} color={theme.brand} />
                   )}
-                  <ThemedText style={[s.coverChangeText, { color: theme.primary }]}>
+                  <ThemedText style={[s.coverChangeText, { color: theme.brand }]}>
                     {picking ? "Opening…" : "Change cover"}
                   </ThemedText>
                 </View>
               </>
             ) : picking ? (
               <View style={s.coverInner}>
-                <ActivityIndicator size="small" color={theme.primary} />
+                <ActivityIndicator size="small" color={theme.brand} />
                 <ThemedText style={s.coverPlaceholder} themeColor="textSecondary">
                   Opening your photo library…
                 </ThemedText>
               </View>
             ) : (
               <View style={s.coverEmptyContent}>
-                <View style={[s.coverIcon, { backgroundColor: theme.primarySurface }]}>
-                  <Ionicons name="image-outline" size={26} color={theme.primary} />
+                <View style={[s.coverIcon, { backgroundColor: theme.brandSubtle }]}>
+                  <Ionicons name="image-outline" size={26} color={theme.brand} />
                 </View>
                 <ThemedText style={s.coverTitle}>Add a cover image</ThemedText>
                 <ThemedText style={s.coverSubtitle} themeColor="textSecondary">
                   A 16:9 photo helps your event stand out
                 </ThemedText>
-                <View style={[s.coverAction, { backgroundColor: theme.primarySurface }]}>
-                  <Ionicons name="add" size={16} color={theme.primary} />
-                  <ThemedText style={[s.coverActionText, { color: theme.primary }]}>Choose image</ThemedText>
+                <View style={[s.coverAction, { backgroundColor: theme.brandSubtle }]}>
+                  <Ionicons name="add" size={16} color={theme.brand} />
+                  <ThemedText style={[s.coverActionText, { color: theme.brand }]}>Choose image</ThemedText>
                 </View>
               </View>
             )}
@@ -771,7 +771,7 @@ export function EventForm({
                   ))}
                   {categories.length === 0 && (
                     <View style={s.loadingRow}>
-                      <ActivityIndicator size="small" color={theme.primary} />
+                      <ActivityIndicator size="small" color={theme.brand} />
                       <ThemedText style={s.hint} themeColor="textSecondary">
                         Loading categories…
                       </ThemedText>
@@ -816,7 +816,7 @@ export function EventForm({
                   />
                 ) : (
                   <View style={s.loadingRow}>
-                    <ActivityIndicator size="small" color={theme.primary} />
+                    <ActivityIndicator size="small" color={theme.brand} />
                   </View>
                 )}
                 <FieldError text={errors.audience} />
@@ -837,7 +837,7 @@ export function EventForm({
                     value={state.publicListing}
                     onValueChange={(v) => onChange({ publicListing: v })}
                     accessibilityLabel="Show this event on the Diasporum website"
-                    trackColor={{ true: theme.primary, false: theme.border }}
+                    trackColor={{ true: theme.brand, false: theme.border }}
                     thumbColor={theme.staticWhite}
                   />
                 </View>
@@ -915,7 +915,7 @@ export function EventForm({
                 <Ionicons
                   name={state.hasEnd ? "checkbox" : "square-outline"}
                   size={21}
-                  color={state.hasEnd ? theme.primary : theme.textSecondary}
+                  color={state.hasEnd ? theme.brand : theme.textSecondary}
                 />
                 <View style={s.endToggleCopy}>
                   <ThemedText style={s.checkboxText}>Add an end time</ThemedText>
@@ -987,10 +987,10 @@ export function EventForm({
 
             {startsAt ? (
               <View
-                style={[s.whenSummary, { backgroundColor: theme.primarySurface }]}
+                style={[s.whenSummary, { backgroundColor: theme.brandSubtle }]}
                 accessibilityLabel="When your event happens"
               >
-                <Ionicons name="time-outline" size={18} color={theme.primary} />
+                <Ionicons name="time-outline" size={18} color={theme.brand} />
                 <View style={s.whenSummaryCopy}>
                   <ThemedText style={s.whenSummaryText}>
                     Starts {formatEventDate(startsAt.toISOString(), state.timezone)}
@@ -1108,9 +1108,9 @@ function FormSection({
     >
       <View style={s.sectionHeader}>
         <View
-          style={[s.sectionIcon, { backgroundColor: theme.primarySurface }]}
+          style={[s.sectionIcon, { backgroundColor: theme.brandSubtle }]}
         >
-          <Ionicons name={icon} size={20} color={theme.primary} />
+          <Ionicons name={icon} size={20} color={theme.brand} />
         </View>
         <View style={s.sectionHeaderCopy}>
           <ThemedText style={s.sectionTitle}>{title}</ThemedText>
@@ -1163,14 +1163,14 @@ function Input(props: {
       onChangeText={props.onChangeText}
       placeholder={props.placeholder}
       placeholderTextColor={theme.textSecondary}
-      selectionColor={theme.primary}
+      selectionColor={theme.brand}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       style={[
         s.input,
         {
           color: theme.text,
-          borderColor: props.invalid ? theme.danger : focused ? theme.primary : theme.border,
+          borderColor: props.invalid ? theme.danger : focused ? theme.brand : theme.border,
           backgroundColor: focused ? theme.background : theme.backgroundElement,
         },
         props.multiline && {
@@ -1215,8 +1215,8 @@ function PickerField({
         pressed && s.pressed,
       ]}
     >
-      <View style={[s.pickerIcon, { backgroundColor: theme.primarySurface }]}>
-        <Ionicons name={icon} size={17} color={theme.primary} />
+      <View style={[s.pickerIcon, { backgroundColor: theme.brandSubtle }]}>
+        <Ionicons name={icon} size={17} color={theme.brand} />
       </View>
       <View style={s.pickerCopy}>
         <ThemedText style={s.pickerCaption} themeColor="textSecondary">
@@ -1255,9 +1255,9 @@ function FormChip({
         s.chip,
         {
           backgroundColor: active
-            ? theme.primarySurface
+            ? theme.brandSubtle
             : theme.backgroundElement,
-          borderColor: active ? theme.primary : theme.border,
+          borderColor: active ? theme.brand : theme.border,
         },
         pressed && s.pressed,
       ]}
@@ -1266,10 +1266,10 @@ function FormChip({
         <Ionicons
           name={icon}
           size={15}
-          color={active ? theme.primary : theme.textSecondary}
+          color={active ? theme.brand : theme.textSecondary}
         />
       )}
-      <ThemedText style={[s.chipText, active && { color: theme.primary }]}>
+      <ThemedText style={[s.chipText, active && { color: theme.brand }]}>
         {label}
       </ThemedText>
     </Pressable>

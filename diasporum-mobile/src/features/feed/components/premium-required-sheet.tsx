@@ -4,13 +4,14 @@
  * the member can buy; it is left out when billing has none to quote.
  */
 import React from "react";
-import { Modal, Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Elevation, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
+import { SheetModal } from "@/shared/components/sheet-modal";
 
 const PERKS = [
   "Post to any joined community, or several at once",
@@ -31,7 +32,7 @@ export function PremiumRequiredSheet({ visible, communityName, monthlyPrice, onS
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onDismiss}>
+    <SheetModal visible={visible} transparent animationType="slide" onRequestClose={onDismiss}>
       <View style={[styles.root, { backgroundColor: theme.scrim }]}>
         <Pressable style={styles.flex} onPress={onDismiss} accessibilityLabel="Close" />
         <View
@@ -86,7 +87,7 @@ export function PremiumRequiredSheet({ visible, communityName, monthlyPrice, onS
           </Pressable>
         </View>
       </View>
-    </Modal>
+    </SheetModal>
   );
 }
 

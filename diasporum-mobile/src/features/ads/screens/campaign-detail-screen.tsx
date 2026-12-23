@@ -6,7 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -33,6 +33,7 @@ import { chargeModelLabel, placementLabel } from "../utils/ad-labels";
 import { campaignBudgetMinor, changeLabel, spentFraction } from "../utils/campaign-summary";
 import { CAMPAIGN_STATUS_HINT, campaignActions, canEditCreative } from "../utils/campaign-status";
 import { byCommunity, compact, impressionBars, periodFor, PERIODS, type Period, type PeriodKey } from "../utils/performance";
+import { appAlert } from "@/shared/components/alert-host";
 
 type Action = "submit" | "withdraw" | "pause" | "resume" | "cancel";
 
@@ -111,7 +112,7 @@ export default function CampaignDetailScreen() {
     }
   };
   const confirm = (title: string, message: string, label: string, onYes: () => void) =>
-    Alert.alert(title, message, [
+    appAlert(title, message, [
       { text: "Keep", style: "cancel" },
       { text: label, style: "destructive", onPress: onYes },
     ]);

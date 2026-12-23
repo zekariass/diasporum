@@ -3,7 +3,8 @@
  * from/to the backend SellerProduct/VariantInput shapes, and the variant card.
  */
 import React from "react";
-import { Image, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Image } from "expo-image";
+import { Pressable, ScrollView, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
@@ -47,7 +48,7 @@ export function PhotoStrip({
         <View key={p.key} style={{ width: 84, height: 84, borderRadius: 10, overflow: "hidden",
           backgroundColor: theme.backgroundElement, alignItems: "center", justifyContent: "center" }}>
           {p.uri ? (
-            <Image source={{ uri: p.uri }} style={{ width: 84, height: 84 }} />
+            <Image transition={150} source={{ uri: p.uri }} style={{ width: 84, height: 84 }} />
           ) : (
             <Ionicons name="image-outline" size={22} color={theme.textMuted} />
           )}

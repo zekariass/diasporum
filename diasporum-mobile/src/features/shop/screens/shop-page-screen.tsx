@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Image, Pressable, useWindowDimensions, View } from "react-native";
+import { Image } from "expo-image";
+import { FlatList, Pressable, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -131,8 +132,8 @@ export default function ShopPageScreen() {
               {/* Cover banner */}
               <View style={{ height: COVER_HEIGHT, backgroundColor: theme.backgroundElement }}>
                 {shop.coverUrl ? (
-                  <Image source={{ uri: shop.coverUrl }}
-                    style={{ width: "100%", height: "100%" }} resizeMode="cover" />
+                  <Image transition={150} source={{ uri: shop.coverUrl }}
+                    style={{ width: "100%", height: "100%" }} contentFit="cover" />
                 ) : (
                   <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
                     <Ionicons name="storefront-outline" size={36} color={theme.textMuted} />
@@ -159,12 +160,12 @@ export default function ShopPageScreen() {
                     borderColor: theme.background, overflow: "hidden",
                     backgroundColor: theme.backgroundElement }}>
                     {shop.badge.logoUrl ? (
-                      <Image source={{ uri: shop.badge.logoUrl }}
+                      <Image transition={150} source={{ uri: shop.badge.logoUrl }}
                         style={{ width: LOGO_SIZE, height: LOGO_SIZE }} />
                     ) : (
                       <View style={{ width: LOGO_SIZE, height: LOGO_SIZE,
                         alignItems: "center", justifyContent: "center" }}>
-                        <Ionicons name="storefront" size={28} color={theme.primary} />
+                        <Ionicons name="storefront" size={28} color={theme.brand} />
                       </View>
                     )}
                   </View>
@@ -220,11 +221,11 @@ export default function ShopPageScreen() {
                   accessibilityRole="button"
                   style={({ pressed }) => ({
                     flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
-                    borderWidth: 1, borderColor: theme.primary, borderRadius: 12,
+                    borderWidth: 1, borderColor: theme.brand, borderRadius: 12,
                     paddingVertical: 11, marginTop: 14, opacity: pressed ? 0.8 : 1,
                   })}>
-                  <Ionicons name="chatbubble-ellipses-outline" size={17} color={theme.primary} />
-                  <ThemedText type="smallBold" style={{ color: theme.primary }}>Message shop</ThemedText>
+                  <Ionicons name="chatbubble-ellipses-outline" size={17} color={theme.brand} />
+                  <ThemedText type="smallBold" style={{ color: theme.brand }}>Message shop</ThemedText>
                 </Pressable>
 
                 <View style={{ marginTop: 16, marginHorizontal: -16 }}>

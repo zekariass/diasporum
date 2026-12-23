@@ -10,7 +10,6 @@
 import React, { useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -86,6 +85,7 @@ import {
 } from "../components/voice-recorder";
 import { MAX_TAGS, normalizeTag } from "../utils/hashtags";
 import { confirmCommunityAction } from "@/core/session/community-actions";
+import { appAlert } from "@/shared/components/alert-host";
 
 type ComposerMode = "general" | "poll" | "announcement";
 type OpenSheet = "audience" | "category" | "add" | "tags" | "button" | "link" | null;
@@ -819,7 +819,7 @@ export default function CreatePostScreen() {
       safeBack();
       return;
     }
-    Alert.alert("Discard this post?", "What you've written will be lost.", [
+    appAlert("Discard this post?", "What you've written will be lost.", [
       { text: "Keep editing", style: "cancel" },
       { text: "Discard", style: "destructive", onPress: () => safeBack() },
     ]);

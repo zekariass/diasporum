@@ -20,9 +20,9 @@ function FeatureBullet({ icon, text }: { icon: IconName; text: string }) {
   return (
     <View style={styles.bullet}>
       <View
-        style={[styles.bulletIcon, { backgroundColor: theme.primarySurface }]}
+        style={[styles.bulletIcon, { backgroundColor: theme.brandSubtle }]}
       >
-        <Ionicons name={icon} size={17} color={theme.primary} />
+        <Ionicons name={icon} size={17} color={theme.brand} />
       </View>
       <ThemedText themeColor="textSecondary" style={styles.bulletText}>
         {text}
@@ -64,18 +64,18 @@ export default function DatingIntroScreen() {
               style={[
                 styles.halo,
                 styles.haloOuter,
-                { backgroundColor: theme.primarySurface },
+                { backgroundColor: theme.brandSubtle },
               ]}
             />
             <View
               style={[
                 styles.halo,
                 styles.haloInner,
-                { backgroundColor: theme.primarySurface },
+                { backgroundColor: theme.brandSubtle },
               ]}
             />
             <View
-              style={[styles.heroCircle, { backgroundColor: theme.primary }]}
+              style={[styles.heroCircle, { backgroundColor: theme.brand }]}
             >
               <Ionicons name="heart" size={58} color={StaticColors.white} />
             </View>
@@ -89,7 +89,7 @@ export default function DatingIntroScreen() {
                 },
               ]}
             >
-              <Ionicons name="people" size={20} color={theme.primary} />
+              <Ionicons name="people" size={20} color={theme.brand} />
             </View>
             <View
               style={[
@@ -104,7 +104,7 @@ export default function DatingIntroScreen() {
               <Ionicons
                 name="chatbubble-ellipses"
                 size={18}
-                color={theme.primary}
+                color={theme.brand}
               />
             </View>
           </View>

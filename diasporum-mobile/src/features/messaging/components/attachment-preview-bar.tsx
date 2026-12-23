@@ -1,6 +1,7 @@
 /** M4 — horizontal strip of pending attachments with progress, remove, retry. */
 import React from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Image } from "expo-image";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
@@ -21,7 +22,7 @@ export function AttachmentPreviewBar({ attachments, onRemove, onRetry }: Props) 
       {attachments.map((att) => (
         <View key={att.localId} style={styles.item}>
           {att.purpose === 'MESSAGE_IMAGE'
-            ? <Image source={{ uri: att.uri }} style={styles.thumb} />
+            ? <Image transition={150} source={{ uri: att.uri }} style={styles.thumb} />
             : <View style={[styles.docThumb, { backgroundColor: theme.backgroundElement }]}>
                 <Ionicons name="document-outline" size={28} color={theme.textSecondary} />
                 <ThemedText style={styles.docLabel} numberOfLines={1} themeColor="textSecondary">{att.name.split('.').pop()?.toUpperCase()}</ThemedText>

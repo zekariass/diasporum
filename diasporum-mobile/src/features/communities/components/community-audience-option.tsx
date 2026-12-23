@@ -43,9 +43,9 @@ export function CommunityAudienceOption({
         styles.row,
         {
           backgroundColor: selected
-            ? theme.primarySurface
+            ? theme.brandSubtle
             : theme.background,
-          borderColor: selected ? theme.primary : theme.border,
+          borderColor: selected ? theme.brand : theme.border,
         },
         pressed && !disabled && styles.pressed,
         disabled && styles.disabled,
@@ -69,7 +69,7 @@ export function CommunityAudienceOption({
       </View>
       <View style={styles.texts}>
         <ThemedText
-          style={[styles.label, selected && { color: theme.primary }]}
+          style={[styles.label, selected && { color: theme.brand }]}
         >
           {label}
         </ThemedText>
@@ -95,7 +95,7 @@ export function CommunityAudienceOption({
         style={[
           styles.radio,
           {
-            borderColor: selected ? theme.primary : theme.border,
+            borderColor: selected ? theme.brand : theme.border,
             backgroundColor: selected ? theme.brand : "transparent",
           },
         ]}

@@ -2,7 +2,7 @@
  * FeatureDrawer — LEFT-side drawer for main feature navigation.
  * Slides in/out with an animated panel + fading backdrop (the same recipe as
  * RightDrawerShell and CommunityDrawer). Reachable from every top-level
- * feature screen (NavDrawerButton) and the left edge swipe. The footer is the
+ * feature screen (NavDrawerButton). The footer is the
  * community-switching entry point (opens CommunityDrawer).
  *
  * Menu items are gated by the backend-provided community module snapshot
@@ -35,6 +35,7 @@ import {
   isCommunityModuleEnabled,
 } from "@/core/session/community-capabilities";
 import type { CommunityModuleKey } from "@/features/communities/types/community-types";
+import { isReduceMotionOn, motionDuration } from "@/hooks/use-reduce-motion";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -180,13 +181,13 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
       setMounted(true);
       Animated.timing(slide, {
         toValue: 0,
-        duration: 260,
+        duration: motionDuration(260, isReduceMotionOn()),
         useNativeDriver: true,
       }).start();
     } else {
       Animated.timing(slide, {
         toValue: -PANEL_WIDTH,
-        duration: 220,
+        duration: motionDuration(220, isReduceMotionOn()),
         useNativeDriver: true,
       }).start(() => setMounted(false));
     }
@@ -288,7 +289,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
             <View
               style={[
                 styles.avatar,
-                { backgroundColor: theme.primarySurface },
+                { backgroundColor: theme.brandSubtle },
               ]}
             >
               <ThemedText
@@ -365,7 +366,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
                         style={({ pressed }) => [
                           styles.item,
                           active && {
-                            backgroundColor: theme.primarySurface,
+                            backgroundColor: theme.brandSubtle,
                           },
                           pressed && !active && styles.itemPressed,
                         ]}
@@ -429,7 +430,7 @@ export function FeatureDrawer({ visible, onClose, onSwitchCommunity }: Props) {
             <View
               style={[
                 styles.itemIcon,
-                { backgroundColor: theme.primarySurface },
+                { backgroundColor: theme.brandSubtle },
               ]}
             >
               <Ionicons

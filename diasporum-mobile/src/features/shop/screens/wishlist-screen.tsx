@@ -94,7 +94,7 @@ export default function WishlistScreen() {
             columnWrapperStyle={{ gap: 12 }}
             contentContainerStyle={{ padding: 16, gap: 12 }}
             refreshControl={<RefreshControl refreshing={refreshing}
-              onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.primary} />}
+              onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.brand} />}
             renderItem={({ item }) => (
               <ShopProductCard product={item} width={cardWidth}
                 onPress={() => router.push(`/(app)/shop/product/${item.id}?market=${market.countryId}` as never)}

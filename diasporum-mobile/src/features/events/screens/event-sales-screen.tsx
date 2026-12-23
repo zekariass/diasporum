@@ -17,7 +17,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Pressable,
   RefreshControl,
@@ -79,6 +78,7 @@ import {
   salesMoney,
   sortRefunds,
 } from "../utils/ticket-sales";
+import { appAlert } from "@/shared/components/alert-host";
 
 type Tab = "overview" | "orders" | "refunds" | "payouts";
 const TABS: { key: Tab; label: string }[] = [
@@ -260,7 +260,7 @@ export default function EventSalesScreen() {
       setRefunds((prev) => prev.map((x) => (x.id === r.id ? next : x)));
       void load();
     } catch (err) {
-      Alert.alert("Couldn't approve", salesErrorMessage(err));
+      appAlert("Couldn't approve", salesErrorMessage(err));
     } finally {
       setBusy(null);
     }
@@ -295,7 +295,7 @@ export default function EventSalesScreen() {
     } as never);
   const requestPayout = () => {
     if (!summary || !account) return;
-    Alert.alert(
+    appAlert(
       "Request payout?",
       `${money(summary.payout.availableBalance, currency)} will be sent to ${payoutAccountLabel(account)} once Diasporum approves it.`,
       [
@@ -310,7 +310,7 @@ export default function EventSalesScreen() {
               setPayouts((prev) => [p, ...prev.filter((x) => x.id !== p.id)]);
               void load();
             } catch (err) {
-              Alert.alert("Couldn't request payout", salesErrorMessage(err));
+              appAlert("Couldn't request payout", salesErrorMessage(err));
             } finally {
               setBusy(null);
             }
@@ -375,7 +375,7 @@ export default function EventSalesScreen() {
             >
               <View style={styles.tabLabelRow}>
                 <ThemedText
-                  style={[styles.tabLabel, active && { color: theme.primary, fontWeight: "700" }]}
+                  style={[styles.tabLabel, active && { color: theme.brand, fontWeight: "700" }]}
                   themeColor={active ? undefined : "textSecondary"}
                 >
                   {t.label}
@@ -386,7 +386,7 @@ export default function EventSalesScreen() {
                   </View>
                 ) : null}
               </View>
-              <View style={[styles.tabLine, active && { backgroundColor: theme.primary }]} />
+              <View style={[styles.tabLine, active && { backgroundColor: theme.brand }]} />
             </Pressable>
           );
         })}
@@ -506,7 +506,7 @@ export default function EventSalesScreen() {
         <Card title="Payout">
           <ThemedText style={styles.cardText}>{payoutStatusLine(summary.payout, currency)}</ThemedText>
           <Pressable onPress={() => setTab("payouts")} accessibilityRole="button" style={styles.linkBtn}>
-            <ThemedText style={[styles.link, { color: theme.primary }]}>Go to payouts</ThemedText>
+            <ThemedText style={[styles.link, { color: theme.brand }]}>Go to payouts</ThemedText>
           </Pressable>
         </Card>
       </ScrollView>
@@ -654,8 +654,8 @@ export default function EventSalesScreen() {
                       style={[
                         styles.accountChip,
                         {
-                          borderColor: a.id === account?.id ? theme.primary : theme.border,
-                          backgroundColor: a.id === account?.id ? theme.primarySurface : theme.background,
+                          borderColor: a.id === account?.id ? theme.brand : theme.border,
+                          backgroundColor: a.id === account?.id ? theme.brandSubtle : theme.background,
                         },
                       ]}
                       accessibilityRole="button"
@@ -704,7 +704,7 @@ export default function EventSalesScreen() {
                 </ThemedText>
               ) : null}
               <Pressable onPress={openAccounts} accessibilityRole="button" style={styles.linkBtn}>
-                <ThemedText style={[styles.link, { color: theme.primary }]}>
+                <ThemedText style={[styles.link, { color: theme.brand }]}>
                   {accounts.length ? "Manage payout accounts" : "Add payout account"}
                 </ThemedText>
               </Pressable>
@@ -842,7 +842,7 @@ function TicketTypeRow({ row, currency }: { row: TypeRow; currency: string | nul
         </ThemedText>
       </View>
       <View style={[styles.meter, { backgroundColor: theme.backgroundSelected }]}>
-        <View style={[styles.meterFill, { width: `${Math.round(pct * 100)}%`, backgroundColor: theme.primary }]} />
+        <View style={[styles.meterFill, { width: `${Math.round(pct * 100)}%`, backgroundColor: theme.brand }]} />
       </View>
       <ThemedText style={styles.rowSub} themeColor="textSecondary">
         {row.sold} of {row.total} sold · {row.left} left{row.active ? "" : " · paused"}

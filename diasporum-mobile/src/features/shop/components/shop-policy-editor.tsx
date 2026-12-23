@@ -5,7 +5,7 @@
  * a link only (one editor per type).
  */
 import React, { useState } from "react";
-import { Alert, Pressable, TextInput, View } from "react-native";
+import { Pressable, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
@@ -13,6 +13,7 @@ import { PrimaryButton } from "@/shared/components/primary-button";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
 import type { PolicyView } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 /** Mirrors SellerService.POLICY_TYPES (RETURNS handled by the shipping screen). */
 export const EDITABLE_POLICY_TYPES: readonly { type: string; label: string; hint: string }[] = [
@@ -52,7 +53,7 @@ export function ShopPolicyEditor({
       await onSave(editing, draft.trim());
       setEditing(null);
     } catch (cause) {
-      Alert.alert("Could not publish policy", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      appAlert("Could not publish policy", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
     } finally {
       setSaving(false);
     }
@@ -88,7 +89,7 @@ export function ShopPolicyEditor({
                   {current ? `Version ${current.versionNumber} · ${current.text}` : "Not set (optional)"}
                 </ThemedText>
               </View>
-              <Ionicons name={isEditing ? "chevron-up" : "create-outline"} size={18} color={theme.primary} />
+              <Ionicons name={isEditing ? "chevron-up" : "create-outline"} size={18} color={theme.brand} />
             </Pressable>
             {isEditing ? (
               <View style={{ gap: 8 }}>

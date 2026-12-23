@@ -6,7 +6,7 @@
  */
 import { AccentColors, type ThemeTokens, whiteAlpha, blackAlpha } from '@/constants/theme';
 import React, { useState } from "react";
-import { ActivityIndicator, Modal, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -31,6 +31,7 @@ import { useThemedStyles } from '@/hooks/use-themed-styles';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { SelectedImage } from "../types/directory-types";
 import { COVER_ASPECT } from "../utils/directory-format";
+import { SheetModal } from "@/shared/components/sheet-modal";
 
 const MAX_ZOOM = 5;
 const OUTPUT_WIDTH = 1600;
@@ -94,11 +95,11 @@ export function BannerCropModal({
 }) {
   const styles = useThemedStyles(createStyles);
   return (
-    <Modal visible={Boolean(source)} animationType="slide" onRequestClose={onCancel} statusBarTranslucent>
+    <SheetModal visible={Boolean(source)} animationType="slide" onRequestClose={onCancel} statusBarTranslucent>
       <GestureHandlerRootView style={styles.root}>
         {source ? <Cropper key={source.uri} source={source} onCancel={onCancel} onConfirm={onConfirm} /> : null}
       </GestureHandlerRootView>
-    </Modal>
+    </SheetModal>
   );
 }
 

@@ -5,7 +5,7 @@
  * Route: /(app)/community/[id]
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Pressable, Share, StyleSheet, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, Share, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -40,6 +40,7 @@ import { useCommunityPosts } from "../hooks/use-community-posts";
 import { createCommunityApi } from "../services/community-api";
 import { membersLabel, routeLabel, summaryLine } from "../utils/community-format";
 import { CommunityAvatar } from "@/features/communities/components/community-avatar";
+import { appAlert } from "@/shared/components/alert-host";
 
 type Tab = "POSTS" | "EVENTS" | "MEMBERS" | "ABOUT";
 const TABS: { key: Tab; label: string }[] = [
@@ -114,7 +115,7 @@ export default function CommunityScreen() {
       try {
         await work();
       } catch (e) {
-        Alert.alert(failure, ApiError.isApiError(e) ? e.userMessage : "Please try again.");
+        appAlert(failure, ApiError.isApiError(e) ? e.userMessage : "Please try again.");
       } finally {
         setBusy(false);
       }

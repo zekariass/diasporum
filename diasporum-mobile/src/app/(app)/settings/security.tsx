@@ -4,7 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, ScrollView, StyleSheet, View } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -30,6 +30,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import type { ThemeTokens } from '@/constants/theme';
 import { TextStyles } from '@/shared/theme/text-styles';
+import { appAlert } from "@/shared/components/alert-host";
 
 export default function SecurityScreen() {
   const styles = useThemedStyles(createStyles);
@@ -89,7 +90,7 @@ export default function SecurityScreen() {
   };
 
   const unlink = (id: string) =>
-    Alert.alert('Unlink sign-in method', 'Remove this linked identity?', [
+    appAlert('Unlink sign-in method', 'Remove this linked identity?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Unlink', style: 'destructive',
@@ -108,7 +109,7 @@ export default function SecurityScreen() {
     ]);
 
   const revoke = (s: SessionView) =>
-    Alert.alert('Revoke session', `Sign out ${s.deviceName ?? s.clientType}?`, [
+    appAlert('Revoke session', `Sign out ${s.deviceName ?? s.clientType}?`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Revoke', style: 'destructive',

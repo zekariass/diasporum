@@ -91,7 +91,7 @@ export default function LoginScreen() {
           accessibilityRole="link"
           hitSlop={8}
           style={styles.forgot}>
-          <ThemedText style={[styles.forgotText, { color: theme.primary }]}>
+          <ThemedText style={[styles.forgotText, { color: theme.brand }]}>
             Forgot password?
           </ThemedText>
         </Pressable>

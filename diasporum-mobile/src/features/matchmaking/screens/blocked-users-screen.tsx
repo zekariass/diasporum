@@ -67,7 +67,7 @@ export default function BlockedUsersScreen() {
       <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
         <ScreenHeader title="Blocked members" />
       {users === null && !error ? (
-        <ActivityIndicator style={styles.loader} color={theme.primary} />
+        <ActivityIndicator style={styles.loader} color={theme.brand} />
       ) : error && users === null ? (
         <ErrorState message={error} onRetry={() => void load()} />
       ) : !users?.length ? (
@@ -90,9 +90,9 @@ export default function BlockedUsersScreen() {
               ]}
             >
               <View
-                style={[styles.avatar, { backgroundColor: theme.primarySurface }]}
+                style={[styles.avatar, { backgroundColor: theme.brandSubtle }]}
               >
-                <Ionicons name="person" size={20} color={theme.primary} />
+                <Ionicons name="person" size={20} color={theme.brand} />
               </View>
               <View style={styles.rowBody}>
                 <ThemedText type="subtitle">
@@ -116,9 +116,9 @@ export default function BlockedUsersScreen() {
                 ]}
               >
                 {busyId === user.id ? (
-                  <ActivityIndicator size="small" color={theme.primary} />
+                  <ActivityIndicator size="small" color={theme.brand} />
                 ) : (
-                  <ThemedText style={{ color: theme.primary, fontWeight: "700" }}>
+                  <ThemedText style={{ color: theme.brand, fontWeight: "700" }}>
                     Unblock
                   </ThemedText>
                 )}

@@ -277,10 +277,10 @@ function DetailSection({
         <View
           style={[
             styles.detailSectionIcon,
-            { backgroundColor: theme.primarySurface },
+            { backgroundColor: theme.brandSubtle },
           ]}
         >
-          <Ionicons name={icon} size={18} color={theme.primary} />
+          <Ionicons name={icon} size={18} color={theme.brand} />
         </View>
         <ThemedText style={styles.detailSectionTitle}>{title}</ThemedText>
       </View>
@@ -437,7 +437,7 @@ export function ProfileDetails({
                 key={`${fact.icon}-${fact.value}`}
                 style={[styles.factTag, { backgroundColor: theme.background }]}
               >
-                <Ionicons name={fact.icon} size={15} color={theme.primary} />
+                <Ionicons name={fact.icon} size={15} color={theme.brand} />
                 <ThemedText type="small" style={styles.factText}>
                   {fact.value}
                 </ThemedText>
@@ -463,10 +463,10 @@ export function ProfileDetails({
                   key={interest}
                   style={[
                     styles.tag,
-                    { backgroundColor: theme.primarySurface },
+                    { backgroundColor: theme.brandSubtle },
                   ]}
                 >
-                  <ThemedText type="small" style={{ color: theme.primary }}>
+                  <ThemedText type="small" style={{ color: theme.brand }}>
                     {interest}
                   </ThemedText>
                 </View>

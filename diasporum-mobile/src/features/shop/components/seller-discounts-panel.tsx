@@ -4,7 +4,7 @@
  * currency, no value for FREE_SHIPPING, and an explicit start/end window.
  */
 import React, { useState } from "react";
-import { Alert, View } from "react-native";
+import { View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { PrimaryButton } from "@/shared/components/primary-button";
@@ -24,6 +24,7 @@ import {
   emptyDiscountDraft,
   type DiscountDraft,
 } from "../utils/discount-form";
+import { appAlert } from "@/shared/components/alert-host";
 
 export function SellerDiscountsPanel({
   api,
@@ -53,7 +54,7 @@ export function SellerDiscountsPanel({
   const create = async () => {
     const built = buildDiscountInput(draft);
     if ("error" in built) {
-      Alert.alert("Check the discount code", built.error);
+      appAlert("Check the discount code", built.error);
       return;
     }
     setSaving(true);
@@ -62,7 +63,7 @@ export function SellerDiscountsPanel({
       setDraft(emptyDiscountDraft(draft.currency));
       onChange(await api.discounts(shopId));
     } catch (cause) {
-      Alert.alert("Could not create code", shopActionErrorMessage(cause, "Try again."));
+      appAlert("Could not create code", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setSaving(false);
     }
@@ -160,7 +161,7 @@ export function SellerDiscountsPanel({
               onPress={() => void api
                 .setDiscountStatus(shopId, d.id, d.status === "ACTIVE" ? "PAUSED" : "ACTIVE")
                 .then(() => api.discounts(shopId)).then(onChange)
-                .catch((cause: unknown) => Alert.alert("Could not update",
+                .catch((cause: unknown) => appAlert("Could not update",
                   shopActionErrorMessage(cause, "Try again.")))} />
           ) : null}
         </View>

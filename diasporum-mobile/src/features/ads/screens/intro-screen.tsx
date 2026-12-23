@@ -34,13 +34,13 @@ export default function AdsIntroScreen() {
   };
   return (
     <AdsShell title="Ad Manager">
-      <View style={[styles.hero, { backgroundColor: theme.primarySurface, borderColor: theme.border }]}
+      <View style={[styles.hero, { backgroundColor: theme.brandSubtle, borderColor: theme.border }]}
       >
         <View style={styles.artwork}>
-          <View style={[styles.blob, styles.blobOne, { backgroundColor: theme.primarySurface }]} />
-          <View style={[styles.blob, styles.blobTwo, { backgroundColor: theme.primarySurface }]} />
-          <View style={[styles.iconDisc, { backgroundColor: theme.primary }]}>
-            <Ionicons name="megaphone" size={54} color={theme.onPrimary} />
+          <View style={[styles.blob, styles.blobOne, { backgroundColor: theme.brandSubtle }]} />
+          <View style={[styles.blob, styles.blobTwo, { backgroundColor: theme.brandSubtle }]} />
+          <View style={[styles.iconDisc, { backgroundColor: theme.brand }]}>
+            <Ionicons name="megaphone" size={54} color={theme.textOnBrand} />
           </View>
         </View>
         <ThemedText style={TextStyles.title}>Reach the right diaspora audience</ThemedText>
@@ -51,7 +51,7 @@ export default function AdsIntroScreen() {
       <View style={styles.points}>
         {POINTS.map((point) => (
           <View key={point} style={styles.pointRow}>
-            <View style={[styles.dot, { backgroundColor: theme.primary }]} />
+            <View style={[styles.dot, { backgroundColor: theme.brand }]} />
             <ThemedText style={[TextStyles.body, styles.flex]}>{point}</ThemedText>
           </View>
         ))}

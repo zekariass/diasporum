@@ -34,9 +34,9 @@ function Avatar({ name, business }: { name: string; business: boolean }) {
   const theme = useTheme();
   const initial = (name || "?").trim().charAt(0).toUpperCase();
   return (
-    <View style={[styles.avatar, { backgroundColor: business ? theme.primarySurface : theme.backgroundElement }]}>
+    <View style={[styles.avatar, { backgroundColor: business ? theme.brandSubtle : theme.backgroundElement }]}>
       {business ? (
-        <Ionicons name="storefront-outline" size={20} color={theme.primary} />
+        <Ionicons name="storefront-outline" size={20} color={theme.brand} />
       ) : (
         <ThemedText style={[styles.avatarText, { color: theme.textSecondary }]}>
           {initial}
@@ -83,7 +83,7 @@ function ConversationRow({ item }: { item: ConversationView }) {
             {label}
           </ThemedText>
           {item.unreadCount > 0 && (
-            <View style={[styles.badge, { backgroundColor: theme.primary }]}>
+            <View style={[styles.badge, { backgroundColor: theme.brand }]}>
               <ThemedText style={styles.badgeText}>
                 {item.unreadCount > 99 ? "99+" : item.unreadCount}
               </ThemedText>
@@ -115,7 +115,7 @@ function RequestRow({ item, acting, onRespond }: {
         )}
         <View style={styles.requestActions}>
           <Pressable
-            style={[styles.requestBtn, { backgroundColor: theme.primary }]}
+            style={[styles.requestBtn, { backgroundColor: theme.brand }]}
             onPress={() => onRespond(true)}
             disabled={acting}
             accessibilityRole="button"
@@ -151,14 +151,11 @@ export default function ShopInboxScreen() {
 
   return (
     <ThemedView style={styles.root}>
-      <SafeAreaView style={styles.safeArea} edges={["top"]}>
-        <View style={styles.header}>
-          <ThemedText style={styles.title}>Inbox</ThemedText>
-        </View>
+      <SafeAreaView style={styles.safeArea} edges={[]}>
 
         {loading && items.length === 0 ? (
           <View style={styles.center}>
-            <ActivityIndicator color={theme.primary} />
+            <ActivityIndicator color={theme.brand} />
           </View>
         ) : error && items.length === 0 ? (
           <View style={styles.center}>
@@ -167,7 +164,7 @@ export default function ShopInboxScreen() {
               {error}
             </ThemedText>
             <Pressable
-              style={[styles.retryBtn, { backgroundColor: theme.primary }]}
+              style={[styles.retryBtn, { backgroundColor: theme.brand }]}
               onPress={refresh}
               accessibilityRole="button"
             >
@@ -181,7 +178,7 @@ export default function ShopInboxScreen() {
             renderItem={({ item }) => <ConversationRow item={item} />}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={refresh}
-                tintColor={theme.primary} />
+                tintColor={theme.brand} />
             }
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
@@ -233,8 +230,6 @@ export default function ShopInboxScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
-  header: { paddingHorizontal: Spacing.four, paddingVertical: Spacing.three },
-  title: { fontSize: 24, fontWeight: "700" },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: Spacing.three, paddingHorizontal: Spacing.five },
   errorText: { textAlign: "center", fontSize: 14, lineHeight: 20 },
   retryBtn: { paddingHorizontal: Spacing.five, paddingVertical: 10, borderRadius: BorderRadius.full },

@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '@/hooks/use-theme';
 import { ThemedText } from '@/components/themed-text';
+import { t } from "@/core/i18n";
 
 interface LoadingScreenProps {
   message?: string;
@@ -24,11 +25,11 @@ export function LoadingScreen({ message }: LoadingScreenProps) {
         },
       ]}
       accessibilityRole="progressbar"
-      accessibilityLabel={message ?? 'Loading'}>
+      accessibilityLabel={message ?? t('common.loading')}>
       <ActivityIndicator
         size="large"
         color={theme.text}
-        accessibilityLabel="Loading indicator"
+        accessibilityLabel={t("common.loadingIndicator")}
       />
       {message ? (
         <ThemedText style={styles.message} themeColor="textSecondary">

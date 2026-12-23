@@ -210,9 +210,9 @@ export default function CheckoutScreen() {
                         style={[
                           styles.method,
                           {
-                            borderColor: method === m ? theme.primary : theme.border,
+                            borderColor: method === m ? theme.brand : theme.border,
                             backgroundColor:
-                              method === m ? theme.primarySurface : "transparent",
+                              method === m ? theme.brandSubtle : "transparent",
                           },
                         ]}
                       >

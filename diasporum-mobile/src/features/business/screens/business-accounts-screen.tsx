@@ -1,6 +1,5 @@
 import React, { useCallback, useState } from "react";
 import {
-  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -29,6 +28,7 @@ import type {
   BusinessAccount,
   BusinessInvitation,
 } from "../types/business-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 const LAST_WORKSPACE_KEY = "diasporum.lastBusinessWorkspaceId";
 
@@ -113,7 +113,7 @@ export default function BusinessAccountsScreen() {
         await load();
       }
     } catch (cause) {
-      Alert.alert(
+      appAlert(
         "Invitation",
         ApiError.isApiError(cause)
           ? cause.userMessage

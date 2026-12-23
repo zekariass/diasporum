@@ -52,7 +52,7 @@ export function BusinessBranchCard({
         styles.card,
         {
           backgroundColor: theme.elevated,
-          borderColor: selected ? theme.primary : theme.border,
+          borderColor: selected ? theme.brand : theme.border,
           borderWidth: selected ? 1.5 : 1,
         },
         cardShadow,
@@ -64,12 +64,12 @@ export function BusinessBranchCard({
           {branch.locationName ?? branch.address.city ?? "Main branch"}
         </ThemedText>
         {branch.primary ? (
-          <View style={[styles.primaryBadge, { backgroundColor: theme.primarySurface }]}>
-            <ThemedText style={[styles.primaryText, { color: theme.primary }]}>Primary</ThemedText>
+          <View style={[styles.primaryBadge, { backgroundColor: theme.brandSubtle }]}>
+            <ThemedText style={[styles.primaryText, { color: theme.brand }]}>Primary</ThemedText>
           </View>
         ) : null}
         {selected ? (
-          <Ionicons name="checkmark-circle" size={17} color={theme.primary} />
+          <Ionicons name="checkmark-circle" size={17} color={theme.brand} />
         ) : null}
       </View>
 
@@ -118,8 +118,8 @@ export function BusinessBranchCard({
             hitSlop={8}
             style={({ pressed }) => [styles.action, { borderColor: theme.border }, pressed && styles.pressed]}
           >
-            <Ionicons name="call-outline" size={15} color={theme.primary} />
-            <ThemedText style={[styles.actionText, { color: theme.primary }]}>{branch.phone}</ThemedText>
+            <Ionicons name="call-outline" size={15} color={theme.brand} />
+            <ThemedText style={[styles.actionText, { color: theme.brand }]}>{branch.phone}</ThemedText>
           </Pressable>
         ) : null}
         <Pressable
@@ -132,8 +132,8 @@ export function BusinessBranchCard({
           hitSlop={8}
           style={({ pressed }) => [styles.action, { borderColor: theme.border }, pressed && styles.pressed]}
         >
-          <Ionicons name="navigate-outline" size={15} color={theme.primary} />
-          <ThemedText style={[styles.actionText, { color: theme.primary }]}>Directions</ThemedText>
+          <Ionicons name="navigate-outline" size={15} color={theme.brand} />
+          <ThemedText style={[styles.actionText, { color: theme.brand }]}>Directions</ThemedText>
         </Pressable>
       </View>
     </Pressable>

@@ -18,20 +18,5 @@ export const Fonts = {
 } as const;
 
 
-/**
- * @deprecated Use `Spacing` from `@/shared/theme/spacing` — this copy
- * disagrees on `six` (64 here, 48 there). Kept until callers migrate.
- */
-export const Spacing = {
-  half: 2,
-  one: 4,
-  two: 8,
-  three: 16,
-  four: 24,
-  five: 32,
-  six: 64,
-} as const;
-
-
 export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;
 export const MaxContentWidth = 800;

@@ -61,7 +61,7 @@ export function BusinessRatingSummary({
       </View>
       <View style={styles.bars}>
         {!summary ? (
-          <ActivityIndicator size="small" color={theme.primary} />
+          <ActivityIndicator size="small" color={theme.brand} />
         ) : (
           [5, 4, 3, 2, 1].map((star) => {
             const n = summary.distribution?.[String(star)] ?? 0;
@@ -74,7 +74,7 @@ export function BusinessRatingSummary({
                     style={[
                       styles.fill,
                       {
-                        backgroundColor: theme.primary,
+                        backgroundColor: theme.brand,
                         width: `${share * 100}%` as never,
                       },
                     ]}

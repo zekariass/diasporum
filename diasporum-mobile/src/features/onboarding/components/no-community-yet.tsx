@@ -76,7 +76,7 @@ export function NoCommunityYet({ onStarted, onEditDetails }: { onStarted: () => 
         />
         <CommunitySearchField value={query} onChange={setQuery} />
         {items === null && !error ? (
-          <ActivityIndicator color={theme.primary} />
+          <ActivityIndicator color={theme.brand} />
         ) : (
           <>
             <CommunityChoiceList

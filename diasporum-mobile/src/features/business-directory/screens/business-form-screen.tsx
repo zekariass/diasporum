@@ -635,13 +635,13 @@ function AudienceOption({
       style={({ pressed }) => [
         styles.audience,
         {
-          borderColor: selected ? theme.primary : theme.border,
-          backgroundColor: selected ? theme.primarySurface : theme.background,
+          borderColor: selected ? theme.brand : theme.border,
+          backgroundColor: selected ? theme.brandSubtle : theme.background,
         },
         pressed && styles.pressed,
       ]}
     >
-      <Ionicons name={icon} size={20} color={selected ? theme.primary : theme.textSecondary} />
+      <Ionicons name={icon} size={20} color={selected ? theme.brand : theme.textSecondary} />
       <View style={styles.flex}>
         <ThemedText type="smallBold">{title}</ThemedText>
         <ThemedText style={styles.hint} themeColor="textSecondary">
@@ -651,7 +651,7 @@ function AudienceOption({
       <Ionicons
         name={selected ? "radio-button-on" : "radio-button-off"}
         size={20}
-        color={selected ? theme.primary : theme.textMuted}
+        color={selected ? theme.brand : theme.textMuted}
       />
     </Pressable>
   );

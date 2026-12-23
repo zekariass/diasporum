@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, ViewStyle } from 'react
 
 import { useTheme } from '@/hooks/use-theme';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
+import { Fonts } from "@/constants/theme";
 
 interface PrimaryButtonProps {
   label: string;
@@ -72,5 +73,5 @@ const styles = StyleSheet.create({
   },
   pressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },
   disabled: { opacity: 0.55 },
-  label: { fontSize: 16, fontWeight: '600', letterSpacing: 0.2 },
+  label: { fontSize: 16, fontFamily: Fonts.semiBold, letterSpacing: 0.2 },
 });

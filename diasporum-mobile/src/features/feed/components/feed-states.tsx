@@ -2,38 +2,20 @@
  * Feed states — FeedSkeleton (animated loading placeholders), FeedError and
  * FeedEmpty.
  */
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { Animated, Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { usePulse } from "@/shared/components/screen-states";
 import { StaticColors } from '@/constants/theme';
 
 export function FeedSkeleton() {
   const theme = useTheme();
   const bg = { backgroundColor: theme.backgroundElement };
-  const [pulse] = useState(() => new Animated.Value(1));
-
-  useEffect(() => {
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, {
-          toValue: 0.45,
-          duration: 650,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulse, {
-          toValue: 1,
-          duration: 650,
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    animation.start();
-    return () => animation.stop();
-  }, [pulse]);
+  const pulse = usePulse();
 
   return (
     <Animated.View
@@ -77,12 +59,12 @@ export function FeedError({
   return (
     <View style={styles.empty}>
       <View
-        style={[styles.emptyIcon, { backgroundColor: theme.primarySurface }]}
+        style={[styles.emptyIcon, { backgroundColor: theme.brandSubtle }]}
       >
         <Ionicons
           name="cloud-offline-outline"
           size={28}
-          color={theme.primary}
+          color={theme.brand}
         />
       </View>
       <ThemedText style={styles.emptyTitle}>Couldn&apos;t load the feed</ThemedText>
@@ -91,7 +73,7 @@ export function FeedError({
       </ThemedText>
       <Pressable
         onPress={onRetry}
-        style={[styles.emptyBtn, { backgroundColor: theme.primary }]}
+        style={[styles.emptyBtn, { backgroundColor: theme.brand }]}
         accessibilityRole="button"
         accessibilityLabel="Retry loading the feed"
       >
@@ -128,11 +110,11 @@ export function FeedEmpty({
     const help = kind === "help";
     return (
       <View style={styles.empty}>
-        <View style={[styles.emptyIcon, { backgroundColor: theme.primarySurface }]}>
+        <View style={[styles.emptyIcon, { backgroundColor: theme.brandSubtle }]}>
           <Ionicons
             name={help ? "hand-left-outline" : "stats-chart-outline"}
             size={28}
-            color={theme.primary}
+            color={theme.brand}
           />
         </View>
         <ThemedText style={styles.emptyTitle}>
@@ -146,7 +128,7 @@ export function FeedEmpty({
         {onCreateKind ? (
           <Pressable
             onPress={onCreateKind}
-            style={[styles.emptyBtn, { backgroundColor: theme.primary }]}
+            style={[styles.emptyBtn, { backgroundColor: theme.brand }]}
             accessibilityRole="button"
           >
             <ThemedText style={[styles.emptyBtnText, { color: theme.textOnBrand }]}>
@@ -160,8 +142,8 @@ export function FeedEmpty({
   if (following) {
     return (
       <View style={styles.empty}>
-        <View style={[styles.emptyIcon, { backgroundColor: theme.primarySurface }]}>
-          <Ionicons name="people-outline" size={28} color={theme.primary} />
+        <View style={[styles.emptyIcon, { backgroundColor: theme.brandSubtle }]}>
+          <Ionicons name="people-outline" size={28} color={theme.brand} />
         </View>
         <ThemedText style={styles.emptyTitle}>No posts from people you follow</ThemedText>
         <ThemedText style={styles.emptyBody} themeColor="textSecondary">
@@ -169,7 +151,7 @@ export function FeedEmpty({
         </ThemedText>
         <Pressable
           onPress={onFindPeople}
-          style={[styles.emptyBtn, { backgroundColor: theme.primary }]}
+          style={[styles.emptyBtn, { backgroundColor: theme.brand }]}
           accessibilityRole="button"
         >
           <ThemedText style={[styles.emptyBtnText, { color: theme.textOnBrand }]}>
@@ -182,9 +164,9 @@ export function FeedEmpty({
   return (
     <View style={styles.empty}>
       <View
-        style={[styles.emptyIcon, { backgroundColor: theme.primarySurface }]}
+        style={[styles.emptyIcon, { backgroundColor: theme.brandSubtle }]}
       >
-        <Ionicons name="chatbubbles-outline" size={28} color={theme.primary} />
+        <Ionicons name="chatbubbles-outline" size={28} color={theme.brand} />
       </View>
       <ThemedText style={styles.emptyTitle}>
         {filtered ? "Nothing in this category yet" : "No posts yet"}
@@ -196,7 +178,7 @@ export function FeedEmpty({
       </ThemedText>
       <Pressable
         onPress={filtered ? onClear : onCreate}
-        style={[styles.emptyBtn, { backgroundColor: theme.primary }]}
+        style={[styles.emptyBtn, { backgroundColor: theme.brand }]}
         accessibilityRole="button"
       >
         <ThemedText style={[styles.emptyBtnText, { color: theme.textOnBrand }]}>

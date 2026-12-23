@@ -11,12 +11,16 @@ import {
 } from '@expo-google-fonts/inter';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
+import { AlertHost } from '@/shared/components/alert-host';
+import { applyLayoutDirection } from '@/core/i18n';
 import { AuthProvider } from '@/core/auth/auth-provider';
 import { SessionProvider } from '@/core/session/session-provider';
 import { buildNavigationTheme } from '@/core/navigation/navigation-theme';
 import { ThemeProvider, useThemePreference } from '@/shared/theme/theme-provider';
 
 SplashScreen.preventAutoHideAsync();
+// English-only for now: keeps an RTL-language phone from mirroring English UI.
+applyLayoutDirection();
 
 function ThemedNavigation() {
   const { scheme, tokens } = useThemePreference();
@@ -34,6 +38,8 @@ function ThemedNavigation() {
               headerTintColor: tokens.textPrimary,
             }}
           />
+          {/* Themed replacement for the native alert dialog (appAlert). */}
+          <AlertHost />
           {/* After the navigator, so its light status bar wins while it is up. */}
           <AnimatedSplashOverlay />
         </SessionProvider>

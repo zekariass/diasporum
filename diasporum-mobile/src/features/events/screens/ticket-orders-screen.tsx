@@ -144,7 +144,7 @@ export default function TicketOrdersScreen() {
                   {error}
                 </ThemedText>
                 <Pressable onPress={() => void load()} accessibilityRole="button" accessibilityLabel="Try again" style={s.retryBtn}>
-                  <ThemedText style={[s.retry, { color: theme.primary }]}>Try again</ThemedText>
+                  <ThemedText style={[s.retry, { color: theme.brand }]}>Try again</ThemedText>
                 </Pressable>
               </View>
             ) : undefined

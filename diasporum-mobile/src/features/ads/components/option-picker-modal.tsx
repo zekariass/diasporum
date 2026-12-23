@@ -8,7 +8,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
-  Modal,
   Pressable,
   StyleSheet,
   TextInput,
@@ -21,6 +20,7 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { PickOption } from "../types/advertiser-types";
+import { SheetModal } from "@/shared/components/sheet-modal";
 
 interface Props {
   visible: boolean;
@@ -80,7 +80,7 @@ export function OptionPickerModal({
   }, [options, search, serverSearch]);
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <SheetModal visible={visible} animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={[styles.root, { backgroundColor: theme.background }]}>
         <View style={styles.header}>
           <ThemedText type="subtitle" style={styles.title}>
@@ -140,14 +140,14 @@ export function OptionPickerModal({
                       </ThemedText>
                     ) : null}
                   </View>
-                  {picked ? <Ionicons name="checkmark" size={20} color={theme.primary} /> : null}
+                  {picked ? <Ionicons name="checkmark" size={20} color={theme.brand} /> : null}
                 </Pressable>
               );
             }}
           />
         )}
       </SafeAreaView>
-    </Modal>
+    </SheetModal>
   );
 }
 

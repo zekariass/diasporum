@@ -336,11 +336,11 @@ export default function BusinessWorkspaceScreen() {
               <View
                 style={[
                   styles.periodChip,
-                  { backgroundColor: theme.primarySurface },
+                  { backgroundColor: theme.brandSubtle },
                 ]}
               >
-                <Ionicons name="time-outline" size={14} color={theme.primary} />
-                <ThemedText style={[styles.period, { color: theme.primary }]}>
+                <Ionicons name="time-outline" size={14} color={theme.brand} />
+                <ThemedText style={[styles.period, { color: theme.brand }]}>
                   30 days
                 </ThemedText>
               </View>
@@ -480,14 +480,14 @@ function QuickAction({
           {
             backgroundColor: featured
               ? theme.brand
-              : theme.primarySurface,
+              : theme.brandSubtle,
           },
         ]}
       >
         <Ionicons
           name={icon}
           size={23}
-          color={featured ? theme.textOnBrand : theme.primary}
+          color={featured ? theme.textOnBrand : theme.brand}
         />
       </View>
       <ThemedText style={styles.quickActionLabel} numberOfLines={2}>
@@ -516,9 +516,9 @@ function MetricCard({
       ]}
     >
       <View
-        style={[styles.metricIcon, { backgroundColor: theme.primarySurface }]}
+        style={[styles.metricIcon, { backgroundColor: theme.brandSubtle }]}
       >
-        <Ionicons name={icon} size={19} color={theme.primary} />
+        <Ionicons name={icon} size={19} color={theme.brand} />
       </View>
       <ThemedText style={styles.metricValue}>{value}</ThemedText>
       <ThemedText style={styles.metricLabel} themeColor="textSecondary">
@@ -561,10 +561,10 @@ function ManagementCard({
       <View
         style={[
           styles.managementIcon,
-          { backgroundColor: theme.primarySurface },
+          { backgroundColor: theme.brandSubtle },
         ]}
       >
-        <Ionicons name={icon} size={22} color={theme.primary} />
+        <Ionicons name={icon} size={22} color={theme.brand} />
       </View>
       <View style={styles.managementCopy}>
         <ThemedText style={styles.managementTitle}>{title}</ThemedText>
@@ -580,10 +580,10 @@ function ManagementCard({
         <View
           style={[
             styles.trailingBadge,
-            { backgroundColor: theme.primarySurface },
+            { backgroundColor: theme.brandSubtle },
           ]}
         >
-          <ThemedText style={[styles.trailing, { color: theme.primary }]}>
+          <ThemedText style={[styles.trailing, { color: theme.brand }]}>
             {trailing}
           </ThemedText>
         </View>

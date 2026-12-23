@@ -245,7 +245,7 @@ export default function TicketOrderDetailScreen() {
                 accessibilityLabel="View event"
                 style={s.linkBtn}
               >
-                <ThemedText style={[s.link, { color: theme.primary }]}>View event</ThemedText>
+                <ThemedText style={[s.link, { color: theme.brand }]}>View event</ThemedText>
               </Pressable>
             </View>
             {event ? (

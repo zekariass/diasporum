@@ -215,8 +215,8 @@ function Tags({
   return (
     <View style={styles.tagRow}>
       {item.category && (
-        <View style={[styles.tag, { backgroundColor: theme.primarySurface }]}>
-          <ThemedText style={[styles.tagText, { color: theme.primary }]}>
+        <View style={[styles.tag, { backgroundColor: theme.brandSubtle }]}>
+          <ThemedText style={[styles.tagText, { color: theme.brand }]}>
             {item.category.displayName}
           </ThemedText>
         </View>
@@ -241,8 +241,8 @@ function Tags({
         </View>
       )}
       {item.myRsvp && !cancelled && (
-        <View style={[styles.tag, { backgroundColor: theme.primarySurface }]}>
-          <ThemedText style={[styles.tagText, { color: theme.primary }]}>
+        <View style={[styles.tag, { backgroundColor: theme.brandSubtle }]}>
+          <ThemedText style={[styles.tagText, { color: theme.brand }]}>
             {RSVP_LABEL[item.myRsvp]}
           </ThemedText>
         </View>
@@ -283,7 +283,7 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
           <EventCover eventId={e.id} coverMediaId={e.coverMediaId} style={styles.compactCover} />
         </View>
         <View style={styles.compactBody}>
-          <ThemedText style={[styles.compactDate, { color: theme.primary }]} numberOfLines={1}>
+          <ThemedText style={[styles.compactDate, { color: theme.brand }]} numberOfLines={1}>
             {when}
           </ThemedText>
           <View style={styles.titleRow}>

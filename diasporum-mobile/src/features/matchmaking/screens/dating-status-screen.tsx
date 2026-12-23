@@ -139,9 +139,9 @@ export default function DatingStatusScreen({
         <ScreenHeader title="Dating" navMenu />
         <ScrollView contentContainerStyle={styles.content}>
           <View
-            style={[styles.iconWrap, { backgroundColor: theme.primarySurface }]}
+            style={[styles.iconWrap, { backgroundColor: theme.brandSubtle }]}
           >
-            <Ionicons name={icon} size={34} color={theme.primary} />
+            <Ionicons name={icon} size={34} color={theme.brand} />
           </View>
           <ThemedText type="title" style={styles.center}>
             {title}

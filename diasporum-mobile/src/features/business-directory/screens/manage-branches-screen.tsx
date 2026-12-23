@@ -7,7 +7,6 @@
 
 import { useCallback, useMemo, useState } from "react";
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -42,6 +41,8 @@ import {
 } from "../components/directory-ui";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
+import { appAlert } from "@/shared/components/alert-host";
+import { Fonts } from "@/constants/theme";
 
 export default function ManageBranchesScreen() {
   const theme = useTheme();
@@ -82,7 +83,7 @@ export default function ManageBranchesScreen() {
     `/businesses/${businessId}/branch${locationId ? `?locationId=${locationId}` : ""}`;
 
   const deactivate = (branch: BusinessBranch) => {
-    Alert.alert(
+    appAlert(
       "Remove branch",
       `Remove ${branch.locationName ?? formatAddress(branch.address) ?? "this branch"}? Customers will no longer see it.`,
       [
@@ -240,8 +241,8 @@ function LocationCard({
           onPress={onEdit}
           style={styles.locationAction}
         >
-          <Ionicons name="create-outline" size={18} color={theme.primary} />
-          <Text style={[styles.locationActionText, { color: theme.primary }]}>
+          <Ionicons name="create-outline" size={18} color={theme.brand} />
+          <Text style={[styles.locationActionText, { color: theme.brand }]}>
             Edit
           </Text>
         </Pressable>
@@ -275,7 +276,7 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.six,
     gap: Spacing.two,
   },
-  empty: { fontSize: 13, lineHeight: 19, textAlign: "center" },
+  empty: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 19, textAlign: "center" },
   locationHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -283,8 +284,8 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   locationInfo: { flex: 1, gap: 2 },
-  locationTitle: { fontSize: 15, fontWeight: "600" },
-  meta: { fontSize: 12, lineHeight: 17 },
+  locationTitle: { fontSize: 15, fontFamily: Fonts.semiBold },
+  meta: { fontFamily: Fonts.regular, fontSize: 12, lineHeight: 17 },
   locationActions: {
     flexDirection: "row",
     gap: Spacing.four,
@@ -296,5 +297,5 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingVertical: 6,
   },
-  locationActionText: { fontSize: 13, fontWeight: "600" },
+  locationActionText: { fontSize: 13, fontFamily: Fonts.semiBold },
 });

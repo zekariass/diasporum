@@ -179,7 +179,7 @@ function SheetToggleRow({
         onValueChange={onChange}
         accessibilityLabel={label}
         trackColor={{ false: theme.border, true: theme.primaryLight }}
-        thumbColor={value ? theme.primary : theme.textMuted}
+        thumbColor={value ? theme.brand : theme.textMuted}
       />
     </View>
   );
@@ -446,7 +446,7 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
   const formContent = references ? (
     <>
       <PrefSection
-        accent={theme.primary}
+        accent={theme.brand}
         icon="people-outline"
         title="Who you see"
         card={card}
@@ -480,14 +480,14 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
       </PrefSection>
 
       <PrefSection
-        accent={theme.primary}
+        accent={theme.brand}
         icon="calendar-outline"
         title="Age range"
         card={card}
       >
         <View style={styles.ageReadout}>
           <View style={styles.ageValue}>
-            <ThemedText style={[styles.ageNumber, { color: theme.primary }]}>
+            <ThemedText style={[styles.ageNumber, { color: theme.brand }]}>
               {form.minAge}
             </ThemedText>
             <ThemedText style={styles.ageUnit} themeColor="textSecondary">
@@ -500,7 +500,7 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
             importantForAccessibility="no"
           />
           <View style={styles.ageValue}>
-            <ThemedText style={[styles.ageNumber, { color: theme.primary }]}>
+            <ThemedText style={[styles.ageNumber, { color: theme.brand }]}>
               {form.maxAge}
             </ThemedText>
             <ThemedText style={styles.ageUnit} themeColor="textSecondary">
@@ -523,9 +523,9 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
               maximumValue={Math.max(MIN_AGE, form.maxAge - 1)}
               step={1}
               onValueChange={(value) => set("minAge", value)}
-              minimumTrackTintColor={theme.primary}
+              minimumTrackTintColor={theme.brand}
               maximumTrackTintColor={theme.border}
-              thumbTintColor={theme.primary}
+              thumbTintColor={theme.brand}
               accessibilityLabel="Minimum age"
             />
           </View>
@@ -543,9 +543,9 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
               maximumValue={MAX_AGE}
               step={1}
               onValueChange={(value) => set("maxAge", value)}
-              minimumTrackTintColor={theme.primary}
+              minimumTrackTintColor={theme.brand}
               maximumTrackTintColor={theme.border}
-              thumbTintColor={theme.primary}
+              thumbTintColor={theme.brand}
               accessibilityLabel="Maximum age"
             />
           </View>
@@ -658,10 +658,10 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
                 </ThemedText>
               </View>
               {locating ? (
-                <ActivityIndicator size="small" color={theme.primary} />
+                <ActivityIndicator size="small" color={theme.brand} />
               ) : (
                 <ThemedText
-                  style={[styles.locationAction, { color: theme.primary }]}
+                  style={[styles.locationAction, { color: theme.brand }]}
                 >
                   {hasDiscoveryLocation === true ? "Update" : "Allow"}
                 </ThemedText>
@@ -772,7 +772,7 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
               />
             ) : null}
             {loading ? (
-              <ActivityIndicator style={styles.loader} color={theme.primary} />
+              <ActivityIndicator style={styles.loader} color={theme.brand} />
             ) : error && !references ? (
               <ErrorState message={error} onRetry={() => void load()} />
             ) : preview ? (
@@ -847,7 +847,7 @@ function PreferencesStep({ onBack }: { onBack?: () => void }) {
                   accessibilityLabel="Save and preview profile"
                   style={({ pressed }) => [
                     styles.footerSave,
-                    { backgroundColor: theme.primary, shadowColor: theme.primary },
+                    { backgroundColor: theme.brand, shadowColor: theme.brand },
                     pressed && styles.pressed,
                   ]}
                 >

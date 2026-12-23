@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Pressable, ScrollView, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -28,6 +28,7 @@ import type { AddressView, CheckoutQuote } from "../types/shop-types";
 import { checkoutErrorMessage, checkoutIssueMessage, paymentMethodLabel } from "../utils/payment-labels";
 import { useResolvedMarketId } from "../services/use-market";
 import { parsePhone } from "../utils/phone";
+import { appAlert } from "@/shared/components/alert-host";
 
 export default function CheckoutScreen() {
   const { market: marketParam, code: cartCode } = useLocalSearchParams<{ market?: string; code?: string }>();
@@ -135,7 +136,7 @@ export default function CheckoutScreen() {
         // Drop the code just added rather than leaving the order unpriced.
         const kept = used.slice(0, -1);
         setAppliedCodes(kept);
-        Alert.alert("Discount code not applied", `“${used[used.length - 1]}” isn't valid for these items.`);
+        appAlert("Discount code not applied", `“${used[used.length - 1]}” isn't valid for these items.`);
         setQuote(await price(kept));
       }
       setError(null);
@@ -153,7 +154,7 @@ export default function CheckoutScreen() {
   const saveAddress = useCallback(async () => {
     // Street and city are required; many countries have no postcode, so it is optional.
     if (!market || !form.line1.trim() || !form.city.trim()) {
-      Alert.alert("Address", "Add the street and city. Add a postcode if your area uses one.");
+      appAlert("Address", "Add the street and city. Add a postcode if your area uses one.");
       return;
     }
     try {
@@ -166,7 +167,7 @@ export default function CheckoutScreen() {
       setAddressId(created.id);
       setAddingAddress(false);
     } catch (cause) {
-      Alert.alert("Address error", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      appAlert("Address error", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
     }
   }, [api, market, form]);
 
@@ -213,7 +214,7 @@ export default function CheckoutScreen() {
       router.replace(`/(app)/shop/orders/${placed.orderId}${outcome ? `?payment=${outcome}` : ""}` as never);
     } catch (cause) {
       const code = ApiError.isApiError(cause) ? cause.backendCode : null;
-      Alert.alert("Order failed", checkoutErrorMessage(
+      appAlert("Order failed", checkoutErrorMessage(
         code,
         ApiError.isApiError(cause) ? cause.userMessage : "Try again.",
         quote.groups.map((g) => g.shopName),
@@ -262,9 +263,9 @@ export default function CheckoutScreen() {
                 <Pressable key={address.id} onPress={() => setAddressId(address.id)}
                   style={{ flexDirection: "row", gap: 10, alignItems: "center",
                     borderWidth: 1.5, borderRadius: 12, padding: 12,
-                    borderColor: addressId === address.id ? theme.primary : theme.border }}>
+                    borderColor: addressId === address.id ? theme.brand : theme.border }}>
                   <Ionicons name={addressId === address.id ? "radio-button-on" : "radio-button-off"}
-                    size={18} color={addressId === address.id ? theme.primary : theme.textMuted} />
+                    size={18} color={addressId === address.id ? theme.brand : theme.textMuted} />
                   <ThemedText style={{ color: theme.text, flex: 1 }}>{address.formatted}</ThemedText>
                 </Pressable>
               ))
@@ -282,8 +283,8 @@ export default function CheckoutScreen() {
               </View>
             ) : (
               <Pressable onPress={() => setAddingAddress(true)} style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-                <Ionicons name="add" size={16} color={theme.primary} />
-                <ThemedText style={{ color: theme.primary }}>Add a new address</ThemedText>
+                <Ionicons name="add" size={16} color={theme.brand} />
+                <ThemedText style={{ color: theme.brand }}>Add a new address</ThemedText>
               </Pressable>
             )}
           </View>
@@ -387,7 +388,7 @@ export default function CheckoutScreen() {
                           borderWidth: 1.5, borderRadius: 12, padding: 12,
                           borderColor: selections[group.shopId] === option.optionKey
                             || (!selections[group.shopId] && group.selectedOptionKey === option.optionKey)
-                            ? theme.primary : theme.border }}>
+                            ? theme.brand : theme.border }}>
                         <ThemedText style={{ color: theme.text, flex: 1 }}>
                           {option.name}
                           {option.estimatedMinDays != null
@@ -460,9 +461,9 @@ export default function CheckoutScreen() {
                           accessibilityRole="radio" accessibilityState={{ selected }}
                           style={{ flexDirection: "row", gap: 10, alignItems: "center",
                             borderWidth: 1.5, borderRadius: 12, padding: 12,
-                            borderColor: selected ? theme.primary : theme.border }}>
+                            borderColor: selected ? theme.brand : theme.border }}>
                           <Ionicons name={selected ? "radio-button-on" : "radio-button-off"}
-                            size={18} color={selected ? theme.primary : theme.textMuted} />
+                            size={18} color={selected ? theme.brand : theme.textMuted} />
                           <ThemedText style={{ color: theme.text, flex: 1 }}>
                             {paymentMethodLabel(method.paymentMethod)}
                           </ThemedText>

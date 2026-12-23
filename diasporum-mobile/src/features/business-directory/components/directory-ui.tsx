@@ -65,7 +65,7 @@ export const cardShadow: ViewStyle = {
 export function useBrandFill(): string {
   const theme = useTheme();
   const scheme = useColorScheme();
-  return scheme === "dark" ? theme.primaryDark : theme.primary;
+  return scheme === "dark" ? theme.primaryDark : theme.brand;
 }
 
 export function toneColors(tone: DirectoryTone, theme: Theme): { fg: string; bg: string } {
@@ -81,7 +81,7 @@ export function toneColors(tone: DirectoryTone, theme: Theme): { fg: string; bg:
     case "neutral":
       return { fg: theme.textSecondary, bg: theme.backgroundSelected };
     default:
-      return { fg: theme.primary, bg: theme.primarySurface };
+      return { fg: theme.brand, bg: theme.brandSubtle };
   }
 }
 
@@ -216,7 +216,7 @@ export function SectionTitle({
       </View>
       {actionLabel && onAction ? (
         <Pressable accessibilityRole="button" accessibilityLabel={actionLabel} onPress={onAction} hitSlop={8}>
-          <ThemedText type="smallBold" style={{ color: theme.primary }}>
+          <ThemedText type="smallBold" style={{ color: theme.brand }}>
             {actionLabel}
           </ThemedText>
         </Pressable>
@@ -284,8 +284,8 @@ export function CardHeader({
   return (
     <View style={styles.cardHeader}>
       {icon ? (
-        <View style={[styles.cardHeaderIcon, { backgroundColor: theme.primarySurface }]}>
-          <Ionicons name={icon} size={18} color={theme.primary} />
+        <View style={[styles.cardHeaderIcon, { backgroundColor: theme.brandSubtle }]}>
+          <Ionicons name={icon} size={18} color={theme.brand} />
         </View>
       ) : null}
       <View style={styles.flexGap}>
@@ -476,9 +476,9 @@ export function DirectoryButton({
   const fill = useBrandFill();
   const palette: Record<DirectoryButtonVariant, { bg: string; fg: string; border: string }> = {
     primary: { bg: fill, fg: theme.textOnBrand, border: fill },
-    secondary: { bg: theme.primarySurface, fg: theme.primary, border: theme.primarySurface },
+    secondary: { bg: theme.brandSubtle, fg: theme.brand, border: theme.brandSubtle },
     outline: { bg: "transparent", fg: theme.text, border: theme.border },
-    ghost: { bg: "transparent", fg: theme.primary, border: "transparent" },
+    ghost: { bg: "transparent", fg: theme.brand, border: "transparent" },
     danger: { bg: theme.errorSurface, fg: theme.error, border: theme.errorSurface },
   };
   const c = palette[variant];
@@ -814,8 +814,8 @@ export function ActionRow({
         isDisabled ? styles.disabled : null,
       ]}
     >
-      <View style={[styles.actionIcon, { backgroundColor: danger ? theme.errorSurface : theme.primarySurface }]}>
-        <Ionicons name={icon} size={18} color={danger ? theme.error : theme.primary} />
+      <View style={[styles.actionIcon, { backgroundColor: danger ? theme.errorSurface : theme.brandSubtle }]}>
+        <Ionicons name={icon} size={18} color={danger ? theme.error : theme.brand} />
       </View>
       <View style={styles.flexGap}>
         <ThemedText type="smallBold" style={{ color }} numberOfLines={2}>
@@ -935,10 +935,10 @@ export function Notice({
             hitSlop={8}
             style={styles.noticeAction}
           >
-            <ThemedText type="smallBold" style={{ color: theme.primary }}>
+            <ThemedText type="smallBold" style={{ color: theme.brand }}>
               {actionLabel}
             </ThemedText>
-            <Ionicons name="arrow-forward" size={14} color={theme.primary} />
+            <Ionicons name="arrow-forward" size={14} color={theme.brand} />
           </Pressable>
         ) : null}
       </View>
@@ -1015,8 +1015,8 @@ export function EmptyState({
   const theme = useTheme();
   return (
     <View style={[styles.empty, compact && styles.emptyCompact]}>
-      <View style={[styles.emptyIcon, compact && styles.emptyIconCompact, { backgroundColor: theme.primarySurface }]}>
-        <Ionicons name={icon} size={compact ? 22 : 30} color={theme.primary} />
+      <View style={[styles.emptyIcon, compact && styles.emptyIconCompact, { backgroundColor: theme.brandSubtle }]}>
+        <Ionicons name={icon} size={compact ? 22 : 30} color={theme.brand} />
       </View>
       <ThemedText style={[styles.emptyTitle, compact && styles.emptyTitleCompact]}>{title}</ThemedText>
       {hint ? (
@@ -1105,7 +1105,7 @@ export function ListFooterLoader({ visible }: { visible: boolean }) {
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   if (!visible) return null;
-  return <ActivityIndicator accessibilityLabel="Loading more" color={theme.primary} style={styles.footerLoader} />;
+  return <ActivityIndicator accessibilityLabel="Loading more" color={theme.brand} style={styles.footerLoader} />;
 }
 
 export const directoryStyles = StyleSheet.create({

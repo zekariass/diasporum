@@ -302,8 +302,8 @@ export function CommunityAudienceSelector({
                   style={({ pressed }) => [
                     styles.chooseBtn,
                     {
-                      borderColor: theme.primary,
-                      backgroundColor: theme.primarySurface,
+                      borderColor: theme.brand,
+                      backgroundColor: theme.brandSubtle,
                     },
                     pressed && styles.pressed,
                   ]}
@@ -311,10 +311,10 @@ export function CommunityAudienceSelector({
                   <Ionicons
                     name="add-circle-outline"
                     size={16}
-                    color={theme.primary}
+                    color={theme.brand}
                   />
                   <ThemedText
-                    style={[styles.chooseText, { color: theme.primary }]}
+                    style={[styles.chooseText, { color: theme.brand }]}
                   >
                     {selectedIds.length > 0
                       ? `Edit communities (${selectedIds.length})`

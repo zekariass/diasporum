@@ -74,7 +74,7 @@ export function DirectoryMenuSheet({
             styles.row,
             {
               borderColor: item.primary ? fill : theme.border,
-              backgroundColor: item.primary ? theme.primarySurface : "transparent",
+              backgroundColor: item.primary ? theme.brandSubtle : "transparent",
             },
             pressed && styles.pressed,
           ]}

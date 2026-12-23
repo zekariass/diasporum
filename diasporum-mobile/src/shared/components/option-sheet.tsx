@@ -264,7 +264,7 @@ function SheetRow({
             styles.rowIcon,
             {
               backgroundColor: selected
-                ? theme.primary
+                ? theme.brand
                 : theme.backgroundElement,
             },
           ]}
@@ -272,7 +272,7 @@ function SheetRow({
           <Ionicons
             name={icon}
             size={16}
-            color={selected ? theme.onPrimary : theme.primary}
+            color={selected ? theme.textOnBrand : theme.brand}
           />
         </View>
       ) : null}
@@ -281,7 +281,7 @@ function SheetRow({
           style={[
             styles.rowLabel,
             muted && { color: theme.textSecondary },
-            selected && { color: theme.primary },
+            selected && { color: theme.brand },
           ]}
         >
           {label}
@@ -296,10 +296,10 @@ function SheetRow({
         <Ionicons
           name={selected ? "checkbox" : "square-outline"}
           size={22}
-          color={selected ? theme.primary : theme.textMuted}
+          color={selected ? theme.brand : theme.textMuted}
         />
       ) : selected ? (
-        <Ionicons name="checkmark-circle" size={20} color={theme.primary} />
+        <Ionicons name="checkmark-circle" size={20} color={theme.brand} />
       ) : (
         <View style={[styles.rowCircle, { borderColor: theme.border }]} />
       )}
@@ -428,10 +428,10 @@ export function OptionSheetField({
           <View
             style={[
               styles.countBadge,
-              { backgroundColor: theme.primarySurface },
+              { backgroundColor: theme.brandSubtle },
             ]}
           >
-            <ThemedText style={[styles.countText, { color: theme.primary }]}>
+            <ThemedText style={[styles.countText, { color: theme.brand }]}>
               {selectedOptions.length}
             </ThemedText>
           </View>

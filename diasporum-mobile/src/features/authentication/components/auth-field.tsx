@@ -35,7 +35,7 @@ export const AuthField = forwardRef<AuthFieldHandle, AuthFieldProps>(function Au
   const theme = useTheme();
   const [focused, setFocused] = useState(false);
   const [visible, setVisible] = useState(false);
-  const borderColor = error ? theme.error : focused ? theme.primary : theme.border;
+  const borderColor = error ? theme.error : focused ? theme.brand : theme.border;
 
   // The bordered row is larger than the TextInput's own touch area (icon,
   // padding, vertical centering). Tapping anywhere in it should focus the

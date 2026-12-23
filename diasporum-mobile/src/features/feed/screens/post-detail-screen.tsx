@@ -6,7 +6,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Linking,
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -57,6 +56,7 @@ import {
 import { usePostTranslation } from "../hooks/use-post-translation";
 import { consumePostDetailSeed } from "../utils/post-detail-seed";
 import { publishFeedUpdate } from "../utils/feed-updates";
+import { appAlert } from "@/shared/components/alert-host";
 
 
 export default function PostDetailScreen({
@@ -339,7 +339,7 @@ export default function PostDetailScreen({
   };
 
   const confirmDeleteComment = (c: CommentRow) =>
-    Alert.alert("Delete comment?", "This can't be undone.", [
+    appAlert("Delete comment?", "This can't be undone.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
@@ -588,17 +588,17 @@ export default function PostDetailScreen({
                       }
                       accessibilityRole="button"
                       accessibilityLabel={post.ctaLabel}
-                      style={[styles.ctaButton, { borderColor: theme.primary }]}
+                      style={[styles.ctaButton, { borderColor: theme.brand }]}
                     >
                       <ThemedText
-                        style={[styles.ctaButtonText, { color: theme.primary }]}
+                        style={[styles.ctaButtonText, { color: theme.brand }]}
                       >
                         {post.ctaLabel}
                       </ThemedText>
                       <Ionicons
                         name="open-outline"
                         size={14}
-                        color={theme.primary}
+                        color={theme.brand}
                       />
                     </Pressable>
                   ) : null}

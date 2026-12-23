@@ -3,7 +3,8 @@
  * "Load more" button — rendered inline inside a parent ScrollView.
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Image, Pressable, ScrollView, View } from "react-native";
+import { Image } from "expo-image";
+import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
@@ -24,7 +25,7 @@ export function ReviewPhotos({ media }: { media: readonly MediaItem[] | null | u
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}
       accessibilityLabel={`${photos.length} review photo${photos.length === 1 ? "" : "s"}`}>
       {photos.map((m) => (
-        <Image key={m.mediaId} source={{ uri: m.url! }} accessibilityLabel={m.altText ?? "Review photo"}
+        <Image transition={150} key={m.mediaId} source={{ uri: m.url! }} accessibilityLabel={m.altText ?? "Review photo"}
           style={{ width: THUMB, height: THUMB, borderRadius: 8, backgroundColor: theme.backgroundSelected }} />
       ))}
     </ScrollView>
@@ -48,7 +49,7 @@ export function ReviewCard({ review, showProduct }: { review: Review; showProduc
       {review.text ? <ThemedText style={{ color: theme.text }}>{review.text}</ThemedText> : null}
       <ReviewPhotos media={review.media} />
       {review.sellerResponse ? (
-        <View style={{ borderLeftWidth: 2, borderLeftColor: theme.primary, paddingLeft: 8 }}>
+        <View style={{ borderLeftWidth: 2, borderLeftColor: theme.brand, paddingLeft: 8 }}>
           <ThemedText type="small" style={{ color: theme.textSecondary }}>
             Seller: {review.sellerResponse}
           </ThemedText>
@@ -114,7 +115,7 @@ export function ReviewList({
       {!loading && !error && cursor ? (
         <Pressable onPress={() => void load(cursor)} accessibilityRole="button"
           style={{ alignSelf: "center", paddingVertical: 6 }}>
-          <ThemedText style={{ color: theme.primary }}>Load more reviews</ThemedText>
+          <ThemedText style={{ color: theme.brand }}>Load more reviews</ThemedText>
         </Pressable>
       ) : null}
     </View>

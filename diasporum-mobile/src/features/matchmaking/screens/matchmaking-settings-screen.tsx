@@ -82,13 +82,13 @@ function SettingsRow({
           borderBottomWidth: StyleSheet.hairlineWidth,
           borderBottomColor: theme.border,
         },
-        pressed && { backgroundColor: theme.primarySurface },
+        pressed && { backgroundColor: theme.brandSubtle },
       ]}
     >
       <View
-        style={[styles.iconCircle, { backgroundColor: theme.primarySurface }]}
+        style={[styles.iconCircle, { backgroundColor: theme.brandSubtle }]}
       >
-        <Ionicons name={icon} size={20} color={theme.primary} />
+        <Ionicons name={icon} size={20} color={theme.brand} />
       </View>
       <View style={styles.settingsRowCopy}>
         <ThemedText style={styles.settingsRowTitle}>{title}</ThemedText>
@@ -216,7 +216,7 @@ export default function MatchmakingSettingsScreen() {
         />
         <View style={styles.screenBody}>
           {loading ? (
-            <ActivityIndicator style={styles.loader} color={theme.primary} />
+            <ActivityIndicator style={styles.loader} color={theme.brand} />
           ) : error && (!profile || !references) ? (
             <ErrorState message={error} onRetry={() => void load()} />
           ) : profile && references ? (
@@ -249,13 +249,13 @@ export default function MatchmakingSettingsScreen() {
                       <View
                         style={[
                           styles.statusIcon,
-                          { backgroundColor: theme.primarySurface },
+                          { backgroundColor: theme.brandSubtle },
                         ]}
                       >
                         <Ionicons
                           name={active ? "heart" : paused ? "pause" : "create"}
                           size={24}
-                          color={theme.primary}
+                          color={theme.brand}
                         />
                       </View>
                       <View style={styles.statusCopy}>
@@ -271,7 +271,7 @@ export default function MatchmakingSettingsScreen() {
                                   ? theme.successSurface
                                   : paused
                                     ? theme.warningSurface
-                                    : theme.primarySurface,
+                                    : theme.brandSubtle,
                               },
                             ]}
                           >
@@ -283,7 +283,7 @@ export default function MatchmakingSettingsScreen() {
                                     ? theme.success
                                     : paused
                                       ? theme.warning
-                                      : theme.primary,
+                                      : theme.brand,
                                 },
                               ]}
                             >

@@ -116,7 +116,7 @@ export default function HostedCheckoutScreen() {
           startInLoadingState
           renderLoading={() => (
             <View style={styles.center}>
-              <ActivityIndicator color={theme.primary} />
+              <ActivityIndicator color={theme.brand} />
             </View>
           )}
           onError={() =>
@@ -140,7 +140,7 @@ export default function HostedCheckoutScreen() {
 
       {phase.kind === "confirming" ? (
         <View style={styles.center}>
-          <ActivityIndicator color={theme.primary} />
+          <ActivityIndicator color={theme.brand} />
           <ThemedText style={styles.centerText}>Checking your payment…</ThemedText>
         </View>
       ) : null}

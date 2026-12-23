@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Image, Pressable, RefreshControl, View } from "react-native";
+import { Image } from "expo-image";
+import { FlatList, Pressable, RefreshControl, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -66,7 +67,7 @@ export default function OrdersScreen() {
             data={orders}
             keyExtractor={(o) => o.id}
             refreshControl={<RefreshControl refreshing={refreshing}
-              onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.primary} />}
+              onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.brand} />}
             contentContainerStyle={{ padding: 16, gap: 10 }}
             onEndReachedThreshold={0.5}
             onEndReached={() => { if (cursor) void load(cursor); }}
@@ -85,7 +86,7 @@ export default function OrdersScreen() {
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                   <View style={{ flexDirection: "row" }}>
                     {order.previewImageUrls.slice(0, 3).map((url) => (
-                      <Image key={url} source={{ uri: url }}
+                      <Image transition={150} key={url} source={{ uri: url }}
                         style={{ width: 34, height: 42, borderRadius: 6, marginRight: -8,
                           borderWidth: 1.5, borderColor: theme.backgroundElement,
                           backgroundColor: theme.backgroundSelected }} />

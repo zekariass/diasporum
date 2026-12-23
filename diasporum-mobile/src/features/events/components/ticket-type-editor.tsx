@@ -234,7 +234,7 @@ export function ToggleRow({
           onValueChange={onChange}
           disabled={disabled}
           accessibilityLabel={label}
-          trackColor={{ true: theme.primary, false: theme.border }}
+          trackColor={{ true: theme.brand, false: theme.border }}
           thumbColor={theme.staticWhite}
         />
       </View>

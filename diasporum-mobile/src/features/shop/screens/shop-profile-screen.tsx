@@ -46,12 +46,12 @@ function MenuSection({ title, items }: { title: string; items: MenuItem[] }) {
               pressed && { opacity: 0.7 },
             ]}
           >
-            <Ionicons name={item.icon} size={20} color={theme.primary} />
+            <Ionicons name={item.icon} size={20} color={theme.brand} />
             <ThemedText style={[styles.menuLabel, { color: theme.text }]}>
               {item.label}
             </ThemedText>
             {item.badge != null && item.badge > 0 ? (
-              <View style={[styles.badge, { backgroundColor: theme.primary }]}>
+              <View style={[styles.badge, { backgroundColor: theme.brand }]}>
                 <ThemedText style={styles.badgeText}>
                   {item.badge > 99 ? "99+" : item.badge}
                 </ThemedText>
@@ -104,7 +104,7 @@ export default function ShopProfileScreen() {
 
   return (
     <ThemedView style={styles.root}>
-      <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
+      <SafeAreaView style={styles.safeArea} edges={["left", "right"]}>
         <ScrollView contentContainerStyle={styles.content}>
           <Pressable
             onPress={() => router.navigate("/(app)/(tabs)/profile" as never)}

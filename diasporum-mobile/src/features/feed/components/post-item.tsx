@@ -58,6 +58,7 @@ import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
 import { PollCard } from "./poll-card";
 import { IdentityLine } from "@/shared/components/social/identity-line";
 import { CategoryBadge, categoryAccent, showsCategoryBadge } from "@/shared/components/social/category-badge";
+import { haptic } from "@/shared/utils/haptics";
 
 const TYPE_LABEL: Record<string, string> = {
   ANNOUNCEMENT: "Announcement",
@@ -590,7 +591,7 @@ export const PostItem = React.memo(function PostItem({
               {
                 backgroundColor: isPoll
                   ? theme.brand
-                  : theme.primarySurface,
+                  : theme.brandSubtle,
               },
             ]}
           >
@@ -598,13 +599,13 @@ export const PostItem = React.memo(function PostItem({
               <Ionicons
                 name={typeIcon}
                 size={13}
-                color={isPoll ? theme.textOnBrand : theme.primary}
+                color={isPoll ? theme.textOnBrand : theme.brand}
               />
             ) : null}
             <ThemedText
               style={[
                 styles.typeLabel,
-                { color: isPoll ? theme.textOnBrand : theme.primary },
+                { color: isPoll ? theme.textOnBrand : theme.brand },
               ]}
             >
               {typeLabel}
@@ -706,12 +707,12 @@ export const PostItem = React.memo(function PostItem({
             onPress={() => Linking.openURL(item.ctaUrl!).catch(() => {})}
             accessibilityRole="button"
             accessibilityLabel={item.ctaLabel}
-            style={[styles.ctaButton, { borderColor: theme.primary }]}
+            style={[styles.ctaButton, { borderColor: theme.brand }]}
           >
-            <ThemedText style={[styles.ctaButtonText, { color: theme.primary }]}>
+            <ThemedText style={[styles.ctaButtonText, { color: theme.brand }]}>
               {item.ctaLabel}
             </ThemedText>
-            <Ionicons name="open-outline" size={14} color={theme.primary} />
+            <Ionicons name="open-outline" size={14} color={theme.brand} />
           </Pressable>
         ) : null}
 
@@ -857,7 +858,11 @@ export const PostItem = React.memo(function PostItem({
           {!isPoll ? (
             <>
               <Pressable
-                onPress={() => onReact?.("LIKE")}
+                onPress={() => {
+                  // A light tap only when liking, not when taking it back.
+                  if (!reacted) haptic.light();
+                  onReact?.("LIKE");
+                }}
                 style={({ pressed }) => [
                   styles.action,
                   pressed && styles.actionPressed,
@@ -944,7 +949,10 @@ export const PostItem = React.memo(function PostItem({
           ) : null}
           {/* Save/Bookmark — pinned to the right edge. */}
           <Pressable
-            onPress={onSave}
+            onPress={() => {
+              haptic.selection();
+              onSave?.();
+            }}
             style={({ pressed }) => [
               styles.action,
               styles.saveAction,

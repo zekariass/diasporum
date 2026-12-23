@@ -121,8 +121,8 @@ export function DobSelect({ value, onChange }: {
                     onPress={() => open && choose(open, item.value)}
                     accessibilityRole="button"
                     accessibilityLabel={optionLabel(item)}
-                    style={[styles.option, active && { backgroundColor: theme.primarySurface }]}>
-                    <ThemedText style={[styles.optionText, active && { color: theme.primary }]}>
+                    style={[styles.option, active && { backgroundColor: theme.brandSubtle }]}>
+                    <ThemedText style={[styles.optionText, active && { color: theme.brand }]}>
                       {item.label}
                     </ThemedText>
                   </Pressable>

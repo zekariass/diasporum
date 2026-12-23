@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Alert, View } from "react-native";
+import { View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { PrimaryButton } from "@/shared/components/primary-button";
@@ -16,6 +16,7 @@ import {
   type ManualPayoutDraft,
 } from "../utils/manual-payout";
 import type { PayoutMethod, RegisterPayoutAccountInput } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 interface Props {
   /** The seller's available payout methods; only the manual-rail ones are used. */
@@ -47,7 +48,7 @@ export function ManualPayoutForm({ methods, shopCurrency, busy, onSubmit }: Prop
   const submit = async () => {
     const built = buildManualPayoutInput(draft, methods);
     if ("error" in built) {
-      Alert.alert("Check the payout details", built.error);
+      appAlert("Check the payout details", built.error);
       return;
     }
     if (await onSubmit(built.input)) {

@@ -197,8 +197,8 @@ export default function BusinessCollectionScreen({ mode }: { mode: "saved" | "ma
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => void load(true)}
-              tintColor={theme.primary}
-              colors={[theme.primary]}
+              tintColor={theme.brand}
+              colors={[theme.brand]}
             />
           }
           onEndReached={() => void loadMore()}

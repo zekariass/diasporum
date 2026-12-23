@@ -64,7 +64,7 @@ function DecisionButton({
       style={({ pressed }) => [
         styles.decisionButton,
         isLike
-          ? [styles.likeButton, { backgroundColor: theme.primary }]
+          ? [styles.likeButton, { backgroundColor: theme.brand }]
           : [
               styles.passButton,
               {
@@ -187,16 +187,16 @@ export default function CandidateProfileScreen() {
               <View
                 style={[
                   styles.loadingIcon,
-                  { backgroundColor: theme.primarySurface },
+                  { backgroundColor: theme.brandSubtle },
                 ]}
               >
                 <Ionicons
                   name="heart-outline"
                   size={32}
-                  color={theme.primary}
+                  color={theme.brand}
                 />
               </View>
-              <ActivityIndicator color={theme.primary} />
+              <ActivityIndicator color={theme.brand} />
               <ThemedText themeColor="textSecondary">
                 Opening this profile…
               </ThemedText>
@@ -277,13 +277,13 @@ export default function CandidateProfileScreen() {
               <View
                 style={[
                   styles.blockedIcon,
-                  { backgroundColor: theme.primarySurface },
+                  { backgroundColor: theme.brandSubtle },
                 ]}
               >
                 <Ionicons
                   name="shield-checkmark"
                   size={40}
-                  color={theme.primary}
+                  color={theme.brand}
                 />
               </View>
               <ThemedText type="subtitle" style={styles.centerText}>
@@ -349,10 +349,10 @@ export default function CandidateProfileScreen() {
                 <View
                   style={[
                     styles.likedIcon,
-                    { backgroundColor: theme.primarySurface },
+                    { backgroundColor: theme.brandSubtle },
                   ]}
                 >
-                  <Ionicons name="heart" size={22} color={theme.primary} />
+                  <Ionicons name="heart" size={22} color={theme.brand} />
                 </View>
                 <View style={styles.likedCopy}>
                   <ThemedText style={styles.likedTitle}>Like sent</ThemedText>
@@ -376,10 +376,10 @@ export default function CandidateProfileScreen() {
                   ]}
                 >
                   {acting ? (
-                    <ActivityIndicator size="small" color={theme.primary} />
+                    <ActivityIndicator size="small" color={theme.brand} />
                   ) : (
                     <ThemedText
-                      style={[styles.cancelText, { color: theme.primary }]}
+                      style={[styles.cancelText, { color: theme.brand }]}
                     >
                       Undo
                     </ThemedText>
