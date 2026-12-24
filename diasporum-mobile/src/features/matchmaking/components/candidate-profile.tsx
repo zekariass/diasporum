@@ -104,18 +104,24 @@ export function ProfilePhotoStrip({
   reload?: () => Promise<PublicMatchmakingProfile>;
 }) {
   const theme = useTheme();
-  const { width } = useWindowDimensions();
+  const { width: windowWidth } = useWindowDimensions();
+  // Three tiles fit the strip's own width, which depends on the host screen's
+  // padding (profile, match detail, preview sheet); measure it.
+  const [stripWidth, setStripWidth] = React.useState<number | null>(null);
   const [openIndex, setOpenIndex] = React.useState<number | null>(null);
   const media = visibleMedia(profile);
-  const tileWidth = Math.floor((Math.min(width, 560) - Spacing.three * 2 - TILE_GAP * 2) / 3);
+  const tileCount = Math.max(media.length, 1) + (profile.hasHiddenPhotos ? 1 : 0);
+  const available = stripWidth ?? Math.min(windowWidth, 560) - Spacing.three * 2;
+  const tileWidth = Math.floor((available - TILE_GAP * 2) / 3);
   const tile = { width: tileWidth, height: Math.round(tileWidth * 1.27) };
   return (
     <>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        scrollEnabled={media.length > 3}
+        scrollEnabled={tileCount > 3}
         contentContainerStyle={styles.strip}
+        onLayout={(e) => setStripWidth(Math.round(e.nativeEvent.layout.width))}
       >
         {media.length === 0 ? (
           <View style={[styles.tile, tile, styles.center, { backgroundColor: theme.brandSubtle }]}>

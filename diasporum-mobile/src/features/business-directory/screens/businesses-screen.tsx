@@ -455,7 +455,7 @@ export default function BusinessesScreen() {
             <RoundIconButton
               icon="options-outline"
               label={filterCount ? `Filters (${filterCount} active)` : "Filters"}
-              variant={filterCount ? "brand" : "surface"}
+              variant={filterCount ? "brand" : "raised"}
               badge={filterCount > 0}
               onPress={() => setFiltersOpen(true)}
             />

@@ -73,6 +73,12 @@ function MatchRow({
         onPress={() => router.push(`/(app)/matchmaking/matches/${match.id}` as never)}
         accessibilityRole="button"
         accessibilityLabel={`View match with ${other.displayName}${note?.pending ? `. ${note.label}` : ""}`}
+        // The row is one accessible element, which hides the nested chat
+        // button from VoiceOver; offer chat as an action on the row instead.
+        accessibilityActions={chatId ? [{ name: "chat", label: `Chat with ${other.displayName}` }] : undefined}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "chat" && chatId) openChat(chatId);
+        }}
         style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.pressed }]}
       >
         <DatingAvatar
@@ -120,7 +126,7 @@ function MatchRow({
               icon="chatbubble-ellipses-outline"
               label={`Chat with ${other.displayName}`}
               size={38}
-              onPress={() => router.push(`/(app)/messages/${chatId}` as never)}
+              onPress={() => openChat(chatId)}
             />
           ) : null}
         </View>
@@ -129,10 +135,20 @@ function MatchRow({
   );
 }
 
+const openChat = (conversationId: string) => router.push(`/(app)/messages/${conversationId}` as never);
+
 /** People who like the viewer, as circles; the lead bubble opens them all. */
-export function LikesStrip({ likes }: { likes: PublicMatchmakingProfile[] }) {
+export function LikesStrip({
+  likes,
+  more = false,
+}: {
+  likes: PublicMatchmakingProfile[];
+  /** More likes exist beyond this first page, so the count is a floor. */
+  more?: boolean;
+}) {
   const theme = useTheme();
   if (likes.length === 0) return null;
+  const count = more ? `${likes.length}+` : String(likes.length);
   const openLikes = () => router.replace("/(app)/matchmaking?tab=received" as never);
   return (
     <View>
@@ -147,13 +163,13 @@ export function LikesStrip({ likes }: { likes: PublicMatchmakingProfile[] }) {
         <Pressable
           onPress={openLikes}
           accessibilityRole="button"
-          accessibilityLabel={`All likes, ${likes.length}`}
+          accessibilityLabel={`All likes, ${count}`}
           style={({ pressed }) => [styles.bubbleItem, pressed && styles.pressed]}
         >
           <View style={[styles.bubble, { backgroundColor: theme.brand }]}>
             <Ionicons name="heart" size={18} color={theme.textOnBrand} />
             <ThemedText style={[TextStyles.labelSmall, { color: theme.textOnBrand }]}>
-              {likes.length}
+              {count}
             </ThemedText>
           </View>
           <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>

@@ -284,6 +284,7 @@ export default function DiscoveryScreen() {
     <View style={[styles.root, { backgroundColor: theme.surface }]}>
       <SafeAreaView style={styles.root} edges={["top"]}>
         <DatingHeader
+          navMenu
           title={tab === "discover" ? "Dating" : "Likes"}
           actions={
             <>

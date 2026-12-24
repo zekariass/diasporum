@@ -174,6 +174,23 @@ describe("Cart", () => {
       "/api/v1/shop/me/cart/items/i1", { quantity: 1, marketCountryId: "gb" }, { authenticated: true }));
     expect(screen.getByLabelText("Remove Berbere")).toBeTruthy();
   });
+
+  it("locks a line's stepper until its change is saved, so a double tap sends one change", async () => {
+    let finish: (cart: Cart) => void = () => {};
+    mockClient.put.mockImplementationOnce(() => new Promise<Cart>((resolve) => { finish = resolve; }));
+    await mount(<CartScreen />);
+    const increase = await screen.findByLabelText("Increase quantity of Habesha kemis");
+
+    await fireEvent.press(increase);
+    await fireEvent.press(increase);
+    expect(mockClient.put).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("Increase quantity of Habesha kemis")).toBeDisabled();
+    // Other lines stay usable meanwhile.
+    expect(screen.getByLabelText("Remove Berbere")).toBeEnabled();
+
+    finish(CART);
+    await waitFor(() => expect(screen.getByLabelText("Increase quantity of Habesha kemis")).toBeEnabled());
+  });
 });
 
 describe("Sell section", () => {

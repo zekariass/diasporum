@@ -26,6 +26,7 @@ import { ApiError } from "@/core/api/api-error";
 import { safeBack } from "@/core/navigation/safe-back";
 import { useSession } from "@/core/session/session-provider";
 import type { CountryView } from "@/features/communities/types/community-types";
+import { confirmCountryMove } from "@/features/communities/utils/confirm-country-move";
 import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
 import { useTheme } from "@/hooks/use-theme";
 import { RoundIconButton } from "@/shared/components/concept-kit";
@@ -139,10 +140,24 @@ export default function EditProfileScreen() {
   }
 
   async function handleSave() {
-    if (saving || !validate()) return;
+    // Saved: the screen closes shortly; a second tap would re-send the PATCH.
+    if (saving || saved || !validate()) return;
     setSaving(true);
     setSaveError(null);
     try {
+      const originChanged = Boolean(originId && originId !== profile?.originCountryId);
+      const currentChanged = Boolean(currentId && currentId !== profile?.currentCountryId);
+      // A new country can move the home community: confirm (and respect the
+      // move cooldown) before anything is saved, as the dating profile does.
+      if (
+        (originChanged || currentChanged) &&
+        !(await confirmCountryMove(apiClient, {
+          ...(originChanged ? { originCountryId: originId! } : {}),
+          ...(currentChanged ? { currentCountryId: currentId! } : {}),
+        }))
+      ) {
+        return;
+      }
       const avatarMediaId = await uploadAvatar();
       await updateProfile({
         displayName: displayName.trim(),
@@ -150,15 +165,17 @@ export default function EditProfileScreen() {
         bio: bio.trim() || undefined,
         city: city.trim() || undefined,
         // Only changed countries are sent: a change re-homes the member.
-        ...(originId && originId !== profile?.originCountryId ? { originCountryId: originId } : {}),
-        ...(currentId && currentId !== profile?.currentCountryId ? { currentCountryId: currentId } : {}),
+        ...(originChanged ? { originCountryId: originId! } : {}),
+        ...(currentChanged ? { currentCountryId: currentId! } : {}),
         ...(dob && !dobStored ? { dateOfBirth: dob } : {}),
         ...(avatarMediaId ? { avatarMediaId } : {}),
       });
       setSaved(true);
       setTimeout(() => safeBack(), 1200);
     } catch (err) {
-      if (ApiError.isApiError(err) && err.httpStatus === 409 && /DATE_OF_BIRTH/i.test(err.message ?? "")) {
+      if (ApiError.isApiError(err) && /COUNTRY_CHANGE_COOLDOWN/i.test(`${err.backendCode ?? ""} ${err.message ?? ""}`)) {
+        setSaveError("Your home community changed recently, so your countries can't change again yet.");
+      } else if (ApiError.isApiError(err) && err.httpStatus === 409 && /DATE_OF_BIRTH/i.test(err.message ?? "")) {
         setSaveError("Your date of birth is already set and cannot be changed.");
       } else if (ApiError.isApiError(err) && err.httpStatus === 409) {
         setErrors((e) => ({ ...e, username: "This username is taken." }));
@@ -184,11 +201,11 @@ export default function EditProfileScreen() {
             </ThemedText>
             <Pressable
               onPress={() => void handleSave()}
-              disabled={saving}
+              disabled={saving || saved}
               hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel="Save changes"
-              accessibilityState={{ disabled: saving, busy: saving }}
+              accessibilityState={{ disabled: saving || saved, busy: saving }}
               style={({ pressed }) => [styles.save, pressed && styles.pressed]}
             >
               {saving ? (

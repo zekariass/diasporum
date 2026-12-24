@@ -58,15 +58,12 @@ export function sectionOf(
   return marketplaceKindOf(c) ? 'MARKETPLACE' : 'SOCIAL';
 }
 
-/** Today: "14:32"; otherwise "19 Nov, 14:32" — used in message bubbles. */
-export function formatMessageTime(iso: string, now: number = Date.now()): string {
+/** "14:32" — bubble time inside a thread, where day separators carry the date. */
+export function formatClockTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   try {
-    const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-    if (new Date(now).toDateString() === d.toDateString()) return time;
-    const day = d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-    return `${day}, ${time}`;
+    return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   } catch {
     return d.toISOString().slice(11, 16);
   }

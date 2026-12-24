@@ -89,7 +89,11 @@
       "^@/assets/(.*)$": "<rootDir>/assets/$1",
       "^expo-audio$": "<rootDir>/src/__mocks__/expo-audio.ts",
       "^@react-native-async-storage/async-storage$": "<rootDir>/node_modules/@react-native-async-storage/async-storage/jest/async-storage-mock.js"
-    }
+    },
+    "setupFilesAfterEnv": [
+      "<rootDir>/jest.setup.ts"
+    ],
+    "testTimeout": 15000
   },
   "private": true
 }

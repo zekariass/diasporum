@@ -11,7 +11,7 @@
  */
 
 import React from "react";
-import { Pressable, Share, StyleSheet, View } from "react-native";
+import { Pressable, Share, StyleSheet, View, type AccessibilityActionEvent } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
@@ -313,6 +313,17 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
   const label = eventAccessibilityLabel(item);
   const dim = closed ? 0.72 : 1;
 
+  // The card is one accessible element, which hides the nested save button
+  // from VoiceOver; offer save / unsave as an action on the card.
+  const saveAction = onToggleSave
+    ? {
+        accessibilityActions: [{ name: "toggleSave", label: item.saved ? "Remove from saved events" : "Save event" }],
+        onAccessibilityAction: (event: AccessibilityActionEvent) => {
+          if (event.nativeEvent.actionName === "toggleSave") onToggleSave(item.event.id, !item.saved);
+        },
+      }
+    : {};
+
   if (variant === "row") {
     const status = eventStatus(item);
     const summary = [
@@ -327,6 +338,7 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityHint="Opens the event"
+        {...saveAction}
         style={({ pressed }) => [
           styles.rowCard,
           { backgroundColor: theme.surfaceRaised, borderColor: theme.borderSubtle, opacity: pressed ? 0.92 : dim },
@@ -364,6 +376,7 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint="Opens the event"
+      {...saveAction}
       style={({ pressed }) => [
         styles.heroCard,
         { backgroundColor: theme.surfaceRaised, borderColor: theme.borderSubtle, opacity: pressed ? 0.94 : dim },
@@ -439,15 +452,21 @@ function SaveToggle({
 const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   flexShrink: { flexShrink: 1 },
   // hero
+  // The card doesn't clip (on iOS that would also clip its shadow); the
+  // full-bleed cover rounds its own top corners instead.
   heroCard: {
     marginHorizontal: Spacing.three,
     marginBottom: 12,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: BorderRadius.xl,
-    overflow: "hidden",
     ...Elevation[1],
   },
-  heroCoverWrap: { position: "relative" },
+  heroCoverWrap: {
+    position: "relative",
+    overflow: "hidden",
+    borderTopLeftRadius: BorderRadius.xl,
+    borderTopRightRadius: BorderRadius.xl,
+  },
   heroCover: { width: "100%", height: 168, aspectRatio: undefined, borderRadius: 0 },
   heroBody: { paddingHorizontal: Spacing.three, paddingTop: 14, paddingBottom: Spacing.three, gap: 6 },
   heroTitle: { marginBottom: 2 },

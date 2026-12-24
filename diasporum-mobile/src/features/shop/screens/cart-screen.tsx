@@ -32,6 +32,7 @@ import { LineThumb, QuantityStepper, SecureNote, SummaryRow } from "../component
 import { cartDelivery, priceWord } from "../utils/delivery";
 import type { Cart, CartItem } from "../types/shop-types";
 import { appAlert } from "@/shared/components/alert-host";
+import { shownVariantLabel } from "../utils/variant-label";
 
 /** CartService line issue codes → buyer copy. Any issue blocks checkout. */
 function cartIssueMessage(item: CartItem): string | null {
@@ -61,6 +62,10 @@ export default function CartScreen() {
   const [unavailable, setUnavailable] = useState(false);
   const [code, setCode] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  // Lines with a quantity change in flight. Their stepper is locked until the
+  // server answers, so a quick double tap can't send two changes built from
+  // the same stale quantity (or remove a line twice).
+  const [updating, setUpdating] = useState<ReadonlySet<string>>(() => new Set());
 
   const load = useCallback(async () => {
     if (!market) return;
@@ -83,11 +88,18 @@ export default function CartScreen() {
   useEffect(() => { queueMicrotask(() => { setLoading(true); void load(); }); }, [load]);
 
   const updateQuantity = useCallback(async (itemId: string, quantity: number) => {
+    setUpdating((current) => new Set(current).add(itemId));
     try {
       setCart(quantity <= 0 ? await api.removeCartItem(itemId, market?.countryId ?? "")
         : await api.updateCartItem(itemId, quantity, market?.countryId ?? ""));
     } catch (cause) {
       appAlert("Cart error", shopActionErrorMessage(cause, "Try again."));
+    } finally {
+      setUpdating((current) => {
+        const next = new Set(current);
+        next.delete(itemId);
+        return next;
+      });
     }
   }, [api, market]);
 
@@ -169,9 +181,9 @@ export default function CartScreen() {
                       <LineThumb uri={item.imageUrl} />
                       <View style={styles.lineText}>
                         <ThemedText style={TextStyles.name} numberOfLines={2}>{item.productName}</ThemedText>
-                        {item.variantLabel ? (
+                        {shownVariantLabel(item.variantLabel) ? (
                           <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
-                            {item.variantLabel}
+                            {shownVariantLabel(item.variantLabel)}
                           </ThemedText>
                         ) : null}
                         <ThemedText style={TextStyles.labelSmall}>{formatMoney(item.unitPrice)}</ThemedText>
@@ -184,6 +196,7 @@ export default function CartScreen() {
                       <QuantityStepper
                         quantity={item.quantity}
                         itemName={item.productName}
+                        disabled={updating.has(item.id)}
                         onChange={(quantity) => void updateQuantity(item.id, quantity)}
                       />
                     </View>

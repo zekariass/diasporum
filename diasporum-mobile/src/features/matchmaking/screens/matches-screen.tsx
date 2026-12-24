@@ -32,13 +32,20 @@ export default function MatchesScreen() {
   const fetcher = useCallback((cursor?: string) => api.matches(cursor), [api]);
   const page = usePagedMatchmaking(fetcher, matchId, "Your matches could not be loaded.");
   const [likes, setLikes] = useState<PublicMatchmakingProfile[]>([]);
+  const [moreLikes, setMoreLikes] = useState(false);
 
   // The strip is a glance only; the Likes list owns paging and errors.
   const loadLikes = useCallback(() => {
     api
       .receivedLikes()
-      .then((result) => setLikes(result.items))
-      .catch(() => setLikes([]));
+      .then((result) => {
+        setLikes(result.items);
+        setMoreLikes(result.nextCursor != null);
+      })
+      .catch(() => {
+        setLikes([]);
+        setMoreLikes(false);
+      });
   }, [api]);
   useEffect(() => {
     loadLikes();
@@ -65,6 +72,7 @@ export default function MatchesScreen() {
     <View style={[styles.root, { backgroundColor: theme.surface }]}>
       <SafeAreaView style={styles.root} edges={["top"]}>
         <DatingHeader
+          navMenu
           title="Dating"
           actions={
             <>
@@ -93,7 +101,7 @@ export default function MatchesScreen() {
           <MatchList
             items={page.items}
             matchCount={matchCount}
-            header={<LikesStrip likes={likes} />}
+            header={<LikesStrip likes={likes} more={moreLikes} />}
             refreshing={page.refreshing}
             loadingMore={page.loadingMore}
             onRefresh={refreshAll}

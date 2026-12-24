@@ -42,6 +42,7 @@ export function FollowButton({
   onPress,
   compact = false,
   tone = "solid",
+  iconOnlyWhenFollowing = false,
 }: {
   rel: RelationshipView | undefined;
   busy: boolean;
@@ -50,6 +51,11 @@ export function FollowButton({
   compact?: boolean;
   /** solid: brand fill; soft: brand tint (concept "Connect" pill). */
   tone?: "solid" | "soft";
+  /**
+   * Once following, shrink to a round icon (state in the a11y hint) so a
+   * narrow row keeps room for the name; Follow / Follow back stay labelled.
+   */
+  iconOnlyWhenFollowing?: boolean;
 }) {
   const theme = useTheme();
   const following = rel?.following ?? false;
@@ -57,6 +63,7 @@ export function FollowButton({
   const label = friends ? "Friends" : following ? "Following" : rel?.followedBy ? "Follow back" : "Follow";
   const fill = tone === "soft" ? theme.brandSubtle : theme.brand;
   const onFill = tone === "soft" ? theme.textOnBrandSubtle : theme.textOnBrand;
+  const iconOnly = iconOnlyWhenFollowing && following;
   return (
     <Pressable
       onPress={onPress}
@@ -65,6 +72,7 @@ export function FollowButton({
       style={({ pressed }) => [
         styles.followBtn,
         compact && styles.followCompact,
+        iconOnly && styles.followIcon,
         following
           ? { backgroundColor: "transparent", borderColor: theme.border }
           : { backgroundColor: fill, borderColor: fill },
@@ -72,6 +80,7 @@ export function FollowButton({
       ]}
       accessibilityRole="button"
       accessibilityLabel={following ? `Unfollow ${name}` : `${label} ${name}`}
+      accessibilityHint={iconOnly ? label : undefined}
       accessibilityState={{ busy, disabled: busy || !rel }}
     >
       {busy ? (
@@ -79,11 +88,13 @@ export function FollowButton({
       ) : (
         <>
           {following ? (
-            <Ionicons name={friends ? "people" : "checkmark"} size={14} color={theme.text} />
+            <Ionicons name={friends ? "people" : "checkmark"} size={iconOnly ? 16 : 14} color={theme.text} />
           ) : null}
-          <ThemedText style={[styles.followText, { color: following ? theme.text : onFill }]}>
-            {label}
-          </ThemedText>
+          {iconOnly ? null : (
+            <ThemedText style={[styles.followText, { color: following ? theme.text : onFill }]}>
+              {label}
+            </ThemedText>
+          )}
         </>
       )}
     </Pressable>
@@ -209,6 +220,7 @@ export function PersonRow({
             onPress={() => onToggleFollow(person)}
             compact
             tone={card ? "soft" : "solid"}
+            iconOnlyWhenFollowing={card}
           />
         </View>
       ) : null}
@@ -254,6 +266,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   followCompact: { minWidth: 86 },
+  followIcon: { minWidth: 32, width: 32, paddingHorizontal: 0 },
   followText: { ...TextStyles.buttonSmall },
   pressed: { opacity: 0.6 },
 });

@@ -14,7 +14,7 @@ import { router } from 'expo-router';
 import MessagesScreen, { BusinessInboxScreen } from '@/features/messaging/screens/messages-screen';
 import { mergeFirstPage } from '@/features/messaging/hooks/use-conversations';
 import {
-  formatMessageTime,
+  formatClockTime,
   marketplaceKindOf,
   sectionOf,
 } from '@/features/messaging/utils/conversation-section';
@@ -135,12 +135,10 @@ describe('section classification helpers', () => {
     expect(marketplaceKindOf({ contextType: 'SHOP', section: 'SOCIAL', marketplaceKind: null })).toBeNull();
   });
 
-  it('formats bubble times as a clock for today and a date otherwise', () => {
-    const now = new Date('2026-11-05T12:00:00').getTime();
-    expect(formatMessageTime('2026-11-05T09:05:00')).toMatch(/9|09/);
-    expect(formatMessageTime('2026-11-05T09:05:00', now)).not.toMatch(/Nov/);
-    expect(formatMessageTime('2026-11-01T09:05:00', now)).toMatch(/Nov|11/);
-    expect(formatMessageTime('not a date')).toBe('');
+  it('formats bubble times as a clock, leaving the date to day separators', () => {
+    expect(formatClockTime('2026-11-05T09:05:00')).toMatch(/9|09/);
+    expect(formatClockTime('2026-11-01T09:05:00')).not.toMatch(/Nov/);
+    expect(formatClockTime('not a date')).toBe('');
   });
 });
 
@@ -346,6 +344,27 @@ describe('Messages screen — search', () => {
     expect(await screen.findByText('No matching conversations')).toBeTruthy();
     await fireEvent.press(screen.getByText('Clear search'));
     expect(await screen.findByText('Ada Lovelace')).toBeTruthy();
+  });
+});
+
+describe('Messages screen — search beyond the first page', () => {
+  it('pages older conversations while searching until something matches', async () => {
+    mockApi();
+    const base = mockClient.get.getMockImplementation() as (p: string) => Promise<unknown>;
+    mockClient.get.mockImplementation((path: string) => {
+      if (path.startsWith('/api/v1/conversations?')) {
+        return Promise.resolve(path.includes('cursor=page-2')
+          ? { items: [shopRow], nextCursor: null }
+          : { items: [conversation()], nextCursor: 'page-2' });
+      }
+      return base(path);
+    });
+    await mount(<MessagesScreen />);
+    await screen.findByText('Ada Lovelace');
+    await fireEvent.changeText(screen.getByLabelText('Search conversations'), 'basket');
+    expect(await screen.findByText('Selam Crafts')).toBeTruthy();
+    expect(screen.queryByText('No matching conversations')).toBeNull();
+    expect(listCalls().some((p) => p.includes('cursor=page-2'))).toBe(true);
   });
 });
 
