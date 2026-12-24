@@ -145,16 +145,13 @@ jest.mock("@/features/feed/hooks/use-feed", () => ({
 }));
 jest.mock("@/features/feed/components/feed-header", () => ({
   FeedHeader: () => null,
+  HomeClocks: () => null,
 }));
 jest.mock("@/features/feed/components/community-drawer", () => ({
   CommunityDrawer: () => null,
 }));
 jest.mock("@/features/feed/components/composer-bar", () => ({
   ComposerBar: () => null,
-}));
-jest.mock("@/features/feed/components/feed-controls", () => ({
-  CategoryFilter: () => null,
-  FeedModeTabs: () => null,
 }));
 jest.mock("@/features/feed/components/media-image", () => ({
   MediaImage: () => null,
@@ -626,7 +623,7 @@ describe("Feed Poll workflows", () => {
     expect(mockFeedState.refresh).not.toHaveBeenCalled();
   });
 
-  it("filters the feed by category from the category bar instead of opening the composer", async () => {
+  it("filters the feed by category from the chip row instead of opening the composer", async () => {
     await mount(<HomeFeedScreen />);
     await fireEvent.press(screen.getByLabelText("Poll"));
     await waitFor(() =>
@@ -795,7 +792,7 @@ describe("Post detail engagement", () => {
     );
   });
 
-  it("resolves the post author name and username from summaries", async () => {
+  it("resolves the post author name from summaries, thread-style (no @handle)", async () => {
     mockFeedApi.getPost.mockResolvedValue(
       makeDetail(makePost({ postType: "GENERAL", authorId: "author-9" })),
     );
@@ -812,7 +809,8 @@ describe("Post detail engagement", () => {
     await mount(<PostDetailScreen />);
 
     expect(await screen.findByText("Amsel K.")).toBeTruthy();
-    expect(await screen.findByText(/@amsel/)).toBeTruthy();
+    expect(screen.getByLabelText("View Amsel K.'s profile")).toBeTruthy();
+    expect(screen.queryByText(/@amsel/)).toBeNull();
   });
 
   it("posts a comment and bumps the comment count", async () => {

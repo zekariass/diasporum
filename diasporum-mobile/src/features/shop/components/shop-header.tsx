@@ -64,7 +64,7 @@ export function ShopHeader() {
         ) : null}
       </View>
       <RoundIconButton
-        icon="menu-outline"
+        icon="ellipsis-horizontal"
         label={unread > 0 ? `Shop menu, ${unread} unread messages` : "Shop menu"}
         badge={unread > 0}
         onPress={openRight}

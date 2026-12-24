@@ -24,7 +24,6 @@ import {
   needsOptionSheet,
   OptionSheetField,
 } from "@/shared/components/option-sheet";
-import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
@@ -43,7 +42,6 @@ export function AdsShell({
   backFallback = "/(app)/ads",
   scroll = true,
   flat = false,
-  hideDrawer = true,
   right,
 }: {
   title: string;
@@ -54,8 +52,6 @@ export function AdsShell({
   scroll?: boolean;
   /** Edge-to-edge timeline layout: plain canvas, no card gutter or gaps. */
   flat?: boolean;
-  /** Hide the nav-drawer button (hamburger) in the header. */
-  hideDrawer?: boolean;
   /** Optional trailing header action(s). */
   right?: React.ReactNode;
 }) {
@@ -89,7 +85,6 @@ export function AdsShell({
         >
           <Ionicons name="arrow-back" size={22} color={theme.text} />
         </Pressable>
-        {!hideDrawer ? <NavDrawerButton /> : null}
         <View style={styles.titleBlock}>
           <ThemedText
             style={TextStyles.headline}

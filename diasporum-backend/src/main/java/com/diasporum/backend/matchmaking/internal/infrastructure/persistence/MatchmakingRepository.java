@@ -3,6 +3,8 @@ package com.diasporum.backend.matchmaking.internal.infrastructure.persistence;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.AvatarOption;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryCommunity;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryCountry;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryKey;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryRow;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.HistorySwipe;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.MatchPageRow;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.MatchRow;
@@ -296,11 +298,21 @@ public class MatchmakingRepository {
      * Discovery feed across {@code communityIds}: a candidate is in scope only when
      * they are in one of those communities' dating pools, and lives in
      * {@code countryId} when one is given.
+     *
+     * <p>Two phases in one keyset: candidates the actor has not deferred, by user
+     * id, then the deferred ones ("Not for now"), oldest deferral first. The key
+     * is {@code (deferred, deferred_at, user_id)}; {@code after} resumes after
+     * the last row of the previous page (null = from the start).
      */
-    public List<PublicProfileRow> discover(UUID actor, List<UUID> communityIds,
-            UUID countryId, UUID after, int limit) {
+    public List<DiscoveryRow> discover(UUID actor, List<UUID> communityIds,
+            UUID countryId, DiscoveryKey after, int limit) {
         String ph = String.join(",", java.util.Collections.nCopies(communityIds.size(), "?"));
-        String sql = PUBLIC_SELECT + " WHERE mp.user_id>? AND mp.user_id<>?"
+        String sql = "SELECT " + PUBLIC_COLUMNS + ",d.deferred_at AS deferral_at" + PUBLIC_FROM
+                + " LEFT JOIN matchmaking_deferrals d ON d.viewer_user_id=?"
+                + " AND d.target_user_id=mp.user_id"
+                + " WHERE " + DISCOVERY_KEY + ">(?::boolean,"
+                + "COALESCE(?::timestamptz,'-infinity'::timestamptz),?::uuid)"
+                + " AND mp.user_id<>?"
                 + " AND EXISTS(SELECT 1 FROM community_memberships cm"
                 + " WHERE cm.user_id=mp.user_id AND cm.community_id IN (" + ph + ")"
                 + " AND " + IN_DATING_POOL + ")"
@@ -315,15 +327,34 @@ public class MatchmakingRepository {
                 + " AND NOT EXISTS(SELECT 1 FROM matchmaking_matches m"
                 + " WHERE m.user_a_id=least(?::uuid,mp.user_id)"
                 + " AND m.user_b_id=greatest(?::uuid,mp.user_id))"
-                + " ORDER BY mp.user_id LIMIT ?";
-        var args = new java.util.ArrayList<Object>(List.of(
-                after == null ? ZERO_UUID : after, actor));
+                + " ORDER BY " + DISCOVERY_KEY_ORDER + " LIMIT ?";
+        var args = new java.util.ArrayList<Object>();
+        args.add(actor);
+        args.add(after != null && after.deferredAt() != null);
+        args.add(after == null || after.deferredAt() == null ? null
+                : Timestamp.from(after.deferredAt()));
+        args.add(after == null || after.userId() == null ? ZERO_UUID : after.userId());
+        args.add(actor);
         args.addAll(communityIds);
         if (countryId != null) {
             args.add(countryId);
         }
         args.addAll(List.of(actor, actor, actor, actor, actor, actor, limit));
-        return jdbc.query(sql, (rs, row) -> publicProfile(rs, row), args.toArray());
+        return jdbc.query(sql, (rs, row) -> new DiscoveryRow(publicProfile(rs, row),
+                instant(rs, "deferral_at")), args.toArray());
+    }
+
+    /** Puts {@code target} aside for {@code viewer}; again moves them to the back. */
+    public void defer(UUID viewer, UUID target) {
+        jdbc.update("INSERT INTO matchmaking_deferrals(viewer_user_id,target_user_id)"
+                + " VALUES(?,?) ON CONFLICT(viewer_user_id,target_user_id)"
+                + " DO UPDATE SET deferred_at=now()", viewer, target);
+    }
+
+    /** A decision on the candidate replaces any "Not for now". */
+    public void clearDeferral(UUID viewer, UUID target) {
+        jdbc.update("DELETE FROM matchmaking_deferrals WHERE viewer_user_id=? AND target_user_id=?",
+                viewer, target);
     }
 
     /**
@@ -850,4 +881,9 @@ public class MatchmakingRepository {
             + " JOIN profiles p ON p.id=mp.user_id"
             + " LEFT JOIN countries country ON country.id=p.current_country_id";
     private static final String PUBLIC_SELECT = "SELECT " + PUBLIC_COLUMNS + PUBLIC_FROM;
+    /** Discovery keyset: not deferred first (false < true), then by deferral time. */
+    private static final String DISCOVERY_KEY = "(d.deferred_at IS NOT NULL,"
+            + "COALESCE(d.deferred_at,'-infinity'::timestamptz),mp.user_id)";
+    private static final String DISCOVERY_KEY_ORDER = "d.deferred_at IS NOT NULL,"
+            + "COALESCE(d.deferred_at,'-infinity'::timestamptz),mp.user_id";
 }

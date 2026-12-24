@@ -1,7 +1,9 @@
 /**
- * HomeFeedScreen — the Home tab, laid out as Figma "Home Feed": community
- * header and feed modes stay fixed; category chips, the composer and the
- * timeline scroll beneath them.
+ * HomeFeedScreen — the Home tab, laid out as concept "02 · Home": the
+ * community header (switcher, search, notifications) stays fixed; the home /
+ * local clocks, "Happening now" events, the one chip row (feed scope, then
+ * category) and the timeline of raised post cards scroll beneath it on the
+ * warm `surface` background. Posting lives on the tab bar's Create.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -19,24 +21,24 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
-import { ThemedView } from "@/components/themed-view";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import type { ThemeTokens } from '@/constants/theme';
 import { PostItem } from "../components/post-item";
 import { EventCard } from "../components/event-card";
-import { FeedHeader } from "../components/feed-header";
+import { FeedHeader, HomeClocks } from "../components/feed-header";
 import { PremiumPostingBanner } from "../components/premium-posting-banner";
-import { CategoryFilterBar } from "../components/category-filter-bar";
-import { ComposerBar } from "../components/composer-bar";
-import { FeedModeTabs } from "../components/feed-controls";
+import { FeedFilterChips } from "../components/feed-controls";
+import { HappeningNow } from "../components/happening-now";
 import { FeedSkeleton, FeedEmpty, FeedError } from "../components/feed-states";
 import { useFeed } from "../hooks/use-feed";
+import { useHappeningNow } from "../hooks/use-happening-now";
 import { useViewingAll } from "../hooks/use-viewing-all";
 import { createFeedApi } from "../services/feed-api";
 import { subscribePostCreated } from "../utils/feed-updates";
 import { openPostDetail } from "../utils/post-detail-seed";
 import { useSession } from "@/core/session/session-provider";
-import { Spacing } from "@/shared/theme/spacing";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { useTheme } from "@/hooks/use-theme";
 import type { FeedItem, Poll, ReportReason } from "../types/feed-types";
 import { ApiError } from "@/core/api/api-error";
@@ -48,30 +50,22 @@ import {
 } from "@/features/ads/utils/sponsored-rows";
 import { PulseCard } from "../components/pulse-card";
 import { useCommunityPulse } from "../hooks/use-community-pulse";
-import { FeaturePreviewCard } from "../components/feature-preview-card";
-import {
-  useFeedPreviews,
-  type FeaturePreview,
-} from "../hooks/use-feature-previews";
 import { appAlert } from "@/shared/components/alert-host";
 import { ReportSheet } from "@/shared/components/report-sheet";
 import { REPORT_REASON_LABELS } from "../strings";
 import { t } from "@/core/i18n";
 
-type FeedRow =
-  | SponsoredRow<FeedItem>
-  | { kind: "pulse"; key: string }
-  | { kind: "preview"; key: string; preview: FeaturePreview };
+type FeedRow = SponsoredRow<FeedItem> | { kind: "pulse"; key: string };
 
 /** Sponsored slots requested per feed load (backend clamps to 1..5). */
 const FEED_AD_SLOTS = 3;
 
 /**
- * Ambient cards (community pulse, feature previews) sit midway between the
- * sponsored slots (after posts 3, 11, 19…), so the timeline never shows two
- * non-post cards within four posts of each other.
+ * The community pulse sits midway between the first two sponsored slots
+ * (after posts 3, 11…), so the timeline never shows two non-post cards within
+ * four posts of each other.
  */
-const AMBIENT_AFTER = [7, 15, 23] as const;
+const PULSE_AFTER = 7;
 
 /** Report reasons in the shape the shared ReportSheet takes. */
 const POST_REPORT_REASONS = REPORT_REASON_LABELS.map((r) => ({
@@ -228,12 +222,9 @@ export default function HomeFeedScreen() {
     reloadKey: adsReloadKey,
     enabled: showPulse && !viewingAll,
   });
-  // ── Feature previews ──────────────────────────────────────────────────────
-  // "Upcoming events" / "Jobs for you" cards, same gate as pulse.
-  const previews = useFeedPreviews({
-    enabled: showPulse,
-    reloadKey: adsReloadKey,
-  });
+  // ── Happening now ─────────────────────────────────────────────────────────
+  // Upcoming events of the browsed community(ies) above the chips.
+  const happening = useHappeningNow({ viewingAll, reloadKey: adsReloadKey });
 
   // Sponsored + pulse rows only in the unfiltered timeline, not Help / Polls.
   const rows = useMemo(() => {
@@ -241,29 +232,16 @@ export default function HomeFeedScreen() {
       feed.items,
       feed.postType == null ? ads.slots : [],
       (i) => i.itemId,
-    );
-    if (!showPulse || feed.items.length === 0) {
-      return base as FeedRow[];
+    ) as FeedRow[];
+    if (!showPulse || feed.items.length === 0 || pulse == null || viewingAll) {
+      return base;
     }
-    let next = base as FeedRow[];
-    const ambient: FeedRow[] = [];
-    if (pulse != null && !viewingAll) ambient.push({ kind: "pulse", key: "pulse" });
-    for (const preview of previews) {
-      ambient.push({ kind: "preview", key: `preview:${preview.key}`, preview });
-    }
-    // Insert from the deepest slot up so earlier positions stay put.
-    const placed = ambient.slice(0, AMBIENT_AFTER.length);
-    for (let i = placed.length - 1; i >= 0; i--) {
-      const after = AMBIENT_AFTER[i];
-      if (feed.items.length > after) {
-        next = insertAfterContent(next, after, placed[i]);
-      } else if (i === 0 && placed[i].kind === "pulse") {
-        // A small community still gets its pulse, after its last post.
-        next = insertAfterContent(next, feed.items.length, placed[i]);
-      }
-    }
-    return next;
-  }, [feed.items, feed.postType, ads.slots, showPulse, pulse, previews, viewingAll]);
+    // A small community still gets its pulse, after its last post.
+    return insertAfterContent(base, Math.min(PULSE_AFTER, feed.items.length), {
+      kind: "pulse",
+      key: "pulse",
+    });
+  }, [feed.items, feed.postType, ads.slots, showPulse, pulse, viewingAll]);
 
   // Rows currently ≥50% visible — drives muted video autoplay in PostItem.
   const [viewableIds, setViewableIds] = useState<ReadonlySet<string>>(
@@ -286,6 +264,7 @@ export default function HomeFeedScreen() {
             onPress={() =>
               router.push(`/(app)/events/${item.sourceId}` as never)
             }
+            style={styles.cardRow}
           />
         );
       }
@@ -300,6 +279,7 @@ export default function HomeFeedScreen() {
         );
       return (
         <PostItem
+          variant="thread"
           item={item}
           isOwner={isOwner}
           isViewable={viewableIds.has(item.sourceId)}
@@ -334,6 +314,7 @@ export default function HomeFeedScreen() {
       router,
       session?.me.id,
       session?.memberships,
+      styles.cardRow,
       updatePoll,
       viewableIds,
     ],
@@ -343,7 +324,12 @@ export default function HomeFeedScreen() {
     ({ item: row }: { item: FeedRow }) => {
       if (row.kind === "ad") {
         return (
-          <SponsoredCard slot={row.slot} onPress={openAd} variant="post" />
+          <SponsoredCard
+            slot={row.slot}
+            onPress={openAd}
+            variant="post"
+            style={styles.cardRow}
+          />
         );
       }
       if (row.kind === "pulse" && pulse != null) {
@@ -355,18 +341,16 @@ export default function HomeFeedScreen() {
             followedIds={followedIds}
             followBusyId={followBusyId}
             onFollow={(userId) => void follow(userId)}
+            style={styles.cardRow}
           />
         );
-      }
-      if (row.kind === "preview") {
-        return <FeaturePreviewCard preview={row.preview} />;
       }
       if (row.kind !== "content") return null;
       const source = viewingAll ? row.item.payload.viaCommunity?.name : undefined;
       if (!source) return renderPost(row.item);
       return (
         <View>
-          <ThemedText style={styles.source} themeColor="textSecondary" numberOfLines={1}>
+          <ThemedText style={[TextStyles.overline, styles.source]} themeColor="textSecondary" numberOfLines={1}>
             {t("feed.from", { name: source })}
           </ThemedText>
           {renderPost(row.item)}
@@ -433,28 +417,28 @@ export default function HomeFeedScreen() {
         : null;
   const intro = filterKind ? FILTER_INTRO[filterKind] : null;
 
-  // Chips and composer scroll with the feed; header and feed modes stay fixed.
+  // Everything but the header scrolls with the feed.
   const feedListHeader = (
     <View>
-      {/* Posting rules and categories belong to one community. */}
-      {viewingAll ? null : (
-        <>
-          <PremiumPostingBanner />
-          <CategoryFilterBar
-            categories={feed.categories}
-            loading={feed.loading && feed.categories.length === 0}
-            selectedCategoryId={feed.categoryId}
-            onSelect={feed.setCategory}
-          />
-        </>
-      )}
+      <HomeClocks />
+      <HappeningNow
+        items={happening}
+        onOpen={(eventId) => router.push(`/(app)/events/${eventId}` as never)}
+        onSeeAll={() => router.push("/(app)/events" as never)}
+      />
+      <FeedFilterChips
+        mode={feed.mode}
+        onModeChange={feed.setMode}
+        categories={feed.categories}
+        categoriesLoading={feed.loading && feed.categories.length === 0}
+        // Posting rules and categories belong to one community.
+        showCategories={!viewingAll}
+        selectedCategoryId={feed.categoryId}
+        onCategoryChange={feed.setCategory}
+      />
+      {viewingAll ? null : <PremiumPostingBanner />}
       {intro ? (
-        <View
-          style={[
-            styles.filterIntro,
-            { borderBottomColor: theme.border },
-          ]}
-        >
+        <View style={[styles.filterIntro, styles.cardRow]}>
           <View
             style={[
               styles.filterIcon,
@@ -479,28 +463,21 @@ export default function HomeFeedScreen() {
             accessibilityRole="button"
             accessibilityLabel={intro.cta}
           >
-          <Ionicons name="add" size={16} color={theme.textOnBrand} />
-          <ThemedText style={styles.filterCtaText}>{intro.cta}</ThemedText>
-        </Pressable>
+            <Ionicons name="add" size={16} color={theme.textOnBrand} />
+            <ThemedText style={styles.filterCtaText}>{intro.cta}</ThemedText>
+          </Pressable>
         </View>
-      ) : (
-        <ComposerBar
-          displayName={session?.profile?.displayName}
-          avatarMediaId={session?.profile?.avatarMediaId}
-          userId={session?.me?.id}
-        />
-      )}
+      ) : null}
     </View>
   );
 
   // ── render ────────────────────────────────────────────────────────────────
 
   return (
-    <ThemedView style={styles.root}>
+    <View style={[styles.root, { backgroundColor: theme.surface }]}>
       <StatusBar style="auto" />
       <SafeAreaView style={styles.safeArea} edges={["top"]}>
         <FeedHeader />
-        <FeedModeTabs mode={feed.mode} onChange={feed.setMode} />
 
         <View style={styles.content}>
           <FlatList
@@ -510,7 +487,7 @@ export default function HomeFeedScreen() {
               keyExtractor={keyExtractor}
               style={[
                 styles.feedList,
-                { backgroundColor: theme.background },
+                { backgroundColor: theme.surface },
               ]}
               contentContainerStyle={styles.feedContent}
               ListHeaderComponent={feedListHeader}
@@ -591,7 +568,7 @@ export default function HomeFeedScreen() {
               })
         }
       />
-    </ThemedView>
+    </View>
   );
 }
 
@@ -601,10 +578,22 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   content: { flex: 1 },
   feedList: { flex: 1 },
   source: {
-    fontSize: 12,
-    fontWeight: "700",
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.two,
+    paddingHorizontal: Spacing.three + Spacing.one,
+    paddingBottom: Spacing.one + Spacing.half,
+  },
+  // Non-post rows (sponsored, pulse, event references, filter intro) are
+  // the only blocks in the thread-style feed: inset raised cards, so they read
+  // as different from people's posts.
+  cardRow: {
+    width: "auto",
+    alignSelf: "stretch",
+    marginHorizontal: Spacing.three,
+    marginVertical: Spacing.two,
+    borderRadius: BorderRadius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.borderSubtle,
+    backgroundColor: theme.surfaceRaised,
+    overflow: "hidden",
   },
   feedContent: { paddingBottom: Spacing.six, flexGrow: 1 },
   footer: { paddingVertical: Spacing.four },
@@ -617,9 +606,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two,
-    paddingHorizontal: Spacing.two,
-    paddingVertical: Spacing.three,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    padding: Spacing.three,
   },
   filterIcon: {
     width: 40,

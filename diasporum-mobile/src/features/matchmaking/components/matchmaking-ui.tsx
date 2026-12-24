@@ -19,7 +19,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
-import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
 import { safeBackOrHome } from "@/core/navigation/safe-back";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { FormInput } from "@/shared/components/form-input";
@@ -46,21 +45,18 @@ export function ScreenHeader({
   title,
   subtitle,
   back = true,
-  navMenu = false,
   action,
 }: {
   title: string;
   subtitle?: string;
   back?: boolean;
-  /** Feature root (Dating entry states): global-nav hamburger instead of back. */
-  navMenu?: boolean;
   action?: React.ReactNode;
 }) {
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
     <View style={[styles.header, { borderBottomColor: theme.border }]}>
-      {navMenu ? <NavBackCluster /> : back ? (
+      {back ? (
         <Pressable
           onPress={safeBackOrHome}
           style={styles.back}

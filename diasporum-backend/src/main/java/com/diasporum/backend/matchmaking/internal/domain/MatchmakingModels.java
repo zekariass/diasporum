@@ -105,6 +105,18 @@ public final class MatchmakingModels {
             List<String> interests, List<String> languages) {
     }
 
+    /**
+     * Where a discovery page resumes. Discovery lists candidates the viewer has not
+     * put aside first (by user id), then the ones they deferred ("Not for now"),
+     * oldest deferral first. {@code deferredAt} is null in the first phase.
+     */
+    public record DiscoveryKey(Instant deferredAt, UUID userId) {
+    }
+
+    /** A discovery candidate with the viewer's deferral time, if any. */
+    public record DiscoveryRow(PublicProfileRow profile, Instant deferredAt) {
+    }
+
     /** Internal gallery row (original media id only — resolved per viewer). */
     public record ProfilePhotoRow(UUID id, UUID mediaId, String kind, int sortOrder,
             boolean isPrimary, UUID userId) {

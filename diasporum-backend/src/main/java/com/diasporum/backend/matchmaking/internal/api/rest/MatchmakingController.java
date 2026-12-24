@@ -2,6 +2,7 @@ package com.diasporum.backend.matchmaking.internal.api.rest;
 
 import com.diasporum.backend.matchmaking.internal.application.CancelLikeService;
 import com.diasporum.backend.matchmaking.internal.application.CandidateHandles;
+import com.diasporum.backend.matchmaking.internal.application.DeferCandidateService;
 import com.diasporum.backend.matchmaking.internal.application.DiscoveryService;
 import com.diasporum.backend.matchmaking.internal.application.EligibilityService;
 import com.diasporum.backend.matchmaking.internal.application.MatchService;
@@ -66,13 +67,16 @@ public class MatchmakingController {
     private final MatchmakingPhotoService photoService;
     private final CandidateHandles handles;
     private final PhotoRevealService reveals;
+    private final DeferCandidateService deferrals;
 
     public MatchmakingController(MatchmakingProfileService profiles,
             EligibilityService eligibility, PreferenceService preferences, DiscoveryService discovery,
             RecordSwipeService swipes, CancelLikeService cancelLikes,
             RewindSwipeService rewinds, MatchService matches, UnmatchService unmatches,
             ReferenceDataService referenceData, MatchmakingPhotoService photoService,
-            CandidateHandles handles, PhotoRevealService reveals) {
+            CandidateHandles handles, PhotoRevealService reveals,
+            DeferCandidateService deferrals) {
+        this.deferrals = deferrals;
         this.reveals = reveals;
         this.handles = handles;
         this.profiles = profiles;
@@ -123,6 +127,9 @@ public class MatchmakingController {
     }
 
     public record SwipeRequest(@NotNull UUID targetUserId, @NotBlank String action) {
+    }
+
+    public record DeferralRequest(@NotNull UUID targetUserId) {
     }
 
     public record UnmatchRequest(@Size(max = 500) String reason) {
@@ -284,6 +291,15 @@ public class MatchmakingController {
             @Valid @RequestBody SwipeRequest request) {
         return swipes.record(principal.userId(),
                 handles.fromHandle(principal.userId(), request.targetUserId()), request.action());
+    }
+
+    /** "Not for now": discovery shows the candidate again after everyone not yet seen. */
+    @PostMapping("/deferrals")
+    public ResponseEntity<Void> defer(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @Valid @RequestBody DeferralRequest request) {
+        deferrals.defer(principal.userId(),
+                handles.fromHandle(principal.userId(), request.targetUserId()));
+        return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping("/likes/{targetUserId}")

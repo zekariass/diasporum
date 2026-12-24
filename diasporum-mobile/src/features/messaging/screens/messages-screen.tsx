@@ -20,7 +20,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
-import { NavLeading } from '@/core/navigation/nav-drawer-button';
 import { ThemedView } from '@/components/themed-view';
 import { useTheme } from '@/hooks/use-theme';
 import { Spacing } from '@/shared/theme/spacing';
@@ -198,7 +197,7 @@ export function InboxScreen({ businessAccountId, filter, title, subtitle,
   filter?: MailboxFilter;
   title: string;
   subtitle?: string;
-  /** Replaces the default NavLeading title block (section inboxes bring their own header). */
+  /** Replaces the default title block (section inboxes bring their own header). */
   header?: React.ReactNode;
   /** Pinned below the list — e.g. the dating bottom navigation. */
   footer?: React.ReactNode;
@@ -225,7 +224,6 @@ export function InboxScreen({ businessAccountId, filter, title, subtitle,
       <SafeAreaView style={styles.safeArea} edges={['top']}>
         {header ?? (
           <View style={styles.header}>
-            <NavLeading>
               <View>
                 <ThemedText style={styles.title}>{title}</ThemedText>
                 {subtitle ? (
@@ -234,7 +232,6 @@ export function InboxScreen({ businessAccountId, filter, title, subtitle,
                   </ThemedText>
                 ) : null}
               </View>
-            </NavLeading>
           </View>
         )}
         <ConversationList inbox={inbox} empty={empty} />

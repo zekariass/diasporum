@@ -2,6 +2,8 @@ package com.diasporum.backend.matchmaking.internal.application;
 
 import com.diasporum.backend.community.CommunityApi;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryCommunity;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryKey;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryRow;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryOptionsView;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.Page;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.PublicProfileRow;
@@ -54,9 +56,21 @@ public class DiscoveryService {
             }
             scope = List.of(communityId);
         }
-        List<PublicProfileRow> rows = repository.discover(actor, scope, countryId,
-                after(actor, cursor), limit + 1);
-        return inCommunities(actor, profilePage(actor, rows, limit), scope);
+        var position = MatchmakingSupport.discoveryCursor(cursor);
+        var after = position == null ? null : new DiscoveryKey(position.deferredAt(),
+                handles.fromHandle(actor, position.id()));
+        List<DiscoveryRow> rows = repository.discover(actor, scope, countryId, after, limit + 1);
+        String next = null;
+        if (rows.size() > limit) {
+            rows = rows.subList(0, limit);
+            var last = rows.get(rows.size() - 1);
+            // Like every cursor, it carries the viewer's handle, not the user id (DAT-01).
+            next = MatchmakingSupport.discoveryCursor(last.deferredAt(),
+                    handles.toHandle(actor, last.profile().userId()));
+        }
+        var page = new Page<>(visibility.resolveAll(actor,
+                rows.stream().map(DiscoveryRow::profile).toList()), next);
+        return inCommunities(actor, page, scope);
     }
 
     /** What the discovery country and community pickers offer this member. */

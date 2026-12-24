@@ -137,7 +137,7 @@ export default function DatingStatusScreen({
   return (
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
-        <ScreenHeader title="Dating" navMenu />
+        <ScreenHeader title="Dating" />
         <ScrollView contentContainerStyle={styles.content}>
           <View
             style={[styles.iconWrap, { backgroundColor: theme.brandSubtle }]}

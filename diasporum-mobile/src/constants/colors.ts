@@ -210,6 +210,16 @@ export const AccentColors = {
   google: { red: '#EA4335', blue: '#4285F4', yellow: '#FBBC05', green: '#34A853' },
 } as const;
 
+/**
+ * Home "Happening now" card gradients (same in both themes — white text sits
+ * on them, so every stop keeps at least 4.5:1 contrast with white).
+ */
+export const HighlightGradients = [
+  ['#BE185D', '#7C3AED'],
+  ['#0F766E', '#047857'],
+  ['#1D5BD8', '#5B21B6'],
+] as const;
+
 /** Brand identity violets for the splash, logo and illustrations (not theme-dependent). */
 export const BrandPalette = {
   violet25: '#FAF8FF',

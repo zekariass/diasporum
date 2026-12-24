@@ -1,4 +1,7 @@
-/** Discovery as a grid of people, narrowed by country and community. */
+/**
+ * Discovery as a deck of people (one card at a time, swipe up = Not for now),
+ * narrowed by country and community; received and sent likes as a grid.
+ */
 import React from "react";
 import {
   act,
@@ -36,6 +39,13 @@ const mockClient = {
 let mockFocus: (() => void) | null = null;
 
 jest.mock("@/global.css", () => ({}));
+// The deck's swipe needs the native gesture runtime; tests drive the same
+// decisions through the buttons and accessibility actions instead.
+jest.mock("react-native-gesture-handler", () => ({
+  GestureHandlerRootView: jest.requireActual("react-native").View,
+  GestureDetector: ({ children }: { children: React.ReactNode }) => children,
+  usePanGesture: () => ({}),
+}));
 jest.mock("@/core/config/env", () => ({
   appConfig: { apiBaseUrl: "http://localhost:8080" },
 }));
@@ -165,7 +175,20 @@ const LIKED = {
 };
 
 let people: PublicMatchmakingProfile[];
+/** Handles put aside with "Not for now", oldest first — the server lists them last. */
+let deferred: string[];
 let options: DiscoveryOptions;
+
+/** Discovery in the server's order: everyone not deferred, then the deferred. */
+const discoverPage = () => ({
+  items: [
+    ...people.filter((p) => !deferred.includes(p.userId)),
+    ...deferred
+      .map((id) => people.find((p) => p.userId === id))
+      .filter((p): p is PublicMatchmakingProfile => Boolean(p)),
+  ],
+  nextCursor: null,
+});
 
 const discoverCalls = () =>
   mockClient.get.mock.calls
@@ -200,6 +223,7 @@ beforeEach(() => {
   mockFocus = null;
   options = OPTIONS;
   people = [person("h1", "Moon"), person("h2", "Sunny")];
+  deferred = [];
   jest.mocked(SecureStore.getItemAsync).mockResolvedValue(null);
   mockClient.get.mockImplementation((path: string) => {
     if (path.endsWith("/discovery-options")) return Promise.resolve(options);
@@ -216,22 +240,38 @@ beforeEach(() => {
         languageIds: [],
         communityIds: [],
       });
-    return Promise.resolve({
-      items: path.includes("/discover?") ? people : [],
-      nextCursor: null,
-    });
+    return Promise.resolve(
+      path.includes("/discover?") ? discoverPage() : { items: [], nextCursor: null },
+    );
   });
-  mockClient.post.mockResolvedValue(LIKED);
+  mockClient.post.mockImplementation(
+    (path: string, body: { targetUserId?: string; action?: string }) => {
+      const target = body?.targetUserId;
+      if (path.endsWith("/deferrals") && target) {
+        deferred = [...deferred.filter((id) => id !== target), target];
+        return Promise.resolve(undefined);
+      }
+      if (path.endsWith("/swipes") && target) {
+        people = people.filter((p) => p.userId !== target);
+        deferred = deferred.filter((id) => id !== target);
+        return Promise.resolve({ ...LIKED, action: body.action });
+      }
+      return Promise.resolve(LIKED);
+    },
+  );
   mockClient.put.mockResolvedValue({});
   mockClient.delete.mockResolvedValue({});
 });
 
-describe("People grid", () => {
-  it("shows avatar, nickname, place, age, facts and bio while photos are private", async () => {
-    people = [person("h1", "Moon")];
+/** The person on top of the deck (the card behind is hidden from screen readers). */
+const topName = () => names()[0];
+
+describe("Discovery deck", () => {
+  it("shows one person at a time: avatar, nickname, age, place, facts and bio while photos are private", async () => {
     await mount();
 
     expect(await screen.findByText("Moon, 29")).toBeTruthy();
+    expect(names()).toEqual(["Moon"]);
     expect(screen.getByLabelText("Moon avatar").props.source).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -239,12 +279,17 @@ describe("People grid", () => {
         }),
       ]),
     );
-    expect(screen.getByText("Lisbon, Portugal")).toBeTruthy();
+    expect(screen.getByText("Lives in Lisbon, Portugal")).toBeTruthy();
     expect(screen.getByText("165 cm · Nurse")).toBeTruthy();
     expect(screen.getByLabelText("165 centimetres, Nurse")).toBeTruthy();
     expect(screen.getByText("Sunday markets and long walks.")).toBeTruthy();
     expect(screen.getByText("Private photos")).toBeTruthy();
     expect(screen.queryByLabelText(/^Open Moon's photos/)).toBeNull();
+    // The next person waits behind, out of reach of taps and screen readers.
+    expect(screen.queryByLabelText("Like Sunny")).toBeNull();
+    expect(screen.getByLabelText("Not interested in Moon")).toBeTruthy();
+    expect(screen.getByLabelText("Like Moon")).toBeTruthy();
+    expect(screen.getByLabelText("Not for now, show Moon later")).toBeTruthy();
   });
 
   it("opens the photos and videos of someone whose photos are public", async () => {
@@ -252,6 +297,7 @@ describe("People grid", () => {
       person("h1", "Moon", {
         photoUrl: "https://img.test/b.jpg",
         hasHiddenPhotos: false,
+        verificationStatus: "VERIFIED",
         photos: [
           photo("a.mp4", 0, "VIDEO"),
           photo("b.jpg", 1),
@@ -263,6 +309,7 @@ describe("People grid", () => {
 
     expect(await screen.findByLabelText("Moon profile photo")).toBeTruthy();
     expect(screen.queryByText("Private photos")).toBeNull();
+    expect(screen.getByText("Verified")).toBeTruthy();
 
     // The photo count opens the media itself, not the profile.
     await fireEvent.press(screen.getByLabelText("Open Moon's photos, 3"));
@@ -275,49 +322,59 @@ describe("People grid", () => {
     expect(router.push).not.toHaveBeenCalled();
   });
 
-  it("leaves out what someone has not filled in", async () => {
+  it("leaves out what someone has not filled in and shows their languages and interests", async () => {
     people = [
       person("h1", "Moon", {
         city: null,
         bio: null,
         heightCm: null,
         occupation: null,
+        languages: ["Amharic"],
         interests: ["Travel", "Food"],
         hasHiddenPhotos: false,
       }),
     ];
     await mount();
-    expect(await screen.findByText("Portugal")).toBeTruthy();
-    expect(screen.getByText("Travel · Food")).toBeTruthy();
+    expect(await screen.findByText("Lives in Portugal")).toBeTruthy();
+    for (const chip of ["Amharic", "Travel", "Food"])
+      expect(screen.getByText(chip)).toBeTruthy();
     expect(screen.queryByText(/ cm/)).toBeNull();
+    expect(screen.queryByText("Verified")).toBeNull();
   });
 
-  it("passes on someone straight from their card", async () => {
+  it("passes on the person on top and brings them back on undo", async () => {
     await mount();
-    await fireEvent.press(await screen.findByLabelText("Not interested in Sunny"));
-    expect(await screen.findByText("You won’t see Sunny again")).toBeTruthy();
-    await waitFor(() => expect(names()).toEqual(["Moon"]));
+    await fireEvent.press(await screen.findByLabelText("Not interested in Moon"));
+    expect(await screen.findByText("You won’t see Moon again")).toBeTruthy();
+    await waitFor(() => expect(topName()).toBe("Sunny"));
     expect(mockClient.post).toHaveBeenCalledWith(
       "/api/v1/matchmaking/swipes",
-      { targetUserId: "h2", action: "PASS" },
+      { targetUserId: "h1", action: "PASS" },
+      AUTH,
+    );
+
+    await fireEvent.press(screen.getByLabelText("Undo"));
+    await waitFor(() => expect(topName()).toBe("Moon"));
+    expect(mockClient.post).toHaveBeenLastCalledWith(
+      "/api/v1/matchmaking/rewind",
+      {},
       AUTH,
     );
   });
 
-  it("keeps a liked person in place and takes the like back", async () => {
+  it("likes the person on top, moves on, and takes the like back on undo", async () => {
     await mount();
     await fireEvent.press(await screen.findByLabelText("Like Moon"));
-
-    expect(await screen.findByLabelText("Cancel like to Moon")).toBeTruthy();
-    expect(names()).toEqual(["Moon", "Sunny"]);
+    expect(await screen.findByText("You liked Moon")).toBeTruthy();
+    await waitFor(() => expect(topName()).toBe("Sunny"));
     expect(mockClient.post).toHaveBeenCalledWith(
       "/api/v1/matchmaking/swipes",
       { targetUserId: "h1", action: "LIKE" },
       AUTH,
     );
 
-    await fireEvent.press(screen.getByLabelText("Cancel like to Moon"));
-    expect(await screen.findByLabelText("Like Moon")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Undo"));
+    await waitFor(() => expect(topName()).toBe("Moon"));
     expect(mockClient.delete).toHaveBeenCalledWith(
       "/api/v1/matchmaking/likes/h1",
       AUTH,
@@ -335,7 +392,7 @@ describe("People grid", () => {
     const like = await screen.findByLabelText("Like Moon");
     await fireEvent.press(like);
     await fireEvent.press(like);
-    expect(mockClient.post).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockClient.post).toHaveBeenCalledTimes(1));
 
     await act(async () =>
       answer({
@@ -349,13 +406,13 @@ describe("People grid", () => {
     expect(screen.queryByLabelText("Like Moon")).toBeNull();
     await fireEvent.press(screen.getByLabelText("Open chat"));
     expect(router.push).toHaveBeenCalledWith("/(app)/messages/conv-1");
-    expect(names()).toEqual(["Sunny"]);
+    expect(topName()).toBe("Sunny");
   });
 
-  it("explains a failed like and lets it be tried again", async () => {
-    mockClient.post
-      .mockRejectedValueOnce(ApiError.networkError(new Error("offline")))
-      .mockResolvedValue(LIKED);
+  it("explains a failed like, keeps the person and lets it be tried again", async () => {
+    mockClient.post.mockRejectedValueOnce(
+      ApiError.networkError(new Error("offline")),
+    );
     await mount();
     await fireEvent.press(await screen.findByLabelText("Like Moon"));
     expect(
@@ -363,35 +420,146 @@ describe("People grid", () => {
         "You appear to be offline. Reconnect and try again.",
       ),
     ).toBeTruthy();
+    expect(topName()).toBe("Moon");
     await fireEvent.press(screen.getByLabelText("Like Moon"));
-    expect(await screen.findByLabelText("Cancel like to Moon")).toBeTruthy();
+    await waitFor(() => expect(topName()).toBe("Sunny"));
     expect(screen.queryByText(/You appear to be offline/)).toBeNull();
   });
 
-  it("removes someone who is not interesting and puts them back on undo", async () => {
+  it("drops someone who is gone when deciding on them", async () => {
+    mockClient.post.mockRejectedValueOnce(
+      ApiError.fromHttpResponse(404, { code: "MATCHMAKING_PROFILE_NOT_FOUND" }),
+    );
+    await mount();
+    await fireEvent.press(await screen.findByLabelText("Not interested in Moon"));
+    expect(await screen.findByText("This is no longer available.")).toBeTruthy();
+    expect(topName()).toBe("Sunny");
+  });
+
+  it("puts someone aside for now with the button", async () => {
     await mount();
     await fireEvent.press(
-      await screen.findByLabelText("More options for Sunny"),
+      await screen.findByLabelText("Not for now, show Moon later"),
     );
-    await fireEvent.press(await screen.findByLabelText("Not interested"));
-    expect(await screen.findByText("You won’t see Sunny again")).toBeTruthy();
-    await waitFor(() => expect(names()).toEqual(["Moon"]));
+    await waitFor(() => expect(topName()).toBe("Sunny"));
+    expect(mockClient.post).toHaveBeenCalledWith(
+      "/api/v1/matchmaking/deferrals",
+      { targetUserId: "h1" },
+      AUTH,
+    );
+    // Not for now is not a pass: nothing to undo, nothing swiped.
+    expect(screen.queryByText(/You won’t see Moon again/)).toBeNull();
+    expect(mockClient.post).not.toHaveBeenCalledWith(
+      "/api/v1/matchmaking/swipes",
+      expect.anything(),
+      AUTH,
+    );
+  });
+
+  it("offers every decision as an accessibility action on the card", async () => {
+    people = [person("h1", "Moon"), person("h2", "Sunny"), person("h3", "River")];
+    await mount();
+    const card = await screen.findByLabelText("View Moon's profile");
+    expect(card.props.accessibilityActions.map((a: { name: string }) => a.name)).toEqual([
+      "activate",
+      "like",
+      "pass",
+      "later",
+    ]);
+
+    await act(async () =>
+      fireEvent(card, "accessibilityAction", { nativeEvent: { actionName: "later" } }),
+    );
+    await waitFor(() => expect(topName()).toBe("Sunny"));
+    expect(mockClient.post).toHaveBeenCalledWith(
+      "/api/v1/matchmaking/deferrals",
+      { targetUserId: "h1" },
+      AUTH,
+    );
+
+    await act(async () =>
+      fireEvent(screen.getByLabelText("View Sunny's profile"), "accessibilityAction", {
+        nativeEvent: { actionName: "pass" },
+      }),
+    );
+    await waitFor(() => expect(topName()).toBe("River"));
     expect(mockClient.post).toHaveBeenCalledWith(
       "/api/v1/matchmaking/swipes",
       { targetUserId: "h2", action: "PASS" },
       AUTH,
     );
 
-    await fireEvent.press(screen.getByLabelText("Undo"));
-    await waitFor(() => expect(names()).toEqual(["Moon", "Sunny"]));
-    expect(mockClient.post).toHaveBeenLastCalledWith(
-      "/api/v1/matchmaking/rewind",
-      {},
-      AUTH,
+    await act(async () =>
+      fireEvent(screen.getByLabelText("View River's profile"), "accessibilityAction", {
+        nativeEvent: { actionName: "activate" },
+      }),
     );
+    expect(router.push).toHaveBeenCalledWith("/(app)/matchmaking/profile/h3");
   });
 
-  it("reports and blocks from the row menu", async () => {
+  it("says when everyone is seen and shows the people put aside on request", async () => {
+    await mount();
+    await fireEvent.press(
+      await screen.findByLabelText("Not for now, show Moon later"),
+    );
+    await fireEvent.press(
+      await screen.findByLabelText("Not for now, show Sunny later"),
+    );
+    expect(await screen.findByText("You’re all caught up")).toBeTruthy();
+    expect(screen.getByText(/2 people you put aside for now can come back/)).toBeTruthy();
+    const before = discoverCalls().length;
+
+    await fireEvent.press(screen.getByLabelText("Show skipped profiles"));
+    // Back in the order they were put aside.
+    await waitFor(() => expect(topName()).toBe("Moon"));
+    expect(discoverCalls().length).toBeGreaterThan(before);
+  });
+
+  it("does not cycle through people put aside in this visit", async () => {
+    people = [person("h1", "Moon"), person("h2", "Sunny"), person("h3", "River")];
+    await mount();
+    await fireEvent.press(
+      await screen.findByLabelText("Not for now, show Moon later"),
+    );
+    await waitFor(() => expect(topName()).toBe("Sunny"));
+    // Back from elsewhere, the list reloads: Moon now comes after everyone else.
+    await act(async () => mockFocus?.());
+    await waitFor(() =>
+      expect(discoverCalls().length).toBeGreaterThan(1),
+    );
+    await fireEvent.press(await screen.findByLabelText("Like Sunny"));
+    await waitFor(() => expect(topName()).toBe("River"));
+    await fireEvent.press(screen.getByLabelText("Not interested in River"));
+
+    // Only Moon is left, and they were put aside just now.
+    expect(await screen.findByText("You’re all caught up")).toBeTruthy();
+    expect(screen.getByText(/One person you put aside for now can come back/)).toBeTruthy();
+    expect(names()).toEqual([]);
+    await fireEvent.press(screen.getByLabelText("Show skipped profiles"));
+    await waitFor(() => expect(topName()).toBe("Moon"));
+  });
+
+  it("fetches the next people before the deck runs out", async () => {
+    const base = mockClient.get.getMockImplementation();
+    mockClient.get.mockImplementation((path: string) => {
+      if (path.includes("/discover?") && path.includes("cursor=next"))
+        return Promise.resolve({ items: [person("h3", "River")], nextCursor: null });
+      if (path.includes("/discover?"))
+        return Promise.resolve({ ...discoverPage(), nextCursor: "next" });
+      return base?.(path);
+    });
+    await mount();
+    await screen.findByText("Moon, 29");
+    await waitFor(() =>
+      expect(discoverCalls().some((call) => call.includes("cursor=next"))).toBe(true),
+    );
+    await fireEvent.press(screen.getByLabelText("Not interested in Moon"));
+    await waitFor(() => expect(topName()).toBe("Sunny"));
+    await fireEvent.press(screen.getByLabelText("Not interested in Sunny"));
+    await waitFor(() => expect(topName()).toBe("River"));
+  });
+
+  it("reports, blocks and puts aside from the card menu", async () => {
     await mount();
     await fireEvent.press(
       await screen.findByLabelText("More options for Moon"),
@@ -413,10 +581,21 @@ describe("People grid", () => {
     await fireEvent.press(await screen.findByLabelText("Block"));
     expect(mockClient.post).toHaveBeenCalledTimes(1);
     await fireEvent.press(await screen.findByLabelText("Confirm block"));
-    await waitFor(() => expect(names()).toEqual(["Sunny"]));
+    await waitFor(() => expect(topName()).toBe("Sunny"));
     expect(mockClient.post).toHaveBeenLastCalledWith(
       "/api/v1/matchmaking/blocks/h1",
       {},
+      AUTH,
+    );
+
+    await fireEvent.press(
+      await screen.findByLabelText("More options for Sunny"),
+    );
+    await fireEvent.press(await screen.findByLabelText("Not for now"));
+    expect(await screen.findByText("You’re all caught up")).toBeTruthy();
+    expect(mockClient.post).toHaveBeenLastCalledWith(
+      "/api/v1/matchmaking/deferrals",
+      { targetUserId: "h2" },
       AUTH,
     );
   });
@@ -432,12 +611,12 @@ describe("People grid", () => {
     expect(router.push).toHaveBeenCalledWith("/(app)/matchmaking/profile/h1");
     const before = discoverCalls().length;
 
+    // Liked there: a like takes someone out of the deck, as here.
     recordDecision("h1", "LIKED");
     recordDecision("h2", "GONE");
     await act(async () => mockFocus?.());
 
-    expect(names()).toEqual(["Moon", "River"]);
-    expect(screen.getByLabelText("Cancel like to Moon")).toBeTruthy();
+    expect(topName()).toBe("River");
     expect(discoverCalls()).toHaveLength(before);
 
     // Back from anywhere else, e.g. changed preferences, it reloads.
@@ -465,7 +644,8 @@ describe("People grid", () => {
 
     await fireEvent.press(screen.getByLabelText("Dating likes"));
     expect(await screen.findByLabelText("Like back Star")).toBeTruthy();
-    expect(screen.queryByLabelText(/^Country:/)).toBeNull();
+    expect(screen.queryByLabelText(/Change who you see$/)).toBeNull();
+    expect(screen.getByText("People who like you")).toBeTruthy();
 
     await fireEvent.press(screen.getByText("Sent"));
     await fireEvent.press(await screen.findByLabelText("Cancel like to Cloud"));
@@ -516,20 +696,34 @@ describe("People grid", () => {
   });
 });
 
-describe("Country and community pickers", () => {
-  const openCountry = async () =>
-    fireEvent.press(await screen.findByLabelText(/Change country$/));
-  const openCommunity = async () =>
-    fireEvent.press(await screen.findByLabelText(/Change community$/));
+describe("Country and community scope in the header", () => {
+  const openScope = async () =>
+    fireEvent.press(await screen.findByLabelText(/Change who you see$/));
+  const openCountry = async () => {
+    await openScope();
+    await fireEvent.press(await screen.findByLabelText(/Change country$/));
+  };
+  const openCommunity = async () => {
+    await openScope();
+    await fireEvent.press(await screen.findByLabelText(/Change community$/));
+  };
 
   it("starts with everyone and narrows to a country, which it remembers", async () => {
     await mount();
+    expect(
+      await screen.findByLabelText(
+        "Showing All countries, All communities. Change who you see",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("All countries · All communities")).toBeTruthy();
+    await openScope();
     expect(
       await screen.findByLabelText("Country: All countries. Change country"),
     ).toBeTruthy();
     expect(
       screen.getByLabelText("Community: All communities. Change community"),
     ).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Close Who you see"));
     await waitFor(() =>
       expect(discoverCalls()).toEqual([
         "/api/v1/matchmaking/discover?limit=20",
@@ -546,7 +740,9 @@ describe("Country and community pickers", () => {
       ),
     );
     expect(
-      screen.getByLabelText("Country: 🇵🇹 Portugal. Change country"),
+      screen.getByLabelText(
+        "Showing 🇵🇹 Portugal, All communities. Change who you see",
+      ),
     ).toBeTruthy();
     expect(SecureStore.setItemAsync).toHaveBeenCalledWith(
       "dsp_dating_filter.u1",
@@ -669,6 +865,6 @@ describe("Country and community pickers", () => {
     );
     await mount();
     expect(await screen.findByText("Moon, 29")).toBeTruthy();
-    expect(screen.queryByLabelText(/Change country$/)).toBeNull();
+    expect(screen.queryByLabelText(/Change who you see$/)).toBeNull();
   });
 });

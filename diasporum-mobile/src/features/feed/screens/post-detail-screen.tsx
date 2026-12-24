@@ -1,6 +1,7 @@
 /**
- * PostDetailScreen (concept "Post") — the post in a raised card, the replies
- * under an "N replies" heading, and the reply composer pinned at the bottom.
+ * PostDetailScreen — the post in the same thread layout as the Home feed, the
+ * replies as thread rows under an "N replies" divider, and the reply composer
+ * pinned at the bottom.
  * Also rendered as the comments sheet (`commentsOnly`) on Reels.
  * Route: /(app)/posts/[id]
  */
@@ -44,7 +45,7 @@ import { BorderRadius, Elevation, Spacing } from "@/shared/theme/spacing";
 import { SocialLayout, TextStyles } from "@/shared/theme/text-styles";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
-import { Card, RoundIconButton } from "@/shared/components/concept-kit";
+import { RoundIconButton } from "@/shared/components/concept-kit";
 import { PollCard } from "../components/poll-card";
 import { PostMedia } from "../components/post-item";
 import { HashtagText } from "../components/hashtag-text";
@@ -57,6 +58,7 @@ import { usePostTranslation } from "../hooks/use-post-translation";
 import { consumePostDetailSeed } from "../utils/post-detail-seed";
 import { publishFeedUpdate } from "../utils/feed-updates";
 import { appAlert } from "@/shared/components/alert-host";
+import { PostStatsBanner } from "@/features/ads/components/post-stats-banner";
 import { useNow } from "@/hooks/use-now";
 import { CategoryBadge, showsCategoryBadge } from "@/shared/components/social/category-badge";
 
@@ -372,6 +374,7 @@ export default function PostDetailScreen({
       <RoundIconButton
         icon={commentsOnly ? "close" : "chevron-back"}
         label={commentsOnly ? "Close comments" : "Back"}
+        variant={commentsOnly ? undefined : "raised"}
         onPress={() => (onClose ? onClose() : safeBack())}
       />
       <ThemedText style={[TextStyles.title, styles.navTitle]} accessibilityRole="header" numberOfLines={1}>
@@ -384,6 +387,7 @@ export default function PostDetailScreen({
             icon="ellipsis-horizontal"
             label="Post options"
             onPress={() => (menuOpen ? closeMenu() : openMenu())}
+            variant="raised"
           />
         </View>
       )}
@@ -449,10 +453,11 @@ export default function PostDetailScreen({
 
   const postCard = (
     <View>
-      <Card elevated style={styles.postCard}>
-        <View style={styles.postHeader}>
+      {/* Same thread structure as the Home feed: avatar column on the left,
+          name · time · category on one line, then the post and its actions. */}
+      <View style={styles.postRow}>
+        <View style={styles.avatarCol}>
           <Pressable
-            style={styles.author}
             onPress={() => openProfile(post.authorId)}
             disabled={post.authorId === session?.me.id}
             accessibilityRole="link"
@@ -464,79 +469,96 @@ export default function PostDetailScreen({
               userId={post.authorId}
               size={SocialLayout.avatarFeed}
             />
-            <View style={styles.authorCopy}>
-              <ThemedText style={TextStyles.name} numberOfLines={1}>
-                {authorName}
-              </ThemedText>
-              <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
-                {author?.username ? `@${author.username} · ` : ""}
-                {timeAgo(post.publishedAt, now)}
-                {post.sponsored ? " · Sponsored" : ""}
-              </ThemedText>
-            </View>
           </Pressable>
-          {/* Same category badge as the feed card. */}
-          {showsCategoryBadge(categoryName) ? <CategoryBadge name={categoryName} /> : null}
         </View>
-        {tx.shownTitle ? (
-          <ThemedText style={[TextStyles.headline, styles.postTitle]}>{tx.shownTitle}</ThemedText>
-        ) : null}
-        {tx.shownBody && !poll ? <HashtagText body={tx.shownBody} style={TextStyles.postBody} /> : null}
-        {!poll ? <TranslationStatus tx={tx} /> : null}
-        {poll ? <PollCard poll={poll} onVote={feedApi.vote} onChange={setPoll} /> : null}
-        {media.length > 0 && <PostMedia media={media} />}
-        {tags.length > 0 && (
-          <View style={styles.tagRow}>
-            {tags.map((t) => (
-              <Pressable
-                key={t}
-                onPress={() =>
-                  router.push({
-                    pathname: "/(app)/posts/tag/[tag]",
-                    params: { tag: t.toLowerCase() },
-                  })
-                }
-                accessibilityRole="link"
-                accessibilityLabel={`Hashtag ${t}`}
-              >
-                <ThemedText style={TextStyles.labelSmall} themeColor="textBrand">
-                  #{t}
-                </ThemedText>
-              </Pressable>
-            ))}
-          </View>
-        )}
-
-        {post.ctaUrl && post.ctaLabel ? (
-          <Pressable
-            onPress={() => Linking.openURL(post.ctaUrl!).catch(() => {})}
-            accessibilityRole="button"
-            accessibilityLabel={post.ctaLabel}
-            style={[styles.ctaButton, { borderColor: theme.brand }]}
-          >
-            <ThemedText style={TextStyles.buttonSmall} themeColor="textBrand">
-              {post.ctaLabel}
+        <View style={styles.postBody}>
+          <View style={styles.postHeader}>
+            <ThemedText style={styles.identity} numberOfLines={1}>
+              <ThemedText style={TextStyles.name}>{authorName}</ThemedText>
+              <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                {`  ${timeAgo(post.publishedAt, now)}${post.sponsored ? " · Sponsored" : ""}`}
+              </ThemedText>
             </ThemedText>
-            <Ionicons name="open-outline" size={14} color={theme.textBrand} />
-          </Pressable>
-        ) : null}
+            {showsCategoryBadge(categoryName) ? (
+              <View style={styles.pill}>
+                <CategoryBadge name={categoryName} />
+              </View>
+            ) : null}
+          </View>
+          {tx.shownTitle ? (
+            <ThemedText style={[TextStyles.headline, styles.postTitle]}>{tx.shownTitle}</ThemedText>
+          ) : null}
+          {tx.shownBody && !poll ? <HashtagText body={tx.shownBody} style={TextStyles.postBody} /> : null}
+          {!poll ? <TranslationStatus tx={tx} /> : null}
+          {poll ? <PollCard poll={poll} onVote={feedApi.vote} onChange={setPoll} /> : null}
+          {media.length > 0 && <PostMedia media={media} />}
+          {tags.length > 0 && (
+            <View style={styles.tagRow}>
+              {tags.map((t) => (
+                <Pressable
+                  key={t}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/(app)/posts/tag/[tag]",
+                      params: { tag: t.toLowerCase() },
+                    })
+                  }
+                  accessibilityRole="link"
+                  accessibilityLabel={`Hashtag ${t}`}
+                >
+                  <ThemedText style={TextStyles.labelSmall} themeColor="textBrand">
+                    #{t}
+                  </ThemedText>
+                </Pressable>
+              ))}
+            </View>
+          )}
 
-        <DetailActionBar
-          liked={!!viewerReaction}
-          reactionCount={reactionCount}
-          commentCount={post.commentCount}
-          shareCount={shareCount}
-          saved={saved}
-          tx={post.body && !poll ? tx : null}
-          onLike={() => void toggleReact()}
-          onComments={() => inputRef.current?.focus()}
-          onShare={() => void share()}
-          onSave={() => void toggleSave()}
-        />
-      </Card>
+          {post.ctaUrl && post.ctaLabel ? (
+            <Pressable
+              onPress={() => Linking.openURL(post.ctaUrl!).catch(() => {})}
+              accessibilityRole="button"
+              accessibilityLabel={post.ctaLabel}
+              style={[styles.ctaButton, { borderColor: theme.brand }]}
+            >
+              <ThemedText style={TextStyles.buttonSmall} themeColor="textBrand">
+                {post.ctaLabel}
+              </ThemedText>
+              <Ionicons name="open-outline" size={14} color={theme.textBrand} />
+            </Pressable>
+          ) : null}
+
+          <DetailActionBar
+            liked={!!viewerReaction}
+            reactionCount={reactionCount}
+            commentCount={post.commentCount}
+            shareCount={shareCount}
+            saved={saved}
+            tx={post.body && !poll ? tx : null}
+            onLike={() => void toggleReact()}
+            onComments={() => inputRef.current?.focus()}
+            onShare={() => void share()}
+            onSave={() => void toggleSave()}
+          />
+
+          {post.authorId === session?.me.id ? (
+            <PostStatsBanner
+              postId={post.id}
+              postTitle={post.title ?? undefined}
+              reactionCount={reactionCount}
+              commentCount={post.commentCount}
+              shareCount={shareCount}
+            />
+          ) : null}
+        </View>
+      </View>
 
       {comments.length > 0 ? (
-        <ThemedText style={[TextStyles.headline, styles.repliesHeading]} accessibilityRole="header">
+        <ThemedText
+          style={[TextStyles.labelSmall, styles.repliesHeading, { borderColor: theme.borderSubtle }]}
+          themeColor="textSecondary"
+          accessibilityRole="header"
+        >
           {replyCount === 1 ? "1 reply" : `${replyCount} replies`}
         </ThemedText>
       ) : null}
@@ -544,7 +566,7 @@ export default function PostDetailScreen({
   );
 
   return (
-    <ThemedView style={styles.root}>
+    <ThemedView style={[styles.root, !commentsOnly && { backgroundColor: theme.surface }]}>
       {!commentsOnly && <StatusBar style="auto" />}
       <SafeAreaView
         style={styles.root}
@@ -590,9 +612,10 @@ export default function PostDetailScreen({
               />
             }
             ListHeaderComponent={commentsOnly ? undefined : postCard}
-            renderItem={({ item: c }) => (
+            renderItem={({ item: c, index }) => (
               <CommentItem
                 comment={c}
+                divider={index > 0 && !c.parentCommentId}
                 isReply={!!c.parentCommentId}
                 author={authorOf(c.authorId)}
                 authorName={nameOf(c.authorId)}
@@ -701,11 +724,23 @@ const styles = StyleSheet.create({
   },
   navTitle: { flex: 1 },
   listContent: { paddingBottom: Spacing.four },
-  postCard: { marginHorizontal: Spacing.three, marginTop: Spacing.one, padding: Spacing.three, gap: Spacing.two },
-  postHeader: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  author: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: Spacing.two + 4 },
-  authorCopy: { flex: 1, minWidth: 0, gap: 1 },
-  postTitle: { marginTop: Spacing.one },
+  // Mirrors post-item's thread style so the post reads the same as on Home.
+  postRow: {
+    flexDirection: "row",
+    gap: SocialLayout.avatarGap,
+    width: "100%",
+    maxWidth: 720,
+    alignSelf: "center",
+    paddingHorizontal: SocialLayout.gutter,
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.two,
+  },
+  avatarCol: { width: SocialLayout.avatarFeed, flexShrink: 0, paddingTop: 1, alignItems: "center" },
+  postBody: { flex: 1, minWidth: 0, gap: 8 },
+  postHeader: { flexDirection: "row", alignItems: "center", gap: Spacing.two, minHeight: 24 },
+  identity: { flex: 1, minWidth: 0 },
+  pill: { flexShrink: 1, maxWidth: "40%" },
+  postTitle: { marginTop: 2 },
   tagRow: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
   ctaButton: {
     flexDirection: "row",
@@ -719,9 +754,10 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.full,
   },
   repliesHeading: {
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.four,
-    paddingBottom: Spacing.one,
+    paddingHorizontal: SocialLayout.gutter,
+    paddingVertical: Spacing.two + 4,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   noCommentsWrap: {
     alignItems: "center",

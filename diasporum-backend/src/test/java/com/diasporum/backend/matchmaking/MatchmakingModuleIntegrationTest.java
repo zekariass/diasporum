@@ -123,6 +123,7 @@ class MatchmakingModuleIntegrationTest {
     @Autowired RecordSwipeService swipes;
     @Autowired CancelLikeService cancelLikes;
     @Autowired RewindSwipeService rewinds;
+    @Autowired com.diasporum.backend.matchmaking.internal.application.DeferCandidateService deferrals;
     @Autowired MatchService matches;
     @Autowired PhotoRevealService reveals;
     @Autowired com.diasporum.backend.matchmaking.internal.application.CandidateHandles handles;
@@ -142,7 +143,8 @@ class MatchmakingModuleIntegrationTest {
         for (String table : new String[]{"direct_messages", "message_requests",
                 "direct_conversations", "notifications", "outbox_events",
                 "billing_usage_records", "billing_entitlement_grants", "billing_subscriptions",
-                "matchmaking_swipe_history", "matchmaking_swipes", "matchmaking_matches",
+                "matchmaking_swipe_history", "matchmaking_swipes", "matchmaking_deferrals",
+                "matchmaking_matches",
                 "friendships", "user_follows", "user_blocks", "user_mutes",
                 "matchmaking_profiles", "user_privacy_settings", "external_identities", "profiles"}) {
             jdbc.update("DELETE FROM " + table);
@@ -612,6 +614,164 @@ class MatchmakingModuleIntegrationTest {
     private String communityState(UUID community) {
         return discovery.options(u1).communities().stream().filter(c -> c.id().equals(community))
                 .findFirst().orElseThrow().state();
+    }
+
+    // ---------------- "Not for now" (V100 deferrals) ----------------
+
+    /** u1 (FEMALE) plus four MALE candidates, returned in discovery (user id) order. */
+    private List<UUID> fourCandidates() {
+        UUID origin = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='ET'", UUID.class);
+        UUID dest = jdbc.queryForObject("SELECT id FROM countries WHERE iso2='DE'", UUID.class);
+        var extra = new java.util.ArrayList<UUID>();
+        for (String subject : new String[]{"mm-defer-a", "mm-defer-b"}) {
+            UUID id = user(subject);
+            jdbc.update("UPDATE profiles SET origin_country_id=?,current_country_id=? WHERE id=?",
+                    origin, dest, id);
+            communityService.completeOnboarding(id);
+            extra.add(id);
+        }
+        activate(u1, "FEMALE");
+        activate(u2, "MALE");
+        activate(u3, "MALE");
+        extra.forEach(id -> activate(id, "MALE"));
+        // PostgreSQL's uuid order (unsigned), which is not java.util.UUID's.
+        var ordered = walkDiscovery(20);
+        assertEquals(java.util.Set.of(u2, u3, extra.get(0), extra.get(1)),
+                java.util.Set.copyOf(ordered));
+        assertEquals(4, ordered.size());
+        return ordered;
+    }
+
+    /** Every candidate u1 sees, following cursors page by page. */
+    private List<UUID> walkDiscovery(int pageSize) {
+        var seen = new java.util.ArrayList<UUID>();
+        String cursor = null;
+        do {
+            var page = discovery.discover(u1, null, null, cursor, pageSize);
+            page.items().forEach(p -> seen.add(p.userId()));
+            cursor = page.nextCursor();
+        } while (cursor != null);
+        return seen;
+    }
+
+    private int deferralCount(UUID viewer) {
+        return jdbc.queryForObject("SELECT count(*) FROM matchmaking_deferrals"
+                + " WHERE viewer_user_id=?", Integer.class, viewer);
+    }
+
+    @Test
+    void notForNowCandidatesComeBackAfterEveryoneNotYetSeenAcrossPages() {
+        var c = fourCandidates();
+
+        deferrals.defer(u1, c.get(0));
+        deferrals.defer(u1, c.get(1));
+        var expected = List.of(c.get(2), c.get(3), c.get(0), c.get(1));
+        assertEquals(expected, walkDiscovery(20));
+        // Paging crosses from the unseen to the deferred phase at any page size.
+        assertEquals(expected, walkDiscovery(1));
+        assertEquals(expected, walkDiscovery(3));
+        var first = discovery.discover(u1, null, null, null, 3);
+        assertEquals(expected.subList(0, 3), first.items().stream().map(p -> p.userId()).toList());
+        // The deferred-phase cursor carries the handle, never the user id.
+        String decoded = new String(java.util.Base64.getUrlDecoder().decode(first.nextCursor()),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(decoded.startsWith("D|"));
+        assertFalse(decoded.contains(c.get(0).toString()));
+
+        // Deferring again moves the candidate to the back.
+        deferrals.defer(u1, c.get(0));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM matchmaking_deferrals"
+                + " WHERE viewer_user_id=? AND target_user_id=?", Integer.class, u1, c.get(0)));
+        assertEquals(List.of(c.get(2), c.get(3), c.get(1), c.get(0)), walkDiscovery(1));
+
+        // Deferred candidates keep every other exclusion.
+        matches.block(u1, c.get(1));
+        assertEquals(List.of(c.get(2), c.get(3), c.get(0)), walkDiscovery(2));
+        // A deferral is not a decision: nothing enters the swipe history.
+        assertEquals(0, count("matchmaking_swipe_history"));
+    }
+
+    @Test
+    void likeOrPassReplacesNotForNowAndOldCursorsStillResume() {
+        var c = fourCandidates();
+        deferrals.defer(u1, c.get(0));
+        deferrals.defer(u1, c.get(1));
+        assertEquals(2, deferralCount(u1));
+
+        swipes.record(u1, c.get(1), "LIKE");
+        swipes.record(u1, c.get(0), "PASS");
+        assertEquals(0, deferralCount(u1));
+        assertEquals(List.of(c.get(2), c.get(3)), walkDiscovery(1));
+        // A decided candidate cannot be put aside again.
+        assertCode("MATCHMAKING_SWIPE_CONFLICT", () -> deferrals.defer(u1, c.get(0)));
+        assertCode("MATCHMAKING_SWIPE_CONFLICT", () -> deferrals.defer(u1, c.get(1)));
+        // Rewinding the pass brings the candidate back as unseen, not deferred.
+        rewinds.rewind(u1);
+        assertEquals(List.of(c.get(0), c.get(2), c.get(3)), walkDiscovery(2));
+
+        // A cursor issued before deferrals existed (plain handle) resumes in the first phase.
+        deferrals.defer(u1, c.get(2));
+        String legacy = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+                handles.toHandle(u1, c.get(0)).toString()
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(List.of(c.get(3), c.get(2)), discovery.discover(u1, null, null, legacy, 20)
+                .items().stream().map(p -> p.userId()).toList());
+        assertCode("INVALID_CURSOR", () -> discovery.discover(u1, null, null, "RHxub3Q", 20));
+
+        // Erasing either profile removes the deferral.
+        profiles.delete(c.get(2));
+        assertEquals(0, deferralCount(u1));
+    }
+
+    @Test
+    void notForNowEndpointUsesHandlesAndSwipeAccessRules() throws Exception {
+        activate(u1, "FEMALE");
+        activate(u2, "MALE");
+        activate(u3, "FEMALE");
+        String body = "{\"targetUserId\":\"%s\"}";
+        mvc.perform(post("/api/v1/matchmaking/deferrals").with(authentication(auth(u1)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body.formatted(handles.toHandle(u1, u2))))
+                .andExpect(status().isNoContent());
+        assertEquals(u2, jdbc.queryForObject("SELECT target_user_id FROM matchmaking_deferrals"
+                + " WHERE viewer_user_id=?", UUID.class, u1));
+        // Discovery still lists the deferred candidate (at the end).
+        mvc.perform(get("/api/v1/matchmaking/discover").with(authentication(auth(u1))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].userId").value(handles.toHandle(u1, u2).toString()));
+
+        // Not yourself.
+        mvc.perform(post("/api/v1/matchmaking/deferrals").with(authentication(auth(u1)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body.formatted(handles.toHandle(u1, u1))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_MATCHMAKING_DEFERRAL"));
+        // The raw user id is not a handle.
+        mvc.perform(post("/api/v1/matchmaking/deferrals").with(authentication(auth(u1)))
+                        .contentType(MediaType.APPLICATION_JSON).content(body.formatted(u2)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("MATCHMAKING_PROFILE_NOT_FOUND"));
+        // Incompatible candidates cannot be probed.
+        mvc.perform(post("/api/v1/matchmaking/deferrals").with(authentication(auth(u1)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body.formatted(handles.toHandle(u1, u3))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MATCHMAKING_PROFILES_INCOMPATIBLE"));
+        // Swiping eligibility applies: no active profile, no deferral.
+        profiles.save(u3, profile("FEMALE", "PAUSED"));
+        mvc.perform(post("/api/v1/matchmaking/deferrals").with(authentication(auth(u3)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body.formatted(handles.toHandle(u3, u2))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("MATCHMAKING_NOT_ELIGIBLE"));
+        mvc.perform(post("/api/v1/matchmaking/deferrals").contentType(MediaType.APPLICATION_JSON)
+                        .content(body.formatted(handles.toHandle(u1, u2))))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/v1/matchmaking/deferrals").with(authentication(auth(u1)))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        assertEquals(1, deferralCount(u1));
+        assertEquals(0, deferralCount(u3));
     }
 
     @Test

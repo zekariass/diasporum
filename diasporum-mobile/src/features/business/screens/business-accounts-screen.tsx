@@ -13,7 +13,7 @@ import * as SecureStore from "expo-secure-store";
 import { useFocusEffect, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
-import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
+import { NavBackButton } from "@/core/navigation/nav-drawer-button";
 import { ThemedView } from "@/components/themed-view";
 import { ApiError } from "@/core/api/api-error";
 import { useSession } from "@/core/session/session-provider";
@@ -132,7 +132,7 @@ export default function BusinessAccountsScreen() {
       <StatusBar style="auto" />
       <SafeAreaView style={styles.safeArea} edges={["top"]}>
         <View style={[styles.nav, { borderBottomColor: theme.border }]}>
-          <NavBackCluster />
+          <NavBackButton />
           <ThemedText style={styles.navTitle}>Business Workspace</ThemedText>
         </View>
 

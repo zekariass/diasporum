@@ -17,7 +17,7 @@ import {
   useFeatureRightDrawer,
 } from "@/core/navigation/feature-right-drawer";
 import { RightDrawerHost } from "@/core/navigation/right-drawer-shell";
-import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
+import { FeatureDrawerButton } from "@/core/navigation/nav-drawer-button";
 
 let mockFocused = true;
 
@@ -148,20 +148,14 @@ describe("navigation drawers", () => {
     expect(state()).toBe("none");
   });
 
-  it("opens the global navigation from NavDrawerButton", async () => {
-    await renderWithDrawers(<NavDrawerButton />);
-    await fireEvent.press(screen.getByLabelText("Open navigation menu"));
-    expect(state()).toBe("left");
-  });
-
   it("degrades to no-ops outside the provider", async () => {
     await render(
       <>
-        <NavDrawerButton />
+        <FeatureDrawerButton label="Feature menu" />
         <FeatureScreen label="Orphan" />
       </>,
     );
-    expect(() => fireEvent.press(screen.getByLabelText("Open navigation menu"))).not.toThrow();
+    expect(() => fireEvent.press(screen.getByLabelText("Feature menu"))).not.toThrow();
   });
 });
 

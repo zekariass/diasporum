@@ -176,11 +176,11 @@ describe('Messages screen — header', () => {
     expect(jest.mocked(router.push)).toHaveBeenCalledWith('/(app)/people');
   });
 
-  it('leaves the business inbox header (shared nav component) untouched', async () => {
+  it('gives the business inbox its title and no hamburger either', async () => {
     mockApi();
     await mount(<BusinessInboxScreen accountId="biz-1" accountName="Selam Crafts" />);
     expect(await screen.findByText('Selam Crafts')).toBeTruthy();
-    expect(screen.getByLabelText('Open navigation menu')).toBeTruthy();
+    expect(screen.queryByLabelText('Open navigation menu')).toBeNull();
   });
 });
 

@@ -9,6 +9,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentProps } from "react";
 import {
+  type AccessibilityActionEvent,
   Linking,
   Modal,
   Pressable,
@@ -29,7 +30,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import { type ThemeTokens, StaticColors, blackAlpha } from '@/constants/theme';
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
-import { SocialLayout } from "@/shared/theme/text-styles";
+import { SocialLayout, TextStyles } from "@/shared/theme/text-styles";
 import type {
   FeedItem,
   MediaAttachment,
@@ -56,7 +57,7 @@ import {
 import { MediaImage } from "./media-image";
 import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
 import { PollCard } from "./poll-card";
-import { IdentityLine } from "@/shared/components/social/identity-line";
+import { displayNameFor, IdentityLine } from "@/shared/components/social/identity-line";
 import { CategoryBadge, categoryAccent, showsCategoryBadge } from "@/shared/components/social/category-badge";
 import { haptic } from "@/shared/utils/haptics";
 import { useNow } from "@/hooks/use-now";
@@ -119,6 +120,19 @@ interface Props {
   onPollChange?: (poll: Poll) => void;
   onClosePoll?: () => void;
   onReport?: () => void;
+  /** Community name for the boost screen. */
+  communityName?: string;
+  /** Author's origin country name (for boost audience picker). */
+  originCountryName?: string;
+  /** Author's current country name (for boost audience picker). */
+  currentCountryName?: string;
+  /**
+   * row (default): flat timeline row with a hairline divider.
+   * thread: Home's thread style — flat on the page, avatar column on the
+   * left, name · time, category and menu on one line, the action row below,
+   * and the whole post as one screen-reader element with custom actions.
+   */
+  variant?: "row" | "thread";
 }
 
 function compact(n: number): string {
@@ -439,6 +453,10 @@ export const PostItem = React.memo(function PostItem({
   onPollChange,
   onClosePoll,
   onReport,
+  communityName,
+  originCountryName,
+  currentCountryName,
+  variant = "row",
 }: Props) {
   const styles = useThemedStyles(createStyles);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -541,6 +559,599 @@ export const PostItem = React.memo(function PostItem({
     );
   };
 
+  const thread = variant === "thread";
+  const openProfile =
+    authorId && !isOwn
+      ? () => router.push(`/(app)/people/${authorId}` as never)
+      : undefined;
+  const toggleMenu = () => (menuOpen ? closeMenu() : openMenu());
+  const like = () => {
+    // A light tap only when liking, not when taking it back.
+    if (!reacted) haptic.light();
+    onReact?.("LIKE");
+  };
+  const save = () => {
+    haptic.selection();
+    onSave?.();
+  };
+  const openCta =
+    item.ctaUrl && item.ctaLabel
+      ? () => {
+          Linking.openURL(item.ctaUrl!).catch(() => {});
+        }
+      : undefined;
+  const showCategory = !helpKind && showsCategoryBadge(categoryName);
+  const time = timeAgo(item.publishedAt, now);
+
+  const avatar = (
+    <Pressable
+      onPress={openProfile}
+      disabled={!openProfile}
+      accessibilityRole={openProfile ? "link" : undefined}
+      accessibilityLabel={openProfile ? `Open ${handle}'s profile` : undefined}
+    >
+      <Avatar
+        name={authorName ?? authorUsername}
+        mediaId={authorMediaId}
+        userId={item.author?.id}
+        size={SocialLayout.avatarFeed}
+        badgeSlot={!isOwn}
+        badge={!isOwn && following === false ? "follow" : null}
+        onBadgePress={followBusy ? undefined : followAuthor}
+        badgeLabel={`Follow ${handle}`}
+      />
+    </Pressable>
+  );
+
+  const typeBadges = (
+    <>
+      {/* Type badge gives special content a clear visual identity. */}
+      {/* A "Polls" category badge already says it is a poll. */}
+      {typeLabel && !(isPoll && categoryName && categoryAccent(categoryName) === "Polls") ? (
+        <View
+          style={[
+            styles.typeBadge,
+            {
+              backgroundColor: isPoll
+                ? theme.brand
+                : theme.brandSubtle,
+            },
+          ]}
+        >
+          {typeIcon ? (
+            <Ionicons
+              name={typeIcon}
+              size={13}
+              color={isPoll ? theme.textOnBrand : theme.brand}
+            />
+          ) : null}
+          <ThemedText
+            style={[
+              styles.typeLabel,
+              { color: isPoll ? theme.textOnBrand : theme.brand },
+            ]}
+          >
+            {typeLabel}
+            {helpKind
+              ? ` · ${helpKind === "REQUEST" ? "Requesting help" : "Offering help"}`
+              : ""}
+            {helpStatus && helpStatus !== "OPEN"
+              ? ` · ${helpStatus.toLowerCase()}`
+              : ""}
+          </ThemedText>
+        </View>
+      ) : null}
+
+      {/* Multi-community targeting badge — distinct from the type badge so both can stack. */}
+      {targetBadge ? (
+        <View
+          style={[
+            styles.typeBadge,
+            { backgroundColor: theme.backgroundElement },
+          ]}
+        >
+          <Ionicons
+            name="globe-outline"
+            size={13}
+            color={theme.textSecondary}
+          />
+          <ThemedText style={[styles.typeLabel, { color: theme.textSecondary }]}>
+            {targetBadge}
+          </ThemedText>
+        </View>
+      ) : null}
+    </>
+  );
+
+  const content = (
+    <>
+      {/* Title + body */}
+      {tx.shownTitle ? (
+        <ThemedText style={styles.title} numberOfLines={3}>
+          {tx.shownTitle}
+        </ThemedText>
+      ) : null}
+      {tx.shownBody && !poll ? (
+        <HashtagText body={tx.shownBody} style={styles.text} />
+      ) : null}
+      {!poll ? <TranslationStatus tx={tx} /> : null}
+      {poll ? (
+        <PollCard
+          poll={poll}
+          onVote={onPollVote}
+          onChange={onPollChange}
+          flat
+        />
+      ) : null}
+
+      {/* Media — kind-aware: images, video, audio, documents */}
+      {item.media.length > 0 ? (
+        <PostMedia
+          media={item.media}
+          onImagePress={onPress}
+          videoActive={isViewable}
+        />
+      ) : item.mediaIds.length > 0 ? (
+        <PostMedia
+          media={item.mediaIds.map((id) => ({
+            id,
+            purpose: "FEED_IMAGE",
+            mimeType: null,
+            durationMs: null,
+            sizeBytes: null,
+          }))}
+          onImagePress={onPress}
+          videoActive={isViewable}
+        />
+      ) : null}
+
+      {/* Tag chips — explicit tags that may not appear in the body text */}
+      {item.tags.length > 0 && (
+        <View style={styles.tagRow}>
+          {item.tags.map((t) => (
+            <Pressable
+              key={t}
+              onPress={() =>
+                router.push({
+                  pathname: "/(app)/posts/tag/[tag]",
+                  params: { tag: t.toLowerCase() },
+                })
+              }
+              accessibilityRole="link"
+              accessibilityLabel={`Hashtag ${t}`}
+            >
+              <ThemedText style={styles.tag}>#{t}</ThemedText>
+            </Pressable>
+          ))}
+        </View>
+      )}
+
+      {/* CTA button — optional link under the post body */}
+      {openCta ? (
+        <Pressable
+          onPress={openCta}
+          accessibilityRole="button"
+          accessibilityLabel={item.ctaLabel ?? undefined}
+          style={[styles.ctaButton, { borderColor: theme.brand }]}
+        >
+          <ThemedText style={[styles.ctaButtonText, { color: theme.brand }]}>
+            {item.ctaLabel}
+          </ThemedText>
+          <Ionicons name="open-outline" size={14} color={theme.brand} />
+        </Pressable>
+      ) : null}
+    </>
+  );
+
+  const menu = (
+    // Overflow menu — anchored to the ⋯ button via a transparent modal
+    <Modal
+      visible={menuOpen}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={closeMenu}
+    >
+      <Pressable
+        style={styles.menuBackdrop}
+        onPress={closeMenu}
+        accessibilityLabel="Close menu"
+      />
+      <View
+        style={[
+          styles.menu,
+          {
+            backgroundColor: theme.backgroundElement,
+            borderColor: theme.border,
+            top: menuPos.top,
+            left: menuPos.left,
+          },
+        ]}
+      >
+        {confirmDelete || confirmClose ? (
+          <>
+            <ThemedText style={styles.confirmText}>
+              {confirmClose
+                ? "Close this poll? This cannot be undone."
+                : "Delete this post?"}
+            </ThemedText>
+            <View style={styles.confirmRow}>
+              <Pressable
+                onPress={closeMenu}
+                style={styles.confirmBtn}
+                accessibilityLabel={
+                  confirmClose ? "Cancel close" : "Cancel delete"
+                }
+              >
+                <ThemedText style={{ color: theme.textSecondary }}>
+                  Cancel
+                </ThemedText>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  closeMenu();
+                  if (confirmClose) onClosePoll?.();
+                  else onDelete?.();
+                }}
+                style={[styles.confirmBtn, styles.deleteBtn]}
+                accessibilityLabel={
+                  confirmClose ? "Confirm close poll" : "Confirm delete"
+                }
+              >
+                <ThemedText style={styles.deleteBtnText}>
+                  {confirmClose ? "Close poll" : "Delete"}
+                </ThemedText>
+              </Pressable>
+            </View>
+          </>
+        ) : (
+          <>
+            {canManage && onEdit ? (
+              <Pressable
+                onPress={() => {
+                  closeMenu();
+                  onEdit();
+                }}
+                style={styles.menuItem}
+                accessibilityLabel="Edit post"
+              >
+                <Ionicons
+                  name="create-outline"
+                  size={18}
+                  color={theme.text}
+                />
+                <ThemedText style={styles.menuText}>Edit</ThemedText>
+              </Pressable>
+            ) : null}
+            {isOwn && !isPoll ? (
+              <Pressable
+                onPress={() => {
+                  closeMenu();
+                  const title = item.title?.trim() || (item.body ?? "").split("\n").find((l) => l.trim())?.slice(0, 80)?.trim() || "";
+                  const params = new URLSearchParams({ postId: item.sourceId });
+                  if (title) params.set("postTitle", title);
+                  if (communityName) params.set("communityName", communityName);
+                  if (originCountryName) params.set("originCountry", originCountryName);
+                  if (currentCountryName) params.set("currentCountry", currentCountryName);
+                  router.push(`/(app)/ads/boost?${params.toString()}` as never);
+                }}
+                style={styles.menuItem}
+                accessibilityLabel="Boost post"
+              >
+                <Ionicons
+                  name="rocket-outline"
+                  size={18}
+                  color={theme.brand}
+                />
+                <ThemedText style={[styles.menuText, { color: theme.brand }]}>
+                  Boost
+                </ThemedText>
+              </Pressable>
+            ) : null}
+            {canManage && onDelete ? (
+              <Pressable
+                onPress={() => setConfirmDelete(true)}
+                style={styles.menuItem}
+                accessibilityLabel="Delete post"
+              >
+                <Ionicons
+                  name="trash-outline"
+                  size={18}
+                  color={theme.error}
+                />
+                <ThemedText
+                  style={[styles.menuText, { color: theme.error }]}
+                >
+                  Delete
+                </ThemedText>
+              </Pressable>
+            ) : null}
+            {canManage && poll?.status === "ACTIVE" && onClosePoll ? (
+              <Pressable
+                onPress={() => setConfirmClose(true)}
+                style={styles.menuItem}
+                accessibilityLabel="Close poll"
+              >
+                <Ionicons
+                  name="lock-closed-outline"
+                  size={18}
+                  color={theme.text}
+                />
+                <ThemedText style={styles.menuText}>Close poll</ThemedText>
+              </Pressable>
+            ) : null}
+            {!isOwner && onReport ? (
+              <Pressable
+                onPress={() => {
+                  closeMenu();
+                  onReport();
+                }}
+                style={styles.menuItem}
+                accessibilityLabel={isPoll ? "Report poll" : "Report post"}
+              >
+                <Ionicons
+                  name="flag-outline"
+                  size={18}
+                  color={theme.error}
+                />
+                <ThemedText
+                  style={[styles.menuText, { color: theme.error }]}
+                >
+                  Report
+                </ThemedText>
+              </Pressable>
+            ) : null}
+          </>
+        )}
+      </View>
+    </Modal>
+  );
+
+  // Polls are voting surfaces, not discussion/reaction posts.
+  const likeButton = isPoll ? null : (
+    <Pressable
+      onPress={like}
+      style={({ pressed }) => [
+        styles.action,
+        pressed && styles.actionPressed,
+      ]}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={reacted ? "Unlike" : "Like"}
+    >
+      <Ionicons
+        name={reacted ? "heart" : "heart-outline"}
+        size={20}
+        color={reacted ? theme.like : theme.textSecondary}
+      />
+      <ThemedText
+        style={[
+          styles.count,
+          { color: reacted ? theme.like : theme.textSecondary },
+        ]}
+      >
+        {compact(item.reactionCount)}
+      </ThemedText>
+    </Pressable>
+  );
+
+  const replyButton = isPoll ? null : (
+    <Pressable
+      onPress={onComment}
+      style={({ pressed }) => [
+        styles.action,
+        pressed && styles.actionPressed,
+      ]}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={`${item.commentCount} replies`}
+    >
+      <Ionicons
+        name="chatbubble-outline"
+        size={20}
+        color={theme.textSecondary}
+      />
+      <ThemedText
+        style={[styles.count, { color: theme.textSecondary }]}
+      >
+        {compact(item.commentCount)}
+      </ThemedText>
+    </Pressable>
+  );
+
+  const shareButton = (
+    <Pressable
+      onPress={share}
+      style={({ pressed }) => [
+        styles.action,
+        isPoll && styles.pollAction,
+        pressed && styles.actionPressed,
+      ]}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel="Share post"
+    >
+      <Ionicons
+        name="paper-plane-outline"
+        size={20}
+        color={theme.textSecondary}
+      />
+      <ThemedText
+        style={[styles.count, { color: theme.textSecondary }]}
+      >
+        {isPoll ? "Share" : compact(item.shareCount)}
+      </ThemedText>
+    </Pressable>
+  );
+
+  const translateButton =
+    item.body && !isPoll ? (
+      // Ghost icon inline with the other actions — one tap translates
+      // into the member's language, long-press chooses another.
+      <Pressable
+        {...translateButtonProps(tx)}
+        style={({ pressed }) => [
+          styles.action,
+          pressed && styles.actionPressed,
+        ]}
+        hitSlop={8}
+      >
+        <TranslateGlyph tx={tx} />
+      </Pressable>
+    ) : null;
+
+  const saveButton = (
+    // Save/Bookmark — pinned to the right edge (just before Share on cards).
+    <Pressable
+      onPress={save}
+      style={({ pressed }) => [
+        styles.action,
+        styles.saveAction,
+        pressed && styles.actionPressed,
+      ]}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={item.saved ? "Unsave post" : "Save post"}
+    >
+      <Ionicons
+        name={item.saved ? "bookmark" : "bookmark-outline"}
+        size={20}
+        color={item.saved ? theme.text : theme.textSecondary}
+      />
+    </Pressable>
+  );
+
+  if (thread) {
+    // The card is one screen-reader element (its nested buttons are hidden
+    // inside it), so every action is offered as a custom action instead.
+    // Polls stay a plain container: their options must stay reachable.
+    const name = displayNameFor(authorName, authorUsername);
+    const a11yActions = isPoll
+      ? undefined
+      : [
+          { name: "like", label: reacted ? "Unlike" : "Like" },
+          { name: "reply", label: "Reply" },
+          ...(item.body ? [{ name: "translate", label: "Translate post" }] : []),
+          { name: "save", label: item.saved ? "Unsave post" : "Save post" },
+          { name: "share", label: "Share post" },
+          { name: "options", label: "Post options" },
+          ...(isOwn ? [{ name: "boost", label: "Boost post" }] : []),
+          ...(openProfile ? [{ name: "profile", label: `Open ${handle}'s profile` }] : []),
+          ...(openCta ? [{ name: "link", label: item.ctaLabel ?? "Open link" }] : []),
+        ];
+    const onA11yAction = (event: AccessibilityActionEvent) => {
+      switch (event.nativeEvent.actionName) {
+        case "like":
+          return like();
+        case "reply":
+          return onComment?.();
+        case "translate":
+          return tx.press();
+        case "save":
+          return save();
+        case "share":
+          return share();
+        case "options":
+          return openMenu();
+        case "boost": {
+          const title = item.title?.trim() || (item.body ?? "").split("\n").find((l) => l.trim())?.slice(0, 80)?.trim() || "";
+          const bp = new URLSearchParams({ postId: item.sourceId });
+          if (title) bp.set("postTitle", title);
+          if (communityName) bp.set("communityName", communityName);
+          if (originCountryName) bp.set("originCountry", originCountryName);
+          if (currentCountryName) bp.set("currentCountry", currentCountryName);
+          return router.push(`/(app)/ads/boost?${bp.toString()}` as never);
+        }
+        case "profile":
+          return openProfile?.();
+        case "link":
+          return openCta?.();
+      }
+    };
+    return (
+      <Pressable
+        onPress={isPoll ? undefined : onPress}
+        style={({ pressed }) => [
+          styles.thread,
+          { borderBottomColor: theme.borderSubtle },
+          pressed && !isPoll && styles.threadPressed,
+        ]}
+        testID={isPoll ? "poll-post-card" : "post-card"}
+        accessible={!isPoll}
+        accessibilityRole={isPoll ? undefined : "button"}
+        accessibilityLabel={
+          isPoll
+            ? undefined
+            : [
+                `${name}, ${time}`,
+                showCategory ? categoryName : null,
+                tx.shownTitle,
+                tx.shownBody,
+              ]
+                .filter(Boolean)
+                .join(". ")
+        }
+        accessibilityHint={isPoll ? undefined : "Opens the post"}
+        accessibilityActions={a11yActions}
+        onAccessibilityAction={isPoll ? undefined : onA11yAction}
+      >
+        <View style={styles.avatarCol}>{avatar}</View>
+        <View style={styles.body}>
+          <View style={styles.threadHeader}>
+            <ThemedText style={styles.threadIdentity} numberOfLines={1}>
+              <ThemedText style={TextStyles.name}>{name}</ThemedText>
+              <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                {`  ${time}`}
+              </ThemedText>
+            </ThemedText>
+            {showCategory ? (
+              <View style={styles.threadPill}>
+                <CategoryBadge name={categoryName} />
+              </View>
+            ) : null}
+            <Pressable
+              ref={moreRef}
+              onPress={toggleMenu}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel="Post options"
+              style={styles.threadMore}
+            >
+              <Ionicons
+                name="ellipsis-horizontal"
+                size={20}
+                color={theme.textSecondary}
+              />
+            </Pressable>
+          </View>
+
+          {typeBadges}
+          {content}
+          {menu}
+
+          <View style={[styles.actions, isPoll && styles.pollActions]}>
+            {isPoll ? (
+              <>
+                {shareButton}
+                {saveButton}
+              </>
+            ) : (
+              <>
+                {likeButton}
+                {replyButton}
+                {translateButton}
+                {saveButton}
+                {shareButton}
+              </>
+            )}
+          </View>
+
+          <TranslationSheet tx={tx} />
+        </View>
+      </Pressable>
+    );
+  }
+
   return (
     <Pressable
       onPress={isPoll ? undefined : onPress}
@@ -556,426 +1167,31 @@ export const PostItem = React.memo(function PostItem({
       accessibilityRole={isPoll ? undefined : "button"}
     >
       {/* Avatar column */}
-      <View style={styles.avatarCol}>
-        <Pressable
-          onPress={
-            authorId && !isOwn
-              ? () => router.push(`/(app)/people/${authorId}` as never)
-              : undefined
-          }
-          disabled={!authorId || isOwn}
-          accessibilityRole={authorId && !isOwn ? "link" : undefined}
-          accessibilityLabel={authorId && !isOwn ? `Open ${handle}'s profile` : undefined}
-        >
-          <Avatar
-            name={authorName ?? authorUsername}
-            mediaId={authorMediaId}
-            userId={item.author?.id}
-            size={SocialLayout.avatarFeed}
-            badgeSlot={!isOwn}
-            badge={!isOwn && following === false ? "follow" : null}
-            onBadgePress={followBusy ? undefined : followAuthor}
-            badgeLabel={`Follow ${handle}`}
-          />
-        </Pressable>
-      </View>
+      <View style={styles.avatarCol}>{avatar}</View>
 
       {/* Content column */}
       <View style={styles.body}>
         <IdentityLine
           displayName={authorName}
           username={authorUsername}
-          time={timeAgo(item.publishedAt, now)}
-          onMore={() => (menuOpen ? closeMenu() : openMenu())}
+          time={time}
+          onMore={toggleMenu}
           moreRef={moreRef}
         />
 
-        {/* Type badge gives special content a clear visual identity. */}
-        {/* A "Polls" category badge already says it is a poll. */}
-        {typeLabel && !(isPoll && categoryName && categoryAccent(categoryName) === "Polls") ? (
-          <View
-            style={[
-              styles.typeBadge,
-              {
-                backgroundColor: isPoll
-                  ? theme.brand
-                  : theme.brandSubtle,
-              },
-            ]}
-          >
-            {typeIcon ? (
-              <Ionicons
-                name={typeIcon}
-                size={13}
-                color={isPoll ? theme.textOnBrand : theme.brand}
-              />
-            ) : null}
-            <ThemedText
-              style={[
-                styles.typeLabel,
-                { color: isPoll ? theme.textOnBrand : theme.brand },
-              ]}
-            >
-              {typeLabel}
-              {helpKind
-                ? ` · ${helpKind === "REQUEST" ? "Requesting help" : "Offering help"}`
-                : ""}
-              {helpStatus && helpStatus !== "OPEN"
-                ? ` · ${helpStatus.toLowerCase()}`
-                : ""}
-            </ThemedText>
-          </View>
-        ) : null}
+        {typeBadges}
 
-        {/* Multi-community targeting badge — distinct from the type badge so both can stack. */}
-        {targetBadge ? (
-          <View
-            style={[
-              styles.typeBadge,
-              { backgroundColor: theme.backgroundElement },
-            ]}
-          >
-            <Ionicons
-              name="globe-outline"
-              size={13}
-              color={theme.textSecondary}
-            />
-            <ThemedText style={[styles.typeLabel, { color: theme.textSecondary }]}>
-              {targetBadge}
-            </ThemedText>
-          </View>
-        ) : null}
+        {showCategory ? <CategoryBadge name={categoryName} /> : null}
 
-        {!helpKind && showsCategoryBadge(categoryName) ? <CategoryBadge name={categoryName} /> : null}
+        {content}
+        {menu}
 
-        {/* Title + body */}
-        {tx.shownTitle ? (
-          <ThemedText style={styles.title} numberOfLines={3}>
-            {tx.shownTitle}
-          </ThemedText>
-        ) : null}
-        {tx.shownBody && !poll ? (
-          <HashtagText body={tx.shownBody} style={styles.text} />
-        ) : null}
-        {!poll ? <TranslationStatus tx={tx} /> : null}
-        {poll ? (
-          <PollCard
-            poll={poll}
-            onVote={onPollVote}
-            onChange={onPollChange}
-            flat
-          />
-        ) : null}
-
-        {/* Media — kind-aware: images, video, audio, documents */}
-        {item.media.length > 0 ? (
-          <PostMedia
-            media={item.media}
-            onImagePress={onPress}
-            videoActive={isViewable}
-          />
-        ) : item.mediaIds.length > 0 ? (
-          <PostMedia
-            media={item.mediaIds.map((id) => ({
-              id,
-              purpose: "FEED_IMAGE",
-              mimeType: null,
-              durationMs: null,
-              sizeBytes: null,
-            }))}
-            onImagePress={onPress}
-            videoActive={isViewable}
-          />
-        ) : null}
-
-        {/* Tag chips — explicit tags that may not appear in the body text */}
-        {item.tags.length > 0 && (
-          <View style={styles.tagRow}>
-            {item.tags.map((t) => (
-              <Pressable
-                key={t}
-                onPress={() =>
-                  router.push({
-                    pathname: "/(app)/posts/tag/[tag]",
-                    params: { tag: t.toLowerCase() },
-                  })
-                }
-                accessibilityRole="link"
-                accessibilityLabel={`Hashtag ${t}`}
-              >
-                <ThemedText style={styles.tag}>#{t}</ThemedText>
-              </Pressable>
-            ))}
-          </View>
-        )}
-
-        {/* CTA button — optional link under the post body */}
-        {item.ctaUrl && item.ctaLabel ? (
-          <Pressable
-            onPress={() => Linking.openURL(item.ctaUrl!).catch(() => {})}
-            accessibilityRole="button"
-            accessibilityLabel={item.ctaLabel}
-            style={[styles.ctaButton, { borderColor: theme.brand }]}
-          >
-            <ThemedText style={[styles.ctaButtonText, { color: theme.brand }]}>
-              {item.ctaLabel}
-            </ThemedText>
-            <Ionicons name="open-outline" size={14} color={theme.brand} />
-          </Pressable>
-        ) : null}
-
-        {/* Overflow menu — anchored to the ⋯ button via a transparent modal */}
-        <Modal
-          visible={menuOpen}
-          transparent
-          animationType="fade"
-          statusBarTranslucent
-          onRequestClose={closeMenu}
-        >
-          <Pressable
-            style={styles.menuBackdrop}
-            onPress={closeMenu}
-            accessibilityLabel="Close menu"
-          />
-          <View
-            style={[
-              styles.menu,
-              {
-                backgroundColor: theme.backgroundElement,
-                borderColor: theme.border,
-                top: menuPos.top,
-                left: menuPos.left,
-              },
-            ]}
-          >
-            {confirmDelete || confirmClose ? (
-              <>
-                <ThemedText style={styles.confirmText}>
-                  {confirmClose
-                    ? "Close this poll? This cannot be undone."
-                    : "Delete this post?"}
-                </ThemedText>
-                <View style={styles.confirmRow}>
-                  <Pressable
-                    onPress={closeMenu}
-                    style={styles.confirmBtn}
-                    accessibilityLabel={
-                      confirmClose ? "Cancel close" : "Cancel delete"
-                    }
-                  >
-                    <ThemedText style={{ color: theme.textSecondary }}>
-                      Cancel
-                    </ThemedText>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      closeMenu();
-                      if (confirmClose) onClosePoll?.();
-                      else onDelete?.();
-                    }}
-                    style={[styles.confirmBtn, styles.deleteBtn]}
-                    accessibilityLabel={
-                      confirmClose ? "Confirm close poll" : "Confirm delete"
-                    }
-                  >
-                    <ThemedText style={styles.deleteBtnText}>
-                      {confirmClose ? "Close poll" : "Delete"}
-                    </ThemedText>
-                  </Pressable>
-                </View>
-              </>
-            ) : (
-              <>
-                {canManage && onEdit ? (
-                  <Pressable
-                    onPress={() => {
-                      closeMenu();
-                      onEdit();
-                    }}
-                    style={styles.menuItem}
-                    accessibilityLabel="Edit post"
-                  >
-                    <Ionicons
-                      name="create-outline"
-                      size={18}
-                      color={theme.text}
-                    />
-                    <ThemedText style={styles.menuText}>Edit</ThemedText>
-                  </Pressable>
-                ) : null}
-                {canManage && onDelete ? (
-                  <Pressable
-                    onPress={() => setConfirmDelete(true)}
-                    style={styles.menuItem}
-                    accessibilityLabel="Delete post"
-                  >
-                    <Ionicons
-                      name="trash-outline"
-                      size={18}
-                      color={theme.error}
-                    />
-                    <ThemedText
-                      style={[styles.menuText, { color: theme.error }]}
-                    >
-                      Delete
-                    </ThemedText>
-                  </Pressable>
-                ) : null}
-                {canManage && poll?.status === "ACTIVE" && onClosePoll ? (
-                  <Pressable
-                    onPress={() => setConfirmClose(true)}
-                    style={styles.menuItem}
-                    accessibilityLabel="Close poll"
-                  >
-                    <Ionicons
-                      name="lock-closed-outline"
-                      size={18}
-                      color={theme.text}
-                    />
-                    <ThemedText style={styles.menuText}>Close poll</ThemedText>
-                  </Pressable>
-                ) : null}
-                {!isOwner && onReport ? (
-                  <Pressable
-                    onPress={() => {
-                      closeMenu();
-                      onReport();
-                    }}
-                    style={styles.menuItem}
-                    accessibilityLabel={isPoll ? "Report poll" : "Report post"}
-                  >
-                    <Ionicons
-                      name="flag-outline"
-                      size={18}
-                      color={theme.error}
-                    />
-                    <ThemedText
-                      style={[styles.menuText, { color: theme.error }]}
-                    >
-                      Report
-                    </ThemedText>
-                  </Pressable>
-                ) : null}
-              </>
-            )}
-          </View>
-        </Modal>
-
-        {/* Polls are voting surfaces, not discussion/reaction posts. */}
         <View style={[styles.actions, isPoll && styles.pollActions]}>
-          {!isPoll ? (
-            <>
-              <Pressable
-                onPress={() => {
-                  // A light tap only when liking, not when taking it back.
-                  if (!reacted) haptic.light();
-                  onReact?.("LIKE");
-                }}
-                style={({ pressed }) => [
-                  styles.action,
-                  pressed && styles.actionPressed,
-                ]}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel={reacted ? "Unlike" : "Like"}
-              >
-                <Ionicons
-                  name={reacted ? "heart" : "heart-outline"}
-                  size={20}
-                  color={reacted ? theme.like : theme.textSecondary}
-                />
-                <ThemedText
-                  style={[
-                    styles.count,
-                    { color: reacted ? theme.like : theme.textSecondary },
-                  ]}
-                >
-                  {compact(item.reactionCount)}
-                </ThemedText>
-              </Pressable>
-
-              <Pressable
-                onPress={onComment}
-                style={({ pressed }) => [
-                  styles.action,
-                  pressed && styles.actionPressed,
-                ]}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel={`${item.commentCount} replies`}
-              >
-                <Ionicons
-                  name="chatbubble-outline"
-                  size={20}
-                  color={theme.textSecondary}
-                />
-                <ThemedText
-                  style={[styles.count, { color: theme.textSecondary }]}
-                >
-                  {compact(item.commentCount)}
-                </ThemedText>
-              </Pressable>
-            </>
-          ) : null}
-
-          <Pressable
-            onPress={share}
-            style={({ pressed }) => [
-              styles.action,
-              isPoll && styles.pollAction,
-              pressed && styles.actionPressed,
-            ]}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Share post"
-          >
-            <Ionicons
-              name="paper-plane-outline"
-              size={20}
-              color={theme.textSecondary}
-            />
-            <ThemedText
-              style={[styles.count, { color: theme.textSecondary }]}
-            >
-              {isPoll ? "Share" : compact(item.shareCount)}
-            </ThemedText>
-          </Pressable>
-
-          {item.body && !isPoll ? (
-            // Ghost icon inline with the other actions — one tap translates
-            // into the member's language, long-press chooses another.
-            <Pressable
-              {...translateButtonProps(tx)}
-              style={({ pressed }) => [
-                styles.action,
-                pressed && styles.actionPressed,
-              ]}
-              hitSlop={8}
-            >
-              <TranslateGlyph tx={tx} />
-            </Pressable>
-          ) : null}
-          {/* Save/Bookmark — pinned to the right edge. */}
-          <Pressable
-            onPress={() => {
-              haptic.selection();
-              onSave?.();
-            }}
-            style={({ pressed }) => [
-              styles.action,
-              styles.saveAction,
-              pressed && styles.actionPressed,
-            ]}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={item.saved ? "Unsave post" : "Save post"}
-          >
-            <Ionicons
-              name={item.saved ? "bookmark" : "bookmark-outline"}
-              size={20}
-              color={item.saved ? theme.text : theme.textSecondary}
-            />
-          </Pressable>
+          {likeButton}
+          {replyButton}
+          {shareButton}
+          {translateButton}
+          {saveButton}
         </View>
 
         <TranslationSheet tx={tx} />
@@ -996,6 +1212,30 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   rowPressed: { opacity: 0.7 },
+  // Thread style: flat on the page, a hairline between posts, the avatar in
+  // a left column and everything else in the text column beside it.
+  thread: {
+    flexDirection: "row",
+    gap: SocialLayout.avatarGap,
+    width: "100%",
+    maxWidth: 720,
+    alignSelf: "center",
+    paddingHorizontal: SocialLayout.gutter,
+    paddingTop: Spacing.three,
+    paddingBottom: Spacing.two,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  threadPressed: { opacity: 0.7 },
+  threadHeader: { flexDirection: "row", alignItems: "center", gap: Spacing.two, minHeight: 24 },
+  threadIdentity: { flex: 1, minWidth: 0 },
+  threadPill: { flexShrink: 1, maxWidth: "40%" },
+  threadMore: {
+    width: 32,
+    height: 32,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: -6,
+  },
   avatarCol: { width: SocialLayout.avatarFeed, flexShrink: 0, paddingTop: 1, alignItems: "center" },
   body: { flex: 1, minWidth: 0, gap: 8 },
   category: { fontSize: 12, fontWeight: "400", lineHeight: 20, flexShrink: 1 },

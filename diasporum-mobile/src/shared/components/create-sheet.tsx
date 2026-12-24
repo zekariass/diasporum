@@ -94,12 +94,12 @@ export function CreateSheet({ visible, onClose }: Props) {
   }
   options.push({
     key: "ad",
-    title: "Ad",
-    description: "Promote a business or event",
-    icon: "megaphone-outline",
-    color: "warning",
-    tint: "warningSubtle",
-    route: "/(app)/ads/campaigns/new",
+    title: "Promote",
+    description: "Boost a post or run an ad",
+    icon: "rocket-outline",
+    color: "brand",
+    tint: "brandSubtle",
+    route: "/(app)/ads",
   });
 
   const [translateY] = useState(

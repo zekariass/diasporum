@@ -36,6 +36,33 @@ final class MatchmakingSupport {
         }
     }
 
+    /**
+     * Discovery cursor. The first phase keeps the plain id cursor (so cursors
+     * issued before deferrals existed still resume); the deferred phase adds the
+     * deferral time: {@code D|<instant>|<id>}.
+     */
+    static String discoveryCursor(Instant deferredAt, UUID id) {
+        if (deferredAt == null) return cursor(id);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(
+                ("D|" + deferredAt + "|" + id).getBytes(StandardCharsets.UTF_8));
+    }
+
+    static DiscoveryCursor discoveryCursor(String cursor) {
+        if (cursor == null || cursor.isBlank()) return null;
+        try {
+            String value = new String(Base64.getUrlDecoder().decode(cursor),
+                    StandardCharsets.UTF_8);
+            if (!value.startsWith("D|")) {
+                return new DiscoveryCursor(null, UUID.fromString(value));
+            }
+            String[] parts = value.split("\\|");
+            if (parts.length != 3) throw new IllegalArgumentException();
+            return new DiscoveryCursor(Instant.parse(parts[1]), UUID.fromString(parts[2]));
+        } catch (RuntimeException ex) {
+            throw bad("INVALID_CURSOR");
+        }
+    }
+
     static String cursor(Instant timestamp, UUID id) {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(
                 (timestamp + "|" + id).getBytes(StandardCharsets.UTF_8));
@@ -70,5 +97,9 @@ final class MatchmakingSupport {
     }
 
     record MatchCursor(Instant matchedAt, UUID matchId) {
+    }
+
+    /** {@code id} is whatever the cursor was issued with (a candidate handle). */
+    record DiscoveryCursor(Instant deferredAt, UUID id) {
     }
 }

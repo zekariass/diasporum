@@ -24,7 +24,6 @@ export default function DatingMessagesScreen() {
           <ScreenHeader
             title="Messages"
             subtitle="Chats with your matches"
-            navMenu
           />
           <DatingSectionTabs active="messages" />
         </>
