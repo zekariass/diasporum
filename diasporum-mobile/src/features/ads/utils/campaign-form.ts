@@ -222,8 +222,8 @@ export function emptyCampaignForm(
     endDate: toDateInput(end),
     endTime: toTimeInput(end),
     timezone,
-    frequencyCapCount: "",
-    frequencyCapWindowHours: "",
+    frequencyCapCount: "4",
+    frequencyCapWindowHours: "24",
     placements: ["FEED_NATIVE"],
     targets: [],
   };

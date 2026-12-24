@@ -211,8 +211,8 @@ export default function BoostScreen() {
         startsAt: now.toISOString(),
         endsAt: end.toISOString(),
         timezone: tz,
-        frequencyCapCount: null,
-        frequencyCapWindowHours: null,
+        frequencyCapCount: 3,
+        frequencyCapWindowHours: 24,
         placements: ["FEED_NATIVE"],
         targets,
       });

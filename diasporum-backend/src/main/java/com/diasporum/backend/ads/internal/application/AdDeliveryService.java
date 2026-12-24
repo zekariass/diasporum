@@ -32,6 +32,12 @@ public class AdDeliveryService implements AdsApi {
 
     /** Counting ceiling per viewer per 24h when the campaign sets no frequency cap. */
     static final int DEFAULT_COUNTED_IMPRESSIONS_PER_DAY = 50;
+    /** Platform-enforced default: max impressions per viewer before the ad stops showing. */
+    static final int DEFAULT_FREQUENCY_CAP = 4;
+    /** Platform-enforced default: frequency cap window in hours. */
+    static final int DEFAULT_FREQUENCY_CAP_WINDOW_HOURS = 24;
+    /** Minimum minutes between serves of the same creative to one viewer. */
+    static final int SERVE_COOLDOWN_MINUTES = 30;
     static final int MAX_SLOTS = 5;
     /** How long a serve token can be redeemed for an impression or click. */
     static final java.time.Duration SERVE_TOKEN_TTL = java.time.Duration.ofMinutes(30);

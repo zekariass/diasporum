@@ -638,9 +638,13 @@ public class AdsRepository {
         args.add(viewer.community().destinationCountryId());
         args.add(uuidArray(viewer.interests()));
         if (!single) {
-            sql.append(" AND (c.frequency_cap_count IS NULL OR NOT EXISTS(SELECT 1 FROM ad_viewer_counters vc"
+            sql.append(" AND NOT EXISTS(SELECT 1 FROM ad_viewer_counters vc"
                     + " WHERE vc.campaign_id=c.id AND vc.viewer_user_id=? AND vc.bucket_start=" + bucket(
-                    "c.frequency_cap_window_hours") + " AND vc.impressions>=c.frequency_cap_count))");
+                    "COALESCE(c.frequency_cap_window_hours,24)") + " AND vc.impressions>=COALESCE(c.frequency_cap_count,4))");
+            args.add(viewer.userId());
+            sql.append(" AND NOT EXISTS(SELECT 1 FROM ad_serves sv"
+                    + " WHERE sv.creative_id=cr.id AND sv.viewer_user_id=?"
+                    + " AND sv.created_at > now() - interval '30 minutes')");
             args.add(viewer.userId());
         }
         sql.append(" AND (c.individual_user_id IS NULL OR NOT EXISTS(SELECT 1 FROM user_blocks b WHERE"
@@ -651,7 +655,10 @@ public class AdsRepository {
         sql.append(" AND (s.creative_id IS NULL OR ad_promoted_source_visible(s.source_type,s.source_id,?,?))");
         args.add(viewer.currentCountryId());
         args.add(viewer.community().id());
-        sql.append(" ORDER BY c.id,random()) e ORDER BY random() LIMIT ?");
+        sql.append(" ORDER BY c.id,random()) e"
+                + " ORDER BY NOT EXISTS(SELECT 1 FROM ad_serves sv2"
+                + " WHERE sv2.campaign_id=e.campaign_id AND sv2.viewer_user_id=?) DESC, random() LIMIT ?");
+        args.add(viewer.userId());
         args.add(limit);
         return jdbc.query(sql.toString(), (rs, i) -> new EligibleRow(rs.getObject("campaign_id", UUID.class),
                 rs.getObject("creative_id", UUID.class), rs.getString("format"), rs.getString("headline"),
