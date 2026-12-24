@@ -145,16 +145,13 @@ jest.mock("@/features/feed/hooks/use-feed", () => ({
 }));
 jest.mock("@/features/feed/components/feed-header", () => ({
   FeedHeader: () => null,
+  HomeClocks: () => null,
 }));
 jest.mock("@/features/feed/components/community-drawer", () => ({
   CommunityDrawer: () => null,
 }));
 jest.mock("@/features/feed/components/composer-bar", () => ({
   ComposerBar: () => null,
-}));
-jest.mock("@/features/feed/components/feed-controls", () => ({
-  CategoryFilter: () => null,
-  FeedModeTabs: () => null,
 }));
 jest.mock("@/features/feed/components/media-image", () => ({
   MediaImage: () => null,
@@ -626,7 +623,7 @@ describe("Feed Poll workflows", () => {
     expect(mockFeedState.refresh).not.toHaveBeenCalled();
   });
 
-  it("filters the feed by category from the category bar instead of opening the composer", async () => {
+  it("filters the feed by category from the chip row instead of opening the composer", async () => {
     await mount(<HomeFeedScreen />);
     await fireEvent.press(screen.getByLabelText("Poll"));
     await waitFor(() =>

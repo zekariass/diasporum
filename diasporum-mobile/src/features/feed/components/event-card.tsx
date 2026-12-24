@@ -10,7 +10,7 @@
  */
 
 import React from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
@@ -106,10 +106,13 @@ export const EventCard = React.memo(function EventCard({
   eventSummary,
   publishedAt,
   onPress,
+  style,
 }: {
   eventSummary: EventSummary;
   publishedAt: string;
   onPress: () => void;
+  /** Extra container style (Home lays the row out as a card). */
+  style?: StyleProp<ViewStyle>;
 }) {
   const now = useNow();
   const theme = useTheme();
@@ -120,7 +123,7 @@ export const EventCard = React.memo(function EventCard({
   const place = online ? "Online event" : (eventSummary.locationName ?? "Location to be announced");
 
   return (
-    <View style={[styles.row, { borderBottomColor: theme.border }]} testID="event-feed-card">
+    <View style={[styles.row, { borderBottomColor: theme.border }, style]} testID="event-feed-card">
       {/* Avatar column — identical geometry to PostItem. */}
       <View style={styles.avatarCol}>
         <Avatar

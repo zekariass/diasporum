@@ -14,6 +14,8 @@ import {
   ScrollView,
   StyleSheet,
   View,
+  type StyleProp,
+  type ViewStyle,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -41,6 +43,8 @@ export interface PulseCardProps {
   followBusyId?: string | null;
   /** Toggle follow on a suggested member. */
   onFollow?: (userId: string) => void;
+  /** Extra container style (Home lays the section out as a card). */
+  style?: StyleProp<ViewStyle>;
 }
 
 function MemberChip({
@@ -159,6 +163,7 @@ export function PulseCard({
   followedIds,
   followBusyId,
   onFollow,
+  style,
 }: PulseCardProps) {
   const theme = useTheme();
   const router = useRouter();
@@ -172,6 +177,7 @@ export function PulseCard({
       style={[
         styles.section,
         { backgroundColor: theme.background, borderBottomColor: theme.border },
+        style,
       ]}
       testID="pulse-card"
     >

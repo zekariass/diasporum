@@ -1,73 +1,163 @@
 /**
- * FeedControls — Figma "Feed modes": For you / Following / Latest, left aligned
- * under the header with an ink underline on the active one.
+ * FeedFilterChips — Home's single chip row (concept "02 · Home"): the feed
+ * scopes (For you / Following / Latest, one always selected, filled ink) and
+ * then the community's FEED categories (Questions, Help, Poll…). A category
+ * chip toggles: tap it again to see every category. "General" has no chip of
+ * its own — it is what no category shows. The selected category takes its
+ * accent colour, so it never reads as a second scope.
+ *
+ * Stateless: the caller owns the mode and the selected category id.
  */
 import React from "react";
-import { Pressable, StyleSheet, View } from "react-native";
-import { ThemedText } from "@/components/themed-text";
-import { useTheme } from "@/hooks/use-theme";
-import { Space } from "@/shared/theme/spacing";
-import { TextStyles } from "@/shared/theme/text-styles";
-import type { FeedMode } from "../types/feed-types";
-import { haptic } from "@/shared/utils/haptics";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
-const MODES: { key: FeedMode; label: string }[] = [
+import { ThemedText } from "@/components/themed-text";
+import type { ThemeTokens } from "@/constants/theme";
+import { useTheme } from "@/hooks/use-theme";
+import { categoryAccent } from "@/shared/components/social/category-badge";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
+import { haptic } from "@/shared/utils/haptics";
+import type { CategoryView, FeedMode } from "../types/feed-types";
+
+export const FEED_MODES: { key: FeedMode; label: string }[] = [
   { key: "FOR_YOU", label: "For you" },
   { key: "FOLLOWING", label: "Following" },
   { key: "LATEST", label: "Latest" },
 ];
 
-export function FeedModeTabs({
+/** Categories that get a chip — everything but General. */
+export function chipCategories(categories: CategoryView[]): CategoryView[] {
+  return categories.filter((c) => c.categoryCode !== "GENERAL" && !/^general$/i.test(c.name));
+}
+
+export function FeedFilterChips({
   mode,
-  onChange,
+  onModeChange,
+  categories,
+  categoriesLoading = false,
+  showCategories = true,
+  selectedCategoryId,
+  onCategoryChange,
 }: {
   mode: FeedMode;
-  onChange: (m: FeedMode) => void;
+  onModeChange: (mode: FeedMode) => void;
+  categories: CategoryView[];
+  categoriesLoading?: boolean;
+  /** Categories belong to one community — hidden in the merged view. */
+  showCategories?: boolean;
+  selectedCategoryId: string | null;
+  onCategoryChange: (categoryId: string | null) => void;
 }) {
   const theme = useTheme();
+  const shown = showCategories ? chipCategories(categories) : [];
+
   return (
-    <View
-      style={[styles.modes, { borderBottomColor: theme.divider, backgroundColor: theme.background }]}
-      accessibilityRole="tablist"
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.row}
+      accessibilityLabel="Feed filters"
     >
-      {MODES.map((m) => {
-        const active = m.key === mode;
+      {FEED_MODES.map((m) => {
+        const selected = m.key === mode;
         return (
           <Pressable
             key={m.key}
             onPress={() => {
-              if (!active) haptic.selection();
-              onChange(m.key);
+              if (!selected) haptic.selection();
+              onModeChange(m.key);
             }}
-            hitSlop={{ top: 6, bottom: 4, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel={`${m.label} feed`}
+            accessibilityState={{ selected }}
+            hitSlop={{ top: 4, bottom: 4 }}
             style={({ pressed }) => [
-              styles.tab,
-              { borderBottomColor: active ? theme.text : "transparent" },
+              styles.chip,
+              selected
+                ? { backgroundColor: theme.inverseBackground, borderColor: theme.inverseBackground }
+                : { backgroundColor: theme.surfaceRaised, borderColor: theme.borderDefault },
               pressed && styles.pressed,
             ]}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: active }}
-            accessibilityLabel={`${m.label} feed`}
           >
-            <ThemedText style={TextStyles.name} themeColor={active ? "text" : "textSecondary"}>
+            <ThemedText style={TextStyles.labelSmall} themeColor={selected ? "inverseText" : "textPrimary"}>
               {m.label}
             </ThemedText>
           </Pressable>
         );
       })}
-    </View>
+
+      {showCategories && (categoriesLoading || shown.length > 0) ? (
+        <View style={[styles.divider, { backgroundColor: theme.borderDefault }]} />
+      ) : null}
+
+      {showCategories && categoriesLoading && shown.length === 0
+        ? [0, 1, 2].map((i) => (
+            <View key={`skel-${i}`} style={[styles.skeleton, { backgroundColor: theme.surfaceRaised }]}>
+              <ActivityIndicator size={12} color={theme.textSecondary} />
+            </View>
+          ))
+        : shown.map((c) => {
+            const selected = selectedCategoryId === c.id;
+            const accent = categoryAccent(c.name);
+            const fg = theme[`category${accent}` as keyof ThemeTokens];
+            const bg = theme[`category${accent}Subtle` as keyof ThemeTokens];
+            return (
+              <Pressable
+                key={c.id}
+                onPress={() => {
+                  haptic.selection();
+                  onCategoryChange(selected ? null : c.id);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={c.name}
+                accessibilityHint={selected ? "Shows every category again" : `Shows only ${c.name} posts`}
+                accessibilityState={{ selected }}
+                hitSlop={{ top: 4, bottom: 4 }}
+                style={({ pressed }) => [
+                  styles.chip,
+                  selected
+                    ? { backgroundColor: bg, borderColor: fg }
+                    : { backgroundColor: theme.surfaceRaised, borderColor: theme.borderDefault },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <ThemedText
+                  style={[TextStyles.labelSmall, { color: selected ? fg : theme.textPrimary }]}
+                  numberOfLines={1}
+                >
+                  {c.name}
+                </ThemedText>
+              </Pressable>
+            );
+          })}
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  modes: {
+  row: {
     flexDirection: "row",
-    alignItems: "flex-end",
-    gap: Space.xl,
-    minHeight: 40,
-    paddingLeft: Space.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two + Spacing.one,
   },
-  tab: { paddingBottom: Space.sm, borderBottomWidth: 2 },
-  pressed: { opacity: 0.6 },
+  chip: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 36,
+    paddingHorizontal: 14,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+  },
+  divider: { width: StyleSheet.hairlineWidth * 2, height: 20, marginHorizontal: Spacing.half },
+  skeleton: {
+    width: 76,
+    height: 36,
+    borderRadius: BorderRadius.full,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pressed: { opacity: 0.65 },
 });
