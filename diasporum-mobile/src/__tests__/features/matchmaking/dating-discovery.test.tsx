@@ -509,7 +509,7 @@ describe("Discovery deck", () => {
     expect(screen.getByText(/2 people you put aside for now can come back/)).toBeTruthy();
     const before = discoverCalls().length;
 
-    await fireEvent.press(screen.getByLabelText("Show profiles you skipped"));
+    await fireEvent.press(screen.getByLabelText("Show skipped profiles"));
     // Back in the order they were put aside.
     await waitFor(() => expect(topName()).toBe("Moon"));
     expect(discoverCalls().length).toBeGreaterThan(before);
@@ -535,7 +535,7 @@ describe("Discovery deck", () => {
     expect(await screen.findByText("You’re all caught up")).toBeTruthy();
     expect(screen.getByText(/One person you put aside for now can come back/)).toBeTruthy();
     expect(names()).toEqual([]);
-    await fireEvent.press(screen.getByLabelText("Show profiles you skipped"));
+    await fireEvent.press(screen.getByLabelText("Show skipped profiles"));
     await waitFor(() => expect(topName()).toBe("Moon"));
   });
 

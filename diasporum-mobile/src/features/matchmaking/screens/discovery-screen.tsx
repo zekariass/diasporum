@@ -432,7 +432,7 @@ export default function DiscoveryScreen() {
         icon="checkmark-done-outline"
         action={
           <View style={styles.emptyActions}>
-            <PrimaryButton label="Show profiles you skipped" onPress={showSkipped} />
+            <PrimaryButton label="Show skipped profiles" onPress={showSkipped} />
             {preferencesButton}
           </View>
         }
