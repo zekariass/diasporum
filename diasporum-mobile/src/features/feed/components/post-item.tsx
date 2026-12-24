@@ -120,6 +120,12 @@ interface Props {
   onPollChange?: (poll: Poll) => void;
   onClosePoll?: () => void;
   onReport?: () => void;
+  /** Community name for the boost screen. */
+  communityName?: string;
+  /** Author's origin country name (for boost audience picker). */
+  originCountryName?: string;
+  /** Author's current country name (for boost audience picker). */
+  currentCountryName?: string;
   /**
    * row (default): flat timeline row with a hairline divider.
    * thread: Home's thread style — flat on the page, avatar column on the
@@ -447,6 +453,9 @@ export const PostItem = React.memo(function PostItem({
   onPollChange,
   onClosePoll,
   onReport,
+  communityName,
+  originCountryName,
+  currentCountryName,
   variant = "row",
 }: Props) {
   const styles = useThemedStyles(createStyles);
@@ -814,6 +823,31 @@ export const PostItem = React.memo(function PostItem({
                 <ThemedText style={styles.menuText}>Edit</ThemedText>
               </Pressable>
             ) : null}
+            {isOwn && !isPoll ? (
+              <Pressable
+                onPress={() => {
+                  closeMenu();
+                  const title = item.title?.trim() || (item.body ?? "").split("\n").find((l) => l.trim())?.slice(0, 80)?.trim() || "";
+                  const params = new URLSearchParams({ postId: item.sourceId });
+                  if (title) params.set("postTitle", title);
+                  if (communityName) params.set("communityName", communityName);
+                  if (originCountryName) params.set("originCountry", originCountryName);
+                  if (currentCountryName) params.set("currentCountry", currentCountryName);
+                  router.push(`/(app)/ads/boost?${params.toString()}` as never);
+                }}
+                style={styles.menuItem}
+                accessibilityLabel="Boost post"
+              >
+                <Ionicons
+                  name="rocket-outline"
+                  size={18}
+                  color={theme.brand}
+                />
+                <ThemedText style={[styles.menuText, { color: theme.brand }]}>
+                  Boost
+                </ThemedText>
+              </Pressable>
+            ) : null}
             {canManage && onDelete ? (
               <Pressable
                 onPress={() => setConfirmDelete(true)}
@@ -1001,6 +1035,7 @@ export const PostItem = React.memo(function PostItem({
           { name: "save", label: item.saved ? "Unsave post" : "Save post" },
           { name: "share", label: "Share post" },
           { name: "options", label: "Post options" },
+          ...(isOwn ? [{ name: "boost", label: "Boost post" }] : []),
           ...(openProfile ? [{ name: "profile", label: `Open ${handle}'s profile` }] : []),
           ...(openCta ? [{ name: "link", label: item.ctaLabel ?? "Open link" }] : []),
         ];
@@ -1018,6 +1053,15 @@ export const PostItem = React.memo(function PostItem({
           return share();
         case "options":
           return openMenu();
+        case "boost": {
+          const title = item.title?.trim() || (item.body ?? "").split("\n").find((l) => l.trim())?.slice(0, 80)?.trim() || "";
+          const bp = new URLSearchParams({ postId: item.sourceId });
+          if (title) bp.set("postTitle", title);
+          if (communityName) bp.set("communityName", communityName);
+          if (originCountryName) bp.set("originCountry", originCountryName);
+          if (currentCountryName) bp.set("currentCountry", currentCountryName);
+          return router.push(`/(app)/ads/boost?${bp.toString()}` as never);
+        }
         case "profile":
           return openProfile?.();
         case "link":

@@ -58,6 +58,7 @@ import { usePostTranslation } from "../hooks/use-post-translation";
 import { consumePostDetailSeed } from "../utils/post-detail-seed";
 import { publishFeedUpdate } from "../utils/feed-updates";
 import { appAlert } from "@/shared/components/alert-host";
+import { PostStatsBanner } from "@/features/ads/components/post-stats-banner";
 import { useNow } from "@/hooks/use-now";
 import { CategoryBadge, showsCategoryBadge } from "@/shared/components/social/category-badge";
 
@@ -539,6 +540,16 @@ export default function PostDetailScreen({
             onShare={() => void share()}
             onSave={() => void toggleSave()}
           />
+
+          {post.authorId === session?.me.id ? (
+            <PostStatsBanner
+              postId={post.id}
+              postTitle={post.title ?? undefined}
+              reactionCount={reactionCount}
+              commentCount={post.commentCount}
+              shareCount={shareCount}
+            />
+          ) : null}
         </View>
       </View>
 

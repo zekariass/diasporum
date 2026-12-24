@@ -411,9 +411,12 @@ export default function DiscoveryScreen() {
     deckTab && page.items.length > 0 && skipped.has(page.items[0].userId);
   const deckProfiles = onlySkippedLeft
     ? []
-    : page.items
-        .slice(0, 2)
-        .filter((item, index) => index === 0 || !skipped.has(item.userId));
+    : (() => {
+        const top = page.items[0];
+        if (!top) return [];
+        const behind = page.items.find((p, i) => i > 0 && !skipped.has(p.userId));
+        return behind ? [top, behind] : [top];
+      })();
   const { loadMore, loading, refreshing } = page;
   const remaining = page.items.length;
   useEffect(() => {

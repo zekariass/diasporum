@@ -121,6 +121,7 @@ export default function CampaignEditorScreen() {
   const [sheet, setSheet] = useState<SheetKind>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [simpleMode, setSimpleMode] = useState(!editing);
   const [form, setForm] = useState<CampaignFormState | null>(null);
   const [campaign, setCampaign] = useState<CampaignView | null>(null);
   const [creatives, setCreatives] = useState<CreativeView[]>([]);
@@ -482,6 +483,47 @@ export default function CampaignEditorScreen() {
 
           {step === 0 ? (
             <>
+              {/* Simple / Advanced mode toggle */}
+              {!editing ? (
+                <View style={styles.modeToggle}>
+                  <Pressable
+                    onPress={() => {
+                      setSimpleMode(true);
+                      update({ objective: "AWARENESS", campaignKind: "STANDARD" });
+                    }}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: simpleMode }}
+                    style={[
+                      styles.modeTab,
+                      simpleMode && { backgroundColor: theme.brand },
+                    ]}
+                  >
+                    <Ionicons name="flash-outline" size={15} color={simpleMode ? theme.textOnBrand : theme.textSecondary} />
+                    <ThemedText
+                      style={[TextStyles.labelSmall, { color: simpleMode ? theme.textOnBrand : theme.textSecondary }]}
+                    >
+                      Simple
+                    </ThemedText>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setSimpleMode(false)}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: !simpleMode }}
+                    style={[
+                      styles.modeTab,
+                      !simpleMode && { backgroundColor: theme.brand },
+                    ]}
+                  >
+                    <Ionicons name="settings-outline" size={15} color={!simpleMode ? theme.textOnBrand : theme.textSecondary} />
+                    <ThemedText
+                      style={[TextStyles.labelSmall, { color: !simpleMode ? theme.textOnBrand : theme.textSecondary }]}
+                    >
+                      Advanced
+                    </ThemedText>
+                  </Pressable>
+                </View>
+              ) : null}
+
               <FormInput
                 label="Campaign name"
                 value={form.name}
@@ -490,73 +532,103 @@ export default function CampaignEditorScreen() {
                 maxLength={200}
                 required
               />
-              <View style={styles.field}>
-                <ThemedText style={styles.label}>Goal</ThemedText>
-                <View style={styles.chipWrap}>
-                  {OBJECTIVES.map((objective) => (
-                    <ChoiceChip
-                      key={objective.value}
-                      label={objective.label}
-                      selected={form.objective === objective.value}
-                      onPress={() => update({ objective: objective.value })}
-                    />
-                  ))}
-                </View>
-                <View style={[styles.hint, { backgroundColor: theme.brandSubtle }]}>
-                  <Ionicons name={OBJECTIVE_ICONS[form.objective]} size={16} color={theme.brand} />
-                  <ThemedText style={[TextStyles.secondary, styles.flex, { color: theme.brand }]}>
-                    {OBJECTIVE_HINTS[form.objective]}
-                  </ThemedText>
-                </View>
-              </View>
-              {!editing && accounts.length > 0 ? (
-                <View style={styles.field}>
-                  <ThemedText style={styles.label}>Advertise as</ThemedText>
-                  <View style={styles.chipWrap} accessibilityLabel="Advertise as">
-                    <ChoiceChip label="Myself" icon="person-outline" selected={form.businessAccountId === null}
-                      onPress={() => update({ businessAccountId: null })} />
-                    {accounts.map((account) => (
-                      <ChoiceChip key={account.id} label={account.label} icon="storefront-outline"
-                        selected={form.businessAccountId === account.id}
-                        onPress={() => update({ businessAccountId: account.id })} />
-                    ))}
+
+              {/* Simple mode: only the name and account selection. Goal defaults to AWARENESS. */}
+              {simpleMode ? (
+                <>
+                  {!editing && accounts.length > 0 ? (
+                    <View style={styles.field}>
+                      <ThemedText style={styles.label}>Advertise as</ThemedText>
+                      <View style={styles.chipWrap} accessibilityLabel="Advertise as">
+                        <ChoiceChip label="Myself" icon="person-outline" selected={form.businessAccountId === null}
+                          onPress={() => update({ businessAccountId: null })} />
+                        {accounts.map((account) => (
+                          <ChoiceChip key={account.id} label={account.label} icon="storefront-outline"
+                            selected={form.businessAccountId === account.id}
+                            onPress={() => update({ businessAccountId: account.id })} />
+                        ))}
+                      </View>
+                    </View>
+                  ) : null}
+                  <View style={[styles.simpleHint, { backgroundColor: theme.brandSubtle, borderColor: theme.borderDefault }]}>
+                    <Ionicons name="information-circle-outline" size={18} color={theme.brand} />
+                    <ThemedText style={[TextStyles.caption, styles.flex, { color: theme.brand }]}>
+                      We’ll set the goal and type automatically for the best results. Switch to Advanced for full control.
+                    </ThemedText>
                   </View>
-                  <ThemedText style={TextStyles.caption} themeColor="textSecondary">
-                    This can’t be changed after the campaign is created.
-                  </ThemedText>
-                </View>
-              ) : null}
-              <View style={styles.field}>
-                <ThemedText style={styles.label}>Type</ThemedText>
-                <SegmentedControl
-                  options={CAMPAIGN_KINDS.map((kind) => ({ value: kind.value, label: kind.label }))}
-                  value={form.campaignKind}
-                  onChange={(campaignKind) => update({ campaignKind })}
-                />
-                <ThemedText style={TextStyles.caption} themeColor="textSecondary">
-                  {CAMPAIGN_KINDS.find((kind) => kind.value === form.campaignKind)?.hint}
-                </ThemedText>
-              </View>
-              {notesOpen || form.description.trim() ? (
-                <FormInput
-                  label="Private notes (optional)"
-                  value={form.description}
-                  onChangeText={(description) => update({ description })}
-                  error={errors.description}
-                  multiline
-                  hint="Only you see these."
-                />
+                </>
               ) : (
-                <Pressable
-                  onPress={() => setNotesOpen(true)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Add private notes"
-                  style={({ pressed }) => [styles.notesRow, { borderColor: theme.borderDefault }, pressed && styles.pressed]}
-                >
-                  <Ionicons name="create-outline" size={18} color={theme.text} />
-                  <ThemedText style={[TextStyles.name, styles.flex]}>Add private notes</ThemedText>
-                  <ThemedText style={TextStyles.secondary} themeColor="textSecondary">Optional</ThemedText>
-                </Pressable>
+                <>
+                  {/* Advanced mode: full goal, type, notes, account */}
+                  <View style={styles.field}>
+                    <ThemedText style={styles.label}>Goal</ThemedText>
+                    <View style={styles.chipWrap}>
+                      {OBJECTIVES.map((objective) => (
+                        <ChoiceChip
+                          key={objective.value}
+                          label={objective.label}
+                          selected={form.objective === objective.value}
+                          onPress={() => update({ objective: objective.value })}
+                        />
+                      ))}
+                    </View>
+                    <View style={[styles.hint, { backgroundColor: theme.brandSubtle }]}>
+                      <Ionicons name={OBJECTIVE_ICONS[form.objective]} size={16} color={theme.brand} />
+                      <ThemedText style={[TextStyles.secondary, styles.flex, { color: theme.brand }]}>
+                        {OBJECTIVE_HINTS[form.objective]}
+                      </ThemedText>
+                    </View>
+                  </View>
+                  {!editing && accounts.length > 0 ? (
+                    <View style={styles.field}>
+                      <ThemedText style={styles.label}>Advertise as</ThemedText>
+                      <View style={styles.chipWrap} accessibilityLabel="Advertise as">
+                        <ChoiceChip label="Myself" icon="person-outline" selected={form.businessAccountId === null}
+                          onPress={() => update({ businessAccountId: null })} />
+                        {accounts.map((account) => (
+                          <ChoiceChip key={account.id} label={account.label} icon="storefront-outline"
+                            selected={form.businessAccountId === account.id}
+                            onPress={() => update({ businessAccountId: account.id })} />
+                        ))}
+                      </View>
+                      <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                        This can’t be changed after the campaign is created.
+                      </ThemedText>
+                    </View>
+                  ) : null}
+                  <View style={styles.field}>
+                    <ThemedText style={styles.label}>Type</ThemedText>
+                    <SegmentedControl
+                      options={CAMPAIGN_KINDS.map((kind) => ({ value: kind.value, label: kind.label }))}
+                      value={form.campaignKind}
+                      onChange={(campaignKind) => update({ campaignKind })}
+                    />
+                    <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                      {CAMPAIGN_KINDS.find((kind) => kind.value === form.campaignKind)?.hint}
+                    </ThemedText>
+                  </View>
+                  {notesOpen || form.description.trim() ? (
+                    <FormInput
+                      label="Private notes (optional)"
+                      value={form.description}
+                      onChangeText={(description) => update({ description })}
+                      error={errors.description}
+                      multiline
+                      hint="Only you see these."
+                    />
+                  ) : (
+                    <Pressable
+                      onPress={() => setNotesOpen(true)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Add private notes"
+                      style={({ pressed }) => [styles.notesRow, { borderColor: theme.borderDefault }, pressed && styles.pressed]}
+                    >
+                      <Ionicons name="create-outline" size={18} color={theme.text} />
+                      <ThemedText style={[TextStyles.name, styles.flex]}>Add private notes</ThemedText>
+                      <ThemedText style={TextStyles.secondary} themeColor="textSecondary">Optional</ThemedText>
+                    </Pressable>
+                  )}
+                </>
               )}
             </>
           ) : null}
@@ -864,5 +936,28 @@ const styles = StyleSheet.create({
     borderRadius: 41,
     alignItems: "center",
     justifyContent: "center",
+  },
+  modeToggle: {
+    flexDirection: "row",
+    alignSelf: "center",
+    borderRadius: BorderRadius.full,
+    overflow: "hidden",
+    gap: 2,
+  },
+  modeTab: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: BorderRadius.full,
+  },
+  simpleHint: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: Spacing.two,
+    padding: Spacing.three - 2,
+    borderRadius: BorderRadius.md,
+    borderWidth: StyleSheet.hairlineWidth,
   },
 });
