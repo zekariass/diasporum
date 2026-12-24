@@ -39,7 +39,6 @@ jest.mock("@/global.css", () => ({}));
 jest.mock("@/core/navigation/app-tab-bar", () => ({ AppTabBar: () => null }));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 jest.mock("@react-native-community/datetimepicker", () => ({ __esModule: true, default: () => null }));
-jest.mock("@/core/navigation/nav-drawer-button", () => ({ NavDrawerButton: () => null }));
 jest.mock("expo-image-picker", () => ({
   requestMediaLibraryPermissionsAsync: jest.fn(async () => ({ granted: false })),
   launchImageLibraryAsync: jest.fn(),

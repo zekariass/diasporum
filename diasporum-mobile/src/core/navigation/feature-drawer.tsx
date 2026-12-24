@@ -1,8 +1,8 @@
 /**
  * FeatureDrawer — LEFT-side drawer for main feature navigation.
  * Slides in/out with an animated panel + fading backdrop (the same recipe as
- * RightDrawerShell and CommunityDrawer). Reachable from every top-level
- * feature screen (NavDrawerButton). The footer is the
+ * RightDrawerShell and CommunityDrawer). Headers no longer carry a
+ * hamburger, so only `openLeft()` opens it. The footer is the
  * community-switching entry point (opens CommunityDrawer).
  *
  * Menu items are gated by the backend-provided community module snapshot

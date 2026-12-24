@@ -5,7 +5,6 @@ import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
-import { NavDrawerButton } from "@/core/navigation/nav-drawer-button";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
 
@@ -14,11 +13,9 @@ interface BillingShellProps {
   children: React.ReactNode;
   /** Optional fallback route when there is no history to go back to. */
   backFallback?: string;
-  /** Hide the nav-drawer button (hamburger) in the header. */
-  hideDrawer?: boolean;
 }
 
-export function BillingShell({ title, children, backFallback, hideDrawer = false }: BillingShellProps) {
+export function BillingShell({ title, children, backFallback }: BillingShellProps) {
   const theme = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -44,7 +41,6 @@ export function BillingShell({ title, children, backFallback, hideDrawer = false
         >
           <Ionicons name="chevron-back" size={26} color={theme.text} />
         </Pressable>
-        {!hideDrawer ? <NavDrawerButton /> : null}
         <ThemedText type="subtitle" style={styles.title}>
           {title}
         </ThemedText>

@@ -29,7 +29,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
+import { NavBackButton } from "@/core/navigation/nav-drawer-button";
 import { useFocusEffect, useRouter } from "expo-router";
 import * as Linking from "expo-linking";
 import { ReelPlayer } from "../components/reel-player";
@@ -1087,7 +1087,7 @@ export default function ReelsScreen() {
         pointerEvents="box-none"
       >
         <View style={styles.headerRow} pointerEvents="box-none">
-          <NavBackCluster color={theme.staticWhite} background={blackAlpha(0.25)} size={22} />
+          <NavBackButton color={theme.staticWhite} background={blackAlpha(0.25)} size={22} />
           <View style={styles.modeBar}>
             {(["community", "following"] as const).map((m) => (
               <Pressable

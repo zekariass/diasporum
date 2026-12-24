@@ -26,9 +26,6 @@ jest.mock("expo-router", () => ({
   router: { push: (...a: unknown[]) => mockPush(...a), back: jest.fn() },
   useRouter: () => ({ push: mockPush, back: jest.fn() }),
 }));
-jest.mock("@/core/navigation/nav-drawer-button", () => ({
-  NavLeading: ({ children }: { children: React.ReactNode }) => children,
-}));
 jest.mock("@/features/feed/components/media-image", () => ({ MediaImage: () => null }));
 jest.mock("@/features/feed/components/post-item", () => {
   const { Pressable: P, Text: T } = jest.requireActual("react-native");

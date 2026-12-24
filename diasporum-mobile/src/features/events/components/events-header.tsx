@@ -65,7 +65,7 @@ export function EventsHeader({
           ))}
           {/* Events' feature drawer (registered in events/_layout) */}
           <FeatureDrawerButton
-            icon="menu-outline"
+            icon="ellipsis-horizontal"
             label="Events menu"
             background={theme.background}
             style={[s.menuButton, { borderColor: theme.border }]}

@@ -72,7 +72,6 @@ export default function MatchesScreen() {
     <View style={[styles.root, { backgroundColor: theme.surface }]}>
       <SafeAreaView style={styles.root} edges={["top"]}>
         <DatingHeader
-          navMenu
           title="Dating"
           actions={
             <>

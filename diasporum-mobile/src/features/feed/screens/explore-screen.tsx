@@ -17,7 +17,6 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { ThemedText } from '@/components/themed-text';
-import { NavLeading } from '@/core/navigation/nav-drawer-button';
 import { ThemedView } from '@/components/themed-view';
 import { useSession } from '@/core/session/session-provider';
 import { ApiError } from '@/core/api/api-error';
@@ -411,7 +410,6 @@ export default function ExploreScreen() {
       <StatusBar style="auto" />
       <SafeAreaView style={s.root} edges={['top']}>
         <View style={[s.header, { borderBottomColor: theme.border }]}>
-          <NavLeading>
             <View>
               <ThemedText type="title">Explore</ThemedText>
               {communityName ? (
@@ -420,7 +418,6 @@ export default function ExploreScreen() {
                 </ThemedText>
               ) : null}
             </View>
-          </NavLeading>
           <View style={s.headerActions}>
             <Pressable
               onPress={() => router.push('/(app)/matchmaking' as never)}

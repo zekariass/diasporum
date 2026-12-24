@@ -55,7 +55,6 @@ export default function SubscriptionScreen() {
     <BillingShell
       title="Subscription"
       backFallback="/(app)/(tabs)/profile"
-      hideDrawer
     >
       {loading ? (
         <ActivityIndicator accessibilityLabel="Loading subscription" />

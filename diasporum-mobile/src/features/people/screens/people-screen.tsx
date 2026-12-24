@@ -16,7 +16,6 @@ import { router } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { useNavigationDrawers } from '@/core/navigation/drawer-context';
 import { safeBackOrHome } from '@/core/navigation/safe-back';
 import { useSession } from '@/core/session/session-provider';
 import { ApiError } from '@/core/api/api-error';
@@ -90,7 +89,6 @@ function mutualLabel(s: PersonSuggestion): string | null {
 export default function PeopleScreen() {
   
   const theme = useTheme();
-  const { openLeft } = useNavigationDrawers();
   const { apiClient, session } = useSession();
   const countries = useCountriesById(apiClient);
   const api = useMemo(() => createPeopleApi(apiClient), [apiClient]);
@@ -299,7 +297,6 @@ export default function PeopleScreen() {
                 : 'Discover, connect and grow together'}
             </ThemedText>
           </View>
-          <RoundIconButton icon="menu-outline" label="Open navigation menu" onPress={openLeft} />
         </View>
 
         <SearchPill

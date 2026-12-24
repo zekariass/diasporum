@@ -33,10 +33,6 @@ jest.mock("expo-router", () => ({
   useFocusEffect: (callback: () => void) =>
     jest.requireActual("react").useEffect(callback, [callback]),
 }));
-const mockOpenLeft = jest.fn();
-jest.mock("@/core/navigation/drawer-context", () => ({
-  useNavigationDrawers: () => ({ openLeft: mockOpenLeft }),
-}));
 jest.mock("@/core/session/session-provider", () => {
   let value: unknown;
   return {
@@ -175,10 +171,9 @@ it("explains how matches happen when there are none yet", async () => {
   expect(router.replace).toHaveBeenCalledWith("/(app)/matchmaking");
 });
 
-it("keeps the back and app-menu buttons in the header", async () => {
+it("has a back button and no hamburger in the header", async () => {
   await mount();
 
   expect(await screen.findByLabelText("Back")).toBeTruthy();
-  await fireEvent.press(screen.getByLabelText("Open navigation menu"));
-  expect(mockOpenLeft).toHaveBeenCalled();
+  expect(screen.queryByLabelText("Open navigation menu")).toBeNull();
 });
