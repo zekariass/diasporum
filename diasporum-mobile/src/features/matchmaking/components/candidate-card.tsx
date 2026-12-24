@@ -262,15 +262,23 @@ export function CandidateCardSkeleton({ width }: { width: number }) {
 }
 
 export const GRID_GAP = Spacing.two + 4;
+const CARD_RADIUS = BorderRadius.lg + 4;
 
 const styles = StyleSheet.create({
+  // No overflow clip on the card itself: on iOS it would also clip the
+  // shadow. Only the photo bleeds to the edge, so it rounds its own corners.
   card: {
-    borderRadius: BorderRadius.lg + 4,
+    borderRadius: CARD_RADIUS,
     borderWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
   },
   pressed: { opacity: 0.8 },
-  photo: { width: "100%", aspectRatio: 3 / 4 },
+  photo: {
+    width: "100%",
+    aspectRatio: 3 / 4,
+    overflow: "hidden",
+    borderTopLeftRadius: CARD_RADIUS,
+    borderTopRightRadius: CARD_RADIUS,
+  },
   fill: { width: "100%", height: "100%" },
   avatarFill: { alignItems: "center", justifyContent: "center" },
   scrim: { position: "absolute", left: 0, right: 0, bottom: 0, height: "60%" },

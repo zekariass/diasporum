@@ -452,15 +452,21 @@ function SaveToggle({
 const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   flexShrink: { flexShrink: 1 },
   // hero
+  // The card doesn't clip (on iOS that would also clip its shadow); the
+  // full-bleed cover rounds its own top corners instead.
   heroCard: {
     marginHorizontal: Spacing.three,
     marginBottom: 12,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: BorderRadius.xl,
-    overflow: "hidden",
     ...Elevation[1],
   },
-  heroCoverWrap: { position: "relative" },
+  heroCoverWrap: {
+    position: "relative",
+    overflow: "hidden",
+    borderTopLeftRadius: BorderRadius.xl,
+    borderTopRightRadius: BorderRadius.xl,
+  },
   heroCover: { width: "100%", height: 168, aspectRatio: undefined, borderRadius: 0 },
   heroBody: { paddingHorizontal: Spacing.three, paddingTop: 14, paddingBottom: Spacing.three, gap: 6 },
   heroTitle: { marginBottom: 2 },
