@@ -1,5 +1,6 @@
 package com.diasporum.backend.platform.api.error;
 
+import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -8,8 +9,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.ErrorResponseException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.server.ResponseStatusException;
@@ -46,6 +49,14 @@ public class ApiExceptionHandler {
                 request.getRequestURI(), Map.of(ex.getName(), "Invalid value")));
     }
 
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    ResponseEntity<ApiError> handleMissingParameter(MissingServletRequestParameterException ex,
+            HttpServletRequest request) {
+        return ResponseEntity.badRequest().body(ApiError.of(
+                400, "VALIDATION_FAILED", "Missing request parameter",
+                request.getRequestURI(), Map.of(ex.getParameterName(), "Required")));
+    }
+
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ResponseEntity<ApiError> handleUnreadableBody(HttpMessageNotReadableException ex,
             HttpServletRequest request) {
@@ -64,6 +75,26 @@ public class ApiExceptionHandler {
         String reason = ex instanceof ResponseStatusException responseStatus
                 ? responseStatus.getReason() : null;
         String code = reason == null || reason.isBlank() ? status.toString() : reason;
+        return ResponseEntity.status(status).body(ApiError.of(
+                status.value(), code, code, request.getRequestURI()));
+    }
+
+    /**
+     * Spring MVC's own request errors (unknown route, wrong method, unsupported
+     * media type, missing header …) are {@link ServletException}s that carry
+     * their HTTP status via {@link ErrorResponse}; answer with that status
+     * instead of a logged 500.
+     */
+    @ExceptionHandler(ServletException.class)
+    ResponseEntity<ApiError> handleServletException(ServletException ex, HttpServletRequest request) {
+        if (!(ex instanceof ErrorResponse errorResponse)) {
+            return handleUnexpected(ex, request);
+        }
+        HttpStatusCode status = errorResponse.getStatusCode();
+        if (status.is5xxServerError()) {
+            log.error("Request failed on {} {}", request.getMethod(), request.getRequestURI(), ex);
+        }
+        String code = status.toString();
         return ResponseEntity.status(status).body(ApiError.of(
                 status.value(), code, code, request.getRequestURI()));
     }
