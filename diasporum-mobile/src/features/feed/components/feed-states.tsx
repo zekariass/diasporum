@@ -1,6 +1,6 @@
 /**
  * Feed states — FeedSkeleton (animated loading placeholders, drawn as Home's
- * edge-to-edge cards), FeedError and FeedEmpty.
+ * thread-style rows), FeedError and FeedEmpty.
  */
 import React from "react";
 import { Animated, Pressable, StyleSheet, View } from "react-native";
@@ -27,7 +27,7 @@ export function FeedSkeleton() {
           key={i}
           style={[
             styles.skRow,
-            { backgroundColor: theme.surfaceRaised, borderColor: theme.borderSubtle },
+            { borderBottomColor: theme.borderSubtle },
           ]}
         >
           <View style={styles.skAvatarCol}>
@@ -197,9 +197,8 @@ const styles = StyleSheet.create({
   skRow: {
     flexDirection: "row",
     gap: 12,
-    marginBottom: Spacing.two,
-    padding: Spacing.three,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.three,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   skAvatarCol: { width: 42, alignItems: "center" },

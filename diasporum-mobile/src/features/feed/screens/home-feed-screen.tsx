@@ -37,7 +37,7 @@ import { createFeedApi } from "../services/feed-api";
 import { subscribePostCreated } from "../utils/feed-updates";
 import { openPostDetail } from "../utils/post-detail-seed";
 import { useSession } from "@/core/session/session-provider";
-import { Spacing } from "@/shared/theme/spacing";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { useTheme } from "@/hooks/use-theme";
 import type { FeedItem, Poll, ReportReason } from "../types/feed-types";
@@ -279,7 +279,7 @@ export default function HomeFeedScreen() {
         );
       return (
         <PostItem
-          variant="card"
+          variant="thread"
           item={item}
           isOwner={isOwner}
           isViewable={viewableIds.has(item.sourceId)}
@@ -581,14 +581,16 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     paddingHorizontal: Spacing.three + Spacing.one,
     paddingBottom: Spacing.one + Spacing.half,
   },
-  // Non-post rows (sponsored, pulse, event references, filter intro) take
-  // the same edge-to-edge block as PostItem's card variant.
+  // Non-post rows (sponsored, pulse, event references, filter intro) are
+  // the only blocks in the thread-style feed: inset raised cards, so they read
+  // as different from people's posts.
   cardRow: {
     width: "auto",
     alignSelf: "stretch",
-    marginBottom: Spacing.two,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    marginHorizontal: Spacing.three,
+    marginVertical: Spacing.two,
+    borderRadius: BorderRadius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.borderSubtle,
     backgroundColor: theme.surfaceRaised,
     overflow: "hidden",

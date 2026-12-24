@@ -122,10 +122,11 @@ interface Props {
   onReport?: () => void;
   /**
    * row (default): flat timeline row with a hairline divider.
-   * card: rounded raised card for pages on the warm `surface` background
-   * (Home) — identity and category on one header line, body full width.
+   * thread: Home's thread style — flat on the page, avatar column on the
+   * left, name · time, category and menu on one line, the action row below,
+   * and the whole post as one screen-reader element with custom actions.
    */
-  variant?: "row" | "card";
+  variant?: "row" | "thread";
 }
 
 function compact(n: number): string {
@@ -159,15 +160,12 @@ function VideoAttachment({
   mediaId,
   durationMs,
   active = true,
-  bleed = false,
   onPress,
 }: {
   mediaId: string;
   durationMs?: number | null;
   /** Autoplay gate — feed rows pass their viewability. */
   active?: boolean;
-  /** Full card width with square corners (edge-to-edge cards). */
-  bleed?: boolean;
   onPress?: () => void;
 }) {
   const styles = useThemedStyles(createStyles);
@@ -235,10 +233,10 @@ function VideoAttachment({
 
   return (
     <View
-      style={[styles.videoWrap, bleed && styles.videoBleed]}
+      style={styles.videoWrap}
       onLayout={(e) => setContainerW(e.nativeEvent.layout.width)}
     >
-      <View style={[styles.video, bleed && styles.squareCorners, { height, width: height * ratio }]}>
+      <View style={[styles.video, { height, width: height * ratio }]}>
         <VideoView
           player={player}
           style={StyleSheet.absoluteFill}
@@ -318,18 +316,12 @@ export function PostMedia({
   media,
   onImagePress,
   videoActive = true,
-  bleed = false,
 }: {
   media: MediaAttachment[];
   /** When set, image taps call this instead of opening the photo viewer. */
   onImagePress?: (index: number) => void;
   /** Autoplay gate for embedded videos — feed rows pass their viewability. */
   videoActive?: boolean;
-  /**
-   * Edge-to-edge cards: photos and videos span the full card width (past its
-   * horizontal padding) with square corners.
-   */
-  bleed?: boolean;
 }) {
   const styles = useThemedStyles(createStyles);
   const { apiClient } = useSession();
@@ -364,7 +356,7 @@ export function PostMedia({
   return (
     <>
       {images.length === 1 && (
-        <View style={[styles.mediaWrap, bleed && styles.bleed]}>
+        <View style={styles.mediaWrap}>
           <Pressable
             onPress={() => pressImage(0)}
             accessibilityRole="imagebutton"
@@ -380,7 +372,7 @@ export function PostMedia({
                 width: "100%",
                 aspectRatio: ratio,
                 maxHeight: MEDIA_MAX_HEIGHT,
-                borderRadius: bleed ? 0 : MEDIA_RADIUS,
+                borderRadius: MEDIA_RADIUS,
               }}
             />
           </Pressable>
@@ -390,8 +382,8 @@ export function PostMedia({
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          style={[styles.gallery, bleed && styles.bleed]}
-          contentContainerStyle={[styles.galleryContent, bleed && styles.galleryBleed]}
+          style={styles.gallery}
+          contentContainerStyle={styles.galleryContent}
         >
           {images.map((m, i) => (
             <Pressable
@@ -430,7 +422,6 @@ export function PostMedia({
             mediaId={m.id}
             durationMs={m.durationMs}
             active={videoActive}
-            bleed={bleed}
             onPress={onImagePress ? () => onImagePress(0) : undefined}
           />
         ) : (
@@ -559,7 +550,7 @@ export const PostItem = React.memo(function PostItem({
     );
   };
 
-  const card = variant === "card";
+  const thread = variant === "thread";
   const openProfile =
     authorId && !isOwn
       ? () => router.push(`/(app)/people/${authorId}` as never)
@@ -690,7 +681,6 @@ export const PostItem = React.memo(function PostItem({
           media={item.media}
           onImagePress={onPress}
           videoActive={isViewable}
-          bleed={card}
         />
       ) : item.mediaIds.length > 0 ? (
         <PostMedia
@@ -703,7 +693,6 @@ export const PostItem = React.memo(function PostItem({
           }))}
           onImagePress={onPress}
           videoActive={isViewable}
-          bleed={card}
         />
       ) : null}
 
@@ -998,7 +987,7 @@ export const PostItem = React.memo(function PostItem({
     </Pressable>
   );
 
-  if (card) {
+  if (thread) {
     // The card is one screen-reader element (its nested buttons are hidden
     // inside it), so every action is offered as a custom action instead.
     // Polls stay a plain container: their options must stay reachable.
@@ -1039,12 +1028,9 @@ export const PostItem = React.memo(function PostItem({
       <Pressable
         onPress={isPoll ? undefined : onPress}
         style={({ pressed }) => [
-          styles.card,
-          {
-            backgroundColor: theme.surfaceRaised,
-            borderColor: theme.borderSubtle,
-          },
-          pressed && !isPoll && styles.cardPressed,
+          styles.thread,
+          { borderBottomColor: theme.borderSubtle },
+          pressed && !isPoll && styles.threadPressed,
         ]}
         testID={isPoll ? "poll-post-card" : "post-card"}
         accessible={!isPoll}
@@ -1065,65 +1051,59 @@ export const PostItem = React.memo(function PostItem({
         accessibilityActions={a11yActions}
         onAccessibilityAction={isPoll ? undefined : onA11yAction}
       >
-        <View style={styles.cardHeader}>
-          {avatar}
-          <View style={styles.cardIdentity}>
-            <ThemedText style={TextStyles.name} numberOfLines={1}>
-              {name}
+        <View style={styles.avatarCol}>{avatar}</View>
+        <View style={styles.body}>
+          <View style={styles.threadHeader}>
+            <ThemedText style={styles.threadIdentity} numberOfLines={1}>
+              <ThemedText style={TextStyles.name}>{name}</ThemedText>
+              <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                {`  ${time}`}
+              </ThemedText>
             </ThemedText>
-            <ThemedText
-              style={TextStyles.caption}
-              themeColor="textSecondary"
-              numberOfLines={1}
+            {showCategory ? (
+              <View style={styles.threadPill}>
+                <CategoryBadge name={categoryName} />
+              </View>
+            ) : null}
+            <Pressable
+              ref={moreRef}
+              onPress={toggleMenu}
+              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel="Post options"
+              style={styles.threadMore}
             >
-              {[authorUsername ? `@${authorUsername}` : null, time]
-                .filter(Boolean)
-                .join(" · ")}
-            </ThemedText>
+              <Ionicons
+                name="ellipsis-horizontal"
+                size={20}
+                color={theme.textSecondary}
+              />
+            </Pressable>
           </View>
-          {showCategory ? (
-            <View style={styles.cardPill}>
-              <CategoryBadge name={categoryName} />
-            </View>
-          ) : null}
-          <Pressable
-            ref={moreRef}
-            onPress={toggleMenu}
-            hitSlop={12}
-            accessibilityRole="button"
-            accessibilityLabel="Post options"
-            style={styles.cardMore}
-          >
-            <Ionicons
-              name="ellipsis-horizontal"
-              size={20}
-              color={theme.textSecondary}
-            />
-          </Pressable>
+
+          {typeBadges}
+          {content}
+          {menu}
+
+          <View style={[styles.actions, isPoll && styles.pollActions]}>
+            {isPoll ? (
+              <>
+                {shareButton}
+                {saveButton}
+              </>
+            ) : (
+              <>
+                {likeButton}
+                {replyButton}
+                {translateButton}
+                {saveButton}
+                {shareButton}
+              </>
+            )}
+          </View>
+
+          <TranslationSheet tx={tx} />
         </View>
-
-        {typeBadges}
-        {content}
-        {menu}
-
-        <View style={[styles.actions, isPoll && styles.pollActions]}>
-          {isPoll ? (
-            <>
-              {shareButton}
-              {saveButton}
-            </>
-          ) : (
-            <>
-              {likeButton}
-              {replyButton}
-              {translateButton}
-              {saveButton}
-              {shareButton}
-            </>
-          )}
-        </View>
-
-        <TranslationSheet tx={tx} />
       </Pressable>
     );
   }
@@ -1188,21 +1168,24 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   rowPressed: { opacity: 0.7 },
-  // Edge to edge: full-width blocks with hairline top/bottom edges, separated
-  // by a thin band of the page background. Media bleeds to the screen edges.
-  card: {
-    gap: 10,
-    marginBottom: Spacing.two,
-    paddingVertical: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    borderTopWidth: StyleSheet.hairlineWidth,
+  // Thread style: flat on the page, a hairline between posts, the avatar in
+  // a left column and everything else in the text column beside it.
+  thread: {
+    flexDirection: "row",
+    gap: SocialLayout.avatarGap,
+    width: "100%",
+    maxWidth: 720,
+    alignSelf: "center",
+    paddingHorizontal: SocialLayout.gutter,
+    paddingTop: Spacing.three,
+    paddingBottom: Spacing.two,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  cardPressed: { opacity: 0.85 },
-  cardHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
-  cardIdentity: { flex: 1, minWidth: 0 },
-  cardPill: { flexShrink: 1, maxWidth: "40%" },
-  cardMore: {
+  threadPressed: { opacity: 0.7 },
+  threadHeader: { flexDirection: "row", alignItems: "center", gap: Spacing.two, minHeight: 24 },
+  threadIdentity: { flex: 1, minWidth: 0 },
+  threadPill: { flexShrink: 1, maxWidth: "40%" },
+  threadMore: {
     width: 32,
     height: 32,
     alignItems: "center",
@@ -1244,11 +1227,6 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   ctaButtonText: { fontSize: 14, fontWeight: "700" },
   text: { fontSize: 15, fontWeight: "400", lineHeight: 22 },
   mediaWrap: { marginTop: 10, width: "100%" },
-  bleed: { width: "auto", marginHorizontal: -Spacing.three },
-  // Portrait clips centre on the full-width strip instead of hugging the edge.
-  videoBleed: { width: "auto", marginHorizontal: -Spacing.three, alignItems: "center" },
-  squareCorners: { borderRadius: 0 },
-  galleryBleed: { paddingHorizontal: Spacing.three },
   videoWrap: { marginTop: 10, width: "100%", alignItems: "flex-start" },
   video: {
     borderRadius: MEDIA_RADIUS,
