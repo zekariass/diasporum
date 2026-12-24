@@ -6,6 +6,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import * as Device from 'expo-device';
 
 import { ThemedText } from '@/components/themed-text';
 import { PrimaryButton } from '@/shared/components/primary-button';
@@ -121,7 +122,9 @@ export default function LoginScreen() {
         onPress={() => router.replace('/(auth)/register' as never)}
       />
 
-      {__DEV__ && Platform.OS === 'android' ? (
+      {/* Only an emulator reaches the dev machine through 10.0.2.2; on a real
+          phone the hint is wrong (it uses adb reverse or the LAN address). */}
+      {__DEV__ && Platform.OS === 'android' && !Device.isDevice ? (
         <ThemedText style={styles.devNote} themeColor="textSecondary">
           Android emulator: use 10.0.2.2 for the backend host.
         </ThemedText>
