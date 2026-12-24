@@ -68,6 +68,12 @@ let mockRouteParams: Record<string, string> = {
   userId: "u2",
 };
 
+// Discovery's deck swipe needs the native gesture runtime, which tests lack.
+jest.mock("react-native-gesture-handler", () => ({
+  GestureHandlerRootView: jest.requireActual("react-native").View,
+  GestureDetector: ({ children }: { children: React.ReactNode }) => children,
+  usePanGesture: () => ({}),
+}));
 jest.mock("@/global.css", () => ({}));
 jest.mock("@/core/config/env", () => ({
   appConfig: { apiBaseUrl: "http://localhost:8080" },
@@ -450,10 +456,14 @@ describe("Dating entry — server-driven eligibility", () => {
       conversationId: null,
     });
     await mount(<MatchmakingEntryScreen />);
-    await fireEvent.press(await screen.findByLabelText("Like Ada"));
-    expect(await screen.findByLabelText("Cancel like to Ada")).toBeTruthy();
+    // Putting Ada aside is state of the people list: it survives the re-check.
+    await fireEvent.press(
+      await screen.findByLabelText("Not for now, show Ada later"),
+    );
+    expect(await screen.findByText("You’re all caught up")).toBeTruthy();
     await act(async () => mockFocusCallbacks.forEach((focus) => focus()));
-    expect(screen.getByLabelText("Cancel like to Ada")).toBeTruthy();
+    expect(await screen.findByText("You’re all caught up")).toBeTruthy();
+    expect(screen.queryByLabelText("View Ada's profile")).toBeNull();
   });
 
   it("goes straight to the people list when the profile is eligible", async () => {

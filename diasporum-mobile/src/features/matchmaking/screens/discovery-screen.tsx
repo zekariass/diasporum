@@ -1,8 +1,9 @@
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -11,6 +12,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
+import { ApiError } from "@/core/api/api-error";
 import { confirmCommunityAction } from "@/core/session/community-actions";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
@@ -27,6 +29,12 @@ import {
   GRID_GAP,
 } from "../components/candidate-card";
 import { DatingHeader } from "../components/dating-header";
+import {
+  DiscoveryDeck,
+  DiscoveryDeckSkeleton,
+  type DeckDecision,
+  type DeckHandle,
+} from "../components/discovery-deck";
 import { DiscoveryPickers } from "../components/discovery-pickers";
 import { MatchOverlay } from "../components/match-overlay";
 import {
@@ -50,11 +58,23 @@ const profileId = (profile: PublicMatchmakingProfile) => profile.userId;
 
 type DiscoveryTab = "discover" | "received" | "sent";
 
+/** The deck fetches the next page while this many people are left. */
+const PREFETCH_AT = 4;
+
+/** The profile is gone or already decided elsewhere: drop the card. */
+const isGone = (error: unknown) =>
+  ApiError.isApiError(error) &&
+  (error.isNotFound || error.httpStatus === 409);
+
 /**
- * Dating discovery: a two-column grid of people, narrowed by country and
- * community. The same cards show received and sent likes. Liking keeps a
- * person in place so a mistaken tap can be taken back; "Not interested"
- * removes them, with undo.
+ * Dating discovery: one person at a time in a deck, narrowed by country and
+ * community (the header subtitle). Not interested, Like and Not for now sit
+ * under the card; swiping up is Not for now. Someone put aside comes back
+ * after everyone not yet seen (the server orders them last). Pass and like
+ * can be undone from the toast.
+ *
+ * Received and sent likes keep the two-column grid of cards, where liking
+ * keeps a person in place so a mistaken tap can be taken back.
  */
 export default function DiscoveryScreen() {
   const theme = useTheme();
@@ -100,6 +120,21 @@ export default function DiscoveryScreen() {
     result: SwipeResult;
     profile: PublicMatchmakingProfile;
   } | null>(null);
+
+  const deckRef = useRef<DeckHandle>(null);
+  // Put aside with "Not for now" in this visit. The server shows them again
+  // after everyone else; when only they are left, the deck says so instead
+  // of cycling through them.
+  const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set());
+  const markSkipped = useCallback((id: string, on: boolean) => {
+    setSkipped((current) => {
+      if (current.has(id) === on) return current;
+      const next = new Set(current);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
 
   const markLiked = useCallback((id: string, on: boolean) => {
     setLiked((current) => {
@@ -189,6 +224,108 @@ export default function DiscoveryScreen() {
       });
     });
 
+  // ---- the deck (Discover) ----
+
+  /**
+   * Sends a decision on the top card. The card leaves first (unless the swipe
+   * already sent it away); if sending fails it comes back, unless the person
+   * is gone or was decided elsewhere, which drops the card.
+   */
+  const sendDecision = async <T,>(
+    profile: PublicMatchmakingProfile,
+    decision: DeckDecision,
+    left: boolean,
+    send: () => Promise<T>,
+  ): Promise<T> => {
+    if (!left) await deckRef.current?.dismiss(decision);
+    try {
+      return await send();
+    } catch (error) {
+      if (isGone(error)) remove(profile.userId);
+      else deckRef.current?.restore();
+      throw error;
+    }
+  };
+
+  const undoLike = (profile: PublicMatchmakingProfile) =>
+    run(profile.userId, "The like could not be cancelled.", async () => {
+      await api.cancelLike(profile.userId);
+      restore(profile, 0);
+    });
+
+  const likeTop = (profile: PublicMatchmakingProfile, left: boolean) =>
+    run(profile.userId, "Your like could not be sent.", async () => {
+      const confirmed = await confirmCommunityAction(
+        apiClient,
+        session?.access,
+        {
+          actionKey: "EXTENDED_MATCHMAKING_LIKE",
+          title: `Like ${profile.displayName}?`,
+          confirmLabel: "Like",
+        },
+      );
+      if (!confirmed) {
+        if (left) deckRef.current?.restore();
+        return;
+      }
+      const result = await sendDecision(profile, "like", left, () =>
+        api.swipe(profile.userId, "LIKE"),
+      );
+      remove(profile.userId);
+      if (result.matched) {
+        setMatch({ result, profile });
+      } else {
+        toast.show(`You liked ${profile.displayName}`, {
+          actionLabel: "Undo",
+          onAction: () => void undoLike(profile),
+          duration: 5000,
+        });
+      }
+    });
+
+  const passTop = (profile: PublicMatchmakingProfile, left: boolean) =>
+    run(profile.userId, "That could not be saved.", async () => {
+      await sendDecision(profile, "pass", left, () =>
+        api.swipe(profile.userId, "PASS"),
+      );
+      remove(profile.userId);
+      toast.show(`You won’t see ${profile.displayName} again`, {
+        actionLabel: "Undo",
+        onAction: () => void undoPass(profile, 0),
+        duration: 7000,
+      });
+    });
+
+  /** Not for now: they come back after everyone not seen yet. */
+  const later = (profile: PublicMatchmakingProfile, left: boolean) =>
+    run(profile.userId, "That could not be saved.", async () => {
+      await sendDecision(profile, "later", left, () => api.defer(profile.userId));
+      markSkipped(profile.userId, true);
+      remove(profile.userId);
+    });
+
+  const decide = (
+    profile: PublicMatchmakingProfile,
+    decision: DeckDecision,
+    left = false,
+  ) => {
+    if (actingRef.current) {
+      // Busy with the previous card: a swiped-away card comes back.
+      if (left) deckRef.current?.restore();
+      return;
+    }
+    if (decision === "like") void likeTop(profile, left);
+    else if (decision === "pass") void passTop(profile, left);
+    else void later(profile, left);
+  };
+
+  /** Shows the people put aside in this visit again, after anyone new. */
+  const showSkipped = () => {
+    setSkipped(new Set());
+    setActionError(null);
+    refresh();
+  };
+
   const report = (profile: PublicMatchmakingProfile, reason: string) =>
     run(profile.userId, "Your report could not be sent.", async () => {
       await api.reportProfile(profile.userId, reason);
@@ -204,10 +341,15 @@ export default function DiscoveryScreen() {
 
   // Coming back from a profile applies what was decided there and keeps the
   // member's place; after anything else the list may be out of date.
-  const openedProfile = useRef<{ fromSent: boolean } | null>(null);
+  const openedProfile = useRef<{ fromSent: boolean; fromDeck: boolean } | null>(
+    null,
+  );
   const focusedBefore = useRef(false);
   const openProfile = (profile: PublicMatchmakingProfile) => {
-    openedProfile.current = { fromSent: tab === "sent" };
+    openedProfile.current = {
+      fromSent: tab === "sent",
+      fromDeck: tab === "discover",
+    };
     router.push(
       `/(app)/matchmaking/profile/${profile.userId}${
         isLiked(profile) ? "?liked=1" : ""
@@ -222,10 +364,14 @@ export default function DiscoveryScreen() {
         return;
       }
       if (openedProfile.current) {
-        const { fromSent } = openedProfile.current;
+        const { fromSent, fromDeck } = openedProfile.current;
         openedProfile.current = null;
         for (const [id, decision] of decisions) {
-          if (decision === "GONE" || (fromSent && decision === "LIKE_CANCELLED"))
+          if (
+            decision === "GONE" ||
+            (fromDeck && decision === "LIKED") ||
+            (fromSent && decision === "LIKE_CANCELLED")
+          )
             remove(id);
           else markLiked(id, decision === "LIKED");
         }
@@ -244,16 +390,52 @@ export default function DiscoveryScreen() {
       onPress={() => router.push("/(app)/matchmaking/preferences" as never)}
     />
   );
-  const empty =
+  const likesEmpty =
     tab === "sent" ? (
       <EmptyState
         title="No outgoing likes"
         body="People you like appear here until you match or take the like back."
       />
-    ) : tab === "received" ? (
+    ) : (
       <EmptyState
         title="No likes yet"
         body="When someone likes you, they appear here so you can like them back."
+      />
+    );
+
+  // The deck: the server's order, minus nobody. Someone put aside in this
+  // visit only comes back after everyone else, so once one is on top, only
+  // they are left.
+  const deckTab = tab === "discover";
+  const onlySkippedLeft =
+    deckTab && page.items.length > 0 && skipped.has(page.items[0].userId);
+  const deckProfiles = onlySkippedLeft
+    ? []
+    : page.items
+        .slice(0, 2)
+        .filter((item, index) => index === 0 || !skipped.has(item.userId));
+  const { loadMore, loading, refreshing } = page;
+  const remaining = page.items.length;
+  useEffect(() => {
+    if (deckTab && !onlySkippedLeft && !loading && !refreshing && remaining < PREFETCH_AT)
+      loadMore();
+  }, [deckTab, loadMore, loading, onlySkippedLeft, refreshing, remaining]);
+
+  const skippedCount = skipped.size;
+  const deckEmpty =
+    skippedCount > 0 ? (
+      <EmptyState
+        title="You’re all caught up"
+        body={`You’ve seen everyone here. ${
+          skippedCount === 1 ? "One person you" : `${skippedCount} people you`
+        } put aside for now can come back.`}
+        icon="checkmark-done-outline"
+        action={
+          <View style={styles.emptyActions}>
+            <PrimaryButton label="Show profiles you skipped" onPress={showSkipped} />
+            {preferencesButton}
+          </View>
+        }
       />
     ) : narrowed ? (
       <EmptyState
@@ -269,9 +451,15 @@ export default function DiscoveryScreen() {
       />
     ) : (
       <EmptyState
-        title="You’ve seen everyone for now"
-        body="Choose another community above, or widen your age, distance and other preferences."
-        action={preferencesButton}
+        title="You’re all caught up"
+        body="New people appear as they join. Look in another community, or widen your age, distance and other preferences."
+        icon="checkmark-done-outline"
+        action={
+          <View style={styles.emptyActions}>
+            <PrimaryButton label="Check again" variant="secondary" onPress={refresh} />
+            {preferencesButton}
+          </View>
+        }
       />
     );
 
@@ -280,11 +468,52 @@ export default function DiscoveryScreen() {
     setMenuOpen(true);
   };
 
+  const deck = page.loading ? (
+    <DiscoveryDeckSkeleton />
+  ) : page.error && page.items.length === 0 ? (
+    <ErrorState message={page.error} onRetry={refresh} />
+  ) : deckProfiles.length > 0 ? (
+    <DiscoveryDeck
+      ref={deckRef}
+      profiles={deckProfiles}
+      busy={acting !== null && acting === deckProfiles[0]?.userId}
+      disabled={acting !== null}
+      onOpen={openProfile}
+      onOpenMedia={(profile, index) => setViewer({ profile, index })}
+      onMore={openMenu}
+      onDecide={decide}
+    />
+  ) : !onlySkippedLeft && (page.loadingMore || page.nextCursor) ? (
+    <DiscoveryDeckSkeleton />
+  ) : (
+    <ScrollView
+      contentContainerStyle={styles.emptyScroll}
+      refreshControl={
+        <RefreshControl
+          refreshing={page.refreshing}
+          onRefresh={refresh}
+          tintColor={theme.brand}
+        />
+      }
+    >
+      {deckEmpty}
+    </ScrollView>
+  );
+
   return (
     <View style={[styles.root, { backgroundColor: theme.surface }]}>
       <SafeAreaView style={styles.root} edges={["top"]}>
         <DatingHeader
-          title={tab === "discover" ? "Dating" : "Likes"}
+          title="Dating"
+          subtitle={
+            deckTab ? (
+              <DiscoveryPickers filter={filter} />
+            ) : tab === "sent" ? (
+              "People you like"
+            ) : (
+              "People who like you"
+            )
+          }
           actions={
             <>
               <RoundIconButton
@@ -303,13 +532,11 @@ export default function DiscoveryScreen() {
           }
         />
         <DatingSectionTabs
-          active={tab === "discover" ? "home" : "likes"}
+          active={deckTab ? "home" : "likes"}
           onHome={() => selectTab("discover")}
           onLikes={() => selectTab("received")}
         />
-        {tab === "discover" ? (
-          <DiscoveryPickers filter={filter} />
-        ) : (
+        {deckTab ? null : (
           <View style={styles.likes}>
             <FilterChipRow
               options={[
@@ -331,8 +558,10 @@ export default function DiscoveryScreen() {
           </ThemedText>
         ) : null}
 
-        <View style={styles.content}>
-          {page.loading ? (
+        <View style={[styles.content, deckTab && styles.deckContent]}>
+          {deckTab ? (
+            deck
+          ) : page.loading ? (
             <View style={styles.grid}>
               <CandidateCardSkeleton width={cardWidth} />
             </View>
@@ -370,7 +599,7 @@ export default function DiscoveryScreen() {
               }
               onEndReached={page.loadMore}
               onEndReachedThreshold={0.6}
-              ListEmptyComponent={empty}
+              ListEmptyComponent={likesEmpty}
               ListFooterComponent={
                 page.loadingMore ? (
                   <ActivityIndicator style={styles.footer} color={theme.brand} />
@@ -412,16 +641,31 @@ export default function DiscoveryScreen() {
                     icon: "person-outline",
                     onPress: () => openProfile(menuFor),
                   },
-                  ...(isLiked(menuFor)
-                    ? []
-                    : [
+                  ...(deckTab
+                    ? [
+                        {
+                          key: "later",
+                          label: "Not for now",
+                          icon: "time-outline" as const,
+                          onPress: () => decide(menuFor, "later"),
+                        },
                         {
                           key: "pass",
                           label: "Not interested",
                           icon: "eye-off-outline" as const,
-                          onPress: () => void pass(menuFor),
+                          onPress: () => decide(menuFor, "pass"),
                         },
-                      ]),
+                      ]
+                    : isLiked(menuFor)
+                      ? []
+                      : [
+                          {
+                            key: "pass",
+                            label: "Not interested",
+                            icon: "eye-off-outline" as const,
+                            onPress: () => void pass(menuFor),
+                          },
+                        ]),
                 ],
                 [
                   {
@@ -483,6 +727,9 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   likes: { paddingBottom: Spacing.two },
   content: { flex: 1 },
+  deckContent: { paddingTop: Spacing.one },
+  emptyScroll: { flexGrow: 1, justifyContent: "center", paddingHorizontal: Spacing.three },
+  emptyActions: { alignSelf: "stretch", gap: Spacing.two },
   grid: {
     flexGrow: 1,
     gap: GRID_GAP,

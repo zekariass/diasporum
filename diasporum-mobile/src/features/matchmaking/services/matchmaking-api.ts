@@ -108,6 +108,12 @@ export function createMatchmakingApi(client: ApiClient) {
         { targetUserId, action },
         AUTH,
       ),
+    /**
+     * "Not for now": puts a candidate aside without passing. Discovery shows
+     * them again after everyone not yet seen; a like or pass replaces it.
+     */
+    defer: (targetUserId: string) =>
+      client.post<void>(`${ROOT}/deferrals`, { targetUserId }, AUTH),
     cancelLike: (targetUserId: string) =>
       client.delete<SwipeResult>(
         `${ROOT}/likes/${encodeURIComponent(targetUserId)}`,

@@ -1600,6 +1600,7 @@ BEGIN
     -- profile is gone) and the member's own decision history.
     DELETE FROM matchmaking_swipes WHERE swiper_user_id=p_user_id OR target_user_id=p_user_id;
     DELETE FROM matchmaking_swipe_history WHERE swiper_user_id=p_user_id;
+    DELETE FROM matchmaking_deferrals WHERE viewer_user_id=p_user_id OR target_user_id=p_user_id;
     DELETE FROM matchmaking_photo_reveals r USING matchmaking_matches m
      WHERE m.id=r.match_id AND (m.user_a_id=p_user_id OR m.user_b_id=p_user_id);
     DELETE FROM matchmaking_profile_photos WHERE user_id=p_user_id;
@@ -8743,6 +8744,25 @@ COMMENT ON TABLE public.matchmaking_avatars IS 'Platform avatars for dating prof
 
 
 --
+-- Name: matchmaking_deferrals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.matchmaking_deferrals (
+    viewer_user_id uuid NOT NULL,
+    target_user_id uuid NOT NULL,
+    deferred_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT matchmaking_deferrals_not_self CHECK ((viewer_user_id <> target_user_id))
+);
+
+
+--
+-- Name: TABLE matchmaking_deferrals; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.matchmaking_deferrals IS 'Dating candidates a viewer put aside with "Not for now". Discovery shows them after every candidate without a deferral, ordered by deferred_at. A LIKE or PASS deletes the row.';
+
+
+--
 -- Name: matchmaking_genders; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -15065,6 +15085,14 @@ ALTER TABLE ONLY public.matchmaking_avatars
 
 
 --
+-- Name: matchmaking_deferrals matchmaking_deferrals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_deferrals
+    ADD CONSTRAINT matchmaking_deferrals_pkey PRIMARY KEY (viewer_user_id, target_user_id);
+
+
+--
 -- Name: matchmaking_genders matchmaking_genders_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -21372,6 +21400,13 @@ CREATE INDEX ix_wishlists_user ON public.wishlists USING btree (user_id, created
 
 
 --
+-- Name: matchmaking_deferrals_target_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX matchmaking_deferrals_target_idx ON public.matchmaking_deferrals USING btree (target_user_id);
+
+
+--
 -- Name: uq_marketplace_payouts_pending_sweep; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -26475,6 +26510,22 @@ ALTER TABLE ONLY public.marketplace_sellers
 
 ALTER TABLE ONLY public.matchmaking_avatars
     ADD CONSTRAINT matchmaking_avatars_gender_key_fkey FOREIGN KEY (gender_key) REFERENCES public.matchmaking_genders(gender_key) ON DELETE RESTRICT;
+
+
+--
+-- Name: matchmaking_deferrals matchmaking_deferrals_target_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_deferrals
+    ADD CONSTRAINT matchmaking_deferrals_target_user_id_fkey FOREIGN KEY (target_user_id) REFERENCES public.matchmaking_profiles(user_id) ON DELETE CASCADE;
+
+
+--
+-- Name: matchmaking_deferrals matchmaking_deferrals_viewer_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_deferrals
+    ADD CONSTRAINT matchmaking_deferrals_viewer_user_id_fkey FOREIGN KEY (viewer_user_id) REFERENCES public.matchmaking_profiles(user_id) ON DELETE CASCADE;
 
 
 --

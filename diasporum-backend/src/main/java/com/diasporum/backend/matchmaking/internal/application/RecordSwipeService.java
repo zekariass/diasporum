@@ -75,6 +75,8 @@ public class RecordSwipeService {
 
         UUID historyEventId = repository.insertSwipe(actor, target, action,
                 communityId);
+        // The decision replaces any "Not for now" on this candidate.
+        repository.clearDeferral(actor, target);
         // Billing follows the actor's relationship to the shared community:
         // a SECONDARY membership charges the Extended like action (PASSes stay
         // free there, as before); PRIMARY memberships and selected-not-joined

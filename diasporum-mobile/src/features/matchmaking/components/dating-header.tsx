@@ -1,6 +1,7 @@
 /**
- * Dating top bar in the concept style: round back button, the title (with an
- * optional subtitle) beside it, and round actions on the right.
+ * Dating top bar in the concept style: round back button, the title with a
+ * subtitle line under it, and round actions on the right. The subtitle is
+ * plain text, or a control such as the discovery scope.
  */
 import React from "react";
 import { StyleSheet, View } from "react-native";
@@ -18,7 +19,8 @@ export function DatingHeader({
   onBack = safeBackOrHome,
 }: {
   title: string;
-  subtitle?: string | null;
+  /** Real context only (e.g. who discovery shows), never invented counts. */
+  subtitle?: React.ReactNode;
   /** Typically RoundIconButtons. */
   actions?: React.ReactNode;
   onBack?: () => void;
@@ -30,11 +32,15 @@ export function DatingHeader({
         <ThemedText style={TextStyles.title} accessibilityRole="header" numberOfLines={1}>
           {title}
         </ThemedText>
-        {subtitle ? (
-          <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
-            {subtitle}
-          </ThemedText>
-        ) : null}
+        {typeof subtitle === "string" ? (
+          subtitle ? (
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
+              {subtitle}
+            </ThemedText>
+          ) : null
+        ) : (
+          subtitle ?? null
+        )}
       </View>
       {actions ? <View style={styles.actions}>{actions}</View> : null}
     </View>
@@ -48,8 +54,9 @@ const styles = StyleSheet.create({
     gap: Spacing.two + 4,
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
-    paddingBottom: Spacing.three,
+    paddingBottom: Spacing.two + 4,
   },
-  copy: { flex: 1 },
+  // minWidth 0 lets a long subtitle shrink instead of pushing the actions off.
+  copy: { flex: 1, minWidth: 0 },
   actions: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
 });
