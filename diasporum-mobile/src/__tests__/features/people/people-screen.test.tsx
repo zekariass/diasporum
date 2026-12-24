@@ -121,7 +121,7 @@ describe("PeopleScreen", () => {
     expect(batch).toHaveLength(1);
     expect(batch[0]).toBe("/api/v1/social/relationships?ids=a,b,c");
     expect(screen.queryByText("Me")).toBeNull(); // the viewer is never listed
-    expect(screen.getByText("Friends")).toBeTruthy(); // b follows back → Friends
+    expect(screen.getByHintText("Friends")).toBeTruthy(); // b follows back → Friends
     expect(screen.getByText("Members of Ethiopians in Leeds")).toBeTruthy();
   });
 
@@ -164,7 +164,7 @@ describe("PeopleScreen", () => {
     await waitFor(() => expect(screen.getByText("Follow back")).toBeTruthy());
     await fireEvent.press(screen.getByLabelText("Follow back Abebe"));
     expect(mockClient.post).toHaveBeenCalledWith("/api/v1/social/follows/a", {}, { authenticated: true });
-    await waitFor(() => expect(screen.getAllByText("Friends")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByHintText("Friends")).toHaveLength(2));
   });
 
   it("rolls back and explains FOLLOW_NOT_ALLOWED", async () => {

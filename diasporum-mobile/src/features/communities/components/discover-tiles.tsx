@@ -72,15 +72,20 @@ function Tile({
   const lead = size === "lead";
   const icon = (
     <View style={[styles.icon, lead && styles.iconLead, { backgroundColor: theme.surfaceRaised }]}>
-      <Ionicons name={entry.icon} size={lead ? 24 : 20} color={ink} />
+      <Ionicons name={entry.icon} size={lead ? 24 : 18} color={ink} />
     </View>
   );
   const text = (
     <View style={styles.text}>
-      <ThemedText style={lead ? TextStyles.title : TextStyles.headline} numberOfLines={2}>
+      <ThemedText
+        style={lead ? TextStyles.title : TextStyles.headline}
+        numberOfLines={lead ? 2 : 1}
+        adjustsFontSizeToFit={!lead}
+        minimumFontScale={0.85}
+      >
         {entry.label}
       </ThemedText>
-      <ThemedText style={[TextStyles.caption, { color: ink }]} numberOfLines={2}>
+      <ThemedText style={[TextStyles.caption, { color: ink }]} numberOfLines={lead ? 2 : 1}>
         {entry.blurb}
       </ThemedText>
     </View>
@@ -103,32 +108,23 @@ function Tile({
         pressed && styles.pressed,
       ]}
     >
-      {size === "stack" ? (
-        <View style={styles.stackInner}>
-          {icon}
-          {text}
-        </View>
-      ) : (
-        <>
-          {icon}
-          {text}
-        </>
-      )}
+      {icon}
+      {text}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   grid: { paddingHorizontal: Spacing.three, gap: 12 },
-  topRow: { flexDirection: "row", gap: 12, minHeight: 196 },
+  topRow: { flexDirection: "row", gap: 12, minHeight: 232 },
   stack: { flex: 1, gap: 12 },
   row: { flexDirection: "row", gap: 12 },
   tile: { borderRadius: BorderRadius.lg + 4, padding: Spacing.three },
-  tileLead: { flex: 1.1, justifyContent: "space-between" },
-  tileStack: { flex: 1, justifyContent: "center" },
+  tileLead: { flex: 1, justifyContent: "space-between" },
+  // Icon above the text: side by side has no room on narrow (≈360pt) phones.
+  tileStack: { flex: 1, justifyContent: "space-between", gap: Spacing.two, padding: 14 },
   tileRow: { flex: 1, minHeight: 112, justifyContent: "space-between", gap: Spacing.two },
-  stackInner: { flexDirection: "row", alignItems: "center", gap: 12 },
-  icon: { width: 40, height: 40, borderRadius: BorderRadius.full, alignItems: "center", justifyContent: "center" },
+  icon: { width: 36, height: 36, borderRadius: BorderRadius.full, alignItems: "center", justifyContent: "center" },
   iconLead: { width: 48, height: 48 },
   text: { flexShrink: 1, gap: 2 },
   disabled: { opacity: 0.5 },

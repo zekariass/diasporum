@@ -37,7 +37,7 @@ import { ThreadHeader } from '../components/thread-header';
 import { ThreadComposer } from '../components/thread-composer';
 import {
   formatDayLabel,
-  formatMessageTime,
+  formatClockTime,
   isSameDay,
   marketplaceKindOf,
 } from '../utils/conversation-section';
@@ -197,7 +197,7 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
             </ThemedText>
           ) : null}
           <ThemedText style={[styles.bubbleMeta, { color: mine ? theme.textOnBrand : theme.textSecondary }]}>
-            {formatMessageTime(m.createdAt)}
+            {formatClockTime(m.createdAt)}
           </ThemedText>
           {mine && (
             <View accessible accessibilityLabel={isRead ? 'Read' : 'Sent'}>
@@ -363,8 +363,11 @@ export default function ConversationScreen() {
               const older = items[index + 1];
               const startsDay = !older || !isSameDay(createdAtOf(older), createdAtOf(item));
               const failed = item.kind === 'pending' && item.pending.status === 'failed';
+              // One View per cell keeps the separator above its bubble: an
+              // inverted list on Android otherwise lays fragment children out
+              // bottom-to-top.
               return (
-                <>
+                <View>
                   {startsDay ? <DaySeparator label={formatDayLabel(createdAtOf(item))} /> : null}
                   <Pressable
                     disabled={!failed}
@@ -381,7 +384,7 @@ export default function ConversationScreen() {
                       partnerReadSeq={partnerReadSeq}
                     />
                   </Pressable>
-                </>
+                </View>
               );
             }}
             onEndReached={loadOlder}

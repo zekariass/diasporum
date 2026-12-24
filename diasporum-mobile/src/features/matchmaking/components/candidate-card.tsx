@@ -108,7 +108,7 @@ export function CandidateCard({
           <View style={styles.nameRow}>
             <ThemedText
               style={[TextStyles.headline, styles.name, { color: theme.staticWhite }]}
-              numberOfLines={1}
+              numberOfLines={2}
             >
               {nameWithAge(profile)}
             </ThemedText>

@@ -14,7 +14,7 @@ import { router } from 'expo-router';
 import MessagesScreen, { BusinessInboxScreen } from '@/features/messaging/screens/messages-screen';
 import { mergeFirstPage } from '@/features/messaging/hooks/use-conversations';
 import {
-  formatMessageTime,
+  formatClockTime,
   marketplaceKindOf,
   sectionOf,
 } from '@/features/messaging/utils/conversation-section';
@@ -135,12 +135,10 @@ describe('section classification helpers', () => {
     expect(marketplaceKindOf({ contextType: 'SHOP', section: 'SOCIAL', marketplaceKind: null })).toBeNull();
   });
 
-  it('formats bubble times as a clock for today and a date otherwise', () => {
-    const now = new Date('2026-11-05T12:00:00').getTime();
-    expect(formatMessageTime('2026-11-05T09:05:00')).toMatch(/9|09/);
-    expect(formatMessageTime('2026-11-05T09:05:00', now)).not.toMatch(/Nov/);
-    expect(formatMessageTime('2026-11-01T09:05:00', now)).toMatch(/Nov|11/);
-    expect(formatMessageTime('not a date')).toBe('');
+  it('formats bubble times as a clock, leaving the date to day separators', () => {
+    expect(formatClockTime('2026-11-05T09:05:00')).toMatch(/9|09/);
+    expect(formatClockTime('2026-11-01T09:05:00')).not.toMatch(/Nov/);
+    expect(formatClockTime('not a date')).toBe('');
   });
 });
 
