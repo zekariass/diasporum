@@ -32,10 +32,13 @@ export function QuantityStepper({
   quantity,
   itemName,
   onChange,
+  disabled = false,
 }: {
   quantity: number;
   itemName: string;
   onChange: (quantity: number) => void;
+  /** Locks both buttons, e.g. while the previous change is being saved. */
+  disabled?: boolean;
 }) {
   const theme = useTheme();
   const removes = quantity <= 1;
@@ -44,10 +47,16 @@ export function QuantityStepper({
       <StepButton
         icon={removes ? "trash-outline" : "remove"}
         label={removes ? `Remove ${itemName}` : `Decrease quantity of ${itemName}`}
+        disabled={disabled}
         onPress={() => onChange(quantity - 1)}
       />
       <ThemedText style={[TextStyles.labelSmall, styles.quantity]}>{quantity}</ThemedText>
-      <StepButton icon="add" label={`Increase quantity of ${itemName}`} onPress={() => onChange(quantity + 1)} />
+      <StepButton
+        icon="add"
+        label={`Increase quantity of ${itemName}`}
+        disabled={disabled}
+        onPress={() => onChange(quantity + 1)}
+      />
     </View>
   );
 }
@@ -56,19 +65,28 @@ function StepButton({
   icon,
   label,
   onPress,
+  disabled,
 }: {
   icon: "add" | "remove" | "trash-outline";
   label: string;
   onPress: () => void;
+  disabled: boolean;
 }) {
   const theme = useTheme();
   return (
     <Pressable
       onPress={onPress}
+      disabled={disabled}
       hitSlop={6}
       accessibilityRole="button"
       accessibilityLabel={label}
-      style={({ pressed }) => [styles.step, { backgroundColor: theme.surfaceRaised }, pressed && styles.pressed]}
+      accessibilityState={{ disabled }}
+      style={({ pressed }) => [
+        styles.step,
+        { backgroundColor: theme.surfaceRaised },
+        pressed && styles.pressed,
+        disabled && styles.disabled,
+      ]}
     >
       <Ionicons name={icon} size={icon === "trash-outline" ? 15 : 17} color={theme.textPrimary} />
     </Pressable>
@@ -153,6 +171,7 @@ const styles = StyleSheet.create({
   },
   step: { width: 30, height: 30, borderRadius: BorderRadius.full, alignItems: "center", justifyContent: "center" },
   pressed: { opacity: 0.7 },
+  disabled: { opacity: 0.45 },
   quantity: { minWidth: 20, textAlign: "center" },
   choice: {
     flexDirection: "row",

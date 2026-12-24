@@ -96,6 +96,10 @@ export default function EventDetailScreen() {
   const ticketApi = useTicketApi();
   const { show: showAlert, alertProps } = useAppAlert();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  // The tickets card sits inside the content column, so its onLayout y is
+  // relative to that column; add the column's own offset (below the cover)
+  // to get a scroll position.
+  const contentY = useRef(0);
   const ticketsY = useRef(0);
 
   const [detail, setDetail] = useState<EventDetail | null>(null);
@@ -495,7 +499,10 @@ export default function EventDetailScreen() {
   };
 
   const scrollToTickets = () =>
-    scrollRef.current?.scrollTo({ y: Math.max(ticketsY.current - 72, 0), animated: true });
+    scrollRef.current?.scrollTo({
+      y: Math.max(contentY.current + ticketsY.current - 72, 0),
+      animated: true,
+    });
 
   // The floating back button is the only way out while loading or after an error.
   const backButton = (
@@ -735,7 +742,12 @@ export default function EventDetailScreen() {
           <EventCover eventId={e.id} coverMediaId={e.coverMediaId} style={s.cover} />
         </View>
 
-        <View style={s.content}>
+        <View
+          style={s.content}
+          onLayout={(ev) => {
+            contentY.current = ev.nativeEvent.layout.y;
+          }}
+        >
           {/* Status banners */}
           {cancelled && (
             <View style={[s.banner, { backgroundColor: theme.dangerSubtle }]}>
