@@ -792,7 +792,7 @@ describe("Post detail engagement", () => {
     );
   });
 
-  it("resolves the post author name and username from summaries", async () => {
+  it("resolves the post author name from summaries, thread-style (no @handle)", async () => {
     mockFeedApi.getPost.mockResolvedValue(
       makeDetail(makePost({ postType: "GENERAL", authorId: "author-9" })),
     );
@@ -809,7 +809,8 @@ describe("Post detail engagement", () => {
     await mount(<PostDetailScreen />);
 
     expect(await screen.findByText("Amsel K.")).toBeTruthy();
-    expect(await screen.findByText(/@amsel/)).toBeTruthy();
+    expect(screen.getByLabelText("View Amsel K.'s profile")).toBeTruthy();
+    expect(screen.queryByText(/@amsel/)).toBeNull();
   });
 
   it("posts a comment and bumps the comment count", async () => {
