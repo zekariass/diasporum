@@ -1,4 +1,4 @@
-/** Discovery as a list of people, narrowed by country and community. */
+/** Discovery as a grid of people, narrowed by country and community. */
 import React from "react";
 import {
   act,
@@ -226,12 +226,12 @@ beforeEach(() => {
   mockClient.delete.mockResolvedValue({});
 });
 
-describe("People list", () => {
+describe("People grid", () => {
   it("shows avatar, nickname, place, age, facts and bio while photos are private", async () => {
     people = [person("h1", "Moon")];
     await mount();
 
-    expect(await screen.findByText("Moon")).toBeTruthy();
+    expect(await screen.findByText("Moon, 29")).toBeTruthy();
     expect(screen.getByLabelText("Moon avatar").props.source).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -239,44 +239,34 @@ describe("People list", () => {
         }),
       ]),
     );
-    expect(screen.getByText("Lisbon · ♀ 29 · 165 cm · Nurse")).toBeTruthy();
-    expect(
-      screen.getByLabelText(
-        "Lisbon, Portugal, 29 years old, 165 centimetres, Nurse",
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText("Lisbon, Portugal")).toBeTruthy();
+    expect(screen.getByText("165 cm · Nurse")).toBeTruthy();
+    expect(screen.getByLabelText("165 centimetres, Nurse")).toBeTruthy();
     expect(screen.getByText("Sunday markets and long walks.")).toBeTruthy();
     expect(screen.getByText("Private photos")).toBeTruthy();
-    expect(screen.queryByLabelText(/Moon (photo|video) \d/)).toBeNull();
+    expect(screen.queryByLabelText(/^Open Moon's photos/)).toBeNull();
   });
 
-  it("shows photo and video tiles for someone whose photos are public", async () => {
+  it("opens the photos and videos of someone whose photos are public", async () => {
     people = [
       person("h1", "Moon", {
-        photoUrl: "https://img.test/a.jpg",
+        photoUrl: "https://img.test/b.jpg",
         hasHiddenPhotos: false,
         photos: [
-          photo("a.jpg", 0),
-          photo("b.mp4", 1, "VIDEO"),
+          photo("a.mp4", 0, "VIDEO"),
+          photo("b.jpg", 1),
           photo("c.jpg", 2),
-          photo("d.jpg", 3),
-          photo("e.jpg", 4),
         ],
       }),
     ];
     await mount();
 
     expect(await screen.findByLabelText("Moon profile photo")).toBeTruthy();
-    expect(screen.getByLabelText("Moon photo 1 of 5")).toBeTruthy();
-    expect(screen.getByLabelText("Moon video 2 of 5")).toBeTruthy();
-    expect(screen.getByLabelText("Moon photo 3 of 5")).toBeTruthy();
-    expect(screen.queryByLabelText("Moon photo 4 of 5")).toBeNull();
-    expect(screen.getByText("+2")).toBeTruthy();
     expect(screen.queryByText("Private photos")).toBeNull();
 
-    // A tile opens that photo or video itself, not the profile.
-    await fireEvent.press(screen.getByLabelText("Moon video 2 of 5"));
-    expect(await screen.findByText("2 / 5")).toBeTruthy();
+    // The photo count opens the media itself, not the profile.
+    await fireEvent.press(screen.getByLabelText("Open Moon's photos, 3"));
+    expect(await screen.findByText("1 / 3")).toBeTruthy();
     // Media links expire, so a video is played from a fresh one.
     expect(mockClient.get).toHaveBeenCalledWith(
       "/api/v1/matchmaking/profiles/h1",
@@ -297,8 +287,21 @@ describe("People list", () => {
       }),
     ];
     await mount();
-    expect(await screen.findByText("Portugal · ♀ 29")).toBeTruthy();
+    expect(await screen.findByText("Portugal")).toBeTruthy();
     expect(screen.getByText("Travel · Food")).toBeTruthy();
+    expect(screen.queryByText(/ cm/)).toBeNull();
+  });
+
+  it("passes on someone straight from their card", async () => {
+    await mount();
+    await fireEvent.press(await screen.findByLabelText("Not interested in Sunny"));
+    expect(await screen.findByText("You won’t see Sunny again")).toBeTruthy();
+    await waitFor(() => expect(names()).toEqual(["Moon"]));
+    expect(mockClient.post).toHaveBeenCalledWith(
+      "/api/v1/matchmaking/swipes",
+      { targetUserId: "h2", action: "PASS" },
+      AUTH,
+    );
   });
 
   it("keeps a liked person in place and takes the like back", async () => {
@@ -458,7 +461,7 @@ describe("People list", () => {
       return base?.(path);
     });
     await mount();
-    await screen.findByText("Moon");
+    await screen.findByText("Moon, 29");
 
     await fireEvent.press(screen.getByLabelText("Dating likes"));
     expect(await screen.findByLabelText("Like back Star")).toBeTruthy();
@@ -481,7 +484,7 @@ describe("People list", () => {
         : base?.(path),
     );
     await mount();
-    await screen.findByText("Moon");
+    await screen.findByText("Moon, 29");
     await fireEvent.press(screen.getByLabelText("Dating likes"));
     await fireEvent.press(screen.getByText("Sent"));
     await fireEvent.press(await screen.findByLabelText("View Cloud's profile"));
@@ -495,7 +498,7 @@ describe("People list", () => {
 
   it("links to safety, preferences, matches, messages and the own profile", async () => {
     await mount();
-    await screen.findByText("Moon");
+    await screen.findByText("Moon, 29");
     await fireEvent.press(screen.getByLabelText("Safety and settings"));
     await fireEvent.press(screen.getByLabelText("Discovery preferences"));
     expect(jest.mocked(router.push).mock.calls.flat()).toEqual([
@@ -525,7 +528,7 @@ describe("Country and community pickers", () => {
       await screen.findByLabelText("Country: All countries. Change country"),
     ).toBeTruthy();
     expect(
-      screen.getByLabelText("Community: All mine. Change community"),
+      screen.getByLabelText("Community: All communities. Change community"),
     ).toBeTruthy();
     await waitFor(() =>
       expect(discoverCalls()).toEqual([
@@ -558,7 +561,7 @@ describe("Country and community pickers", () => {
         JSON.stringify({ countryId: "uk", communityId: "c-uk" }),
       );
     await mount();
-    await screen.findByText("Moon");
+    await screen.findByText("Moon, 29");
     expect(discoverCalls()).toEqual([
       "/api/v1/matchmaking/discover?limit=20&countryId=uk&communityId=c-uk",
     ]);
@@ -571,7 +574,7 @@ describe("Country and community pickers", () => {
         JSON.stringify({ countryId: null, communityId: "c-london" }),
       );
     await mount();
-    await screen.findByText("Moon");
+    await screen.findByText("Moon, 29");
     expect(discoverCalls()).toEqual(["/api/v1/matchmaking/discover?limit=20"]);
   });
 
@@ -644,14 +647,14 @@ describe("Country and community pickers", () => {
 
   it("offers everyone again when a choice has nobody", async () => {
     await mount();
-    await screen.findByText("Moon");
+    await screen.findByText("Moon, 29");
     people = [];
     await openCountry();
     await fireEvent.press(await screen.findByLabelText("🇵🇹 Portugal"));
     expect(await screen.findByText("Nobody here yet")).toBeTruthy();
     people = [person("h1", "Moon")];
     await fireEvent.press(screen.getByLabelText("Show everyone"));
-    expect(await screen.findByText("Moon")).toBeTruthy();
+    expect(await screen.findByText("Moon, 29")).toBeTruthy();
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(
       "dsp_dating_filter.u1",
     );
@@ -665,7 +668,7 @@ describe("Country and community pickers", () => {
         : base?.(path),
     );
     await mount();
-    expect(await screen.findByText("Moon")).toBeTruthy();
+    expect(await screen.findByText("Moon, 29")).toBeTruthy();
     expect(screen.queryByLabelText(/Change country$/)).toBeNull();
   });
 });

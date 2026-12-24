@@ -833,7 +833,7 @@ describe("Post detail engagement", () => {
     expect(await screen.findByText("2")).toBeTruthy();
 
     await fireEvent.changeText(
-      screen.getByPlaceholderText("Add a comment…"),
+      screen.getByPlaceholderText("Add a reply…"),
       "Nice post",
     );
     await fireEvent.press(screen.getByLabelText("Send comment"));

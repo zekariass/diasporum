@@ -1,8 +1,7 @@
 /**
- * BusinessDetailCover — edge-to-edge cover image with floating circular
- * controls (back / more) and a gallery counter that opens the
- * shared PhotoViewerModal. The white content panel overlaps the image bottom
- * via negative margin on the screen side, matching the detail design.
+ * BusinessDetailCover — the cover image as a rounded card inset from the
+ * screen edges, with round controls floating on it (back; share, save and
+ * more) and a gallery counter that opens the shared PhotoViewerModal.
  */
 import React, { useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -13,49 +12,35 @@ import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
+import { RoundIconButton } from "@/shared/components/concept-kit";
 import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { createDirectoryApi } from "../services/directory-api";
 import type { BusinessMedia } from "../types/directory-types";
 import { BusinessImage } from "./business-image";
-import { StaticColors, blackAlpha } from '@/constants/theme';
 
-export const COVER_HEIGHT = 280;
-
-function FloatButton({
-  icon,
-  label,
-  onPress,
-  color = StaticColors.black,
-}: {
-  icon: React.ComponentProps<typeof Ionicons>["name"];
-  label: string;
-  onPress: () => void;
-  color?: string;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      hitSlop={6}
-      style={({ pressed }) => [styles.float, pressed && styles.floatPressed]}
-    >
-      <Ionicons name={icon} size={20} color={color} />
-    </Pressable>
-  );
-}
+const COVER_HEIGHT = 190;
 
 export function BusinessDetailCover({
   businessId,
   name,
   coverMediaId,
   media,
+  saved,
+  saveBusy = false,
+  onToggleSave,
+  onShare,
   onMore,
 }: {
   businessId: string;
   name: string;
   coverMediaId: string | null;
   media: BusinessMedia[];
+  saved: boolean;
+  saveBusy?: boolean;
+  onToggleSave: () => void;
+  onShare: () => void;
   onMore: () => void;
 }) {
   const theme = useTheme();
@@ -76,51 +61,67 @@ export function BusinessDetailCover({
 
   const hero = coverMediaId ?? slides[0] ?? null;
 
+  const goBack = () => {
+    // A shared link can open the profile with no history behind it.
+    if (typeof router.canGoBack === "function" && !router.canGoBack()) {
+      router.replace("/(app)/businesses" as never);
+    } else {
+      router.back();
+    }
+  };
+
   return (
-    <View style={[styles.root, { backgroundColor: theme.backgroundElement }]}>
-      <Pressable
-        accessibilityRole="imagebutton"
-        accessibilityLabel={slides.length ? `View ${slides.length} business photos` : `${name} cover`}
-        onPress={() => slides.length > 0 && setViewerIndex(0)}
-        disabled={slides.length === 0}
-        style={styles.hero}
-      >
-        <BusinessImage
-          businessId={businessId}
-          mediaId={hero}
-          label={`${name} cover`}
-          iconSize={52}
-          style={styles.image}
-        />
-      </Pressable>
-
-      <View style={[styles.topRow, { paddingTop: insets.top + 10 }]} pointerEvents="box-none">
-        <FloatButton
-          icon="chevron-back"
-          label="Go back"
-          onPress={() => {
-            // A shared link can open the profile with no history behind it.
-            if (typeof router.canGoBack === "function" && !router.canGoBack()) {
-              router.replace("/(app)/businesses" as never);
-            } else {
-              router.back();
-            }
-          }}
-        />
-        <FloatButton icon="ellipsis-horizontal" label="More actions" onPress={onMore} />
-      </View>
-
-      {slides.length > 1 ? (
+    <View style={[styles.root, { paddingTop: insets.top + Spacing.two }]}>
+      <View style={[styles.card, { backgroundColor: theme.selected }]}>
         <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Open gallery, ${slides.length} photos`}
-          onPress={() => setViewerIndex(0)}
-          style={({ pressed }) => [styles.counter, pressed && styles.floatPressed]}
+          accessibilityRole="imagebutton"
+          accessibilityLabel={slides.length ? `View ${slides.length} business photos` : `${name} cover`}
+          onPress={() => slides.length > 0 && setViewerIndex(0)}
+          disabled={slides.length === 0}
+          style={styles.hero}
         >
-          <Ionicons name="images-outline" size={14} color={StaticColors.white} />
-          <ThemedText style={styles.counterText}>{`1/${slides.length}`}</ThemedText>
+          <BusinessImage
+            businessId={businessId}
+            mediaId={hero}
+            label={`${name} cover`}
+            iconSize={52}
+            style={styles.image}
+          />
         </Pressable>
-      ) : null}
+
+        <View style={styles.topRow} pointerEvents="box-none">
+          <RoundIconButton icon="chevron-back" label="Go back" variant="overlay" onPress={goBack} />
+          <View style={styles.actions}>
+            <RoundIconButton icon="share-outline" label="Share" variant="overlay" onPress={onShare} />
+            <RoundIconButton
+              icon={saved ? "bookmark" : "bookmark-outline"}
+              label={saved ? `Unsave ${name}` : `Save ${name}`}
+              variant="overlay"
+              disabled={saveBusy}
+              onPress={onToggleSave}
+            />
+            <RoundIconButton icon="ellipsis-horizontal" label="More actions" variant="overlay" onPress={onMore} />
+          </View>
+        </View>
+
+        {slides.length > 1 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Open gallery, ${slides.length} photos`}
+            onPress={() => setViewerIndex(0)}
+            style={({ pressed }) => [
+              styles.counter,
+              { backgroundColor: theme.mediaScrim },
+              pressed && styles.pressed,
+            ]}
+          >
+            <Ionicons name="images-outline" size={14} color={theme.staticWhite} />
+            <ThemedText style={[TextStyles.badge, { color: theme.staticWhite }]}>
+              {`1/${slides.length}`}
+            </ThemedText>
+          </Pressable>
+        ) : null}
+      </View>
 
       <PhotoViewerModal
         visible={viewerIndex !== null}
@@ -135,44 +136,29 @@ export function BusinessDetailCover({
 }
 
 const styles = StyleSheet.create({
-  root: { width: "100%", height: COVER_HEIGHT },
+  root: { paddingHorizontal: Spacing.three },
+  card: { height: COVER_HEIGHT, borderRadius: BorderRadius.xl, overflow: "hidden" },
   hero: { flex: 1 },
   image: { width: "100%", height: "100%" },
   topRow: {
     position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
+    top: Spacing.three,
+    left: Spacing.three,
+    right: Spacing.three,
     flexDirection: "row",
     justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingTop: 12,
   },
-  float: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: StaticColors.white,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: StaticColors.black,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.18,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  floatPressed: { opacity: 0.8 },
+  actions: { flexDirection: "row", gap: Spacing.two },
+  pressed: { opacity: 0.8 },
   counter: {
     position: "absolute",
-    right: 16,
-    bottom: 30,
+    right: Spacing.three,
+    bottom: Spacing.three,
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: blackAlpha(0.55),
-    borderRadius: 14,
+    borderRadius: BorderRadius.full,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
-  counterText: { color: StaticColors.white, fontSize: 12, fontWeight: "700" },
 });

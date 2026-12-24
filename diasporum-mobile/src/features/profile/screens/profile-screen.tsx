@@ -1,5 +1,5 @@
 /**
- * ProfileScreen (Figma "Profile"): header actions, identity, subscription card,
+ * ProfileScreen (Figma "Profile"): header actions, identity and stats, subscription card,
  * communities, then the member's posts, replies and shop listings.
  *
  * A single FlatList provides the vertical scroll, pull-to-refresh and cursor
@@ -71,7 +71,9 @@ export default function ProfileScreen() {
   // ---- header facts ----------------------------------------------------
   const subscription = useSubscriptionSummary();
   const originCountry = useCountryName(profile?.originCountryId);
+  const currentCountry = useCountryName(profile?.currentCountryId);
   const communities = session?.access?.communities ?? [];
+  const activeCommunity = communities.find((c) => c.communityId === session?.activeCommunityId);
   const memberCounts = useMemberCounts(communities.map((c) => c.communityId));
 
   const [social, setSocial] = useState<{ followers: number | null; following: number | null }>(
@@ -219,10 +221,9 @@ export default function ProfileScreen() {
   const openPeople = () => router.push("/(app)/people" as never);
 
   const invite = () => {
-    const community = communities.find((c) => c.communityId === session?.activeCommunityId);
     void Share.share({
-      message: community
-        ? `Join me in ${community.communityName} on Diasporum.\ndiasporummobile://community/${community.communityId}`
+      message: activeCommunity
+        ? `Join me in ${activeCommunity.communityName} on Diasporum.\ndiasporummobile://community/${activeCommunity.communityId}`
         : "Join me on Diasporum.",
     }).catch(() => {});
   };
@@ -249,8 +250,11 @@ export default function ProfileScreen() {
         bio={profile?.bio ?? null}
         city={profile?.city ?? null}
         originCountry={originCountry}
+        currentCountry={currentCountry}
+        communityName={activeCommunity?.communityName ?? null}
         avatarMediaId={profile?.avatarMediaId ?? null}
         planName={subscription?.active ? subscription.planName : null}
+        posts={posts.total}
         followers={social.followers}
         following={social.following}
         onAvatarPress={() => router.push("/(app)/profile/edit")}

@@ -4,24 +4,29 @@ import {
   FlatList,
   RefreshControl,
   StyleSheet,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
-import { ThemedView } from "@/components/themed-view";
 import { confirmCommunityAction } from "@/core/session/community-actions";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import { SegmentedControl } from "@/shared/components/segmented-control";
+import { FilterChipRow, RoundIconButton } from "@/shared/components/concept-kit";
 import { ActionSheet } from "@/shared/components/social/action-sheet";
 import { useToast } from "@/shared/components/social/toast";
 import { Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
-import { DiscoveryHeader } from "../components/discovery-header";
+import {
+  CandidateCard,
+  CandidateCardSkeleton,
+  GRID_GAP,
+} from "../components/candidate-card";
+import { DatingHeader } from "../components/dating-header";
 import { DiscoveryPickers } from "../components/discovery-pickers";
 import { MatchOverlay } from "../components/match-overlay";
 import {
@@ -29,7 +34,6 @@ import {
   EmptyState,
   REPORT_REASONS,
 } from "../components/matchmaking-ui";
-import { PersonRow, PersonRowSkeleton } from "../components/person-row";
 import { ProfileMediaViewer } from "../components/profile-media-viewer";
 import { useDiscoveryFilter } from "../hooks/use-discovery-filter";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
@@ -47,12 +51,15 @@ const profileId = (profile: PublicMatchmakingProfile) => profile.userId;
 type DiscoveryTab = "discover" | "received" | "sent";
 
 /**
- * Dating discovery: one list of people, narrowed by country and community.
- * The same rows show received and sent likes. Liking keeps a person in place
- * so a mistaken tap can be taken back; "Not interested" removes them, with undo.
+ * Dating discovery: a two-column grid of people, narrowed by country and
+ * community. The same cards show received and sent likes. Liking keeps a
+ * person in place so a mistaken tap can be taken back; "Not interested"
+ * removes them, with undo.
  */
 export default function DiscoveryScreen() {
   const theme = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const cardWidth = Math.floor((windowWidth - Spacing.three * 2 - GRID_GAP) / 2);
   const toast = useToast();
   const api = useMatchmakingApi();
   const { apiClient, session } = useSession();
@@ -268,10 +275,33 @@ export default function DiscoveryScreen() {
       />
     );
 
+  const openMenu = (profile: PublicMatchmakingProfile) => {
+    setMenuFor(profile);
+    setMenuOpen(true);
+  };
+
   return (
-    <ThemedView style={styles.root}>
+    <View style={[styles.root, { backgroundColor: theme.surface }]}>
       <SafeAreaView style={styles.root} edges={["top"]}>
-        <DiscoveryHeader title={tab === "discover" ? "Dating" : "Likes"} />
+        <DatingHeader
+          title={tab === "discover" ? "Dating" : "Likes"}
+          actions={
+            <>
+              <RoundIconButton
+                variant="raised"
+                icon="shield-checkmark-outline"
+                label="Safety and settings"
+                onPress={() => router.push("/(app)/matchmaking/settings" as never)}
+              />
+              <RoundIconButton
+                variant="raised"
+                icon="options-outline"
+                label="Discovery preferences"
+                onPress={() => router.push("/(app)/matchmaking/preferences" as never)}
+              />
+            </>
+          }
+        />
         <DatingSectionTabs
           active={tab === "discover" ? "home" : "likes"}
           onHome={() => selectTab("discover")}
@@ -281,7 +311,7 @@ export default function DiscoveryScreen() {
           <DiscoveryPickers filter={filter} />
         ) : (
           <View style={styles.likes}>
-            <SegmentedControl
+            <FilterChipRow
               options={[
                 { value: "received", label: "Received" },
                 { value: "sent", label: "Sent" },
@@ -303,7 +333,9 @@ export default function DiscoveryScreen() {
 
         <View style={styles.content}>
           {page.loading ? (
-            <PersonRowSkeleton />
+            <View style={styles.grid}>
+              <CandidateCardSkeleton width={cardWidth} />
+            </View>
           ) : page.error && page.items.length === 0 ? (
             <ErrorState message={page.error} onRetry={refresh} />
           ) : (
@@ -311,9 +343,12 @@ export default function DiscoveryScreen() {
               data={page.items}
               extraData={[acting, liked]}
               keyExtractor={profileId}
+              numColumns={2}
+              columnWrapperStyle={styles.row}
               renderItem={({ item }) => (
-                <PersonRow
+                <CandidateCard
                   profile={item}
+                  width={cardWidth}
                   liked={isLiked(item)}
                   likeLabel={tab === "received" ? "Like back" : "Like"}
                   busy={acting === item.userId}
@@ -321,13 +356,11 @@ export default function DiscoveryScreen() {
                   onOpen={openProfile}
                   onOpenMedia={(profile, index) => setViewer({ profile, index })}
                   onToggleLike={toggleLike}
-                  onMore={(profile) => {
-                    setMenuFor(profile);
-                    setMenuOpen(true);
-                  }}
+                  onPass={(profile) => void pass(profile)}
+                  onMore={openMenu}
                 />
               )}
-              contentContainerStyle={styles.list}
+              contentContainerStyle={styles.grid}
               refreshControl={
                 <RefreshControl
                   refreshing={page.refreshing}
@@ -357,12 +390,11 @@ export default function DiscoveryScreen() {
                   </View>
                 ) : undefined
               }
-              initialNumToRender={8}
+              initialNumToRender={6}
               windowSize={9}
             />
           )}
         </View>
-
       </SafeAreaView>
       <AppTabBar active="discover" />
 
@@ -443,15 +475,22 @@ export default function DiscoveryScreen() {
         }}
         onDismiss={() => setMatch(null)}
       />
-    </ThemedView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  likes: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
+  likes: { paddingBottom: Spacing.two },
   content: { flex: 1 },
-  list: { flexGrow: 1, paddingBottom: Spacing.four },
+  grid: {
+    flexGrow: 1,
+    gap: GRID_GAP,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.one,
+    paddingBottom: Spacing.four,
+  },
+  row: { gap: GRID_GAP },
   footer: { paddingVertical: Spacing.three, alignItems: "center" },
   center: { textAlign: "center" },
   error: {

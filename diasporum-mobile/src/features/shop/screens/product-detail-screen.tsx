@@ -1,8 +1,10 @@
 /**
- * ProductDetailScreen — Figma "Shop — Product detail".
+ * ProductDetailScreen — concept "Product detail" (Figma 27:1934).
  * Route: /(app)/shop/product/[id]?market=
- * Shop name bar, gallery, price, seller, options, description, delivery and
- * reviews, with save and "Add to cart" pinned at the bottom.
+ * Round back / save / more buttons, a rounded gallery card, price and title,
+ * fact pills, the seller card, options, description, delivery and reviews, with
+ * "Message seller" and "Add to cart" pinned at the bottom. The more menu keeps
+ * visit shop, view cart and report.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Image } from "expo-image";
@@ -22,6 +24,7 @@ import {
 import { ActionSheet } from "@/shared/components/social/action-sheet";
 import { Avatar } from "@/shared/components/social/avatar";
 import { ChoiceChip } from "@/shared/components/social/choice-chip";
+import { Card, RoundIconButton } from "@/shared/components/concept-kit";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { useSession } from "@/core/session/session-provider";
@@ -47,6 +50,7 @@ export default function ProductDetailScreen() {
   const { apiClient } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
   const { width } = useWindowDimensions();
+  const galleryWidth = width - Spacing.three * 2;
   // A link without ?market= (e.g. a sponsored product) falls back to the buyer's own market.
   const { marketId: market, loading: marketLoading, error: marketError, reload: reloadMarket } =
     useResolvedMarketId(marketParam);
@@ -162,7 +166,10 @@ export default function ProductDetailScreen() {
     ? `${shop.ratingAverage.toFixed(1)} ★ (${shop.ratingCount})`
     : "No reviews yet";
   const sellerFacts = [rating, dispatchLine(product.shipping)].filter(Boolean).join(" · ");
-  const facts = [product.brand, conditionLabel(product.condition)].filter(Boolean).join(" · ");
+  const facts = [product.category?.name, product.brand].filter(Boolean).join(" · ");
+  // Condition first, then the seller's own tags — the concept's fact pills.
+  const tags = [conditionLabel(product.condition), ...(product.tags ?? [])].filter(Boolean);
+  const messageSeller = () => router.push(`/(app)/shop/message?productId=${product.id}` as never);
   const optionsTitle = product.variantAxes.length === 1 ? product.variantAxes[0].label : "Options";
   const reaching = product.shipping.methods.filter((m) => m.shipsToMarket);
 
@@ -170,40 +177,42 @@ export default function ProductDetailScreen() {
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
         <View style={styles.topBar}>
-          <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Back" style={styles.iconBtn}>
-            <Ionicons name="chevron-back" size={22} color={theme.text} />
-          </Pressable>
-          <ThemedText style={[TextStyles.headline, styles.barTitle]} numberOfLines={1}>
-            {shop.shopName}
-          </ThemedText>
-          <Pressable onPress={() => setMenuOpen(true)} accessibilityRole="button" accessibilityLabel="More options" style={styles.iconBtn}>
-            <Ionicons name="ellipsis-horizontal" size={22} color={theme.text} />
-          </Pressable>
+          <RoundIconButton icon="chevron-back" label="Back" onPress={() => router.back()} />
+          <View style={styles.flex} />
+          <RoundIconButton
+            icon={favourited ? "heart" : "heart-outline"}
+            label={favourited ? "Remove from favourites" : "Add to favourites"}
+            onPress={() => void toggleFavourite()}
+            color={favourited ? theme.like : undefined}
+          />
+          <RoundIconButton icon="ellipsis-horizontal" label="More options" onPress={() => setMenuOpen(true)} />
         </View>
 
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          <View>
+          <View style={[styles.gallery, { backgroundColor: theme.categoryShopSubtle }]}>
             <ScrollView
               horizontal
               pagingEnabled
               showsHorizontalScrollIndicator={false}
-              onMomentumScrollEnd={(event) => setPage(Math.round(event.nativeEvent.contentOffset.x / width))}
+              onMomentumScrollEnd={(event) => setPage(Math.round(event.nativeEvent.contentOffset.x / galleryWidth))}
             >
               {product.media.length > 0 ? product.media.map((image) => (
                 <Image transition={150} key={image.mediaId} source={{ uri: image.url ?? undefined }}
                   accessibilityLabel={image.altText ?? product.name}
-                  style={{ width, height: GALLERY_HEIGHT, backgroundColor: theme.categoryShopSubtle }} />
+                  style={{ width: galleryWidth, height: GALLERY_HEIGHT }} />
               )) : (
-                <View style={[styles.noImage, { width, backgroundColor: theme.categoryShopSubtle }]}>
+                <View style={[styles.noImage, { width: galleryWidth }]}>
                   <Ionicons name="image-outline" size={48} color={theme.categoryShop} />
                 </View>
               )}
             </ScrollView>
             {product.media.length > 1 ? (
-              <View style={[styles.dots, { backgroundColor: theme.mediaScrim }]} pointerEvents="none">
+              <View style={styles.dots} pointerEvents="none">
                 {product.media.map((image, index) => (
                   <View key={image.mediaId}
-                    style={[styles.dot, { backgroundColor: theme.staticWhite }, index !== page && styles.dotIdle]} />
+                    style={[styles.dot, index === page
+                      ? [styles.dotActive, { backgroundColor: theme.brand }]
+                      : { backgroundColor: theme.staticWhite }]} />
                 ))}
               </View>
             ) : null}
@@ -211,18 +220,28 @@ export default function ProductDetailScreen() {
 
           <View style={styles.info}>
             <View style={styles.titleBlock}>
-              <ThemedText style={TextStyles.title} accessibilityRole="header">{product.name}</ThemedText>
-              <ThemedText style={TextStyles.headline}>{formatMoney(variant?.price)}</ThemedText>
+              <ThemedText style={TextStyles.largeTitle}>{formatMoney(variant?.price)}</ThemedText>
+              <ThemedText style={TextStyles.headline} accessibilityRole="header">{product.name}</ThemedText>
               {facts ? (
                 <ThemedText style={TextStyles.caption} themeColor="textSecondary">{facts}</ThemedText>
               ) : null}
             </View>
 
-            <Pressable onPress={openShop} accessibilityRole="button" accessibilityLabel={`Visit ${shop.shopName}`} style={styles.seller}>
+            {tags.length > 0 ? (
+              <View style={styles.chipWrap}>
+                {tags.map((tag) => (
+                  <View key={tag} style={[styles.tag, { backgroundColor: theme.canvas, borderColor: theme.borderDefault }]}>
+                    <ThemedText style={TextStyles.labelSmall}>{tag}</ThemedText>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            <Card onPress={openShop} accessibilityLabel={`Visit ${shop.shopName}`} style={styles.seller}>
               {shop.logoUrl ? (
                 <Image transition={150} source={{ uri: shop.logoUrl }} style={styles.logo} />
               ) : (
-                <Avatar name={shop.shopName} size={32} />
+                <Avatar name={shop.shopName} size={40} />
               )}
               <View style={styles.flex}>
                 <View style={styles.sellerName}>
@@ -231,7 +250,8 @@ export default function ProductDetailScreen() {
                 </View>
                 <ThemedText style={TextStyles.caption} themeColor="textSecondary">{sellerFacts}</ThemedText>
               </View>
-            </Pressable>
+              <Ionicons name="chevron-forward" size={18} color={theme.textSecondary} />
+            </Card>
 
             {product.variants.length > 1 ? (
               <View style={styles.options}>
@@ -277,60 +297,53 @@ export default function ProductDetailScreen() {
             ) : null}
 
             {product.description ? (
-              <ThemedText style={TextStyles.body}>{product.description}</ThemedText>
+              <ThemedText style={TextStyles.body} themeColor="textSecondary">{product.description}</ThemedText>
             ) : null}
-          </View>
 
-          <Pressable
-            onPress={() => setDeliveryOpen((open) => !open)}
-            disabled={reaching.length === 0}
-            accessibilityRole="button"
-            accessibilityLabel="Delivery"
-            accessibilityState={{ expanded: deliveryOpen }}
-            style={styles.row}
-          >
-            <View style={[styles.rowIcon, { backgroundColor: theme.surface }]}>
-              <Ionicons name="cart-outline" size={20} color={theme.text} />
-            </View>
-            <ThemedText style={TextStyles.name}>Delivery</ThemedText>
-            <ThemedText style={[TextStyles.secondary, styles.rowValue]} themeColor="textSecondary" numberOfLines={1}>
-              {deliveryLine(product.shipping)}
-            </ThemedText>
-            {reaching.length > 0 ? (
-              <Ionicons name={deliveryOpen ? "chevron-up" : "chevron-forward"} size={18} color={theme.textSecondary} />
-            ) : null}
-          </Pressable>
-          {deliveryOpen ? (
-            <View style={styles.methods}>
-              {reaching.map((m) => (
-                <View key={m.name} style={styles.method}>
-                  <ThemedText style={[TextStyles.secondary, styles.flex]}>{m.name}</ThemedText>
-                  <ThemedText style={TextStyles.secondary} themeColor="textSecondary">{priceWord(m.price)}</ThemedText>
+            <Card>
+              <Pressable
+                onPress={() => setDeliveryOpen((open) => !open)}
+                disabled={reaching.length === 0}
+                accessibilityRole="button"
+                accessibilityLabel="Delivery"
+                accessibilityState={{ expanded: deliveryOpen }}
+                style={styles.row}
+              >
+                <View style={[styles.rowIcon, { backgroundColor: theme.surface }]}>
+                  <Ionicons name="cube-outline" size={20} color={theme.textPrimary} />
                 </View>
-              ))}
-              <ThemedText style={TextStyles.caption} themeColor="textSecondary">
-                The exact cost is confirmed for your address at checkout.
-              </ThemedText>
-            </View>
-          ) : null}
+                <ThemedText style={TextStyles.name}>Delivery</ThemedText>
+                <ThemedText style={[TextStyles.secondary, styles.rowValue]} themeColor="textSecondary" numberOfLines={1}>
+                  {deliveryLine(product.shipping)}
+                </ThemedText>
+                {reaching.length > 0 ? (
+                  <Ionicons name={deliveryOpen ? "chevron-up" : "chevron-down"} size={18} color={theme.textSecondary} />
+                ) : null}
+              </Pressable>
+              {deliveryOpen ? (
+                <View style={[styles.methods, { borderTopColor: theme.borderSubtle }]}>
+                  {reaching.map((m) => (
+                    <View key={m.name} style={styles.method}>
+                      <ThemedText style={[TextStyles.secondary, styles.flex]}>{m.name}</ThemedText>
+                      <ThemedText style={TextStyles.secondary} themeColor="textSecondary">{priceWord(m.price)}</ThemedText>
+                    </View>
+                  ))}
+                  <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                    The exact cost is confirmed for your address at checkout.
+                  </ThemedText>
+                </View>
+              ) : null}
+            </Card>
 
-          <View style={styles.reviews}>
             <ReviewList loadPage={loadReviews} />
           </View>
         </ScrollView>
 
         <View style={[styles.bottomBar, {
-          backgroundColor: theme.background, borderTopColor: theme.borderSubtle,
+          backgroundColor: theme.canvas, borderTopColor: theme.borderSubtle,
           paddingBottom: Math.max(insets.bottom, Spacing.two),
         }]}>
-          <Pressable
-            onPress={() => void toggleFavourite()}
-            accessibilityRole="button"
-            accessibilityLabel={favourited ? "Remove from favourites" : "Add to favourites"}
-            style={[styles.save, { backgroundColor: theme.surface }]}
-          >
-            <Ionicons name={favourited ? "heart" : "heart-outline"} size={22} color={favourited ? theme.error : theme.text} />
-          </Pressable>
+          <RoundIconButton icon="chatbubble-outline" label="Message seller" size={48} onPress={messageSeller} />
           <Pressable
             onPress={() => void addToCart()}
             disabled={blocked || adding}
@@ -347,7 +360,7 @@ export default function ProductDetailScreen() {
             ) : (
               <>
                 <Ionicons name="bag-handle-outline" size={18} color={blocked ? theme.textSecondary : theme.textOnBrand} />
-                <ThemedText style={[TextStyles.button, { color: blocked ? theme.textSecondary : theme.textOnBrand }]}>
+                <ThemedText style={TextStyles.button} themeColor={blocked ? "textSecondary" : "textOnBrand"}>
                   {blocked ? blockedLabel : "Add to cart"}
                 </ThemedText>
               </>
@@ -361,8 +374,7 @@ export default function ProductDetailScreen() {
         onClose={() => setMenuOpen(false)}
         groups={[
           [
-            { key: "message", label: "Message seller", icon: "chatbubble-ellipses-outline",
-              onPress: () => router.push(`/(app)/shop/message?productId=${product.id}` as never) },
+            { key: "message", label: "Message seller", icon: "chatbubble-ellipses-outline", onPress: messageSeller },
             { key: "shop", label: "Visit shop", icon: "storefront-outline", onPress: openShop },
             { key: "cart", label: "View cart", icon: "cart-outline",
               onPress: () => router.push("/(app)/shop/cart" as never) },
@@ -379,36 +391,39 @@ export default function ProductDetailScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   flex: { flex: 1 },
-  topBar: { flexDirection: "row", alignItems: "center", height: 52, paddingHorizontal: 4, gap: 4 },
-  barTitle: { flex: 1, textAlign: "center" },
-  iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  scroll: { paddingBottom: Spacing.four },
-  noImage: { height: GALLERY_HEIGHT, alignItems: "center", justifyContent: "center" },
-  dots: {
-    position: "absolute", bottom: 14, alignSelf: "center", flexDirection: "row", gap: 6,
-    paddingHorizontal: 8, paddingVertical: 4, borderRadius: BorderRadius.full,
+  topBar: {
+    flexDirection: "row", alignItems: "center", gap: Spacing.two,
+    paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.three,
   },
-  dot: { width: 6, height: 6, borderRadius: 3 },
-  dotIdle: { opacity: 0.5 },
-  info: { paddingHorizontal: Spacing.three, paddingTop: Spacing.three, gap: 12 },
-  titleBlock: { gap: 4 },
-  seller: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  logo: { width: 32, height: 32, borderRadius: 16 },
+  scroll: { paddingBottom: Spacing.four },
+  gallery: { marginHorizontal: Spacing.three, borderRadius: BorderRadius.xl, overflow: "hidden" },
+  noImage: { height: GALLERY_HEIGHT, alignItems: "center", justifyContent: "center" },
+  dots: { position: "absolute", bottom: 14, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6 },
+  dot: { width: 6, height: 6, borderRadius: 3, opacity: 0.8 },
+  dotActive: { width: 16, opacity: 1 },
+  info: { paddingHorizontal: Spacing.three, paddingTop: Spacing.three, gap: Spacing.three },
+  titleBlock: { gap: Spacing.one },
+  tag: {
+    minHeight: 34, justifyContent: "center", paddingHorizontal: 14,
+    borderRadius: BorderRadius.full, borderWidth: 1,
+  },
+  seller: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12 },
+  logo: { width: 40, height: 40, borderRadius: 20 },
   sellerName: { flexDirection: "row", alignItems: "center", gap: 6 },
   options: { gap: Spacing.two },
   notice: { flexDirection: "row", alignItems: "center", gap: Spacing.two, padding: 12, borderRadius: BorderRadius.md },
   chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
-  row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: Spacing.three, paddingVertical: 12 },
+  row: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12 },
   rowIcon: { width: 36, height: 36, borderRadius: BorderRadius.sm, alignItems: "center", justifyContent: "center" },
   rowValue: { flex: 1, textAlign: "right" },
-  methods: { paddingHorizontal: Spacing.three, gap: Spacing.two, paddingBottom: Spacing.two },
+  methods: {
+    gap: Spacing.two, paddingHorizontal: 12, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth,
+  },
   method: { flexDirection: "row", gap: 12 },
-  reviews: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two },
   bottomBar: {
     flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: Spacing.three,
-    paddingTop: 12, borderTopWidth: 1,
+    paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth,
   },
-  save: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   add: {
     flex: 1, minHeight: 52, flexDirection: "row", gap: Spacing.two, borderRadius: BorderRadius.full,
     alignItems: "center", justifyContent: "center",

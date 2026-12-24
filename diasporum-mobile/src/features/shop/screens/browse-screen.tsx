@@ -1,16 +1,15 @@
 /**
- * BrowseScreen — Figma "Shop — Discovery".
+ * BrowseScreen — concept "Shop" (Figma 7:474).
  * Route: /(app)/shop/browse
- * Large title with cart and menu, search, the Country and Community pickers and a
- * two-column grid. Category, sort and condition live in the right drawer (which also
- * holds the shop menu: wishlist, orders, sell, inbox); whatever is applied there shows
- * as small removable chips under the pickers. The app tab bar replaces the marketplace
- * one on this screen.
+ * Search with a filters button, the Country and Community pickers, a row of category
+ * chips and a two-column grid. Sort and condition live in the right drawer (which also
+ * holds the category list and the shop menu: wishlist, orders, sell, inbox); whatever
+ * sort or condition is applied there shows as small removable chips above the grid.
+ * shop/(tabs)/_layout supplies the header, section switcher and app tab bar.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import { FlatList, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
@@ -18,8 +17,10 @@ import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
+import { FilterChipRow, RoundIconButton, SearchPill } from "@/shared/components/concept-kit";
+import { useNavigationDrawers } from "@/core/navigation/drawer-context";
 import { ChoiceChip } from "@/shared/components/social/choice-chip";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { createShopApi } from "../services/shop-api";
@@ -41,6 +42,8 @@ import { SponsoredCard } from "@/features/ads/components/sponsored-card";
 import { sponsoredRowKey, useSponsoredList } from "@/features/ads/hooks/use-sponsored-list";
 
 type ProductPair = readonly ProductCard[];
+/** Chip value for "no category". */
+const ALL_CATEGORIES = "all";
 const pairKey = (pair: ProductPair) => pair.map((p) => p.id).join("+");
 
 /** Two products per grid row, so full-width ads can sit between rows. */
@@ -65,7 +68,7 @@ export default function BrowseScreen() {
   const communityId = communityFilterParam(selectedCommunityId);
   const { width } = useWindowDimensions();
   const cardWidth = (width - Spacing.three * 2 - 12) / 2;
-  const searchRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const { openRight } = useNavigationDrawers();
 
   const [q, setQ] = useState("");
   const [submitted, setSubmitted] = useState("");
@@ -172,9 +175,14 @@ export default function BrowseScreen() {
       ? `For sale in ${countryInSentence(market.countryName, market.iso2)}`
       : "For sale";
   const subheading = selectedCommunity ? `From shops linked to ${selectedCommunity.name}` : null;
+  // The category shows as the selected chip in the category row, so only sort and condition get chips here.
   const applied = useMemo(
-    () => appliedFilters({ categoryId, categories, condition, sort }),
-    [categoryId, categories, condition, sort],
+    () => appliedFilters({ categoryId: null, categories, condition, sort }),
+    [categories, condition, sort],
+  );
+  const categoryOptions = useMemo(
+    () => [{ value: ALL_CATEGORIES, label: "All" }, ...categories.map((c) => ({ value: c.id, label: c.name }))],
+    [categories],
   );
   const removeFilter = useCallback((key: AppliedFilterKey) => {
     if (key === "category") setCategoryId(null);
@@ -186,35 +194,25 @@ export default function BrowseScreen() {
     <ThemedView style={styles.root}>
       {/* shop/(tabs)/_layout owns the header, safe area and app tab bar. */}
       <View style={styles.root}>
-        <Pressable
-          onPress={() => searchRef.current?.focus()}
-          accessible={false}
-          style={[styles.search, { backgroundColor: theme.surface }]}
-        >
-          <Ionicons name="search-outline" size={18} color={theme.textSecondary} />
-          <TextInput
-            ref={searchRef}
-            value={q}
-            onChangeText={setQ}
-            onSubmitEditing={() => setSubmitted(q.trim())}
+        <View style={styles.searchRow}>
+          <SearchPill
             placeholder="Search products and sellers"
-            placeholderTextColor={theme.textMuted}
-            accessibilityLabel="Search products and sellers"
-            returnKeyType="search"
+            value={q}
+            onChangeText={(text) => {
+              setQ(text);
+              if (!text) setSubmitted("");
+            }}
+            onSubmitEditing={() => setSubmitted(q.trim())}
             autoCapitalize="none"
-            style={[styles.searchInput, { color: theme.text }]}
+            style={styles.flex}
           />
-          {q.length > 0 && (
-            <Pressable
-              onPress={() => { setQ(""); setSubmitted(""); }}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Clear search"
-            >
-              <Ionicons name="close-circle" size={18} color={theme.textMuted} />
-            </Pressable>
-          )}
-        </Pressable>
+          <RoundIconButton
+            icon="options-outline"
+            label={applied.length > 0 ? `Filters, ${applied.length} applied` : "Filters"}
+            badge={applied.length > 0}
+            onPress={openRight}
+          />
+        </View>
 
         {market ? (
           <ShopLocationBar
@@ -225,6 +223,16 @@ export default function BrowseScreen() {
             selectedCommunityId={selectedCommunityId}
             onSelectCommunity={selectCommunity}
           />
+        ) : null}
+
+        {market && categories.length > 0 ? (
+          <View style={styles.categories}>
+            <FilterChipRow
+              options={categoryOptions}
+              value={categoryId ?? ALL_CATEGORIES}
+              onChange={(value) => setCategoryId(value === ALL_CATEGORIES ? null : value)}
+            />
+          </View>
         ) : null}
 
         {applied.length > 0 ? (
@@ -267,9 +275,9 @@ export default function BrowseScreen() {
           ListHeaderComponent={
             items.length > 0 ? (
               <View style={styles.headingBlock}>
-                <ThemedText style={styles.heading} accessibilityRole="header">{heading}</ThemedText>
+                <ThemedText style={TextStyles.headline} accessibilityRole="header">{heading}</ThemedText>
                 {subheading ? (
-                  <ThemedText style={[TextStyles.caption, { color: theme.textSecondary }]} numberOfLines={1}>
+                  <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
                     {subheading}
                   </ThemedText>
                 ) : null}
@@ -338,22 +346,18 @@ function BrowseEmpty({
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  search: {
+  flex: { flex: 1 },
+  searchRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two,
-    height: 40,
-    marginHorizontal: Spacing.three,
-    marginTop: 4,
-    marginBottom: Spacing.two,
-    paddingHorizontal: 12,
-    borderRadius: BorderRadius.full,
+    paddingHorizontal: Spacing.three,
+    paddingBottom: Spacing.two,
   },
-  searchInput: { flex: 1, padding: 0, ...TextStyles.body, lineHeight: 20 },
+  categories: { flexShrink: 0, paddingBottom: Spacing.two },
   chips: { flexGrow: 0, flexShrink: 0 },
   chipRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two, paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
   list: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.four, gap: Spacing.three },
-  headingBlock: { paddingTop: Spacing.two, gap: 2 },
-  heading: { ...TextStyles.title },
+  headingBlock: { paddingTop: Spacing.one, gap: 2 },
   pair: { flexDirection: "row", gap: 12 },
 });

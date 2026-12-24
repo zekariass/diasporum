@@ -1,18 +1,18 @@
+/**
+ * A dating profile as another member sees it, in the concept's card style:
+ * a summary card (name, age, place, intention), a strip of photo tiles that
+ * open the full-screen viewer, the bio as a prompt card, interests as chips,
+ * then grouped rows of facts with icon tiles. Only what the member filled in
+ * and chose to show is rendered.
+ */
 import React from "react";
-import { AccentColors, StaticColors, blackAlpha, whiteAlpha } from '@/constants/theme';
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Image } from "expo-image";
-import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
+import { Card } from "@/shared/components/concept-kit";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import {
@@ -30,10 +30,15 @@ import type {
   MatchmakingReferenceData,
   PublicMatchmakingProfile,
 } from "../types/matchmaking-types";
-import { placeOf } from "../utils/person-meta";
+import { nameWithAge, placeOf } from "../utils/person-meta";
 import { DatingAvatar } from "./dating-avatar";
+import { PresenceBadge } from "./presence-badge";
 import { ProfileMediaViewer, visibleMedia } from "./profile-media-viewer";
 import { VideoThumbnail } from "./video-thumbnail";
+
+type IconName = keyof typeof Ionicons.glyphMap;
+
+const TILE_GAP = Spacing.two + 2;
 
 const visibleOption = (
   value: string | null,
@@ -41,202 +46,132 @@ const visibleOption = (
 ) =>
   value && value !== "PREFER_NOT_TO_SAY" ? optionLabel(value, options, "") : "";
 
-/** Name, age and verified mark, shared by both heroes. */
-function HeroName({
-  profile,
-  color,
-  badgeColor,
-}: {
-  profile: PublicMatchmakingProfile;
-  color?: string;
-  badgeColor: string;
-}) {
-  return (
-    <View style={styles.nameRow}>
-      <ThemedText style={[styles.heroName, color ? { color } : null]} numberOfLines={1}>
-        {profile.displayName}
-        {profile.age ? `, ${profile.age}` : ""}
-      </ThemedText>
-      {profile.verificationStatus === "VERIFIED" ? (
-        <Ionicons
-          name="checkmark-circle"
-          size={24}
-          color={badgeColor}
-          accessibilityLabel="Verified"
-        />
-      ) : null}
-    </View>
-  );
-}
-
-/** The member's avatar and nickname while this viewer may not see photos. */
-function AvatarHero({
-  profile,
-  immersive,
-}: {
-  profile: PublicMatchmakingProfile;
-  immersive: boolean;
-}) {
+/** Name, age, verified mark, place and what they are looking for. */
+export function ProfileSummaryCard({ profile }: { profile: PublicMatchmakingProfile }) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const place = placeOf(profile);
+  const intention = visibleOption(profile.relationshipIntention, INTENTIONS);
   return (
-    <View
-      style={[
-        styles.avatarHero,
-        { backgroundColor: theme.brandSubtle },
-        immersive
-          ? [styles.heroImmersive, { paddingTop: insets.top + 56 }]
-          : { borderRadius: BorderRadius.xl },
-      ]}
-    >
-      <DatingAvatar
-        avatarKey={profile.avatarKey}
-        name={profile.displayName}
-        size={148}
-        online={profile.online}
-      />
-      <HeroName profile={profile} badgeColor={theme.brand} />
+    <Card style={styles.summary}>
+      <View style={styles.nameRow}>
+        <ThemedText style={[TextStyles.title, styles.shrink]} numberOfLines={2}>
+          {nameWithAge(profile)}
+        </ThemedText>
+        {profile.verificationStatus === "VERIFIED" ? (
+          <Ionicons
+            name="checkmark-circle"
+            size={20}
+            color={theme.textBrand}
+            accessibilityLabel="Verified"
+          />
+        ) : null}
+      </View>
       {place ? (
-        <View style={styles.heroLocation}>
+        <View style={styles.inline}>
           <Ionicons name="location-outline" size={15} color={theme.textSecondary} />
           <ThemedText style={TextStyles.secondary} themeColor="textSecondary" numberOfLines={1}>
             {place}
           </ThemedText>
         </View>
       ) : null}
-    </View>
+      {intention || profile.online || profile.lastActiveAt ? (
+        <View style={styles.summaryTags}>
+          {intention ? (
+            <View style={[styles.tag, styles.inline, { backgroundColor: theme.brandSubtle }]}>
+              <Ionicons name="heart-outline" size={14} color={theme.textOnBrandSubtle} />
+              <ThemedText style={TextStyles.labelSmall} themeColor="textOnBrandSubtle">
+                {intention}
+              </ThemedText>
+            </View>
+          ) : null}
+          <PresenceBadge online={profile.online} lastActiveAt={profile.lastActiveAt} />
+        </View>
+      ) : null}
+    </Card>
   );
 }
 
-/** The photos and videos this viewer may see, as the server resolved them. */
-export function ProfileHero({
+/**
+ * The photos and videos this viewer may see as a row of tiles. While photos
+ * are private the avatar stands in, next to a tile that says so.
+ */
+export function ProfilePhotoStrip({
   profile,
-  immersive = false,
   reload,
 }: {
   profile: PublicMatchmakingProfile;
-  immersive?: boolean;
   /** See ProfileMediaViewer. */
   reload?: () => Promise<PublicMatchmakingProfile>;
 }) {
   const theme = useTheme();
-  const window = useWindowDimensions();
-  const [containedWidth, setContainedWidth] = React.useState(0);
-  const [activePhoto, setActivePhoto] = React.useState(0);
+  const { width } = useWindowDimensions();
   const [openIndex, setOpenIndex] = React.useState<number | null>(null);
   const media = visibleMedia(profile);
-  if (media.length === 0)
-    return <AvatarHero profile={profile} immersive={immersive} />;
-
-  const intention = visibleOption(profile.relationshipIntention, INTENTIONS);
-  const place = placeOf(profile);
-  const heroHeight = Math.min(650, Math.max(470, window.width * 1.2));
-  const pageWidth = immersive ? window.width : containedWidth;
+  const tileWidth = Math.floor((Math.min(width, 560) - Spacing.three * 2 - TILE_GAP * 2) / 3);
+  const tile = { width: tileWidth, height: Math.round(tileWidth * 1.27) };
   return (
-    <View
-      onLayout={(event) => setContainedWidth(event.nativeEvent.layout.width)}
-      style={[
-        styles.heroCard,
-        immersive
-          ? [styles.heroImmersive, { height: heroHeight }]
-          : styles.heroContained,
-      ]}
-    >
+    <>
       <ScrollView
         horizontal
-        pagingEnabled
         showsHorizontalScrollIndicator={false}
-        scrollEnabled={media.length > 1}
-        onMomentumScrollEnd={(event) =>
-          setActivePhoto(
-            Math.round(
-              event.nativeEvent.contentOffset.x / Math.max(1, pageWidth),
-            ),
-          )
-        }
-        style={styles.heroImage}
+        scrollEnabled={media.length > 3}
+        contentContainerStyle={styles.strip}
       >
-        {media.map((item, index) => {
-          const kind = item.kind === "VIDEO" ? "video" : "photo";
-          const label = `${profile.displayName} ${kind} ${index + 1} of ${media.length}`;
-          return (
-            <Pressable
-              key={item.url}
-              onPress={() => setOpenIndex(index)}
-              accessibilityRole="button"
-              accessibilityLabel={`Open ${label}`}
-              style={{ width: pageWidth || window.width, height: "100%" }}
-            >
-              {item.kind === "VIDEO" ? (
-                <VideoThumbnail uri={item.url} label={label} playSize={64} />
-              ) : (
-                <Image
-                  source={{ uri: item.url }}
-                  style={styles.heroImage}
-                  contentFit="cover"
-                  transition={180}
-                  cachePolicy="memory-disk"
-                  accessibilityLabel={label}
-                />
-              )}
-            </Pressable>
-          );
-        })}
+        {media.length === 0 ? (
+          <View style={[styles.tile, tile, styles.center, { backgroundColor: theme.brandSubtle }]}>
+            <DatingAvatar avatarKey={profile.avatarKey} name={profile.displayName} size={72} />
+          </View>
+        ) : (
+          media.map((item, index) => {
+            const kind = item.kind === "VIDEO" ? "video" : "photo";
+            const label = `${profile.displayName} ${kind} ${index + 1} of ${media.length}`;
+            return (
+              <Pressable
+                key={item.url}
+                onPress={() => setOpenIndex(index)}
+                accessibilityRole="imagebutton"
+                accessibilityLabel={`Open ${label}`}
+                style={({ pressed }) => [
+                  styles.tile,
+                  tile,
+                  { backgroundColor: theme.selected },
+                  pressed && styles.pressed,
+                ]}
+              >
+                {item.kind === "VIDEO" ? (
+                  <VideoThumbnail uri={item.url} playSize={32} />
+                ) : (
+                  <Image
+                    source={{ uri: item.url }}
+                    style={styles.fill}
+                    contentFit="cover"
+                    transition={150}
+                    cachePolicy="memory-disk"
+                    recyclingKey={item.url}
+                  />
+                )}
+              </Pressable>
+            );
+          })
+        )}
+        {profile.hasHiddenPhotos ? (
+          <View
+            style={[styles.tile, tile, styles.center, styles.hiddenTile, { borderColor: theme.borderStrong }]}
+          >
+            <Ionicons name="lock-closed-outline" size={22} color={theme.textSecondary} />
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+              Private
+            </ThemedText>
+          </View>
+        ) : null}
       </ScrollView>
-      {media.length > 1 ? (
-        <View style={styles.photoDots} pointerEvents="none">
-          {media.map((item, index) => (
-            <View
-              key={item.url}
-              style={[
-                styles.photoDot,
-                index === activePhoto && styles.photoDotActive,
-              ]}
-            />
-          ))}
-        </View>
-      ) : null}
-      <LinearGradient
-        colors={[StaticColors.transparent, blackAlpha(0.3), blackAlpha(0.9)]}
-        locations={[0.35, 0.62, 1]}
-        style={styles.heroScrim}
-        pointerEvents="none"
-      />
-      <View style={styles.heroInfo} pointerEvents="none">
-        {intention ? (
-          <View style={styles.heroIntention}>
-            <Ionicons name="heart-outline" size={14} color={StaticColors.white} />
-            <ThemedText style={styles.heroIntentionText}>
-              {intention}
-            </ThemedText>
-          </View>
-        ) : null}
-        <HeroName
-          profile={profile}
-          color={StaticColors.white}
-          badgeColor={theme.categoryServices}
-        />
-        {place ? (
-          <View style={styles.heroLocation}>
-            <Ionicons
-              name="location-sharp"
-              size={15}
-              color={whiteAlpha(0.88)}
-            />
-            <ThemedText style={styles.heroMeta} numberOfLines={1}>
-              {place}
-            </ThemedText>
-          </View>
-        ) : null}
-      </View>
       <ProfileMediaViewer
         profile={profile}
         index={openIndex}
         reload={reload}
         onClose={() => setOpenIndex(null)}
       />
-    </View>
+    </>
   );
 }
 
@@ -244,52 +179,58 @@ export function ProfileHero({
 export function HiddenPhotosNote() {
   const theme = useTheme();
   return (
-    <View style={[styles.privacyNote, { backgroundColor: theme.surface }]}>
-      <Ionicons name="lock-closed-outline" size={18} color={theme.brand} />
-      <ThemedText
-        style={[TextStyles.caption, styles.privacyText]}
-        themeColor="textSecondary"
-      >
+    <View style={[styles.privacyNote, { backgroundColor: theme.brandSubtle }]}>
+      <Ionicons name="lock-closed-outline" size={18} color={theme.textOnBrandSubtle} />
+      <ThemedText style={[TextStyles.caption, styles.shrink]} themeColor="textOnBrandSubtle">
         Photos are private. Once you match, you can ask to see each other’s.
       </ThemedText>
     </View>
   );
 }
 
-function DetailSection({
-  title,
-  icon,
-  children,
-}: {
-  title: string;
-  icon: keyof typeof Ionicons.glyphMap;
-  children: React.ReactNode;
-}) {
-  const theme = useTheme();
+type DetailRow = { label: string; icon: IconName; value: string | null };
+
+/** An uppercase group label aligned with the cards' edge. */
+function Overline({ children }: { children: string }) {
   return (
-    <View
-      style={[
-        styles.detailSection,
-        { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-      ]}
+    <ThemedText
+      style={[TextStyles.overline, styles.upper, styles.overline]}
+      themeColor="textSecondary"
+      accessibilityRole="header"
     >
-      <View style={styles.detailSectionHeader}>
-        <View
-          style={[
-            styles.detailSectionIcon,
-            { backgroundColor: theme.brandSubtle },
-          ]}
-        >
-          <Ionicons name={icon} size={18} color={theme.brand} />
-        </View>
-        <ThemedText style={styles.detailSectionTitle}>{title}</ThemedText>
-      </View>
       {children}
-    </View>
+    </ThemedText>
   );
 }
 
-type DetailRow = { label: string; value: string | null };
+function DetailGroup({ title, rows }: { title: string; rows: (DetailRow & { value: string })[] }) {
+  const theme = useTheme();
+  return (
+    <View>
+      <Overline>{title}</Overline>
+      <Card>
+        {rows.map((row, index) => (
+          <View key={row.label} style={styles.detailRow}>
+            <View style={[styles.iconTile, { backgroundColor: theme.brandSubtle }]}>
+              <Ionicons name={row.icon} size={18} color={theme.textBrand} />
+            </View>
+            <View
+              style={[
+                styles.detailBody,
+                index < rows.length - 1 && [styles.divider, { borderBottomColor: theme.borderSubtle }],
+              ]}
+            >
+              <ThemedText style={[TextStyles.body, styles.detailLabel]}>{row.label}</ThemedText>
+              <ThemedText style={[TextStyles.secondary, styles.detailValue]} themeColor="textSecondary">
+                {row.value}
+              </ThemedText>
+            </View>
+          </View>
+        ))}
+      </Card>
+    </View>
+  );
+}
 
 export function ProfileDetails({
   profile,
@@ -300,6 +241,7 @@ export function ProfileDetails({
 }: {
   profile: PublicMatchmakingProfile;
   references?: MatchmakingReferenceData | null;
+  /** The summary card and photo strip; off where the screen shows them itself. */
   showHero?: boolean;
   /** Off where the photo reveal itself is offered. */
   showPhotoNote?: boolean;
@@ -313,100 +255,97 @@ export function ProfileDetails({
   ) => options?.find((option) => option.id === id)?.label ?? null;
   const yesNo = (value: boolean | null) =>
     value === null ? null : value ? "Yes" : "No";
-  const intention = visibleOption(profile.relationshipIntention, INTENTIONS);
-  const quickFacts = [
-    { icon: "heart-outline" as const, value: intention },
-    { icon: "briefcase-outline" as const, value: profile.occupation },
-    {
-      icon: "school-outline" as const,
-      value: visibleOption(profile.educationLevel, EDUCATION),
-    },
-    {
-      icon: "resize-outline" as const,
-      value: profile.heightCm ? `${profile.heightCm} cm` : null,
-    },
-  ].filter((fact) => Boolean(fact.value));
-  const groupDefinitions: {
-    title: string;
-    icon: keyof typeof Ionicons.glyphMap;
-    rows: DetailRow[];
-  }[] = [
+  const groupDefinitions: { title: string; rows: DetailRow[] }[] = [
     {
       title: "The basics",
-      icon: "person-outline",
       rows: [
         {
+          label: "Looking for",
+          icon: "heart-outline",
+          value: visibleOption(profile.relationshipIntention, INTENTIONS),
+        },
+        {
           label: "Gender",
+          icon: "person-outline",
           value: referenceLabel(profile.genderKey, references?.genders),
         },
         {
           label: "Nationality",
-          value: referenceLabel(
-            profile.nationalityCountryId,
-            references?.countries,
-          ),
+          icon: "flag-outline",
+          value: referenceLabel(profile.nationalityCountryId, references?.countries),
         },
         {
-          label: "Religion",
+          label: "Languages",
+          icon: "globe-outline",
+          value: profile.languages?.length ? profile.languages.join(", ") : null,
+        },
+        {
+          label: "Faith",
+          icon: "star-outline",
           value: referenceLabel(profile.religionId, references?.religions),
         },
         {
-          label: "Religion importance",
+          label: "Faith importance",
+          icon: "sparkles-outline",
           value: visibleOption(profile.religionImportance, RELIGION_IMPORTANCE),
         },
         {
           label: "Education",
+          icon: "school-outline",
           value: visibleOption(profile.educationLevel, EDUCATION),
         },
-        { label: "Occupation", value: profile.occupation },
+        { label: "Occupation", icon: "briefcase-outline", value: profile.occupation },
       ],
     },
     {
       title: "Relationship & future",
-      icon: "heart-outline",
       rows: [
-        { label: "Relationship intention", value: intention },
         {
           label: "Marital status",
+          icon: "ribbon-outline",
           value: visibleOption(profile.maritalStatus, MARITAL_STATUSES),
         },
         {
           label: "Marriage timeline",
+          icon: "calendar-outline",
           value: visibleOption(profile.marriageTimeline, MARRIAGE_TIMELINES),
         },
         {
-          label: "Long-distance relationship",
+          label: "Long distance",
+          icon: "airplane-outline",
           value: yesNo(profile.longDistanceRelationship),
         },
         {
           label: "Willing to relocate",
+          icon: "home-outline",
           value: yesNo(profile.willingToRelocate),
         },
       ],
     },
     {
       title: "Family",
-      icon: "people-outline",
       rows: [
-        { label: "Has children", value: yesNo(profile.hasChildren) },
+        { label: "Has children", icon: "people-outline", value: yesNo(profile.hasChildren) },
         {
           label: "Wants children",
+          icon: "happy-outline",
           value: visibleOption(profile.wantsChildren, WANTS_CHILDREN),
         },
       ],
     },
     {
       title: "Everyday life",
-      icon: "sunny-outline",
       rows: [
-        { label: "Smoking", value: visibleOption(profile.smoking, HABITS) },
-        { label: "Drinking", value: visibleOption(profile.drinking, HABITS) },
+        { label: "Smoking", icon: "flame-outline", value: visibleOption(profile.smoking, HABITS) },
+        { label: "Drinking", icon: "wine-outline", value: visibleOption(profile.drinking, HABITS) },
         {
-          label: "Activity level",
+          label: "Activity",
+          icon: "bicycle-outline",
           value: visibleOption(profile.activityLevel, ACTIVITY_LEVELS),
         },
         {
           label: "Height",
+          icon: "resize-outline",
           value: profile.heightCm ? `${profile.heightCm} cm` : null,
         },
       ],
@@ -415,188 +354,68 @@ export function ProfileDetails({
   const groups = groupDefinitions
     .map((group) => ({
       ...group,
-      rows: group.rows.filter((row): row is DetailRow & { value: string } =>
-        Boolean(row.value),
-      ),
+      rows: group.rows.filter((row): row is DetailRow & { value: string } => Boolean(row.value)),
     }))
     .filter((group) => group.rows.length > 0);
 
   return (
     <View style={styles.details}>
       {showHero ? (
-        <View style={styles.hero}>
-          <ProfileHero profile={profile} reload={reload} />
-        </View>
+        <>
+          <ProfileSummaryCard profile={profile} />
+          <ProfilePhotoStrip profile={profile} reload={reload} />
+        </>
       ) : null}
       {showPhotoNote && profile.hasHiddenPhotos ? <HiddenPhotosNote /> : null}
-      {quickFacts.length ? (
-        <DetailSection title="At a glance" icon="sparkles-outline">
-          <View style={styles.tags}>
-            {quickFacts.map((fact) => (
-              <View
-                key={`${fact.icon}-${fact.value}`}
-                style={[styles.factTag, { backgroundColor: theme.background }]}
-              >
-                <Ionicons name={fact.icon} size={15} color={theme.brand} />
-                <ThemedText type="small" style={styles.factText}>
-                  {fact.value}
+      {profile.bio ? (
+        <Card style={styles.prompt}>
+          <ThemedText style={[TextStyles.overline, styles.upper]} themeColor="textSecondary">
+            {`About ${profile.displayName}`}
+          </ThemedText>
+          <ThemedText style={TextStyles.postBody}>{profile.bio}</ThemedText>
+        </Card>
+      ) : null}
+      {profile.interests?.length ? (
+        <View>
+          <Overline>Interests</Overline>
+          <Card style={[styles.prompt, styles.tags]}>
+            {profile.interests.map((interest) => (
+              <View key={interest} style={[styles.tag, { backgroundColor: theme.brandSubtle }]}>
+                <ThemedText style={TextStyles.labelSmall} themeColor="textOnBrandSubtle">
+                  {interest}
                 </ThemedText>
               </View>
             ))}
-          </View>
-        </DetailSection>
-      ) : null}
-      {profile.bio ? (
-        <DetailSection
-          title={`About ${profile.displayName}`}
-          icon="chatbubble-ellipses-outline"
-        >
-          <ThemedText style={styles.bio}>{profile.bio}</ThemedText>
-        </DetailSection>
-      ) : null}
-      {profile.interests?.length || profile.languages?.length ? (
-        <DetailSection title="Things we can connect over" icon="planet-outline">
-          {profile.interests?.length ? (
-            <View style={styles.tags}>
-              {profile.interests.map((interest) => (
-                <View
-                  key={interest}
-                  style={[
-                    styles.tag,
-                    { backgroundColor: theme.brandSubtle },
-                  ]}
-                >
-                  <ThemedText type="small" style={{ color: theme.brand }}>
-                    {interest}
-                  </ThemedText>
-                </View>
-              ))}
-            </View>
-          ) : null}
-          {profile.languages?.length ? (
-            <View style={styles.languageRow}>
-              <Ionicons
-                name="language-outline"
-                size={18}
-                color={theme.textSecondary}
-              />
-              <ThemedText
-                themeColor="textSecondary"
-                style={styles.languageText}
-              >
-                Speaks {profile.languages.join(", ")}
-              </ThemedText>
-            </View>
-          ) : null}
-        </DetailSection>
+          </Card>
+        </View>
       ) : null}
       {groups.map((group) => (
-        <DetailSection key={group.title} title={group.title} icon={group.icon}>
-          <View>
-            {group.rows.map((row, index) => (
-              <View
-                key={row.label}
-                style={[
-                  styles.detailRow,
-                  { borderBottomColor: theme.border },
-                  index === group.rows.length - 1 && styles.detailRowLast,
-                ]}
-              >
-                <ThemedText
-                  themeColor="textSecondary"
-                  style={styles.detailLabel}
-                >
-                  {row.label}
-                </ThemedText>
-                <ThemedText style={styles.detailValue}>{row.value}</ThemedText>
-              </View>
-            ))}
-          </View>
-        </DetailSection>
+        <DetailGroup key={group.title} title={group.title} rows={group.rows} />
       ))}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  nameRow: { flexDirection: "row", alignItems: "center", gap: Spacing.one },
   details: { gap: Spacing.three },
-  hero: { gap: Spacing.two },
-  heroCard: {
-    width: "100%",
-    overflow: "hidden",
-    backgroundColor: AccentColors.mediaBlackWarm,
-  },
-  heroContained: {
-    aspectRatio: 4 / 5,
-    maxHeight: 520,
-    borderRadius: BorderRadius.xl,
-  },
-  heroImmersive: {
-    borderBottomLeftRadius: 32,
-    borderBottomRightRadius: 32,
-  },
-  heroImage: { width: "100%", height: "100%" },
-  heroScrim: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: "52%",
-  },
-  heroInfo: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    padding: Spacing.four,
-    gap: Spacing.two,
-  },
-  heroIntention: {
-    alignSelf: "flex-start",
+  shrink: { flexShrink: 1 },
+  center: { alignItems: "center", justifyContent: "center" },
+  pressed: { opacity: 0.8 },
+  fill: { width: "100%", height: "100%" },
+  upper: { textTransform: "uppercase" },
+  summary: { padding: Spacing.three, gap: Spacing.one + 2 },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: Spacing.one + 2 },
+  inline: { flexDirection: "row", alignItems: "center", gap: 4 },
+  summaryTags: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    gap: 6,
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    backgroundColor: whiteAlpha(0.18),
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: whiteAlpha(0.3),
-  },
-  heroIntentionText: { color: StaticColors.white, fontSize: 12, fontWeight: "700" },
-  heroName: {
-    fontSize: 30,
-    lineHeight: 36,
-    fontWeight: "800",
-    flexShrink: 1,
-  },
-  heroLocation: { flexDirection: "row", alignItems: "center", gap: 4 },
-  heroMeta: { color: whiteAlpha(0.9), fontSize: 14, fontWeight: "500" },
-  avatarHero: {
-    alignItems: "center",
-    justifyContent: "center",
     gap: Spacing.two,
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.five,
+    marginTop: Spacing.one,
   },
-  photoDots: {
-    position: "absolute",
-    top: Spacing.three,
-    left: 0,
-    right: 0,
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-    gap: 6,
-  },
-  photoDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: whiteAlpha(0.45),
-  },
-  photoDotActive: { backgroundColor: StaticColors.white, width: 18 },
+  strip: { gap: TILE_GAP },
+  tile: { borderRadius: BorderRadius.lg, overflow: "hidden" },
+  hiddenTile: { borderWidth: 1.5, borderStyle: "dashed", gap: 4 },
   privacyNote: {
     flexDirection: "row",
     alignItems: "center",
@@ -604,59 +423,32 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.lg,
     padding: 14,
   },
-  privacyText: { flexShrink: 1 },
-  detailSection: {
-    borderRadius: BorderRadius.xl,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: Spacing.three,
-    gap: Spacing.three,
-  },
-  detailSectionHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
-  detailSectionIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  detailSectionTitle: {
-    fontSize: 17,
-    lineHeight: 22,
-    fontWeight: "800",
-    flex: 1,
-  },
-  tags: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
-  factTag: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-  },
-  factText: { fontWeight: "600" },
-  bio: { fontSize: 15, lineHeight: 24 },
+  prompt: { padding: Spacing.three, gap: Spacing.two },
+  tags: { flexDirection: "row", flexWrap: "wrap" },
   tag: {
     borderRadius: BorderRadius.full,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 7,
   },
-  languageRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  languageText: { flex: 1, lineHeight: 20 },
-  detailRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: Spacing.three,
-    paddingVertical: 11,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+  overline: { paddingTop: Spacing.two, paddingBottom: Spacing.two },
+  detailRow: { flexDirection: "row", alignItems: "center", gap: Spacing.three, paddingLeft: Spacing.three },
+  iconTile: {
+    width: 36,
+    height: 36,
+    borderRadius: BorderRadius.md - 2,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  detailRowLast: { borderBottomWidth: 0, paddingBottom: 0 },
-  detailLabel: { flex: 1, fontSize: 14, lineHeight: 20 },
-  detailValue: {
+  detailBody: {
     flex: 1,
-    fontSize: 14,
-    lineHeight: 20,
-    fontWeight: "600",
-    textAlign: "right",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.three,
+    minHeight: 60,
+    paddingVertical: Spacing.two,
+    paddingRight: Spacing.three,
   },
+  divider: { borderBottomWidth: StyleSheet.hairlineWidth },
+  detailLabel: { flexShrink: 0 },
+  detailValue: { flex: 1, textAlign: "right" },
 });

@@ -161,13 +161,13 @@ describe("Shop discovery", () => {
     expect(screen.queryByText(/From shops linked to/)).toBeNull();
   });
 
-  it("has no category chip row and no 'My community' toggle on the main screen", async () => {
+  it("filters by a category chip and has no 'My community' toggle", async () => {
     await mount(<BrowseScreen />);
     await screen.findByText("Habesha kemis");
+    mockClient.get.mockClear();
+    await fireEvent.press(await screen.findByLabelText("Clothing"));
     await waitFor(() => expect(mockClient.get).toHaveBeenCalledWith(
-      expect.stringContaining("/api/v1/shop/categories"), expect.anything()));
-    expect(screen.queryByText("Clothing")).toBeNull();
-    expect(screen.queryByLabelText("Clothing")).toBeNull();
+      expect.stringContaining("categoryId=cat-1"), { authenticated: true }));
     expect(screen.queryByLabelText("Only shops in my community")).toBeNull();
     expect(screen.queryByText("My community")).toBeNull();
     expect(screen.queryByLabelText("Applied filters")).toBeNull();

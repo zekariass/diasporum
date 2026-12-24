@@ -12,6 +12,7 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { BusinessBranch } from "../types/directory-types";
+import { InfoRow } from "./business-info-row";
 import {
   branchStatus,
   formatClock,
@@ -58,7 +59,7 @@ export function OpenStatusLine({
   );
 }
 
-/** "Opening hours" row + expandable weekly table (Overview/About rows). */
+/** "Opening hours" row of the info card + expandable weekly table. */
 export function HoursRow({
   branch,
   expanded,
@@ -77,32 +78,21 @@ export function HoursRow({
       : `Closed now${status.time ? ` · Opens ${status.dayPrefix}${formatClock(status.time) ?? status.time}` : ""}`;
   return (
     <View>
-      <Pressable
-        accessibilityRole="button"
+      <InfoRow
+        icon="time-outline"
+        label="Opening hours"
+        detail={statusText}
+        detailColor={!status ? undefined : status.open ? theme.success : theme.danger}
         accessibilityLabel={`Opening hours, ${statusText}`}
-        accessibilityState={{ expanded }}
+        expanded={expanded}
+        trailing={expanded ? "chevron-up" : "chevron-down"}
         onPress={onToggle}
-        style={({ pressed }) => [styles.hoursRow, pressed && { backgroundColor: theme.backgroundElement }]}
-      >
-        <Ionicons name="time-outline" size={20} color={theme.brand} style={styles.leading} />
-        <View style={styles.hoursCopy}>
-          <ThemedText style={styles.hoursLabel}>Opening hours</ThemedText>
-          <ThemedText
-            style={[
-              styles.hoursStatus,
-              { color: !status ? theme.textSecondary : status.open ? theme.success : theme.error },
-            ]}
-          >
-            {statusText}
-          </ThemedText>
+      />
+      {expanded ? (
+        <View style={styles.weeklyInset}>
+          <WeeklyHours branch={branch} />
         </View>
-        <Ionicons
-          name={expanded ? "chevron-up" : "chevron-forward"}
-          size={16}
-          color={theme.textSecondary}
-        />
-      </Pressable>
-      {expanded ? <WeeklyHours branch={branch} /> : null}
+      ) : null}
     </View>
   );
 }
@@ -151,20 +141,9 @@ const styles = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4 },
   statusText: { fontSize: 13, lineHeight: 18, fontWeight: "700" },
   pressed: { opacity: 0.7 },
-  leading: { marginRight: Spacing.three },
-  hoursRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    minHeight: 52,
-    borderRadius: BorderRadius.md,
-  },
-  hoursCopy: { flex: 1, gap: 1 },
-  hoursLabel: { fontSize: 14, lineHeight: 19, fontWeight: "700" },
-  hoursStatus: { fontSize: 12, lineHeight: 17, fontWeight: "600" },
+  weeklyInset: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.three },
   weekly: {
     marginTop: Spacing.one,
-    marginLeft: 32,
-    marginBottom: Spacing.one,
     borderRadius: BorderRadius.md,
     borderWidth: 1,
     padding: Spacing.three,

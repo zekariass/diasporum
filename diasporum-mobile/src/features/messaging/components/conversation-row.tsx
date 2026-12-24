@@ -1,6 +1,7 @@
 /**
- * One inbox row — avatar, name, time, optional marketplace source line
- * (chip + product/event/business title), preview and unread badge.
+ * One inbox row (concept style) — avatar, name with its marketplace source
+ * chip, time, the product / event / business title when there is one,
+ * preview and unread badge. Rows sit on the canvas without separators.
  */
 
 import React from 'react';
@@ -15,6 +16,7 @@ import { Spacing } from '@/shared/theme/spacing';
 import { TextStyles } from '@/shared/theme/text-styles';
 import { MatchedBadge } from '@/shared/components/matched-badge';
 import { CountBadge } from '@/shared/components/screen-states';
+import { accentFor, twoInitials } from '@/shared/utils/identity-accent';
 import { DatingAvatar } from '@/features/matchmaking/components/dating-avatar';
 import { timeAgo } from '@/features/feed/utils/time-ago';
 import { marketplaceKindOf, MARKETPLACE_KIND_META } from '../utils/conversation-section';
@@ -25,24 +27,33 @@ import { useNow } from "@/hooks/use-now";
 /**
  * Inbox avatar: the participant's public image when available — a business
  * shows its logo/cover, a person their profile photo — with a storefront
- * fallback for business sides and an initial for personal sides. A dating match
- * shows their photo when revealed, otherwise the avatar they chose.
+ * fallback for business sides and coloured initials for personal sides. A
+ * dating match shows their photo when revealed, otherwise the avatar they chose.
  */
-export function ParticipantAvatar({ participant }: { participant: ParticipantView }) {
+export function ParticipantAvatar({ participant, size = 48 }: {
+  participant: ParticipantView;
+  size?: number;
+}) {
   const theme = useTheme();
-  const { displayName, business, avatarUrl, avatarKey } = participant;
+  const { displayName, business, avatarUrl, avatarKey, userId } = participant;
   if (avatarKey) {
-    return <DatingAvatar photoUrl={avatarUrl} avatarKey={avatarKey} name={displayName} size={48} />;
+    return <DatingAvatar photoUrl={avatarUrl} avatarKey={avatarKey} name={displayName} size={size} />;
   }
-  const initial = (displayName || '?').trim().charAt(0).toUpperCase();
+  const accent = accentFor(theme, userId || displayName);
+  const shape = { width: size, height: size, borderRadius: size / 2 };
   return (
-    <View style={[styles.avatar, { backgroundColor: business ? theme.brandSubtle : theme.backgroundElement }]}>
+    <View style={[styles.avatar, shape, { backgroundColor: business ? theme.brandSubtle : accent.bg }]}>
       {avatarUrl ? (
-        <Image transition={150} source={{ uri: avatarUrl }} style={styles.avatarImage} />
+        <Image transition={150} source={{ uri: avatarUrl }} style={shape} />
       ) : business ? (
-        <Ionicons name="storefront-outline" size={22} color={theme.brand} />
+        <Ionicons name="storefront-outline" size={Math.round(size * 0.44)} color={theme.brand} />
       ) : (
-        <ThemedText style={[styles.avatarText, { color: theme.textSecondary }]}>{initial}</ThemedText>
+        <ThemedText
+          style={[styles.avatarText, { color: accent.fg, fontSize: Math.round(size * 0.36) }]}
+          allowFontScaling={false}
+        >
+          {twoInitials(displayName)}
+        </ThemedText>
       )}
     </View>
   );
@@ -85,47 +96,40 @@ export function ConversationRow({ item }: { item: ConversationView }) {
   const kind = marketplaceKindOf(item);
   return (
     <Pressable
-      style={({ pressed }) => [
-        styles.row,
-        { borderBottomColor: theme.border },
-        pressed && { backgroundColor: theme.backgroundElement },
-      ]}
+      style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.pressed }]}
       onPress={() => router.push(`/messages/${item.id}` as never)}
       accessibilityRole="button"
       accessibilityLabel={conversationLabel(item, preview)}
     >
-      <ParticipantAvatar participant={item.other} />
+      <ParticipantAvatar participant={item.other} size={52} />
       <View style={styles.rowBody}>
         <View style={styles.rowTop}>
-          <ThemedText style={[styles.rowName, unread && styles.rowNameUnread]} numberOfLines={1}>
-            {item.other.displayName}
-          </ThemedText>
-          {item.other.business && item.other.verified ? <VerifiedBadge /> : null}
-          {item.matched ? <MatchedBadge compact /> : null}
+          <View style={styles.nameLine}>
+            <ThemedText style={[styles.rowName, unread && styles.rowNameUnread]} numberOfLines={1}>
+              {item.other.displayName}
+            </ThemedText>
+            {item.other.business && item.other.verified ? <VerifiedBadge /> : null}
+            {item.matched ? <MatchedBadge compact /> : null}
+            {kind ? <SourceChip kind={kind} /> : null}
+          </View>
           <View style={styles.rowMeta}>
             {isMuted(item) ? (
               <Ionicons name="notifications-off-outline" size={13} color={theme.textSecondary}
                 accessibilityLabel="Muted" />
             ) : null}
-            <ThemedText style={[styles.rowTime, unread && { color: theme.brand }]}
-              themeColor={unread ? undefined : 'textSecondary'}>
+            <ThemedText style={TextStyles.caption} themeColor={unread ? 'textBrand' : 'textSecondary'}>
               {timeAgo(when, now)}
             </ThemedText>
           </View>
         </View>
-        {kind ? (
-          <View style={styles.sourceLine}>
-            <SourceChip kind={kind} />
-            {item.contextTitle ? (
-              <ThemedText style={styles.contextTitle} themeColor="textSecondary" numberOfLines={1}>
-                {item.contextTitle}
-              </ThemedText>
-            ) : null}
-          </View>
+        {kind && item.contextTitle ? (
+          <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
+            {item.contextTitle}
+          </ThemedText>
         ) : null}
         <View style={styles.rowTop}>
           <ThemedText
-            style={[styles.rowPreview, pending && { fontStyle: 'italic' }, unread && styles.rowPreviewUnread]}
+            style={[styles.rowPreview, pending && styles.rowPreviewPending, unread && styles.rowPreviewUnread]}
             themeColor={pending || !unread ? 'textSecondary' : undefined}
             numberOfLines={1}
           >
@@ -140,21 +144,18 @@ export function ConversationRow({ item }: { item: ConversationView }) {
 
 const styles = StyleSheet.create({
   row: {
-    flexDirection: 'row', gap: Spacing.three, alignItems: 'flex-start',
-    paddingHorizontal: Spacing.three, paddingVertical: 14, minHeight: 76,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row', gap: Spacing.three, alignItems: 'center',
+    paddingHorizontal: Spacing.three, paddingVertical: Spacing.two + 2, minHeight: 76,
   },
-  avatar: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  avatarImage: { width: 48, height: 48, borderRadius: 24 },
-  avatarText: { fontSize: 18, fontWeight: '700' },
+  avatar: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  avatarText: { fontWeight: '700' },
   rowBody: { flex: 1, gap: 3 },
   rowTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.two },
-  rowName: { ...TextStyles.name, flexShrink: 1, flexGrow: 1 },
+  nameLine: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
+  rowName: { ...TextStyles.name, flexShrink: 1 },
   rowNameUnread: { fontWeight: '800' },
   rowMeta: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  rowTime: { ...TextStyles.caption },
-  sourceLine: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  contextTitle: { ...TextStyles.caption, flexShrink: 1 },
   rowPreview: { ...TextStyles.secondary, flexShrink: 1 },
+  rowPreviewPending: { fontStyle: 'italic' },
   rowPreviewUnread: { fontWeight: '600' },
 });

@@ -13,16 +13,18 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
 import { safeBackOrHome } from "@/core/navigation/safe-back";
-import { ThemedView } from "@/components/themed-view";
 import { ThemedText } from "@/components/themed-text";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { ApiError } from "@/core/api/api-error";
 import { useTheme } from "@/hooks/use-theme";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
-import { ProfileDetails, ProfileHero } from "../components/candidate-profile";
+import { Card, RoundIconButton } from "@/shared/components/concept-kit";
+import { BorderRadius, Elevation, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
+import { ProfileDetails } from "../components/candidate-profile";
+import { DatingHeader } from "../components/dating-header";
 import { MatchOverlay } from "../components/match-overlay";
-import { SafetySheet, ScreenHeader } from "../components/matchmaking-ui";
+import { SafetySheet } from "../components/matchmaking-ui";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { matchmakingError } from "../services/matchmaking-errors";
 import type {
@@ -32,11 +34,10 @@ import type {
   SwipeResult,
 } from "../types/matchmaking-types";
 import { recordDecision } from "../utils/profile-decisions";
-import { StaticColors, blackAlpha, whiteAlpha } from '@/constants/theme';
 
+/** A round decision button, as on the discovery card in the concept. */
 function DecisionButton({
   icon,
-  label,
   accessibilityLabel,
   onPress,
   disabled,
@@ -44,7 +45,6 @@ function DecisionButton({
   variant,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
-  label: string;
   accessibilityLabel: string;
   onPress: () => void;
   disabled: boolean;
@@ -53,7 +53,8 @@ function DecisionButton({
 }) {
   const theme = useTheme();
   const isLike = variant === "like";
-  const color = isLike ? StaticColors.white : theme.like;
+  const color = isLike ? theme.textOnBrand : theme.textSecondary;
+  const size = isLike ? 76 : 60;
   return (
     <Pressable
       onPress={onPress}
@@ -63,24 +64,17 @@ function DecisionButton({
       accessibilityState={{ disabled }}
       style={({ pressed }) => [
         styles.decisionButton,
-        isLike
-          ? [styles.likeButton, { backgroundColor: theme.brand }]
-          : [
-              styles.passButton,
-              {
-                backgroundColor: theme.backgroundElement,
-                borderColor: theme.border,
-              },
-            ],
-        (pressed || disabled) && { opacity: 0.55 },
+        { width: size, height: size, borderRadius: size / 2 },
+        { backgroundColor: isLike ? theme.brand : theme.surfaceRaised },
+        Elevation[2],
+        (pressed || disabled) && { opacity: 0.6 },
       ]}
     >
       {loading ? (
         <ActivityIndicator color={color} size="small" />
       ) : (
-        <Ionicons name={icon} size={21} color={color} />
+        <Ionicons name={icon} size={isLike ? 34 : 28} color={color} />
       )}
-      <ThemedText style={[styles.decisionText, { color }]}>{label}</ThemedText>
     </Pressable>
   );
 }
@@ -179,9 +173,9 @@ export default function CandidateProfileScreen() {
 
   if (loading || (error && !profile) || !profile) {
     return (
-      <ThemedView style={styles.root}>
+      <View style={[styles.root, { backgroundColor: theme.surface }]}>
         <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
-          <ScreenHeader title="Dating profile" />
+          <DatingHeader title="Dating profile" />
           {loading ? (
             <View style={styles.loadingState}>
               <View
@@ -205,75 +199,63 @@ export default function CandidateProfileScreen() {
             <ErrorState message={error} onRetry={() => void load()} />
           ) : null}
         </SafeAreaView>
-      </ThemedView>
+      </View>
     );
   }
 
+  const safetyButton = (
+    <RoundIconButton
+      variant="raised"
+      icon="ellipsis-horizontal"
+      label="Profile safety options"
+      onPress={() => setSafetyOpen(true)}
+    />
+  );
+
   return (
-    <ThemedView style={styles.root}>
-      <SafeAreaView style={styles.root} edges={["bottom"]}>
+    <View style={[styles.root, { backgroundColor: theme.surface }]}>
+      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
+        <DatingHeader title="Dating profile" actions={blocked ? undefined : safetyButton} />
         <ScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[styles.content, showDecisionBar && styles.contentWithBar]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
           {!blocked ? (
             <>
-              <ProfileHero
+              <ProfileDetails
                 profile={profile}
-                immersive
+                references={references}
                 reload={() => api.candidate(userId)}
               />
-              <View style={styles.profileContent}>
-                <ProfileDetails
-                  profile={profile}
-                  references={references}
-                  showHero={false}
-                />
-                <Pressable
-                  onPress={() => setSafetyOpen(true)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Report or block this member"
-                  style={({ pressed }) => [
-                    styles.safetyLink,
-                    { borderColor: theme.border },
-                    pressed && { opacity: 0.65 },
-                  ]}
-                >
-                  <Ionicons
-                    name="shield-checkmark-outline"
-                    size={19}
-                    color={theme.textSecondary}
-                  />
-                  <View style={styles.safetyLinkCopy}>
-                    <ThemedText style={styles.safetyLinkTitle}>
-                      Safety & privacy
-                    </ThemedText>
-                    <ThemedText type="small" themeColor="textSecondary">
-                      Report or block this member privately
-                    </ThemedText>
-                  </View>
-                  <Ionicons
-                    name="chevron-forward"
-                    size={18}
-                    color={theme.textSecondary}
-                  />
-                </Pressable>
-                {error ? (
-                  <ThemedText
-                    themeColor="error"
-                    accessibilityRole="alert"
-                    style={styles.errorText}
-                  >
-                    {error}
+              <Card
+                onPress={() => setSafetyOpen(true)}
+                accessibilityLabel="Report or block this member"
+                style={styles.safetyLink}
+              >
+                <View style={[styles.safetyIcon, { backgroundColor: theme.selected }]}>
+                  <Ionicons name="shield-checkmark-outline" size={18} color={theme.textSecondary} />
+                </View>
+                <View style={styles.safetyLinkCopy}>
+                  <ThemedText style={TextStyles.name}>Safety & privacy</ThemedText>
+                  <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                    Report or block this member privately
                   </ThemedText>
-                ) : null}
-              </View>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+              </Card>
+              {error ? (
+                <ThemedText
+                  themeColor="danger"
+                  accessibilityRole="alert"
+                  style={[TextStyles.secondary, styles.errorText]}
+                >
+                  {error}
+                </ThemedText>
+              ) : null}
             </>
           ) : (
-            <View
-              style={[styles.blockedState, { paddingTop: insets.top + 80 }]}
-            >
+            <View style={styles.blockedState}>
               <View
                 style={[
                   styles.blockedIcon,
@@ -301,51 +283,16 @@ export default function CandidateProfileScreen() {
           )}
         </ScrollView>
 
-        {!blocked ? (
-          <View
-            pointerEvents="box-none"
-            style={[styles.floatingHeader, { top: insets.top + 10 }]}
-          >
-            <Pressable
-              onPress={safeBackOrHome}
-              accessibilityRole="button"
-              accessibilityLabel="Back"
-              hitSlop={8}
-              style={({ pressed }) => [
-                styles.floatingButton,
-                pressed && { opacity: 0.65 },
-              ]}
-            >
-              <Ionicons name="chevron-back" size={25} color={StaticColors.white} />
-            </Pressable>
-            <Pressable
-              onPress={() => setSafetyOpen(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Profile safety options"
-              hitSlop={8}
-              style={({ pressed }) => [
-                styles.floatingButton,
-                pressed && { opacity: 0.65 },
-              ]}
-            >
-              <Ionicons name="ellipsis-horizontal" size={24} color={StaticColors.white} />
-            </Pressable>
-          </View>
-        ) : null}
-
         {showDecisionBar ? (
           <View
+            pointerEvents="box-none"
             style={[
               styles.decisionBar,
-              {
-                backgroundColor: theme.background,
-                borderTopColor: theme.border,
-                paddingBottom: Math.max(insets.bottom, Spacing.three),
-              },
+              { paddingBottom: Math.max(insets.bottom, Spacing.three) },
             ]}
           >
             {liked ? (
-              <View style={styles.likedBar}>
+              <Card style={styles.likedBar} elevated>
                 <View
                   style={[
                     styles.likedIcon,
@@ -355,9 +302,9 @@ export default function CandidateProfileScreen() {
                   <Ionicons name="heart" size={22} color={theme.brand} />
                 </View>
                 <View style={styles.likedCopy}>
-                  <ThemedText style={styles.likedTitle}>Like sent</ThemedText>
+                  <ThemedText style={TextStyles.name}>Like sent</ThemedText>
                   <ThemedText
-                    type="small"
+                    style={TextStyles.caption}
                     themeColor="textSecondary"
                     numberOfLines={1}
                   >
@@ -371,26 +318,23 @@ export default function CandidateProfileScreen() {
                   accessibilityLabel="Cancel like"
                   style={({ pressed }) => [
                     styles.cancelButton,
-                    { borderColor: theme.border },
+                    { borderColor: theme.borderDefault },
                     (pressed || acting) && { opacity: 0.55 },
                   ]}
                 >
                   {acting ? (
                     <ActivityIndicator size="small" color={theme.brand} />
                   ) : (
-                    <ThemedText
-                      style={[styles.cancelText, { color: theme.brand }]}
-                    >
+                    <ThemedText style={TextStyles.buttonSmall} themeColor="textBrand">
                       Undo
                     </ThemedText>
                   )}
                 </Pressable>
-              </View>
+              </Card>
             ) : (
               <View style={styles.decisionRow}>
                 <DecisionButton
                   icon="close"
-                  label="Pass"
                   accessibilityLabel="Pass"
                   variant="pass"
                   disabled={acting}
@@ -398,8 +342,7 @@ export default function CandidateProfileScreen() {
                   onPress={() => void swipe("PASS")}
                 />
                 <DecisionButton
-                  icon="heart"
-                  label="Like"
+                  icon="heart-outline"
                   accessibilityLabel="Like"
                   variant="like"
                   disabled={acting}
@@ -440,7 +383,7 @@ export default function CandidateProfileScreen() {
           onDismiss={safeBackOrHome}
         />
       </SafeAreaView>
-    </ThemedView>
+    </View>
   );
 }
 
@@ -460,92 +403,69 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  content: { paddingBottom: 132, flexGrow: 1 },
-  profileContent: { padding: Spacing.three, gap: Spacing.three },
-  floatingHeader: {
-    position: "absolute",
-    left: Spacing.three,
-    right: Spacing.three,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+  content: {
+    flexGrow: 1,
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.three,
+    paddingBottom: Spacing.four,
   },
-  floatingButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: blackAlpha(0.48),
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: whiteAlpha(0.24),
-  },
+  contentWithBar: { paddingBottom: 132 },
   safetyLink: {
-    minHeight: 68,
-    borderRadius: BorderRadius.xl,
-    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.three,
     padding: Spacing.three,
   },
+  safetyIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: BorderRadius.md - 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   safetyLinkCopy: { flex: 1, gap: 2 },
-  safetyLinkTitle: { fontSize: 14, fontWeight: "700" },
-  errorText: { textAlign: "center", lineHeight: 20 },
+  errorText: { textAlign: "center" },
   decisionBar: {
     position: "absolute",
     left: 0,
     right: 0,
     bottom: 0,
-    borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.three,
-    paddingBottom: Spacing.three,
   },
   decisionRow: {
     flexDirection: "row",
-    gap: Spacing.two,
-    maxWidth: 520,
-    width: "100%",
-    alignSelf: "center",
-  },
-  decisionButton: {
-    minHeight: 56,
-    borderRadius: BorderRadius.lg,
-    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
+    gap: Spacing.four,
   },
-  passButton: { flex: 0.9, borderWidth: 1 },
-  likeButton: { flex: 1.1 },
-  decisionText: { fontSize: 16, fontWeight: "800" },
+  decisionButton: { alignItems: "center", justifyContent: "center" },
   likedBar: {
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.three,
-    minHeight: 56,
+    padding: Spacing.three,
+    maxWidth: 520,
+    width: "100%",
+    alignSelf: "center",
   },
   likedIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
   },
   likedCopy: { flex: 1, gap: 2 },
-  likedTitle: { fontSize: 15, fontWeight: "800" },
   cancelButton: {
     minWidth: 66,
-    minHeight: 42,
+    minHeight: 40,
     borderRadius: BorderRadius.full,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 12,
   },
-  cancelText: { fontSize: 14, fontWeight: "800" },
   blockedState: {
     flex: 1,
     alignItems: "center",

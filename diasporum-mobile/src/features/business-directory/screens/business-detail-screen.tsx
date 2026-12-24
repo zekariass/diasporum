@@ -1,10 +1,11 @@
 /**
- * BusinessDetailScreen — four-tab business profile: edge-to-edge cover
- * gallery with floating back / more controls, overlapping identity panel
- * (logo, sponsored badge, name + verification, rating, opening status), one
- * row of action tiles (Call / Message / Directions / Save / Share), then
- * Overview / Locations / Reviews / Photos. Overview carries the description,
- * address, hours and every contact row.
+ * BusinessDetailScreen — four-tab business profile: a rounded, inset cover
+ * gallery with floating back / share / save / more controls, the identity row
+ * (logo tile, sponsored badge, name + verification, rating, opening status),
+ * one row of action tiles (Call / Directions / Message / Website), then
+ * Overview / Locations / Reviews / Photos. Overview carries the About card and
+ * an info card with the address, hours and every contact row. A bottom bar
+ * holds the main next step: writing a review, or managing for managers.
  *
  * Missing model capabilities: category "services" pills (no field exists), a
  * booking flow (no Book tile) and per-branch distances (listing-level
@@ -27,16 +28,19 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
-import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
+import { Card } from "@/shared/components/concept-kit";
+import { PrimaryButton } from "@/shared/components/primary-button";
 import { ActionSheet } from "@/shared/components/social/action-sheet";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { BorderRadius, Elevation, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { BusinessBranchCard } from "../components/business-branch-card";
 import { BusinessDetailCover } from "../components/business-detail-cover";
 import { BusinessPhotoGrid } from "../components/business-photo-grid";
 import { BusinessImage } from "../components/business-image";
 import { HoursRow, OpenStatusLine, WeeklyHours } from "../components/business-hours";
+import { InfoDivider, InfoRow } from "../components/business-info-row";
 import { BusinessRatingSummary } from "../components/business-rating-summary";
 import { BusinessReviews } from "../components/business-reviews";
 import {
@@ -46,7 +50,6 @@ import {
   Notice,
   SectionTitle,
   SkeletonCards,
-  cardShadow,
   type Feedback,
 } from "../components/directory-ui";
 import { ReportSheet } from "../components/report-form";
@@ -60,12 +63,10 @@ import {
   plural,
   telUrl,
 } from "../utils/directory-format";
-import { StaticColors } from '@/constants/theme';
 
 type Tab = "overview" | "branches" | "reviews" | "photos";
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
-const GUTTER = Spacing.two;
 
 export default function BusinessDetailScreen() {
   const router = useRouter();
@@ -148,20 +149,20 @@ export default function BusinessDetailScreen() {
 
   if (loading && !detail) {
     return (
-      <ThemedView style={styles.root}>
+      <View style={[styles.root, { backgroundColor: theme.surface }]}>
         <SafeAreaView style={styles.root} edges={["top"]}>
           <DirectoryHeader title="Business" />
           <View style={styles.padded}>
             <SkeletonCards count={3} label="Loading business" />
           </View>
         </SafeAreaView>
-      </ThemedView>
+      </View>
     );
   }
 
   if (!detail) {
     return (
-      <ThemedView style={styles.root}>
+      <View style={[styles.root, { backgroundColor: theme.surface }]}>
         <SafeAreaView style={styles.root} edges={["top"]}>
           <DirectoryHeader title="Business" />
           <ErrorView
@@ -174,7 +175,7 @@ export default function BusinessDetailScreen() {
             }}
           />
         </SafeAreaView>
-      </ThemedView>
+      </View>
     );
   }
 
@@ -248,9 +249,61 @@ export default function BusinessDetailScreen() {
     { key: "photos", label: "Photos" },
   ];
 
+  // The Reviews tab offers writing a review itself.
+  const showBottomBar = business.canManage || (published && tab !== "reviews");
+  const infoRows: React.ReactNode[] = [
+    branch && branchAddress ? (
+      <InfoRow
+        key="address"
+        icon="location-outline"
+        label={branchAddress}
+        detail={distance ? `${distance} from you` : null}
+        accessibilityLabel={`${branchAddress}. Get directions`}
+        onPress={directions}
+      />
+    ) : null,
+    branch ? (
+      <HoursRow
+        key="hours"
+        branch={branch}
+        expanded={hoursExpanded}
+        onToggle={() => setHoursExpanded((value) => !value)}
+      />
+    ) : null,
+    branchPhone ? (
+      <InfoRow
+        key="phone"
+        icon="call-outline"
+        label={branchPhone}
+        accessibilityLabel={`Call ${branchPhone}`}
+        onPress={() => open(telUrl(branchPhone), "the phone app")}
+      />
+    ) : null,
+    business.email ? (
+      <InfoRow
+        key="email"
+        icon="mail-outline"
+        label={business.email}
+        accessibilityLabel={`Email ${business.email}`}
+        onPress={() => open(`mailto:${business.email}`, "your email app")}
+      />
+    ) : null,
+    website && websiteLabel ? (
+      <InfoRow
+        key="website"
+        icon="globe-outline"
+        label={websiteLabel}
+        brand
+        trailing="open-outline"
+        accessibilityLabel={`Open ${websiteLabel}`}
+        onPress={() => open(website, "the website")}
+      />
+    ) : null,
+  ].filter(Boolean);
+
   return (
-    <ThemedView style={styles.root}>
-      <StatusBar style="light" />
+    <View style={[styles.root, { backgroundColor: theme.surface }]}>
+      <StatusBar style="auto" />
       <SafeAreaView style={styles.root} edges={["bottom"]}>
         <ScrollView
           showsVerticalScrollIndicator={false}
@@ -269,17 +322,19 @@ export default function BusinessDetailScreen() {
             name={business.name}
             coverMediaId={business.coverMediaId}
             media={media}
+            saved={business.saved}
+            saveBusy={busy === "save"}
+            onToggleSave={toggleSave}
+            onShare={shareBusiness}
             onMore={() => setMenuOpen(true)}
           />
 
-          {/* White panel overlapping the cover bottom. */}
-          <View style={[styles.panel, { backgroundColor: theme.background }]}>
-            <View style={styles.identity}>
+          <View style={styles.identity}>
+            <View style={styles.identityRow}>
               <View
                 style={[
                   styles.logo,
-                  { borderColor: theme.border, backgroundColor: theme.backgroundElement },
-                  cardShadow,
+                  { borderColor: theme.borderSubtle, backgroundColor: theme.surfaceRaised },
                 ]}
               >
                 <BusinessImage
@@ -292,15 +347,12 @@ export default function BusinessDetailScreen() {
               </View>
               <View style={styles.identityCopy}>
                 {business.sponsored ? (
-                  <View style={[styles.sponsored, { backgroundColor: theme.warningSurface }]}>
-                    <Ionicons name="ribbon" size={11} color={theme.warning} />
-                    <ThemedText style={[styles.sponsoredText, { color: theme.warning }]}>
-                      Sponsored
-                    </ThemedText>
-                  </View>
+                  <ThemedText style={TextStyles.badge} themeColor="warning">
+                    SPONSORED
+                  </ThemedText>
                 ) : null}
                 <View style={styles.nameRow}>
-                  <ThemedText style={styles.name} accessibilityRole="header">
+                  <ThemedText style={[TextStyles.title, styles.shrink]} accessibilityRole="header">
                     {business.name}
                   </ThemedText>
                   {verified ? (
@@ -312,108 +364,97 @@ export default function BusinessDetailScreen() {
                     />
                   ) : null}
                 </View>
+                <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
+                  {business.category?.name ?? "Uncategorised"}
+                  {business.businessAccountName ? ` · ${business.businessAccountName}` : ""}
+                </ThemedText>
+                {hasReviews || distance ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="See ratings and reviews"
+                    onPress={() => setTab("reviews")}
+                    style={({ pressed }) => [styles.metaRow, pressed && styles.pressed]}
+                  >
+                    {hasReviews ? (
+                      <>
+                        <Ionicons name="star-outline" size={14} color={theme.warning} />
+                        <ThemedText style={TextStyles.labelSmall}>
+                          {Number(business.averageRating ?? 0).toFixed(1)}
+                        </ThemedText>
+                        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                          {plural(reviewCount, "review")}
+                        </ThemedText>
+                      </>
+                    ) : null}
+                    {hasReviews && distance ? (
+                      <ThemedText style={TextStyles.caption} themeColor="textMuted">·</ThemedText>
+                    ) : null}
+                    {distance ? (
+                      <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                        {distance}
+                      </ThemedText>
+                    ) : null}
+                  </Pressable>
+                ) : null}
+                {branch ? (
+                  <OpenStatusLine
+                    branch={branch}
+                    expanded={statusExpanded}
+                    onToggle={() => setStatusExpanded((value) => !value)}
+                  />
+                ) : null}
               </View>
             </View>
-
-            <ThemedText style={styles.categories} themeColor="textSecondary">
-              {business.category?.name ?? "Uncategorised"}
-              {business.businessAccountName ? ` · ${business.businessAccountName}` : ""}
-            </ThemedText>
-
-            {hasReviews || distance ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="See ratings and reviews"
-                onPress={() => setTab("reviews")}
-                style={({ pressed }) => [styles.metaRow, pressed && styles.pressed]}
-              >
-                {hasReviews ? (
-                  <>
-                    <Ionicons name="star" size={14} color={theme.warning} />
-                    <ThemedText style={styles.metaText}>
-                      {Number(business.averageRating ?? 0).toFixed(1)} ({plural(reviewCount, "review")})
-                    </ThemedText>
-                  </>
-                ) : null}
-                {hasReviews && distance ? (
-                  <ThemedText style={styles.metaSep} themeColor="textMuted">·</ThemedText>
-                ) : null}
-                {distance ? (
-                  <>
-                    <Ionicons name="location-outline" size={14} color={theme.textSecondary} />
-                    <ThemedText style={styles.metaText} themeColor="textSecondary">
-                      {distance}
-                    </ThemedText>
-                  </>
-                ) : null}
-              </Pressable>
-            ) : null}
-
-            {branch ? (
-              <>
-                <OpenStatusLine
-                  branch={branch}
-                  expanded={statusExpanded}
-                  onToggle={() => setStatusExpanded((value) => !value)}
-                />
-                {statusExpanded ? <WeeklyHours branch={branch} /> : null}
-              </>
-            ) : null}
+            {branch && statusExpanded ? <WeeklyHours branch={branch} /> : null}
           </View>
 
           <View style={styles.actionsRow}>
             {branchPhone ? (
               <ActionTile icon="call-outline" label="Call" onPress={() => open(telUrl(branchPhone), "the phone app")} />
             ) : null}
-            <ActionTile icon="chatbubble-ellipses-outline" label="Message" busy={busy === "contact"} onPress={contact} />
             {branch ? (
               <ActionTile icon="navigate-outline" label="Directions" onPress={directions} />
             ) : null}
-            <ActionTile
-              icon={business.saved ? "bookmark" : "bookmark-outline"}
-              label={business.saved ? "Saved" : "Save"}
-              accessibilityLabel={business.saved ? `Unsave ${business.name}` : `Save ${business.name}`}
-              active={business.saved}
-              busy={busy === "save"}
-              onPress={toggleSave}
-            />
-            <ActionTile icon="share-social-outline" label="Share" onPress={shareBusiness} />
+            <ActionTile icon="chatbubble-outline" label="Message" busy={busy === "contact"} onPress={contact} />
+            {website ? (
+              <ActionTile
+                icon="link-outline"
+                label="Website"
+                accessibilityLabel={`Website, ${websiteLabel}`}
+                onPress={() => open(website, "the website")}
+              />
+            ) : null}
           </View>
 
-          {/* Sticky tab bar. */}
-          <View style={[styles.tabBar, { backgroundColor: theme.background, borderBottomColor: theme.border }]}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <View style={styles.tabRow}>
-                {TABS.map((item) => {
-                  const active = tab === item.key;
-                  return (
-                    <Pressable
-                      key={item.key}
-                      accessibilityRole="tab"
-                      accessibilityLabel={`${item.label} tab`}
-                      accessibilityState={{ selected: active }}
-                      onPress={() => setTab(item.key)}
-                      style={styles.tab}
+          {/* Sticky tab track. */}
+          <View style={[styles.tabBar, { backgroundColor: theme.surface }]}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={[styles.tabTrack, { backgroundColor: theme.selected }]}
+              contentContainerStyle={styles.tabRow}
+            >
+              {TABS.map((item) => {
+                const active = tab === item.key;
+                return (
+                  <Pressable
+                    key={item.key}
+                    accessibilityRole="tab"
+                    accessibilityLabel={`${item.label} tab`}
+                    accessibilityState={{ selected: active }}
+                    onPress={() => setTab(item.key)}
+                    style={[styles.tab, active && [{ backgroundColor: theme.surfaceRaised }, Elevation[1]]]}
+                  >
+                    <ThemedText
+                      style={TextStyles.labelSmall}
+                      themeColor={active ? "textPrimary" : "textSecondary"}
+                      numberOfLines={1}
                     >
-                      <ThemedText
-                        style={[
-                          styles.tabLabel,
-                          { color: active ? theme.brand : theme.text },
-                          active && styles.tabLabelActive,
-                        ]}
-                      >
-                        {item.label}
-                      </ThemedText>
-                      <View
-                        style={[
-                          styles.tabUnderline,
-                          { backgroundColor: active ? theme.brand : "transparent" },
-                        ]}
-                      />
-                    </Pressable>
-                  );
-                })}
-              </View>
+                      {item.label}
+                    </ThemedText>
+                  </Pressable>
+                );
+              })}
             </ScrollView>
           </View>
 
@@ -433,11 +474,15 @@ export default function BusinessDetailScreen() {
 
             {tab === "overview" ? (
               <View style={styles.tabBody}>
-                <View>
-                  <ThemedText style={styles.heading} accessibilityRole="header">About</ThemedText>
+                <Card style={styles.cardPadded}>
+                  <ThemedText style={TextStyles.headline} accessibilityRole="header">About</ThemedText>
                   {business.description ? (
                     <>
-                      <ThemedText style={styles.body} numberOfLines={aboutExpanded ? undefined : 3}>
+                      <ThemedText
+                        style={TextStyles.secondary}
+                        themeColor="textSecondary"
+                        numberOfLines={aboutExpanded ? undefined : 4}
+                      >
                         {business.description}
                       </ThemedText>
                       {business.description.length > 160 ? (
@@ -448,84 +493,28 @@ export default function BusinessDetailScreen() {
                           hitSlop={6}
                           style={({ pressed }) => pressed && styles.pressed}
                         >
-                          <ThemedText style={[styles.readMore, { color: theme.brand }]}>
+                          <ThemedText style={TextStyles.labelSmall} themeColor="textBrand">
                             {aboutExpanded ? "Show less" : "Read more"}
                           </ThemedText>
                         </Pressable>
                       ) : null}
                     </>
                   ) : (
-                    <ThemedText type="small" themeColor="textSecondary">
+                    <ThemedText style={TextStyles.caption} themeColor="textSecondary">
                       No description yet.
                     </ThemedText>
                   )}
-                </View>
+                </Card>
 
-                {branch && branchAddress ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`${branchAddress}. Get directions`}
-                    onPress={directions}
-                    style={({ pressed }) => [styles.infoRow, pressed && { backgroundColor: theme.backgroundElement }]}
-                  >
-                    <Ionicons name="location-outline" size={20} color={theme.brand} style={styles.infoLeading} />
-                    <View style={styles.infoCopy}>
-                      <ThemedText style={styles.infoLabel} numberOfLines={2}>{branchAddress}</ThemedText>
-                      {distance ? (
-                        <ThemedText type="small" themeColor="textSecondary">{`${distance} from you`}</ThemedText>
-                      ) : null}
-                    </View>
-                    <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
-                  </Pressable>
-                ) : null}
-
-                {branch ? (
-                  <HoursRow
-                    branch={branch}
-                    expanded={hoursExpanded}
-                    onToggle={() => setHoursExpanded((value) => !value)}
-                  />
-                ) : null}
-
-                {branchPhone ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Call ${branchPhone}`}
-                    onPress={() => open(telUrl(branchPhone), "the phone app")}
-                    style={({ pressed }) => [styles.infoRow, pressed && { backgroundColor: theme.backgroundElement }]}
-                  >
-                    <Ionicons name="call-outline" size={20} color={theme.brand} style={styles.infoLeading} />
-                    <ThemedText style={styles.infoLabel}>{branchPhone}</ThemedText>
-                    <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
-                  </Pressable>
-                ) : null}
-
-                {business.email ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Email ${business.email}`}
-                    onPress={() => open(`mailto:${business.email}`, "your email app")}
-                    style={({ pressed }) => [styles.infoRow, pressed && { backgroundColor: theme.backgroundElement }]}
-                  >
-                    <Ionicons name="mail-outline" size={20} color={theme.brand} style={styles.infoLeading} />
-                    <ThemedText style={styles.infoLabel} numberOfLines={1}>{business.email}</ThemedText>
-                    <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
-                  </Pressable>
-                ) : null}
-
-                {website ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Open ${websiteLabel}`}
-                    onPress={() => open(website, "the website")}
-                    style={({ pressed }) => [styles.infoRow, pressed && { backgroundColor: theme.backgroundElement }]}
-                  >
-                    <Ionicons name="globe-outline" size={20} color={theme.brand} style={styles.infoLeading} />
-                    <ThemedText style={[styles.infoLabel, { color: theme.brand }]} numberOfLines={1}>
-                      {websiteLabel}
-                    </ThemedText>
-                    <Ionicons name="open-outline" size={16} color={theme.brand} />
-                  </Pressable>
+                {infoRows.length > 0 ? (
+                  <Card>
+                    {infoRows.map((row, index) => (
+                      <React.Fragment key={index}>
+                        {index > 0 ? <InfoDivider /> : null}
+                        {row}
+                      </React.Fragment>
+                    ))}
+                  </Card>
                 ) : null}
 
                 <View>
@@ -534,23 +523,10 @@ export default function BusinessDetailScreen() {
                     actionLabel={hasReviews ? `See all (${reviewCount})` : undefined}
                     onAction={() => setTab("reviews")}
                   />
-                  <BusinessRatingSummary businessId={businessId} refreshKey={reviewsKey} />
+                  <Card style={styles.cardPadded}>
+                    <BusinessRatingSummary businessId={businessId} refreshKey={reviewsKey} />
+                  </Card>
                 </View>
-                {published && !business.canManage ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Write a review"
-                    onPress={writeReview}
-                    style={({ pressed }) => [
-                      styles.reviewButton,
-                      { backgroundColor: theme.brand },
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Ionicons name="create-outline" size={17} color={StaticColors.white} />
-                    <ThemedText style={styles.reviewButtonText}>Write a Review</ThemedText>
-                  </Pressable>
-                ) : null}
               </View>
             ) : null}
 
@@ -583,7 +559,9 @@ export default function BusinessDetailScreen() {
 
             {tab === "reviews" ? (
               <View style={styles.tabBody}>
-                <BusinessRatingSummary businessId={businessId} refreshKey={reviewsKey} />
+                <Card style={styles.cardPadded}>
+                  <BusinessRatingSummary businessId={businessId} refreshKey={reviewsKey} />
+                </Card>
                 <BusinessReviews
                   businessId={businessId}
                   canManage={business.canManage}
@@ -618,6 +596,19 @@ export default function BusinessDetailScreen() {
             ) : null}
           </View>
         </ScrollView>
+
+        {showBottomBar ? (
+          <View style={[styles.bottomBar, { backgroundColor: theme.surfaceRaised, borderTopColor: theme.borderSubtle }]}>
+            {business.canManage ? (
+              <PrimaryButton
+                label="Manage business"
+                onPress={() => router.push(`/(app)/businesses/${businessId}/manage` as never)}
+              />
+            ) : (
+              <PrimaryButton label="Write a review" onPress={writeReview} />
+            )}
+          </View>
+        ) : null}
       </SafeAreaView>
 
       <ActionSheet
@@ -673,7 +664,7 @@ export default function BusinessDetailScreen() {
           }
         }}
       />
-    </ThemedView>
+    </View>
   );
 }
 
@@ -682,14 +673,12 @@ function ActionTile({
   label,
   onPress,
   busy = false,
-  active = false,
   accessibilityLabel,
 }: {
   icon: IconName;
   label: string;
   onPress: () => void;
   busy?: boolean;
-  active?: boolean;
   accessibilityLabel?: string;
 }) {
   const theme = useTheme();
@@ -697,21 +686,17 @@ function ActionTile({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ busy, selected: active }}
+      accessibilityState={{ busy }}
       disabled={busy}
       onPress={onPress}
       style={({ pressed }) => [
         styles.actionTile,
-        {
-          backgroundColor: active ? theme.brandSubtle : theme.elevated,
-          borderColor: active ? theme.brand : theme.border,
-        },
-        cardShadow,
+        { backgroundColor: theme.surfaceRaised, borderColor: theme.borderSubtle },
         (pressed || busy) && styles.pressed,
       ]}
     >
-      <Ionicons name={icon} size={21} color={theme.brand} />
-      <ThemedText style={styles.actionLabel} numberOfLines={1}>
+      <Ionicons name={icon} size={22} color={theme.textBrand} />
+      <ThemedText style={TextStyles.labelSmall} numberOfLines={1}>
         {label}
       </ThemedText>
     </Pressable>
@@ -721,86 +706,55 @@ function ActionTile({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   padded: { padding: Spacing.three },
-  panel: {
-    marginTop: -26,
-    borderTopLeftRadius: BorderRadius.xl,
-    borderTopRightRadius: BorderRadius.xl,
-    paddingHorizontal: GUTTER + Spacing.three,
-    paddingTop: Spacing.three,
-    paddingBottom: Spacing.two,
-    gap: 6,
-  },
-  identity: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.three },
+  pressed: { opacity: 0.7 },
+  shrink: { flexShrink: 1 },
+  identity: { paddingHorizontal: Spacing.three, paddingTop: Spacing.three, gap: Spacing.two },
+  identityRow: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.three },
   logo: {
-    width: 72,
-    height: 84,
-    borderRadius: BorderRadius.md,
-    borderWidth: 1,
+    width: 64,
+    height: 64,
+    borderRadius: BorderRadius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
   },
   logoImage: { width: "100%", height: "100%" },
   identityCopy: { flex: 1, gap: 2 },
-  sponsored: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    alignSelf: "flex-start",
-    borderRadius: BorderRadius.sm,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  sponsoredText: { fontSize: 10, lineHeight: 14, fontWeight: "800" },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
-  name: { fontSize: 20, lineHeight: 26, fontWeight: "800", flexShrink: 1 },
-  categories: { fontSize: 13, lineHeight: 18 },
-  metaRow: { flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start" },
-  metaText: { fontSize: 13, lineHeight: 18, fontWeight: "600" },
-  metaSep: { fontSize: 13, lineHeight: 18 },
-  pressed: { opacity: 0.7 },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start" },
   actionsRow: {
     flexDirection: "row",
     gap: Spacing.two,
-    paddingHorizontal: GUTTER + Spacing.three,
-    paddingVertical: Spacing.two + 2,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.three,
   },
   actionTile: {
     flex: 1,
-    minHeight: 64,
+    minHeight: 68,
     alignItems: "center",
     justifyContent: "center",
-    gap: 5,
-    borderWidth: 1,
-    borderRadius: BorderRadius.md,
+    gap: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: BorderRadius.lg,
     paddingVertical: 12,
   },
-  actionLabel: { fontSize: 11, lineHeight: 14, fontWeight: "600" },
-  tabBar: { borderBottomWidth: StyleSheet.hairlineWidth },
-  tabRow: { flexDirection: "row", paddingHorizontal: GUTTER + Spacing.three, gap: Spacing.four },
-  tab: { alignItems: "center", justifyContent: "flex-end", minHeight: 44, paddingTop: Spacing.two },
-  tabLabel: { fontSize: 14, lineHeight: 20, fontWeight: "600" },
-  tabLabelActive: { fontWeight: "800" },
-  tabUnderline: { height: 3, borderRadius: 2, marginTop: 5, alignSelf: "stretch" },
-  tabContent: { paddingHorizontal: GUTTER + Spacing.three, paddingTop: Spacing.three, paddingBottom: Spacing.six, gap: Spacing.three },
-  tabBody: { gap: Spacing.four },
-  heading: { fontSize: 17, lineHeight: 23, fontWeight: "800", marginBottom: Spacing.two },
-  body: { fontSize: 14, lineHeight: 21 },
-  readMore: { fontSize: 13, lineHeight: 18, fontWeight: "700", marginTop: 3 },
-  infoRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    minHeight: 48,
-    borderRadius: BorderRadius.md,
-  },
-  infoLeading: { marginRight: Spacing.three },
-  infoCopy: { flex: 1, gap: 1 },
-  infoLabel: { flex: 1, fontSize: 14, lineHeight: 19, fontWeight: "600" },
-  reviewButton: {
-    flexDirection: "row",
+  tabBar: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
+  tabTrack: { flexGrow: 0, borderRadius: BorderRadius.full },
+  tabRow: { flexGrow: 1, padding: 4, gap: 2 },
+  tab: {
+    flexGrow: 1,
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    borderRadius: BorderRadius.md,
-    paddingVertical: 14,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: BorderRadius.full,
   },
-  reviewButtonText: { color: StaticColors.white, fontSize: 15, fontWeight: "800" },
+  tabContent: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.six, gap: Spacing.three },
+  tabBody: { gap: Spacing.three },
+  cardPadded: { padding: Spacing.three, gap: Spacing.two },
+  bottomBar: {
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.three,
+    paddingBottom: Spacing.three,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
 });

@@ -1,6 +1,7 @@
 /**
- * Auth / onboarding text field — label above a filled box, focus ring in the
- * brand colour, optional password visibility toggle.
+ * Auth / onboarding text field — label above the box, focus ring in the brand
+ * colour, optional password visibility toggle. On the auth backdrop the box is
+ * a raised tile with a thicker focus ring; elsewhere it is filled.
  */
 
 import React, { forwardRef, useCallback, useRef, useState } from 'react';
@@ -15,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
+import { useOnAuthBackdrop } from '@/features/authentication/components/auth-screen';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 
 /** Imperative handle of the underlying TextInput (focus/blur). */
@@ -35,7 +37,9 @@ export const AuthField = forwardRef<AuthFieldHandle, AuthFieldProps>(function Au
   const theme = useTheme();
   const [focused, setFocused] = useState(false);
   const [visible, setVisible] = useState(false);
+  const raised = useOnAuthBackdrop();
   const borderColor = error ? theme.error : focused ? theme.brand : theme.border;
+  const ring = raised && (focused || Boolean(error));
 
   // The bordered row is larger than the TextInput's own touch area (icon,
   // padding, vertical centering). Tapping anywhere in it should focus the
@@ -64,7 +68,8 @@ export const AuthField = forwardRef<AuthFieldHandle, AuthFieldProps>(function Au
         onPress={() => innerRef.current?.focus()}
         style={[
           styles.field,
-          { borderColor, backgroundColor: theme.surface },
+          { borderColor, backgroundColor: raised ? theme.surfaceRaised : theme.surface },
+          ring && styles.ring,
         ]}>
         <TextInput
           ref={setRefs}
@@ -119,6 +124,8 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.md,
     paddingHorizontal: Spacing.three,
   },
+  // Thicker border, padding trimmed to match so the text does not shift.
+  ring: { borderWidth: 1.5, paddingHorizontal: Spacing.three - 0.5 },
   input: { flex: 1, fontSize: 15, paddingVertical: Spacing.three - 2 },
   message: { fontSize: 12, lineHeight: 16, marginLeft: 2 },
 });

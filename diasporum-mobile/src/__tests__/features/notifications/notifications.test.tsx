@@ -195,7 +195,7 @@ describe("NotificationsScreen", () => {
     mockClient.post.mockRejectedValue(new ApiError({ code: "SERVER_ERROR", httpStatus: 500 }));
     await mount();
     await screen.findAllByText("New follower");
-    await fireEvent.press(screen.getByText("Mark all read"));
+    await fireEvent.press(screen.getByLabelText("Mark all notifications as read"));
     expect(mockClient.post).toHaveBeenCalledWith("/api/v1/notifications/read-all", {}, { authenticated: true });
     await waitFor(() => expect(screen.getAllByTestId("unread-dot")).toHaveLength(2));
   });
@@ -204,7 +204,7 @@ describe("NotificationsScreen", () => {
     mockClient.get.mockResolvedValue({ items: [], nextCursor: null });
     await mount();
     expect(await screen.findByText("You're all caught up")).toBeTruthy();
-    expect(screen.queryByText("Mark all read")).toBeNull();
+    expect(screen.queryByLabelText("Mark all notifications as read")).toBeNull();
   });
 
   it("shows an error with retry", async () => {
@@ -216,11 +216,11 @@ describe("NotificationsScreen", () => {
     expect(await screen.findByText("New follower")).toBeTruthy();
   });
 
-  it("has a back chevron but no hamburger in the header", async () => {
+  it("has a round back button but no hamburger in the header", async () => {
     mockClient.get.mockResolvedValue({ items: [n("1")], nextCursor: null });
     await mount();
     await screen.findByText("New follower");
-    expect(screen.getByLabelText("Go back")).toBeTruthy();
+    expect(screen.getByLabelText("Back")).toBeTruthy();
     expect(screen.queryByLabelText("Open navigation menu")).toBeNull();
   });
 
@@ -234,8 +234,8 @@ describe("NotificationsScreen", () => {
       nextCursor: null,
     });
     await mount();
-    expect(await screen.findByText("Today")).toBeTruthy();
-    expect(screen.getByText("Earlier")).toBeTruthy();
+    expect(await screen.findByText("TODAY")).toBeTruthy();
+    expect(screen.getByText("EARLIER")).toBeTruthy();
   });
 
   it("filters to unread on the server and shows the unread empty state", async () => {
@@ -271,10 +271,10 @@ describe("NotificationsScreen", () => {
     await waitFor(() => expect(screen.queryAllByTestId("unread-dot")).toHaveLength(0));
   });
 
-  it("hides Mark all read once nothing is unread", async () => {
+  it("hides the mark-all-read button once nothing is unread", async () => {
     mockClient.get.mockResolvedValue({ items: [n("1", { read: true })], nextCursor: null });
     await mount();
     await screen.findByText("New follower");
-    expect(screen.queryByText("Mark all read")).toBeNull();
+    expect(screen.queryByLabelText("Mark all notifications as read")).toBeNull();
   });
 });

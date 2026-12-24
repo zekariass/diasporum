@@ -1,10 +1,10 @@
 /**
- * Create account — email and password with a live requirement checklist. The
- * address has to be verified before the account can sign in; the name is asked
- * once, in onboarding. Google and Apple sign-up live on the welcome screen.
+ * Create account — email and password with a live requirement checklist, or
+ * Google / Apple (iOS). The address has to be verified before the account can
+ * sign in; the name is asked once, in onboarding.
  */
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
@@ -19,20 +19,31 @@ import {
   ErrorBanner,
 } from '@/features/authentication/components/auth-screen';
 import { PasswordChecklist } from '@/features/authentication/components/password-checklist';
+import {
+  OrDivider,
+  SocialAuthButtons,
+} from '@/features/authentication/components/social-auth-buttons';
 import { useAuthFlow } from '@/features/authentication/hooks/use-auth-flow';
+import { isAppleSignInAvailable } from '@/features/authentication/services/provider-signin';
 import {
   isPasswordAcceptable,
   isValidEmail,
 } from '@/features/authentication/utils/password-rules';
 import { safeBack } from '@/core/navigation/safe-back';
+import { Spacing } from '@/shared/theme/spacing';
 
 export default function RegisterScreen() {
   const router = useRouter();
-  const { state, register, clearError } = useAuthFlow();
+  const { state, register, loginWithGoogle, loginWithApple, clearError } = useAuthFlow();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [touched, setTouched] = useState(false);
+  const [appleAvailable, setAppleAvailable] = useState(false);
   const passwordRef = useRef<AuthFieldHandle>(null);
+
+  useEffect(() => {
+    void isAppleSignInAvailable().then(setAppleAvailable);
+  }, []);
 
   const errors = {
     email: !isValidEmail(email) ? 'Enter a valid email address.' : null,
@@ -60,9 +71,9 @@ export default function RegisterScreen() {
 
       {state.error ? <ErrorBanner message={state.error} onDismiss={clearError} /> : null}
 
-      <View style={authStyles.form}>
+      <View style={styles.form}>
         <AuthField
-          label="Email address"
+          label="Email"
           value={email}
           onChangeText={setEmail}
           autoCapitalize="none"
@@ -93,24 +104,39 @@ export default function RegisterScreen() {
           disabled={state.isLoading}
           style={authStyles.cta}
         />
+      </View>
+
+      <OrDivider />
+
+      <SocialAuthButtons
+        compact
+        appleAvailable={appleAvailable}
+        onApple={() => void loginWithApple()}
+        onGoogle={() => void loginWithGoogle()}
+        disabled={state.isLoading}
+      />
+
+      <View style={styles.footer}>
+        <AuthFooterLink
+          prompt="Already have an account?"
+          action="Log in"
+          onPress={() => router.replace('/(auth)/login' as never)}
+        />
         <ThemedText style={styles.legal} themeColor="textTertiary">
-          By creating an account you agree to our{' '}
+          By continuing you agree to our{' '}
           <ThemedText style={styles.legalName} themeColor="textSecondary">Terms of Service</ThemedText>
           {' '}and{' '}
           <ThemedText style={styles.legalName} themeColor="textSecondary">Privacy Policy</ThemedText>.
         </ThemedText>
       </View>
-
-      <AuthFooterLink
-        prompt="Already have an account?"
-        action="Log in"
-        onPress={() => router.replace('/(auth)/login' as never)}
-      />
     </AuthScreen>
   );
 }
 
 const styles = StyleSheet.create({
+  form: { gap: Spacing.three },
+  // Log-in link and legal line sit together at the bottom of the screen.
+  footer: { marginTop: 'auto', gap: Spacing.two },
   legal: { fontSize: 12, lineHeight: 18, textAlign: 'center' },
   legalName: { fontSize: 12, lineHeight: 18, fontWeight: '600' },
 });

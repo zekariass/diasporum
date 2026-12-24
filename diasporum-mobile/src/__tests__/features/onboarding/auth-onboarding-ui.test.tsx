@@ -117,14 +117,25 @@ describe("Welcome", () => {
 
 describe("Register", () => {
   async function fill(email: string, password: string) {
-    await fireEvent.changeText(screen.getByLabelText("Email address"), email);
+    await fireEvent.changeText(screen.getByLabelText("Email"), email);
     await fireEvent.changeText(screen.getByLabelText("Password"), password);
   }
 
-  it("asks only for an email and a password", async () => {
+  it("asks only for an email and a password, or a provider", async () => {
     await wrap(<RegisterScreen />);
+    // The name is asked once, in onboarding.
     expect(screen.queryByLabelText("Full name")).toBeNull();
-    expect(screen.queryByLabelText("Continue with Google")).toBeNull();
+    expect(screen.getByText(/By continuing you agree/)).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Continue with Google"));
+    expect(mockFlow.loginWithGoogle).toHaveBeenCalled();
+    await fireEvent.press(screen.getByLabelText("Already have an account? Log in"));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/(auth)/login");
+  });
+
+  it("goes back to welcome when there is no history", async () => {
+    await wrap(<RegisterScreen />);
+    await fireEvent.press(screen.getByLabelText("Go back"));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/(auth)/welcome");
   });
 
   it("blocks weak passwords and shows the checklist state", async () => {
@@ -184,10 +195,28 @@ describe("Login", () => {
   it("prefills the email param and submits", async () => {
     mockParams = { email: "abel@example.com" };
     await wrap(<LoginScreen />);
-    expect(screen.getByLabelText("Email address").props.value).toBe("abel@example.com");
+    expect(screen.getByLabelText("Email").props.value).toBe("abel@example.com");
     await fireEvent.changeText(screen.getByLabelText("Password"), "secret123");
     await fireEvent.press(screen.getByLabelText("Log in"));
     expect(mockFlow.loginWithPassword).toHaveBeenCalledWith("abel@example.com", "secret123");
+  });
+
+  it("keeps log in disabled until both fields are filled", async () => {
+    await wrap(<LoginScreen />);
+    expect(screen.getByLabelText("Log in").props.accessibilityState.disabled).toBe(true);
+    await fireEvent.changeText(screen.getByLabelText("Email"), "abel@example.com");
+    await fireEvent.changeText(screen.getByLabelText("Password"), "secret123");
+    expect(screen.getByLabelText("Log in").props.accessibilityState.disabled).toBe(false);
+  });
+
+  it("links to forgot password, sign up and the providers", async () => {
+    await wrap(<LoginScreen />);
+    await fireEvent.press(screen.getByText("Forgot password?"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(auth)/forgot-password");
+    await fireEvent.press(screen.getByLabelText("New here? Create an account"));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/(auth)/register");
+    await fireEvent.press(screen.getByLabelText("Continue with Google"));
+    expect(mockFlow.loginWithGoogle).toHaveBeenCalled();
   });
 
   it("sends an unverified account to the verification screen", async () => {

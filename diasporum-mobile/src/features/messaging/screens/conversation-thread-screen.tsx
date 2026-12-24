@@ -1,40 +1,46 @@
 /**
- * Conversation thread — M1-M4.
- * M4 adds: image/document attachments, typing indicator, presence dot,
+ * Conversation thread — M1-M4, concept layout: round-button header with
+ * presence, the context card, day separators, rounded bubbles with time and
+ * read ticks, and a pill composer whose "+" opens the photo / document tray.
+ * M4 adds: image/document attachments, typing indicator, presence,
  * read-receipt ticks, attachment picker bar.
  */
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, FlatList, Image, KeyboardAvoidingView,
-  Platform, Pressable, StyleSheet, TextInput, View,
+  Platform, Pressable, StyleSheet, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { safeBack } from '@/core/navigation/safe-back';
-import { Avatar } from '@/features/feed/components/avatar';
 import { ChatRevealStrip } from '@/features/matchmaking/components/chat-reveal-strip';
-import { DatingAvatar } from '@/features/matchmaking/components/dating-avatar';
 
 import { StateView } from '@/shared/components/screen-states';
+import { Card } from '@/shared/components/concept-kit';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { useTheme } from '@/hooks/use-theme';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
-import { MatchedBadge } from '@/shared/components/matched-badge';
+import { TextStyles } from '@/shared/theme/text-styles';
 import { useSession } from '@/core/session/session-provider';
 import { createMessagingApi } from '../services/messaging-api';
 import { createMediaApi } from '../services/media-api';
 import { useThread, type ThreadItem } from '../hooks/use-thread';
 import { useAttachments } from '../hooks/use-attachments';
 import { TypingIndicator } from '../components/typing-indicator';
-import { PresenceDot } from '../components/presence-dot';
 import { ImageBubble } from '../components/image-bubble';
 import { DocumentBubble } from '../components/document-bubble';
 import { AttachmentPreviewBar } from '../components/attachment-preview-bar';
 import { SourceChip } from '../components/source-chip';
-import { formatMessageTime, marketplaceKindOf } from '../utils/conversation-section';
+import { ThreadHeader } from '../components/thread-header';
+import { ThreadComposer } from '../components/thread-composer';
+import {
+  formatDayLabel,
+  formatMessageTime,
+  isSameDay,
+  marketplaceKindOf,
+} from '../utils/conversation-section';
 import type {
   AttachmentView,
   ConversationContextView,
@@ -69,7 +75,7 @@ function ContextCard({ context, kind }: {
   const theme = useTheme();
   if (!context.title && !context.available) return null;
   return (
-    <View style={[styles.contextCard, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
+    <Card style={styles.contextCard} elevated>
       {context.imageUrl ? (
         <Image source={{ uri: context.imageUrl }} style={styles.contextImage} />
       ) : (
@@ -78,24 +84,39 @@ function ContextCard({ context, kind }: {
         </View>
       )}
       <View style={styles.contextBody}>
-        {kind ? <SourceChip kind={kind} /> : null}
-        <ThemedText style={styles.contextTitle} numberOfLines={1}>
+        <ThemedText style={TextStyles.name} numberOfLines={1}>
           {context.title ?? 'Listing unavailable'}
         </ThemedText>
         {context.subtitle ? (
-          <ThemedText style={styles.contextSubtitle} themeColor="textSecondary" numberOfLines={1}>
+          <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
             {context.subtitle}
           </ThemedText>
         ) : null}
         {!context.available ? (
-          <ThemedText style={styles.contextSubtitle} themeColor="textSecondary">
+          <ThemedText style={TextStyles.caption} themeColor="textSecondary">
             No longer available
           </ThemedText>
         ) : null}
       </View>
+      {kind ? <SourceChip kind={kind} /> : null}
+    </Card>
+  );
+}
+
+/** "Today" / "Yesterday" / date pill between days. */
+function DaySeparator({ label }: { label: string }) {
+  const theme = useTheme();
+  return (
+    <View style={styles.dayRow} accessibilityRole="header">
+      <View style={[styles.dayPill, { backgroundColor: theme.surface }]}>
+        <ThemedText style={TextStyles.caption} themeColor="textSecondary">{label}</ThemedText>
+      </View>
     </View>
   );
 }
+
+const createdAtOf = (item: ThreadItem) =>
+  item.kind === 'server' ? item.message.createdAt : item.pending.createdAt;
 
 interface BubbleProps {
   item: ThreadItem;
@@ -105,7 +126,6 @@ interface BubbleProps {
 }
 
 function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps) {
-  
   const theme = useTheme();
 
   if (item.kind === 'pending') {
@@ -113,7 +133,7 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
     const failed = p.status === 'failed';
     return (
       <View style={[styles.bubbleRow, styles.rowMine]}>
-        <View style={[styles.bubble, { backgroundColor: failed ? theme.errorSurface : theme.brand, opacity: failed ? 1 : 0.65 }]}>
+        <View style={[styles.bubble, styles.bubbleMine, { backgroundColor: failed ? theme.errorSurface : theme.brand, opacity: failed ? 1 : 0.65 }]}>
           {p.body ? <ThemedText style={[styles.bubbleText, { color: failed ? theme.error : theme.textOnBrand }]}>{p.body}</ThemedText> : null}
           {p.attachmentIds.length > 0 && (
             <ThemedText style={[styles.bubbleMeta, { color: failed ? theme.error : theme.textOnBrand }]}>
@@ -142,14 +162,16 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
 
   return (
     <View style={[styles.bubbleRow, mine ? styles.rowMine : styles.rowTheirs]}>
-      <View style={[styles.bubble, mine ? { backgroundColor: theme.brand } : { backgroundColor: theme.backgroundElement }]}>
+      <View style={[styles.bubble, mine
+        ? [styles.bubbleMine, { backgroundColor: theme.brand }]
+        : [styles.bubbleTheirs, { backgroundColor: theme.surface }]]}>
         {senderLabel ? (
           <ThemedText style={[styles.senderLabel, { color: theme.textSecondary }]}>
             {senderLabel}
           </ThemedText>
         ) : null}
         {m.body ? (
-          <ThemedText style={[styles.bubbleText, { color: mine ? theme.textOnBrand : theme.text }]}>
+          <ThemedText style={[styles.bubbleText, { color: mine ? theme.textOnBrand : theme.textPrimary }]}>
             {m.body}
           </ThemedText>
         ) : null}
@@ -168,7 +190,7 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
             />
           )
         )}
-        <View style={styles.metaRow}>
+        <View style={[styles.metaRow, mine ? styles.metaMine : styles.metaTheirs]}>
           {attribution ? (
             <ThemedText style={[styles.attribution, { color: mine ? theme.textOnBrand : theme.textSecondary }]}>
               {attribution}
@@ -178,10 +200,10 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
             {formatMessageTime(m.createdAt)}
           </ThemedText>
           {mine && (
-            <ThemedText style={[styles.readTick, { color: theme.textOnBrand, opacity: isRead ? 1 : 0.5 }]}
-              accessibilityLabel={isRead ? 'Read' : 'Sent'}>
-              {isRead ? '✓✓' : '✓'}
-            </ThemedText>
+            <View accessible accessibilityLabel={isRead ? 'Read' : 'Sent'}>
+              <Ionicons name={isRead ? 'checkmark-done' : 'checkmark'} size={14}
+                color={theme.textOnBrand} style={{ opacity: isRead ? 1 : 0.6 }} />
+            </View>
           )}
         </View>
       </View>
@@ -190,7 +212,6 @@ function Bubble({ item, mine, fetchAttachmentUrl, partnerReadSeq }: BubbleProps)
 }
 
 export default function ConversationScreen() {
-  
   const theme = useTheme();
   const { session, apiClient } = useSession();
   const params = useLocalSearchParams<{ id: string }>();
@@ -296,47 +317,19 @@ export default function ConversationScreen() {
   const canSubmit = (draft.trim().length > 0 || atts.readyAssetIds.length > 0)
     && !sending && !atts.isUploading;
 
+  const canOpenOther = otherIsPerson
+    || conversation?.other.publicProfileType === 'BUSINESS_LISTING';
+
   return (
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-        <View style={[styles.header, { borderBottomColor: theme.border }]}>
-          <Pressable onPress={safeBack} style={styles.backBtn} hitSlop={4} accessibilityRole="button" accessibilityLabel="Back">
-            <Ionicons name="chevron-back" size={24} color={theme.text} />
-          </Pressable>
-          {conversation ? (
-            <Pressable onPress={openOther}
-              disabled={!otherIsPerson && conversation.other.publicProfileType !== 'BUSINESS_LISTING'}
-              accessibilityRole={otherIsPerson || conversation.other.publicProfileType === 'BUSINESS_LISTING' ? 'link' : undefined}
-              accessibilityLabel={`Open ${title}`}>
-              {otherBusiness && conversation.other.avatarUrl ? (
-                <Image source={{ uri: conversation.other.avatarUrl }} style={styles.headerAvatar} />
-              ) : otherBusiness ? (
-                <View style={[styles.headerAvatar, styles.headerAvatarFallback, { backgroundColor: theme.brandSubtle }]}>
-                  <Ionicons name="storefront-outline" size={18} color={theme.brand} />
-                </View>
-              ) : conversation.other.avatarKey ? (
-                <DatingAvatar photoUrl={conversation.other.avatarUrl} avatarKey={conversation.other.avatarKey}
-                  name={title} size={36} />
-              ) : (
-                <Avatar name={title} userId={otherIsPerson ? conversation.other.userId : null} size={36} />
-              )}
-            </Pressable>
-          ) : null}
-          <View style={styles.headerBody}>
-            <View style={styles.headerNameRow}>
-              <ThemedText style={styles.headerTitle} numberOfLines={1}>{title}</ThemedText>
-              {otherBusiness && conversation?.other.verified ? (
-                <Ionicons name="checkmark-circle" size={15} color={theme.brand}
-                  accessibilityLabel="Verified business" />
-              ) : null}
-              {conversation?.matched ? <MatchedBadge compact /> : null}
-              <PresenceDot online={partnerOnline} size={9} />
-            </View>
-            {headerSub ? (
-              <ThemedText style={styles.headerSub} themeColor="textSecondary">{headerSub}</ThemedText>
-            ) : null}
-          </View>
-        </View>
+        <ThreadHeader
+          conversation={conversation}
+          title={title}
+          online={partnerOnline}
+          subtitle={headerSub}
+          onOpen={canOpenOther ? openOther : null}
+        />
 
         {matchId && conversation?.status === 'ACCEPTED' ? (
           <ChatRevealStrip matchId={matchId} onRevealed={() => void reload()} />
@@ -364,34 +357,45 @@ export default function ConversationScreen() {
             inverted
             style={styles.flex}
             keyExtractor={(item) => item.kind === 'server' ? item.message.id : item.pending.localId}
-            renderItem={({ item }) => (
-              <Pressable
-                disabled={item.kind !== 'pending' || item.pending.status !== 'failed'}
-                onPress={() => item.kind === 'pending' && retry(item.pending.localId)}
-                accessibilityRole={item.kind === 'pending' && item.pending.status === 'failed' ? 'button' : undefined}
-                accessibilityLabel={item.kind === 'pending' && item.pending.status === 'failed'
-                  ? 'Message failed to send. Tap to retry' : undefined}
-              >
-                <Bubble
-                  item={item}
-                  mine={item.kind === 'pending'
-                    ? item.pending.senderId === viewerId
-                    : mineOf(item.message)}
-                  fetchAttachmentUrl={fetchAttachmentUrl}
-                  partnerReadSeq={partnerReadSeq}
-                />
-              </Pressable>
-            )}
+            renderItem={({ item, index }) => {
+              // Inverted: the next item is the older one, so a new day starts
+              // above this bubble when the older neighbour is another day.
+              const older = items[index + 1];
+              const startsDay = !older || !isSameDay(createdAtOf(older), createdAtOf(item));
+              const failed = item.kind === 'pending' && item.pending.status === 'failed';
+              return (
+                <>
+                  {startsDay ? <DaySeparator label={formatDayLabel(createdAtOf(item))} /> : null}
+                  <Pressable
+                    disabled={!failed}
+                    onPress={() => item.kind === 'pending' && retry(item.pending.localId)}
+                    accessibilityRole={failed ? 'button' : undefined}
+                    accessibilityLabel={failed ? 'Message failed to send. Tap to retry' : undefined}
+                  >
+                    <Bubble
+                      item={item}
+                      mine={item.kind === 'pending'
+                        ? item.pending.senderId === viewerId
+                        : mineOf(item.message)}
+                      fetchAttachmentUrl={fetchAttachmentUrl}
+                      partnerReadSeq={partnerReadSeq}
+                    />
+                  </Pressable>
+                </>
+              );
+            }}
             onEndReached={loadOlder}
             onEndReachedThreshold={0.4}
             contentContainerStyle={styles.listContent}
             ListFooterComponent={loadingOlder ? <ActivityIndicator color={theme.brand} style={styles.older} /> : undefined}
             ListHeaderComponent={
               <>
-                <TypingIndicator visible={anyoneTyping} />
+                <TypingIndicator visible={anyoneTyping} name={conversation?.other.displayName} />
                 {requestBanner ? (
                   <View style={[styles.banner, { backgroundColor: theme.brandSubtle }]}>
-                    <ThemedText style={[styles.bannerText, { color: theme.brand }]}>{requestBanner}</ThemedText>
+                    <ThemedText style={[TextStyles.labelSmall, styles.bannerText]} themeColor="textBrand">
+                      {requestBanner}
+                    </ThemedText>
                   </View>
                 ) : null}
               </>
@@ -418,37 +422,18 @@ export default function ConversationScreen() {
           onRetry={atts.retryAttachment}
         />
           {canSend ? (
-            <View style={[styles.composer, { borderTopColor: theme.border }]}>
-              <Pressable onPress={atts.addImageFromGallery} style={styles.iconBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel="Add image">
-                <Ionicons name="image-outline" size={22} color={theme.textSecondary} />
-              </Pressable>
-              <Pressable onPress={atts.addDocument} style={styles.iconBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel="Add document">
-                <Ionicons name="document-outline" size={22} color={theme.textSecondary} />
-              </Pressable>
-              <TextInput
-                style={[styles.input, { backgroundColor: theme.backgroundElement, color: theme.text }]}
-                placeholder={composerPlaceholder}
-                placeholderTextColor={theme.textSecondary}
-                value={draft}
-                onChangeText={onDraftChange}
-                multiline
-                maxLength={10000}
-                accessibilityLabel="Message input"
-              />
-              <Pressable
-                style={[styles.sendBtn, { backgroundColor: theme.brand, opacity: canSubmit ? 1 : 0.4 }]}
-                onPress={onSend}
-                disabled={!canSubmit}
-                accessibilityRole="button"
-                accessibilityLabel="Send message"
-              >
-                {sending || atts.isUploading
-                  ? <ActivityIndicator size="small" color={theme.textOnBrand} />
-                  : <Ionicons name="send" size={18} color={theme.textOnBrand} />}
-              </Pressable>
-            </View>
+            <ThreadComposer
+              value={draft}
+              onChangeText={onDraftChange}
+              placeholder={composerPlaceholder}
+              onSend={onSend}
+              canSubmit={canSubmit}
+              busy={sending || atts.isUploading}
+              onAddImage={atts.addImageFromGallery}
+              onAddDocument={atts.addDocument}
+            />
           ) : conversation ? (
-            <View style={[styles.composer, { borderTopColor: theme.border }]}>
+            <View style={[styles.closedBar, { borderTopColor: theme.borderSubtle }]}>
               <ThemedText style={styles.closedNote} themeColor="textSecondary">
                 {conversation.status === 'REQUESTED'
                   ? 'You can send another message once the request is accepted.'
@@ -466,44 +451,35 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   safeArea: { flex: 1 },
   flex: { flex: 1 },
-  header: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, paddingHorizontal: Spacing.two, paddingVertical: Spacing.two, borderBottomWidth: StyleSheet.hairlineWidth },
-  backBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  headerBody: { flex: 1 },
-  headerNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  headerTitle: { fontSize: 17, fontWeight: '700' },
-  headerSub: { fontSize: 12 },
-  headerAvatar: { width: 36, height: 36, borderRadius: 18 },
-  headerAvatarFallback: { alignItems: 'center', justifyContent: 'center' },
   senderLabel: { fontSize: 11, fontWeight: '700', marginBottom: 2 },
   attribution: { fontSize: 10, opacity: 0.75, fontStyle: 'italic' },
   contextCard: {
-    flexDirection: 'row', alignItems: 'center', gap: Spacing.two,
-    marginHorizontal: Spacing.three, marginTop: Spacing.two,
-    borderWidth: 1, borderRadius: BorderRadius.md, padding: Spacing.two,
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.three,
+    marginHorizontal: Spacing.three, marginTop: Spacing.two, padding: Spacing.three,
   },
-  contextImage: { width: 44, height: 44, borderRadius: BorderRadius.sm },
+  contextImage: { width: 44, height: 44, borderRadius: BorderRadius.md },
   contextImageFallback: { alignItems: 'center', justifyContent: 'center' },
-  contextBody: { flex: 1, gap: 1 },
-  contextTitle: { fontSize: 14, fontWeight: '700' },
-  contextSubtitle: { fontSize: 12 },
+  contextBody: { flex: 1, gap: 2 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.three, paddingHorizontal: Spacing.five },
   errorBanner: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, marginHorizontal: Spacing.three, marginBottom: Spacing.two, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, borderRadius: BorderRadius.md },
   errorBannerText: { flex: 1, fontSize: 13, lineHeight: 18, fontWeight: '600' },
   listContent: { paddingHorizontal: Spacing.three, paddingVertical: Spacing.two },
-  bubbleRow: { flexDirection: 'row', marginVertical: 2 },
+  dayRow: { alignItems: 'center', marginVertical: Spacing.two },
+  dayPill: { paddingHorizontal: Spacing.three, paddingVertical: 3, borderRadius: BorderRadius.full },
+  bubbleRow: { flexDirection: 'row', marginVertical: 3 },
   rowMine: { justifyContent: 'flex-end' },
   rowTheirs: { justifyContent: 'flex-start' },
-  bubble: { maxWidth: '78%', borderRadius: BorderRadius.lg, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, gap: 4 },
-  bubbleText: { fontSize: 15, lineHeight: 20 },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-end' },
-  bubbleMeta: { fontSize: 10, opacity: 0.75 },
-  readTick: { fontSize: 11, fontWeight: '700' },
+  bubble: { maxWidth: '78%', borderRadius: 18, paddingHorizontal: 14, paddingVertical: 10, gap: 4 },
+  bubbleMine: { borderBottomRightRadius: 6 },
+  bubbleTheirs: { borderBottomLeftRadius: 6 },
+  bubbleText: { ...TextStyles.body },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  metaMine: { alignSelf: 'flex-end' },
+  metaTheirs: { alignSelf: 'flex-start' },
+  bubbleMeta: { fontSize: 11, opacity: 0.75 },
   older: { marginVertical: Spacing.three },
-  banner: { margin: Spacing.two, borderRadius: 12, padding: Spacing.three },
-  bannerText: { fontSize: 13, fontWeight: '600', textAlign: 'center' },
-  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: Spacing.two, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, borderTopWidth: StyleSheet.hairlineWidth },
-  iconBtn: { minWidth: 36, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
-  input: { flex: 1, borderRadius: 20, paddingHorizontal: Spacing.four, paddingVertical: 10, maxHeight: 120, fontSize: 15 },
-  sendBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  closedNote: { flex: 1, textAlign: 'center', fontSize: 13, paddingVertical: Spacing.two },
+  banner: { marginVertical: Spacing.two, borderRadius: BorderRadius.md, padding: Spacing.three },
+  bannerText: { textAlign: 'center' },
+  closedBar: { paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, borderTopWidth: StyleSheet.hairlineWidth },
+  closedNote: { textAlign: 'center', fontSize: 13, paddingVertical: Spacing.two },
 });

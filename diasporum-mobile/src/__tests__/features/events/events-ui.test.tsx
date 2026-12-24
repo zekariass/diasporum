@@ -355,6 +355,22 @@ describe("Events discovery screen", () => {
     );
   });
 
+  it("opens My events from the header and toggles the segmented quick filters", async () => {
+    await renderScreen(<EventsScreen />);
+    await screen.findByText("Coffee night");
+
+    await fireEvent.press(screen.getByLabelText("My events"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/(app)/events/my");
+
+    // Short visible labels; screen readers hear the full window name.
+    expect(screen.getByText("Weekend")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Today"));
+    expect(screen.getByLabelText("Today").props.accessibilityState.selected).toBe(true);
+    await fireEvent.press(screen.getByLabelText("Next 7 days"));
+    expect(screen.getByLabelText("Today").props.accessibilityState.selected).toBe(false);
+    expect(screen.getByLabelText("Next 7 days").props.accessibilityState.selected).toBe(true);
+  });
+
   it("opens the event detail when a card is pressed", async () => {
     await renderScreen(<EventsScreen />);
 

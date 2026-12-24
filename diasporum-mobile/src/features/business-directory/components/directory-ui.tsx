@@ -696,45 +696,6 @@ export function TextField({
   );
 }
 
-export function SearchBar({
-  value,
-  onChange,
-  placeholder = "Search…",
-  accessibilityLabel,
-  onSubmit,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  placeholder?: string;
-  accessibilityLabel?: string;
-  onSubmit?: () => void;
-}) {
-  const styles = useThemedStyles(createStyles);
-  const theme = useTheme();
-  return (
-    <View style={[styles.searchBar, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
-      <Ionicons name="search" size={18} color={theme.textSecondary} />
-      <TextInput
-        accessibilityLabel={accessibilityLabel ?? placeholder}
-        value={value}
-        onChangeText={onChange}
-        placeholder={placeholder}
-        placeholderTextColor={theme.textMuted}
-        style={[styles.searchInput, { color: theme.text }]}
-        autoCapitalize="none"
-        autoCorrect={false}
-        returnKeyType="search"
-        onSubmitEditing={onSubmit}
-      />
-      {value ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => onChange("")} hitSlop={8}>
-          <Ionicons name="close-circle" size={18} color={theme.textSecondary} />
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
 /** Labelled on/off row backed by the platform switch. */
 export function SwitchRow({
   label,
@@ -1224,16 +1185,6 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     fontSize: 16,
   },
   multiline: { minHeight: 120, textAlignVertical: "top" },
-  searchBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
-    borderWidth: 1,
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: Spacing.three,
-    minHeight: 46,
-  },
-  searchInput: { flex: 1, fontSize: 15, paddingVertical: Spacing.two },
   switchRow: { flexDirection: "row", alignItems: "center", gap: Spacing.three, minHeight: 44 },
   actionRow: {
     flexDirection: "row",

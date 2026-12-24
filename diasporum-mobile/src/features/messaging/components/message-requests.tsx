@@ -41,7 +41,7 @@ export function RequestsEntry({ requests, onPress }: {
       accessibilityLabel={`Message requests, ${requests.length} pending`}
       style={({ pressed }) => [
         styles.entry,
-        { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+        { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
         pressed && styles.pressed,
       ]}
     >

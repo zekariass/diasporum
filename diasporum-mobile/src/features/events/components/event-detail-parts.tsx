@@ -26,7 +26,7 @@ import type { ProfileSummaryLite } from "../types/event-types";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
-export const HERO_HEIGHT = 232;
+export const HERO_HEIGHT = 200;
 
 /** Grey placeholder block used by the skeleton. */
 function Bone({ style }: { style: StyleProp<ViewStyle> }) {
@@ -40,16 +40,16 @@ export function EventDetailSkeleton() {
   const insets = useSafeAreaInsets();
   return (
     <View
-      style={[s.skRoot, { backgroundColor: theme.background }]}
+      style={[s.skRoot, { backgroundColor: theme.surface, paddingTop: insets.top + Spacing.two }]}
       accessibilityLabel="Loading event"
       accessibilityRole="progressbar"
     >
-      <Bone style={[s.skHero, { height: HERO_HEIGHT + insets.top }]} />
-      <View style={[s.skSheet, { backgroundColor: theme.background }]}>
+      <Bone style={[s.skHero, { height: HERO_HEIGHT }]} />
+      <View style={s.skSheet}>
         <Bone style={[s.skLine, { width: "34%", height: 20, borderRadius: 10 }]} />
         <Bone style={[s.skLine, { width: "88%", height: 28 }]} />
         <Bone style={[s.skLine, { width: "62%", height: 28 }]} />
-        <View style={[s.skCard, { backgroundColor: theme.surface }]}>
+        <View style={[s.skCard, { backgroundColor: theme.surfaceRaised }]}>
           <View style={s.skFact}>
             <Bone style={s.skIcon} />
             <View style={s.skFactText}>
@@ -65,7 +65,7 @@ export function EventDetailSkeleton() {
             </View>
           </View>
         </View>
-        <View style={[s.skCard, { backgroundColor: theme.surface }]}>
+        <View style={[s.skCard, { backgroundColor: theme.surfaceRaised }]}>
           <View style={s.skFact}>
             <Bone style={[s.skIcon, { borderRadius: 20 }]} />
             <View style={s.skFactText}>
@@ -88,24 +88,23 @@ export function DateBadge({ day, month }: { day: string; month: string }) {
   return (
     <View style={[s.dateBadge, { backgroundColor: theme.categoryEventsSubtle }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <ThemedText style={[TextStyles.tabLabel, { color: theme.categoryEvents }]}>{month}</ThemedText>
-      <ThemedText style={[TextStyles.headline, { color: theme.categoryEvents }]}>{day}</ThemedText>
+      <ThemedText style={[TextStyles.title, { color: theme.categoryEvents }]}>{day}</ThemedText>
     </View>
   );
 }
 
-/** One line of "when / where / online": an icon tile, the text, then an optional action. */
+/** One line of the facts card: an icon, the text, then an optional link-style action. */
 export function FactRow({
   icon,
-  badge,
   children,
   actionLabel,
   actionIcon,
   actionDone,
   onAction,
   actionHint,
+  divider = false,
 }: {
-  icon?: IconName;
-  badge?: React.ReactNode;
+  icon: IconName;
   children: React.ReactNode;
   actionLabel?: string;
   actionIcon?: IconName;
@@ -113,16 +112,14 @@ export function FactRow({
   actionDone?: boolean;
   onAction?: () => void;
   actionHint?: string;
+  /** Hairline above the row (every row but the first). */
+  divider?: boolean;
 }) {
   const theme = useTheme();
-  const tone = actionDone ? theme.success : theme.brand;
+  const tone = actionDone ? theme.success : theme.textBrand;
   return (
-    <View style={s.fact}>
-      {badge ?? (
-        <View style={[s.factIcon, { backgroundColor: theme.backgroundSelected }]}>
-          <Ionicons name={icon ?? "ellipse"} size={20} color={theme.text} />
-        </View>
-      )}
+    <View style={[s.fact, divider && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.borderDefault }]}>
+      <Ionicons name={icon} size={22} color={theme.textSecondary} style={s.factIcon} />
       <View style={s.factBody}>
         {children}
         {actionLabel && onAction ? (
@@ -134,7 +131,7 @@ export function FactRow({
             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
             style={({ pressed }) => [s.factAction, { opacity: pressed ? 0.7 : 1 }]}
           >
-            {actionIcon ? <Ionicons name={actionDone ? "checkmark-circle" : actionIcon} size={16} color={tone} /> : null}
+            {actionIcon ? <Ionicons name={actionDone ? "checkmark-circle" : actionIcon} size={15} color={tone} /> : null}
             <ThemedText style={[TextStyles.labelSmall, { color: tone }]}>{actionLabel}</ThemedText>
           </Pressable>
         ) : null}
@@ -319,41 +316,29 @@ export function BarButton({
 
 const s = StyleSheet.create({
   skRoot: { flex: 1 },
-  skHero: { width: "100%" },
-  skSheet: {
-    marginTop: -Spacing.four,
-    borderTopLeftRadius: BorderRadius.xl,
-    borderTopRightRadius: BorderRadius.xl,
-    padding: Spacing.three,
-    gap: Spacing.three,
-  },
+  skHero: { marginHorizontal: Spacing.three, borderRadius: BorderRadius.xl },
+  skSheet: { padding: Spacing.three, gap: Spacing.three },
   skLine: { height: 14, borderRadius: 7 },
   skCard: { borderRadius: BorderRadius.lg, padding: Spacing.three, gap: Spacing.three },
   skFact: { flexDirection: "row", alignItems: "center", gap: Spacing.three },
   skFactText: { flex: 1, gap: 8 },
   skIcon: { width: 44, height: 44, borderRadius: 12 },
   dateBadge: {
-    width: 44,
-    height: 48,
-    borderRadius: 12,
+    width: 52,
+    height: 56,
+    borderRadius: BorderRadius.md,
     alignItems: "center",
     justifyContent: "center",
   },
-  fact: { flexDirection: "row", alignItems: "flex-start", gap: Spacing.three },
-  factIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  factBody: { flex: 1, gap: 2, minHeight: 44, justifyContent: "center" },
+  fact: { flexDirection: "row", alignItems: "flex-start", gap: 12, paddingVertical: 14 },
+  factIcon: { marginTop: 1 },
+  factBody: { flex: 1, gap: 2, justifyContent: "center" },
   factAction: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 4,
     alignSelf: "flex-start",
-    minHeight: 32,
+    minHeight: 28,
   },
   stack: { flexDirection: "row", alignItems: "center", paddingVertical: 2 },
   stackItem: { borderRadius: 18 },

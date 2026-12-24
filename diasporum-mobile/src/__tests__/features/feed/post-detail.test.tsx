@@ -90,6 +90,48 @@ describe("PostDetailScreen", () => {
     expect(jest.mocked(router.push)).toHaveBeenCalledWith("/(app)/people/u2");
   });
 
+  it("lists replies under a count heading and posts a reply to a comment", async () => {
+    const comments = [
+      { id: "c1", postId: "p1", authorId: "u3", parentId: null, body: "St. Mary's on Sundays", createdAt: "2026-11-18T11:00:00Z" },
+      { id: "c2", postId: "p1", authorId: "me", parentId: null, body: "Debre Genet too", createdAt: "2026-11-18T12:00:00Z" },
+    ];
+    mockClient.get.mockImplementation((path: string) =>
+      path === "/api/v1/feed/posts/p1"
+        ? Promise.resolve({
+            ...detail,
+            categoryName: "Questions",
+            post: { ...detail.post, commentCount: 2, reactionCount: 24 },
+          })
+        : path.startsWith("/api/v1/feed/authors")
+          ? Promise.resolve([{ id: "u3", username: "dawit", displayName: "Dawit A.", avatarMediaId: null }])
+          : Promise.resolve({ items: comments, nextCursor: null }),
+    );
+    mockClient.post.mockResolvedValue({
+      id: "c3", postId: "p1", authorId: "me", parentId: "c1", body: "Thanks!", createdAt: "2026-11-18T13:00:00Z",
+    });
+    await mount();
+
+    expect(await screen.findByText("2 replies")).toBeTruthy();
+    expect(screen.getByText("Questions")).toBeTruthy();
+    expect(screen.getByText("24")).toBeTruthy();
+    expect(await screen.findByText("Dawit A.")).toBeTruthy();
+    // Only your own comment can be deleted.
+    expect(screen.getAllByLabelText("Delete comment")).toHaveLength(1);
+
+    await fireEvent.press(screen.getAllByLabelText("Reply to comment")[0]);
+    expect(screen.getByText(/Replying to/)).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Comment"), "Thanks!");
+    await fireEvent.press(screen.getByLabelText("Send comment"));
+
+    expect(mockClient.post).toHaveBeenCalledWith(
+      "/api/v1/feed/posts/p1/comments",
+      expect.objectContaining({ body: "Thanks!", parentCommentId: "c1" }),
+      { authenticated: true },
+    );
+    expect(await screen.findByText("Thanks!")).toBeTruthy();
+    expect(screen.getByText("3 replies")).toBeTruthy();
+  });
+
   it("shows an unavailable state for a deleted or hidden post", async () => {
     mockClient.get.mockRejectedValue(
       new ApiError({ code: "NOT_FOUND", httpStatus: 404, backendCode: "POST_NOT_FOUND" }),

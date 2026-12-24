@@ -18,7 +18,7 @@ import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import { type ThemeTokens } from '@/constants/theme';
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { BorderRadius, Elevation, Spacing } from "@/shared/theme/spacing";
 import type { EventItem, RsvpStatus } from "../types/event-types";
 import { formatAmount } from "@/features/billing/utils/billing-format";
 import {
@@ -186,7 +186,7 @@ function Actions({
           accessibilityLabel={item.saved ? "Remove from saved events" : "Save event"}
         >
           <Ionicons
-            name={item.saved ? "heart" : "heart-outline"}
+            name={item.saved ? "bookmark" : "bookmark-outline"}
             size={size}
             color={item.saved ? theme.brand : theme.text}
           />
@@ -327,7 +327,10 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityHint="Opens the event"
-        style={({ pressed }) => [styles.rowCard, { borderColor: theme.borderDefault, opacity: pressed ? 0.92 : dim }]}
+        style={({ pressed }) => [
+          styles.rowCard,
+          { backgroundColor: theme.surfaceRaised, borderColor: theme.borderSubtle, opacity: pressed ? 0.92 : dim },
+        ]}
       >
         <View style={[styles.rowDate, { backgroundColor: theme.categoryEventsSubtle }]}>
           <ThemedText style={[TextStyles.tabLabel, { color: theme.categoryEvents }]}>{tile.month}</ThemedText>
@@ -336,14 +339,20 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
         <View style={styles.rowText}>
           <ThemedText style={TextStyles.name} numberOfLines={2}>{e.title}</ThemedText>
           <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={3}>
-            {short} · {placeLabel(e)}
+            {placeLabel(e)} · {short}
           </ThemedText>
-          <View style={styles.rowSummary}>
-            {summary ? <ThemedText style={TextStyles.labelSmall}>{summary}</ThemedText> : null}
-            {status ? <StatusPill item={item} /> : null}
-          </View>
+          {summary || status ? (
+            <View style={styles.rowSummary}>
+              {summary ? <ThemedText style={TextStyles.labelSmall}>{summary}</ThemedText> : null}
+              {status ? <StatusPill item={item} /> : null}
+            </View>
+          ) : null}
         </View>
-        <Ionicons name="chevron-forward" size={18} color={theme.textSecondary} />
+        {onToggleSave ? (
+          <SaveToggle item={item} onToggleSave={onToggleSave} />
+        ) : (
+          <Ionicons name="chevron-forward" size={18} color={theme.textSecondary} />
+        )}
       </Pressable>
     );
   }
@@ -357,53 +366,72 @@ export function EventCard({ item, onPress, onToggleSave, variant = "hero" }: Pro
       accessibilityHint="Opens the event"
       style={({ pressed }) => [
         styles.heroCard,
-        { backgroundColor: theme.background, borderColor: theme.borderDefault, opacity: pressed ? 0.94 : dim },
+        { backgroundColor: theme.surfaceRaised, borderColor: theme.borderSubtle, opacity: pressed ? 0.94 : dim },
       ]}
     >
       <View style={styles.heroCoverWrap}>
         <EventCover eventId={e.id} coverMediaId={e.coverMediaId} style={styles.heroCover} />
         <View style={[styles.dateTile, { backgroundColor: theme.surfaceRaised }]} testID="event-date-tile">
           <ThemedText style={[TextStyles.tabLabel, { color: theme.categoryEvents }]}>{tile.month}</ThemedText>
-          <ThemedText style={TextStyles.headline}>{tile.day}</ThemedText>
+          <ThemedText style={TextStyles.title}>{tile.day}</ThemedText>
         </View>
         {onToggleSave ? (
-          <Pressable
-            onPress={() => onToggleSave(e.id, !item.saved)}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={item.saved ? "Remove from saved events" : "Save event"}
-            accessibilityState={{ selected: item.saved }}
-            style={[styles.saveButton, { backgroundColor: theme.surfaceRaised }]}
-          >
-            <Ionicons
-              name={item.saved ? "heart" : "heart-outline"}
-              size={18}
-              color={item.saved ? theme.brand : theme.text}
-            />
-          </Pressable>
+          <View style={styles.saveButton}>
+            <SaveToggle item={item} onToggleSave={onToggleSave} overlay />
+          </View>
         ) : null}
       </View>
       <View style={styles.heroBody}>
         {host ? (
-          <ThemedText style={[TextStyles.caption, { color: theme.categoryEvents }]} numberOfLines={1}>
+          <ThemedText style={[TextStyles.labelSmall, { color: theme.categoryEvents }]} numberOfLines={1}>
             {host}
           </ThemedText>
         ) : null}
-        <ThemedText style={TextStyles.headline} numberOfLines={2}>{e.title}</ThemedText>
-        <MetaRow icon="calendar-outline" text={short} />
+        <ThemedText style={[TextStyles.headline, styles.heroTitle]} numberOfLines={2}>{e.title}</ThemedText>
         <MetaRow
           icon={e.eventMode === "ONLINE_EXTERNAL" ? "globe-outline" : "location-outline"}
           text={placeLabel(e)}
           lines={2}
         />
+        <MetaRow icon="time-outline" text={short} />
         {price && item.counts.attending > 0 ? (
           <MetaRow icon="people-outline" text={`${item.counts.attending} attending`} />
         ) : null}
-        <View style={styles.heroFooter}>
+        <View style={[styles.heroFooter, { borderTopColor: theme.borderSubtle }]}>
           <ThemedText style={[TextStyles.name, styles.flexShrink]}>{price ?? counts}</ThemedText>
           <StatusPill item={item} />
         </View>
       </View>
+    </Pressable>
+  );
+}
+
+/** Bookmark toggle; `overlay` gives it a raised round backing for use over a cover. */
+function SaveToggle({
+  item,
+  onToggleSave,
+  overlay = false,
+}: {
+  item: EventItem;
+  onToggleSave: NonNullable<Props["onToggleSave"]>;
+  overlay?: boolean;
+}) {
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={() => onToggleSave(item.event.id, !item.saved)}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={item.saved ? "Remove from saved events" : "Save event"}
+      accessibilityState={{ selected: item.saved }}
+      style={[styles.saveToggle, overlay && { backgroundColor: theme.surfaceRaised }]}
+    >
+      <Ionicons
+        name={item.saved ? "bookmark" : "bookmark-outline"}
+        size={20}
+        color={item.saved ? theme.brand : theme.text}
+      />
     </Pressable>
   );
 }
@@ -413,31 +441,31 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   // hero
   heroCard: {
     marginHorizontal: Spacing.three,
-    marginBottom: Spacing.two,
-    borderWidth: 1,
-    borderRadius: BorderRadius.lg,
+    marginBottom: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: BorderRadius.xl,
     overflow: "hidden",
+    ...Elevation[1],
   },
   heroCoverWrap: { position: "relative" },
-  heroCover: { width: "100%", height: 150, aspectRatio: undefined, borderRadius: 0 },
-  heroBody: { paddingHorizontal: Spacing.three, paddingTop: 12, paddingBottom: Spacing.three, gap: 4 },
+  heroCover: { width: "100%", height: 168, aspectRatio: undefined, borderRadius: 0 },
+  heroBody: { paddingHorizontal: Spacing.three, paddingTop: 14, paddingBottom: Spacing.three, gap: 6 },
+  heroTitle: { marginBottom: 2 },
   dateTile: {
     position: "absolute",
-    top: 12,
-    left: 12,
-    minWidth: 40,
+    top: Spacing.three,
+    left: Spacing.three,
+    minWidth: 52,
     alignItems: "center",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: BorderRadius.sm,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: 6,
+    borderRadius: BorderRadius.md,
   },
-  saveButton: {
-    position: "absolute",
-    top: 12,
-    right: 12,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+  saveButton: { position: "absolute", top: Spacing.three, right: Spacing.three },
+  saveToggle: {
+    width: 40,
+    height: 40,
+    borderRadius: BorderRadius.full,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -449,7 +477,9 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
-    paddingTop: 4,
+    marginTop: 6,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   pill: {
     flexDirection: "row",
@@ -467,11 +497,11 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     gap: 12,
     padding: 12,
     marginHorizontal: Spacing.three,
-    marginBottom: Spacing.two,
-    borderWidth: 1,
-    borderRadius: BorderRadius.md,
+    marginBottom: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: BorderRadius.lg,
   },
-  rowDate: { width: 48, minHeight: 52, borderRadius: BorderRadius.sm, alignItems: "center", justifyContent: "center" },
+  rowDate: { width: 52, minHeight: 56, borderRadius: BorderRadius.md, alignItems: "center", justifyContent: "center" },
   rowText: { flex: 1, gap: 2 },
   rowSummary: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
   // shared

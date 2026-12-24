@@ -1,9 +1,10 @@
 /**
  * Shared layout for the unauthenticated screens: keyboard-safe scroll
- * container, optional back button, heading block and inline error banner.
+ * container on the warm surface backdrop, round back button, heading block,
+ * inline error banner and the brand tile.
  */
 
-import React from 'react';
+import React, { createContext, useContext } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -18,7 +19,20 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
+import { SolidMark } from '@/shared/components/brand-art';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
+import { TextStyles } from '@/shared/theme/text-styles';
+
+/**
+ * True inside `AuthScreen`, whose backdrop is the tinted surface: fields and
+ * buttons then sit on it as raised (white in light mode) tiles. Elsewhere
+ * (welcome, onboarding) they keep their look on the plain canvas.
+ */
+const OnAuthBackdrop = createContext(false);
+
+export function useOnAuthBackdrop() {
+  return useContext(OnAuthBackdrop);
+}
 
 export function AuthScreen({
   children,
@@ -29,7 +43,7 @@ export function AuthScreen({
 }) {
   const theme = useTheme();
   return (
-    <View style={[styles.root, { backgroundColor: theme.background }]}>
+    <View style={[styles.root, { backgroundColor: theme.surface }]}>
       <StatusBar style="auto" />
       <SafeAreaView style={styles.flex}>
         <KeyboardAvoidingView
@@ -43,15 +57,21 @@ export function AuthScreen({
               {onBack ? (
                 <Pressable
                   onPress={onBack}
-                  hitSlop={12}
-                  style={({ pressed }) => [styles.back, pressed && styles.pressed]}
+                  hitSlop={4}
+                  style={({ pressed }) => [
+                    styles.back,
+                    { backgroundColor: theme.surfaceRaised },
+                    pressed && styles.pressed,
+                  ]}
                   accessibilityRole="button"
                   accessibilityLabel="Go back">
-                  <Ionicons name="chevron-back" size={24} color={theme.text} />
+                  <Ionicons name="chevron-back" size={22} color={theme.textPrimary} />
                 </Pressable>
               ) : null}
             </View>
-            <View style={styles.body}>{children}</View>
+            <OnAuthBackdrop value>
+              <View style={styles.body}>{children}</View>
+            </OnAuthBackdrop>
           </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -70,7 +90,7 @@ export function AuthHeading({
 }) {
   return (
     <View style={styles.heading}>
-      <ThemedText style={[styles.title, centered && styles.centered]} accessibilityRole="header">
+      <ThemedText style={[TextStyles.largeTitle, centered && styles.centered]} accessibilityRole="header">
         {title}
       </ThemedText>
       {subtitle ? (
@@ -93,6 +113,19 @@ export function ErrorBanner({ message, onDismiss }: { message: string; onDismiss
       <Ionicons name="alert-circle" size={18} color={theme.error} />
       <ThemedText style={[styles.bannerText, { color: theme.error }]}>{message}</ThemedText>
     </Pressable>
+  );
+}
+
+/** The app mark on a rounded brand tile (log in heading). Decorative. */
+export function BrandTile() {
+  const theme = useTheme();
+  return (
+    <View
+      style={[styles.tile, { backgroundColor: theme.brand }]}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants">
+      <SolidMark height={28} color={theme.textOnBrand} />
+    </View>
   );
 }
 
@@ -137,19 +170,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.four,
     paddingBottom: Spacing.seven,
   },
-  header: { minHeight: 56, justifyContent: 'center' },
-  back: { alignSelf: 'flex-start', marginLeft: -Spacing.one, padding: Spacing.one },
-  pressed: { opacity: 0.5 },
+  header: { minHeight: 60, justifyContent: 'flex-end' },
+  back: {
+    alignSelf: 'flex-start',
+    marginLeft: -Spacing.two,
+    width: 44,
+    height: 44,
+    borderRadius: BorderRadius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pressed: { opacity: 0.7 },
   body: {
     flex: 1,
     gap: Spacing.four,
-    paddingTop: Spacing.three,
+    paddingTop: Spacing.five,
     width: '100%',
     maxWidth: 440,
     alignSelf: 'center',
   },
   heading: { gap: Spacing.two },
-  title: { fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6 },
   centered: { textAlign: 'center' },
   subtitle: { fontSize: 15, lineHeight: 22 },
   banner: {
@@ -160,6 +200,13 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.md,
   },
   bannerText: { flex: 1, fontSize: 13, lineHeight: 18, fontWeight: '500' },
+  tile: {
+    width: 56,
+    height: 56,
+    borderRadius: BorderRadius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   footerLink: { alignSelf: 'center', marginTop: 'auto', paddingVertical: Spacing.two },
   footerText: { fontSize: 14, lineHeight: 20, textAlign: 'center' },
   footerAction: { fontWeight: '700' },

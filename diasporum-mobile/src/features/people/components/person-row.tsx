@@ -3,6 +3,8 @@
  * profile; trailing actions are Follow / Follow back / Following ("Friends"
  * when both follow each other) and Message.
  * A person the viewer blocked shows a "Blocked" chip and no actions.
+ * The "card" variant (People screen) is the compact concept row: a smaller
+ * avatar, a "From … · city" line instead of handle and bio, and soft buttons.
  */
 
 import React from "react";
@@ -39,17 +41,22 @@ export function FollowButton({
   name,
   onPress,
   compact = false,
+  tone = "solid",
 }: {
   rel: RelationshipView | undefined;
   busy: boolean;
   name: string;
   onPress: () => void;
   compact?: boolean;
+  /** solid: brand fill; soft: brand tint (concept "Connect" pill). */
+  tone?: "solid" | "soft";
 }) {
   const theme = useTheme();
   const following = rel?.following ?? false;
   const friends = following && (rel?.followedBy ?? false);
   const label = friends ? "Friends" : following ? "Following" : rel?.followedBy ? "Follow back" : "Follow";
+  const fill = tone === "soft" ? theme.brandSubtle : theme.brand;
+  const onFill = tone === "soft" ? theme.textOnBrandSubtle : theme.textOnBrand;
   return (
     <Pressable
       onPress={onPress}
@@ -60,7 +67,7 @@ export function FollowButton({
         compact && styles.followCompact,
         following
           ? { backgroundColor: "transparent", borderColor: theme.border }
-          : { backgroundColor: theme.brand, borderColor: theme.brand },
+          : { backgroundColor: fill, borderColor: fill },
         (busy || pressed || !rel) && styles.pressed,
       ]}
       accessibilityRole="button"
@@ -68,13 +75,13 @@ export function FollowButton({
       accessibilityState={{ busy, disabled: busy || !rel }}
     >
       {busy ? (
-        <ActivityIndicator size="small" color={following ? theme.textSecondary : theme.textOnBrand} />
+        <ActivityIndicator size="small" color={following ? theme.textSecondary : onFill} />
       ) : (
         <>
           {following ? (
             <Ionicons name={friends ? "people" : "checkmark"} size={14} color={theme.text} />
           ) : null}
-          <ThemedText style={[styles.followText, { color: following ? theme.text : theme.textOnBrand }]}>
+          <ThemedText style={[styles.followText, { color: following ? theme.text : onFill }]}>
             {label}
           </ThemedText>
         </>
@@ -89,6 +96,9 @@ export function PersonRow({
   busy,
   messaging,
   subtitle,
+  variant = "list",
+  origin,
+  divider = true,
   onOpen,
   onToggleFollow,
   onMessage,
@@ -99,6 +109,11 @@ export function PersonRow({
   messaging: boolean;
   /** Extra context line, e.g. "2 mutual connections". */
   subtitle?: string | null;
+  variant?: "list" | "card";
+  /** Name of the person's origin country ("card" variant). */
+  origin?: string | null;
+  /** Hairline above the row ("card" variant) or below it ("list"). */
+  divider?: boolean;
   onOpen: (p: ProfileSummary) => void;
   onToggleFollow: (p: ProfileSummary) => void;
   onMessage: (p: ProfileSummary) => void;
@@ -107,20 +122,37 @@ export function PersonRow({
   const name = displayNameOf(person);
   const bio = person.bio?.trim();
   const blocked = rel?.blockedByMe ?? false;
+  const card = variant === "card";
+  const followsYou = !blocked && !!rel?.followedBy && !rel.following;
+  const cardLine = [
+    origin ? `From ${origin}` : `@${person.username}`,
+    person.city?.trim() || null,
+    subtitle,
+    followsYou ? "Follows you" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <Pressable
       onPress={() => onOpen(person)}
       style={({ pressed }) => [
         styles.row,
-        { borderBottomColor: theme.divider },
+        card
+          ? [styles.cardRow, divider && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }]
+          : divider && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.divider },
         pressed && { backgroundColor: theme.pressed },
       ]}
       accessibilityRole="button"
       accessibilityLabel={`Open ${name}'s profile`}
       testID={`person-row-${person.id}`}
     >
-      <Avatar name={name} mediaId={blocked ? null : person.avatarMediaId} userId={person.id} size={SocialLayout.avatarRow} />
+      <Avatar
+        name={name}
+        mediaId={blocked ? null : person.avatarMediaId}
+        userId={person.id}
+        size={card ? SocialLayout.avatarFeed : SocialLayout.avatarRow}
+      />
       <View style={styles.info}>
         <View style={styles.nameRow}>
           <ThemedText style={styles.name} numberOfLines={1}>
@@ -128,16 +160,22 @@ export function PersonRow({
           </ThemedText>
           {blocked ? <Chip label="Blocked" tone="error" /> : null}
         </View>
-        <ThemedText style={styles.handle} themeColor="textSecondary" numberOfLines={1}>
-          @{person.username}
-          {subtitle ? ` · ${subtitle}` : ""}
-        </ThemedText>
-        {!blocked && rel?.followedBy && !rel.following ? (
+        {card ? (
+          <ThemedText style={styles.relation} themeColor="textSecondary" numberOfLines={1}>
+            {cardLine}
+          </ThemedText>
+        ) : (
+          <ThemedText style={styles.handle} themeColor="textSecondary" numberOfLines={1}>
+            @{person.username}
+            {subtitle ? ` · ${subtitle}` : ""}
+          </ThemedText>
+        )}
+        {followsYou && !card ? (
           <ThemedText style={styles.relation} themeColor="textSecondary">
             Follows you
           </ThemedText>
         ) : null}
-        {bio && !blocked ? (
+        {bio && !blocked && !card ? (
           <ThemedText style={styles.bio} numberOfLines={2}>
             {bio}
           </ThemedText>
@@ -164,7 +202,14 @@ export function PersonRow({
               <Ionicons name="chatbubble-ellipses-outline" size={18} color={theme.text} />
             )}
           </Pressable>
-          <FollowButton rel={rel} busy={busy} name={name} onPress={() => onToggleFollow(person)} compact />
+          <FollowButton
+            rel={rel}
+            busy={busy}
+            name={name}
+            onPress={() => onToggleFollow(person)}
+            compact
+            tone={card ? "soft" : "solid"}
+          />
         </View>
       ) : null}
     </Pressable>
@@ -178,8 +223,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: 12,
     gap: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  cardRow: { paddingVertical: Spacing.two + 2 },
   info: { flex: 1, minWidth: 0, gap: 2 },
   nameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   name: { ...TextStyles.name, flexShrink: 1 },

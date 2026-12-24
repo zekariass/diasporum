@@ -28,7 +28,6 @@ jest.mock("expo-router", () => ({
   router: { push: jest.fn(), back: jest.fn(), replace: jest.fn() },
   useLocalSearchParams: () => ({}),
 }));
-jest.mock("@/core/navigation/nav-drawer-button", () => ({ NavBackCluster: () => null }));
 jest.mock("@/features/feed/components/media-image", () => ({ MediaImage: () => null }));
 jest.mock("@/core/session/session-provider", () => ({
   useSession: () => ({
@@ -37,16 +36,17 @@ jest.mock("@/core/session/session-provider", () => ({
   }),
 }));
 
-const person = (id: string, name: string, bio: string | null = null) => ({
+const person = (id: string, name: string, origin: string | null = null, city: string | null = null) => ({
   id,
   username: name.toLowerCase(),
   displayName: name,
   accountStatus: "ACTIVE",
   profileCompleted: true,
-  originCountryId: null,
+  originCountryId: origin,
   currentCountryId: null,
   avatarMediaId: null,
-  bio,
+  bio: null,
+  city,
 });
 
 const rel = (over: Record<string, boolean> = {}) => ({
@@ -58,12 +58,20 @@ const rel = (over: Record<string, boolean> = {}) => ({
   ...over,
 });
 
-const members = [person("a", "Abebe"), person("b", "Bethel"), person("c", "Chala"), person("me", "Me")];
+const members = [
+  person("a", "Abebe", "et", "Leeds"),
+  person("b", "Bethel"),
+  person("c", "Chala"),
+  person("me", "Me"),
+];
 
 function routeGets({ suggestions = [] as unknown[] } = {}) {
   mockClient.get.mockImplementation((path: string) => {
     if (path.startsWith("/api/v1/communities/k1/members")) {
       return Promise.resolve({ items: members, total: 4, page: 0, size: 30 });
+    }
+    if (path.startsWith("/api/v1/taxonomy/countries")) {
+      return Promise.resolve({ items: [{ id: "et", name: "Ethiopia", flagEmoji: null }] });
     }
     if (path.startsWith("/api/v1/me/communities/k1")) {
       return Promise.resolve({ id: "k1", name: "Ethiopians in Leeds" });
@@ -117,12 +125,21 @@ describe("PeopleScreen", () => {
     expect(screen.getByText("Members of Ethiopians in Leeds")).toBeTruthy();
   });
 
+  it("names the community and its size, and says where each person is from", async () => {
+    routeGets();
+    await mount();
+    expect(await screen.findByText("Ethiopians in Leeds · 4 members")).toBeTruthy();
+    expect(await screen.findByText("From Ethiopia · Leeds · Follows you")).toBeTruthy();
+    // Without an origin the row falls back to the handle.
+    expect(screen.getByText("@bethel")).toBeTruthy();
+  });
+
   it("leaves the viewer out of the Members count as well as the list", async () => {
     routeGets();
     await mount();
     expect(await screen.findByText("Abebe")).toBeTruthy();
     // The server's total of 4 includes the viewer, who is never listed.
-    expect(screen.getByRole("tab", { name: "Members, 3" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Members · 3" })).toBeTruthy();
   });
 
   it("never offers actions on a person the viewer blocked", async () => {

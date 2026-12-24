@@ -1,7 +1,8 @@
 /**
- * Messages inbox tabs — Social / Marketplace split, source labels, per-tab
- * unread counts, requests entry, per-tab empty states and the header (no
- * drawer hamburger). Session/apiClient and expo-router are mocked; no network.
+ * Messages inbox — All / Unread / Social / Marketplace filter chips, search,
+ * source labels, unread counts on the chips, requests entry, per-chip empty
+ * states and the header (no drawer hamburger, a new-message button).
+ * Session/apiClient and expo-router are mocked; no network.
  */
 
 import React from 'react';
@@ -83,7 +84,10 @@ function mockApi(opts: {
       return Promise.resolve({ messages: total, pendingRequests: 0, total });
     }
     if (path.startsWith('/api/v1/conversations?')) {
-      const items = path.includes('section=MARKETPLACE') ? opts.marketplace ?? [] : opts.social ?? [];
+      const social = opts.social ?? [];
+      const marketplace = opts.marketplace ?? [];
+      const items = path.includes('section=MARKETPLACE') ? marketplace
+        : path.includes('section=SOCIAL') ? social : [...social, ...marketplace];
       return Promise.resolve({ items, nextCursor: null });
     }
     if (path.startsWith('/api/v1/message-requests')) return Promise.resolve(opts.requests ?? []);
@@ -161,13 +165,17 @@ describe('mergeFirstPage', () => {
 });
 
 describe('Messages screen — header', () => {
-  it('has no drawer hamburger, only the title and the two tabs', async () => {
+  it('has no drawer hamburger: the title, a new-message button, search and the filter chips', async () => {
     mockApi();
     await mount(<MessagesScreen />);
     expect(await screen.findByText('Inbox')).toBeTruthy();
     expect(screen.queryByLabelText('Open navigation menu')).toBeNull();
-    expect(screen.getByRole('tab', { name: 'Social' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Marketplace' })).toBeTruthy();
+    expect(screen.getByLabelText('Search conversations')).toBeTruthy();
+    for (const name of ['All', 'Unread', 'Social', 'Marketplace']) {
+      expect(screen.getByRole('tab', { name })).toBeTruthy();
+    }
+    await fireEvent.press(screen.getByLabelText('New message'));
+    expect(jest.mocked(router.push)).toHaveBeenCalledWith('/(app)/people');
   });
 
   it('leaves the business inbox header (shared nav component) untouched', async () => {
@@ -178,18 +186,33 @@ describe('Messages screen — header', () => {
   });
 });
 
-describe('Messages screen — tabs', () => {
-  it('opens on Social and asks the server for the social section without dating', async () => {
+const unreadSocial = conversation({ id: 'conv-unread', other: participant('u5', 'Liya Bekele'), unreadCount: 4,
+  lastMessagePreview: 'Are you coming?' });
+
+describe('Messages screen — filter chips', () => {
+  it('opens on All: one list of everything but dating', async () => {
     mockApi({ social: [conversation()], marketplace: [shopRow] });
     await mount(<MessagesScreen />);
     expect(await screen.findByText('Ada Lovelace')).toBeTruthy();
-    expect(screen.queryByText('Handwoven basket')).toBeNull();
+    expect(screen.getByText('Selam Crafts')).toBeTruthy();
+    expect(screen.getByText('RECENT')).toBeTruthy();
     const first = listCalls()[0];
-    expect(first).toContain('section=SOCIAL');
     expect(first).toContain('excludeMailbox=DATING');
-    // The hidden Marketplace tab does not fetch until it is opened.
-    expect(listCalls().some((p) => p.includes('section=MARKETPLACE'))).toBe(false);
-    expect(screen.getByRole('tab', { name: 'Social', selected: true })).toBeTruthy();
+    expect(first).not.toContain('section=');
+    // The hidden Social / Marketplace lists do not fetch until opened.
+    expect(listCalls().some((p) => p.includes('section='))).toBe(false);
+    expect(screen.getByRole('tab', { name: 'All', selected: true })).toBeTruthy();
+  });
+
+  it('Social asks the server for the social section without dating', async () => {
+    mockApi({ social: [conversation()], marketplace: [shopRow] });
+    await mount(<MessagesScreen />);
+    await screen.findByText('Selam Crafts');
+    await fireEvent.press(screen.getByRole('tab', { name: 'Social' }));
+    await waitFor(() => expect(screen.queryByText('Selam Crafts')).toBeNull());
+    expect(screen.getByText('Ada Lovelace')).toBeTruthy();
+    const social = listCalls().find((p) => p.includes('section=SOCIAL'));
+    expect(social).toContain('excludeMailbox=DATING');
   });
 
   it('shows marketplace rows with a source chip, context title and no social rows', async () => {
@@ -198,8 +221,8 @@ describe('Messages screen — tabs', () => {
     await screen.findByText('Ada Lovelace');
     await fireEvent.press(screen.getByRole('tab', { name: 'Marketplace' }));
 
-    expect(await screen.findByText('Selam Crafts')).toBeTruthy();
-    expect(screen.queryByText('Ada Lovelace')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Ada Lovelace')).toBeNull());
+    expect(screen.getByText('Selam Crafts')).toBeTruthy();
     expect(screen.getByText('Handwoven basket')).toBeTruthy();
     expect(screen.getByText('Timkat Festival')).toBeTruthy();
     const chips = screen.getAllByTestId('source-chip');
@@ -211,45 +234,81 @@ describe('Messages screen — tabs', () => {
     expect(screen.getByLabelText('Conversation with Selam Crafts, from Shop, Handwoven basket, 2 unread, Yes, in stock')).toBeTruthy();
   });
 
-  it('keeps each tab loaded: switching back does not refetch the social list', async () => {
+  it('Unread keeps only the conversations with unread messages, without another fetch', async () => {
+    mockApi({ social: [conversation(), unreadSocial], marketplace: [shopRow, eventRow] });
+    await mount(<MessagesScreen />);
+    await screen.findByText('Ada Lovelace');
+    const before = listCalls().length;
+    await fireEvent.press(screen.getByRole('tab', { name: 'Unread' }));
+    await waitFor(() => expect(screen.queryByText('Ada Lovelace')).toBeNull());
+    expect(screen.getByText('Liya Bekele')).toBeTruthy();
+    expect(screen.getByText('Selam Crafts')).toBeTruthy();
+    expect(screen.queryByText('Timkat Committee')).toBeNull();
+    expect(listCalls().length).toBe(before);
+  });
+
+  it('Unread with nothing unread says so and offers All', async () => {
+    mockApi({ social: [conversation()] });
+    await mount(<MessagesScreen />);
+    await screen.findByText('Ada Lovelace');
+    await fireEvent.press(screen.getByRole('tab', { name: 'Unread' }));
+    expect(await screen.findByText('No unread messages')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Show all'));
+    expect(await screen.findByText('Ada Lovelace')).toBeTruthy();
+  });
+
+  it('keeps each list loaded: switching back does not refetch', async () => {
     mockApi({ social: [conversation()], marketplace: [shopRow] });
     await mount(<MessagesScreen />);
     await screen.findByText('Ada Lovelace');
     await fireEvent.press(screen.getByRole('tab', { name: 'Marketplace' }));
-    await screen.findByText('Selam Crafts');
-    const socialFetches = () => listCalls().filter((p) => p.includes('section=SOCIAL')).length;
-    const before = socialFetches();
-    await fireEvent.press(screen.getByRole('tab', { name: 'Social' }));
+    await waitFor(() => expect(screen.queryByText('Ada Lovelace')).toBeNull());
+    const allFetches = () => listCalls().filter((p) => !p.includes('section=')).length;
+    const before = allFetches();
+    await fireEvent.press(screen.getByRole('tab', { name: 'All' }));
     expect(await screen.findByText('Ada Lovelace')).toBeTruthy();
-    expect(socialFetches()).toBe(before);
+    expect(allFetches()).toBe(before);
   });
 
-  it('drops rows of the other tab when an older server ignores the section param', async () => {
-    mockApi({ social: [conversation(), shopRow], marketplace: [] });
+  it('drops rows of the other section when an older server ignores the section param', async () => {
+    mockClient.get.mockImplementation((path: string) => {
+      if (path.startsWith('/api/v1/conversations/unread-count')) {
+        return Promise.resolve({ messages: 0, pendingRequests: 0, total: 0 });
+      }
+      if (path.startsWith('/api/v1/conversations?')) {
+        return Promise.resolve({ items: [conversation(), shopRow], nextCursor: null });
+      }
+      if (path.startsWith('/api/v1/message-requests')) return Promise.resolve([]);
+      return Promise.reject(new Error('unexpected ' + path));
+    });
     await mount(<MessagesScreen />);
-    expect(await screen.findByText('Ada Lovelace')).toBeTruthy();
-    expect(screen.queryByText('Selam Crafts')).toBeNull();
+    await screen.findByText('Selam Crafts');
+    await fireEvent.press(screen.getByRole('tab', { name: 'Social' }));
+    await waitFor(() => expect(screen.queryByText('Selam Crafts')).toBeNull());
+    expect(screen.getByText('Ada Lovelace')).toBeTruthy();
   });
 
-  it('shows per-tab unread counts on the tabs', async () => {
+  it('shows the unread counts on the chips', async () => {
     mockApi({ social: [conversation()], unread: { SOCIAL: 3, MARKETPLACE: 7 } });
     await mount(<MessagesScreen />);
-    await waitFor(() => expect(screen.getByTestId('tab-count-SOCIAL')).toBeTruthy());
-    expect(within(screen.getByTestId('tab-count-SOCIAL')).getByText('3')).toBeTruthy();
-    expect(within(screen.getByTestId('tab-count-MARKETPLACE')).getByText('7')).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Marketplace, 7 unread' })).toBeTruthy();
+    expect(await screen.findByRole('tab', { name: 'Unread · 10' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Social · 3' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Marketplace · 7' })).toBeTruthy();
     const unreadCalls = mockClient.get.mock.calls.map((c: unknown[]) => c[0] as string)
       .filter((p) => p.startsWith('/api/v1/conversations/unread-count'));
     expect(unreadCalls.some((p) => p.includes('section=SOCIAL') && p.includes('excludeMailbox=DATING'))).toBe(true);
     expect(unreadCalls.some((p) => p.includes('section=MARKETPLACE'))).toBe(true);
   });
 
-  it('shows a different empty state per tab', async () => {
+  it('shows a different empty state per chip', async () => {
     mockApi();
     await mount(<MessagesScreen />);
-    expect(await screen.findByText('No social messages yet')).toBeTruthy();
+    expect(await screen.findByText('No conversations yet')).toBeTruthy();
     await fireEvent.press(screen.getByText('Find people'));
     expect(jest.mocked(router.push)).toHaveBeenCalledWith('/(app)/people');
+
+    await fireEvent.press(screen.getByRole('tab', { name: 'Social' }));
+    expect(await screen.findByText('No social messages yet')).toBeTruthy();
 
     await fireEvent.press(screen.getByRole('tab', { name: 'Marketplace' }));
     expect(await screen.findByText('No marketplace messages yet')).toBeTruthy();
@@ -258,22 +317,46 @@ describe('Messages screen — tabs', () => {
     expect(jest.mocked(router.push)).toHaveBeenCalledWith('/(app)/shop');
   });
 
-  it('fetches the visible tab exactly once on open', async () => {
+  it('fetches the visible list exactly once on open', async () => {
     mockApi({ social: [conversation()] });
     await mount(<MessagesScreen />);
     await screen.findByText('Ada Lovelace');
-    expect(listCalls().filter((p) => p.includes('section=SOCIAL'))).toHaveLength(1);
+    expect(listCalls()).toHaveLength(1);
   });
 });
 
-describe('Messages screen — message requests (Social)', () => {
+describe('Messages screen — search', () => {
+  it('narrows the loaded conversations by name, context title or last message', async () => {
+    mockApi({ social: [conversation(), unreadSocial], marketplace: [shopRow] });
+    await mount(<MessagesScreen />);
+    await screen.findByText('Ada Lovelace');
+    await fireEvent.changeText(screen.getByLabelText('Search conversations'), 'basket');
+    await waitFor(() => expect(screen.queryByText('Ada Lovelace')).toBeNull());
+    expect(screen.getByText('Selam Crafts')).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText('Search conversations'), 'LIYA');
+    expect(await screen.findByText('Liya Bekele')).toBeTruthy();
+    expect(screen.queryByText('Selam Crafts')).toBeNull();
+  });
+
+  it('says when nothing matches and clears the search', async () => {
+    mockApi({ social: [conversation()] });
+    await mount(<MessagesScreen />);
+    await screen.findByText('Ada Lovelace');
+    await fireEvent.changeText(screen.getByLabelText('Search conversations'), 'zzz');
+    expect(await screen.findByText('No matching conversations')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Clear search'));
+    expect(await screen.findByText('Ada Lovelace')).toBeTruthy();
+  });
+});
+
+describe('Messages screen — message requests', () => {
   const request = {
     id: 'req-1', conversationId: 'conv-9', status: 'REQUESTED',
     sender: participant('u9', 'Grace Hopper'), recipient: participant('u1', 'Me'),
     initialMessage: 'Saw your post!', createdAt: '2026-11-01T09:00:00Z', respondedAt: null,
   };
 
-  it('keeps pending requests on one entry at the top of Social, with a count', async () => {
+  it('keeps pending requests on one entry at the top of the inbox, with a count', async () => {
     mockApi({ social: [conversation()], requests: [request, { ...request, id: 'req-2' }] });
     await mount(<MessagesScreen />);
     expect(await screen.findByText('Message requests')).toBeTruthy();

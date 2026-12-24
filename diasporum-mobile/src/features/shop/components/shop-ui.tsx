@@ -20,6 +20,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { TextStyles } from "@/shared/theme/text-styles";
+import { BorderRadius, Elevation, Spacing } from "@/shared/theme/spacing";
 import type { Money, ProductCard } from "../types/shop-types";
 import { shipByNote } from "../utils/fulfilment";
 import { currencyExponent } from "../utils/money-input";
@@ -228,6 +229,7 @@ function ProductPlaceholder() {
   );
 }
 
+/** Grid card: rounded photo with a save button, then price, name and the shop line. */
 export function ShopProductCard({
   product,
   onPress,
@@ -258,30 +260,33 @@ export function ShopProductCard({
             onPress={onFavourite}
             accessibilityRole="button"
             accessibilityLabel={product.favourited ? "Remove from favourites" : "Add to favourites"}
-            style={[styles.heart, { backgroundColor: theme.surfaceRaised }]}
+            style={[styles.heart, Elevation[1], { backgroundColor: theme.surfaceRaised }]}
             hitSlop={8}
           >
             <Ionicons
               name={product.favourited ? "heart" : "heart-outline"}
               size={18}
-              color={product.favourited ? theme.error : theme.text}
+              color={product.favourited ? theme.like : theme.textPrimary}
             />
           </Pressable>
         ) : null}
         {!product.available ? (
-          <View style={[styles.soldOut, { backgroundColor: theme.textSecondary }]}>
-            <Text style={styles.soldOutText}>Sold</Text>
+          <View style={[styles.soldOut, { backgroundColor: theme.mediaScrimStrong }]}>
+            <Text style={[styles.soldOutText, { color: theme.staticWhite }]}>Sold</Text>
           </View>
         ) : null}
       </View>
       <View style={styles.cardBody}>
-        <ThemedText numberOfLines={2} style={[TextStyles.secondary, { color: theme.text }]}>
+        <PriceText money={product.price} compareAt={product.compareAtPrice} style={TextStyles.headline} />
+        <ThemedText numberOfLines={1} style={TextStyles.secondary} themeColor="textPrimary">
           {product.name}
         </ThemedText>
-        <PriceText money={product.price} compareAt={product.compareAtPrice} />
-        <ThemedText numberOfLines={1} style={[TextStyles.caption, { color: theme.textSecondary }]}>
-          {sellerLine(product)}
-        </ThemedText>
+        <View style={styles.cardMeta}>
+          <Ionicons name="storefront-outline" size={13} color={theme.categoryShop} />
+          <ThemedText numberOfLines={1} style={[TextStyles.caption, styles.flex]} themeColor="textSecondary">
+            {sellerLine(product)}
+          </ThemedText>
+        </View>
       </View>
     </Pressable>
   );
@@ -476,9 +481,10 @@ const styles = StyleSheet.create({
   compareAt: { fontSize: 12, textDecorationLine: "line-through" },
   pill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, alignSelf: "flex-start" },
   pillText: { fontSize: 11, fontFamily: Fonts.bold, letterSpacing: 0.3, textTransform: "capitalize" },
-  card: { borderRadius: 12, overflow: "hidden" },
+  flex: { flex: 1 },
+  card: { borderRadius: BorderRadius.lg },
   cardPressed: { opacity: 0.85 },
-  cardImageWrap: { aspectRatio: 1, borderRadius: 12, overflow: "hidden", justifyContent: "center" },
+  cardImageWrap: { aspectRatio: 1, borderRadius: BorderRadius.lg, overflow: "hidden", justifyContent: "center" },
   cardImage: { width: "100%", height: "100%" },
   placeholder: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center", overflow: "hidden" },
   placeholderBlob: { position: "absolute", borderRadius: 999, opacity: 0.08 },
@@ -489,16 +495,16 @@ const styles = StyleSheet.create({
     shadowColor: StaticColors.black, shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 1,
   },
   heart: {
-    position: "absolute", top: 8, right: 8, width: 32, height: 32, borderRadius: 16,
-    alignItems: "center", justifyContent: "center", shadowOpacity: 0.15, shadowRadius: 4,
-    shadowOffset: { width: 0, height: 1 }, elevation: 2,
+    position: "absolute", top: Spacing.two, right: Spacing.two, width: 34, height: 34,
+    borderRadius: BorderRadius.full, alignItems: "center", justifyContent: "center",
   },
   soldOut: {
     position: "absolute", left: 8, bottom: 8, borderRadius: 8,
     paddingHorizontal: 8, paddingVertical: 3,
   },
-  soldOutText: { color: StaticColors.white, fontSize: 10, fontFamily: Fonts.bold },
-  cardBody: { paddingTop: 8, gap: 2 },
+  soldOutText: { fontSize: 10, fontFamily: Fonts.bold },
+  cardBody: { paddingTop: Spacing.two, gap: 2 },
+  cardMeta: { flexDirection: "row", alignItems: "center", gap: Spacing.one },
   chip: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 8 },
   chipText: { fontSize: 13, fontFamily: Fonts.semiBold },
   segmentedTrack: {

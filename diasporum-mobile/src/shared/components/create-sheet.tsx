@@ -1,3 +1,10 @@
+/**
+ * Create menu — the bottom sheet the tab bar's Create button opens. Concept
+ * layout: "Create" with the community it creates in, a round close button and
+ * a two-column grid of soft tiles (tinted icon, title, one-line description),
+ * one per thing the user can create here; module gating comes from the
+ * active community's capabilities.
+ */
 import React, { useEffect, useState, type ComponentProps } from "react";
 import {
   Animated,
@@ -13,11 +20,16 @@ import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
+import type { ThemeTokens } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { BorderRadius, Elevation, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
+import { RoundIconButton } from "@/shared/components/concept-kit";
 import { useSession } from "@/core/session/session-provider";
-import { isCommunityModuleEnabled } from "@/core/session/community-capabilities";
-import { blackAlpha, StaticColors } from '@/constants/theme';
+import {
+  activeCommunityContext,
+  isCommunityModuleEnabled,
+} from "@/core/session/community-capabilities";
 import { isReduceMotionOn, motionDuration } from "@/hooks/use-reduce-motion";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
@@ -27,7 +39,9 @@ interface CreateOption {
   title: string;
   description: string;
   icon: IconName;
-  color: string;
+  /** Theme tokens for the icon and its tile tint. */
+  color: keyof ThemeTokens;
+  tint: keyof ThemeTokens;
   route: string;
 }
 
@@ -40,6 +54,7 @@ export function CreateSheet({ visible, onClose }: Props) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { session } = useSession();
+  const communityName = activeCommunityContext(session?.access)?.communityName;
 
   // One card per thing the user can create — post categories themselves are
   // picked inside the post composer, not here.
@@ -48,9 +63,10 @@ export function CreateSheet({ visible, onClose }: Props) {
     options.push({
       key: "post",
       title: "Post",
-      description: "Share an update, question or offer with your community",
-      icon: "newspaper-outline",
-      color: theme.info,
+      description: "Share news, ask or offer",
+      icon: "chatbubble-outline",
+      color: "brand",
+      tint: "brandSubtle",
       route: "/(app)/posts/create",
     });
   }
@@ -58,9 +74,10 @@ export function CreateSheet({ visible, onClose }: Props) {
     options.push({
       key: "event",
       title: "Event",
-      description: "Organize a gathering and sell tickets or collect RSVPs",
+      description: "Host a gathering",
       icon: "calendar-outline",
-      color: theme.categoryEvents,
+      color: "categoryEvents",
+      tint: "categoryEventsSubtle",
       route: "/(app)/events/create",
     });
   }
@@ -68,18 +85,20 @@ export function CreateSheet({ visible, onClose }: Props) {
     options.push({
       key: "business",
       title: "Business profile",
-      description: "List a business in the community directory",
+      description: "List your business",
       icon: "storefront-outline",
-      color: theme.categoryShop,
+      color: "categoryShop",
+      tint: "categoryShopSubtle",
       route: "/(app)/businesses/create",
     });
   }
   options.push({
     key: "ad",
     title: "Ad",
-    description: "Promote your business or event with a sponsored campaign",
+    description: "Promote a business or event",
     icon: "megaphone-outline",
-    color: theme.warning,
+    color: "warning",
+    tint: "warningSubtle",
     route: "/(app)/ads/campaigns/new",
   });
 
@@ -141,7 +160,7 @@ export function CreateSheet({ visible, onClose }: Props) {
     >
       <View style={styles.root}>
         <Pressable
-          style={styles.backdrop}
+          style={[styles.backdrop, { backgroundColor: theme.scrim }]}
           onPress={() => close()}
           accessibilityRole="button"
           accessibilityLabel="Close create menu"
@@ -150,34 +169,22 @@ export function CreateSheet({ visible, onClose }: Props) {
           style={[
             styles.panel,
             {
-              backgroundColor: theme.background,
-              borderColor: theme.border,
+              backgroundColor: theme.surfaceRaised,
               paddingBottom: Spacing.four + insets.bottom,
               opacity,
               transform: [{ translateY }],
             },
           ]}
         >
-          <View style={[styles.handle, { backgroundColor: theme.border }]} />
+          <View style={[styles.handle, { backgroundColor: theme.borderDefault }]} />
           <View style={styles.header}>
             <View style={styles.headerText}>
-              <ThemedText style={styles.title}>Create something</ThemedText>
-              <ThemedText style={styles.subtitle} themeColor="textSecondary">
-                What would you like to share?
+              <ThemedText style={TextStyles.title} accessibilityRole="header">Create</ThemedText>
+              <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
+                {communityName ? `In ${communityName}` : "What would you like to share?"}
               </ThemedText>
             </View>
-            <Pressable
-              onPress={() => close()}
-              hitSlop={8}
-              style={[
-                styles.closeButton,
-                { backgroundColor: theme.backgroundElement },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Close create menu"
-            >
-              <Ionicons name="close" size={20} color={theme.textSecondary} />
-            </Pressable>
+            <RoundIconButton icon="close" label="Close create menu" onPress={() => close()} />
           </View>
 
           <ScrollView
@@ -191,34 +198,18 @@ export function CreateSheet({ visible, onClose }: Props) {
                 onPress={() => select(option)}
                 accessibilityRole="button"
                 accessibilityLabel={`Create ${option.title.toLowerCase()}`}
+                accessibilityHint={option.description}
                 style={({ pressed }) => [
                   styles.option,
-                  {
-                    backgroundColor: theme.backgroundElement,
-                    borderColor: pressed ? option.color : theme.border,
-                  },
+                  { backgroundColor: theme.surface },
                   pressed && styles.optionPressed,
                 ]}
               >
-                <View
-                  style={[
-                    styles.iconWrap,
-                    { backgroundColor: `${option.color}18` },
-                  ]}
-                >
-                  <Ionicons
-                    name={option.icon}
-                    size={25}
-                    color={option.color}
-                  />
+                <View style={[styles.iconWrap, { backgroundColor: theme[option.tint] }]}>
+                  <Ionicons name={option.icon} size={22} color={theme[option.color]} />
                 </View>
-                <ThemedText style={styles.optionTitle}>
-                  {option.title}
-                </ThemedText>
-                <ThemedText
-                  style={styles.optionDescription}
-                  themeColor="textSecondary"
-                >
+                <ThemedText style={TextStyles.headline}>{option.title}</ThemedText>
+                <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={2}>
                   {option.description}
                 </ThemedText>
               </Pressable>
@@ -232,26 +223,14 @@ export function CreateSheet({ visible, onClose }: Props) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: "flex-end" },
-  backdrop: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: blackAlpha(0.52),
-  },
+  backdrop: { ...StyleSheet.absoluteFill },
   panel: {
     maxHeight: "88%",
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: Spacing.four / 2,
+    paddingHorizontal: Spacing.three,
     paddingTop: 10,
-    shadowColor: StaticColors.black,
-    shadowOpacity: 0.18,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: -8 },
-    elevation: 18,
+    ...Elevation[3],
   },
   handle: {
     width: 40,
@@ -262,49 +241,32 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    gap: Spacing.three,
     paddingTop: Spacing.three,
-    paddingBottom: Spacing.four,
+    paddingBottom: Spacing.three,
   },
-  headerText: { flex: 1 },
-  title: {
-    fontSize: 23,
-    lineHeight: 29,
-    fontWeight: "800",
-    letterSpacing: -0.4,
-  },
-  subtitle: { fontSize: 13, lineHeight: 19, marginTop: 2 },
-  closeButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center",
-    marginLeft: Spacing.three,
-  },
+  headerText: { flex: 1, gap: 2 },
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",
     justifyContent: "space-between",
-    gap: Spacing.three,
+    rowGap: Spacing.two + 4,
     paddingBottom: Spacing.one,
   },
   option: {
-    width: "47%",
-    minHeight: 144,
-    borderWidth: 1,
-    borderRadius: 20,
+    width: "48.5%",
+    minHeight: 124,
+    borderRadius: BorderRadius.lg,
     padding: Spacing.three,
+    gap: 2,
   },
   optionPressed: { opacity: 0.82, transform: [{ scale: 0.98 }] },
   iconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 15,
+    width: 40,
+    height: 40,
+    borderRadius: BorderRadius.md,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: Spacing.three,
   },
-  optionTitle: { fontSize: 16, lineHeight: 20, fontWeight: "700" },
-  optionDescription: { fontSize: 12, lineHeight: 17, marginTop: 4 },
 });
