@@ -27,6 +27,7 @@ import { returnReasonLabel } from "../utils/returns";
 import { refundStatusLabel } from "../utils/payment-labels";
 import { orderCaseAction } from "../utils/cases";
 import type { RefundView, ReturnRequestView, SellerOrderView, Shipment } from "../types/shop-types";
+import { shownVariantLabel } from "../utils/variant-label";
 
 // Refund state lives in `refundStatus`, not in the fulfilment status (mirrors OrderService.DELIVERED_STATES).
 const REVIEWABLE = ["DELIVERED", "PARTIALLY_RETURNED", "RETURNED"];
@@ -82,7 +83,7 @@ export function OrderSellerCard({
           <View style={{ flex: 1 }}>
             <ThemedText numberOfLines={2} style={{ color: theme.text }}>{item.productName}</ThemedText>
             <ThemedText type="small" style={{ color: theme.textSecondary }}>
-              ×{item.quantity}{item.variantLabel ? ` · ${item.variantLabel}` : ""}
+              ×{item.quantity}{shownVariantLabel(item.variantLabel) ? ` · ${shownVariantLabel(item.variantLabel)}` : ""}
             </ThemedText>
             {item.cancelledQuantity > 0 ? (
               <ThemedText type="small" style={{ color: theme.error }}>

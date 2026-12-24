@@ -24,6 +24,7 @@ import {
 import type { ShopApi } from "../services/shop-api";
 import type { InventoryLocation, InventoryMovement, InventoryRow } from "../types/shop-types";
 import { appAlert } from "@/shared/components/alert-host";
+import { shownVariantLabel } from "../utils/variant-label";
 
 type MovementState = { loading: true } | { loading: false; error: string | null; items: InventoryMovement[] };
 
@@ -203,7 +204,7 @@ export function SellerInventoryPanel({
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
               <View style={{ flex: 1 }}>
                 <ThemedText style={{ color: theme.text }} numberOfLines={1}>
-                  {row.productName} — {row.variantLabel}
+                  {row.productName}{shownVariantLabel(row.variantLabel) ? ` — ${shownVariantLabel(row.variantLabel)}` : ""}
                 </ThemedText>
                 <ThemedText type="small" style={{ color: theme.textSecondary }}>
                   {row.locationName} · {row.onHand} on hand · {row.reserved} reserved{row.low ? " · low stock" : ""}

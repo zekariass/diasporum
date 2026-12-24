@@ -32,6 +32,7 @@ import { LineThumb, QuantityStepper, SecureNote, SummaryRow } from "../component
 import { cartDelivery, priceWord } from "../utils/delivery";
 import type { Cart, CartItem } from "../types/shop-types";
 import { appAlert } from "@/shared/components/alert-host";
+import { shownVariantLabel } from "../utils/variant-label";
 
 /** CartService line issue codes → buyer copy. Any issue blocks checkout. */
 function cartIssueMessage(item: CartItem): string | null {
@@ -169,9 +170,9 @@ export default function CartScreen() {
                       <LineThumb uri={item.imageUrl} />
                       <View style={styles.lineText}>
                         <ThemedText style={TextStyles.name} numberOfLines={2}>{item.productName}</ThemedText>
-                        {item.variantLabel ? (
+                        {shownVariantLabel(item.variantLabel) ? (
                           <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
-                            {item.variantLabel}
+                            {shownVariantLabel(item.variantLabel)}
                           </ThemedText>
                         ) : null}
                         <ThemedText style={TextStyles.labelSmall}>{formatMoney(item.unitPrice)}</ThemedText>
