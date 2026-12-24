@@ -141,14 +141,26 @@ describe("Shop ArifPay payment screen", () => {
   }, 15000);
 
   it("says the payment is processing when ArifPay hasn't confirmed it yet", async () => {
-    mockClient.get.mockResolvedValue(order("PAYMENT_PENDING"));
-    await mount(<ShopPayScreen />);
-    await act(async () => {
-      mockWebViewProps!.onShouldStartLoadWithRequest({ url: `${RETURN}?result=success&orderId=o1` });
-    });
-    await waitFor(() => expect(screen.getByText("Payment processing")).toBeTruthy(), { timeout: 12000 });
-    expect(mockClient.get).toHaveBeenCalledTimes(5);
-  }, 20000);
+    // Fake timers: the screen re-checks the order every 2 s, and real waits
+    // made this test flaky when the whole suite runs in parallel.
+    jest.useFakeTimers();
+    try {
+      mockClient.get.mockResolvedValue(order("PAYMENT_PENDING"));
+      await mount(<ShopPayScreen />);
+      await act(async () => {
+        mockWebViewProps!.onShouldStartLoadWithRequest({ url: `${RETURN}?result=success&orderId=o1` });
+      });
+      for (let i = 0; i < 4; i++) {
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(2000);
+        });
+      }
+      await waitFor(() => expect(screen.getByText("Payment processing")).toBeTruthy());
+      expect(mockClient.get).toHaveBeenCalledTimes(5);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it("does not claim payment when the buyer left without paying", async () => {
     mockClient.get.mockResolvedValue(order("PAYMENT_PENDING"));

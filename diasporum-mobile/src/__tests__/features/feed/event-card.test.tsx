@@ -59,7 +59,7 @@ describe("formatEventWhen", () => {
       null,
       "Europe/London",
     );
-    expect(label).toContain("20 February");
+    expect(label).toMatch(/20 February|February 20/); // device locale decides the order
     expect(label).toMatch(/(5:00 PM|17:00)/);
   });
 
