@@ -37,7 +37,7 @@ import { createFeedApi } from "../services/feed-api";
 import { subscribePostCreated } from "../utils/feed-updates";
 import { openPostDetail } from "../utils/post-detail-seed";
 import { useSession } from "@/core/session/session-provider";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { useTheme } from "@/hooks/use-theme";
 import type { FeedItem, Poll, ReportReason } from "../types/feed-types";
@@ -582,16 +582,14 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     paddingBottom: Spacing.one + Spacing.half,
   },
   // Non-post rows (sponsored, pulse, event references, filter intro) take
-  // the same raised card as PostItem's card variant.
+  // the same edge-to-edge block as PostItem's card variant.
   cardRow: {
     width: "auto",
     alignSelf: "stretch",
-    marginHorizontal: Spacing.three,
-    marginBottom: 12,
-    borderRadius: BorderRadius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
+    marginBottom: Spacing.two,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderColor: theme.borderSubtle,
-    borderBottomColor: theme.borderSubtle,
     backgroundColor: theme.surfaceRaised,
     overflow: "hidden",
   },

@@ -1,6 +1,6 @@
 /**
  * Feed states — FeedSkeleton (animated loading placeholders, drawn as Home's
- * raised cards), FeedError and FeedEmpty.
+ * edge-to-edge cards), FeedError and FeedEmpty.
  */
 import React from "react";
 import { Animated, Pressable, StyleSheet, View } from "react-native";
@@ -197,11 +197,10 @@ const styles = StyleSheet.create({
   skRow: {
     flexDirection: "row",
     gap: 12,
-    marginHorizontal: Spacing.three,
-    marginBottom: 12,
+    marginBottom: Spacing.two,
     padding: Spacing.three,
-    borderRadius: BorderRadius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   skAvatarCol: { width: 42, alignItems: "center" },
   skAvatar: { width: 42, height: 42, borderRadius: 21 },

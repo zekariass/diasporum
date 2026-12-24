@@ -159,12 +159,15 @@ function VideoAttachment({
   mediaId,
   durationMs,
   active = true,
+  bleed = false,
   onPress,
 }: {
   mediaId: string;
   durationMs?: number | null;
   /** Autoplay gate — feed rows pass their viewability. */
   active?: boolean;
+  /** Full card width with square corners (edge-to-edge cards). */
+  bleed?: boolean;
   onPress?: () => void;
 }) {
   const styles = useThemedStyles(createStyles);
@@ -232,10 +235,10 @@ function VideoAttachment({
 
   return (
     <View
-      style={styles.videoWrap}
+      style={[styles.videoWrap, bleed && styles.videoBleed]}
       onLayout={(e) => setContainerW(e.nativeEvent.layout.width)}
     >
-      <View style={[styles.video, { height, width: height * ratio }]}>
+      <View style={[styles.video, bleed && styles.squareCorners, { height, width: height * ratio }]}>
         <VideoView
           player={player}
           style={StyleSheet.absoluteFill}
@@ -315,12 +318,18 @@ export function PostMedia({
   media,
   onImagePress,
   videoActive = true,
+  bleed = false,
 }: {
   media: MediaAttachment[];
   /** When set, image taps call this instead of opening the photo viewer. */
   onImagePress?: (index: number) => void;
   /** Autoplay gate for embedded videos — feed rows pass their viewability. */
   videoActive?: boolean;
+  /**
+   * Edge-to-edge cards: photos and videos span the full card width (past its
+   * horizontal padding) with square corners.
+   */
+  bleed?: boolean;
 }) {
   const styles = useThemedStyles(createStyles);
   const { apiClient } = useSession();
@@ -355,7 +364,7 @@ export function PostMedia({
   return (
     <>
       {images.length === 1 && (
-        <View style={styles.mediaWrap}>
+        <View style={[styles.mediaWrap, bleed && styles.bleed]}>
           <Pressable
             onPress={() => pressImage(0)}
             accessibilityRole="imagebutton"
@@ -371,7 +380,7 @@ export function PostMedia({
                 width: "100%",
                 aspectRatio: ratio,
                 maxHeight: MEDIA_MAX_HEIGHT,
-                borderRadius: MEDIA_RADIUS,
+                borderRadius: bleed ? 0 : MEDIA_RADIUS,
               }}
             />
           </Pressable>
@@ -381,8 +390,8 @@ export function PostMedia({
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          style={styles.gallery}
-          contentContainerStyle={styles.galleryContent}
+          style={[styles.gallery, bleed && styles.bleed]}
+          contentContainerStyle={[styles.galleryContent, bleed && styles.galleryBleed]}
         >
           {images.map((m, i) => (
             <Pressable
@@ -421,6 +430,7 @@ export function PostMedia({
             mediaId={m.id}
             durationMs={m.durationMs}
             active={videoActive}
+            bleed={bleed}
             onPress={onImagePress ? () => onImagePress(0) : undefined}
           />
         ) : (
@@ -680,6 +690,7 @@ export const PostItem = React.memo(function PostItem({
           media={item.media}
           onImagePress={onPress}
           videoActive={isViewable}
+          bleed={card}
         />
       ) : item.mediaIds.length > 0 ? (
         <PostMedia
@@ -692,6 +703,7 @@ export const PostItem = React.memo(function PostItem({
           }))}
           onImagePress={onPress}
           videoActive={isViewable}
+          bleed={card}
         />
       ) : null}
 
@@ -1176,13 +1188,15 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   rowPressed: { opacity: 0.7 },
+  // Edge to edge: full-width blocks with hairline top/bottom edges, separated
+  // by a thin band of the page background. Media bleeds to the screen edges.
   card: {
     gap: 10,
-    marginHorizontal: Spacing.three,
-    marginBottom: 12,
-    padding: Spacing.three,
-    borderRadius: BorderRadius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
+    marginBottom: Spacing.two,
+    paddingVertical: Spacing.three,
+    paddingHorizontal: Spacing.three,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   cardPressed: { opacity: 0.85 },
   cardHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
@@ -1230,6 +1244,11 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   ctaButtonText: { fontSize: 14, fontWeight: "700" },
   text: { fontSize: 15, fontWeight: "400", lineHeight: 22 },
   mediaWrap: { marginTop: 10, width: "100%" },
+  bleed: { width: "auto", marginHorizontal: -Spacing.three },
+  // Portrait clips centre on the full-width strip instead of hugging the edge.
+  videoBleed: { width: "auto", marginHorizontal: -Spacing.three, alignItems: "center" },
+  squareCorners: { borderRadius: 0 },
+  galleryBleed: { paddingHorizontal: Spacing.three },
   videoWrap: { marginTop: 10, width: "100%", alignItems: "flex-start" },
   video: {
     borderRadius: MEDIA_RADIUS,
