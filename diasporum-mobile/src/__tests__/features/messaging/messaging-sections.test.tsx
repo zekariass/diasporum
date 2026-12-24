@@ -347,6 +347,27 @@ describe('Messages screen — search', () => {
   });
 });
 
+describe('Messages screen — search beyond the first page', () => {
+  it('pages older conversations while searching until something matches', async () => {
+    mockApi();
+    const base = mockClient.get.getMockImplementation() as (p: string) => Promise<unknown>;
+    mockClient.get.mockImplementation((path: string) => {
+      if (path.startsWith('/api/v1/conversations?')) {
+        return Promise.resolve(path.includes('cursor=page-2')
+          ? { items: [shopRow], nextCursor: null }
+          : { items: [conversation()], nextCursor: 'page-2' });
+      }
+      return base(path);
+    });
+    await mount(<MessagesScreen />);
+    await screen.findByText('Ada Lovelace');
+    await fireEvent.changeText(screen.getByLabelText('Search conversations'), 'basket');
+    expect(await screen.findByText('Selam Crafts')).toBeTruthy();
+    expect(screen.queryByText('No matching conversations')).toBeNull();
+    expect(listCalls().some((p) => p.includes('cursor=page-2'))).toBe(true);
+  });
+});
+
 describe('Messages screen — message requests', () => {
   const request = {
     id: 'req-1', conversationId: 'conv-9', status: 'REQUESTED',

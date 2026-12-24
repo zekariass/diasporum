@@ -223,6 +223,8 @@ export function FilterChipRow<T extends string>({
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
+      // A chip tap applies the filter even while the search keyboard is open.
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={[styles.chipRow, { paddingHorizontal: contentInset }]}
       accessibilityRole="tablist"
     >
@@ -328,7 +330,9 @@ export function Card({
   const base = [
     styles.card,
     { backgroundColor: theme.surfaceRaised, borderColor: theme.borderSubtle },
-    elevated && Elevation[1],
+    // iOS clips a view's own shadow under overflow: hidden, so only plain
+    // cards clip their children to the rounded corners.
+    elevated ? Elevation[1] : styles.clip,
     style,
   ];
   if (onPress) {
@@ -400,5 +404,6 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.four,
     paddingBottom: Spacing.two,
   },
-  card: { borderRadius: BorderRadius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: "hidden" },
+  card: { borderRadius: BorderRadius.lg, borderWidth: StyleSheet.hairlineWidth },
+  clip: { overflow: "hidden" },
 });

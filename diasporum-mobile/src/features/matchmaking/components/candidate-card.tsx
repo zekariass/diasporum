@@ -94,6 +94,13 @@ export function CandidateCard({
         onPress={() => onOpen(profile)}
         accessibilityRole="button"
         accessibilityLabel={`View ${name}'s profile`}
+        // The photo button swallows the name, age, place and verified mark
+        // drawn over it, so a screen reader hears them here.
+        accessibilityHint={[
+          nameWithAge(profile),
+          place,
+          profile.verificationStatus === "VERIFIED" ? "verified" : null,
+        ].filter(Boolean).join(", ")}
         style={({ pressed }) => [styles.photo, pressed && styles.pressed]}
       >
         <CardPhoto profile={profile} />

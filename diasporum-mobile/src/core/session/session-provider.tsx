@@ -161,13 +161,15 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (!session) return;
       const updated = await profileApi.updateProfile(fields);
       if ("originCountryId" in fields || "currentCountryId" in fields) {
-        // Country changes reconcile Default membership and active context server-side.
-        await refresh();
+        // Country changes reconcile Default membership and active context
+        // server-side. Reload in place (as joinCommunity does): the loading
+        // screen would remount the app and throw the caller off its screen.
+        await load();
       } else {
         setSession((prev) => prev && { ...prev, profile: updated });
       }
     },
-    [session, profileApi, refresh],
+    [session, profileApi, load],
   );
 
   const joinCommunity = useCallback(

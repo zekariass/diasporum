@@ -38,7 +38,7 @@ function Action({
       style={({ pressed }) => [styles.action, pressed && styles.pressed, style]}
     >
       <Ionicons name={icon} size={22} color={color} />
-      {count ? <ThemedText style={[TextStyles.labelSmall, { color }]}>{count}</ThemedText> : null}
+      {count ? <ThemedText style={[TextStyles.labelSmall, { color }, styles.count]} numberOfLines={1}>{count}</ThemedText> : null}
     </Pressable>
   );
 }
@@ -108,8 +108,10 @@ export function DetailActionBar({
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", gap: Spacing.four - 4, marginTop: Spacing.three },
-  action: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, flexShrink: 0 },
-  save: { marginLeft: "auto" },
+  row: { flexDirection: "row", alignItems: "center", gap: Spacing.three, marginTop: Spacing.three },
+  // Actions give way (counts ellipsize) before Save is pushed off a narrow card.
+  action: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, flexShrink: 1, minWidth: 0 },
+  count: { flexShrink: 1 },
+  save: { marginLeft: "auto", flexShrink: 0 },
   pressed: { opacity: 0.55 },
 });

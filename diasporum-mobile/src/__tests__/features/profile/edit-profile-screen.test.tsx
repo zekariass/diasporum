@@ -11,6 +11,7 @@ import { ApiError } from "@/core/api/api-error";
 
 const mockClient = { get: jest.fn(), post: jest.fn() };
 const mockUpdateProfile = jest.fn();
+const mockConfirmMove = jest.fn();
 
 jest.setTimeout(20000);
 
@@ -25,6 +26,9 @@ jest.mock("expo-router", () => ({
   router: { push: jest.fn(), back: jest.fn(), replace: jest.fn(), canGoBack: () => true },
 }));
 jest.mock("@/features/feed/components/media-image", () => ({ MediaImage: () => null }));
+jest.mock("@/features/communities/utils/confirm-country-move", () => ({
+  confirmCountryMove: (...args: unknown[]) => mockConfirmMove(...args),
+}));
 jest.mock("@/core/session/session-provider", () => ({
   useSession: () => ({
     apiClient: mockClient,
@@ -69,6 +73,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockClient.get.mockResolvedValue({ items: COUNTRIES });
   mockUpdateProfile.mockResolvedValue(undefined);
+  mockConfirmMove.mockResolvedValue(true);
 });
 
 describe("EditProfileScreen", () => {
@@ -120,6 +125,45 @@ describe("EditProfileScreen", () => {
       ),
     );
     expect(mockUpdateProfile.mock.calls[0][0]).not.toHaveProperty("originCountryId");
+  });
+
+  it("confirms a home move before saving a new country, and only for countries", async () => {
+    await mount();
+    await fireEvent.press(await screen.findByLabelText("Living in: United Kingdom"));
+    await fireEvent.press(await screen.findByLabelText("Germany"));
+    await fireEvent.press(screen.getByLabelText("Save changes"));
+    await waitFor(() => expect(mockUpdateProfile).toHaveBeenCalled());
+    expect(mockConfirmMove).toHaveBeenCalledWith(mockClient, { currentCountryId: "de" });
+  });
+
+  it("saves nothing when the member keeps their home", async () => {
+    mockConfirmMove.mockResolvedValue(false);
+    await mount();
+    await fireEvent.press(await screen.findByLabelText("Living in: United Kingdom"));
+    await fireEvent.press(await screen.findByLabelText("Germany"));
+    await fireEvent.press(screen.getByLabelText("Save changes"));
+    await waitFor(() => expect(mockConfirmMove).toHaveBeenCalled());
+    expect(mockUpdateProfile).not.toHaveBeenCalled();
+  });
+
+  it("does not ask about a home move when no country changed", async () => {
+    await mount();
+    await screen.findByLabelText("From: Ethiopia");
+    await fireEvent.press(screen.getByLabelText("Save changes"));
+    await waitFor(() => expect(mockUpdateProfile).toHaveBeenCalled());
+    expect(mockConfirmMove).not.toHaveBeenCalled();
+  });
+
+  it("explains the country-change cooldown instead of blaming the username", async () => {
+    mockUpdateProfile.mockRejectedValue(
+      new ApiError({ code: "CONFLICT", httpStatus: 409, backendCode: "COUNTRY_CHANGE_COOLDOWN" }),
+    );
+    await mount();
+    await fireEvent.press(await screen.findByLabelText("Living in: United Kingdom"));
+    await fireEvent.press(await screen.findByLabelText("Germany"));
+    await fireEvent.press(screen.getByLabelText("Save changes"));
+    expect(await screen.findByText(/countries can't change again yet/)).toBeTruthy();
+    expect(screen.queryByText("This username is taken.")).toBeNull();
   });
 
   it("explains a taken username", async () => {

@@ -12,8 +12,8 @@
  * business workspaces use `BusinessInboxScreen`. No fake data.
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
-import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
@@ -52,6 +52,10 @@ import { t } from '@/core/i18n';
 const SOCIAL_FILTER: MailboxFilter = { section: 'SOCIAL', excludeMailbox: ['DATING'] };
 const MARKETPLACE_FILTER: MailboxFilter = { section: 'MARKETPLACE' };
 const ALL_FILTER: MailboxFilter = { excludeMailbox: ['DATING'] };
+/** While searching or showing Unread: page until this many rows match… */
+const SCAN_TARGET_ROWS = 12;
+/** …or this many conversations are loaded. */
+const SCAN_MAX_ITEMS = 200;
 
 type EmptyCopy = {
   icon?: React.ComponentProps<typeof Ionicons>['name'];
@@ -83,13 +87,23 @@ function ConversationList({ inbox, section, empty, rowFilter, sectionLabel, hide
   const theme = useTheme();
   const [requestsOpen, setRequestsOpen] = useState(false);
   const {
-    items, loaded, refreshing, error, requests, actingOnRequest,
+    items, loaded, refreshing, error, requests, actingOnRequest, hasMore, loadingMore,
     refresh, loadMore, respondToRequest,
   } = inbox;
   const rows = useMemo(
     () => items.filter((c) => (!section || sectionOf(c) === section) && (!rowFilter || rowFilter(c))),
     [items, section, rowFilter],
   );
+
+  // Search and Unread only see loaded pages, and a page with no matches never
+  // reaches the list end to page further. While narrowing, keep fetching older
+  // pages until a screenful matches (capped, so a rare match can't drain the
+  // whole history).
+  const scanning = !!rowFilter && hasMore && !error
+    && rows.length < SCAN_TARGET_ROWS && items.length < SCAN_MAX_ITEMS;
+  useEffect(() => {
+    if (scanning && loaded && !loadingMore) loadMore();
+  }, [scanning, loaded, loadingMore, loadMore]);
 
   // The sheet closes itself once the last request is answered.
   const answer = (requestId: string, accept: boolean) => {
@@ -98,7 +112,7 @@ function ConversationList({ inbox, section, empty, rowFilter, sectionLabel, hide
   };
 
   const shownRequests = hideRequests ? [] : requests;
-  const isEmpty = loaded && rows.length === 0 && shownRequests.length === 0;
+  const isEmpty = loaded && rows.length === 0 && shownRequests.length === 0 && !scanning;
 
   if (!loaded && items.length === 0 && !error) {
     return <RowSkeleton rows={7} avatarSize={48} label="Loading conversations" />;
@@ -154,6 +168,9 @@ function ConversationList({ inbox, section, empty, rowFilter, sectionLabel, hide
             <ThemedText style={styles.footerError} themeColor="error">
               {error}
             </ThemedText>
+          ) : scanning ? (
+            <ActivityIndicator color={theme.brand} style={styles.scanning}
+              accessibilityLabel="Looking through older conversations" />
           ) : undefined
         }
       />
@@ -354,6 +371,7 @@ export function BusinessInboxScreen({ accountId, accountName }: {
 }
 
 const styles = StyleSheet.create({
+  scanning: { paddingVertical: 24 },
   root: { flex: 1 },
   safeArea: { flex: 1 },
   header: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.three },

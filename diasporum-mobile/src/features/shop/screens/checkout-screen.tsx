@@ -259,7 +259,8 @@ export default function CheckoutScreen() {
   return (
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
-        <LargeTitleHeader title="Checkout" subtitle={subtitle} back />
+        {/* Compact: a large title left too little room above the keyboard for the form. */}
+        <LargeTitleHeader title="Checkout" subtitle={subtitle} back compact />
         <KeyboardAvoiding>
         <ScrollView contentContainerStyle={styles.scroll}
           keyboardShouldPersistTaps="handled" keyboardDismissMode="none">

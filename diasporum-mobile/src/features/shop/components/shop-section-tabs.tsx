@@ -75,7 +75,10 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.full,
   },
   segment: {
-    flex: 1,
+    // Sized to the label, spare width shared out: equal quarters left no room
+    // for "Messages" plus its unread badge on narrow phones.
+    flexGrow: 1,
+    flexBasis: "auto",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
