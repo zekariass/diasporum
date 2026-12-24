@@ -1,5 +1,6 @@
 /**
- * Login — email + password sign-in with Apple (iOS) / Google options.
+ * Login — brand tile and heading, email + password sign-in, then Google and
+ * Apple (iOS) side by side, with the sign-up link pinned to the bottom.
  */
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -7,7 +8,6 @@ import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
-import { useTheme } from '@/hooks/use-theme';
 import { PrimaryButton } from '@/shared/components/primary-button';
 import { AuthField, type AuthFieldHandle } from '@/features/authentication/components/auth-field';
 import {
@@ -15,6 +15,7 @@ import {
   AuthHeading,
   AuthScreen,
   authStyles,
+  BrandTile,
   ErrorBanner,
 } from '@/features/authentication/components/auth-screen';
 import {
@@ -25,9 +26,9 @@ import { useAuthFlow } from '@/features/authentication/hooks/use-auth-flow';
 import { isAppleSignInAvailable } from '@/features/authentication/services/provider-signin';
 import { isValidEmail } from '@/features/authentication/utils/password-rules';
 import { safeBack } from '@/core/navigation/safe-back';
+import { Spacing } from '@/shared/theme/spacing';
 
 export default function LoginScreen() {
-  const theme = useTheme();
   const router = useRouter();
   const params = useLocalSearchParams<{ email?: string }>();
   const { state, loginWithPassword, loginWithGoogle, loginWithApple, clearError } =
@@ -56,16 +57,16 @@ export default function LoginScreen() {
 
   return (
     <AuthScreen onBack={() => (router.canGoBack() ? safeBack() : router.replace('/(auth)/welcome' as never))}>
-      <AuthHeading
-        title="Welcome back"
-        subtitle="Pick up where your community left off."
-      />
+      <View style={styles.heading}>
+        <BrandTile />
+        <AuthHeading title="Welcome back" subtitle="Log in to catch up with your community." />
+      </View>
 
       {state.error ? <ErrorBanner message={state.error} onDismiss={clearError} /> : null}
 
-      <View style={authStyles.form}>
+      <View style={styles.form}>
         <AuthField
-          label="Email address"
+          label="Email"
           value={email}
           onChangeText={setEmail}
           autoCapitalize="none"
@@ -91,7 +92,7 @@ export default function LoginScreen() {
           accessibilityRole="link"
           hitSlop={8}
           style={styles.forgot}>
-          <ThemedText style={[styles.forgotText, { color: theme.brand }]}>
+          <ThemedText style={styles.forgotText} themeColor="textBrand">
             Forgot password?
           </ThemedText>
         </Pressable>
@@ -107,6 +108,7 @@ export default function LoginScreen() {
       <OrDivider />
 
       <SocialAuthButtons
+        compact
         appleAvailable={appleAvailable}
         onApple={() => void loginWithApple()}
         onGoogle={() => void loginWithGoogle()}
@@ -114,8 +116,8 @@ export default function LoginScreen() {
       />
 
       <AuthFooterLink
-        prompt="New to Diasporum?"
-        action="Create account"
+        prompt="New here?"
+        action="Create an account"
         onPress={() => router.replace('/(auth)/register' as never)}
       />
 
@@ -129,7 +131,9 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  forgot: { alignSelf: 'flex-end', marginTop: -2 },
-  forgotText: { fontSize: 14, fontWeight: '600' },
+  heading: { gap: Spacing.four },
+  form: { gap: Spacing.three },
+  forgot: { alignSelf: 'flex-end', marginTop: -Spacing.one },
+  forgotText: { fontSize: 13, fontWeight: '600' },
   devNote: { fontSize: 11, fontStyle: 'italic', textAlign: 'center' },
 });

@@ -40,7 +40,8 @@ const STATE_ICON: Record<DiscoveryCommunityState, OptionSheetOption["icon"]> = {
 const countryName = (country: DiscoveryCountry) =>
   [country.flagEmoji, country.name].filter(Boolean).join(" ");
 
-function PickerCard({
+/** A rounded pill showing the current choice; opens its picker. */
+function PickerPill({
   label,
   value,
   icon,
@@ -58,21 +59,16 @@ function PickerCard({
       accessibilityRole="button"
       accessibilityLabel={`${label}: ${value}. Change ${label.toLowerCase()}`}
       style={({ pressed }) => [
-        styles.card,
-        { backgroundColor: theme.surface, borderColor: theme.borderDefault },
+        styles.pill,
+        { backgroundColor: theme.surfaceRaised, borderColor: theme.borderDefault },
         pressed && styles.pressed,
       ]}
     >
-      <Ionicons name={icon} size={18} color={theme.brand} />
-      <View style={styles.text}>
-        <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
-          {label}
-        </ThemedText>
-        <ThemedText style={TextStyles.labelSmall} numberOfLines={1}>
-          {value}
-        </ThemedText>
-      </View>
-      <Ionicons name="chevron-down" size={15} color={theme.textSecondary} />
+      <Ionicons name={icon} size={16} color={theme.textBrand} />
+      <ThemedText style={[TextStyles.labelSmall, styles.text]} numberOfLines={1}>
+        {value}
+      </ThemedText>
+      <Ionicons name="chevron-down" size={14} color={theme.textSecondary} />
     </Pressable>
   );
 }
@@ -161,15 +157,15 @@ export function DiscoveryPickers({ filter }: { filter: DiscoveryFilterState }) {
 
   return (
     <View style={styles.bar}>
-      <PickerCard
+      <PickerPill
         label="Country"
         value={country ? countryName(country) : "All countries"}
         icon="earth-outline"
         onPress={() => setOpen("country")}
       />
-      <PickerCard
+      <PickerPill
         label="Community"
-        value={community?.name ?? "All mine"}
+        value={community?.name ?? "All communities"}
         icon="people-outline"
         onPress={() => setOpen("community")}
       />
@@ -225,19 +221,18 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: Spacing.two,
     paddingHorizontal: Spacing.three,
-    paddingBottom: Spacing.two,
+    paddingBottom: Spacing.three,
   },
-  card: {
+  pill: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.two,
-    minHeight: 52,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    gap: 6,
+    minHeight: 40,
+    paddingHorizontal: 14,
     borderWidth: 1,
-    borderRadius: BorderRadius.md,
+    borderRadius: BorderRadius.full,
   },
   pressed: { opacity: 0.8 },
-  text: { flex: 1 },
+  text: { flexShrink: 1, flexGrow: 1 },
 });

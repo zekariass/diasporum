@@ -22,10 +22,6 @@ import { ThemedText } from "@/components/themed-text";
 import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
 import { safeBackOrHome } from "@/core/navigation/safe-back";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import {
-  SectionTabButton,
-  useSectionTabsStyle,
-} from "@/shared/components/section-tabs";
 import { FormInput } from "@/shared/components/form-input";
 import { KeyboardAvoiding } from "@/shared/components/keyboard-aware-scroll-view";
 import {
@@ -38,7 +34,9 @@ import { useSession } from "@/core/session/session-provider";
 import { createMessagingApi } from "@/features/messaging/services/messaging-api";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { useMatchmakingRealtime } from "../hooks/use-matchmaking-realtime";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { BorderRadius, Elevation, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
+import { haptic } from "@/shared/utils/haptics";
 import type { Choice } from "../types/matchmaking-options";
 import type { ReferenceOption } from "../types/matchmaking-types";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
@@ -913,9 +911,10 @@ function useDatingBadgeCounts() {
 }
 
 /**
- * Dating sections — Discover · Matches · Messages · Likes · Profile — as the
- * shared section-tab row under the screen header, with match / unread /
- * like counts. The app tab bar stays at the bottom (rendered by each dating
+ * Dating sections — Discover · Matches · Messages · Likes · Profile — as a
+ * rounded segmented track under the screen header, with match / unread /
+ * like counts ("Likes · 4"). The track scrolls sideways when the labels do
+ * not fit. The app tab bar stays at the bottom (rendered by each dating
  * screen), so Dating never swaps in a bottom bar of its own.
  */
 export function DatingSectionTabs({
@@ -928,7 +927,7 @@ export function DatingSectionTabs({
   onLikes?: () => void;
 }) {
   const counts = useDatingBadgeCounts();
-  const rowStyle = useSectionTabsStyle();
+  const theme = useTheme();
 
   const items: {
     key: DatingSection;
@@ -940,6 +939,14 @@ export function DatingSectionTabs({
       key: "home",
       label: "Discover",
       onPress: onHome ?? (() => router.replace("/(app)/matchmaking" as never)),
+    },
+    {
+      key: "likes",
+      label: "Likes",
+      badge: counts.likes,
+      onPress:
+        onLikes ??
+        (() => router.replace("/(app)/matchmaking?tab=received" as never)),
     },
     {
       key: "matches",
@@ -954,14 +961,6 @@ export function DatingSectionTabs({
       onPress: () => router.replace("/(app)/matchmaking/messages" as never),
     },
     {
-      key: "likes",
-      label: "Likes",
-      badge: counts.likes,
-      onPress:
-        onLikes ??
-        (() => router.replace("/(app)/matchmaking?tab=received" as never)),
-    },
-    {
       key: "profile",
       label: "Profile",
       onPress: () => router.replace("/(app)/matchmaking/profile" as never),
@@ -969,30 +968,47 @@ export function DatingSectionTabs({
   ];
 
   return (
-    <View
-      style={rowStyle}
-      accessibilityRole="tablist"
-      accessibilityLabel="Dating navigation"
-    >
+    <View style={datingTabStyles.wrap}>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={datingTabStyles.scroll}
+        style={[datingTabStyles.track, { backgroundColor: theme.selected }]}
+        contentContainerStyle={datingTabStyles.trackContent}
+        accessibilityRole="tablist"
+        accessibilityLabel="Dating navigation"
       >
         {items.map((item) => {
           const badge = item.badge ?? 0;
+          const selected = active === item.key;
           return (
-            <SectionTabButton
+            <Pressable
               key={item.key}
-              label={item.label}
-              badge={badge}
-              selected={active === item.key}
               onPress={() => {
-                if (active !== item.key) item.onPress();
+                if (selected) return;
+                haptic.selection();
+                item.onPress();
               }}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
               accessibilityLabel={`Dating ${item.label.toLowerCase()}`}
-              accessibilityValue={badge > 0 ? `${badge} new` : undefined}
-            />
+              accessibilityValue={badge > 0 ? { text: `${badge} new` } : undefined}
+              style={({ pressed }) => [
+                datingTabStyles.segment,
+                selected && [
+                  { backgroundColor: theme.surfaceRaised },
+                  Elevation[1],
+                ],
+                pressed && !selected && { opacity: 0.7 },
+              ]}
+            >
+              <ThemedText
+                style={TextStyles.labelSmall}
+                themeColor={selected ? "textPrimary" : "textSecondary"}
+                numberOfLines={1}
+              >
+                {badge > 0 ? `${item.label} · ${badge}` : item.label}
+              </ThemedText>
+            </Pressable>
           );
         })}
       </ScrollView>
@@ -1001,7 +1017,17 @@ export function DatingSectionTabs({
 }
 
 const datingTabStyles = StyleSheet.create({
-  scroll: { gap: Spacing.four, alignItems: "flex-end" },
+  wrap: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
+  track: { flexGrow: 0, borderRadius: BorderRadius.full },
+  trackContent: { flexGrow: 1, padding: 4, gap: 2 },
+  segment: {
+    flexGrow: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 38,
+    paddingHorizontal: 12,
+    borderRadius: BorderRadius.full,
+  },
 });
 
 export function EmptyState({

@@ -1,7 +1,7 @@
 /**
  * Profile header (Figma "Profile"): community / invite / settings actions, then
- * name, handle and avatar, bio, where the member lives and comes from, follow
- * counts, and the edit and share buttons.
+ * name, handle, active community and avatar, bio, origin → where the member
+ * lives, the posts / followers / following stats, and the edit and share buttons.
  */
 import React, { useCallback, useState } from "react";
 import { Pressable, StyleSheet, View, type TextLayoutEvent } from "react-native";
@@ -94,23 +94,50 @@ function Bio({ bio }: { bio: string }) {
   );
 }
 
-function Count({
+/** One column of the stats row; pressable when it leads somewhere. */
+function Stat({
   value,
   noun,
   onPress,
 }: {
   value: number | null;
   noun: string;
-  onPress: () => void;
+  onPress?: () => void;
 }) {
   const shown = value === null ? "–" : value.toLocaleString();
-  return (
-    <Pressable onPress={onPress} hitSlop={8} accessibilityRole="button" accessibilityLabel={`${shown} ${noun}`}>
-      <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
-        {shown} {noun}
+  const content = (
+    <>
+      <ThemedText style={TextStyles.headline}>{shown}</ThemedText>
+      <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+        {noun.charAt(0).toUpperCase() + noun.slice(1)}
       </ThemedText>
+    </>
+  );
+  if (!onPress) {
+    return (
+      <View style={styles.stat} accessible accessibilityLabel={`${shown} ${noun}`}>
+        {content}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={`${shown} ${noun}`}
+      style={({ pressed }) => [styles.stat, pressed && styles.pressed]}
+    >
+      {content}
     </Pressable>
   );
+}
+
+/** "Eritrea → Berlin": where the member comes from, then where they live now. */
+function journeyLine(origin: string | null, livingIn: string | null): string | null {
+  if (origin && livingIn) return `${origin} → ${livingIn}`;
+  if (origin) return `From ${origin}`;
+  return livingIn;
 }
 
 function OutlineButton({ label, onPress }: { label: string; onPress: () => void }) {
@@ -138,8 +165,11 @@ export function ProfileHeader({
   bio,
   city,
   originCountry,
+  currentCountry,
+  communityName,
   avatarMediaId,
   planName,
+  posts,
   followers,
   following,
   onAvatarPress,
@@ -154,9 +184,13 @@ export function ProfileHeader({
   bio: string | null;
   city: string | null;
   originCountry: string | null;
+  currentCountry: string | null;
+  /** The community the member is browsing, shown as a pill under the handle. */
+  communityName: string | null;
   avatarMediaId: string | null;
   /** The paid plan in force, shown as a badge beside the name. */
   planName: string | null;
+  posts: number | null;
   followers: number | null;
   following: number | null;
   onAvatarPress: () => void;
@@ -165,9 +199,7 @@ export function ProfileHeader({
   onShare: () => void;
 }) {
   const theme = useTheme();
-  const place = [city, originCountry ? `${city ? "from" : "From"} ${originCountry}` : null]
-    .filter(Boolean)
-    .join(" · ");
+  const place = journeyLine(originCountry, city ?? currentCountry);
   return (
     <View style={styles.header}>
       <View style={styles.top}>
@@ -186,6 +218,14 @@ export function ProfileHeader({
           {username ? (
             <ThemedText style={TextStyles.body} themeColor="textSecondary">@{username}</ThemedText>
           ) : null}
+          {communityName ? (
+            <View style={[styles.community, { backgroundColor: theme.brandSubtle }]}>
+              <Ionicons name="people" size={12} color={theme.textOnBrandSubtle} />
+              <ThemedText style={[TextStyles.labelSmall, styles.shrink, { color: theme.textOnBrandSubtle }]} numberOfLines={1}>
+                {communityName}
+              </ThemedText>
+            </View>
+          ) : null}
         </View>
         <Pressable onPress={onAvatarPress} accessibilityRole="button" accessibilityLabel="Change profile photo">
           <Avatar name={displayName} mediaId={avatarMediaId} userId={userId} size={72} />
@@ -201,10 +241,10 @@ export function ProfileHeader({
         </View>
       ) : null}
 
-      <View style={styles.counts}>
-        <Count value={followers} noun={followers === 1 ? "follower" : "followers"} onPress={onPeople} />
-        <ThemedText style={TextStyles.secondary} themeColor="textSecondary">·</ThemedText>
-        <Count value={following} noun="following" onPress={onPeople} />
+      <View style={[styles.stats, { borderColor: theme.borderSubtle }]}>
+        <Stat value={posts} noun={posts === 1 ? "post" : "posts"} />
+        <Stat value={followers} noun={followers === 1 ? "follower" : "followers"} onPress={onPeople} />
+        <Stat value={following} noun="following" onPress={onPeople} />
       </View>
 
       <View style={styles.buttons}>
@@ -239,7 +279,24 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   place: { flexDirection: "row", alignItems: "center", gap: 4 },
-  counts: { flexDirection: "row", alignItems: "center", gap: 6 },
+  community: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    maxWidth: "100%",
+    gap: 4,
+    marginTop: Space.xs,
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: Space.sm,
+    paddingVertical: 3,
+  },
+  stats: {
+    flexDirection: "row",
+    paddingVertical: Space.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  stat: { flex: 1, alignItems: "center", gap: 2 },
   buttons: { flexDirection: "row", gap: Space.sm },
   button: {
     flex: 1,

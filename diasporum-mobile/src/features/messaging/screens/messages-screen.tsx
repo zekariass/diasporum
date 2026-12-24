@@ -1,7 +1,10 @@
 /**
  * Messages tab — the conversation inbox backed by the messaging module.
  *
- * The personal inbox (`MessagesScreen`) has two tabs under the title:
+ * The personal inbox (`MessagesScreen`) has a search field and filter chips
+ * under the title:
+ *  - All: every conversation except dating, plus message requests;
+ *  - Unread: the conversations with unread messages, plus requests;
  *  - Social: member chats, message requests, community help chats;
  *  - Marketplace: shop, event, business and service enquiries, each row
  *    labelled with its source and the product / event / business name.
@@ -23,23 +26,32 @@ import { useTheme } from '@/hooks/use-theme';
 import { Spacing } from '@/shared/theme/spacing';
 import { TextStyles } from '@/shared/theme/text-styles';
 import { RowSkeleton, StateView } from '@/shared/components/screen-states';
+import {
+  FilterChipRow,
+  LargeTitleHeader,
+  RoundIconButton,
+  SearchPill,
+  SectionOverline,
+  type FilterChipOption,
+} from '@/shared/components/concept-kit';
 import { useConversations } from '../hooks/use-conversations';
 import { useInboxUnread } from '../hooks/use-inbox-unread';
 import { ConversationRow } from '../components/conversation-row';
-import { InboxTabs } from '../components/inbox-tabs';
 import { RequestsEntry, RequestsSheet } from '../components/message-requests';
 import { sectionOf } from '../utils/conversation-section';
 import type {
   ConversationSection,
+  ConversationView,
   MailboxFilter,
 } from '../types/messaging-types';
 import { t } from '@/core/i18n';
 
 // Module-level so the hook keys on stable values. Dating chats have their own
-// inbox, so the Social tab leaves them out (the tab badges add up to the
-// tab-bar Messages badge, which also excludes dating).
+// inbox, so All and Social leave them out (the chip counts match the tab-bar
+// Messages badge, which also excludes dating).
 const SOCIAL_FILTER: MailboxFilter = { section: 'SOCIAL', excludeMailbox: ['DATING'] };
 const MARKETPLACE_FILTER: MailboxFilter = { section: 'MARKETPLACE' };
+const ALL_FILTER: MailboxFilter = { excludeMailbox: ['DATING'] };
 
 type EmptyCopy = {
   icon?: React.ComponentProps<typeof Ionicons>['name'];
@@ -56,11 +68,17 @@ type EmptyCopy = {
  * The list body shared by every inbox: skeleton / error / rows / empty state,
  * the message-requests entry + sheet, pull to refresh and paging.
  */
-function ConversationList({ inbox, section, empty }: {
+function ConversationList({ inbox, section, empty, rowFilter, sectionLabel, hideRequests = false }: {
   inbox: ReturnType<typeof useConversations>;
   /** Drops rows of another tab if an older server ignored the section filter. */
   section?: ConversationSection;
   empty: EmptyCopy;
+  /** Client-side narrowing of the loaded rows (search, Unread). */
+  rowFilter?: (c: ConversationView) => boolean;
+  /** Overline above the rows (personal inbox only). */
+  sectionLabel?: string;
+  /** Hides the requests entry (while searching). */
+  hideRequests?: boolean;
 }) {
   const theme = useTheme();
   const [requestsOpen, setRequestsOpen] = useState(false);
@@ -69,8 +87,8 @@ function ConversationList({ inbox, section, empty }: {
     refresh, loadMore, respondToRequest,
   } = inbox;
   const rows = useMemo(
-    () => (section ? items.filter((c) => sectionOf(c) === section) : items),
-    [items, section],
+    () => items.filter((c) => (!section || sectionOf(c) === section) && (!rowFilter || rowFilter(c))),
+    [items, section, rowFilter],
   );
 
   // The sheet closes itself once the last request is answered.
@@ -79,7 +97,8 @@ function ConversationList({ inbox, section, empty }: {
     return respondToRequest(requestId, accept);
   };
 
-  const isEmpty = loaded && rows.length === 0 && requests.length === 0;
+  const shownRequests = hideRequests ? [] : requests;
+  const isEmpty = loaded && rows.length === 0 && shownRequests.length === 0;
 
   if (!loaded && items.length === 0 && !error) {
     return <RowSkeleton rows={7} avatarSize={48} label="Loading conversations" />;
@@ -110,7 +129,10 @@ function ConversationList({ inbox, section, empty }: {
         onEndReached={loadMore}
         onEndReachedThreshold={0.3}
         ListHeaderComponent={
-          <RequestsEntry requests={requests} onPress={() => setRequestsOpen(true)} />
+          <>
+            <RequestsEntry requests={shownRequests} onPress={() => setRequestsOpen(true)} />
+            {sectionLabel && rows.length > 0 ? <SectionOverline>{sectionLabel}</SectionOverline> : null}
+          </>
         }
         ListEmptyComponent={
           isEmpty ? (
@@ -205,56 +227,109 @@ export function InboxScreen({ businessAccountId, filter, title, subtitle,
   );
 }
 
+type InboxChip = 'ALL' | 'UNREAD' | 'SOCIAL' | 'MARKETPLACE';
+
+/** Case-insensitive match on who, what it is about and the last line. */
+function matchesQuery(c: ConversationView, query: string): boolean {
+  return [c.other.displayName, c.contextTitle, c.lastMessagePreview]
+    .some((field) => field?.toLocaleLowerCase().includes(query));
+}
+
 /**
- * Personal inbox with Social / Marketplace tabs. Only the visible tab
- * fetches and listens; the other catches up when it is opened. The header
- * has no drawer button — the navigation drawer stays reachable from Home,
- * Discover and the edge swipe.
+ * Personal inbox: search plus All / Unread / Social / Marketplace filter
+ * chips. All and Unread share one list (everything but dating — Unread keeps
+ * the rows with unread messages); Social and Marketplace ask the server for
+ * their section. Only the visible list fetches and listens; the others catch
+ * up when opened. The header has no drawer button — the navigation drawer
+ * stays reachable from Home, Discover and the edge swipe.
  */
 export default function MessagesScreen() {
-  const [section, setSection] = useState<ConversationSection>('SOCIAL');
+  const [chip, setChip] = useState<InboxChip>('ALL');
+  const [query, setQuery] = useState('');
   const counts = useInboxUnread();
+  const all = useConversations(undefined, ALL_FILTER,
+    { enabled: chip === 'ALL' || chip === 'UNREAD' });
   const social = useConversations(undefined, SOCIAL_FILTER,
-    { enabled: section === 'SOCIAL' });
+    { enabled: chip === 'SOCIAL' });
   const marketplace = useConversations(undefined, MARKETPLACE_FILTER,
-    { enabled: section === 'MARKETPLACE', requests: false });
-  const active = section === 'SOCIAL' ? social : marketplace;
+    { enabled: chip === 'MARKETPLACE', requests: false });
+  const active = chip === 'SOCIAL' ? social : chip === 'MARKETPLACE' ? marketplace : all;
   const { revalidate } = active;
   useFocusEffect(useCallback(() => { revalidate(); }, [revalidate]));
 
-  const socialEmpty: EmptyCopy = {
-    title: 'No social messages yet',
-    body: 'Message someone from People or their profile, or wait for someone to reach out.',
-    actionLabel: 'Find people',
-    actionIcon: 'people-outline',
-    onAction: () => router.push('/(app)/people' as never),
-  };
-  const marketplaceEmpty: EmptyCopy = {
-    icon: 'storefront-outline',
-    title: 'No marketplace messages yet',
-    body: 'Chats with sellers, event organisers and businesses show up here.',
-    actionLabel: 'Browse shops',
-    actionIcon: 'bag-outline',
-    onAction: () => router.push('/(app)/shop' as never),
-    secondaryLabel: 'Find businesses',
-    onSecondary: () => router.push('/(app)/businesses' as never),
-  };
+  const options: FilterChipOption<InboxChip>[] = [
+    { value: 'ALL', label: 'All' },
+    { value: 'UNREAD', label: 'Unread', count: counts.SOCIAL + counts.MARKETPLACE },
+    { value: 'SOCIAL', label: 'Social', count: counts.SOCIAL },
+    { value: 'MARKETPLACE', label: 'Marketplace', count: counts.MARKETPLACE },
+  ];
+
+  const needle = query.trim().toLocaleLowerCase();
+  const rowFilter = useMemo(() => {
+    if (!needle && chip !== 'UNREAD') return undefined;
+    return (c: ConversationView) => (chip !== 'UNREAD' || c.unreadCount > 0)
+      && (!needle || matchesQuery(c, needle));
+  }, [chip, needle]);
+
+  const findPeople = () => router.push('/(app)/people' as never);
+  const empty: EmptyCopy = needle
+    ? {
+      icon: 'search-outline',
+      title: 'No matching conversations',
+      body: `Nothing in your inbox matches "${query.trim()}".`,
+      secondaryLabel: 'Clear search',
+      onSecondary: () => setQuery(''),
+    }
+    : chip === 'UNREAD'
+      ? {
+        icon: 'checkmark-done-outline',
+        title: 'No unread messages',
+        body: "You're all caught up.",
+        secondaryLabel: 'Show all',
+        onSecondary: () => setChip('ALL'),
+      }
+      : chip === 'MARKETPLACE'
+        ? {
+          icon: 'storefront-outline',
+          title: 'No marketplace messages yet',
+          body: 'Chats with sellers, event organisers and businesses show up here.',
+          actionLabel: 'Browse shops',
+          actionIcon: 'bag-outline',
+          onAction: () => router.push('/(app)/shop' as never),
+          secondaryLabel: 'Find businesses',
+          onSecondary: () => router.push('/(app)/businesses' as never),
+        }
+        : {
+          title: chip === 'SOCIAL' ? 'No social messages yet' : 'No conversations yet',
+          body: 'Message someone from People or their profile, or wait for someone to reach out.',
+          actionLabel: 'Find people',
+          actionIcon: 'people-outline',
+          onAction: findPeople,
+        };
 
   return (
     <ThemedView style={styles.root}>
       <StatusBar style="auto" />
       <SafeAreaView style={styles.safeArea} edges={['top']}>
-        <View style={styles.header}>
-          <ThemedText style={styles.title} accessibilityRole="header">{t('tabs.inbox')}</ThemedText>
+        <LargeTitleHeader
+          title={t('tabs.inbox')}
+          actions={<RoundIconButton icon="add" label="New message" onPress={findPeople} />}
+        />
+        <View style={styles.search}>
+          <SearchPill placeholder="Search conversations" value={query} onChangeText={setQuery} />
         </View>
-        <View style={styles.tabs}>
-          <InboxTabs value={section} onChange={setSection} counts={counts} />
+        <View style={styles.chips}>
+          <FilterChipRow options={options} value={chip} onChange={setChip} />
         </View>
-        {section === 'SOCIAL' ? (
-          <ConversationList key="SOCIAL" inbox={social} section="SOCIAL" empty={socialEmpty} />
-        ) : (
+        {chip === 'SOCIAL' ? (
+          <ConversationList key="SOCIAL" inbox={social} section="SOCIAL" empty={empty}
+            rowFilter={rowFilter} sectionLabel="Recent" hideRequests={!!needle} />
+        ) : chip === 'MARKETPLACE' ? (
           <ConversationList key="MARKETPLACE" inbox={marketplace} section="MARKETPLACE"
-            empty={marketplaceEmpty} />
+            empty={empty} rowFilter={rowFilter} sectionLabel="Recent" />
+        ) : (
+          <ConversationList key="ALL" inbox={all} empty={empty} rowFilter={rowFilter}
+            sectionLabel={chip === 'UNREAD' ? 'Unread' : 'Recent'} hideRequests={!!needle} />
         )}
       </SafeAreaView>
     </ThemedView>
@@ -284,6 +359,7 @@ const styles = StyleSheet.create({
   header: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.three },
   title: { ...TextStyles.largeTitle },
   headerSub: { fontSize: 13, fontWeight: '600', marginTop: 2 },
-  tabs: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.three },
+  search: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
+  chips: { paddingBottom: Spacing.one },
   footerError: { textAlign: 'center', padding: Spacing.three, fontSize: 13 },
 });

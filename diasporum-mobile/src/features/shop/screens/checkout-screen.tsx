@@ -1,6 +1,13 @@
+/**
+ * CheckoutScreen — concept "Checkout" (Figma 29:1863), second step.
+ * Route: /(app)/shop/checkout?market=&code=
+ * Cards for the delivery address and recipient, the paying-from country, each
+ * shop's items and shipping, a discount code, the totals and the payment
+ * method, with "Pay" pinned at the bottom.
+ */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, TextInput, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -19,11 +26,15 @@ import { CountrySelectField } from "@/features/onboarding/components/country-sel
 import { createTaxonomyApi } from "@/features/onboarding/services/taxonomy-api";
 import type { CountryView } from "@/features/communities/types/community-types";
 import { useTheme } from "@/hooks/use-theme";
+import { Card, LargeTitleHeader } from "@/shared/components/concept-kit";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { ApiError } from "@/core/api/api-error";
 import { createShopApi } from "../services/shop-api";
 import { openOrderPayment } from "../services/payment-session";
 import { opensInAppPaymentPage, shopPaymentRoute } from "../utils/hosted-checkout";
 import { formatMoney, ShopEmpty } from "../components/shop-ui";
+import { ChoiceRow, LineThumb, SecureNote, SummaryRow } from "../components/checkout-parts";
 import type { AddressView, CheckoutQuote } from "../types/shop-types";
 import { checkoutErrorMessage, checkoutIssueMessage, paymentMethodLabel } from "../utils/payment-labels";
 import { useResolvedMarketId } from "../services/use-market";
@@ -36,6 +47,7 @@ export default function CheckoutScreen() {
   const { marketId: market } = useResolvedMarketId(marketParam);
   const router = useRouter();
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const { apiClient, session } = useSession();
   const api = useMemo(() => createShopApi(apiClient), [apiClient]);
 
@@ -228,25 +240,34 @@ export default function CheckoutScreen() {
 
   if (loading) return <LoadingScreen />;
 
-  const inputStyle = {
-    borderWidth: 1, borderColor: theme.border, borderRadius: 10,
-    paddingHorizontal: 12, paddingVertical: 10, color: theme.text, fontSize: 15,
-  } as const;
+  const inputStyle = [styles.input, { color: theme.textPrimary, backgroundColor: theme.surface, borderColor: theme.borderSubtle }];
+  const itemCount = quote?.groups.reduce((sum, g) => sum + g.items.length, 0) ?? 0;
+  const sellers = quote?.groups.length ?? 0;
+  const subtitle = itemCount
+    ? `${itemCount} item${itemCount === 1 ? "" : "s"} from ${sellers} seller${sellers === 1 ? "" : "s"}`
+    : undefined;
+  const chooseShipping = (shopId: string, optionKey: string) => {
+    const next = { ...selections, [shopId]: optionKey };
+    setSelections(next);
+    void requote(addressId, next);
+  };
+  const shippingDetail = (option: CheckoutQuote["groups"][number]["shippingOptions"][number]) =>
+    option.estimatedMinDays != null
+      ? `${option.estimatedMinDays}–${option.estimatedMaxDays ?? option.estimatedMinDays} days`
+      : undefined;
 
   return (
-    <ThemedView style={{ flex: 1 }}>
-      <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
-        <View style={{ flexDirection: "row", alignItems: "center", padding: 16, gap: 12 }}>
-          <Pressable onPress={() => router.back()} accessibilityLabel="Back">
-            <Ionicons name="arrow-back" size={22} color={theme.text} />
-          </Pressable>
-          <ThemedText style={{ color: theme.text, fontSize: 20, fontWeight: "700" }}>Checkout</ThemedText>
-        </View>
+    <ThemedView style={styles.root}>
+      <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
+        <LargeTitleHeader title="Checkout" subtitle={subtitle} back />
         <KeyboardAvoiding>
-        <ScrollView contentContainerStyle={{ padding: 16, gap: 18, paddingBottom: 40 }}
+        <ScrollView contentContainerStyle={styles.scroll}
           keyboardShouldPersistTaps="handled" keyboardDismissMode="none">
-          <View style={{ gap: 8 }}>
-            <ThemedText type="subtitle" style={{ color: theme.text }}>Delivery address</ThemedText>
+          <Card style={styles.cardBody}>
+            <View style={styles.cardTitle}>
+              <Ionicons name="location-outline" size={20} color={theme.textPrimary} />
+              <ThemedText style={TextStyles.headline}>Delivery address</ThemedText>
+            </View>
             {needsOptionSheet(addresses.length) ? (
               <OptionSheetField
                 title="Delivery address"
@@ -260,18 +281,12 @@ export default function CheckoutScreen() {
               />
             ) : (
               addresses.map((address) => (
-                <Pressable key={address.id} onPress={() => setAddressId(address.id)}
-                  style={{ flexDirection: "row", gap: 10, alignItems: "center",
-                    borderWidth: 1.5, borderRadius: 12, padding: 12,
-                    borderColor: addressId === address.id ? theme.brand : theme.border }}>
-                  <Ionicons name={addressId === address.id ? "radio-button-on" : "radio-button-off"}
-                    size={18} color={addressId === address.id ? theme.brand : theme.textMuted} />
-                  <ThemedText style={{ color: theme.text, flex: 1 }}>{address.formatted}</ThemedText>
-                </Pressable>
+                <ChoiceRow key={address.id} label={address.formatted}
+                  selected={addressId === address.id} onPress={() => setAddressId(address.id)} />
               ))
             )}
             {addingAddress ? (
-              <View style={{ gap: 8 }}>
+              <View style={styles.fields}>
                 {(["line1", "line2", "city", "region", "postalCode"] as const).map((key) => (
                   <TextInput key={key} value={form[key]}
                     onChangeText={(v) => setForm((f) => ({ ...f, [key]: v }))}
@@ -282,39 +297,39 @@ export default function CheckoutScreen() {
                 <PrimaryButton label="Save address" onPress={() => void saveAddress()} />
               </View>
             ) : (
-              <Pressable onPress={() => setAddingAddress(true)} style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-                <Ionicons name="add" size={16} color={theme.brand} />
-                <ThemedText style={{ color: theme.brand }}>Add a new address</ThemedText>
+              <Pressable onPress={() => setAddingAddress(true)} accessibilityRole="button" style={styles.link}>
+                <Ionicons name="add" size={16} color={theme.textBrand} />
+                <ThemedText style={TextStyles.labelSmall} themeColor="textBrand">Add a new address</ThemedText>
               </Pressable>
             )}
-          </View>
 
-          <View style={{ gap: 8 }}>
-            <ThemedText type="smallBold" style={{ color: theme.text }}>Recipient name</ThemedText>
-            <TextInput value={recipient} onChangeText={setRecipient}
-              onEndEditing={() => { if (addressId) void requote(addressId); }}
-              placeholder="Who is receiving it?" placeholderTextColor={theme.textMuted}
-              maxLength={180} accessibilityLabel="Recipient name" style={inputStyle} />
-            {!recipient.trim() ? (
-              <ThemedText type="small" style={{ color: theme.textSecondary }}>
-                Add the recipient’s name to price your order.
+            <View style={[styles.fields, styles.divided, { borderTopColor: theme.borderSubtle }]}>
+              <ThemedText style={TextStyles.labelSmall}>Recipient name</ThemedText>
+              <TextInput value={recipient} onChangeText={setRecipient}
+                onEndEditing={() => { if (addressId) void requote(addressId); }}
+                placeholder="Who is receiving it?" placeholderTextColor={theme.textMuted}
+                maxLength={180} accessibilityLabel="Recipient name" style={inputStyle} />
+              {!recipient.trim() ? (
+                <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                  Add the recipient’s name to price your order.
+                </ThemedText>
+              ) : null}
+            </View>
+
+            <View style={styles.fields}>
+              <ThemedText style={TextStyles.labelSmall}>Phone number (optional)</ThemedText>
+              <TextInput value={phone} onChangeText={setPhone}
+                onEndEditing={() => { if (addressId) void requote(addressId); }}
+                placeholder="+44 7700 900123" placeholderTextColor={theme.textMuted}
+                keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel"
+                maxLength={24} accessibilityLabel="Phone number" style={inputStyle} />
+              <ThemedText style={[TextStyles.caption, { color: phoneError ? theme.error : theme.textSecondary }]}>
+                {phoneError ?? "Couriers may call this number if there is a problem delivering."}
               </ThemedText>
-            ) : null}
-          </View>
+            </View>
+          </Card>
 
-          <View style={{ gap: 8 }}>
-            <ThemedText type="smallBold" style={{ color: theme.text }}>Phone number (optional)</ThemedText>
-            <TextInput value={phone} onChangeText={setPhone}
-              onEndEditing={() => { if (addressId) void requote(addressId); }}
-              placeholder="+44 7700 900123" placeholderTextColor={theme.textMuted}
-              keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel"
-              maxLength={24} accessibilityLabel="Phone number" style={inputStyle} />
-            <ThemedText type="small" style={{ color: phoneError ? theme.error : theme.textSecondary }}>
-              {phoneError ?? "Couriers may call this number if there is a problem delivering."}
-            </ThemedText>
-          </View>
-
-          <View style={{ gap: 6 }}>
+          <Card style={styles.cardBody}>
             <CountrySelectField
               caption="Paying from"
               placeholder="Choose the country your card is from"
@@ -327,154 +342,121 @@ export default function CheckoutScreen() {
               loadError={countriesError}
               onRetry={() => void loadCountries()}
             />
-            <ThemedText type="small" style={{ color: theme.textSecondary }}>
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary">
               Paying from another country? Choose where your card is from.
             </ThemedText>
-          </View>
+          </Card>
 
           {error ? <ErrorState message={error} onRetry={() => addressId && void requote(addressId)} /> : null}
           {quoting ? <LoadingScreen /> : quote ? (
             <>
               {quote.groups.map((group) => (
-                <View key={group.shopId} style={{ gap: 8 }}>
-                  <ThemedText type="subtitle" style={{ color: theme.text }}>{group.shopName}</ThemedText>
+                <Card key={group.shopId} style={styles.cardBody}>
+                  <View style={styles.cardTitle}>
+                    <Ionicons name="storefront-outline" size={18} color={theme.categoryShop} />
+                    <ThemedText style={TextStyles.headline}>{group.shopName}</ThemedText>
+                  </View>
                   {group.items.map((line) => (
-                    <View key={`${line.variantId}-${line.productName}`}
-                      style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                      <ThemedText style={{ color: theme.textSecondary, flex: 1 }} numberOfLines={1}>
+                    <View key={`${line.variantId}-${line.productName}`} style={styles.item}>
+                      <LineThumb uri={line.imageUrl} size={44} />
+                      <ThemedText style={[TextStyles.secondary, styles.flex]} themeColor="textSecondary" numberOfLines={1}>
                         {line.quantity} × {line.productName}
                       </ThemedText>
-                      <ThemedText style={{ color: theme.text }}>{formatMoney(line.lineTotal)}</ThemedText>
+                      <ThemedText style={TextStyles.labelSmall}>{formatMoney(line.lineTotal)}</ThemedText>
                     </View>
                   ))}
-                  <ThemedText type="small" style={{ color: theme.textSecondary, marginTop: 4 }}>
-                    Shipping
-                  </ThemedText>
+                  <ThemedText style={[TextStyles.overline, styles.overline]} themeColor="textSecondary">SHIPPING</ThemedText>
                   {needsOptionSheet(group.shippingOptions.length) ? (
                     <OptionSheetField
                       title={`${group.shopName} shipping`}
                       options={group.shippingOptions.map((option) => ({
                         id: option.optionKey,
                         label: option.name,
-                        sublabel: [
-                          option.estimatedMinDays != null
-                            ? `${option.estimatedMinDays}–${option.estimatedMaxDays ?? option.estimatedMinDays} days`
-                            : null,
-                          formatMoney(option.amount),
-                        ]
-                          .filter(Boolean)
-                          .join(" · "),
+                        sublabel: [shippingDetail(option), formatMoney(option.amount)].filter(Boolean).join(" · "),
                       }))}
                       value={
                         selections[group.shopId] ?? group.selectedOptionKey
                       }
                       onChange={(optionKey) => {
-                        if (optionKey == null) return;
-                        const next = { ...selections, [group.shopId]: optionKey };
-                        setSelections(next);
-                        void requote(addressId, next);
+                        if (optionKey != null) chooseShipping(group.shopId, optionKey);
                       }}
                       clearable={false}
                     />
                   ) : (
                     group.shippingOptions.map((option) => (
-                      <Pressable key={option.optionKey}
-                        onPress={() => {
-                          const next = { ...selections, [group.shopId]: option.optionKey };
-                          setSelections(next);
-                          void requote(addressId, next);
-                        }}
-                        style={{ flexDirection: "row", gap: 10, alignItems: "center",
-                          borderWidth: 1.5, borderRadius: 12, padding: 12,
-                          borderColor: selections[group.shopId] === option.optionKey
-                            || (!selections[group.shopId] && group.selectedOptionKey === option.optionKey)
-                            ? theme.brand : theme.border }}>
-                        <ThemedText style={{ color: theme.text, flex: 1 }}>
-                          {option.name}
-                          {option.estimatedMinDays != null
-                            ? ` · ${option.estimatedMinDays}–${option.estimatedMaxDays ?? option.estimatedMinDays} days` : ""}
-                        </ThemedText>
-                        <ThemedText type="smallBold" style={{ color: theme.text }}>
-                          {formatMoney(option.amount)}
-                        </ThemedText>
-                      </Pressable>
+                      <ChoiceRow key={option.optionKey}
+                        label={option.name}
+                        detail={shippingDetail(option)}
+                        trailing={formatMoney(option.amount)}
+                        selected={(selections[group.shopId] ?? group.selectedOptionKey) === option.optionKey}
+                        onPress={() => chooseShipping(group.shopId, option.optionKey)} />
                     ))
                   )}
-                </View>
+                </Card>
               ))}
 
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <TextInput value={discountCode} onChangeText={setDiscountCode}
-                  placeholder="Discount code" placeholderTextColor={theme.textMuted}
-                  autoCapitalize="characters" style={[inputStyle, { flex: 1 }]} />
-                <Pressable onPress={() => void applyDiscount()}
-                  style={{ backgroundColor: theme.backgroundElement, borderRadius: 10,
-                    paddingHorizontal: 16, justifyContent: "center" }}>
-                  <ThemedText style={{ color: theme.text }}>Apply</ThemedText>
-                </Pressable>
-              </View>
-              {appliedCodes.length > 0 && (
-                <ThemedText type="small" style={{ color: theme.success }}>
-                  Codes applied: {appliedCodes.join(", ")}
-                </ThemedText>
-              )}
+              <Card style={styles.cardBody}>
+                <View style={styles.discount}>
+                  <TextInput value={discountCode} onChangeText={setDiscountCode}
+                    placeholder="Discount code" placeholderTextColor={theme.textMuted}
+                    autoCapitalize="characters" accessibilityLabel="Discount code" style={[inputStyle, styles.flex]} />
+                  <Pressable onPress={() => void applyDiscount()} accessibilityRole="button"
+                    style={({ pressed }) => [styles.apply, { backgroundColor: theme.selected }, pressed && styles.pressed]}>
+                    <ThemedText style={TextStyles.button}>Apply</ThemedText>
+                  </Pressable>
+                </View>
+                {appliedCodes.length > 0 && (
+                  <ThemedText style={[TextStyles.caption, { color: theme.success }]}>
+                    Codes applied: {appliedCodes.join(", ")}
+                  </ThemedText>
+                )}
+              </Card>
 
-              <View style={{ gap: 6, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 12 }}>
+              <Card style={styles.cardBody}>
                 {([["Subtotal", quote.totals.subtotal], ["Discount", quote.totals.discount],
                    ["Shipping", quote.totals.shipping], ["Tax", quote.totals.tax]] as const)
                   .map(([label, money]) => money.amountMinor !== 0 || label === "Subtotal" ? (
-                    <View key={label} style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                      <ThemedText style={{ color: theme.textSecondary }}>{label}</ThemedText>
-                      <ThemedText style={{ color: theme.text }}>
-                        {label === "Discount" ? `−${formatMoney(money)}` : formatMoney(money)}
-                      </ThemedText>
-                    </View>
+                    <SummaryRow key={label} label={label}
+                      value={label === "Discount" ? `−${formatMoney(money)}` : formatMoney(money)} />
                   ) : null)}
-                <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 4 }}>
-                  <ThemedText type="subtitle" style={{ color: theme.text }}>Total</ThemedText>
-                  <ThemedText type="subtitle" style={{ color: theme.text }}>
-                    {formatMoney(quote.totals.total)}
-                  </ThemedText>
+                <View style={[styles.divided, { borderTopColor: theme.borderSubtle }]}>
+                  <SummaryRow total label="Total" value={formatMoney(quote.totals.total)} />
                 </View>
-              </View>
+              </Card>
+
               {quote.paymentMethods.length > 0 ? (
-                <View style={{ gap: 8 }} accessibilityRole="radiogroup">
-                  <ThemedText type="subtitle" style={{ color: theme.text }}>Payment method</ThemedText>
-                  {needsOptionSheet(quote.paymentMethods.length) ? (
-                    <OptionSheetField
-                      title="Payment method"
-                      options={quote.paymentMethods.map((method) => ({
-                        id: method.optionKey,
-                        label: paymentMethodLabel(method.paymentMethod),
-                      }))}
-                      value={selectedPayment?.optionKey ?? null}
-                      onChange={(optionKey) => {
-                        if (optionKey != null) setPaymentOptionKey(optionKey);
-                      }}
-                      clearable={false}
-                    />
-                  ) : (
-                    quote.paymentMethods.map((method) => {
-                      const selected = selectedPayment?.optionKey === method.optionKey;
-                      return (
-                        <Pressable key={method.optionKey} onPress={() => setPaymentOptionKey(method.optionKey)}
-                          accessibilityRole="radio" accessibilityState={{ selected }}
-                          style={{ flexDirection: "row", gap: 10, alignItems: "center",
-                            borderWidth: 1.5, borderRadius: 12, padding: 12,
-                            borderColor: selected ? theme.brand : theme.border }}>
-                          <Ionicons name={selected ? "radio-button-on" : "radio-button-off"}
-                            size={18} color={selected ? theme.brand : theme.textMuted} />
-                          <ThemedText style={{ color: theme.text, flex: 1 }}>
-                            {paymentMethodLabel(method.paymentMethod)}
-                          </ThemedText>
-                        </Pressable>
-                      );
-                    })
-                  )}
-                </View>
+                <Card style={styles.cardBody}>
+                  <View style={styles.cardTitle}>
+                    <Ionicons name="card-outline" size={20} color={theme.textPrimary} />
+                    <ThemedText style={TextStyles.headline}>Payment method</ThemedText>
+                  </View>
+                  <View style={styles.fields} accessibilityRole="radiogroup">
+                    {needsOptionSheet(quote.paymentMethods.length) ? (
+                      <OptionSheetField
+                        title="Payment method"
+                        options={quote.paymentMethods.map((method) => ({
+                          id: method.optionKey,
+                          label: paymentMethodLabel(method.paymentMethod),
+                        }))}
+                        value={selectedPayment?.optionKey ?? null}
+                        onChange={(optionKey) => {
+                          if (optionKey != null) setPaymentOptionKey(optionKey);
+                        }}
+                        clearable={false}
+                      />
+                    ) : (
+                      quote.paymentMethods.map((method) => (
+                        <ChoiceRow key={method.optionKey}
+                          label={paymentMethodLabel(method.paymentMethod)}
+                          selected={selectedPayment?.optionKey === method.optionKey}
+                          onPress={() => setPaymentOptionKey(method.optionKey)} />
+                      ))
+                    )}
+                  </View>
+                </Card>
               ) : null}
               {Array.from(new Set(quote.blockingIssues.map((issue) => checkoutIssueMessage(issue, quote.groups.map((g) => g.shopName))))).map((issue) => (
-                <ThemedText key={issue} type="small" style={{ color: theme.error }}>• {issue}</ThemedText>
+                <ThemedText key={issue} style={[TextStyles.caption, { color: theme.error }]}>• {issue}</ThemedText>
               ))}
             </>
           ) : !error && addressId == null && !addingAddress ? (
@@ -483,11 +465,13 @@ export default function CheckoutScreen() {
           ) : null}
         </ScrollView>
         {quote?.canPlaceOrder && selectedPayment ? (
-          <View style={{ padding: 16, paddingTop: 12, paddingBottom: 28,
-            backgroundColor: theme.background,
-            borderTopWidth: 1, borderTopColor: theme.border }}>
+          <View style={[styles.bottomBar, {
+            backgroundColor: theme.canvas, borderTopColor: theme.borderSubtle,
+            paddingBottom: Math.max(insets.bottom, Spacing.three),
+          }]}>
             <PrimaryButton label={`Pay ${formatMoney(quote.totals.total)}`}
               onPress={() => void placeOrder()} loading={placing} />
+            <SecureNote>Secure checkout</SecureNote>
           </View>
         ) : null}
         </KeyboardAvoiding>
@@ -495,3 +479,24 @@ export default function CheckoutScreen() {
     </ThemedView>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  flex: { flex: 1 },
+  scroll: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.five, gap: 12 },
+  cardBody: { padding: Spacing.three, gap: Spacing.two },
+  cardTitle: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
+  fields: { gap: Spacing.two },
+  divided: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12, marginTop: Spacing.one },
+  input: {
+    borderWidth: StyleSheet.hairlineWidth, borderRadius: BorderRadius.md,
+    paddingHorizontal: 12, paddingVertical: 10, ...TextStyles.body,
+  },
+  link: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: Spacing.one },
+  item: { flexDirection: "row", alignItems: "center", gap: 12 },
+  overline: { marginTop: Spacing.one },
+  discount: { flexDirection: "row", gap: Spacing.two },
+  apply: { borderRadius: BorderRadius.md, paddingHorizontal: Spacing.three, justifyContent: "center" },
+  pressed: { opacity: 0.7 },
+  bottomBar: { gap: Spacing.two, paddingHorizontal: Spacing.three, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
+});

@@ -22,7 +22,7 @@ export function PasswordChecklist({ password, showUnmet }: { password: string; s
             accessible
             accessibilityLabel={`${rule.label}: ${rule.met ? 'met' : 'not met'}`}>
             <Ionicons
-              name={rule.met ? 'checkmark-circle' : 'ellipse-outline'}
+              name={rule.met ? 'checkmark' : 'ellipse-outline'}
               size={14}
               color={color}
             />

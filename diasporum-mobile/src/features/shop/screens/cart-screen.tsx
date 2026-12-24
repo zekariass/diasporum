@@ -1,12 +1,11 @@
 /**
- * CartScreen — Figma "Shop — Cart".
+ * CartScreen — concept "Checkout" (Figma 29:1863), first step.
  * Route: /(app)/shop/cart
- * Lines grouped by shop with steppers, a promo code that travels to checkout,
- * and a summary. Delivery is the cheapest listed price; checkout quotes the
- * amount actually charged for the address.
+ * A card per shop with its lines and pill steppers, a promo code that travels
+ * to checkout, and a summary card. Delivery is the cheapest listed price;
+ * checkout quotes the amount actually charged for the address.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Image } from "expo-image";
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -19,6 +18,7 @@ import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { KeyboardAvoiding } from "@/shared/components/keyboard-aware-scroll-view";
 import { ActionSheet } from "@/shared/components/social/action-sheet";
+import { Card, LargeTitleHeader, RoundIconButton } from "@/shared/components/concept-kit";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { useSession } from "@/core/session/session-provider";
@@ -28,6 +28,7 @@ import { useMarket } from "../services/use-market";
 import { formatMoney, ShopEmpty, ShopUnavailableState } from "../components/shop-ui";
 import { isShopModuleUnavailable, shopActionErrorMessage } from "../utils/payment-labels";
 import { MarketGate } from "../components/market-picker";
+import { LineThumb, QuantityStepper, SecureNote, SummaryRow } from "../components/checkout-parts";
 import { cartDelivery, priceWord } from "../utils/delivery";
 import type { Cart, CartItem } from "../types/shop-types";
 import { appAlert } from "@/shared/components/alert-host";
@@ -102,6 +103,10 @@ export default function CartScreen() {
   if (loading) return <LoadingScreen />;
 
   const count = cart?.groups.reduce((sum, g) => sum + g.items.length, 0) ?? 0;
+  const sellers = cart?.groups.length ?? 0;
+  const subtitle = count
+    ? `${count} item${count === 1 ? "" : "s"} from ${sellers} seller${sellers === 1 ? "" : "s"}`
+    : undefined;
   const delivery = cart ? cartDelivery(cart) : null;
   const checkout = () => {
     const params = new URLSearchParams({ market: market?.countryId ?? "" });
@@ -112,25 +117,19 @@ export default function CartScreen() {
   return (
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
-        <View style={styles.topBar}>
-          <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Back" style={styles.iconBtn}>
-            <Ionicons name="chevron-back" size={22} color={theme.text} />
-          </Pressable>
-          <ThemedText style={[TextStyles.headline, styles.barTitle]} accessibilityRole="header">
-            Cart{count ? ` (${count})` : ""}
-          </ThemedText>
-          <Pressable onPress={() => setMenuOpen(true)} accessibilityRole="button" accessibilityLabel="More options" style={styles.iconBtn}>
-            <Ionicons name="ellipsis-horizontal" size={22} color={theme.text} />
-          </Pressable>
-        </View>
+        <LargeTitleHeader
+          title="Cart"
+          subtitle={subtitle}
+          back
+          actions={<RoundIconButton icon="ellipsis-horizontal" label="More options" onPress={() => setMenuOpen(true)} />}
+        />
 
         {unavailable ? <ShopUnavailableState /> : error ? <ErrorState message={error} onRetry={() => void load()} /> :
          !cart || cart.groups.length === 0 ? (
           <ShopEmpty icon="cart-outline" title="Your cart is empty"
             message="Browse the marketplace to find items you love."
-            action={<Pressable onPress={() => router.navigate("/(app)/shop/browse" as never)} accessibilityRole="button">
-              <ThemedText style={{ color: theme.brand }}>Start browsing</ThemedText>
-            </Pressable>} />
+            action={<PrimaryButton label="Start browsing" variant="secondary"
+              onPress={() => router.navigate("/(app)/shop/browse" as never)} />} />
         ) : (
           <KeyboardAvoiding style={styles.root}>
             <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
@@ -154,23 +153,27 @@ export default function CartScreen() {
               ) : null}
 
               {cart.groups.map((group) => (
-                <View key={group.shopId}>
+                <Card key={group.shopId} elevated>
                   <Pressable
                     onPress={() => router.push(`/(app)/shop/shop/${group.shopId}?market=${market?.countryId}` as never)}
                     accessibilityRole="button"
-                    style={styles.shop}>
-                    <Ionicons name="storefront-outline" size={16} color={theme.textSecondary} />
-                    <ThemedText style={TextStyles.labelSmall} themeColor="textSecondary">{group.shopName}</ThemedText>
+                    accessibilityLabel={`Visit ${group.shopName}`}
+                    style={[styles.shop, { borderBottomColor: theme.borderSubtle }]}>
+                    <Ionicons name="storefront-outline" size={16} color={theme.categoryShop} />
+                    <ThemedText style={[TextStyles.labelSmall, styles.flex]} numberOfLines={1}>{group.shopName}</ThemedText>
+                    <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
                   </Pressable>
-                  {group.items.map((item) => (
-                    <View key={item.id} style={[styles.line, { borderBottomColor: theme.borderSubtle }]}>
-                      <Image transition={150} source={{ uri: item.imageUrl ?? undefined }}
-                        style={[styles.thumb, { backgroundColor: theme.categoryShopSubtle }]} />
+                  {group.items.map((item, index) => (
+                    <View key={item.id}
+                      style={[styles.line, index > 0 && [styles.lineDivider, { borderTopColor: theme.borderSubtle }]]}>
+                      <LineThumb uri={item.imageUrl} />
                       <View style={styles.lineText}>
                         <ThemedText style={TextStyles.name} numberOfLines={2}>{item.productName}</ThemedText>
-                        <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
-                          {[item.variantLabel, group.shopName].filter(Boolean).join(" · ")}
-                        </ThemedText>
+                        {item.variantLabel ? (
+                          <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
+                            {item.variantLabel}
+                          </ThemedText>
+                        ) : null}
                         <ThemedText style={TextStyles.labelSmall}>{formatMoney(item.unitPrice)}</ThemedText>
                         {cartIssueMessage(item) ? (
                           <ThemedText style={[TextStyles.caption, { color: theme.error }]}>
@@ -178,25 +181,17 @@ export default function CartScreen() {
                           </ThemedText>
                         ) : null}
                       </View>
-                      <View style={styles.stepper}>
-                        <Step
-                          icon={item.quantity > 1 ? "remove" : "trash-outline"}
-                          label={item.quantity > 1 ? `Decrease quantity of ${item.productName}` : `Remove ${item.productName}`}
-                          onPress={() => void updateQuantity(item.id, item.quantity - 1)}
-                        />
-                        <ThemedText style={[TextStyles.name, styles.quantity]}>{item.quantity}</ThemedText>
-                        <Step
-                          icon="add"
-                          label={`Increase quantity of ${item.productName}`}
-                          onPress={() => void updateQuantity(item.id, item.quantity + 1)}
-                        />
-                      </View>
+                      <QuantityStepper
+                        quantity={item.quantity}
+                        itemName={item.productName}
+                        onChange={(quantity) => void updateQuantity(item.id, quantity)}
+                      />
                     </View>
                   ))}
-                </View>
+                </Card>
               ))}
 
-              <View style={styles.promo}>
+              <Card style={styles.cardBody}>
                 <ThemedText style={TextStyles.labelSmall} themeColor="textSecondary">Promo code</ThemedText>
                 <TextInput
                   value={code}
@@ -207,35 +202,31 @@ export default function CartScreen() {
                   autoCorrect={false}
                   maxLength={50}
                   accessibilityLabel="Promo code"
-                  style={[styles.input, { color: theme.text, backgroundColor: theme.surface, borderColor: theme.borderDefault }]}
+                  style={[styles.input, { color: theme.textPrimary, backgroundColor: theme.surface, borderColor: theme.borderSubtle }]}
                 />
                 <ThemedText style={TextStyles.caption} themeColor="textSecondary">Applied at checkout.</ThemedText>
-              </View>
+              </Card>
 
-              <View style={styles.summary}>
-                <Line label="Subtotal" value={formatMoney(cart.subtotal)} />
-                <Line label={delivery ? "Delivery from" : "Delivery"} value={priceWord(delivery)} />
+              <Card style={styles.cardBody}>
+                <SummaryRow label="Subtotal" value={formatMoney(cart.subtotal)} />
+                <SummaryRow label={delivery ? "Delivery from" : "Delivery"} value={priceWord(delivery)} />
                 {delivery ? (
-                  <View style={styles.summaryRow}>
-                    <ThemedText style={TextStyles.headline}>Estimated total</ThemedText>
-                    <ThemedText style={TextStyles.headline}>
-                      {formatMoney({ ...cart.subtotal, amountMinor: cart.subtotal.amountMinor + delivery.amountMinor })}
-                    </ThemedText>
+                  <View style={[styles.totalRow, { borderTopColor: theme.borderSubtle }]}>
+                    <SummaryRow
+                      total
+                      label="Estimated total"
+                      value={formatMoney({ ...cart.subtotal, amountMinor: cart.subtotal.amountMinor + delivery.amountMinor })}
+                    />
                   </View>
                 ) : null}
-                <View style={styles.secure}>
-                  <Ionicons name="lock-closed-outline" size={14} color={theme.textSecondary} />
-                  <ThemedText style={[TextStyles.caption, styles.flex]} themeColor="textSecondary">
-                    The final total, including any tax, is shown before you pay.
-                  </ThemedText>
-                </View>
-              </View>
+              </Card>
             </ScrollView>
             <View style={[styles.bottomBar, {
-              backgroundColor: theme.background, borderTopColor: theme.borderSubtle,
+              backgroundColor: theme.canvas, borderTopColor: theme.borderSubtle,
               paddingBottom: Math.max(insets.bottom, Spacing.two),
             }]}>
               <PrimaryButton label="Checkout" disabled={cart.hasIssues} onPress={checkout} />
+              <SecureNote>The final total, including any tax, is shown before you pay.</SecureNote>
             </View>
           </KeyboardAvoiding>
         )}
@@ -255,47 +246,23 @@ export default function CartScreen() {
   );
 }
 
-function Step({ icon, label, onPress }: { icon: "add" | "remove" | "trash-outline"; label: string; onPress: () => void }) {
-  const theme = useTheme();
-  return (
-    <Pressable onPress={onPress} hitSlop={6} accessibilityRole="button" accessibilityLabel={label}
-      style={[styles.step, { borderColor: theme.borderDefault }]}>
-      <Ionicons name={icon} size={icon === "trash-outline" ? 16 : 18} color={theme.text} />
-    </Pressable>
-  );
-}
-
-function Line({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.summaryRow}>
-      <ThemedText style={TextStyles.body} themeColor="textSecondary">{label}</ThemedText>
-      <ThemedText style={TextStyles.body}>{value}</ThemedText>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   root: { flex: 1 },
   flex: { flex: 1 },
-  topBar: { flexDirection: "row", alignItems: "center", height: 52, paddingHorizontal: 4, gap: 4 },
-  barTitle: { flex: 1, textAlign: "center" },
-  iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  scroll: { paddingBottom: Spacing.four },
-  notice: {
-    flexDirection: "row", alignItems: "center", gap: Spacing.two, borderRadius: BorderRadius.md,
-    padding: 12, marginHorizontal: Spacing.three, marginTop: Spacing.two,
+  scroll: { paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: Spacing.four, gap: 12 },
+  notice: { flexDirection: "row", alignItems: "center", gap: Spacing.two, borderRadius: BorderRadius.md, padding: 12 },
+  shop: {
+    flexDirection: "row", alignItems: "center", gap: Spacing.two, paddingHorizontal: Spacing.three,
+    paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  shop: { flexDirection: "row", alignItems: "center", gap: Spacing.two, paddingHorizontal: Spacing.three, paddingTop: 12, paddingBottom: 4 },
-  line: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: Spacing.three, paddingVertical: 12, borderBottomWidth: 1 },
-  thumb: { width: 64, height: 64, borderRadius: BorderRadius.sm },
+  line: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: Spacing.three, paddingVertical: 12 },
+  lineDivider: { borderTopWidth: StyleSheet.hairlineWidth },
   lineText: { flex: 1, gap: 2 },
-  stepper: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  step: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  quantity: { minWidth: 20, textAlign: "center" },
-  promo: { paddingHorizontal: Spacing.three, paddingTop: Spacing.three, gap: 4 },
-  input: { borderWidth: 1, borderRadius: BorderRadius.md, paddingHorizontal: Spacing.three, paddingVertical: 12, fontSize: 15 },
-  summary: { paddingHorizontal: Spacing.three, paddingTop: 20, gap: Spacing.two },
-  summaryRow: { flexDirection: "row", justifyContent: "space-between", gap: 12 },
-  secure: { flexDirection: "row", alignItems: "center", gap: 4, paddingTop: 4 },
-  bottomBar: { paddingHorizontal: Spacing.three, paddingTop: 12, borderTopWidth: 1 },
+  cardBody: { padding: Spacing.three, gap: Spacing.two },
+  input: {
+    borderWidth: StyleSheet.hairlineWidth, borderRadius: BorderRadius.md, paddingHorizontal: Spacing.three,
+    paddingVertical: 12, ...TextStyles.body,
+  },
+  totalRow: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12, marginTop: Spacing.one },
+  bottomBar: { gap: Spacing.two, paddingHorizontal: Spacing.three, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
 });

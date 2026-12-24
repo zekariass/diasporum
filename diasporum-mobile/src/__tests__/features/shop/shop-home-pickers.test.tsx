@@ -1,6 +1,6 @@
 /**
  * Shop home: Country and Community pickers (defaults, remembered choice, community filter),
- * the applied-filter chips that replaced the category chip row, and the empty states.
+ * the category chip row, the applied-filter chips for sort and condition, and the empty states.
  */
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
@@ -303,6 +303,7 @@ describe("Shop home pickers: the community follows the country", () => {
     mockClient.get.mockImplementation((url: string) => {
       if (url === "/api/v1/shop/markets") return Promise.resolve(markets);
       if (url.startsWith("/api/v1/taxonomy/communities?")) return Promise.reject(new Error("offline"));
+      if (url.startsWith("/api/v1/shop/categories")) return Promise.resolve([]);
       if (url.startsWith("/api/v1/shop/products?")) return Promise.resolve(searchResult);
       return Promise.resolve({ items: [], count: 0 });
     });
@@ -320,34 +321,32 @@ describe("Shop home: applied filters", () => {
     await act(async () => { element.props.discovery.onApply(selection); });
   };
 
-  it("shows nothing for the category row and no chips while no filter is applied", async () => {
+  it("shows the category chips on 'All' and no applied-filter chips while no filter is applied", async () => {
     await mount();
     await screen.findByText("Habesha kemis");
-    await waitFor(() => expect(mockClient.get).toHaveBeenCalledWith(
-      expect.stringContaining("/api/v1/shop/categories"), expect.anything()));
-    expect(screen.queryByText("Clothing")).toBeNull();
+    expect(await screen.findByLabelText("Clothing")).toBeTruthy();
+    expect(screen.getByLabelText("All").props.accessibilityState).toEqual({ selected: true });
     expect(screen.queryByLabelText("Applied filters")).toBeNull();
   });
 
-  it("shows each drawer filter as a removable chip, the category by name", async () => {
+  it("selects the drawer's category in the chip row and shows sort and condition as removable chips", async () => {
     await mount();
     await screen.findByText("Habesha kemis");
-    await waitFor(() => expect(mockClient.get).toHaveBeenCalledWith(
-      expect.stringContaining("/api/v1/shop/categories"), expect.anything()));
+    await screen.findByLabelText("Clothing");
     await apply({ categoryId: "cat-1", sort: "PRICE_ASC", condition: "LIKE_NEW" });
 
     const row = await screen.findByLabelText("Applied filters");
-    expect(within(row).getByText("Clothing")).toBeTruthy();
+    expect(within(row).queryByText("Clothing")).toBeNull();
     expect(within(row).getByText("Like new")).toBeTruthy();
     expect(within(row).getByText("Price: low to high")).toBeTruthy();
+    expect(screen.getByLabelText("Clothing").props.accessibilityState).toEqual({ selected: true });
     await waitFor(() => {
       expect(lastSearch()).toContain("categoryId=cat-1");
       expect(lastSearch()).toContain("sort=PRICE_ASC");
     });
 
-    await fireEvent.press(screen.getByLabelText("Remove Clothing category filter"));
+    await fireEvent.press(screen.getByLabelText("All"));
     await waitFor(() => expect(lastSearch()).not.toContain("categoryId"));
-    expect(screen.queryByLabelText("Remove Clothing category filter")).toBeNull();
     expect(screen.getByLabelText("Remove Like new condition filter")).toBeTruthy();
 
     await fireEvent.press(screen.getByLabelText("Remove Like new condition filter"));

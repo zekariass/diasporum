@@ -1,7 +1,5 @@
 import type { PublicMatchmakingProfile } from "../types/matchmaking-types";
 
-const GENDER_SYMBOLS: Record<string, string> = { FEMALE: "♀", MALE: "♂" };
-
 /** "Lisbon, Portugal" — only what the member chose to show. */
 export function placeOf(
   profile: Pick<PublicMatchmakingProfile, "city" | "country">,
@@ -9,31 +7,29 @@ export function placeOf(
   return [profile.city, profile.country].filter(Boolean).join(", ") || null;
 }
 
-/** The facts line of a person row: "Lisbon · ♀ 29 · 165 cm · Nurse". */
-export function metaLine(profile: PublicMatchmakingProfile): string {
-  const age = [GENDER_SYMBOLS[profile.genderKey], profile.age]
-    .filter(Boolean)
-    .join(" ");
-  return [
-    profile.city || profile.country,
-    age,
-    profile.heightCm ? `${profile.heightCm} cm` : null,
-    profile.occupation,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+/** "Moon, 29" — the name with the age when it is known. */
+export function nameWithAge(
+  profile: Pick<PublicMatchmakingProfile, "displayName" | "age">,
+): string {
+  return profile.age ? `${profile.displayName}, ${profile.age}` : profile.displayName;
 }
 
-/** What a screen reader says for the facts line; symbols read poorly. */
-export function metaLabel(profile: PublicMatchmakingProfile): string {
-  return [
-    placeOf(profile),
-    profile.age ? `${profile.age} years old` : null,
-    profile.heightCm ? `${profile.heightCm} centimetres` : null,
-    profile.occupation,
-  ]
-    .filter(Boolean)
-    .join(", ");
+/** The facts line under a discovery card's photo: "165 cm · Nurse". */
+export function factsLine(profile: PublicMatchmakingProfile): string | null {
+  return (
+    [profile.heightCm ? `${profile.heightCm} cm` : null, profile.occupation]
+      .filter(Boolean)
+      .join(" · ") || null
+  );
+}
+
+/** What a screen reader says for the facts line; units read poorly. */
+export function factsLabel(profile: PublicMatchmakingProfile): string | null {
+  return (
+    [profile.heightCm ? `${profile.heightCm} centimetres` : null, profile.occupation]
+      .filter(Boolean)
+      .join(", ") || null
+  );
 }
 
 /** Their own words first; otherwise what they enjoy. */

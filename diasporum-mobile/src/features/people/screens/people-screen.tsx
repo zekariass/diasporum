@@ -1,7 +1,7 @@
 /**
- * PeopleScreen — connect with people in the active community.
- * Tabs: Members (with "Suggested for you" from the follow graph on top) /
- * Following / Followers. Relationship flags load in ONE batched request per
+ * PeopleScreen (concept "People") — connect with people in the active
+ * community. Filter chips: Members (with "Suggested for you" from the follow
+ * graph on top) / Following / Followers; each section is a rounded card. Relationship flags load in ONE batched request per
  * page (no per-row calls); rows open the person's profile and offer
  * Follow / Follow back and Message. Client-side search, infinite scroll,
  * pull-to-refresh and skeletons. People the viewer blocked are never
@@ -9,31 +9,32 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  FlatList,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { NavBackCluster } from '@/core/navigation/nav-drawer-button';
+import { useNavigationDrawers } from '@/core/navigation/drawer-context';
+import { safeBackOrHome } from '@/core/navigation/safe-back';
 import { useSession } from '@/core/session/session-provider';
 import { ApiError } from '@/core/api/api-error';
+import { membersLabel } from '@/features/communities/utils/community-format';
 import { createExploreApi } from '@/features/feed/services/explore-api';
 import type { ProfileSummary } from '@/features/feed/types/feed-types';
+import { useCountriesById } from '@/features/onboarding/hooks/use-countries-by-id';
 import { useTheme } from '@/hooks/use-theme';
+import {
+  FilterChipRow,
+  RoundIconButton,
+  SearchPill,
+  SectionHeading,
+} from '@/shared/components/concept-kit';
 import { RowSkeleton, StateView } from '@/shared/components/screen-states';
-
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
+import { TextStyles } from '@/shared/theme/text-styles';
+
 import { displayNameOf, PersonRow } from '../components/person-row';
 import { useRelationships } from '../hooks/use-relationships';
 import { createPeopleApi, type PersonSuggestion } from '../services/people-api';
@@ -58,9 +59,28 @@ const EMPTY_TAB: TabState = { items: [], total: 0, nextPage: 0, hasMore: true, l
 const PAGE_SIZE = 30;
 const SUGGESTIONS = 5;
 
+/** Rows of one section share a card: `first` / `last` round its corners. */
 type Row =
-  | { kind: 'header'; key: string; title: string; meta?: string }
-  | { kind: 'person'; key: string; person: ProfileSummary; subtitle?: string | null };
+  | { kind: 'header'; key: string; title: string }
+  | {
+      kind: 'person';
+      key: string;
+      person: ProfileSummary;
+      subtitle?: string | null;
+      first: boolean;
+      last: boolean;
+    };
+
+function personRows(
+  people: { person: ProfileSummary; subtitle?: string | null; key: string }[],
+): Row[] {
+  return people.map((p, i) => ({
+    kind: 'person' as const,
+    ...p,
+    first: i === 0,
+    last: i === people.length - 1,
+  }));
+}
 
 function mutualLabel(s: PersonSuggestion): string | null {
   if (s.followsYou) return null;
@@ -70,7 +90,9 @@ function mutualLabel(s: PersonSuggestion): string | null {
 export default function PeopleScreen() {
   
   const theme = useTheme();
+  const { openLeft } = useNavigationDrawers();
   const { apiClient, session } = useSession();
+  const countries = useCountriesById(apiClient);
   const api = useMemo(() => createPeopleApi(apiClient), [apiClient]);
   const exploreApi = useMemo(() => createExploreApi(apiClient), [apiClient]);
   const relations = useRelationships();
@@ -82,6 +104,8 @@ export default function PeopleScreen() {
   const [tab, setTab] = useState<Tab>('members');
   const [search, setSearch] = useState('');
   const [communityName, setCommunityName] = useState('');
+  // Server member total, viewer included (the Members chip leaves them out).
+  const [memberCount, setMemberCount] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -105,6 +129,7 @@ export default function PeopleScreen() {
       // You are a member of your own community but never listed, so leave
       // yourself out of the count too ("Members 1" over "No members yet").
       const total = which === 'members' ? Math.max(0, res.total - 1) : res.total;
+      if (which === 'members') setMemberCount(res.total);
       setTabs(prev => {
         const cur = prev[which];
         const seen = new Set(replace ? [] : cur.items.map(i => i.id));
@@ -197,7 +222,7 @@ export default function PeopleScreen() {
   const rows = useMemo<Row[]>(() => {
     const people = active.items.filter(matches);
     if (query) {
-      return people.map(p => ({ kind: 'person' as const, key: p.id, person: p }));
+      return personRows(people.map(p => ({ key: p.id, person: p })));
     }
     const out: Row[] = [];
     // Suggestions only on Members, and never someone already followed.
@@ -206,47 +231,50 @@ export default function PeopleScreen() {
       : [];
     if (suggested.length) {
       out.push({ kind: 'header', key: 'h-suggested', title: 'Suggested for you' });
-      suggested.forEach(s => out.push({
-        kind: 'person', key: `s-${s.profile.id}`, person: s.profile, subtitle: mutualLabel(s),
-      }));
+      out.push(...personRows(suggested.map(s => ({
+        key: `s-${s.profile.id}`, person: s.profile, subtitle: mutualLabel(s),
+      }))));
     }
     const title = tab === 'members'
       ? (communityName ? `Members of ${communityName}` : 'Community members')
       : tab === 'following' ? 'People you follow' : 'Your followers';
     if (people.length || suggested.length) {
-      out.push({
-        kind: 'header', key: 'h-list', title,
-        meta: `${active.total} ${active.total === 1 ? 'person' : 'people'}`,
-      });
+      out.push({ kind: 'header', key: 'h-list', title });
     }
-    people.forEach(p => out.push({ kind: 'person', key: p.id, person: p }));
+    out.push(...personRows(people.map(p => ({ key: p.id, person: p }))));
     return out;
-  }, [active.items, active.total, communityName, matches, query, rels, suggestions, tab]);
+  }, [active.items, communityName, matches, query, rels, suggestions, tab]);
 
   const renderRow = useCallback(({ item }: { item: Row }) => {
     if (item.kind === 'header') {
-      return (
-        <View style={st.sectionHeader}>
-          <ThemedText style={st.sectionTitle}>{item.title}</ThemedText>
-          {item.meta ? (
-            <ThemedText style={st.sectionMeta} themeColor="textSecondary">{item.meta}</ThemedText>
-          ) : null}
-        </View>
-      );
+      return <SectionHeading title={item.title} />;
     }
+    const originId = item.person.originCountryId;
     return (
-      <PersonRow
-        person={item.person}
-        rel={rels.get(item.person.id)}
-        busy={busy.has(item.person.id)}
-        messaging={messaging === item.person.id}
-        subtitle={item.subtitle}
-        onOpen={openProfile}
-        onToggleFollow={onToggleFollow}
-        onMessage={onMessage}
-      />
+      <View
+        style={[
+          st.cardSlice,
+          { backgroundColor: theme.surfaceRaised, borderColor: theme.borderSubtle },
+          item.first && st.cardTop,
+          item.last && st.cardBottom,
+        ]}
+      >
+        <PersonRow
+          variant="card"
+          divider={!item.first}
+          person={item.person}
+          origin={originId ? countries.get(originId)?.name : null}
+          rel={rels.get(item.person.id)}
+          busy={busy.has(item.person.id)}
+          messaging={messaging === item.person.id}
+          subtitle={item.subtitle}
+          onOpen={openProfile}
+          onToggleFollow={onToggleFollow}
+          onMessage={onMessage}
+        />
+      </View>
     );
-  }, [busy, messaging, onMessage, onToggleFollow, openProfile, rels]);
+  }, [busy, countries, messaging, onMessage, onToggleFollow, openProfile, rels, theme]);
 
   const emptyConfig: Record<Tab, { icon: 'people-outline' | 'person-add-outline' | 'heart-outline'; title: string; body: string }> = {
     members: { icon: 'people-outline', title: 'No members yet', body: 'Community members will appear here.' },
@@ -260,66 +288,39 @@ export default function PeopleScreen() {
       <StatusBar style="auto" />
       <SafeAreaView style={st.root} edges={['top']}>
         <View style={st.header}>
-          <NavBackCluster />
+          <RoundIconButton icon="chevron-back" label="Go back" onPress={safeBackOrHome} />
           <View style={st.headerText}>
-            <ThemedText style={st.title} accessibilityRole="header">People</ThemedText>
-            <ThemedText style={st.subtitle} themeColor="textSecondary" numberOfLines={2}>
-              {communityName ? `Connect with people in ${communityName}` : 'Discover, connect and grow together'}
+            <ThemedText style={TextStyles.title} accessibilityRole="header" numberOfLines={1}>
+              People
+            </ThemedText>
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
+              {communityName
+                ? [communityName, memberCount != null ? membersLabel(memberCount) : null].filter(Boolean).join(' · ')
+                : 'Discover, connect and grow together'}
             </ThemedText>
           </View>
+          <RoundIconButton icon="menu-outline" label="Open navigation menu" onPress={openLeft} />
         </View>
 
-        <View style={[st.searchBar, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
-          <Ionicons name="search-outline" size={20} color={theme.textSecondary} />
-          <TextInput
-            style={[st.searchInput, { color: theme.text }]}
-            placeholder="Search by name, username or bio"
-            placeholderTextColor={theme.textSecondary}
-            value={search}
-            onChangeText={setSearch}
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="search"
-            accessibilityLabel="Search people"
+        <SearchPill
+          placeholder="Search by name, username or bio"
+          accessibilityLabel="Search people"
+          value={search}
+          onChangeText={setSearch}
+          autoCapitalize="none"
+          style={st.search}
+        />
+
+        <View style={st.chips}>
+          <FilterChipRow
+            options={TABS.map(t => ({
+              value: t.key,
+              label: t.label,
+              count: tabs[t.key].loaded ? tabs[t.key].total : undefined,
+            }))}
+            value={tab}
+            onChange={setTab}
           />
-          {search.length > 0 && (
-            <Pressable onPress={() => setSearch('')} hitSlop={8}
-              accessibilityRole="button" accessibilityLabel="Clear search">
-              <Ionicons name="close-circle" size={19} color={theme.textSecondary} />
-            </Pressable>
-          )}
-        </View>
-
-        <View style={[st.segment, { backgroundColor: theme.backgroundElement }]} accessibilityRole="tablist">
-          {TABS.map(t => {
-            const isActive = t.key === tab;
-            const count = tabs[t.key].loaded ? tabs[t.key].total : null;
-            return (
-              <Pressable
-                key={t.key}
-                onPress={() => setTab(t.key)}
-                style={({ pressed }) => [
-                  st.segBtn,
-                  isActive && { backgroundColor: theme.background, borderColor: theme.border },
-                  pressed && st.pressed,
-                ]}
-                accessibilityRole="tab"
-                accessibilityLabel={`${t.label}${count != null ? `, ${count}` : ''}`}
-                accessibilityState={{ selected: isActive }}
-              >
-                <ThemedText style={[st.segLabel, { color: isActive ? theme.brand : theme.textSecondary }]} numberOfLines={1}>
-                  {t.label}
-                </ThemedText>
-                {count != null && (
-                  <View style={[st.segCount, { backgroundColor: isActive ? theme.brandSubtle : theme.backgroundSelected }]}>
-                    <ThemedText style={[st.segCountText, { color: isActive ? theme.brand : theme.textSecondary }]}>
-                      {count}
-                    </ThemedText>
-                  </View>
-                )}
-              </Pressable>
-            );
-          })}
         </View>
 
         {error && !active.loaded ? (
@@ -353,18 +354,13 @@ export default function PeopleScreen() {
                 progressBackgroundColor={theme.background}
               />
             }
-            ListHeaderComponent={query ? (
-              <View style={st.sectionHeader}>
-                <ThemedText style={st.sectionTitle}>Search results</ThemedText>
-                <ThemedText style={st.sectionMeta} themeColor="textSecondary">
-                  {rows.length} {rows.length === 1 ? 'person' : 'people'}
-                </ThemedText>
-              </View>
-            ) : undefined}
+            ListHeaderComponent={query && rows.length ? <SectionHeading title="Search results" /> : undefined}
             ListFooterComponent={
               loadingMore ? <ActivityIndicator style={st.footer} color={theme.brand} />
                 : error ? (
-                  <ThemedText style={st.footerText} themeColor="textSecondary">{error} Pull to retry.</ThemedText>
+                  <ThemedText style={[TextStyles.caption, st.footerText]} themeColor="textSecondary">
+                    {error} Pull to retry.
+                  </ThemedText>
                 ) : undefined
             }
             ListEmptyComponent={
@@ -398,65 +394,26 @@ const st = StyleSheet.create({
     gap: 12,
   },
   headerText: { flex: 1, minWidth: 0 },
-  title: { fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.5 },
-  subtitle: { fontSize: 13, lineHeight: 18, marginTop: 2 },
-  searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginHorizontal: Spacing.three,
-    marginBottom: Spacing.three,
-    borderWidth: 1,
-    borderRadius: BorderRadius.lg,
-    paddingHorizontal: Spacing.three,
-    height: 48,
-    gap: 10,
-  },
-  searchInput: { flex: 1, fontSize: 15, height: '100%', paddingVertical: 0 },
-  segment: {
-    flexDirection: 'row',
-    marginHorizontal: Spacing.three,
-    marginBottom: Spacing.one,
-    borderRadius: BorderRadius.lg,
-    padding: 4,
-    gap: 4,
-  },
-  segBtn: {
-    flex: 1,
-    minWidth: 0,
-    height: 40,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    paddingHorizontal: 4,
-    borderRadius: BorderRadius.md,
-    borderWidth: 1,
-    borderColor: 'transparent',
-  },
-  segLabel: { fontSize: 12, fontWeight: '700' },
-  segCount: {
-    minWidth: 20,
-    height: 20,
-    paddingHorizontal: 5,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segCountText: { fontSize: 10, lineHeight: 13, fontWeight: '800' },
-  listContent: { paddingTop: 4, paddingBottom: Spacing.five },
+  search: { marginHorizontal: Spacing.three, marginBottom: Spacing.two },
+  chips: { paddingBottom: Spacing.one },
+  listContent: { paddingBottom: Spacing.five },
   grow: { flexGrow: 1 },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.three,
-    paddingBottom: Spacing.one,
+  cardSlice: {
+    marginHorizontal: Spacing.three,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
   },
-  sectionTitle: { fontSize: 15, lineHeight: 20, fontWeight: '700' },
-  sectionMeta: { fontSize: 12, lineHeight: 16 },
-  pressed: { opacity: 0.65 },
+  cardTop: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopLeftRadius: BorderRadius.lg,
+    borderTopRightRadius: BorderRadius.lg,
+  },
+  cardBottom: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomLeftRadius: BorderRadius.lg,
+    borderBottomRightRadius: BorderRadius.lg,
+  },
   footer: { padding: Spacing.four },
-  footerText: { textAlign: 'center', padding: Spacing.three, fontSize: 13 },
+  footerText: { textAlign: 'center', padding: Spacing.three },
 });

@@ -1,18 +1,16 @@
 /**
- * The community picker at the top of Discover. Events are visible by the
+ * The community picker under the Events title. Events are visible by the
  * viewer's own country and communities (the server never lists another
- * country's events), so there is no country picker here: the card shows what the
- * list is scoped to and lets the viewer narrow it to one of their communities.
- * Shares its look with the Shop home's pickers.
+ * country's events), so there is no country picker here: the subtitle shows
+ * what the list is scoped to and opens a sheet to narrow it to one community.
  */
 import React, { useMemo, useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { OptionSheet, type OptionSheetOption } from "@/shared/components/option-sheet";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import type { EventsCommunityChoice } from "../hooks/use-events-community";
 
@@ -54,33 +52,23 @@ export function EventCommunityBar({
   if (communities.length < 1) return null;
 
   return (
-    <View style={styles.bar}>
+    <>
       <Pressable
         onPress={() => setOpen(true)}
         accessibilityRole="button"
         accessibilityLabel={`Community: ${selected ? selected.name : "all my communities"}. Change community`}
-        style={({ pressed }) => [
-          styles.card,
-          { backgroundColor: theme.surface, borderColor: theme.borderDefault },
-          pressed && styles.pressed,
-        ]}
+        hitSlop={6}
+        style={({ pressed }) => [styles.picker, pressed && styles.pressed]}
       >
-        <View style={styles.leading}>
-          <Ionicons
-            name={selected ? (selected.home ? "home-outline" : "people-outline") : "globe-outline"}
-            size={20}
-            color={theme.brand}
-          />
-        </View>
-        <View style={styles.text}>
-          <ThemedText style={[TextStyles.overline, { color: theme.textSecondary }]} numberOfLines={1}>
-            Community
-          </ThemedText>
-          <ThemedText style={[TextStyles.name, { color: theme.text }]} numberOfLines={2}>
-            {value}
-          </ThemedText>
-        </View>
-        <Ionicons name="chevron-down" size={16} color={theme.textSecondary} />
+        <Ionicons
+          name={selected ? (selected.home ? "home-outline" : "people-outline") : "globe-outline"}
+          size={14}
+          color={theme.textSecondary}
+        />
+        <ThemedText style={[TextStyles.secondary, styles.text]} themeColor="textSecondary" numberOfLines={1}>
+          {value}
+        </ThemedText>
+        <Ionicons name="chevron-down" size={14} color={theme.textSecondary} />
       </Pressable>
       <OptionSheet
         visible={open}
@@ -94,23 +82,12 @@ export function EventCommunityBar({
         }}
         onClose={() => setOpen(false)}
       />
-    </View>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  bar: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
-  card: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
-    minHeight: 56,
-    paddingHorizontal: 12,
-    paddingVertical: Spacing.two,
-    borderWidth: 1,
-    borderRadius: BorderRadius.md,
-  },
-  pressed: { opacity: 0.8 },
-  leading: { width: 24, alignItems: "center", justifyContent: "center" },
-  text: { flex: 1, gap: 1 },
+  picker: { flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: 24 },
+  pressed: { opacity: 0.7 },
+  text: { flexShrink: 1 },
 });

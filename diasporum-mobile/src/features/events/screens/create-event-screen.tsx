@@ -23,7 +23,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { safeBack } from "@/core/navigation/safe-back";
 
 import { ThemedText } from "@/components/themed-text";
-import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { createEventApi } from "../services/event-api";
 import { createBusinessApi } from "@/features/business/services/business-api";
@@ -67,6 +66,8 @@ import {
   visibilitySummary,
 } from "../utils/event-form-copy";
 import { appAlert } from "@/shared/components/alert-host";
+import { RoundIconButton } from "@/shared/components/concept-kit";
+import { TextStyles } from "@/shared/theme/text-styles";
 
 type Step = 0 | 1 | 2;
 const STEP_TITLES = ["Audience", "Details", "Review"] as const;
@@ -472,58 +473,39 @@ export default function CreateEventScreen() {
       ?.displayName ?? "Event";
 
   return (
-    <ThemedView style={s.root}>
+    <View style={[s.root, { backgroundColor: theme.surface }]}>
       <StatusBar style="auto" />
       <SafeAreaView
         style={s.safeArea}
         edges={["top", "bottom", "left", "right"]}
       >
         <View style={s.header}>
-          <Pressable
-            onPress={() =>
-              step === 0 ? safeBack() : setStep((step - 1) as Step)
-            }
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={step === 0 ? "Go back" : "Previous step"}
-            style={({ pressed }) => [
-              s.headerButton,
-              { backgroundColor: theme.background, borderColor: theme.border },
-              pressed && s.pressed,
-            ]}
-          >
-            <Ionicons name="chevron-back" size={22} color={theme.text} />
-          </Pressable>
+          <RoundIconButton
+            variant="raised"
+            icon={step === 0 ? "close" : "chevron-back"}
+            label={step === 0 ? "Go back" : "Previous step"}
+            onPress={() => (step === 0 ? safeBack() : setStep((step - 1) as Step))}
+          />
           <View style={s.headerCopy}>
-            <ThemedText style={s.headerTitle}>Create event</ThemedText>
-            <ThemedText style={s.headerSubtitle} themeColor="textSecondary">
-              Step {step + 1} of 3
+            <ThemedText style={TextStyles.title} accessibilityRole="header">
+              New event
             </ThemedText>
-          </View>
-          <View
-            style={[s.stepCount, { backgroundColor: theme.brandSubtle }]}
-          >
-            <ThemedText style={[s.stepCountText, { color: theme.brand }]}>
-              {step + 1}/3
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+              Step {step + 1} of 3 · {STEP_TITLES[step]}
             </ThemedText>
           </View>
         </View>
 
         <StepProgress current={step} />
 
-        <View style={[s.intro, { backgroundColor: theme.brandSubtle }]}>
-          <View style={[s.introIcon, { backgroundColor: theme.background }]}>
-            <Ionicons name={stepContent.icon} size={24} color={theme.brand} />
-          </View>
-          <View style={s.introCopy}>
-            <ThemedText style={[s.introEyebrow, { color: theme.brand }]}>
-              {stepContent.eyebrow}
-            </ThemedText>
-            <ThemedText style={s.introTitle}>{stepContent.title}</ThemedText>
-            <ThemedText style={s.introDescription} themeColor="textSecondary">
-              {stepContent.description}
-            </ThemedText>
-          </View>
+        <View style={s.intro}>
+          <ThemedText style={[TextStyles.overline, { color: theme.textBrand }]}>
+            {stepContent.eyebrow}
+          </ThemedText>
+          <ThemedText style={TextStyles.headline}>{stepContent.title}</ThemedText>
+          <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
+            {stepContent.description}
+          </ThemedText>
         </View>
 
         <KeyboardAvoidingView
@@ -681,8 +663,8 @@ export default function CreateEventScreen() {
               style={[
                 s.reviewHero,
                 {
-                  borderColor: theme.border,
-                  backgroundColor: theme.background,
+                  borderColor: theme.borderSubtle,
+                  backgroundColor: theme.surfaceRaised,
                 },
               ]}
             >
@@ -740,8 +722,8 @@ export default function CreateEventScreen() {
               style={[
                 s.reviewCard,
                 {
-                  borderColor: theme.border,
-                  backgroundColor: theme.background,
+                  borderColor: theme.borderSubtle,
+                  backgroundColor: theme.surfaceRaised,
                 },
               ]}
             >
@@ -764,7 +746,7 @@ export default function CreateEventScreen() {
                   key={label}
                   style={[
                     s.reviewRow,
-                    { borderBottomColor: theme.border },
+                    { borderBottomColor: theme.borderSubtle },
                     index === visibleReviewRows.length - 1 && s.reviewRowLast,
                   ]}
                 >
@@ -783,8 +765,8 @@ export default function CreateEventScreen() {
                 style={[
                   s.reviewCard,
                   {
-                    borderColor: theme.border,
-                    backgroundColor: theme.background,
+                    borderColor: theme.borderSubtle,
+                    backgroundColor: theme.surfaceRaised,
                   },
                 ]}
               >
@@ -820,7 +802,7 @@ export default function CreateEventScreen() {
             <View
               style={[
                 s.reviewNote,
-                { backgroundColor: theme.backgroundElement },
+                { backgroundColor: theme.surfaceRaised },
               ]}
             >
               <Ionicons
@@ -890,7 +872,7 @@ export default function CreateEventScreen() {
         <View
           style={[
             s.actions,
-            { borderTopColor: theme.border, backgroundColor: theme.background },
+            { borderTopColor: theme.borderSubtle, backgroundColor: theme.surface },
           ]}
         >
           {step < 2 ? (
@@ -916,7 +898,7 @@ export default function CreateEventScreen() {
                 accessibilityLabel="Save as draft"
                 style={({ pressed }) => [
                   s.secondaryBtn,
-                  { borderColor: theme.border },
+                  { borderColor: theme.borderStrong, backgroundColor: theme.surfaceRaised },
                   pressed && s.pressed,
                   submitting && s.disabled,
                 ]}
@@ -956,75 +938,26 @@ export default function CreateEventScreen() {
         </View>
         </KeyboardAvoidingView>
       </SafeAreaView>
-    </ThemedView>
+    </View>
   );
 }
 
+/** Three short bars, filled up to the current step. */
 function StepProgress({ current }: { current: Step }) {
   const s = useThemedStyles(createS);
   const theme = useTheme();
   return (
-    <View style={s.stepRow} accessibilityLabel={`Step ${current + 1} of 3`}>
+    <View
+      style={s.stepRow}
+      accessibilityRole="progressbar"
+      accessibilityLabel={`Step ${current + 1} of 3`}
+      accessibilityValue={{ min: 1, max: 3, now: current + 1 }}
+    >
       {STEP_TITLES.map((title, index) => (
-        <React.Fragment key={title}>
-          <View style={s.stepItem}>
-            <View
-              style={[
-                s.stepDot,
-                {
-                  backgroundColor:
-                    index <= current
-                      ? theme.brand
-                      : theme.backgroundElement,
-                  borderColor:
-                    index <= current ? theme.brand : theme.border,
-                },
-              ]}
-            >
-              {index < current ? (
-                <Ionicons
-                  name="checkmark"
-                  size={14}
-                  color={theme.textOnBrand}
-                />
-              ) : (
-                <ThemedText
-                  style={[
-                    s.stepDotText,
-                    {
-                      color:
-                        index === current
-                          ? theme.textOnBrand
-                          : theme.textSecondary,
-                    },
-                  ]}
-                >
-                  {index + 1}
-                </ThemedText>
-              )}
-            </View>
-            <ThemedText
-              style={[
-                s.stepLabel,
-                index === current && { color: theme.brand },
-              ]}
-              themeColor="textSecondary"
-            >
-              {title}
-            </ThemedText>
-          </View>
-          {index < STEP_TITLES.length - 1 && (
-            <View
-              style={[
-                s.stepConnector,
-                {
-                  backgroundColor:
-                    index < current ? theme.brand : theme.border,
-                },
-              ]}
-            />
-          )}
-        </React.Fragment>
+        <View
+          key={title}
+          style={[s.stepBar, { backgroundColor: index <= current ? theme.brand : theme.borderDefault }]}
+        />
       ))}
     </View>
   );
@@ -1044,21 +977,14 @@ function PickerSection({
   const s = useThemedStyles(createS);
   const theme = useTheme();
   return (
-    <View
-      style={[
-        s.section,
-        { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-      ]}
-    >
+    <View style={s.section}>
       <View style={s.sectionHeader}>
-        <View
-          style={[s.sectionIcon, { backgroundColor: theme.brandSubtle }]}
-        >
-          <Ionicons name={icon} size={19} color={theme.brand} />
-        </View>
+        <Ionicons name={icon} size={18} color={theme.textBrand} />
         <View style={s.sectionHeaderCopy}>
-          <ThemedText style={s.sectionTitle}>{title}</ThemedText>
-          <ThemedText style={s.sectionSub} themeColor="textSecondary">
+          <ThemedText style={TextStyles.headline} accessibilityRole="header">
+            {title}
+          </ThemedText>
+          <ThemedText style={TextStyles.caption} themeColor="textSecondary">
             {subtitle}
           </ThemedText>
         </View>
@@ -1092,8 +1018,8 @@ function OptionRow({
       style={({ pressed }) => [
         s.optionRow,
         {
-          backgroundColor: selected ? theme.brandSubtle : theme.background,
-          borderColor: selected ? theme.brand : theme.border,
+          backgroundColor: selected ? theme.brandSubtle : theme.surfaceRaised,
+          borderColor: selected ? theme.brand : theme.borderSubtle,
         },
         pressed && s.pressed,
       ]}
@@ -1104,7 +1030,7 @@ function OptionRow({
           {
             backgroundColor: selected
               ? theme.brand
-              : theme.backgroundElement,
+              : theme.surface,
           },
         ]}
       >
@@ -1131,7 +1057,7 @@ function OptionRow({
         style={[
           s.optionRadio,
           {
-            borderColor: selected ? theme.brand : theme.border,
+            borderColor: selected ? theme.brand : theme.borderStrong,
             backgroundColor: selected ? theme.brand : "transparent",
           },
         ]}
@@ -1151,120 +1077,49 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
   pressed: { opacity: 0.72 },
   disabled: { opacity: 0.55 },
   header: {
-    minHeight: 64,
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.three,
+    gap: 12,
     paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  headerButton: {
-    width: 40,
-    height: 40,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: BorderRadius.full,
-    alignItems: "center",
-    justifyContent: "center",
+    paddingTop: Spacing.two,
+    paddingBottom: 12,
   },
   headerCopy: { flex: 1 },
-  headerTitle: { fontSize: 24, lineHeight: 30, fontWeight: "800" },
-  headerSubtitle: { fontSize: 13, lineHeight: 17, marginTop: 1 },
-  stepCount: {
-    minWidth: 44,
-    height: 32,
-    paddingHorizontal: Spacing.two,
-    borderRadius: BorderRadius.full,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  stepCountText: { fontSize: 12, fontWeight: "800" },
   stepRow: {
     flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.two,
+    gap: 6,
+    paddingHorizontal: Spacing.three,
   },
-  stepItem: { alignItems: "center", gap: 6 },
-  stepDot: {
-    width: 26,
-    height: 26,
-    borderRadius: BorderRadius.full,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  stepDotText: { fontSize: 12, lineHeight: 16, fontWeight: "800" },
-  stepLabel: { fontSize: 12, lineHeight: 16, fontWeight: "700" },
-  stepConnector: {
-    flex: 1,
-    height: 2,
-    marginHorizontal: Spacing.two,
-    marginBottom: 20,
-    borderRadius: BorderRadius.full,
-  },
+  stepBar: { flex: 1, height: 4, borderRadius: BorderRadius.full },
   intro: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: Spacing.three,
-    marginHorizontal: Spacing.three,
-    marginTop: Spacing.one,
-    marginBottom: Spacing.one,
-    padding: Spacing.three,
-    borderRadius: 20,
+    gap: 2,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.three,
+    paddingBottom: Spacing.one,
   },
-  introIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  introCopy: { flex: 1 },
-  introEyebrow: {
-    fontSize: 11,
-    lineHeight: 12,
-    fontWeight: "800",
-    letterSpacing: 1.1,
-  },
-  introTitle: { fontSize: 19, lineHeight: 24, fontWeight: "800", marginTop: 2 },
-  introDescription: { fontSize: 12, lineHeight: 17, marginTop: 2 },
   stepContent: {
     padding: Spacing.three,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.five,
-    gap: Spacing.three,
+    gap: Spacing.four,
   },
-  section: {
-    gap: Spacing.three,
-    padding: 14,
-    borderWidth: 1,
-    borderRadius: 20,
-  },
-  sectionHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
-  sectionIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: BorderRadius.md,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  sectionHeaderCopy: { flex: 1 },
-  sectionTitle: { fontSize: 15, lineHeight: 20, fontWeight: "800" },
-  sectionSub: { fontSize: 12, lineHeight: 17, marginTop: 1 },
+  section: { gap: 12 },
+  sectionHeader: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
+  sectionHeaderCopy: { flex: 1, marginTop: -2 },
   optionBox: { gap: Spacing.two },
   optionRow: {
     minHeight: 64,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    padding: 10,
+    gap: 12,
+    padding: 12,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: BorderRadius.lg,
   },
   optionIcon: {
     width: 38,
     height: 38,
-    borderRadius: BorderRadius.md,
+    borderRadius: BorderRadius.full,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1288,7 +1143,7 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
   loadingText: { flex: 1, fontSize: 13, lineHeight: 18 },
   emptyText: { padding: Spacing.two, fontSize: 13, lineHeight: 19 },
   formWrap: { flex: 1 },
-  reviewHero: { borderWidth: 1, borderRadius: 20, overflow: "hidden" },
+  reviewHero: { borderWidth: StyleSheet.hairlineWidth, borderRadius: BorderRadius.xl, overflow: "hidden" },
   reviewCover: { width: "100%", height: 170 },
   reviewCoverEmpty: { alignItems: "center", justifyContent: "center" },
   reviewHeroBody: { padding: Spacing.three, gap: Spacing.two },
@@ -1302,7 +1157,7 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
   reviewTitle: { fontSize: 24, lineHeight: 30, fontWeight: "800" },
   reviewDateRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   reviewDate: { flex: 1, fontSize: 13, lineHeight: 18 },
-  reviewCard: { borderWidth: 1, borderRadius: 20, padding: Spacing.three },
+  reviewCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: BorderRadius.lg, padding: Spacing.three },
   reviewCardHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -1356,7 +1211,7 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     flexDirection: "row",
     gap: 10,
     paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.three,
+    paddingTop: 12,
     paddingBottom: Spacing.two,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
@@ -1366,7 +1221,7 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     paddingVertical: Spacing.two,
     paddingHorizontal: Spacing.two,
     borderWidth: 1,
-    borderRadius: BorderRadius.lg,
+    borderRadius: BorderRadius.full,
     flexDirection: "row",
     gap: 6,
     alignItems: "center",
@@ -1379,16 +1234,11 @@ const createS = (theme: ThemeTokens) => StyleSheet.create({
     paddingVertical: Spacing.two,
     paddingHorizontal: Spacing.two,
     backgroundColor: theme.brand,
-    borderRadius: BorderRadius.lg,
+    borderRadius: BorderRadius.full,
     flexDirection: "row",
     gap: Spacing.two,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: theme.brand,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.22,
-    shadowRadius: 10,
-    elevation: 3,
   },
   primaryText: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: "800", textAlign: "center", color: theme.textOnBrand },
 });

@@ -102,7 +102,7 @@ describe('MessagesScreen', () => {
         ? Promise.resolve([])
         : Promise.resolve({ items: [], nextCursor: null }));
     await mount(<MessagesScreen />);
-    expect(await screen.findByText('No social messages yet')).toBeTruthy();
+    expect(await screen.findByText('No conversations yet')).toBeTruthy();
   });
 
   it('renders error state with retry', async () => {

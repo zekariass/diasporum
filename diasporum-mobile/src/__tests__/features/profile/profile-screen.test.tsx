@@ -193,7 +193,7 @@ beforeAll(async () => {
 }, 120_000);
 
 describe("ProfileScreen", () => {
-  it("renders identity, place, counts, plan, communities and own posts", async () => {
+  it("renders identity, journey, stats, community pill, plan, communities and own posts", async () => {
     await renderScreen();
 
     await waitFor(
@@ -206,13 +206,18 @@ describe("ProfileScreen", () => {
     );
     expect(await screen.findAllByText("Amani Tesfaye", {}, { timeout: 4000 })).not.toHaveLength(0);
     expect(screen.getAllByText("@amani")).not.toHaveLength(0);
-    expect(await screen.findByText("Berlin · from Eritrea")).toBeTruthy();
+    // Origin first, then the city the member lives in.
+    expect(await screen.findByText("Eritrea → Berlin")).toBeTruthy();
     expect(screen.getByText("Connecting the diaspora")).toBeTruthy();
+    expect(await screen.findByLabelText("4 posts")).toBeTruthy();
     expect(await screen.findByLabelText("7 followers")).toBeTruthy();
     expect(screen.getByLabelText("3 following")).toBeTruthy();
+    // Active-community pill under the handle, plus the Communities row.
+    expect(screen.getAllByText("Eritreans in Germany")).toHaveLength(2);
     expect(await screen.findByText("Premium · Active")).toBeTruthy();
     expect(screen.getByText(/Renews .*2027.*3\.99\/month/)).toBeTruthy();
-    expect(await screen.findByText("12.9k members")).toBeTruthy();
+    // Intl compact notation: "12.9k" or "12.9K" depending on the ICU data.
+    expect(await screen.findByText(/^12\.9k members$/i)).toBeTruthy();
     expect(await screen.findByText("Hello Diaspora", {}, { timeout: 4000 })).toBeTruthy();
   });
 

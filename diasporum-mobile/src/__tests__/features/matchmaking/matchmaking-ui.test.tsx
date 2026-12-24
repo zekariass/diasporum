@@ -393,7 +393,7 @@ beforeAll(async () => {
       eligibility({ reason: "DOB_REQUIRED", adult: false, hasDateOfBirth: false }),
       "When is your birthday?",
     ],
-    [ELIGIBLE, "Ada"],
+    [ELIGIBLE, "Ada, 36"],
   ];
   for (const [state, text] of warmUps) {
     mockGets(state);

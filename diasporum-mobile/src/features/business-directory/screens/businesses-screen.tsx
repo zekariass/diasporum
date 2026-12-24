@@ -4,10 +4,8 @@ import {
   FlatList,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   View,
-  useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
@@ -15,27 +13,32 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
-import { ThemedView } from "@/components/themed-view";
-import { NavBackButton } from "@/core/navigation/nav-drawer-button";
 import { AppTabBar } from "@/core/navigation/app-tab-bar";
+import { safeBackOrHome } from "@/core/navigation/safe-back";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
+import {
+  FilterChipRow,
+  RoundIconButton,
+  SearchPill,
+} from "@/shared/components/concept-kit";
 import { Sheet } from "@/shared/components/sheet";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
-import { BusinessCard } from "../components/business-card";
+import { TextStyles } from "@/shared/theme/text-styles";
+import {
+  BusinessCard,
+  FeaturedBusinessCard,
+  type RowPosition,
+} from "../components/business-card";
 import { DirectoryMenuSheet } from "../components/directory-menu-sheet";
 import { DiscoveryFiltersSheet } from "../components/discovery-filters-sheet";
 import { LocationSheet } from "../components/location-sheet";
 import {
-  DirectoryChip,
   EmptyState,
   ErrorView,
-  IconButton,
   ListFooterLoader,
   Notice,
-  SearchBar,
   SkeletonCards,
-  useBrandFill,
 } from "../components/directory-ui";
 import { createDirectoryApi } from "../services/directory-api";
 import type { Business, BusinessCategory } from "../types/directory-types";
@@ -56,6 +59,20 @@ import {
 
 const PAGE_SIZE = 20;
 const LOCATE_WAIT_MS = 1200;
+const ALL_CATEGORIES = "__all__";
+
+/**
+ * Sponsored businesses get a large card of their own; the others join into
+ * grouped cards, so a row's position depends on its neighbours.
+ */
+function rowPosition(items: Business[], index: number): RowPosition {
+  const joinsPrevious = index > 0 && !items[index - 1].sponsored;
+  const joinsNext = index < items.length - 1 && !items[index + 1].sponsored;
+  if (joinsPrevious && joinsNext) return "middle";
+  if (joinsPrevious) return "last";
+  if (joinsNext) return "first";
+  return "single";
+}
 
 interface LocationNotice {
   message: string;
@@ -65,10 +82,6 @@ interface LocationNotice {
 
 export default function BusinessesScreen() {
   const theme = useTheme();
-  // On narrow phones the labelled "Your business" pill squeezes the title to
-  // "Busin…"; there it collapses to its icon (the label stays for VoiceOver).
-  const compactOwner = useWindowDimensions().width < 400;
-  const brandFill = useBrandFill();
   const router = useRouter();
   const { apiClient, session } = useSession();
   const api = useMemo(() => createDirectoryApi(apiClient), [apiClient]);
@@ -383,95 +396,86 @@ export default function BusinessesScreen() {
     />
   );
 
+  const countLabel =
+    !loading && totalCount !== null
+      ? `${totalCount} ${totalCount === 1 ? "business" : "businesses"}${applied.origin ? " near you" : ""}`
+      : null;
+  const radiusLabel = applied.origin && applied.radiusKm ? ` · within ${applied.radiusKm} km` : "";
+  const categoryOptions = [
+    { value: ALL_CATEGORIES, label: "All" },
+    ...categories.map((category) => ({ value: category.id, label: category.name })),
+  ];
+
   return (
-    <ThemedView style={styles.root}>
+    <View style={[styles.root, { backgroundColor: theme.surface }]}>
       <StatusBar style="auto" />
       <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
         <View style={styles.header}>
-          <NavBackButton />
-          <ThemedText style={styles.title} numberOfLines={1} accessibilityRole="header">
-            Businesses
-          </ThemedText>
-          <IconButton
+          <RoundIconButton variant="raised" icon="chevron-back" label="Go back" onPress={safeBackOrHome} />
+          <View style={styles.headerCopy}>
+            <ThemedText style={TextStyles.title} numberOfLines={1} accessibilityRole="header">
+              Businesses
+            </ThemedText>
+            {countLabel ? (
+              <ThemedText
+                style={TextStyles.caption}
+                themeColor="textSecondary"
+                numberOfLines={1}
+                accessibilityLiveRegion="polite"
+              >
+                {countLabel}
+              </ThemedText>
+            ) : null}
+          </View>
+          <RoundIconButton
+            variant="raised"
             icon="bookmark-outline"
             label="Saved businesses"
             onPress={() => router.push("/(app)/businesses/saved" as never)}
           />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Your business"
+          <RoundIconButton
+            icon="briefcase-outline"
+            label="Your business"
+            variant="brand"
             onPress={() => setMenuOpen(true)}
-            style={({ pressed }) => [
-              styles.ownerButton,
-              compactOwner && styles.ownerButtonCompact,
-              { backgroundColor: brandFill },
-              pressed && styles.pressed,
-            ]}
-          >
-            <Ionicons
-              name="briefcase-outline"
-              size={compactOwner ? 18 : 15}
-              color={theme.textOnBrand}
-            />
-            {compactOwner ? null : (
-              <ThemedText style={[styles.ownerButtonText, { color: theme.textOnBrand }]}>
-                Your business
-              </ThemedText>
-            )}
-          </Pressable>
+          />
         </View>
 
         <View style={styles.controls}>
           <View style={styles.searchRow}>
-            <View style={styles.searchWrap}>
-              <SearchBar
-                value={search}
-                onChange={setSearch}
-                placeholder="Search businesses, services..."
-                accessibilityLabel="Search businesses"
-                onSubmit={() => setDebouncedSearch(search.trim())}
-              />
-            </View>
-            <IconButton
+            <SearchPill
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search businesses, services..."
+              accessibilityLabel="Search businesses"
+              autoCapitalize="none"
+              onSubmitEditing={() => setDebouncedSearch(search.trim())}
+              style={styles.searchWrap}
+            />
+            <RoundIconButton
               icon="options-outline"
-              label="Filters"
-              size={46}
-              badge={filterCount}
-              color={filterCount ? theme.textOnBrand : undefined}
-              background={filterCount ? brandFill : undefined}
+              label={filterCount ? `Filters (${filterCount} active)` : "Filters"}
+              variant={filterCount ? "brand" : "surface"}
+              badge={filterCount > 0}
               onPress={() => setFiltersOpen(true)}
             />
           </View>
 
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.categories}
-            keyboardShouldPersistTaps="handled"
-          >
-            <DirectoryChip
-              label="All"
-              active={applied.categoryId === null}
-              onPress={() => patchApplied({ categoryId: null })}
-            />
-            {categories.map((category) => (
-              <DirectoryChip
-                key={category.id}
-                label={category.name}
-                active={applied.categoryId === category.id}
-                onPress={() =>
-                  patchApplied({
-                    categoryId: applied.categoryId === category.id ? null : category.id,
-                  })
-                }
-              />
-            ))}
-          </ScrollView>
+          <FilterChipRow
+            options={categoryOptions}
+            value={applied.categoryId ?? ALL_CATEGORIES}
+            onChange={(value) =>
+              patchApplied({
+                categoryId:
+                  value === ALL_CATEGORIES || value === applied.categoryId ? null : value,
+              })
+            }
+          />
 
           <View style={styles.metaRow}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Location: ${locationLabel}`}
+              accessibilityLabel={`Location: ${locationLabel}. Change`}
               onPress={() => {
                 setLocationNotice(null);
                 setLocationOpen(true);
@@ -479,11 +483,13 @@ export default function BusinessesScreen() {
               hitSlop={{ top: 8, bottom: 8, right: 8 }}
               style={({ pressed }) => [styles.metaButton, pressed && styles.pressed]}
             >
-              <Ionicons name="location" size={15} color={theme.brand} />
-              <ThemedText style={styles.locationText} numberOfLines={1}>
-                {locationLabel}
+              <Ionicons name="location-outline" size={17} color={theme.textSecondary} />
+              <ThemedText style={[TextStyles.secondary, styles.shrink]} themeColor="textSecondary" numberOfLines={1}>
+                {`${locationLabel}${radiusLabel}`}
               </ThemedText>
-              <Ionicons name="chevron-down" size={14} color={theme.textMuted} />
+              <ThemedText style={TextStyles.labelSmall} themeColor="textBrand">
+                Change
+              </ThemedText>
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -492,7 +498,7 @@ export default function BusinessesScreen() {
               hitSlop={{ top: 8, bottom: 8, left: 8 }}
               style={({ pressed }) => [styles.metaButton, pressed && styles.pressed]}
             >
-              <ThemedText style={styles.sortText} themeColor="textSecondary">
+              <ThemedText style={TextStyles.labelSmall} themeColor="textSecondary">
                 {sortLabel(applied.sort)}
               </ThemedText>
               <Ionicons name="chevron-down" size={14} color={theme.textMuted} />
@@ -503,13 +509,28 @@ export default function BusinessesScreen() {
         <FlatList
           data={items}
           keyExtractor={(item) => item.id}
-          renderItem={({ item }) => (
-            <BusinessCard
-              business={item}
-              onPress={() => router.push(`/(app)/businesses/${item.id}` as never)}
-              onToggleSave={() => toggleSave(item)}
-            />
-          )}
+          renderItem={({ item, index }) => {
+            const open = () => router.push(`/(app)/businesses/${item.id}` as never);
+            if (item.sponsored) {
+              return (
+                <View style={index > 0 && styles.groupGap}>
+                  <FeaturedBusinessCard business={item} onPress={open} onToggleSave={() => toggleSave(item)} />
+                </View>
+              );
+            }
+            const position = rowPosition(items, index);
+            const startsGroup = position === "first" || position === "single";
+            return (
+              <View style={index > 0 && startsGroup && styles.groupGap}>
+                <BusinessCard
+                  business={item}
+                  position={position}
+                  onPress={open}
+                  onToggleSave={() => toggleSave(item)}
+                />
+              </View>
+            );
+          }}
           contentContainerStyle={styles.list}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
@@ -524,19 +545,8 @@ export default function BusinessesScreen() {
           onEndReached={() => void loadMore()}
           onEndReachedThreshold={0.4}
           ListHeaderComponent={
-            items.length > 0 ? (
+            items.length > 0 && (loading || error) ? (
               <View style={styles.listHeader}>
-                {!loading && totalCount !== null ? (
-                  <ThemedText
-                    style={styles.countText}
-                    themeColor="textMuted"
-                    accessibilityLiveRegion="polite"
-                  >
-                    {`${totalCount} ${totalCount === 1 ? "business" : "businesses"}${
-                      applied.origin ? " near you" : ""
-                    }`}
-                  </ThemedText>
-                ) : null}
                 {loading ? (
                   <View style={styles.updating} accessibilityLiveRegion="polite">
                     <ActivityIndicator size="small" color={theme.brand} />
@@ -569,7 +579,7 @@ export default function BusinessesScreen() {
                   onPress={() => void loadMore()}
                   style={({ pressed }) => [pressed && styles.pressed]}
                 >
-                  <ThemedText style={[styles.loadMoreText, { color: theme.brand }]}>
+                  <ThemedText style={TextStyles.labelSmall} themeColor="textBrand">
                     Load more
                   </ThemedText>
                 </Pressable>
@@ -634,7 +644,7 @@ export default function BusinessesScreen() {
           onClose={() => setSortOpen(false)}
         />
       ) : null}
-    </ThemedView>
+    </View>
   );
 }
 
@@ -700,6 +710,7 @@ const GUTTER = Spacing.three;
 const styles = StyleSheet.create({
   root: { flex: 1 },
   pressed: { opacity: 0.85 },
+  shrink: { flexShrink: 1 },
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -708,18 +719,8 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.two,
     paddingBottom: Spacing.three,
   },
-  title: { flex: 1, fontSize: 22, lineHeight: 28, fontWeight: "800" },
-  ownerButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    minHeight: 40,
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: Spacing.three,
-  },
-  ownerButtonCompact: { width: 40, paddingHorizontal: 0, justifyContent: "center" },
-  ownerButtonText: { fontSize: 13, fontWeight: "700" },
-  controls: { gap: Spacing.two + 2, paddingBottom: Spacing.one },
+  headerCopy: { flex: 1, marginLeft: 4 },
+  controls: { gap: Spacing.three, paddingBottom: Spacing.two },
   searchRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -727,35 +728,30 @@ const styles = StyleSheet.create({
     paddingHorizontal: GUTTER,
   },
   searchWrap: { flex: 1 },
-  categories: { gap: Spacing.two, paddingHorizontal: GUTTER },
   metaRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: Spacing.two,
+    gap: Spacing.three,
     paddingHorizontal: GUTTER,
   },
   metaButton: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
+    gap: 6,
     minHeight: 36,
     flexShrink: 1,
   },
-  locationText: { flexShrink: 1, fontSize: 14, fontWeight: "700" },
-  sortText: { fontSize: 13, fontWeight: "600" },
-  countText: { fontSize: 13, lineHeight: 18 },
   list: {
     paddingHorizontal: GUTTER,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.six,
-    gap: Spacing.three,
     flexGrow: 1,
   },
-  listHeader: { gap: Spacing.two },
+  groupGap: { marginTop: Spacing.three },
+  listHeader: { gap: Spacing.two, paddingBottom: Spacing.three },
   updating: { flexDirection: "row", alignItems: "center", gap: Spacing.two, justifyContent: "center" },
   pageError: { alignItems: "center", gap: Spacing.one, paddingVertical: Spacing.three },
-  loadMoreText: { fontSize: 14, fontWeight: "700" },
   sortRow: {
     flexDirection: "row",
     alignItems: "center",

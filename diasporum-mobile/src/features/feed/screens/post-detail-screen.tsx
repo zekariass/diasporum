@@ -1,5 +1,7 @@
 /**
- * PostDetailScreen — original post + comments + reply composer.
+ * PostDetailScreen (concept "Post") — the post in a raised card, the replies
+ * under an "N replies" heading, and the reply composer pinned at the bottom.
+ * Also rendered as the comments sheet (`commentsOnly`) on Reels.
  * Route: /(app)/posts/[id]
  */
 
@@ -38,21 +40,19 @@ import type {
   ReactionKey,
 } from "../types/feed-types";
 import { timeAgo } from "../utils/time-ago";
-import { useThemedStyles } from '@/hooks/use-themed-styles';
-import type { ThemeTokens } from '@/constants/theme';
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { BorderRadius, Elevation, Spacing } from "@/shared/theme/spacing";
+import { SocialLayout, TextStyles } from "@/shared/theme/text-styles";
 import { useTheme } from "@/hooks/use-theme";
 import { ApiError } from "@/core/api/api-error";
+import { Card, RoundIconButton } from "@/shared/components/concept-kit";
 import { PollCard } from "../components/poll-card";
 import { PostMedia } from "../components/post-item";
 import { HashtagText } from "../components/hashtag-text";
 import { Avatar } from "../components/avatar";
-import {
-  TranslateGlyph,
-  TranslationSheet,
-  TranslationStatus,
-  translateButtonProps,
-} from "../components/translation-status";
+import { CommentItem } from "../components/post-detail/comment-item";
+import { DetailActionBar } from "../components/post-detail/detail-action-bar";
+import { ReplyComposer } from "../components/post-detail/reply-composer";
+import { TranslationSheet, TranslationStatus } from "../components/translation-status";
 import { usePostTranslation } from "../hooks/use-post-translation";
 import { consumePostDetailSeed } from "../utils/post-detail-seed";
 import { publishFeedUpdate } from "../utils/feed-updates";
@@ -72,7 +72,6 @@ export default function PostDetailScreen({
   onClose?: () => void;
   onCommentCountChange?: (id: string, count: number) => void;
 } = {}) {
-  const styles = useThemedStyles(createStyles);
   const now = useNow();
   const params = useLocalSearchParams<{ id: string }>();
   const id = postId ?? params.id;
@@ -127,7 +126,7 @@ export default function PostDetailScreen({
   // Post options (···) dropdown — anchored to the nav button like the card's.
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPos, setMenuPos] = useState({ top: 0, left: 0 });
-  const moreRef = useRef<React.ComponentRef<typeof Pressable>>(null);
+  const moreRef = useRef<React.ComponentRef<typeof View>>(null);
   const { width: winW, height: winH } = useWindowDimensions();
 
   const [authorMap, setAuthorMap] = useState<Map<string, ProfileSummary>>(
@@ -369,40 +368,24 @@ export default function PostDetailScreen({
   };
 
   const navBar = (
-    <View style={[styles.navBar, { borderBottomColor: theme.border }]}>
-      <Pressable
+    <View style={styles.navBar}>
+      <RoundIconButton
+        icon={commentsOnly ? "close" : "chevron-back"}
+        label={commentsOnly ? "Close comments" : "Back"}
         onPress={() => (onClose ? onClose() : safeBack())}
-        hitSlop={8}
-        accessibilityLabel={commentsOnly ? "Close comments" : "Back"}
-        accessibilityRole="button"
-        style={[styles.backCircle, { backgroundColor: theme.backgroundElement }]}
-      >
-        <Ionicons
-          name={commentsOnly ? "close" : "chevron-back"}
-          size={20}
-          color={theme.text}
-        />
-      </Pressable>
-      <ThemedText style={styles.navTitle}>
+      />
+      <ThemedText style={[TextStyles.title, styles.navTitle]} accessibilityRole="header" numberOfLines={1}>
         {commentsOnly ? "Comments" : "Post"}
       </ThemedText>
-      {commentsOnly || !post ? (
-        <View style={styles.navSpacer} />
-      ) : (
-        <Pressable
-          ref={moreRef}
-          onPress={() => (menuOpen ? closeMenu() : openMenu())}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel="Post options"
-          style={styles.moreBtn}
-        >
-          <Ionicons
-            name="ellipsis-horizontal"
-            size={20}
-            color={theme.text}
+      {commentsOnly || !post ? null : (
+        // Wrapped so the dropdown can anchor to the button's window position.
+        <View ref={moreRef} collapsable={false}>
+          <RoundIconButton
+            icon="ellipsis-horizontal"
+            label="Post options"
+            onPress={() => (menuOpen ? closeMenu() : openMenu())}
           />
-        </Pressable>
+        </View>
       )}
     </View>
   );
@@ -412,7 +395,7 @@ export default function PostDetailScreen({
       <ThemedView style={styles.root}>
         {!commentsOnly && <StatusBar style="auto" />}
         <SafeAreaView
-          style={styles.safeArea}
+          style={styles.root}
           edges={commentsOnly ? ["bottom"] : ["top", "bottom"]}
         >
           {navBar}
@@ -445,6 +428,7 @@ export default function PostDetailScreen({
     );
   }
 
+
   const author = authorOf(post.authorId);
   const authorName =
     post.authorId === session?.me.id
@@ -461,18 +445,115 @@ export default function PostDetailScreen({
   }, {});
 
   const flatComments = replies.flatMap((r) => [r, ...(childMap[r.id] ?? [])]);
+  const replyCount = Math.max(post.commentCount, comments.length);
+
+  const postCard = (
+    <View>
+      <Card elevated style={styles.postCard}>
+        <View style={styles.postHeader}>
+          <Pressable
+            style={styles.author}
+            onPress={() => openProfile(post.authorId)}
+            disabled={post.authorId === session?.me.id}
+            accessibilityRole="link"
+            accessibilityLabel={`View ${authorName}'s profile`}
+          >
+            <Avatar
+              name={authorName}
+              mediaId={author?.avatarMediaId}
+              userId={post.authorId}
+              size={SocialLayout.avatarFeed}
+            />
+            <View style={styles.authorCopy}>
+              <ThemedText style={TextStyles.name} numberOfLines={1}>
+                {authorName}
+              </ThemedText>
+              <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
+                {author?.username ? `@${author.username} · ` : ""}
+                {timeAgo(post.publishedAt, now)}
+                {post.sponsored ? " · Sponsored" : ""}
+              </ThemedText>
+            </View>
+          </Pressable>
+          {/* Same category badge as the feed card. */}
+          {showsCategoryBadge(categoryName) ? <CategoryBadge name={categoryName} /> : null}
+        </View>
+        {tx.shownTitle ? (
+          <ThemedText style={[TextStyles.headline, styles.postTitle]}>{tx.shownTitle}</ThemedText>
+        ) : null}
+        {tx.shownBody && !poll ? <HashtagText body={tx.shownBody} style={TextStyles.postBody} /> : null}
+        {!poll ? <TranslationStatus tx={tx} /> : null}
+        {poll ? <PollCard poll={poll} onVote={feedApi.vote} onChange={setPoll} /> : null}
+        {media.length > 0 && <PostMedia media={media} />}
+        {tags.length > 0 && (
+          <View style={styles.tagRow}>
+            {tags.map((t) => (
+              <Pressable
+                key={t}
+                onPress={() =>
+                  router.push({
+                    pathname: "/(app)/posts/tag/[tag]",
+                    params: { tag: t.toLowerCase() },
+                  })
+                }
+                accessibilityRole="link"
+                accessibilityLabel={`Hashtag ${t}`}
+              >
+                <ThemedText style={TextStyles.labelSmall} themeColor="textBrand">
+                  #{t}
+                </ThemedText>
+              </Pressable>
+            ))}
+          </View>
+        )}
+
+        {post.ctaUrl && post.ctaLabel ? (
+          <Pressable
+            onPress={() => Linking.openURL(post.ctaUrl!).catch(() => {})}
+            accessibilityRole="button"
+            accessibilityLabel={post.ctaLabel}
+            style={[styles.ctaButton, { borderColor: theme.brand }]}
+          >
+            <ThemedText style={TextStyles.buttonSmall} themeColor="textBrand">
+              {post.ctaLabel}
+            </ThemedText>
+            <Ionicons name="open-outline" size={14} color={theme.textBrand} />
+          </Pressable>
+        ) : null}
+
+        <DetailActionBar
+          liked={!!viewerReaction}
+          reactionCount={reactionCount}
+          commentCount={post.commentCount}
+          shareCount={shareCount}
+          saved={saved}
+          tx={post.body && !poll ? tx : null}
+          onLike={() => void toggleReact()}
+          onComments={() => inputRef.current?.focus()}
+          onShare={() => void share()}
+          onSave={() => void toggleSave()}
+        />
+      </Card>
+
+      {comments.length > 0 ? (
+        <ThemedText style={[TextStyles.headline, styles.repliesHeading]} accessibilityRole="header">
+          {replyCount === 1 ? "1 reply" : `${replyCount} replies`}
+        </ThemedText>
+      ) : null}
+    </View>
+  );
 
   return (
     <ThemedView style={styles.root}>
       {!commentsOnly && <StatusBar style="auto" />}
       <SafeAreaView
-        style={styles.safeArea}
+        style={styles.root}
         edges={commentsOnly ? ["bottom"] : ["top", "bottom"]}
       >
         {navBar}
 
         <KeyboardAvoidingView
-          style={styles.flex}
+          style={styles.root}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
           enabled={!commentsOnly}
         >
@@ -484,6 +565,7 @@ export default function PostDetailScreen({
               if (!pageError) void loadMoreComments();
             }}
             keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.listContent}
             ListFooterComponent={
               pageError ? (
                 <Pressable
@@ -492,7 +574,7 @@ export default function PostDetailScreen({
                   accessibilityRole="button"
                   accessibilityLabel="Retry comments"
                 >
-                  <ThemedText>{pageError}</ThemedText>
+                  <ThemedText style={TextStyles.secondary}>{pageError}</ThemedText>
                 </Pressable>
               ) : undefined
             }
@@ -507,234 +589,11 @@ export default function PostDetailScreen({
                 tintColor={theme.brand}
               />
             }
-            ListHeaderComponent={
-              commentsOnly ? undefined : (
-                <View
-                  style={[
-                    styles.postBlock,
-                    { borderBottomColor: theme.border },
-                  ]}
-                >
-                  <Pressable
-                    style={styles.postHeader}
-                    onPress={() => openProfile(post.authorId)}
-                    disabled={post.authorId === session?.me.id}
-                    accessibilityRole="link"
-                    accessibilityLabel={`View ${authorName}'s profile`}
-                  >
-                    <Avatar
-                      name={authorName}
-                      mediaId={author?.avatarMediaId}
-                      userId={post.authorId}
-                      size={52}
-                    />
-                    <View style={styles.authorCopy}>
-                      <ThemedText style={styles.postAuthor} numberOfLines={1}>
-                        {authorName}
-                      </ThemedText>
-                      <ThemedText
-                        style={styles.postMeta}
-                        themeColor="textSecondary"
-                      >
-                        {author?.username ? `@${author.username} · ` : ""}
-                        {timeAgo(post.publishedAt, now)}
-                      </ThemedText>
-                      {post.sponsored ? (
-                        <ThemedText
-                          style={styles.sponsoredMeta}
-                          themeColor="textSecondary"
-                        >
-                          Sponsored
-                        </ThemedText>
-                      ) : null}
-                    </View>
-                  </Pressable>
-                  {/* Same category badge as the feed card. */}
-                  {showsCategoryBadge(categoryName) ? (
-                    <View style={styles.categoryRow}>
-                      <CategoryBadge name={categoryName} />
-                    </View>
-                  ) : null}
-                  {tx.shownTitle ? (
-                    <ThemedText style={styles.postTitle}>
-                      {tx.shownTitle}
-                    </ThemedText>
-                  ) : null}
-                  {tx.shownBody && !poll ? (
-                    <HashtagText body={tx.shownBody} style={styles.postBody} />
-                  ) : null}
-                  {!poll ? <TranslationStatus tx={tx} /> : null}
-                  {poll ? (
-                    <PollCard
-                      poll={poll}
-                      onVote={feedApi.vote}
-                      onChange={setPoll}
-                    />
-                  ) : null}
-                  {media.length > 0 && <PostMedia media={media} />}
-                  {tags.length > 0 && (
-                    <View style={styles.tagRow}>
-                      {tags.map((t) => (
-                        <Pressable
-                          key={t}
-                          onPress={() =>
-                            router.push({
-                              pathname: "/(app)/posts/tag/[tag]",
-                              params: { tag: t.toLowerCase() },
-                            })
-                          }
-                          accessibilityRole="link"
-                          accessibilityLabel={`Hashtag ${t}`}
-                        >
-                          <ThemedText style={styles.tag}>#{t}</ThemedText>
-                        </Pressable>
-                      ))}
-                    </View>
-                  )}
-
-                  {post.ctaUrl && post.ctaLabel ? (
-                    <Pressable
-                      onPress={() =>
-                        Linking.openURL(post.ctaUrl!).catch(() => {})
-                      }
-                      accessibilityRole="button"
-                      accessibilityLabel={post.ctaLabel}
-                      style={[styles.ctaButton, { borderColor: theme.brand }]}
-                    >
-                      <ThemedText
-                        style={[styles.ctaButtonText, { color: theme.brand }]}
-                      >
-                        {post.ctaLabel}
-                      </ThemedText>
-                      <Ionicons
-                        name="open-outline"
-                        size={14}
-                        color={theme.brand}
-                      />
-                    </Pressable>
-                  ) : null}
-
-                  {/* Action row — like · reply · share · translate, save on the right (as in the feed) */}
-                  <View
-                    style={[styles.actions, { borderTopColor: theme.border }]}
-                  >
-                    <Pressable
-                      onPress={() => void toggleReact()}
-                      style={styles.action}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel={viewerReaction ? "Unlike" : "Like"}
-                    >
-                      <Ionicons
-                        name={viewerReaction ? "heart" : "heart-outline"}
-                        size={23}
-                        color={
-                          viewerReaction ? theme.like : theme.textSecondary
-                        }
-                      />
-                      {reactionCount > 0 ? (
-                        <ThemedText
-                          style={[
-                            styles.count,
-                            viewerReaction && { color: theme.like },
-                          ]}
-                        >
-                          {reactionCount}
-                        </ThemedText>
-                      ) : null}
-                    </Pressable>
-                    <View style={styles.actionSpacer} />
-                    <Pressable
-                      onPress={() => inputRef.current?.focus()}
-                      style={styles.action}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel="Comments"
-                    >
-                      <Ionicons
-                        name="chatbubble-outline"
-                        size={21}
-                        color={theme.textSecondary}
-                      />
-                      {post.commentCount > 0 ? (
-                        <ThemedText style={styles.count}>
-                          {post.commentCount}
-                        </ThemedText>
-                      ) : null}
-                    </Pressable>
-                    <View style={styles.actionSpacer} />
-                    <Pressable
-                      onPress={() => void share()}
-                      style={styles.action}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel="Share post"
-                    >
-                      <Ionicons
-                        name="paper-plane-outline"
-                        size={21}
-                        color={theme.textSecondary}
-                      />
-                      {shareCount > 0 ? (
-                        <ThemedText style={styles.count}>
-                          {shareCount}
-                        </ThemedText>
-                      ) : null}
-                    </Pressable>
-                    {post.body && !poll ? (
-                      // Ghost icon, same as the feed card.
-                      <>
-                        <View style={styles.actionSpacer} />
-                        <Pressable
-                          {...translateButtonProps(tx)}
-                          style={({ pressed }) => [
-                            styles.action,
-                            pressed && styles.actionPressed,
-                          ]}
-                          hitSlop={8}
-                        >
-                          <TranslateGlyph tx={tx} size={21} />
-                        </Pressable>
-                      </>
-                    ) : null}
-                    {/* Save — pinned to the right edge, as on the feed card. */}
-                    <Pressable
-                      onPress={() => void toggleSave()}
-                      style={({ pressed }) => [
-                        styles.action,
-                        styles.saveAction,
-                        pressed && styles.actionPressed,
-                      ]}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel={saved ? "Unsave post" : "Save post"}
-                    >
-                      <Ionicons
-                        name={saved ? "bookmark" : "bookmark-outline"}
-                        size={21}
-                        color={
-                          saved ? theme.brand : theme.textSecondary
-                        }
-                      />
-                    </Pressable>
-                  </View>
-
-                  {comments.length > 0 && (
-                    <ThemedText
-                      style={styles.commentsHeader}
-                      themeColor="textSecondary"
-                    >
-                      Replies
-                    </ThemedText>
-                  )}
-                </View>
-              )
-            }
+            ListHeaderComponent={commentsOnly ? undefined : postCard}
             renderItem={({ item: c }) => (
               <CommentItem
                 comment={c}
                 isReply={!!c.parentCommentId}
-                hasReplies={!c.parentCommentId && (childMap[c.id]?.length ?? 0) > 0}
                 author={authorOf(c.authorId)}
                 authorName={nameOf(c.authorId)}
                 isOwn={c.authorId === session?.me.id}
@@ -744,23 +603,15 @@ export default function PostDetailScreen({
                 }}
                 onDelete={() => confirmDeleteComment(c)}
                 onOpenAuthor={() => openProfile(c.authorId)}
-                theme={theme}
               />
             )}
             ListEmptyComponent={
               commentsLoading ? (
-                <RowSkeleton rows={3} avatarSize={34} label="Loading comments" />
+                <RowSkeleton rows={3} avatarSize={SocialLayout.avatarReply} label="Loading comments" />
               ) : (
                 <View style={styles.noCommentsWrap}>
-                  <Ionicons
-                    name="chatbubble-ellipses-outline"
-                    size={34}
-                    color={theme.textSecondary}
-                  />
-                  <ThemedText
-                    style={styles.noComments}
-                    themeColor="textSecondary"
-                  >
+                  <Ionicons name="chatbubble-ellipses-outline" size={34} color={theme.textSecondary} />
+                  <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
                     No replies yet. Be the first.
                   </ThemedText>
                 </View>
@@ -769,102 +620,24 @@ export default function PostDetailScreen({
             showsVerticalScrollIndicator={false}
           />
 
-          <View
-            style={[
-              styles.composer,
-              {
-                borderTopColor: theme.border,
-                backgroundColor: theme.background,
-              },
-            ]}
-          >
-            {replyTo && (
-              <View
-                style={[
-                  styles.replyBar,
-                  { backgroundColor: theme.backgroundElement },
-                ]}
-              >
-                <ThemedText
-                  style={styles.replyLabel}
-                  themeColor="textSecondary"
-                >
-                  Replying to{" "}
-                  <ThemedText style={styles.replyName}>
-                    {nameOf(replyTo.authorId)}
-                  </ThemedText>
-                </ThemedText>
-                <Pressable
-                  onPress={() => setReplyTo(null)}
-                  hitSlop={8}
-                  accessibilityLabel="Cancel reply"
-                >
-                  <Ionicons
-                    name="close"
-                    size={17}
-                    color={theme.textSecondary}
-                  />
-                </Pressable>
-              </View>
-            )}
-            {submitError && (
-              <ThemedText style={styles.submitError}>{submitError}</ThemedText>
-            )}
-            <View style={styles.composerRow}>
-              <TextInput
-                ref={inputRef}
-                style={[
-                  styles.input,
-                  {
-                    color: theme.text,
-                    backgroundColor: theme.backgroundElement,
-                  },
-                ]}
-                placeholder={
-                  !post.commentsEnabled
-                    ? "Comments are disabled"
-                    : replyTo
-                      ? "Write a reply…"
-                      : "Add a comment…"
-                }
-                accessibilityLabel="Comment"
-                editable={post.commentsEnabled && !submitting}
-                placeholderTextColor={theme.textSecondary}
-                value={body}
-                onChangeText={setBody}
-                multiline
-                maxLength={2000}
-              />
-              <Pressable
-                onPress={handleSubmit}
-                disabled={!body.trim() || submitting || !post.commentsEnabled}
-                style={[
-                  styles.sendBtn,
-                  {
-                    backgroundColor:
-                      body.trim() && !submitting
-                        ? theme.brand
-                        : theme.border,
-                  },
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel="Send comment"
-              >
-                {submitting ? (
-                  <Ionicons
-                    name="ellipsis-horizontal"
-                    size={18}
-                    color={theme.textOnBrand}
-                  />
-                ) : (
-                  <Ionicons name="arrow-up" size={19} color={theme.textOnBrand} />
-                )}
-              </Pressable>
-            </View>
-          </View>
+          <ReplyComposer
+            inputRef={inputRef}
+            me={{
+              id: session?.me.id ?? null,
+              name: session?.profile?.displayName ?? null,
+              avatarMediaId: session?.profile?.avatarMediaId ?? null,
+            }}
+            value={body}
+            onChangeText={setBody}
+            onSubmit={() => void handleSubmit()}
+            enabled={post.commentsEnabled}
+            submitting={submitting}
+            replyingTo={replyTo ? nameOf(replyTo.authorId) : null}
+            onCancelReply={() => setReplyTo(null)}
+            error={submitError}
+          />
 
-          {/* Post options (···) — anchored dropdown like the feed card's.
-              Save lives here only, not in the action row. */}
+          {/* Post options (···) — anchored dropdown like the feed card's. */}
           <Modal
             visible={menuOpen}
             transparent
@@ -880,9 +653,10 @@ export default function PostDetailScreen({
             <View
               style={[
                 styles.menu,
+                Elevation[2],
                 {
-                  backgroundColor: theme.backgroundElement,
-                  borderColor: theme.border,
+                  backgroundColor: theme.surfaceRaised,
+                  borderColor: theme.borderSubtle,
                   top: menuPos.top,
                   left: menuPos.left,
                 },
@@ -894,19 +668,15 @@ export default function PostDetailScreen({
                   void toggleSave();
                 }}
                 style={styles.menuItem}
+                accessibilityRole="button"
                 accessibilityLabel={saved ? "Unsave post" : "Save post"}
               >
                 <Ionicons
                   name={saved ? "bookmark" : "bookmark-outline"}
                   size={18}
-                  color={saved ? theme.brand : theme.text}
+                  color={saved ? theme.brand : theme.textPrimary}
                 />
-                <ThemedText
-                  style={[
-                    styles.menuText,
-                    saved ? { color: theme.brand } : undefined,
-                  ]}
-                >
+                <ThemedText style={TextStyles.body} themeColor={saved ? "textBrand" : "textPrimary"}>
                   {saved ? "Unsave" : "Save"}
                 </ThemedText>
               </Pressable>
@@ -920,178 +690,44 @@ export default function PostDetailScreen({
   );
 }
 
-function CommentItem({
-  comment,
-  isReply,
-  hasReplies,
-  author,
-  authorName,
-  isOwn,
-  onReply,
-  onDelete,
-  onOpenAuthor,
-  theme,
-}: {
-  comment: CommentRow;
-  isReply: boolean;
-  hasReplies: boolean;
-  author: ProfileSummary | null;
-  authorName: string;
-  isOwn: boolean;
-  onReply: () => void;
-  onDelete: () => void;
-  onOpenAuthor: () => void;
-  theme: ReturnType<typeof useTheme>;
-}) {
-  const styles = useThemedStyles(createStyles);
-  const now = useNow();
-  return (
-    <View
-      style={[
-        styles.comment,
-        isReply && styles.replyIndent,
-        { borderBottomColor: theme.border },
-      ]}
-    >
-      {/* Connector lines tie parents to their replies — the thread look. */}
-      {isReply ? (
-        <View
-          style={[styles.replyLine, { backgroundColor: theme.border }]}
-        />
-      ) : null}
-      <Pressable
-        style={styles.commentAvatarCol}
-        onPress={onOpenAuthor}
-        disabled={isOwn}
-        accessibilityRole="link"
-        accessibilityLabel={`View ${authorName}'s profile`}
-      >
-        <Avatar
-          name={authorName}
-          mediaId={author?.avatarMediaId}
-          userId={comment.authorId}
-          size={40}
-        />
-        {!isReply && hasReplies ? (
-          <View
-            style={[styles.threadLine, { backgroundColor: theme.border }]}
-          />
-        ) : null}
-      </Pressable>
-      <View style={styles.commentBody}>
-        <View style={styles.commentMetaRow}>
-          <ThemedText style={styles.commentAuthor} numberOfLines={1}>
-            {authorName}
-          </ThemedText>
-          <ThemedText style={styles.commentMeta} themeColor="textSecondary">
-            {timeAgo(comment.createdAt, now)}
-          </ThemedText>
-        </View>
-        <ThemedText style={styles.commentText}>{comment.body}</ThemedText>
-        <View style={styles.commentActions}>
-          {!isReply && (
-            <Pressable
-              onPress={onReply}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Reply to comment"
-            >
-              <ThemedText
-                style={[styles.replyAction, { color: theme.brand }]}
-              >
-                Reply
-              </ThemedText>
-            </Pressable>
-          )}
-          {isOwn && (
-            <Pressable
-              onPress={onDelete}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Delete comment"
-            >
-              <ThemedText
-                style={[styles.replyAction, { color: theme.textSecondary }]}
-              >
-                Delete
-              </ThemedText>
-            </Pressable>
-          )}
-        </View>
-      </View>
-    </View>
-  );
-}
-
-const createStyles = (theme: ThemeTokens) => StyleSheet.create({
+const styles = StyleSheet.create({
   root: { flex: 1 },
-  safeArea: { flex: 1 },
-  flex: { flex: 1 },
   navBar: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.three,
-    paddingHorizontal: Spacing.four,
+    gap: Spacing.two + 4,
+    paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  backCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  navTitle: { fontSize: 17, fontWeight: "700" },
-  navSpacer: { flex: 1 },
-  postBlock: {
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.three,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  postHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two + 2,
-    marginBottom: Spacing.two,
-  },
+  navTitle: { flex: 1 },
+  listContent: { paddingBottom: Spacing.four },
+  postCard: { marginHorizontal: Spacing.three, marginTop: Spacing.one, padding: Spacing.three, gap: Spacing.two },
+  postHeader: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
+  author: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: Spacing.two + 4 },
   authorCopy: { flex: 1, minWidth: 0, gap: 1 },
-  postAuthor: { fontSize: 15, fontWeight: "700" },
-  postMeta: { fontSize: 13 },
-  sponsoredMeta: { fontSize: 12, fontWeight: "600", marginTop: 1 },
+  postTitle: { marginTop: Spacing.one },
+  tagRow: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
   ctaButton: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     alignSelf: "flex-start",
     gap: 6,
-    marginTop: 10,
     paddingVertical: 7,
     paddingHorizontal: 14,
     borderWidth: 1.5,
     borderRadius: BorderRadius.full,
   },
-  ctaButtonText: { fontSize: 13, fontWeight: "600" },
-  postTitle: { fontSize: 16, fontWeight: "700", marginBottom: 4, marginTop: 4 },
-  postBody: { fontSize: 15, lineHeight: 22 },
-  tagRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
-  tag: { fontSize: 14, fontWeight: "600", color: theme.brand },
-  actions: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: Spacing.three,
-    paddingTop: Spacing.two,
-    borderTopWidth: StyleSheet.hairlineWidth,
+  repliesHeading: {
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.four,
+    paddingBottom: Spacing.one,
   },
-  // Same adaptive-gap pattern as the feed card: spacers shrink before the
-  // actions do as counts widen.
-  actionSpacer: { width: 16, flexShrink: 1 },
-  saveAction: { marginLeft: "auto" },
-  categoryRow: { flexDirection: "row", marginTop: Spacing.two, marginBottom: Spacing.two },
-  action: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 28, flexShrink: 0 },
-  actionPressed: { opacity: 0.55 },
-  // Pinned to the trailing edge, where the feed card keeps its "…".
-  moreBtn: { padding: 4, marginLeft: "auto" },
+  noCommentsWrap: {
+    alignItems: "center",
+    paddingVertical: Spacing.five,
+    gap: Spacing.two,
+  },
   menuBackdrop: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   menu: {
     position: "absolute",
@@ -1106,90 +742,5 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     gap: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
-  },
-  menuText: { fontSize: 15, fontWeight: "500" },
-  count: { fontSize: 14, fontWeight: "500" },
-  commentsHeader: {
-    fontSize: 12,
-    fontWeight: "700",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-    marginTop: Spacing.three,
-  },
-  comment: {
-    flexDirection: "row",
-    gap: Spacing.two + 2,
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.two + 4,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  replyIndent: { paddingLeft: Spacing.four + 50 },
-  commentAvatarCol: { width: 40, alignItems: "center", alignSelf: "stretch" },
-  threadLine: { width: 2, flexGrow: 1, marginTop: 4, borderRadius: 1 },
-  replyLine: {
-    position: "absolute",
-    left: Spacing.four + 19,
-    top: 0,
-    bottom: 0,
-    width: 2,
-    borderRadius: 1,
-  },
-  commentBody: { flex: 1, gap: 3 },
-  commentMetaRow: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    gap: Spacing.two,
-  },
-  commentAuthor: { fontSize: 14, fontWeight: "700", flexShrink: 1 },
-  commentMeta: { fontSize: 12 },
-  commentText: { fontSize: 14, lineHeight: 20 },
-  commentActions: { flexDirection: "row", gap: Spacing.four, marginTop: 2 },
-  replyAction: { fontSize: 12, fontWeight: "600", paddingVertical: 12 },
-  noCommentsWrap: {
-    alignItems: "center",
-    paddingVertical: Spacing.five,
-    gap: Spacing.two,
-  },
-  noComments: { fontSize: 14 },
-  composer: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingBottom: Spacing.two,
-  },
-  replyBar: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.two,
-  },
-  replyLabel: { fontSize: 12, fontWeight: "500" },
-  replyName: { fontWeight: "700" },
-  submitError: {
-    fontSize: 12,
-    color: theme.danger,
-    paddingHorizontal: Spacing.four,
-    paddingTop: 4,
-  },
-  composerRow: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.two,
-  },
-  input: {
-    flex: 1,
-    borderRadius: BorderRadius.xl,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-    fontSize: 14,
-    maxHeight: 100,
-  },
-  sendBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: "center",
-    justifyContent: "center",
   },
 });

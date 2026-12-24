@@ -11,6 +11,7 @@ import Svg, { Path } from 'react-native-svg';
 
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
+import { useOnAuthBackdrop } from '@/features/authentication/components/auth-screen';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 
 function GoogleGlyph({ size }: { size: number }) {
@@ -37,6 +38,7 @@ function SocialButton({
   onPress: () => void;
 }) {
   const theme = useTheme();
+  const raised = useOnAuthBackdrop();
   const name = provider === 'apple' ? 'Apple' : 'Google';
   const label = `Continue with ${name}`;
   return (
@@ -49,8 +51,8 @@ function SocialButton({
       style={({ pressed }) => [
         styles.button,
         compact ? styles.compact : styles.full,
-        { borderColor: theme.border, backgroundColor: theme.canvas },
-        pressed && { backgroundColor: theme.backgroundElement },
+        { borderColor: theme.border, backgroundColor: raised ? theme.surfaceRaised : theme.canvas },
+        pressed && { backgroundColor: raised ? theme.selected : theme.backgroundElement },
         disabled && styles.disabled,
       ]}>
       {provider === 'apple' ? (
@@ -76,7 +78,7 @@ export function SocialAuthButtons({
   onApple: () => void;
   onGoogle: () => void;
   disabled?: boolean;
-  /** Side by side (welcome screen); a lone button keeps its full wording. */
+  /** Side by side; a lone button (no Apple) keeps its full wording. */
   compact?: boolean;
 }) {
   const shared = compact && appleAvailable;

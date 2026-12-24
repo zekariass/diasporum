@@ -6,7 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react-native";
-import { Alert } from "react-native";
+import { Alert, Linking } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ApiError } from "@/core/api/api-error";
@@ -273,8 +273,8 @@ describe("Business Directory discovery", () => {
     await renderScreen(<BusinessesScreen />);
 
     expect(await screen.findByText("Habesha Cafe")).toBeTruthy();
-    expect(screen.getAllByText("Restaurants").length).toBeGreaterThan(0);
-    expect(screen.getByText("Berlin")).toBeTruthy();
+    expect(screen.getByText("Restaurants · Berlin")).toBeTruthy();
+    expect(screen.getByText("1 business")).toBeTruthy();
     expect(mockClient.get).toHaveBeenCalledWith(
       expect.stringContaining("/api/v1/businesses?countryId=country-1"),
       { authenticated: true },
@@ -282,6 +282,30 @@ describe("Business Directory discovery", () => {
 
     await fireEvent.press(screen.getByLabelText("Open Habesha Cafe"));
     expect(mockRouter.push).toHaveBeenCalledWith("/(app)/businesses/business-1");
+  });
+
+  it("shows a sponsored business as a featured card that can be saved", async () => {
+    const fallback = mockClient.get.getMockImplementation();
+    mockClient.get.mockImplementation((path: string) =>
+      path.startsWith("/api/v1/businesses?")
+        ? Promise.resolve({
+            items: [business({ sponsored: true }), business({ id: "b2", name: "Second Shop" })],
+            nextCursor: null,
+            totalCount: 2,
+          })
+        : fallback?.(path),
+    );
+    await renderScreen(<BusinessesScreen />);
+
+    expect(await screen.findByText("Sponsored")).toBeTruthy();
+    expect(screen.getByText("Second Shop")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Save Habesha Cafe"));
+    expect(mockClient.put).toHaveBeenCalledWith(
+      "/api/v1/businesses/business-1/save",
+      {},
+      { authenticated: true },
+    );
+    expect(await screen.findByLabelText("Unsave Habesha Cafe")).toBeTruthy();
   });
 
   it("applies a filter changed mid-load and ignores the older, slower response", async () => {
@@ -511,6 +535,29 @@ describe("Business Directory detail", () => {
     await fireEvent.press(screen.getByLabelText("Message"));
     await waitFor(() =>
       expect(mockRouter.push).toHaveBeenCalledWith("/(app)/messages/conversation-1"),
+    );
+  });
+
+  it("saves from the cover, opens the website tile and offers a review from the bottom bar", async () => {
+    mockParams = { businessId: "business-1" };
+    const openURL = jest.spyOn(Linking, "openURL").mockImplementation(async () => {});
+    await renderScreen(<BusinessDetailScreen />);
+    await screen.findByText("Habesha Cafe");
+
+    await fireEvent.press(screen.getByLabelText("Save Habesha Cafe"));
+    expect(mockClient.put).toHaveBeenCalledWith(
+      "/api/v1/businesses/business-1/save",
+      {},
+      { authenticated: true },
+    );
+    expect(await screen.findByLabelText("Unsave Habesha Cafe")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Website, example.com"));
+    expect(openURL).toHaveBeenCalledWith("https://example.com");
+
+    await fireEvent.press(screen.getByLabelText("Write a review"));
+    expect(screen.getByLabelText(/^Reviews( \(\d+\))? tab$/).props.accessibilityState).toEqual(
+      expect.objectContaining({ selected: true }),
     );
   });
 

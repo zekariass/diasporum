@@ -1,7 +1,7 @@
 /**
- * Unread counts for the two Messages tabs. Social excludes dating (those
- * chats have their own inbox and badge), so the two numbers add up to the
- * tab-bar Messages badge. Refreshed on focus and, debounced, on realtime
+ * Unread counts for the inbox chips: Social and Marketplace, and their sum
+ * on Unread. Social excludes dating (those chats have their own inbox and
+ * badge), so the two numbers add up to the tab-bar Messages badge. Refreshed on focus and, debounced, on realtime
  * message / read / conversation events; a failed call keeps the last value.
  */
 

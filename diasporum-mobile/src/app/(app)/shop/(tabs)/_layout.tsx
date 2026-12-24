@@ -1,6 +1,6 @@
 /**
  * Shopping marketplace sections — one header (back, Shop, cart, menu) and a
- * row of section tabs (Browse · Sell · Messages · Account) above the screen,
+ * segmented switcher (Browse · Sell · Messages · Account) above the screen,
  * the app's own tab bar below it. The marketplace no longer swaps in a
  * bottom bar of its own: the app tab bar is the same everywhere.
  */
@@ -11,16 +11,13 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ThemedView } from "@/components/themed-view";
 import { AppTabBar } from "@/core/navigation/app-tab-bar";
-import {
-  SectionTabButton,
-  useSectionTabsStyle,
-} from "@/shared/components/section-tabs";
 import { ShopHeader } from "@/features/shop/components/shop-header";
+import { ShopSegment, useShopSegmentsStyle } from "@/features/shop/components/shop-section-tabs";
 import { useShopUnread } from "@/features/shop/hooks/use-shop-unread";
 
 export default function ShopTabsLayout() {
   const unread = useShopUnread();
-  const sectionsStyle = useSectionTabsStyle();
+  const segmentsStyle = useShopSegmentsStyle();
 
   return (
     <ThemedView style={styles.root}>
@@ -29,18 +26,18 @@ export default function ShopTabsLayout() {
         {/* Back (header arrow or Android back) leaves Shop instead of
             retracing the section tabs the user switched between. */}
         <Tabs style={styles.root} options={{ backBehavior: "none" }}>
-          <TabList style={sectionsStyle}>
+          <TabList style={segmentsStyle}>
             <TabTrigger name="browse" href="/shop/browse" asChild>
-              <SectionTabButton label="Browse" />
+              <ShopSegment label="Browse" />
             </TabTrigger>
             <TabTrigger name="sell" href="/shop/sell" asChild>
-              <SectionTabButton label="Sell" />
+              <ShopSegment label="Sell" />
             </TabTrigger>
             <TabTrigger name="inbox" href="/shop/inbox" asChild>
-              <SectionTabButton label="Messages" badge={unread} />
+              <ShopSegment label="Messages" badge={unread} />
             </TabTrigger>
             <TabTrigger name="profile" href="/shop/profile" asChild>
-              <SectionTabButton label="Account" />
+              <ShopSegment label="Account" />
             </TabTrigger>
           </TabList>
           <TabSlot />

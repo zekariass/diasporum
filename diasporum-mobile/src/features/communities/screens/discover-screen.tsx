@@ -1,24 +1,24 @@
 /**
- * DiscoverScreen — Figma "12 · Discover": a search field, "Explore" shortcuts to
- * the rest of the app (modules that are off in the active community render
- * disabled), the member's own communities and a few suggested communities from
- * their own origin.
+ * DiscoverScreen — concept "03 · Discover": a large title naming the active
+ * community, a search field, a bento grid of shortcuts to the rest of the app
+ * (modules that are off in the active community render disabled), then the
+ * member's own communities and a few suggested communities from their origin.
  * Every other community is found by searching; typing replaces the page with
  * the matching communities.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
-import { ThemedView } from "@/components/themed-view";
 import { ErrorState } from "@/shared/components/error-state";
 import { LoadingScreen } from "@/shared/components/loading-screen";
+import { Card, LargeTitleHeader, SearchPill, SectionHeading } from "@/shared/components/concept-kit";
 import { useTheme } from "@/hooks/use-theme";
-import { BorderRadius, Space } from "@/shared/theme/spacing";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { useSession } from "@/core/session/session-provider";
 import { ApiError } from "@/core/api/api-error";
@@ -31,7 +31,8 @@ import { useCommunityOverviews } from "../hooks/use-community-overviews";
 import type { CommunityView } from "../types/community-types";
 import { summaryLine } from "../utils/community-format";
 import { EXPLORE_ENTRIES } from "../utils/explore-entries";
-import { CommunityAvatar } from "@/features/communities/components/community-avatar";
+import { CommunityAvatar } from "../components/community-avatar";
+import { DiscoverTiles } from "../components/discover-tiles";
 import { haptic } from "@/shared/utils/haptics";
 
 /** Suggestions are deliberately few: the rest of the catalogue is searchable. */
@@ -108,6 +109,8 @@ export default function DiscoverScreen() {
   }, [everything, memberships, homeId]);
   const shown = searching ? results : [...yours, ...suggested];
   const { byId } = useCommunityOverviews(shown.map((c) => c.id), !loading);
+  const activeName = everything.find((c) => c.id === session?.activeCommunityId)?.name;
+  const entries = useMemo(() => EXPLORE_ENTRIES.filter((e) => e.module !== "REELS" || FEATURE_FLAGS.clips), []);
 
   const open = (id: string) => router.push(`/(app)/community/${id}` as never);
 
@@ -152,18 +155,7 @@ export default function DiscoverScreen() {
     );
   }
 
-  const heading = (title: string, sub?: string) => (
-    <View style={styles.sectionHead}>
-      <ThemedText style={TextStyles.headline}>{title}</ThemedText>
-      {sub ? (
-        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
-          {sub}
-        </ThemedText>
-      ) : null}
-    </View>
-  );
-
-  const communityRow = (c: CommunityView) => {
+  const communityRow = (c: CommunityView, index: number) => {
     const overview = byId.get(c.id);
     const isMember = joinedIds.has(c.id);
     const isHome = c.id === homeId;
@@ -175,6 +167,7 @@ export default function DiscoverScreen() {
         accessibilityLabel={`Open ${c.name}`}
         style={({ pressed }) => [
           styles.row,
+          index > 0 && { borderTopColor: theme.borderSubtle, borderTopWidth: StyleSheet.hairlineWidth },
           isHome && { backgroundColor: theme.brandSubtle },
           pressed && styles.pressed,
         ]}
@@ -187,7 +180,7 @@ export default function DiscoverScreen() {
             </ThemedText>
             {isHome ? (
               <View style={[styles.homeChip, { backgroundColor: theme.brand }]}>
-                <ThemedText style={[TextStyles.labelSmall, { color: theme.textOnBrand }]}>Home</ThemedText>
+                <ThemedText style={[TextStyles.badge, { color: theme.textOnBrand }]}>Home</ThemedText>
               </View>
             ) : null}
           </View>
@@ -198,9 +191,12 @@ export default function DiscoverScreen() {
           ) : null}
         </View>
         {isMember ? (
-          <ThemedText style={TextStyles.labelSmall} themeColor="textSecondary">
-            Joined
-          </ThemedText>
+          <View style={styles.joined}>
+            <Ionicons name="checkmark-circle" size={16} color={theme.textSecondary} />
+            <ThemedText style={TextStyles.labelSmall} themeColor="textSecondary">
+              Joined
+            </ThemedText>
+          </View>
         ) : (
           <Pressable
             onPress={() => void join(c.id, c.name)}
@@ -212,7 +208,7 @@ export default function DiscoverScreen() {
             {busyId === c.id ? (
               <ActivityIndicator size="small" color={theme.textOnBrand} />
             ) : (
-              <ThemedText style={[TextStyles.labelSmall, { color: theme.textOnBrand }]}>Join</ThemedText>
+              <ThemedText style={[TextStyles.buttonSmall, { color: theme.textOnBrand }]}>Join</ThemedText>
             )}
           </Pressable>
         )}
@@ -220,44 +216,37 @@ export default function DiscoverScreen() {
     );
   };
 
+  const communityCard = (list: CommunityView[]) => <Card style={styles.card}>{list.map(communityRow)}</Card>;
+
   return (
-    <ThemedView style={styles.root}>
+    <View style={[styles.root, { backgroundColor: theme.surface }]}>
       <StatusBar style="auto" />
       <SafeAreaView style={styles.root} edges={["top"]}>
-        <View style={styles.header}>
-          <ThemedText style={TextStyles.largeTitle}>Discover</ThemedText>
-        </View>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          <View style={[styles.search, { backgroundColor: theme.surface }]}>
-            <Ionicons name="search-outline" size={18} color={theme.textMuted} />
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search communities"
-              placeholderTextColor={theme.textMuted}
-              accessibilityLabel="Search communities"
-              style={[styles.searchInput, { color: theme.text }]}
-              returnKeyType="search"
-              autoCorrect={false}
-            />
-            {query !== "" ? (
-              <Pressable onPress={() => setQuery("")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear search">
-                <Ionicons name="close-circle" size={18} color={theme.textMuted} />
-              </Pressable>
-            ) : null}
-          </View>
+          <LargeTitleHeader
+            title="Discover"
+            subtitle={activeName ? `Everything happening in ${activeName}` : undefined}
+          />
+          <SearchPill
+            placeholder="Search communities"
+            value={query}
+            onChangeText={setQuery}
+            style={styles.search}
+          />
 
           {searching ? (
             <View>
               {results.length > 0 ? (
                 <>
-                  {heading("Communities", `${results.length} ${results.length === 1 ? "result" : "results"}`)}
-                  {results.map(communityRow)}
+                  <SectionHeading title={`${results.length} ${results.length === 1 ? "community" : "communities"}`} />
+                  {communityCard(results)}
                 </>
               ) : (
                 <View style={styles.emptyWrap}>
-                  <Ionicons name="search-outline" size={32} color={theme.textMuted} />
-                  <ThemedText style={TextStyles.name}>No communities found</ThemedText>
+                  <View style={[styles.emptyIcon, { backgroundColor: theme.surfaceRaised }]}>
+                    <Ionicons name="search-outline" size={28} color={theme.textMuted} />
+                  </View>
+                  <ThemedText style={TextStyles.headline}>No communities found</ThemedText>
                   <ThemedText style={styles.empty} themeColor="textSecondary">
                     Check the spelling or try a country name.
                   </ThemedText>
@@ -266,45 +255,26 @@ export default function DiscoverScreen() {
             </View>
           ) : (
             <>
-              <View>
-                {heading("Explore")}
-                <View style={styles.grid}>
-                  {EXPLORE_ENTRIES.filter((e) => e.module !== "REELS" || FEATURE_FLAGS.clips).map((entry) => {
-                    const enabled = isCommunityModuleEnabled(session?.access, entry.module);
-                    return (
-                      <Pressable
-                        key={entry.key}
-                        onPress={() => router.push(entry.route as never)}
-                        disabled={!enabled}
-                        accessibilityRole="button"
-                        accessibilityLabel={entry.label}
-                        accessibilityHint={enabled ? undefined : "Not available in the community you\u2019re viewing"}
-                        accessibilityState={{ disabled: !enabled }}
-                        style={[styles.tile, { backgroundColor: theme.surface, borderColor: theme.border }, !enabled && styles.disabled]}
-                      >
-                        <View style={[styles.tileIcon, { backgroundColor: theme.brandSubtle }]}>
-                          <Ionicons name={entry.icon} size={22} color={theme.brand} />
-                        </View>
-                        <ThemedText style={TextStyles.labelSmall} numberOfLines={1}>
-                          {entry.label}
-                        </ThemedText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
+              <DiscoverTiles
+                entries={entries}
+                isEnabled={(entry) => isCommunityModuleEnabled(session?.access, entry.module)}
+                onOpen={(entry) => router.push(entry.route as never)}
+              />
 
               {yours.length > 0 ? (
                 <View>
-                  {heading("Your communities")}
-                  {yours.map(communityRow)}
+                  <SectionHeading title="Your communities" />
+                  {communityCard(yours)}
                 </View>
               ) : null}
 
               {suggested.length > 0 ? (
                 <View>
-                  {heading("Suggested for you", "From your origin. Search to find others.")}
-                  {suggested.map(communityRow)}
+                  <SectionHeading title="Suggested for you" />
+                  <ThemedText style={[TextStyles.caption, styles.sectionSub]} themeColor="textSecondary">
+                    From your origin. Search to find others.
+                  </ThemedText>
+                  {communityCard(suggested)}
                 </View>
               ) : null}
             </>
@@ -318,56 +288,39 @@ export default function DiscoverScreen() {
         </ScrollView>
         <JoinedSheet community={welcome} onClose={() => setWelcome(null)} onView={(id) => void view(id)} />
       </SafeAreaView>
-    </ThemedView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  header: { paddingHorizontal: Space.lg, paddingTop: Space.sm, paddingBottom: Space.md },
-  scroll: { paddingBottom: Space.xxxl, gap: Space.lg },
-  search: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Space.sm,
-    minHeight: 44,
-    marginHorizontal: Space.lg,
-    paddingHorizontal: Space.md,
-    borderRadius: BorderRadius.full,
-  },
-  searchInput: { flex: 1, ...TextStyles.body, paddingVertical: 0 },
-  sectionHead: { paddingHorizontal: Space.lg, paddingBottom: Space.sm, gap: 2 },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm, paddingHorizontal: Space.lg },
-  tile: {
-    flexBasis: "31%",
-    flexGrow: 1,
-    borderRadius: BorderRadius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: Space.md,
-    gap: Space.sm,
-  },
-  tileIcon: { width: 40, height: 40, borderRadius: BorderRadius.md, alignItems: "center", justifyContent: "center" },
+  scroll: { paddingBottom: Spacing.five, gap: Spacing.three },
+  search: { marginHorizontal: Spacing.three },
+  sectionSub: { paddingHorizontal: Spacing.three, marginTop: -Spacing.one, paddingBottom: Spacing.two },
+  card: { marginHorizontal: Spacing.three },
   row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Space.md,
-    paddingHorizontal: Space.lg,
-    paddingVertical: Space.sm,
+    gap: 12,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 12,
   },
   rowText: { flex: 1, minWidth: 0, gap: 2 },
-  nameLine: { flexDirection: "row", alignItems: "center", gap: Space.sm },
+  nameLine: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
   nameText: { flexShrink: 1 },
-  homeChip: { paddingHorizontal: Space.sm, paddingVertical: 2, borderRadius: BorderRadius.full },
+  homeChip: { paddingHorizontal: Spacing.two, paddingVertical: 2, borderRadius: BorderRadius.full },
+  joined: { flexDirection: "row", alignItems: "center", gap: 4 },
   join: {
     minWidth: 64,
     minHeight: 34,
-    paddingHorizontal: Space.md,
+    paddingHorizontal: Spacing.three,
     borderRadius: BorderRadius.full,
     alignItems: "center",
     justifyContent: "center",
   },
-  emptyWrap: { alignItems: "center", gap: Space.sm, paddingTop: Space.xxxl, paddingHorizontal: Space.lg },
-  empty: { textAlign: "center", paddingHorizontal: Space.lg, ...TextStyles.secondary },
+  emptyWrap: { alignItems: "center", gap: Spacing.two, paddingTop: Spacing.five, paddingHorizontal: Spacing.three },
+  emptyIcon: { width: 64, height: 64, borderRadius: BorderRadius.full, alignItems: "center", justifyContent: "center" },
+  empty: { textAlign: "center", paddingHorizontal: Spacing.three, ...TextStyles.secondary },
   disabled: { opacity: 0.5 },
   pressed: { opacity: 0.7 },
 });

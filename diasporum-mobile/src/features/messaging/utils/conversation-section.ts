@@ -71,3 +71,23 @@ export function formatMessageTime(iso: string, now: number = Date.now()): string
     return d.toISOString().slice(11, 16);
   }
 }
+
+/** Day separator in a thread: "Today", "Yesterday", otherwise "19 Nov 2026". */
+export function formatDayLabel(iso: string, now: number = Date.now()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const today = new Date(now);
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  try {
+    return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
+
+/** True when two ISO timestamps fall on the same local day. */
+export function isSameDay(a: string, b: string): boolean {
+  return new Date(a).toDateString() === new Date(b).toDateString();
+}

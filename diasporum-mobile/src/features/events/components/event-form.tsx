@@ -29,7 +29,8 @@ import {
   OptionSheetField,
 } from "@/shared/components/option-sheet";
 import { SelectField } from "@/shared/components/select-field";
-import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { BorderRadius, Elevation, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import { timeZoneOptions } from "@/shared/utils/time-zones";
 import { useSession } from "@/core/session/session-provider";
 import type { ApiClient } from "@/core/api/api-client";
@@ -626,7 +627,6 @@ export function EventForm({
           title="Event basics"
           subtitle="Make it easy to understand at a glance."
         >
-          <ThemedText style={s.label}>Cover image (optional)</ThemedText>
           <Pressable
             onPress={() => void pickCover()}
             accessibilityRole="button"
@@ -634,8 +634,8 @@ export function EventForm({
             style={({ pressed }) => [
               s.coverPick,
               {
-                borderColor: coverError ? theme.danger : hasCover ? "transparent" : theme.border,
-                backgroundColor: theme.backgroundElement,
+                borderColor: coverError ? theme.danger : hasCover ? "transparent" : theme.borderStrong,
+                backgroundColor: hasCover ? theme.surfaceRaised : "transparent",
               },
               hasCover && s.coverPickSelected,
               pressed && s.pressed,
@@ -656,7 +656,7 @@ export function EventForm({
                     style={s.coverPreview}
                   />
                 ) : null}
-                <View style={[s.coverChangeBadge, { backgroundColor: theme.background }]}>
+                <View style={[s.coverChangeBadge, { backgroundColor: theme.surfaceRaised }]}>
                   {picking ? (
                     <ActivityIndicator size="small" color={theme.brand} />
                   ) : (
@@ -676,17 +676,13 @@ export function EventForm({
               </View>
             ) : (
               <View style={s.coverEmptyContent}>
-                <View style={[s.coverIcon, { backgroundColor: theme.brandSubtle }]}>
-                  <Ionicons name="image-outline" size={26} color={theme.brand} />
-                </View>
-                <ThemedText style={s.coverTitle}>Add a cover image</ThemedText>
-                <ThemedText style={s.coverSubtitle} themeColor="textSecondary">
+                <Ionicons name="image-outline" size={26} color={theme.textSecondary} />
+                <ThemedText style={[TextStyles.labelSmall, s.coverTitle]} themeColor="textSecondary">
+                  Add a cover photo
+                </ThemedText>
+                <ThemedText style={TextStyles.caption} themeColor="textMuted">
                   A 16:9 photo helps your event stand out
                 </ThemedText>
-                <View style={[s.coverAction, { backgroundColor: theme.brandSubtle }]}>
-                  <Ionicons name="add" size={16} color={theme.brand} />
-                  <ThemedText style={[s.coverActionText, { color: theme.brand }]}>Choose image</ThemedText>
-                </View>
               </View>
             )}
           </Pressable>
@@ -747,7 +743,7 @@ export function EventForm({
 
           {lock(
             <View style={s.field}>
-              <ThemedText style={s.label}>Category</ThemedText>
+              <ThemedText style={s.label} themeColor="textSecondary">Category</ThemedText>
               {needsOptionSheet(categories.length) ? (
                 <OptionSheetField
                   title="Category"
@@ -794,7 +790,7 @@ export function EventForm({
           >
             {organisingCommunity ? (
               <View style={s.field}>
-                <ThemedText style={s.label}>Organising community</ThemedText>
+                <ThemedText style={s.label} themeColor="textSecondary">Organising community</ThemedText>
                 <CommunityListItem community={organisingCommunity} selected />
                 <ThemedText style={s.hint} themeColor="textSecondary">
                   The community where this event is organised — it can{`'`}t be changed after creation.
@@ -804,7 +800,7 @@ export function EventForm({
 
             {!hideVisibilityScope ? (
               <View style={s.field}>
-                <ThemedText style={s.label}>Who can see this event?</ThemedText>
+                <ThemedText style={s.label} themeColor="textSecondary">Who can see this event?</ThemedText>
                 {organisingCommunity ? (
                   <CommunityAudienceSelector
                     value={audienceValue}
@@ -824,10 +820,10 @@ export function EventForm({
             ) : null}
 
             {state.visibilityScope === "COUNTRY" ? (
-              <View style={s.field}>
+              <View style={[s.toggleCard, { backgroundColor: theme.surfaceRaised, borderColor: theme.borderSubtle }]}>
                 <View style={s.publicRow}>
                   <View style={s.publicText}>
-                    <ThemedText style={s.label}>Show on the Diasporum website</ThemedText>
+                    <ThemedText style={TextStyles.name}>Show on the Diasporum website</ThemedText>
                     <ThemedText style={s.hint} themeColor="textSecondary">
                       Anyone can find this event on the Diasporum website without an account. Visitors see the venue
                       name, your organiser name and how many people are going, never who is going.
@@ -837,25 +833,23 @@ export function EventForm({
                     value={state.publicListing}
                     onValueChange={(v) => onChange({ publicListing: v })}
                     accessibilityLabel="Show this event on the Diasporum website"
-                    trackColor={{ true: theme.brand, false: theme.border }}
+                    trackColor={{ true: theme.brand, false: theme.borderStrong }}
                     thumbColor={theme.staticWhite}
                   />
                 </View>
               </View>
             ) : null}
 
-            <View style={[s.divider, { backgroundColor: theme.border }]} />
-
             <View style={s.field}>
-              <ThemedText style={s.label}>Event format</ThemedText>
-              <View style={s.chipRow}>
-                <FormChip
+              <ThemedText style={s.label} themeColor="textSecondary">Event format</ThemedText>
+              <View style={[s.segmented, { backgroundColor: theme.selected }]}>
+                <FormSegment
                   icon="location-outline"
                   label="In person"
                   active={state.eventMode === "IN_PERSON"}
                   onPress={() => onChange({ eventMode: "IN_PERSON" })}
                 />
-                <FormChip
+                <FormSegment
                   icon="videocam-outline"
                   label="Online (external)"
                   active={state.eventMode === "ONLINE_EXTERNAL"}
@@ -879,7 +873,7 @@ export function EventForm({
             title="Date & time"
             subtitle="When should people show up?"
           >
-            <ThemedText style={s.label}>Starts</ThemedText>
+            <ThemedText style={s.label} themeColor="textSecondary">Starts</ThemedText>
             <View style={[s.dateTimeRow, stackPickers && s.dateTimeStack]}>
               <PickerField
                 label="Start date"
@@ -900,36 +894,23 @@ export function EventForm({
             </View>
             <FieldError text={errors.startDate ?? errors.startTime} />
 
-            <Pressable
-              onPress={() => onChange({ hasEnd: !state.hasEnd })}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: state.hasEnd }}
-              accessibilityLabel="Event has an end time"
-              style={({ pressed }) => [
-                s.endToggleRow,
-                { backgroundColor: theme.backgroundElement },
-                pressed && s.pressed,
-              ]}
-            >
-              <View style={s.checkboxRow}>
-                <Ionicons
-                  name={state.hasEnd ? "checkbox" : "square-outline"}
-                  size={21}
-                  color={state.hasEnd ? theme.brand : theme.textSecondary}
-                />
-                <View style={s.endToggleCopy}>
-                  <ThemedText style={s.checkboxText}>Add an end time</ThemedText>
+            <View style={[s.toggleCard, { backgroundColor: theme.surfaceRaised, borderColor: theme.borderSubtle }]}>
+              <View style={s.publicRow}>
+                <View style={s.publicText}>
+                  <ThemedText style={TextStyles.name}>Add an end time</ThemedText>
                   <ThemedText style={s.hint} themeColor="textSecondary">
                     Let guests know when the event finishes
                   </ThemedText>
                 </View>
+                <Switch
+                  value={state.hasEnd}
+                  onValueChange={(hasEnd) => onChange({ hasEnd })}
+                  accessibilityLabel="Event has an end time"
+                  trackColor={{ true: theme.brand, false: theme.borderStrong }}
+                  thumbColor={theme.staticWhite}
+                />
               </View>
-              <Ionicons
-                name={state.hasEnd ? "chevron-up" : "chevron-down"}
-                size={17}
-                color={theme.textSecondary}
-              />
-            </Pressable>
+            </View>
 
             {state.hasEnd && (
               <>
@@ -1087,6 +1068,7 @@ function FieldError({ text }: { text?: string | null }) {
   );
 }
 
+/** A titled group of fields on the page background; `icon` marks the group in its heading. */
 function FormSection({
   icon,
   title,
@@ -1100,21 +1082,14 @@ function FormSection({
 }) {
   const theme = useTheme();
   return (
-    <View
-      style={[
-        s.section,
-        { backgroundColor: theme.background, borderColor: theme.border },
-      ]}
-    >
+    <View style={s.section}>
       <View style={s.sectionHeader}>
-        <View
-          style={[s.sectionIcon, { backgroundColor: theme.brandSubtle }]}
-        >
-          <Ionicons name={icon} size={20} color={theme.brand} />
-        </View>
+        <Ionicons name={icon} size={18} color={theme.textBrand} />
         <View style={s.sectionHeaderCopy}>
-          <ThemedText style={s.sectionTitle}>{title}</ThemedText>
-          <ThemedText style={s.sectionSubtitle} themeColor="textSecondary">
+          <ThemedText style={TextStyles.headline} accessibilityRole="header">
+            {title}
+          </ThemedText>
+          <ThemedText style={TextStyles.caption} themeColor="textSecondary">
             {subtitle}
           </ThemedText>
         </View>
@@ -1135,7 +1110,7 @@ function Field({
 }) {
   return (
     <View style={s.field}>
-      <ThemedText style={s.label}>{label}</ThemedText>
+      <ThemedText style={s.label} themeColor="textSecondary">{label}</ThemedText>
       {children}
       <FieldError text={error} />
     </View>
@@ -1162,7 +1137,7 @@ function Input(props: {
       value={props.value}
       onChangeText={props.onChangeText}
       placeholder={props.placeholder}
-      placeholderTextColor={theme.textSecondary}
+      placeholderTextColor={theme.textMuted}
       selectionColor={theme.brand}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
@@ -1170,8 +1145,9 @@ function Input(props: {
         s.input,
         {
           color: theme.text,
-          borderColor: props.invalid ? theme.danger : focused ? theme.brand : theme.border,
-          backgroundColor: focused ? theme.background : theme.backgroundElement,
+          borderColor: props.invalid ? theme.danger : focused ? theme.brand : theme.borderDefault,
+          borderWidth: focused || props.invalid ? 1.5 : 1,
+          backgroundColor: theme.surfaceRaised,
         },
         props.multiline && {
           minHeight: props.minHeight ?? 120,
@@ -1211,19 +1187,17 @@ function PickerField({
       accessibilityLabel={label}
       style={({ pressed }) => [
         s.pickerField,
-        { borderColor: invalid ? theme.danger : theme.border, backgroundColor: theme.backgroundElement },
+        { borderColor: invalid ? theme.danger : theme.borderDefault, backgroundColor: theme.surfaceRaised },
         pressed && s.pressed,
       ]}
     >
-      <View style={[s.pickerIcon, { backgroundColor: theme.brandSubtle }]}>
-        <Ionicons name={icon} size={17} color={theme.brand} />
-      </View>
+      <Ionicons name={icon} size={18} color={theme.textSecondary} />
       <View style={s.pickerCopy}>
         <ThemedText style={s.pickerCaption} themeColor="textSecondary">
           {label}
         </ThemedText>
         <ThemedText
-          style={[s.pickerValue, !value && { color: theme.textSecondary }]}
+          style={[s.pickerValue, !value && { color: theme.textMuted }]}
           numberOfLines={2}
         >
           {value || placeholder}
@@ -1253,12 +1227,9 @@ function FormChip({
       accessibilityState={{ selected: active }}
       style={({ pressed }) => [
         s.chip,
-        {
-          backgroundColor: active
-            ? theme.brandSubtle
-            : theme.backgroundElement,
-          borderColor: active ? theme.brand : theme.border,
-        },
+        active
+          ? { backgroundColor: theme.inverseBackground, borderColor: theme.inverseBackground }
+          : { backgroundColor: theme.surfaceRaised, borderColor: theme.borderDefault },
         pressed && s.pressed,
       ]}
     >
@@ -1266,10 +1237,43 @@ function FormChip({
         <Ionicons
           name={icon}
           size={15}
-          color={active ? theme.brand : theme.textSecondary}
+          color={active ? theme.inverseText : theme.textSecondary}
         />
       )}
-      <ThemedText style={[s.chipText, active && { color: theme.brand }]}>
+      <ThemedText style={[TextStyles.labelSmall, s.chipText]} themeColor={active ? "inverseText" : "textPrimary"}>
+        {label}
+      </ThemedText>
+    </Pressable>
+  );
+}
+
+/** One half of a two-way segmented control (concept "Free / Paid" style). */
+function FormSegment({
+  icon,
+  label,
+  active,
+  onPress,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  active: boolean;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: active }}
+      style={[s.segment, active && [s.segmentOn, { backgroundColor: theme.surfaceRaised }]]}
+    >
+      <Ionicons name={icon} size={15} color={active ? theme.textPrimary : theme.textSecondary} />
+      <ThemedText
+        style={[TextStyles.labelSmall, s.chipText]}
+        themeColor={active ? "textPrimary" : "textSecondary"}
+        numberOfLines={1}
+      >
         {label}
       </ThemedText>
     </Pressable>
@@ -1282,32 +1286,18 @@ const s = StyleSheet.create({
     padding: Spacing.three,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.six,
-    gap: Spacing.three,
+    gap: Spacing.five,
   },
   pressed: { opacity: 0.72 },
-  section: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: BorderRadius.lg,
-    padding: Spacing.three,
-    gap: Spacing.three,
-  },
-  sectionHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
-  sectionIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 13,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  sectionHeaderCopy: { flex: 1 },
-  sectionTitle: { fontSize: 16, lineHeight: 21, fontWeight: "800" },
-  sectionSubtitle: { fontSize: 12, lineHeight: 17, marginTop: 1 },
-  label: { fontSize: 12, lineHeight: 17, fontWeight: "700" },
-  field: { gap: Spacing.two },
+  section: { gap: 14 },
+  sectionHeader: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
+  sectionHeaderCopy: { flex: 1, marginTop: -2 },
+  label: { ...TextStyles.labelSmall },
+  field: { gap: 6 },
   input: {
     minHeight: 52,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: BorderRadius.md,
     paddingHorizontal: 14,
     paddingVertical: 13,
     fontSize: 15,
@@ -1330,47 +1320,52 @@ const s = StyleSheet.create({
   coverProblemLink: { fontSize: 13, lineHeight: 18, fontWeight: "800", textDecorationLine: "underline" },
   pickerField: {
     flex: 1,
-    minHeight: 70,
+    minHeight: 56,
     borderWidth: 1,
-    borderRadius: 14,
-    padding: 10,
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: 14,
+    paddingVertical: Spacing.two,
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.two,
-  },
-  pickerIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
+    gap: 10,
   },
   pickerCopy: { flex: 1 },
-  pickerCaption: { fontSize: 10, lineHeight: 14, fontWeight: "600" },
-  pickerValue: {
-    fontSize: 13,
-    lineHeight: 18,
-    fontWeight: "700",
-    marginTop: 2,
-  },
+  pickerCaption: { ...TextStyles.caption, fontSize: 11, lineHeight: 14 },
+  pickerValue: { ...TextStyles.body, lineHeight: 20, marginTop: 1 },
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
   chip: {
-    minHeight: 40,
+    minHeight: 36,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
     borderWidth: 1,
     borderRadius: BorderRadius.full,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+    paddingHorizontal: 14,
+    paddingVertical: Spacing.two,
   },
-  chipText: { fontSize: 13, lineHeight: 18, fontWeight: "700", flexShrink: 1 },
-  divider: { height: StyleSheet.hairlineWidth, width: "100%" },
+  chipText: { flexShrink: 1 },
+  segmented: { flexDirection: "row", padding: 4, borderRadius: BorderRadius.full },
+  segment: {
+    flex: 1,
+    minHeight: 40,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: Spacing.two,
+    borderRadius: BorderRadius.full,
+  },
+  segmentOn: Elevation[1],
+  toggleCard: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: BorderRadius.lg,
+    padding: Spacing.three,
+  },
   coverPick: {
-    minHeight: 190,
+    minHeight: 150,
     borderWidth: 1.5,
     borderStyle: "dashed",
-    borderRadius: 18,
+    borderRadius: BorderRadius.xl,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
@@ -1402,47 +1397,11 @@ const s = StyleSheet.create({
     gap: Spacing.three,
     padding: Spacing.four,
   },
-  coverEmptyContent: { alignItems: "center", padding: Spacing.four },
-  coverIcon: {
-    width: 52,
-    height: 52,
-    borderRadius: BorderRadius.lg,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: Spacing.two,
-  },
-  coverTitle: { fontSize: 16, lineHeight: 21, fontWeight: "800" },
-  coverSubtitle: { fontSize: 12, lineHeight: 17, marginTop: 3 },
+  coverEmptyContent: { alignItems: "center", padding: Spacing.four, gap: 4 },
+  coverTitle: { marginTop: 6 },
   coverPlaceholder: { fontSize: 13, lineHeight: 18, textAlign: "center" },
-  coverAction: {
-    minHeight: 34,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    marginTop: Spacing.three,
-    paddingHorizontal: 12,
-    borderRadius: BorderRadius.full,
-  },
-  coverActionText: { fontSize: 12, lineHeight: 16, fontWeight: "800" },
   loadingRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  endToggleRow: {
-    minHeight: 64,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: Spacing.two,
-    padding: 12,
-    borderRadius: 14,
-  },
-  checkboxRow: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  endToggleCopy: { flex: 1 },
-  checkboxText: { fontSize: 14, lineHeight: 20, fontWeight: "700" },
-  hint: { fontSize: 11, lineHeight: 16 },
+  hint: { ...TextStyles.caption, fontSize: 12, lineHeight: 17 },
   publicRow: { flexDirection: "row", alignItems: "center", gap: Spacing.three },
   publicText: { flex: 1, gap: 2 },
   hintFlex: { flex: 1 },

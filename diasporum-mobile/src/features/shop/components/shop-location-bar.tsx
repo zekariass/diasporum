@@ -55,7 +55,7 @@ function PickerCard({
       style={({ pressed }) => [
         styles.card,
         grow !== undefined && { flexBasis: 0, flexGrow: grow },
-        { backgroundColor: theme.surface, borderColor: theme.borderDefault },
+        { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
         pressed && styles.pressed,
       ]}
     >
@@ -185,11 +185,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two,
-    minHeight: 56,
+    minHeight: 52,
     paddingHorizontal: 12,
     paddingVertical: Spacing.two,
-    borderWidth: 1,
-    borderRadius: BorderRadius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: BorderRadius.lg,
   },
   pressed: { opacity: 0.8 },
   leading: { width: 24, alignItems: "center", justifyContent: "center" },

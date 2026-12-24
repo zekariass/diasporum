@@ -1,31 +1,22 @@
 /**
- * EventsScreen — event discovery (Figma "Events — Discovery").
+ * EventsScreen — event discovery (concept "04 · Events").
  * Route: /(app)/events
- * Large title with the menu button, search, the community picker and one row of
- * quick filters (when, free, category). Audience, format and the month window
- * live in the events drawer and show as removable chips. The soonest event leads
+ * Title with the community picker as its subtitle, My events and the filters
+ * menu; search; a segmented when / free control; then category chips. Audience,
+ * format and the month window live in the events drawer and show as removable
+ * chips beside the categories. The soonest event leads
  * as a large card and the rest are grouped by weekend. Server-side search and
  * filtering with cursor pagination; the list quietly refreshes when you come
  * back from an event so hearts and RSVPs are never stale.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  FlatList,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  TextInput,
-  View,
-} from "react-native";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { FlatList, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
-import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { createEventApi } from "../services/event-api";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
@@ -55,12 +46,12 @@ import { useEventsCommunity } from "../hooks/use-events-community";
 import {
   appliedFilterChips,
   dateWindow,
-  DATE_LABEL,
   discoverEmptyCopy,
-  QUICK_DATES,
   type AppliedFilterKey,
 } from "../utils/event-discovery";
-import { NavBackButton } from "@/core/navigation/nav-drawer-button";
+import { safeBackOrHome } from "@/core/navigation/safe-back";
+import { RoundIconButton, SearchPill, SectionHeading } from "@/shared/components/concept-kit";
+import { EventsQuickFilter } from "../components/events-quick-filter";
 
 const eventKey = (item: EventItem) => item.event.id;
 const itemId = (item: EventItem) => item.event.id;
@@ -87,7 +78,6 @@ export default function EventsScreen() {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [categories, setCategories] = useState<EventCategory[]>([]);
-  const searchRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => {
     let live = true;
@@ -210,11 +200,7 @@ export default function EventsScreen() {
     const place = layout.get(item.event.id);
     return (
       <View>
-        {place?.title ? (
-          <ThemedText style={styles.sectionTitle} accessibilityRole="header">
-            {place.title}
-          </ThemedText>
-        ) : null}
+        {place?.title ? <SectionHeading title={place.title} /> : null}
         <EventCard
           item={item}
           variant={place?.featured ? "hero" : "row"}
@@ -254,110 +240,96 @@ export default function EventsScreen() {
   );
 
   return (
-    <ThemedView style={[styles.root, { backgroundColor: theme.background }]}>
+    <View style={[styles.root, { backgroundColor: theme.surface }]}>
       <StatusBar style="auto" />
       <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
-        <View style={styles.topBar}>
+        <View style={styles.header}>
           {/* Events is pushed from Discover: back returns there, as in Shop. */}
-          <View style={styles.titleCluster}>
-            <NavBackButton background="transparent" />
-            <ThemedText style={TextStyles.largeTitle} accessibilityRole="header">
+          <RoundIconButton variant="raised" icon="chevron-back" label="Go back" onPress={safeBackOrHome} />
+          <View style={styles.headerText}>
+            <ThemedText style={TextStyles.title} accessibilityRole="header" numberOfLines={1}>
               Events
             </ThemedText>
+            <EventCommunityBar
+              communities={community.choices}
+              selectedId={community.selectedId}
+              onSelect={community.select}
+            />
           </View>
-          <Pressable
-            onPress={openRight}
-            accessibilityRole="button"
-            accessibilityLabel={filterCount > 0 ? `Filters and events menu, ${filterCount} applied` : "Filters and events menu"}
-            style={styles.iconBtn}
-          >
-            <Ionicons name="options-outline" size={22} color={theme.text} />
+          <RoundIconButton
+            variant="raised"
+            icon="calendar-outline"
+            label="My events"
+            onPress={() => router.push("/(app)/events/my" as never)}
+          />
+          <View>
+            <RoundIconButton
+              variant="raised"
+              icon="options-outline"
+              label={filterCount > 0 ? `Filters and events menu, ${filterCount} applied` : "Filters and events menu"}
+              onPress={openRight}
+            />
             {filterCount > 0 ? (
-              <View style={[styles.badge, { backgroundColor: theme.brand }]}>
+              <View
+                style={[styles.badge, { backgroundColor: theme.brand, borderColor: theme.surface }]}
+                pointerEvents="none"
+              >
                 <ThemedText style={[TextStyles.badge, { color: theme.textOnBrand }]}>{filterCount}</ThemedText>
               </View>
             ) : null}
-          </Pressable>
+          </View>
         </View>
 
-        <Pressable
-          onPress={() => searchRef.current?.focus()}
-          accessible={false}
-          style={[styles.search, { backgroundColor: theme.surface }]}
-        >
-          <Ionicons name="search-outline" size={18} color={theme.textSecondary} />
-          <TextInput
-            ref={searchRef}
-            style={[styles.searchInput, { color: theme.text }]}
-            placeholder="Search events"
-            placeholderTextColor={theme.textMuted}
-            accessibilityLabel="Search events"
-            value={search}
-            onChangeText={setSearch}
-            onSubmitEditing={() => setDebouncedSearch(search.trim())}
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="search"
-          />
-          {search.length > 0 ? (
-            <Pressable
-              onPress={() => {
-                setSearch("");
-                setDebouncedSearch("");
-              }}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Clear search"
-            >
-              <Ionicons name="close-circle" size={18} color={theme.textMuted} />
-            </Pressable>
-          ) : null}
-        </Pressable>
-
-        <EventCommunityBar
-          communities={community.choices}
-          selectedId={community.selectedId}
-          onSelect={community.select}
+        <SearchPill
+          placeholder="Search events"
+          value={search}
+          onChangeText={(v) => {
+            setSearch(v);
+            if (v === "") setDebouncedSearch("");
+          }}
+          onSubmitEditing={() => setDebouncedSearch(search.trim())}
+          autoCapitalize="none"
+          style={styles.search}
         />
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.chipRow}
-          style={styles.chips}
-          accessibilityLabel="Quick filters"
-        >
-          {QUICK_DATES.map((d) => (
-            <ChoiceChip
-              key={d}
-              label={DATE_LABEL[d]}
-              selected={date === d}
-              onPress={() => setFilters((f) => ({ ...f, date: f.date === d ? "ANY" : d }))}
-            />
-          ))}
-          <ChoiceChip label="Free" selected={freeOnly} onPress={() => setFreeOnly((v) => !v)} />
-          {applied.map((chip) => (
-            <ChoiceChip
-              key={chip.key}
-              label={chip.label}
-              selected
-              trailingIcon="close"
-              accessibilityLabel={chip.removeLabel}
-              onPress={() => removeApplied(chip.key)}
-            />
-          ))}
-          {categories.map((cat) => (
-            <ChoiceChip
-              key={cat.id}
-              label={cat.displayName}
-              selected={categoryId === cat.id}
-              onPress={() =>
-                setFilters((f) => ({ ...f, categoryId: f.categoryId === cat.id ? null : cat.id }))
-              }
-            />
-          ))}
-        </ScrollView>
+        <EventsQuickFilter
+          date={date}
+          freeOnly={freeOnly}
+          onDate={(d) => setFilters((f) => ({ ...f, date: d }))}
+          onToggleFree={() => setFreeOnly((v) => !v)}
+        />
+
+        {applied.length > 0 || categories.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.chipRow}
+            style={styles.chips}
+            accessibilityLabel="More filters"
+          >
+            {applied.map((chip) => (
+              <ChoiceChip
+                key={chip.key}
+                label={chip.label}
+                selected
+                trailingIcon="close"
+                accessibilityLabel={chip.removeLabel}
+                onPress={() => removeApplied(chip.key)}
+              />
+            ))}
+            {categories.map((cat) => (
+              <ChoiceChip
+                key={cat.id}
+                label={cat.displayName}
+                selected={categoryId === cat.id}
+                onPress={() =>
+                  setFilters((f) => ({ ...f, categoryId: f.categoryId === cat.id ? null : cat.id }))
+                }
+              />
+            ))}
+          </ScrollView>
+        ) : null}
 
         <FlatList
           testID="events-list"
@@ -403,58 +375,41 @@ export default function EventsScreen() {
       </SafeAreaView>
 
       <AppTabBar active="discover" />
-    </ThemedView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  titleCluster: { flexDirection: "row", alignItems: "center", gap: Spacing.one },
-  topBar: {
+  header: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    minHeight: 56,
-    paddingLeft: Spacing.two,
-    paddingRight: Spacing.two,
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.two,
+    paddingBottom: 12,
   },
-  iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  headerText: { flex: 1, minWidth: 0 },
   badge: {
     position: "absolute",
-    top: 4,
-    right: 2,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
+    top: -2,
+    right: -2,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2,
     paddingHorizontal: 3,
     alignItems: "center",
     justifyContent: "center",
   },
-  search: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
-    minHeight: 40,
-    marginHorizontal: Spacing.three,
-    marginTop: 4,
-    marginBottom: Spacing.two,
-    paddingHorizontal: 12,
-    borderRadius: BorderRadius.full,
-  },
-  searchInput: { flex: 1, padding: 0, ...TextStyles.body, lineHeight: 20 },
-  chips: { flexGrow: 0, flexShrink: 0 },
+  search: { marginHorizontal: Spacing.three, marginBottom: 12 },
+  chips: { flexGrow: 0, flexShrink: 0, marginTop: Spacing.two },
   chipRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two,
     paddingHorizontal: Spacing.three,
     paddingVertical: 4,
-  },
-  sectionTitle: {
-    ...TextStyles.headline,
-    paddingHorizontal: Spacing.three,
-    paddingTop: 20,
-    paddingBottom: Spacing.two,
   },
   banner: {
     flexDirection: "row",

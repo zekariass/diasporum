@@ -9,14 +9,16 @@ import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { OptionPicker } from "@/shared/components/option-picker";
 import { useTheme } from "@/hooks/use-theme";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
 import type { Market, OnboardingStep } from "../types/shop-types";
 
 export function OnboardingSteps({ steps }: { steps: OnboardingStep[] }) {
   const theme = useTheme();
   if (steps.length === 0) return null;
   return (
-    <View style={{ backgroundColor: theme.backgroundElement, borderRadius: 14, padding: 14, gap: 10 }}>
-      <ThemedText type="smallBold" style={{ color: theme.text }}>Seller setup</ThemedText>
+    <View style={{ backgroundColor: theme.surface, borderRadius: BorderRadius.lg, padding: Spacing.three, gap: 12 }}>
+      <ThemedText style={TextStyles.headline} accessibilityRole="header">Seller setup</ThemedText>
       {steps.map((step) => {
         const done = step.status === "DONE";
         const action = step.status === "ACTION_REQUIRED";

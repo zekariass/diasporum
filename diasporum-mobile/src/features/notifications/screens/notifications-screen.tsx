@@ -1,10 +1,11 @@
 /**
- * NotificationsScreen — the in-app inbox, grouped by day (Today / Yesterday /
- * This week / Earlier). Unread rows carry a soft tint and a dot; tapping a row
- * marks it read and opens its target, long-press opens a small action sheet.
- * "Mark all read" lives in the header, and an All / Unread filter narrows the
- * list on the server. Live: a new notification merges onto the top.
- * Design: Figma section "17 · Notifications".
+ * NotificationsScreen — the in-app inbox in the concept layout: a round back
+ * button, the title and a round "mark all read" check; an All / Unread
+ * segmented filter (Unread asks the server); and day groups (Today /
+ * Yesterday / This week / Earlier) as rounded cards of rows. Unread rows are
+ * bold with a dot; tapping a row marks it read and opens its target,
+ * long-press opens a small action sheet. Live: a new notification merges
+ * onto the top.
  */
 
 import React, { useCallback, useMemo, useState } from "react";
@@ -24,15 +25,16 @@ import { router } from "expo-router";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Fonts } from "@/constants/theme";
-import { NavBackButton } from "@/core/navigation/nav-drawer-button";
+import { safeBackOrHome } from "@/core/navigation/safe-back";
 import { timeAgo } from "@/features/feed/utils/time-ago";
 import { useTheme } from "@/hooks/use-theme";
+import { RoundIconButton, SectionOverline } from "@/shared/components/concept-kit";
 import { ActionSheet } from "@/shared/components/social/action-sheet";
 import { CountBadge, RowSkeleton, StateView } from "@/shared/components/screen-states";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 
-import { useNotifications } from "../hooks/use-notifications";
+import { useNotifications, type NotificationFilter } from "../hooks/use-notifications";
 import type { NotificationView } from "../types/notification-types";
 import { groupNotifications } from "../utils/group-notifications";
 import {
@@ -45,11 +47,16 @@ import { useNow } from "@/hooks/use-now";
 
 function NotificationRow({
   item,
+  first,
+  last,
   onPress,
   onLongPress,
   onMarkRead,
 }: {
   item: NotificationView;
+  /** Position inside its day card — rounds the card's corners. */
+  first: boolean;
+  last: boolean;
   onPress: (n: NotificationView) => void;
   onLongPress: (n: NotificationView) => void;
   onMarkRead: (n: NotificationView) => void;
@@ -59,101 +66,97 @@ function NotificationRow({
   const now = useNow();
   const time = timeAgo(item.createdAt, now);
   return (
-    <Pressable
-      onPress={() => onPress(item)}
-      onLongPress={() => onLongPress(item)}
-      delayLongPress={350}
-      style={({ pressed }) => [
-        styles.row,
-        { borderBottomColor: theme.borderSubtle },
-        pressed && { backgroundColor: theme.pressed },
+    <View
+      style={[
+        styles.card,
+        { backgroundColor: theme.surfaceRaised, borderColor: theme.borderSubtle },
+        first && styles.cardFirst,
+        last && styles.cardLast,
       ]}
-      accessibilityRole="button"
-      accessibilityLabel={`${item.read ? "" : "Unread. "}${item.title}.${item.body ? ` ${item.body}.` : ""} ${time}`}
-      accessibilityActions={item.read ? undefined : [{ name: "activate", label: "Open" }, { name: "markRead", label: "Mark as read" }]}
-      onAccessibilityAction={(e) => {
-        if (e.nativeEvent.actionName === "markRead") onMarkRead(item);
-        else onPress(item);
-      }}
-      testID={`notification-${item.id}`}
     >
-      {!item.read ? (
-        <View
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, styles.tint, { backgroundColor: theme.brandSubtle }]}
-        />
-      ) : null}
-      <View style={[styles.icon, { backgroundColor: tone.bg }]}>
-        <Ionicons name={notificationIcon(item.type)} size={22} color={tone.fg} />
-      </View>
-      <View style={styles.body}>
-        <ThemedText
-          style={[TextStyles.body, item.read ? styles.titleRead : styles.titleUnread]}
-          numberOfLines={2}
-        >
-          {item.title}
-        </ThemedText>
-        {item.body ? (
-          <ThemedText style={TextStyles.secondary} themeColor="textSecondary" numberOfLines={1}>
-            {item.body}
+      <Pressable
+        onPress={() => onPress(item)}
+        onLongPress={() => onLongPress(item)}
+        delayLongPress={350}
+        style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.pressed }]}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.read ? "" : "Unread. "}${item.title}.${item.body ? ` ${item.body}.` : ""} ${time}`}
+        accessibilityActions={item.read ? undefined : [{ name: "activate", label: "Open" }, { name: "markRead", label: "Mark as read" }]}
+        onAccessibilityAction={(e) => {
+          if (e.nativeEvent.actionName === "markRead") onMarkRead(item);
+          else onPress(item);
+        }}
+        testID={`notification-${item.id}`}
+      >
+        <View style={[styles.icon, { backgroundColor: tone.bg }]}>
+          <Ionicons name={notificationIcon(item.type)} size={20} color={tone.fg} />
+        </View>
+        <View style={styles.body}>
+          <ThemedText
+            style={[TextStyles.body, item.read ? styles.titleRead : styles.titleUnread]}
+            numberOfLines={2}
+          >
+            {item.title}
           </ThemedText>
-        ) : null}
-      </View>
-      <View style={styles.meta}>
-        <ThemedText style={TextStyles.caption} themeColor="textTertiary">
-          {time}
-        </ThemedText>
+          {item.body ? (
+            <ThemedText style={TextStyles.secondary} themeColor="textSecondary" numberOfLines={2}>
+              {item.body}
+            </ThemedText>
+          ) : null}
+          <ThemedText style={TextStyles.caption} themeColor="textTertiary">
+            {time}
+          </ThemedText>
+        </View>
         {!item.read ? (
           <View style={[styles.dot, { backgroundColor: theme.brand }]} testID="unread-dot" />
         ) : (
           <View style={styles.dot} />
         )}
-      </View>
-    </Pressable>
+      </Pressable>
+      {!last ? <View style={[styles.divider, { backgroundColor: theme.borderSubtle }]} /> : null}
+    </View>
   );
 }
 
-function FilterChip({
-  label,
-  selected,
-  count,
-  onPress,
-  testID,
+const FILTERS: { value: NotificationFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "unread", label: "Unread" },
+];
+
+/** Concept segmented control: equal pills on a filled track, Unread with its count. */
+function FilterTabs({
+  value,
+  unreadCount,
+  onChange,
 }: {
-  label: string;
-  selected: boolean;
-  count?: number;
-  onPress: () => void;
-  testID?: string;
+  value: NotificationFilter;
+  unreadCount: number;
+  onChange: (value: NotificationFilter) => void;
 }) {
   const theme = useTheme();
   return (
-    <Pressable
-      onPress={onPress}
-      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-      accessibilityRole="tab"
-      accessibilityState={{ selected }}
-      accessibilityLabel={count ? `${label}, ${count}` : label}
-      testID={testID}
-      style={({ pressed }) => [
-        styles.chip,
-        { backgroundColor: selected ? theme.brand : theme.backgroundElement },
-        pressed && styles.pressed,
-      ]}
-    >
-      <ThemedText
-        style={[TextStyles.labelSmall, { color: selected ? theme.textOnBrand : theme.text }]}
-      >
-        {label}
-      </ThemedText>
-      {count ? (
-        <CountBadge
-          count={count}
-          style={selected ? { backgroundColor: theme.textOnBrand } : undefined}
-          testID={`chip-count-${label.toLowerCase()}`}
-        />
-      ) : null}
-    </Pressable>
+    <View style={[styles.track, { backgroundColor: theme.surface }]} accessibilityRole="tablist">
+      {FILTERS.map((option) => {
+        const selected = option.value === value;
+        const count = option.value === "unread" ? unreadCount : 0;
+        return (
+          <Pressable
+            key={option.value}
+            onPress={() => onChange(option.value)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            accessibilityLabel={count ? `${option.label}, ${count}` : option.label}
+            testID={`filter-${option.value}`}
+            style={[styles.segment, selected && [styles.segmentSelected, { backgroundColor: theme.surfaceRaised }]]}
+          >
+            <ThemedText style={TextStyles.labelSmall} themeColor={selected ? "textPrimary" : "textSecondary"}>
+              {option.label}
+            </ThemedText>
+            {count ? <CountBadge count={count} testID={`chip-count-${option.value}`} /> : null}
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 
@@ -207,41 +210,22 @@ export default function NotificationsScreen() {
       <StatusBar style="auto" />
       <SafeAreaView style={styles.root} edges={["top"]}>
         <View style={styles.header}>
-          <NavBackButton />
-          <ThemedText style={[TextStyles.title, styles.headerTitle]} accessibilityRole="header">
+          <RoundIconButton icon="chevron-back" label="Back" onPress={safeBackOrHome} />
+          <ThemedText style={[TextStyles.title, styles.headerTitle]} accessibilityRole="header" numberOfLines={1}>
             Notifications
           </ThemedText>
           {n.unread ? (
-            <Pressable
+            <RoundIconButton
+              icon="checkmark-done"
+              label="Mark all notifications as read"
               onPress={() => void n.markAllRead()}
-              hitSlop={4}
-              style={({ pressed }) => [styles.markAll, pressed && styles.pressed]}
-              accessibilityRole="button"
-              accessibilityLabel="Mark all notifications as read"
-            >
-              <Ionicons name="checkmark-done" size={18} color={theme.brand} />
-              <ThemedText style={[TextStyles.labelSmall, { color: theme.brand }]}>
-                Mark all read
-              </ThemedText>
-            </Pressable>
+            />
           ) : null}
         </View>
 
         {showFilters ? (
-          <View style={styles.chips} accessibilityRole="tablist">
-            <FilterChip
-              label="All"
-              selected={n.filter === "all"}
-              onPress={() => n.setFilter("all")}
-              testID="filter-all"
-            />
-            <FilterChip
-              label="Unread"
-              selected={n.filter === "unread"}
-              count={n.unreadCount}
-              onPress={() => n.setFilter("unread")}
-              testID="filter-unread"
-            />
+          <View style={styles.filters}>
+            <FilterTabs value={n.filter} unreadCount={n.unreadCount} onChange={n.setFilter} />
           </View>
         ) : null}
 
@@ -263,19 +247,13 @@ export default function NotificationsScreen() {
             keyExtractor={(i) => i.id}
             stickySectionHeadersEnabled={false}
             renderSectionHeader={({ section }) => (
-              <View style={[styles.groupHeader, { backgroundColor: theme.background }]}>
-                <ThemedText
-                  style={TextStyles.labelSmall}
-                  themeColor="textSecondary"
-                  accessibilityRole="header"
-                >
-                  {section.title}
-                </ThemedText>
-              </View>
+              <SectionOverline>{section.title}</SectionOverline>
             )}
-            renderItem={({ item }) => (
+            renderItem={({ item, index, section }) => (
               <NotificationRow
                 item={item}
+                first={index === 0}
+                last={index === section.data.length - 1}
                 onPress={open}
                 onLongPress={setSheetItem}
                 onMarkRead={(i) => void n.markRead(i.id)}
@@ -342,36 +320,38 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
-    minHeight: 56,
+    minHeight: 60,
   },
   headerTitle: { flex: 1 },
-  markAll: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.one,
-    minHeight: 44,
-    paddingHorizontal: Spacing.two,
-  },
-  chips: {
-    flexDirection: "row",
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    paddingBottom: Spacing.two,
-  },
-  chip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
+  filters: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.one },
+  track: { flexDirection: "row", gap: 2, padding: 3, borderRadius: BorderRadius.full },
+  segment: {
+    flex: 1,
     minHeight: 36,
-    paddingHorizontal: 14,
+    flexDirection: "row",
+    gap: Spacing.two,
+    alignItems: "center",
+    justifyContent: "center",
     borderRadius: BorderRadius.full,
   },
+  segmentSelected: { elevation: 1 },
   content: { paddingBottom: Spacing.five },
   emptyContent: { flexGrow: 1 },
-  groupHeader: {
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.three,
-    paddingBottom: Spacing.two,
+  card: {
+    marginHorizontal: Spacing.three,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  cardFirst: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopLeftRadius: BorderRadius.lg,
+    borderTopRightRadius: BorderRadius.lg,
+  },
+  cardLast: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomLeftRadius: BorderRadius.lg,
+    borderBottomRightRadius: BorderRadius.lg,
   },
   row: {
     flexDirection: "row",
@@ -380,22 +360,19 @@ const styles = StyleSheet.create({
     minHeight: 64,
     paddingHorizontal: Spacing.three,
     paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  tint: { opacity: 0.55 },
+  divider: { height: StyleSheet.hairlineWidth, marginLeft: Spacing.three + 40 + 12 },
   icon: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
   },
   body: { flex: 1, minWidth: 0, gap: 2 },
   titleUnread: { fontFamily: Fonts.semiBold },
   titleRead: { fontFamily: Fonts.regular },
-  meta: { alignItems: "flex-end", gap: Spacing.two },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  pressed: { opacity: 0.7 },
+  dot: { width: 8, height: 8, borderRadius: 4, marginTop: 7 },
   footer: { padding: Spacing.four },
   footerText: { textAlign: "center", padding: Spacing.three, fontSize: 13 },
 });
