@@ -10,13 +10,19 @@
  * No verification tick: the backend has no user-verification field
  * (`profileCompleted` is NOT verification — README capability matrix).
  */
-import React from "react";
+import React, { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { IconSize, TextStyles } from "@/shared/theme/text-styles";
+
+/**
+ * Narrower than this, the inline handle would read as a bare "@…": it is
+ * dropped instead and the time moves up beside the name.
+ */
+const MIN_HANDLE_WIDTH = 44;
 
 export interface IdentityLineProps {
   displayName?: string | null;
@@ -55,6 +61,10 @@ export function IdentityLine({
   const theme = useTheme();
   const name = displayNameFor(displayName, username);
   const handle = username ? `@${username}` : null;
+  // Keyed to the identity, so a different name/handle gets a fresh chance to fit.
+  const identityKey = `${name}|${handle ?? ""}`;
+  const [squeezedFor, setSqueezedFor] = useState<string | null>(null);
+  const showInlineHandle = handle != null && squeezedFor !== identityKey;
 
   const more = onMore ? (
     <Pressable
@@ -113,12 +123,15 @@ export function IdentityLine({
         <ThemedText style={[TextStyles.name, styles.name]} numberOfLines={1}>
           {name}
         </ThemedText>
-        {handle ? (
+        {showInlineHandle ? (
           <ThemedText
             style={[TextStyles.meta, styles.handle]}
             themeColor="textSecondary"
             numberOfLines={1}
             ellipsizeMode="tail"
+            onLayout={(e) => {
+              if (e.nativeEvent.layout.width < MIN_HANDLE_WIDTH) setSqueezedFor(identityKey);
+            }}
           >
             {handle}
           </ThemedText>

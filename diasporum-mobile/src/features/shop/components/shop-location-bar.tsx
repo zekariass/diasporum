@@ -18,8 +18,12 @@ import type { CommunityChoice } from "../utils/browse-community";
 import type { Market } from "../types/shop-types";
 import { marketLabel } from "./market-picker";
 
-/** Below this width the two cards stack, so names are not squeezed into half a narrow screen. */
-const STACK_BELOW_WIDTH = 340;
+/**
+ * Below this width the two cards stack, so names are not squeezed into half a
+ * narrow screen. At 360pt (common Android width) half a row leaves ~80pt of
+ * text, too little for "United Kingdom" even across two lines.
+ */
+const STACK_BELOW_WIDTH = 380;
 /** So do they at large text sizes, where half the screen can't hold a word like "communities". */
 const STACK_ABOVE_FONT_SCALE = 1.2;
 

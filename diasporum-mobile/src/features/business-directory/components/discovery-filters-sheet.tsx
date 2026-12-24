@@ -138,7 +138,7 @@ export function DiscoveryFiltersSheet({
             onPress={() => setDraft({ ...EMPTY_DISCOVERY })}
             style={styles.reset}
           >
-            <ThemedText style={[styles.resetText, { color: theme.primary }]}>
+            <ThemedText style={[styles.resetText, { color: theme.brand }]}>
               Reset
             </ThemedText>
           </Pressable>
@@ -193,10 +193,10 @@ export function DiscoveryFiltersSheet({
                 styles.segment,
                 {
                   borderColor:
-                    draft.openNow === option.value ? theme.primary : theme.border,
+                    draft.openNow === option.value ? theme.brand : theme.border,
                   backgroundColor:
                     draft.openNow === option.value
-                      ? theme.primarySurface
+                      ? theme.brandSubtle
                       : theme.background,
                 },
               ]}
@@ -207,7 +207,7 @@ export function DiscoveryFiltersSheet({
               <ThemedText
                 style={[
                   styles.segmentText,
-                  draft.openNow === option.value && { color: theme.primary },
+                  draft.openNow === option.value && { color: theme.brand },
                 ]}
               >
                 {option.label}
@@ -231,10 +231,10 @@ export function DiscoveryFiltersSheet({
                 styles.ratingChip,
                 {
                   borderColor:
-                    draft.minRating === rating ? theme.primary : theme.border,
+                    draft.minRating === rating ? theme.brand : theme.border,
                   backgroundColor:
                     draft.minRating === rating
-                      ? theme.primarySurface
+                      ? theme.brandSubtle
                       : theme.background,
                 },
               ]}
@@ -245,7 +245,7 @@ export function DiscoveryFiltersSheet({
               <ThemedText
                 style={[
                   styles.ratingText,
-                  draft.minRating === rating && { color: theme.primary },
+                  draft.minRating === rating && { color: theme.brand },
                 ]}
               >
                 {rating === null ? "Any" : `${rating.toFixed(1)}+`}
@@ -368,8 +368,8 @@ function CheckRow({
         style={[
           styles.checkbox,
           {
-            borderColor: checked ? theme.primary : theme.border,
-            backgroundColor: checked ? theme.primary : theme.background,
+            borderColor: checked ? theme.brand : theme.border,
+            backgroundColor: checked ? theme.brand : theme.background,
           },
         ]}
       >
@@ -407,7 +407,7 @@ function DistanceSlider({
           style={[
             styles.trackFill,
             {
-              backgroundColor: theme.primary,
+              backgroundColor: theme.brand,
               width: `${(selected / last) * 100}%`,
             },
           ]}
@@ -421,7 +421,7 @@ function DistanceSlider({
               {
                 left: `${(index / last) * 100}%`,
                 backgroundColor:
-                  index <= selected ? theme.primary : theme.border,
+                  index <= selected ? theme.brand : theme.border,
               },
             ]}
           />
@@ -431,7 +431,7 @@ function DistanceSlider({
             styles.thumb,
             {
               left: `${(selected / last) * 100}%`,
-              borderColor: theme.primary,
+              borderColor: theme.brand,
               backgroundColor: theme.background,
             },
           ]}
@@ -452,7 +452,7 @@ function DistanceSlider({
             <ThemedText
               style={[
                 styles.stopLabel,
-                index === selected && { color: theme.primary, fontWeight: "800" },
+                index === selected && { color: theme.brand, fontWeight: "800" },
               ]}
               themeColor="textSecondary"
             >
@@ -502,25 +502,25 @@ function CategoryPickerSheet({
           style={({ pressed }) => [
             styles.pickRow,
             { borderColor: theme.border },
-            selectedId === row.id && { borderColor: theme.primary, backgroundColor: theme.primarySurface },
+            selectedId === row.id && { borderColor: theme.brand, backgroundColor: theme.brandSubtle },
             pressed && styles.rowPressed,
           ]}
         >
           <Ionicons
             name={row.icon}
             size={18}
-            color={selectedId === row.id ? theme.primary : theme.textSecondary}
+            color={selectedId === row.id ? theme.brand : theme.textSecondary}
           />
           <ThemedText
             style={[
               styles.rowLabel,
-              selectedId === row.id && { color: theme.primary },
+              selectedId === row.id && { color: theme.brand },
             ]}
           >
             {row.name}
           </ThemedText>
           {selectedId === row.id ? (
-            <Ionicons name="checkmark" size={18} color={theme.primary} />
+            <Ionicons name="checkmark" size={18} color={theme.brand} />
           ) : null}
         </Pressable>
       ))}

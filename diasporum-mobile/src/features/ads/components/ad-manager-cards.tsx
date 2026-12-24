@@ -108,7 +108,7 @@ function Thumb({
         { backgroundColor: theme.brandSubtle, borderColor: theme.borderDefault },
       ]}
     >
-      <Ionicons name={icon} size={24} color={theme.primary} />
+      <Ionicons name={icon} size={24} color={theme.brand} />
     </View>
   );
 }

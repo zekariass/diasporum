@@ -10,7 +10,8 @@ import { SymbolView } from 'expo-symbols';
 import { Pressable, View, StyleSheet } from 'react-native';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { Colors, MaxContentWidth } from '@/constants/theme';
+import { Spacing } from '@/shared/theme/spacing';
 
 import { ExternalLink } from './external-link';
 import { ThemedText } from './themed-text';

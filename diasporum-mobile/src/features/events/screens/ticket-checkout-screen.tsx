@@ -335,7 +335,7 @@ export default function TicketCheckoutScreen() {
     return (
       <Frame title="Checkout" subtitle={eventTitle ?? undefined} onBack={backToEvent}>
         <View style={s.centerBlock}>
-          <ActivityIndicator color={theme.primary} />
+          <ActivityIndicator color={theme.brand} />
           <ThemedText style={s.bodyText} themeColor="textSecondary">
             Reopening your order…
           </ThemedText>
@@ -594,7 +594,7 @@ export default function TicketCheckoutScreen() {
 
         {phase === "confirming" && !notice && (
           <View style={s.confirming}>
-            <ActivityIndicator color={theme.primary} />
+            <ActivityIndicator color={theme.brand} />
             <ThemedText style={[s.bodyText, s.flexOne]} themeColor="textSecondary">
               Confirming your payment…
             </ThemedText>

@@ -6,7 +6,7 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { ThemedText } from './themed-text';
 import { ThemedView } from './themed-view';
 
-import { Spacing } from '@/constants/theme';
+import { Spacing } from '@/shared/theme/spacing';
 
 export function WebBadge() {
   const scheme = useColorScheme();

@@ -33,6 +33,7 @@ import type {
   ConversationSection,
   MailboxFilter,
 } from '../types/messaging-types';
+import { t } from '@/core/i18n';
 
 // Module-level so the hook keys on stable values. Dating chats have their own
 // inbox, so the Social tab leaves them out (the tab badges add up to the
@@ -244,7 +245,7 @@ export default function MessagesScreen() {
       <StatusBar style="auto" />
       <SafeAreaView style={styles.safeArea} edges={['top']}>
         <View style={styles.header}>
-          <ThemedText style={styles.title} accessibilityRole="header">Messages</ThemedText>
+          <ThemedText style={styles.title} accessibilityRole="header">{t('tabs.inbox')}</ThemedText>
         </View>
         <View style={styles.tabs}>
           <InboxTabs value={section} onChange={setSection} counts={counts} />

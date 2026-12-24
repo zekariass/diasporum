@@ -274,7 +274,7 @@ export function CreativeEditorForm({
     );
   }
   if (!catalogue) {
-    return <ActivityIndicator accessibilityLabel="Loading creative editor" color={theme.primary} />;
+    return <ActivityIndicator accessibilityLabel="Loading creative editor" color={theme.brand} />;
   }
 
   const promoted = form.creativeType === "PROMOTED_CONTENT";
@@ -341,8 +341,8 @@ export function CreativeEditorForm({
                 style={[
                   styles.typeCard,
                   {
-                    borderColor: on ? theme.primary : theme.border,
-                    backgroundColor: on ? theme.primarySurface : theme.background,
+                    borderColor: on ? theme.brand : theme.border,
+                    backgroundColor: on ? theme.brandSubtle : theme.background,
                   },
                 ]}
               >
@@ -350,19 +350,19 @@ export function CreativeEditorForm({
                   <View
                     style={[
                       styles.typeIcon,
-                      { backgroundColor: on ? theme.primary : theme.backgroundElement },
+                      { backgroundColor: on ? theme.brand : theme.backgroundElement },
                     ]}
                   >
                     <Ionicons
                       name={type.icon}
                       size={18}
-                      color={on ? theme.onPrimary : theme.textSecondary}
+                      color={on ? theme.textOnBrand : theme.textSecondary}
                     />
                   </View>
                   <Ionicons
                     name={on ? "radio-button-on" : "radio-button-off"}
                     size={20}
-                    color={on ? theme.primary : theme.border}
+                    color={on ? theme.brand : theme.border}
                   />
                 </View>
                 <ThemedText style={styles.typeTitle}>{type.title}</ThemedText>
@@ -428,15 +428,15 @@ export function CreativeEditorForm({
               style={({ pressed }) => [
                 styles.pickRow,
                 {
-                  borderColor: form.sourceId ? theme.primary : theme.border,
+                  borderColor: form.sourceId ? theme.brand : theme.border,
                   backgroundColor: theme.backgroundElement,
                 },
                 pressed && styles.pressed,
               ]}
             >
-              <View style={[styles.pickIcon, { backgroundColor: theme.primarySurface }]}
+              <View style={[styles.pickIcon, { backgroundColor: theme.brandSubtle }]}
               >
-                <Ionicons name={sourceIcon(form.sourceType)} size={18} color={theme.primary} />
+                <Ionicons name={sourceIcon(form.sourceType)} size={18} color={theme.brand} />
               </View>
               <View style={styles.flex}>
                 <ThemedText style={styles.pickCaption} themeColor="textSecondary">
@@ -448,7 +448,7 @@ export function CreativeEditorForm({
                     : `Choose a ${sourceNoun}`}
                 </ThemedText>
               </View>
-              <ThemedText style={[styles.pickAction, { color: theme.primary }]}>
+              <ThemedText style={[styles.pickAction, { color: theme.brand }]}>
                 {form.sourceId ? "Change" : "Choose"}
               </ThemedText>
             </Pressable>
@@ -547,7 +547,7 @@ export function CreativeEditorForm({
         ))}
       </Section>
 
-      <View style={[styles.previewPanel, { backgroundColor: theme.primarySurface }]}
+      <View style={[styles.previewPanel, { backgroundColor: theme.brandSubtle }]}
       >
         <View style={styles.previewHead}>
           <Ionicons name="eye-outline" size={16} color={theme.primaryDark} />

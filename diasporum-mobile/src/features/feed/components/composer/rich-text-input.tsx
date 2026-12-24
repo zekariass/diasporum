@@ -11,6 +11,7 @@ import { Platform, StyleSheet, Text, TextInput, type TextInputProps } from "reac
 import { useTheme } from "@/hooks/use-theme";
 import { continueList, type TextPatch, type TextRange } from "../../utils/markdown-edit";
 import { highlight, type Segment } from "../../utils/markdown-highlight";
+import { Fonts } from "@/constants/theme";
 
 export interface RichTextState {
   selection: TextRange;
@@ -86,8 +87,8 @@ export const RichTextInput = forwardRef<React.ComponentRef<typeof TextInput>, Pr
 });
 
 const styles = StyleSheet.create({
-  heading: { fontSize: 21, fontWeight: "700" },
-  bold: { fontWeight: "700" },
+  heading: { fontSize: 21, fontFamily: Fonts.bold },
+  bold: { fontFamily: Fonts.bold },
   italic: { fontStyle: "italic" },
   strike: { textDecorationLine: "line-through" },
   code: { fontFamily: MONO, fontSize: 15 },

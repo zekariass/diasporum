@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Alert, Pressable, TextInput, View } from "react-native";
+import { Pressable, TextInput, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -11,6 +11,7 @@ import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { shopActionErrorMessage } from "../utils/payment-labels";
 import { createShopApi } from "../services/shop-api";
+import { appAlert } from "@/shared/components/alert-host";
 
 /**
  * Review composer — two modes: `orderItemId` reviews a single purchased item
@@ -42,7 +43,7 @@ export default function ReviewScreen() {
       }
       router.back();
     } catch (cause) {
-      Alert.alert("Review failed", shopActionErrorMessage(cause, "Try again."));
+      appAlert("Review failed", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setBusy(false);
     }

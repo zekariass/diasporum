@@ -166,6 +166,7 @@ export default function EditProfileScreen() {
                   <Avatar
                     name={displayName}
                     mediaId={profile?.avatarMediaId}
+                    userId={session?.me?.id}
                     size={AVATAR_SIZE}
                   />
                 )}

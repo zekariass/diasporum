@@ -523,9 +523,9 @@ export function PollForm({
           style={({ pressed }) => [styles.settingsHeader, pressed && { opacity: 0.7 }]}
         >
           <View
-            style={[styles.headerIcon, { backgroundColor: theme.primarySurface }]}
+            style={[styles.headerIcon, { backgroundColor: theme.brandSubtle }]}
           >
-            <Ionicons name="options-outline" size={15} color={theme.primary} />
+            <Ionicons name="options-outline" size={15} color={theme.brand} />
           </View>
           <View style={styles.flex}>
             <ThemedText style={styles.sectionTitle}>More settings</ThemedText>
@@ -600,7 +600,7 @@ export function PollForm({
                       <Ionicons
                         name="calendar-outline"
                         size={15}
-                        color={theme.primary}
+                        color={theme.brand}
                       />
                       <ThemedText style={styles.deadlineText}>
                         {validDeadline
@@ -626,7 +626,7 @@ export function PollForm({
                       <Ionicons
                         name="time-outline"
                         size={15}
-                        color={theme.primary}
+                        color={theme.brand}
                       />
                       <ThemedText style={styles.deadlineText}>
                         {validDeadline
@@ -699,7 +699,7 @@ export function PollForm({
                         <ThemedText
                           style={[
                             styles.visLabel,
-                            selected && { color: theme.primary },
+                            selected && { color: theme.brand },
                           ]}
                         >
                           {item.label}
@@ -714,7 +714,7 @@ export function PollForm({
                       <Ionicons
                         name={selected ? "checkmark-circle" : "ellipse-outline"}
                         size={20}
-                        color={selected ? theme.primary : theme.textMuted}
+                        color={selected ? theme.brand : theme.textMuted}
                       />
                     </Pressable>
                   );

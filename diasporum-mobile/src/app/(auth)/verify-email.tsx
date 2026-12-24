@@ -86,7 +86,7 @@ export default function VerifyEmailScreen() {
     return (
       <AuthScreen>
         <View style={styles.center}>
-          <ActivityIndicator size="large" color={theme.primary} />
+          <ActivityIndicator size="large" color={theme.brand} />
           <ThemedText style={styles.centerText} themeColor="textSecondary">
             Confirming your verification link…
           </ThemedText>

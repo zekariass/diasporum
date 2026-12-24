@@ -10,6 +10,7 @@ import { TextStyles } from "@/shared/theme/text-styles";
 import { fullTimestamp, userTextStyle } from "@/shared/utils/intl";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { Poll } from "../types/feed-types";
+import { haptic } from "@/shared/utils/haptics";
 
 interface PollCardProps {
   poll: Poll;
@@ -86,7 +87,9 @@ export function PollCard({ poll, onVote, onChange, flat }: PollCardProps) {
         }
       }
       setSelected(latest.myVotes);
+      haptic.success();
     } catch (cause) {
+      haptic.error();
       setSelected(latest.myVotes);
       setError(
         ApiError.isApiError(cause)
@@ -177,9 +180,9 @@ export function PollCard({ poll, onVote, onChange, flat }: PollCardProps) {
               style={({ pressed }) => [
                 styles.option,
                 {
-                  borderColor: checked ? theme.primary : theme.border,
+                  borderColor: checked ? theme.brand : theme.border,
                   backgroundColor:
-                    !poll.resultsVisible && checked ? theme.primarySurface : "transparent",
+                    !poll.resultsVisible && checked ? theme.brandSubtle : "transparent",
                 },
                 pressed && !disabled && styles.optionPressed,
               ]}
@@ -192,7 +195,7 @@ export function PollCard({ poll, onVote, onChange, flat }: PollCardProps) {
                     {
                       width: `${percentage}%`,
                       backgroundColor: mine || checked
-                        ? theme.primarySurface
+                        ? theme.brandSubtle
                         : theme.backgroundSelected,
                     },
                   ]}
@@ -206,12 +209,12 @@ export function PollCard({ poll, onVote, onChange, flat }: PollCardProps) {
                     styles.indicator,
                     !poll.allowMultiple && styles.radioIndicator,
                     {
-                      borderColor: checked ? theme.primary : theme.border,
-                      backgroundColor: checked ? theme.primary : "transparent",
+                      borderColor: checked ? theme.brand : theme.border,
+                      backgroundColor: checked ? theme.brand : "transparent",
                     },
                   ]}
                 >
-                  {checked ? <Ionicons name="checkmark" size={12} color={theme.onPrimary} /> : null}
+                  {checked ? <Ionicons name="checkmark" size={12} color={theme.textOnBrand} /> : null}
                 </View>
               ) : null}
 
@@ -229,7 +232,7 @@ export function PollCard({ poll, onVote, onChange, flat }: PollCardProps) {
               </ThemedText>
 
               {poll.resultsVisible && checked ? (
-                <Ionicons name="checkmark-circle" size={16} color={theme.primary} />
+                <Ionicons name="checkmark-circle" size={16} color={theme.brand} />
               ) : null}
               {poll.resultsVisible ? (
                 <ThemedText style={[TextStyles.labelSmall, styles.resultPct]}>

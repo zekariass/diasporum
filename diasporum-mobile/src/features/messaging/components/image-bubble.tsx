@@ -4,7 +4,8 @@
  * tap-time so we never request URLs eagerly for every history message.
  */
 import React, { useState } from 'react';
-import { ActivityIndicator, Image, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Image } from "expo-image";
+import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/hooks/use-theme';
 import type { AttachmentView } from '../types/messaging-types';
@@ -33,10 +34,10 @@ export function ImageBubble({ attachment, fetchUrl }: Props) {
     <>
       <Pressable onPress={openViewer} style={styles.thumb} accessibilityRole="imagebutton" accessibilityLabel="View image">
         {fullUrl
-          ? <Image source={{ uri: fullUrl }} style={styles.img} resizeMode="cover" />
+          ? <Image transition={150} source={{ uri: fullUrl }} style={styles.img} contentFit="cover" />
           : <View style={[styles.placeholder, { backgroundColor: theme.backgroundElement }]}>
               {loading
-                ? <ActivityIndicator color={theme.primary} />
+                ? <ActivityIndicator color={theme.brand} />
                 : <Ionicons name="image-outline" size={28} color={theme.textSecondary} />}
             </View>}
       </Pressable>
@@ -46,7 +47,7 @@ export function ImageBubble({ attachment, fetchUrl }: Props) {
           <Pressable style={styles.closeBtn} onPress={() => setViewerVisible(false)} accessibilityRole="button" accessibilityLabel="Close">
             <Ionicons name="close" size={28} color={StaticColors.white} />
           </Pressable>
-          {fullUrl && <Image source={{ uri: fullUrl }} style={styles.fullImg} resizeMode="contain" />}
+          {fullUrl && <Image transition={150} source={{ uri: fullUrl }} style={styles.fullImg} contentFit="contain" />}
         </View>
       </Modal>
     </>

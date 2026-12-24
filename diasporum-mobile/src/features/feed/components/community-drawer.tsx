@@ -29,6 +29,7 @@ import { BorderRadius, Elevation, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { useViewingAll } from "../hooks/use-viewing-all";
 import { CommunityAvatar } from "@/features/communities/components/community-avatar";
+import { isReduceMotionOn, motionDuration } from "@/hooks/use-reduce-motion";
 
 interface Props {
   visible: boolean;
@@ -69,13 +70,13 @@ export function CommunityDrawer({ visible, onClose }: Props) {
       setMounted(true);
       Animated.timing(slide, {
         toValue: 0,
-        duration: 260,
+        duration: motionDuration(260, isReduceMotionOn()),
         useNativeDriver: true,
       }).start();
     } else {
       Animated.timing(slide, {
         toValue: PANEL_HEIGHT,
-        duration: 220,
+        duration: motionDuration(220, isReduceMotionOn()),
         useNativeDriver: true,
       }).start(() => setMounted(false));
     }

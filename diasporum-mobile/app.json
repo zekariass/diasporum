@@ -68,7 +68,9 @@
         {
           "enableGooglePay": false
         }
-      ]
+      ],
+      "expo-localization",
+      "./plugins/with-stripe-disable-spm"
     ],
     "experiments": {
       "typedRoutes": true,

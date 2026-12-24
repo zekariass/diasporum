@@ -1,4 +1,4 @@
-import { Alert } from "react-native";
+
 
 import type { ApiClient } from "@/core/api/api-client";
 import { ApiError } from "@/core/api/api-error";
@@ -9,6 +9,7 @@ import type {
   MyCommunityAccess,
 } from "@/features/communities/types/community-types";
 import { activeCommunityContext } from "./community-capabilities";
+import { appAlert } from "@/shared/components/alert-host";
 
 export interface CommunityActionConfirmation {
   readonly actionKey: CommunityActionKey;
@@ -63,7 +64,7 @@ export async function confirmCommunityAction(
       confirmation.actionKey,
     );
   } catch (error) {
-    Alert.alert(
+    appAlert(
       "Could not verify allowance",
       ApiError.isApiError(error) && !error.isForbidden
         ? error.userMessage
@@ -73,7 +74,7 @@ export async function confirmCommunityAction(
   }
 
   if (!eligibility.allowed) {
-    Alert.alert(
+    appAlert(
       "Action unavailable",
       communityActionEligibilityMessage(eligibility),
     );
@@ -83,7 +84,7 @@ export async function confirmCommunityAction(
     return true;
 
   return new Promise((resolve) => {
-    Alert.alert(
+    appAlert(
       confirmation.title,
       confirmationMessage(eligibility),
       [

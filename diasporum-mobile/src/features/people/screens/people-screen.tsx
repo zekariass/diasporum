@@ -37,6 +37,7 @@ import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 import { displayNameOf, PersonRow } from '../components/person-row';
 import { useRelationships } from '../hooks/use-relationships';
 import { createPeopleApi, type PersonSuggestion } from '../services/people-api';
+import { AppTabBar } from '@/core/navigation/app-tab-bar';
 
 type Tab = 'members' | 'following' | 'followers';
 const TABS: { key: Tab; label: string }[] = [
@@ -101,6 +102,9 @@ export default function PeopleScreen() {
     try {
       const res = await fetchPage(which, page);
       const fresh = res.items.filter(p => p.id !== myId);
+      // You are a member of your own community but never listed, so leave
+      // yourself out of the count too ("Members 1" over "No members yet").
+      const total = which === 'members' ? Math.max(0, res.total - 1) : res.total;
       setTabs(prev => {
         const cur = prev[which];
         const seen = new Set(replace ? [] : cur.items.map(i => i.id));
@@ -109,9 +113,9 @@ export default function PeopleScreen() {
           ...prev,
           [which]: {
             items: merged,
-            total: res.total,
+            total,
             nextPage: page + 1,
-            hasMore: merged.length < res.total && fresh.length > 0,
+            hasMore: merged.length < total && fresh.length > 0,
             loaded: true,
           },
         };
@@ -259,7 +263,7 @@ export default function PeopleScreen() {
           <NavBackCluster />
           <View style={st.headerText}>
             <ThemedText style={st.title} accessibilityRole="header">People</ThemedText>
-            <ThemedText style={st.subtitle} themeColor="textSecondary" numberOfLines={1}>
+            <ThemedText style={st.subtitle} themeColor="textSecondary" numberOfLines={2}>
               {communityName ? `Connect with people in ${communityName}` : 'Discover, connect and grow together'}
             </ThemedText>
           </View>
@@ -303,12 +307,12 @@ export default function PeopleScreen() {
                 accessibilityLabel={`${t.label}${count != null ? `, ${count}` : ''}`}
                 accessibilityState={{ selected: isActive }}
               >
-                <ThemedText style={[st.segLabel, { color: isActive ? theme.primary : theme.textSecondary }]} numberOfLines={1}>
+                <ThemedText style={[st.segLabel, { color: isActive ? theme.brand : theme.textSecondary }]} numberOfLines={1}>
                   {t.label}
                 </ThemedText>
                 {count != null && (
-                  <View style={[st.segCount, { backgroundColor: isActive ? theme.primarySurface : theme.backgroundSelected }]}>
-                    <ThemedText style={[st.segCountText, { color: isActive ? theme.primary : theme.textSecondary }]}>
+                  <View style={[st.segCount, { backgroundColor: isActive ? theme.brandSubtle : theme.backgroundSelected }]}>
+                    <ThemedText style={[st.segCountText, { color: isActive ? theme.brand : theme.textSecondary }]}>
                       {count}
                     </ThemedText>
                   </View>
@@ -377,6 +381,8 @@ export default function PeopleScreen() {
           />
         )}
       </SafeAreaView>
+      {/* Reached from Discover, like Events and Shop, so it keeps the app tab bar. */}
+      <AppTabBar active="discover" />
     </ThemedView>
   );
 }

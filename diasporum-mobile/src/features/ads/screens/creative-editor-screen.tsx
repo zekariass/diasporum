@@ -56,7 +56,7 @@ export default function CreativeEditorScreen() {
   if (!campaign) {
     return (
       <AdsShell title={title} backFallback={back}>
-        <ActivityIndicator style={styles.loading} accessibilityLabel="Loading" color={theme.primary} />
+        <ActivityIndicator style={styles.loading} accessibilityLabel="Loading" color={theme.brand} />
       </AdsShell>
     );
   }

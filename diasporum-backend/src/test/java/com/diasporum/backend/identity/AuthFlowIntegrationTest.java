@@ -93,6 +93,8 @@ class AuthFlowIntegrationTest {
                         .content("{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.userId").exists())
+                // Verification is on by default, so clients show "check your email".
+                .andExpect(jsonPath("$.verificationRequired").value(true))
                 .andReturn();
         return UUID.fromString(JSON.readTree(r.getResponse().getContentAsString()).get("userId").asString());
     }

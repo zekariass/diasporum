@@ -84,7 +84,7 @@ export function HoursRow({
         onPress={onToggle}
         style={({ pressed }) => [styles.hoursRow, pressed && { backgroundColor: theme.backgroundElement }]}
       >
-        <Ionicons name="time-outline" size={20} color={theme.primary} style={styles.leading} />
+        <Ionicons name="time-outline" size={20} color={theme.brand} style={styles.leading} />
         <View style={styles.hoursCopy}>
           <ThemedText style={styles.hoursLabel}>Opening hours</ThemedText>
           <ThemedText
@@ -126,7 +126,7 @@ export function WeeklyHours({ branch }: { branch: BusinessBranch }) {
             <ThemedText
               style={[
                 styles.weekDay,
-                isToday && { color: theme.primary, fontWeight: "800" },
+                isToday && { color: theme.brand, fontWeight: "800" },
               ]}
               themeColor={isToday ? undefined : "textSecondary"}
             >
@@ -134,7 +134,7 @@ export function WeeklyHours({ branch }: { branch: BusinessBranch }) {
               {isToday ? "  ·  today" : ""}
             </ThemedText>
             <ThemedText
-              style={[styles.weekHours, isToday && { color: theme.primary, fontWeight: "800" }]}
+              style={[styles.weekHours, isToday && { color: theme.brand, fontWeight: "800" }]}
               themeColor={isToday || text !== "Closed" ? undefined : "textMuted"}
             >
               {display}

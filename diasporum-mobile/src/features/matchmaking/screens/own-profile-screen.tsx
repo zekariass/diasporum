@@ -17,7 +17,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useSession } from "@/core/session/session-provider";
 import {
-  DatingBottomNavigation,
+  DatingSectionTabs,
   EmptyState,
   ListCard,
   PillTabBar,
@@ -43,6 +43,7 @@ import {
 import { DatingAvatar } from "../components/dating-avatar";
 import { VideoThumbnail } from "../components/video-thumbnail";
 import { StaticColors } from '@/constants/theme';
+import { AppTabBar } from "@/core/navigation/app-tab-bar";
 
 type TabKey =
   | "details"
@@ -185,7 +186,7 @@ export default function OwnProfileScreen() {
         </View>
       )}
       {photo.isPrimary ? (
-        <View style={[styles.primaryBadge, { backgroundColor: theme.primary }]}>
+        <View style={[styles.primaryBadge, { backgroundColor: theme.brand }]}>
           <ThemedText style={styles.primaryBadgeText}>Main</ThemedText>
         </View>
       ) : null}
@@ -200,11 +201,11 @@ export default function OwnProfileScreen() {
       style={({ pressed }) => [
         styles.actionPill,
         styles.routeCta,
-        { borderColor: theme.primary, backgroundColor: theme.primarySurface },
+        { borderColor: theme.brand, backgroundColor: theme.brandSubtle },
         pressed && styles.pressed,
       ]}
     >
-      <ThemedText style={[styles.actionPillText, { color: theme.primary }]}>
+      <ThemedText style={[styles.actionPillText, { color: theme.brand }]}>
         {label}
       </ThemedText>
     </Pressable>
@@ -229,7 +230,7 @@ export default function OwnProfileScreen() {
         pressed && styles.pressed,
       ]}
     >
-      <Ionicons name={icon} size={16} color={theme.primary} />
+      <Ionicons name={icon} size={16} color={theme.brand} />
       <ThemedText
         numberOfLines={1}
         style={[styles.actionPillText, { color: theme.text }]}
@@ -396,9 +397,10 @@ export default function OwnProfileScreen() {
   return (
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top"]}>
+        <DatingSectionTabs active="profile" />
         <View style={styles.screenBody}>
           {loading ? (
-            <ActivityIndicator style={styles.loader} color={theme.primary} />
+            <ActivityIndicator style={styles.loader} color={theme.brand} />
           ) : error && (!profile || !references) ? (
             <ErrorState message={error} onRetry={() => void load()} />
           ) : profile && references ? (
@@ -570,8 +572,8 @@ export default function OwnProfileScreen() {
             />
           )}
         </View>
-        <DatingBottomNavigation active="profile" />
       </SafeAreaView>
+      <AppTabBar active="discover" />
     </ThemedView>
   );
 }

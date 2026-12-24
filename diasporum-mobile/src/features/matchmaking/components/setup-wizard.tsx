@@ -701,7 +701,7 @@ export function SetupWizard({
           />
         ) : (
           <View style={styles.loading}>
-            <ActivityIndicator color={theme.primary} />
+            <ActivityIndicator color={theme.brand} />
           </View>
         )}
         <PrivacyNote>
@@ -751,7 +751,7 @@ export function SetupWizard({
   if (!hydrated) {
     return (
       <View style={styles.loading}>
-        <ActivityIndicator color={theme.primary} />
+        <ActivityIndicator color={theme.brand} />
       </View>
     );
   }

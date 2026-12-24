@@ -150,6 +150,16 @@ describe("Register", () => {
     });
   });
 
+  it("skips the verify-email screen when the server signs the account in", async () => {
+    mockFlow.register.mockResolvedValue("signed-in");
+    await wrap(<RegisterScreen />);
+    await fill("abel@example.com", "secret123");
+    await fireEvent.press(screen.getByLabelText("Create account"));
+    expect(mockFlow.register).toHaveBeenCalled();
+    // The auth gate routes a signed-in account on to onboarding.
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
   it("stays on the form when registration fails", async () => {
     mockFlow.register.mockResolvedValue(false);
     await wrap(<RegisterScreen />);

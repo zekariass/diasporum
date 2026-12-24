@@ -7,7 +7,7 @@
  * backend provider is configured (shippoAvailable).
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -47,6 +47,7 @@ import type {
   ShippingMethodView,
   ShippingZoneView,
 } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 const METHOD_TYPES: { key: string; label: string }[] = [
   { key: "FLAT_RATE", label: "Flat rate" },
@@ -186,7 +187,7 @@ export default function SellerShippingScreen() {
       await load();
       return true;
     } catch (cause) {
-      Alert.alert(fail, cause instanceof FormError ? cause.message : shopActionErrorMessage(cause, "Try again."));
+      appAlert(fail, cause instanceof FormError ? cause.message : shopActionErrorMessage(cause, "Try again."));
       return false;
     } finally {
       setSaving(false);
@@ -241,7 +242,7 @@ export default function SellerShippingScreen() {
   };
 
   const removeZone = (zone: ShippingZoneView) => {
-    Alert.alert("Delete zone", `“${zone.name}” and its methods will be removed.`, [
+    appAlert("Delete zone", `“${zone.name}” and its methods will be removed.`, [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive",
         onPress: () => void run(() => api.deleteZone(shopId!, zone.id), "Could not delete the zone") },
@@ -286,7 +287,7 @@ export default function SellerShippingScreen() {
   };
 
   const removeMethod = (method: ShippingMethodView) => {
-    Alert.alert("Delete method", `“${method.name}” will be removed.`, [
+    appAlert("Delete method", `“${method.name}” will be removed.`, [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive",
         onPress: () => void run(() => api.deleteMethod(shopId!, method.id), "Could not delete the method") },
@@ -435,7 +436,7 @@ export default function SellerShippingScreen() {
             <View style={{ height: 4, borderRadius: 2, backgroundColor: theme.backgroundElement,
               overflow: "hidden" }}>
               <View style={{ width: `${(doneCount / steps.length) * 100}%`, height: "100%",
-                backgroundColor: doneCount === steps.length ? theme.success : theme.primary,
+                backgroundColor: doneCount === steps.length ? theme.success : theme.brand,
                 borderRadius: 2 }} />
             </View>
             <View style={{ flexDirection: "row", gap: 14 }}>
@@ -460,7 +461,7 @@ export default function SellerShippingScreen() {
             {config.profile && !profileEditing ? (
               <Pressable onPress={() => setProfileEditing(true)}
                 style={({ pressed }) => [group, styles.summaryRow, pressed && { opacity: 0.75 }]}>
-                <Ionicons name="send-outline" size={18} color={theme.primary} />
+                <Ionicons name="send-outline" size={18} color={theme.brand} />
                 <View style={{ flex: 1 }}>
                   <ThemedText style={{ color: theme.text }} numberOfLines={1}>
                     {config.profile.origin.city}, {config.profile.origin.countryCode}
@@ -530,7 +531,7 @@ export default function SellerShippingScreen() {
                   </View>
                   <Pressable onPress={() => openZoneForm(zone)} hitSlop={8}
                     accessibilityLabel={`Edit ${zone.name}`}>
-                    <Ionicons name="pencil-outline" size={17} color={theme.primary} />
+                    <Ionicons name="pencil-outline" size={17} color={theme.brand} />
                   </Pressable>
                   <Pressable onPress={() => removeZone(zone)} hitSlop={8}
                     accessibilityLabel={`Delete ${zone.name}`}>
@@ -565,8 +566,8 @@ export default function SellerShippingScreen() {
                         paddingHorizontal: 14, paddingVertical: 11 },
                       pressed && { opacity: 0.7 },
                     ]}>
-                    <Ionicons name="add" size={16} color={theme.primary} />
-                    <ThemedText type="small" style={{ color: theme.primary }}>
+                    <Ionicons name="add" size={16} color={theme.brand} />
+                    <ThemedText type="small" style={{ color: theme.brand }}>
                       Add shipping method
                     </ThemedText>
                   </Pressable>
@@ -574,7 +575,7 @@ export default function SellerShippingScreen() {
               </View>
             ))}
             {zoneFormOpen ? (
-              <View style={[group, { padding: 14, gap: 10, borderWidth: 1, borderColor: theme.primary }]}>
+              <View style={[group, { padding: 14, gap: 10, borderWidth: 1, borderColor: theme.brand }]}>
                 <ThemedText type="smallBold" style={{ color: theme.text }}>
                   {zoneEditing ? `Edit ${zoneEditing.name}` : "New zone"}
                 </ThemedText>
@@ -584,7 +585,7 @@ export default function SellerShippingScreen() {
                   style={{ borderWidth: 1, borderColor: theme.border, borderRadius: 10,
                     paddingHorizontal: 12, paddingVertical: 12,
                     flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Ionicons name="earth-outline" size={18} color={theme.primary} />
+                  <Ionicons name="earth-outline" size={18} color={theme.brand} />
                   <ThemedText style={{ color: zoneCountryIds.length ? theme.text : theme.textMuted, flex: 1 }}>
                     {zoneCountryIds.length
                       ? `${zoneCountryIds.length} ${zoneCountryIds.length === 1 ? "country" : "countries"}`
@@ -651,7 +652,7 @@ export default function SellerShippingScreen() {
             {policyExists && !policyEditing ? (
               <Pressable onPress={() => setPolicyEditing(true)}
                 style={({ pressed }) => [group, styles.summaryRow, pressed && { opacity: 0.75 }]}>
-                <Ionicons name="return-down-back-outline" size={18} color={theme.primary} />
+                <Ionicons name="return-down-back-outline" size={18} color={theme.brand} />
                 <ThemedText type="small" style={{ color: theme.text, flex: 1 }} numberOfLines={2}>
                   {returnsText}
                 </ThemedText>

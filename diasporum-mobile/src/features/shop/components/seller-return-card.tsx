@@ -4,7 +4,7 @@
  * amount blank to refund the full returned value.
  */
 import React, { useState } from "react";
-import { Alert, TextInput, View } from "react-native";
+import { TextInput, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { PrimaryButton } from "@/shared/components/primary-button";
@@ -14,6 +14,7 @@ import { RefundRow } from "./order-seller-card";
 import { returnReasonLabel } from "../utils/returns";
 import { toMinor } from "../utils/money-input";
 import type { ReturnRequestView } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 const DECIDABLE = ["REQUESTED", "UNDER_REVIEW"];
 const RECEIVABLE = ["AWAITING_RETURN", "RETURN_IN_TRANSIT", "RECEIVED", "INSPECTED"];
@@ -44,10 +45,10 @@ export function SellerReturnCard({
   const receive = () => {
     const amount = refund.trim() ? toMinor(refund, exponent) : undefined;
     if (amount !== undefined && (!Number.isFinite(amount) || amount <= 0)) {
-      Alert.alert("Refund amount", "Enter a positive amount, or leave it blank for a full refund.");
+      appAlert("Refund amount", "Enter a positive amount, or leave it blank for a full refund.");
       return;
     }
-    Alert.alert("Confirm receipt",
+    appAlert("Confirm receipt",
       amount === undefined
         ? "This marks the returned items as received and refunds the full returned amount."
         : `This marks the returned items as received and refunds ${refund.trim()} ${currencyCode}.`,

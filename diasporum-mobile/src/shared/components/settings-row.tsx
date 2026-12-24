@@ -91,7 +91,8 @@ export function SettingsRow({
         <ThemedText
           style={[TextStyles.secondary, subtitle ? styles.fixedValue : styles.value]}
           themeColor="textSecondary"
-          numberOfLines={1}
+          // Two lines: a community name like "Ethiopians in UK" was cut to "Ethiopians in …".
+          numberOfLines={2}
         >
           {value}
         </ThemedText>

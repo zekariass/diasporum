@@ -4,8 +4,9 @@
  * that follows a successful save is never intercepted.
  */
 import { useEffect, useState } from "react";
-import { Alert } from "react-native";
+
 import { usePreventRemove } from "expo-router";
+import { appAlert } from "@/shared/components/alert-host";
 
 export function useDiscardGuard(dirty: boolean, busy = false): void {
   // The blocked action is replayed from an effect, after the render that
@@ -13,7 +14,7 @@ export function useDiscardGuard(dirty: boolean, busy = false): void {
   const [leave, setLeave] = useState<{ run: () => void } | null>(null);
 
   usePreventRemove(dirty && !busy && !leave, ({ repeat }) => {
-    Alert.alert("Discard changes?", "What you edited here hasn't been saved.", [
+    appAlert("Discard changes?", "What you edited here hasn't been saved.", [
       { text: "Keep editing", style: "cancel" },
       { text: "Discard", style: "destructive", onPress: () => setLeave({ run: repeat }) },
     ]);

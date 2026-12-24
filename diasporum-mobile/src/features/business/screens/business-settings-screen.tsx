@@ -1,6 +1,5 @@
 import React, { useCallback, useState } from "react";
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -30,6 +29,7 @@ import type {
   BusinessAuditEvent,
   BusinessWorkspace,
 } from "../types/business-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 function actionLabel(actionKey: string) {
   return actionKey
@@ -131,7 +131,7 @@ export default function BusinessSettingsScreen() {
       setShowStaffIdentity(updated.showStaffIdentity);
     } catch (cause) {
       setShowStaffIdentity(!value);
-      Alert.alert(
+      appAlert(
         "Could not update",
         ApiError.isApiError(cause)
           ? cause.userMessage
@@ -143,7 +143,7 @@ export default function BusinessSettingsScreen() {
   }
 
   function confirmClose() {
-    Alert.alert(
+    appAlert(
       "Close this Business Account?",
       "This permanently closes the workspace. All memberships are revoked and it cannot be reopened. Public business profiles are not deleted.",
       [
@@ -165,7 +165,7 @@ export default function BusinessSettingsScreen() {
       router.replace("/(app)/business" as never);
     } catch (cause) {
       setClosing(false);
-      Alert.alert(
+      appAlert(
         "Could not close",
         ApiError.isApiError(cause)
           ? cause.userMessage

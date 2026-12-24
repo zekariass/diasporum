@@ -8,6 +8,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react-nativ
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import BrowseScreen from "@/features/shop/screens/browse-screen";
+import { ShopHeader } from "@/features/shop/components/shop-header";
 import ProductDetailScreen from "@/features/shop/screens/product-detail-screen";
 import CartScreen from "@/features/shop/screens/cart-screen";
 import CheckoutScreen from "@/features/shop/screens/checkout-screen";
@@ -116,7 +117,13 @@ function mount(element: React.ReactElement) {
 
 describe("Shop discovery", () => {
   it("lists items with their seller under the market heading and shows the cart count", async () => {
-    await mount(<BrowseScreen />);
+    // The cart lives in the marketplace header, shared by every shop section.
+    await mount(
+      <>
+        <ShopHeader />
+        <BrowseScreen />
+      </>,
+    );
 
     expect(await screen.findByText("Habesha kemis")).toBeTruthy();
     expect(screen.getByText("Tsion Crafts")).toBeTruthy();

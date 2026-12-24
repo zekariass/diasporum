@@ -47,14 +47,14 @@ export function JourneyBand({
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={[styles.band, { backgroundColor: theme.primarySurface }]}>
+      style={[styles.band, { backgroundColor: theme.brandSubtle }]}>
       <Stop flag={originFlag} caption="Roots" />
       <View style={styles.arc}>
         <Svg width="100%" height={44} viewBox="0 0 170 44" preserveAspectRatio="none">
           <Path
             d="M2 42C45 -10 125 -10 168 42"
             fill="none"
-            stroke={theme.primary}
+            stroke={theme.brand}
             strokeWidth={2}
             strokeDasharray="2 6"
             strokeLinecap="round"
@@ -83,7 +83,7 @@ export function SuggestionChip({
       accessibilityLabel={accessibilityLabel ?? label}
       style={({ pressed }) => [
         styles.chip,
-        { backgroundColor: pressed ? theme.primarySurface : theme.canvas, borderColor: theme.border },
+        { backgroundColor: pressed ? theme.brandSubtle : theme.canvas, borderColor: theme.border },
       ]}>
       <ThemedText style={styles.chipText}>{label}</ThemedText>
     </Pressable>

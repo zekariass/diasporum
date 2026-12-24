@@ -65,8 +65,8 @@ export function PlanCard({
             style={[
               styles.option,
               {
-                borderColor: isSel ? theme.primary : theme.border,
-                backgroundColor: isSel ? theme.primarySurface : "transparent",
+                borderColor: isSel ? theme.brand : theme.border,
+                backgroundColor: isSel ? theme.brandSubtle : "transparent",
               },
             ]}
           >

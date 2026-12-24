@@ -4,7 +4,8 @@
  */
 
 import React from 'react';
-import { Image, Pressable, StyleSheet, View } from 'react-native';
+import { Image } from "expo-image";
+import { Pressable, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 
@@ -19,6 +20,7 @@ import { timeAgo } from '@/features/feed/utils/time-ago';
 import { marketplaceKindOf, MARKETPLACE_KIND_META } from '../utils/conversation-section';
 import { SourceChip } from './source-chip';
 import type { ConversationView, ParticipantView } from '../types/messaging-types';
+import { useNow } from "@/hooks/use-now";
 
 /**
  * Inbox avatar: the participant's public image when available — a business
@@ -34,11 +36,11 @@ export function ParticipantAvatar({ participant }: { participant: ParticipantVie
   }
   const initial = (displayName || '?').trim().charAt(0).toUpperCase();
   return (
-    <View style={[styles.avatar, { backgroundColor: business ? theme.primarySurface : theme.backgroundElement }]}>
+    <View style={[styles.avatar, { backgroundColor: business ? theme.brandSubtle : theme.backgroundElement }]}>
       {avatarUrl ? (
-        <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
+        <Image transition={150} source={{ uri: avatarUrl }} style={styles.avatarImage} />
       ) : business ? (
-        <Ionicons name="storefront-outline" size={22} color={theme.primary} />
+        <Ionicons name="storefront-outline" size={22} color={theme.brand} />
       ) : (
         <ThemedText style={[styles.avatarText, { color: theme.textSecondary }]}>{initial}</ThemedText>
       )}
@@ -50,7 +52,7 @@ export function ParticipantAvatar({ participant }: { participant: ParticipantVie
 export function VerifiedBadge() {
   const theme = useTheme();
   return (
-    <Ionicons name="checkmark-circle" size={14} color={theme.primary}
+    <Ionicons name="checkmark-circle" size={14} color={theme.brand}
       accessibilityLabel="Verified business" />
   );
 }
@@ -73,6 +75,7 @@ export function conversationLabel(item: ConversationView, preview: string): stri
 
 export function ConversationRow({ item }: { item: ConversationView }) {
   const theme = useTheme();
+  const now = useNow();
   const pending = item.status === 'REQUESTED';
   const preview = pending
     ? item.pendingRequestDirection === 'OUTGOING' ? 'Request sent' : 'Message request'
@@ -104,9 +107,9 @@ export function ConversationRow({ item }: { item: ConversationView }) {
               <Ionicons name="notifications-off-outline" size={13} color={theme.textSecondary}
                 accessibilityLabel="Muted" />
             ) : null}
-            <ThemedText style={[styles.rowTime, unread && { color: theme.primary }]}
+            <ThemedText style={[styles.rowTime, unread && { color: theme.brand }]}
               themeColor={unread ? undefined : 'textSecondary'}>
-              {timeAgo(when)}
+              {timeAgo(when, now)}
             </ThemedText>
           </View>
         </View>

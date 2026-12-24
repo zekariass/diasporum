@@ -3,7 +3,7 @@
  * public response editor for reviews the seller hasn't answered yet.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, TextInput, View } from "react-native";
+import { Pressable, TextInput, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -21,6 +21,7 @@ import { createShopApi } from "../services/shop-api";
 import { ShopEmpty, StatusPill } from "../components/shop-ui";
 import { ReviewPhotos } from "../components/review-list";
 import type { Review } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 export default function SellerReviewsScreen() {
   const { shopId } = useLocalSearchParams<{ shopId: string }>();
@@ -53,7 +54,7 @@ export default function SellerReviewsScreen() {
       setError(null);
     } catch (cause) {
       const message = ApiError.isApiError(cause) ? cause.userMessage : "Could not load reviews.";
-      if (nextCursor) Alert.alert("Reviews", message);
+      if (nextCursor) appAlert("Reviews", message);
       else {
         setError(message);
         setReviews([]);
@@ -77,7 +78,7 @@ export default function SellerReviewsScreen() {
       setReplyTo(null);
       setReply("");
     } catch (cause) {
-      Alert.alert("Could not respond", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+      appAlert("Could not respond", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
     } finally {
       setSaving(false);
     }
@@ -122,7 +123,7 @@ export default function SellerReviewsScreen() {
                   {r.createdAt.slice(0, 10)}
                 </ThemedText>
                 {r.sellerResponse ? (
-                  <View style={{ borderLeftWidth: 3, borderLeftColor: theme.primary,
+                  <View style={{ borderLeftWidth: 3, borderLeftColor: theme.brand,
                     paddingLeft: 10, gap: 2 }}>
                     <ThemedText type="smallBold" style={{ color: theme.textSecondary }}>
                       Your response
@@ -150,8 +151,8 @@ export default function SellerReviewsScreen() {
                 ) : (
                   <Pressable onPress={() => { setReplyTo(r.id); setReply(""); }}
                     style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                    <Ionicons name="chatbox-outline" size={15} color={theme.primary} />
-                    <ThemedText type="small" style={{ color: theme.primary }}>Respond</ThemedText>
+                    <Ionicons name="chatbox-outline" size={15} color={theme.brand} />
+                    <ThemedText type="small" style={{ color: theme.brand }}>Respond</ThemedText>
                   </Pressable>
                 )}
               </View>

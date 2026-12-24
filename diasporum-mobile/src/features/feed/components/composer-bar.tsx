@@ -15,11 +15,13 @@ import { Avatar } from "./avatar";
 interface Props {
   displayName?: string | null;
   avatarMediaId?: string | null;
+  /** The signed-in user, so the avatar colour matches their posts. */
+  userId?: string | null;
   /** Replaces the default "open the composer" (a community page switches community first). */
   onPress?: () => void;
 }
 
-export function ComposerBar({ displayName, avatarMediaId, onPress }: Props) {
+export function ComposerBar({ displayName, avatarMediaId, userId, onPress }: Props) {
   const theme = useTheme();
   const router = useRouter();
   const first = displayName?.trim().split(/\s+/)[0];
@@ -32,7 +34,7 @@ export function ComposerBar({ displayName, avatarMediaId, onPress }: Props) {
       accessibilityRole="button"
       accessibilityLabel="Create a post"
     >
-      <Avatar name={displayName} mediaId={avatarMediaId} size={40} />
+      <Avatar name={displayName} mediaId={avatarMediaId} userId={userId} size={40} />
       <View style={styles.copy}>
         <ThemedText style={TextStyles.body} themeColor="textMuted" numberOfLines={1}>
           {prompt}

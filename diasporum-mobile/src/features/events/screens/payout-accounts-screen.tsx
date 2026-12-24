@@ -11,7 +11,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams } from "expo-router";
@@ -56,6 +56,7 @@ import {
   verificationTone,
   type PayoutAccountDraft,
 } from "../utils/payout-accounts";
+import { appAlert } from "@/shared/components/alert-host";
 
 export default function PayoutAccountsScreen() {
   
@@ -89,7 +90,7 @@ export default function PayoutAccountsScreen() {
   }, [load]);
 
   const remove = (a: PayoutAccount) =>
-    Alert.alert("Delete payout account?", `${accountSummary(a)}\n\n${DELETE_ACCOUNT_NOTE}`, [
+    appAlert("Delete payout account?", `${accountSummary(a)}\n\n${DELETE_ACCOUNT_NOTE}`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
@@ -99,7 +100,7 @@ export default function PayoutAccountsScreen() {
             await api.remove(a.id);
             setAccounts((prev) => prev.filter((x) => x.id !== a.id));
           } catch (err) {
-            Alert.alert("Couldn't delete", accountErrorMessage(err));
+            appAlert("Couldn't delete", accountErrorMessage(err));
           }
         },
       },
@@ -165,11 +166,11 @@ export default function PayoutAccountsScreen() {
         }
         renderItem={({ item: a }) => (
           <View style={[styles.card, { borderColor: theme.border }]}>
-            <View style={[styles.icon, { backgroundColor: theme.primarySurface }]}>
+            <View style={[styles.icon, { backgroundColor: theme.brandSubtle }]}>
               <Ionicons
                 name={a.payoutMethod === "MOBILE_MONEY" ? "phone-portrait-outline" : a.payoutMethod === "OTHER" ? "document-text-outline" : "business-outline"}
                 size={20}
-                color={theme.primary}
+                color={theme.brand}
               />
             </View>
             <View style={styles.cardMain}>
@@ -450,7 +451,7 @@ function AddAccountSheet({
                     accessibilityRole="button"
                     accessibilityLabel={hidden ? `Show ${label}` : `Hide ${label}`}
                   >
-                    <ThemedText style={[styles.revealText, { color: theme.primary }]}>
+                    <ThemedText style={[styles.revealText, { color: theme.brand }]}>
                       {hidden ? "Show" : "Hide"}
                     </ThemedText>
                   </Pressable>

@@ -6,7 +6,6 @@
 import React, { useState } from "react";
 import {
   Keyboard,
-  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -22,6 +21,7 @@ import { useTheme } from "@/hooks/use-theme";
 
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { blackAlpha } from '@/constants/theme';
+import { SheetModal } from "@/shared/components/sheet-modal";
 
 const DATE_MONTH_LABELS = [
   "Jan",
@@ -119,7 +119,7 @@ export function DatePickerField({
             borderColor: error
               ? theme.error
               : open
-                ? theme.primary
+                ? theme.brand
                 : theme.border,
             backgroundColor: open ? theme.background : theme.backgroundElement,
             paddingRight: Spacing.three,
@@ -130,7 +130,7 @@ export function DatePickerField({
         <Ionicons
           name="calendar-outline"
           size={19}
-          color={open ? theme.primary : theme.textSecondary}
+          color={open ? theme.brand : theme.textSecondary}
         />
         <ThemedText
           style={[styles.dateValue, !value && { color: theme.textSecondary }]}
@@ -182,7 +182,7 @@ export function DatePickerField({
           {...pickerBounds}
         />
       ) : null}
-      <Modal
+      <SheetModal
         visible={open && Platform.OS !== "android"}
         transparent
         animationType="slide"
@@ -259,7 +259,7 @@ export function DatePickerField({
             </View>
           </View>
         </View>
-      </Modal>
+      </SheetModal>
     </View>
   );
 }

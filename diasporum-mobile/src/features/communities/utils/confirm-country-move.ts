@@ -2,11 +2,12 @@
  * Asks before a country change moves the home community. The server decides what
  * moves and when; this only explains it and collects a yes.
  */
-import { Alert } from "react-native";
+
 
 import type { ApiClient } from "@/core/api/api-client";
 import { createCommunityApi } from "../services/community-api";
 import type { HomeMovePreview } from "../types/community-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 function dayAndMonth(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "long" });
@@ -35,14 +36,14 @@ export async function confirmCountryMove(
     const when = move.nextChangeAllowedAt
       ? ` You can change it again on ${dayAndMonth(move.nextChangeAllowedAt)}.`
       : "";
-    Alert.alert(
+    appAlert(
       "You can\u2019t move your home yet",
       `Your home community can change once every ${move.cooldownDays} days.${when} Contact support if you picked the wrong country.`,
     );
     return false;
   }
   return new Promise((resolve) => {
-    Alert.alert(
+    appAlert(
       "Move your home community?",
       moveMessage(move),
       [

@@ -5,10 +5,9 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { AccentColors, whiteAlpha, blackAlpha, StaticColors, type ThemeTokens } from '@/constants/theme';
+import { blackAlpha, StaticColors, type ThemeTokens } from '@/constants/theme';
 import {
   FlatList,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,14 +17,15 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { NavBackCluster } from "@/core/navigation/nav-drawer-button";
 import { safeBackOrHome } from "@/core/navigation/safe-back";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import {
+  SectionTabButton,
+  useSectionTabsStyle,
+} from "@/shared/components/section-tabs";
 import { FormInput } from "@/shared/components/form-input";
 import { KeyboardAvoiding } from "@/shared/components/keyboard-aware-scroll-view";
 import {
@@ -34,7 +34,6 @@ import {
 } from "@/shared/components/option-sheet";
 import { matchmakingError } from "../services/matchmaking-errors";
 import { useTheme } from "@/hooks/use-theme";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useSession } from "@/core/session/session-provider";
 import { createMessagingApi } from "@/features/messaging/services/messaging-api";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
@@ -43,6 +42,7 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import type { Choice } from "../types/matchmaking-options";
 import type { ReferenceOption } from "../types/matchmaking-types";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
+import { SheetModal } from "@/shared/components/sheet-modal";
 
 export function ScreenHeader({
   title,
@@ -182,23 +182,23 @@ export function PillTabBar({
               variant === "stacked" ? styles.tabStack : styles.tabPill,
               variant === "pills" && {
                 backgroundColor: selected
-                  ? theme.primarySurface
+                  ? theme.brandSubtle
                   : theme.backgroundElement,
-                borderColor: selected ? theme.primary : theme.border,
+                borderColor: selected ? theme.brand : theme.border,
               },
               variant === "stacked" && {
-                borderBottomColor: selected ? theme.primary : "transparent",
+                borderBottomColor: selected ? theme.brand : "transparent",
               },
             ]}
           >
             <Ionicons
               name={tab.icon}
               size={variant === "stacked" ? 20 : 15}
-              color={selected ? theme.primary : theme.textSecondary}
+              color={selected ? theme.brand : theme.textSecondary}
             />
             <ThemedText
               style={{
-                color: selected ? theme.primary : theme.textSecondary,
+                color: selected ? theme.brand : theme.textSecondary,
                 fontWeight: selected ? "800" : "600",
                 fontSize: variant === "stacked" ? 12 : 13,
               }}
@@ -244,9 +244,9 @@ export function ListCard({
           ]}
         >
           <View
-            style={[styles.listIcon, { backgroundColor: theme.primarySurface }]}
+            style={[styles.listIcon, { backgroundColor: theme.brandSubtle }]}
           >
-            <Ionicons name={item.icon} size={17} color={theme.primary} />
+            <Ionicons name={item.icon} size={17} color={theme.brand} />
           </View>
           <View style={styles.listCopy}>
             <ThemedText
@@ -386,9 +386,9 @@ export function ChoiceChips({
                 styles.chip,
                 {
                   backgroundColor: active
-                    ? theme.primary
+                    ? theme.brand
                     : theme.backgroundElement,
-                  borderColor: active ? theme.primary : theme.border,
+                  borderColor: active ? theme.brand : theme.border,
                 },
               ]}
             >
@@ -478,7 +478,7 @@ export function SelectField({
         </ThemedText>
         <Ionicons name="chevron-down" size={15} color={theme.textSecondary} />
       </Pressable>
-      <Modal
+      <SheetModal
         transparent
         visible={open}
         animationType="fade"
@@ -560,13 +560,13 @@ export function SelectField({
                       accessibilityLabel={`${label}: ${item.label}`}
                       style={[
                         styles.option,
-                        active && { backgroundColor: theme.primarySurface },
+                        active && { backgroundColor: theme.brandSubtle },
                       ]}
                     >
                       <ThemedText
                         style={[
                           styles.optionText,
-                          active && { color: theme.primary },
+                          active && { color: theme.brand },
                         ]}
                       >
                         {item.label}
@@ -578,7 +578,7 @@ export function SelectField({
             </Pressable>
           </Pressable>
         </KeyboardAvoiding>
-      </Modal>
+      </SheetModal>
     </View>
   );
 }
@@ -744,7 +744,7 @@ export function SafetySheet({
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
   return (
-    <Modal
+    <SheetModal
       visible={visible}
       transparent
       animationType="slide"
@@ -798,7 +798,7 @@ export function SafetySheet({
           </ScrollView>
         </SafeAreaView>
       </KeyboardAvoiding>
-    </Modal>
+    </SheetModal>
   );
 }
 
@@ -831,7 +831,7 @@ export function ToggleRow({
         value={value}
         onValueChange={onChange}
         disabled={disabled}
-        trackColor={{ false: theme.border, true: theme.primary }}
+        trackColor={{ false: theme.border, true: theme.brand }}
         thumbColor={theme.staticWhite}
         accessibilityLabel={label}
       />
@@ -881,37 +881,10 @@ export function MatchesGlyph({
   );
 }
 
-/** Purple count pill pinned to a tab icon; hidden at 0, capped at 99+. */
-function CountBadge({ count }: { count: number }) {
-  const styles = useThemedStyles(createStyles);
-  const theme = useTheme();
-  if (count <= 0) return null;
-  return (
-    <View style={[styles.countBadge, { backgroundColor: theme.primary }]}>
-      <ThemedText style={styles.badgeText}>
-        {count > 99 ? "99+" : count}
-      </ThemedText>
-    </View>
-  );
-}
-
-/** Red unread pill pinned to the raised center button. */
-function UnreadBadge({ count }: { count: number }) {
-  const styles = useThemedStyles(createStyles);
-  if (count <= 0) return null;
-  return (
-    <View style={styles.unreadBadge}>
-      <ThemedText style={styles.badgeText}>
-        {count > 99 ? "99+" : count}
-      </ThemedText>
-    </View>
-  );
-}
-
 /**
- * Live badge counts for the dating bar — matches and received likes use the
+ * Live badge counts for the dating section tabs — matches and received likes use the
  * first-page totals, unread conversations use the messaging unread endpoint.
- * Realtime match events refresh all three so the bar stays current.
+ * Realtime match events refresh all three so the counts stay current.
  */
 function useDatingBadgeCounts() {
   const api = useMatchmakingApi();
@@ -940,11 +913,12 @@ function useDatingBadgeCounts() {
 }
 
 /**
- * Dating-specific navigation kept separate from the app's primary tab bar:
- * a screen-colored bar with a hairline separator, a top-edge pill indicator
- * on the active tab, and a raised circular Messages button in the center.
+ * Dating sections — Discover · Matches · Messages · Likes · Profile — as the
+ * shared section-tab row under the screen header, with match / unread /
+ * like counts. The app tab bar stays at the bottom (rendered by each dating
+ * screen), so Dating never swaps in a bottom bar of its own.
  */
-export function DatingBottomNavigation({
+export function DatingSectionTabs({
   active = "home",
   onHome,
   onLikes,
@@ -953,56 +927,8 @@ export function DatingBottomNavigation({
   onHome?: () => void;
   onLikes?: () => void;
 }) {
-  const styles = useThemedStyles(createStyles);
-  const theme = useTheme();
-  const scheme = useColorScheme();
-  const insets = useSafeAreaInsets();
   const counts = useDatingBadgeCounts();
-  const inactive = scheme === "dark" ? theme.categoryGeneral : theme.text;
-  const inactiveFill = scheme === "dark" ? theme.borderDefault : AccentColors.mediaBlack;
-  const separator =
-    scheme === "dark" ? whiteAlpha(0.15) : blackAlpha(0.30);
-
-  const glyph = (key: DatingSection, selected: boolean) => {
-    const color = selected ? theme.primary : inactive;
-    switch (key) {
-      case "home":
-        return (
-          <Ionicons
-            name={selected ? "compass" : "compass-outline"}
-            size={24}
-            color={color}
-          />
-        );
-      case "matches":
-        return (
-          <MatchesGlyph
-            active={selected}
-            activeColor={theme.primary}
-            inactiveColor={inactive}
-            inactiveFill={inactiveFill}
-          />
-        );
-      case "likes":
-        return (
-          <Ionicons
-            name={selected ? "heart" : "heart-outline"}
-            size={23}
-            color={color}
-          />
-        );
-      case "profile":
-        return (
-          <Ionicons
-            name={selected ? "person" : "person-outline"}
-            size={23}
-            color={color}
-          />
-        );
-      default:
-        return null;
-    }
-  };
+  const rowStyle = useSectionTabsStyle();
 
   const items: {
     key: DatingSection;
@@ -1024,6 +950,7 @@ export function DatingBottomNavigation({
     {
       key: "messages",
       label: "Messages",
+      badge: counts.unread,
       onPress: () => router.replace("/(app)/matchmaking/messages" as never),
     },
     {
@@ -1043,103 +970,39 @@ export function DatingBottomNavigation({
 
   return (
     <View
-      style={[
-        styles.datingNav,
-        {
-          backgroundColor: theme.background,
-          paddingBottom: Math.max(insets.bottom, 10),
-        },
-      ]}
+      style={rowStyle}
       accessibilityRole="tablist"
       accessibilityLabel="Dating navigation"
     >
-      <View
-        style={[styles.datingNavSeparator, { backgroundColor: separator }]}
-      />
-      <View style={styles.datingNavBar}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={datingTabStyles.scroll}
+      >
         {items.map((item) => {
-          const selected = active === item.key;
-          if (item.key === "messages") {
-            return (
-              <View key={item.key} style={styles.datingNavCenterCell}>
-                <Pressable
-                  onPress={item.onPress}
-                  accessibilityRole="tab"
-                  accessibilityLabel="Dating messages"
-                  accessibilityState={{ selected }}
-                  style={({ pressed }) => [
-                    styles.datingNavCenterWrap,
-                    pressed && { opacity: 0.85 },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.datingNavCenterOuter,
-                      {
-                        backgroundColor: theme.background,
-                        borderColor: separator,
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.datingNavCenterCircle,
-                        {
-                          backgroundColor: theme.primary,
-                          shadowColor: theme.primary,
-                        },
-                      ]}
-                    >
-                      <Ionicons name="chatbubbles" size={22} color={StaticColors.white} />
-                      <UnreadBadge count={counts.unread} />
-                    </View>
-                  </View>
-                </Pressable>
-              </View>
-            );
-          }
+          const badge = item.badge ?? 0;
           return (
-            <Pressable
+            <SectionTabButton
               key={item.key}
-              onPress={item.onPress}
-              accessibilityRole="tab"
+              label={item.label}
+              badge={badge}
+              selected={active === item.key}
+              onPress={() => {
+                if (active !== item.key) item.onPress();
+              }}
               accessibilityLabel={`Dating ${item.label.toLowerCase()}`}
-              accessibilityState={{ selected }}
-              style={({ pressed }) => [
-                styles.datingNavItem,
-                pressed && { opacity: 0.75 },
-              ]}
-            >
-              {selected ? (
-                <View
-                  style={[
-                    styles.datingNavIndicator,
-                    { backgroundColor: theme.primary },
-                  ]}
-                />
-              ) : null}
-              <View style={styles.datingNavIconWrap}>
-                {glyph(item.key, selected)}
-                <CountBadge count={item.badge ?? 0} />
-              </View>
-              <ThemedText
-                style={[
-                  styles.datingNavLabel,
-                  {
-                    color: selected ? theme.primary : inactive,
-                    fontWeight: selected ? "700" : "500",
-                  },
-                ]}
-              >
-                {item.label}
-              </ThemedText>
-            </Pressable>
+              accessibilityValue={badge > 0 ? `${badge} new` : undefined}
+            />
           );
         })}
-      </View>
+      </ScrollView>
     </View>
   );
 }
+
+const datingTabStyles = StyleSheet.create({
+  scroll: { gap: Spacing.four, alignItems: "flex-end" },
+});
 
 export function EmptyState({
   title,
@@ -1157,9 +1020,9 @@ export function EmptyState({
   return (
     <View style={styles.empty}>
       <View
-        style={[styles.emptyIcon, { backgroundColor: theme.primarySurface }]}
+        style={[styles.emptyIcon, { backgroundColor: theme.brandSubtle }]}
       >
-        <Ionicons name={icon} size={30} color={theme.primary} />
+        <Ionicons name={icon} size={30} color={theme.brand} />
       </View>
       <ThemedText type="subtitle" style={styles.centerText}>
         {title}
@@ -1249,82 +1112,6 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   toggleRow: { flexDirection: "row", alignItems: "center", gap: Spacing.three },
   toggleCopy: { flex: 1, gap: 3 },
   toggleLabel: { fontSize: 15, fontWeight: "600" },
-  datingNav: { overflow: "visible" },
-  datingNavSeparator: { height: StyleSheet.hairlineWidth },
-  datingNavBar: {
-    height: 64,
-    flexDirection: "row",
-    paddingHorizontal: 4,
-  },
-  datingNavItem: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 3,
-  },
-  datingNavIndicator: {
-    position: "absolute",
-    top: 0,
-    left: "50%",
-    marginLeft: -12,
-    width: 24,
-    height: 2.5,
-    borderBottomLeftRadius: 2,
-    borderBottomRightRadius: 2,
-  },
-  datingNavIconWrap: {
-    height: 26,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  datingNavLabel: { fontSize: 11, lineHeight: 14 },
-  datingNavCenterCell: { width: 62, alignItems: "center" },
-  datingNavCenterWrap: { marginTop: -18 },
-  datingNavCenterOuter: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  datingNavCenterCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowOpacity: 0.55,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 12,
-  },
-  countBadge: {
-    position: "absolute",
-    top: -7,
-    right: -10,
-    minWidth: 17,
-    height: 17,
-    borderRadius: 9,
-    paddingHorizontal: 4,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  badgeText: { color: StaticColors.white, fontSize: 10, fontWeight: "800" },
-  unreadBadge: {
-    position: "absolute",
-    top: -2,
-    right: -2,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
-    paddingHorizontal: 4,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: theme.danger,
-    borderWidth: 1.5,
-    borderColor: StaticColors.white,
-  },
   matchesGlyph: { width: 34, height: 26 },
   matchesHeartBack: { position: "absolute", left: 0, top: 3, opacity: 0.55 },
   matchesHeartFront: { position: "absolute", right: 0, top: 4 },

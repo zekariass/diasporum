@@ -5,7 +5,7 @@
  * still find and buy from the shop.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, View } from "react-native";
+import { ActivityIndicator, Pressable, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
@@ -31,6 +31,7 @@ import {
   type ShopCommunitySelection,
 } from "../utils/shop-communities";
 import type { ShopCommunityView } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 export function ShopCommunitiesEditor({ shopId, api }: { shopId: string; api: ShopApi }) {
   const theme = useTheme();
@@ -64,7 +65,7 @@ export function ShopCommunitiesEditor({ shopId, api }: { shopId: string; api: Sh
     const payload = buildShopCommunitiesPayload(selection);
     const invalid = validateShopCommunities(payload, options);
     if (invalid) {
-      Alert.alert("Communities", shopCommunityValidationMessage(invalid));
+      appAlert("Communities", shopCommunityValidationMessage(invalid));
       return;
     }
     setSaving(true);
@@ -73,7 +74,7 @@ export function ShopCommunitiesEditor({ shopId, api }: { shopId: string; api: Sh
       setCurrent(saved);
       setSelection(initialShopCommunitySelection(saved));
     } catch (cause) {
-      Alert.alert("Could not save communities", shopCommunityErrorMessage(cause));
+      appAlert("Could not save communities", shopCommunityErrorMessage(cause));
     } finally {
       setSaving(false);
     }
@@ -150,7 +151,7 @@ export function ShopCommunitiesEditor({ shopId, api }: { shopId: string; api: Sh
                   disabled={full} accessibilityRole="checkbox" accessibilityState={{ checked: selected, disabled: full }}
                   style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 10, opacity: full ? 0.5 : 1 }}>
                   <Ionicons name={selected ? "checkbox" : "square-outline"} size={20}
-                    color={selected ? theme.primary : theme.textMuted} />
+                    color={selected ? theme.brand : theme.textMuted} />
                   <View style={{ flex: 1 }}>
                     <ThemedText style={{ color: theme.text }} numberOfLines={1}>{option.name}</ThemedText>
                     {!option.member ? (
@@ -165,11 +166,11 @@ export function ShopCommunitiesEditor({ shopId, api }: { shopId: string; api: Sh
                     hitSlop={6}
                     style={{ flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 999,
                       paddingHorizontal: 10, paddingVertical: 4,
-                      backgroundColor: home ? theme.primarySurface : "transparent",
-                      borderWidth: 1, borderColor: home ? theme.primary : theme.border }}>
+                      backgroundColor: home ? theme.brandSubtle : "transparent",
+                      borderWidth: 1, borderColor: home ? theme.brand : theme.border }}>
                     <Ionicons name={home ? "home" : "home-outline"} size={12}
-                      color={home ? theme.primary : theme.textSecondary} />
-                    <ThemedText type="small" style={{ color: home ? theme.primary : theme.textSecondary }}>
+                      color={home ? theme.brand : theme.textSecondary} />
+                    <ThemedText type="small" style={{ color: home ? theme.brand : theme.textSecondary }}>
                       {home ? "Home" : "Set home"}
                     </ThemedText>
                   </Pressable>

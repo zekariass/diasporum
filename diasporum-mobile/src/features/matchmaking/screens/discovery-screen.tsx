@@ -25,7 +25,7 @@ import { DiscoveryHeader } from "../components/discovery-header";
 import { DiscoveryPickers } from "../components/discovery-pickers";
 import { MatchOverlay } from "../components/match-overlay";
 import {
-  DatingBottomNavigation,
+  DatingSectionTabs,
   EmptyState,
   REPORT_REASONS,
 } from "../components/matchmaking-ui";
@@ -40,6 +40,7 @@ import type {
   SwipeResult,
 } from "../types/matchmaking-types";
 import { takeDecisions } from "../utils/profile-decisions";
+import { AppTabBar } from "@/core/navigation/app-tab-bar";
 
 const profileId = (profile: PublicMatchmakingProfile) => profile.userId;
 
@@ -271,6 +272,11 @@ export default function DiscoveryScreen() {
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top"]}>
         <DiscoveryHeader title={tab === "discover" ? "Dating" : "Likes"} />
+        <DatingSectionTabs
+          active={tab === "discover" ? "home" : "likes"}
+          onHome={() => selectTab("discover")}
+          onLikes={() => selectTab("received")}
+        />
         {tab === "discover" ? (
           <DiscoveryPickers filter={filter} />
         ) : (
@@ -357,12 +363,8 @@ export default function DiscoveryScreen() {
           )}
         </View>
 
-        <DatingBottomNavigation
-          active={tab === "discover" ? "home" : "likes"}
-          onHome={() => selectTab("discover")}
-          onLikes={() => selectTab("received")}
-        />
       </SafeAreaView>
+      <AppTabBar active="discover" />
 
       <ActionSheet
         visible={menuOpen}

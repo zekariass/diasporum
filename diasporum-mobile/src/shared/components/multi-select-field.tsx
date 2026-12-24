@@ -7,7 +7,6 @@ import React, { useMemo, useState } from "react";
 import {
   Keyboard,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -25,6 +24,7 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { SearchableList } from "./searchable-list";
 import type { SelectOption } from "./select-field";
 import { blackAlpha } from '@/constants/theme';
+import { SheetModal } from "@/shared/components/sheet-modal";
 
 export function MultiSelectField({
   label,
@@ -120,10 +120,10 @@ export function MultiSelectField({
         </ThemedText>
         {selectedOptions.length ? (
           <View
-            style={[styles.countBadge, { backgroundColor: theme.primarySurface }]}
+            style={[styles.countBadge, { backgroundColor: theme.brandSubtle }]}
           >
             <ThemedText
-              style={[styles.countText, { color: theme.primary }]}
+              style={[styles.countText, { color: theme.brand }]}
             >
               {selectedOptions.length}
             </ThemedText>
@@ -155,24 +155,24 @@ export function MultiSelectField({
               style={({ pressed }) => [
                 styles.chip,
                 {
-                  borderColor: theme.primary,
-                  backgroundColor: theme.primarySurface,
+                  borderColor: theme.brand,
+                  backgroundColor: theme.brandSubtle,
                 },
                 pressed && { opacity: 0.75 },
               ]}
             >
               <ThemedText
-                style={[styles.chipText, { color: theme.primary }]}
+                style={[styles.chipText, { color: theme.brand }]}
                 numberOfLines={1}
               >
                 {option.label}
               </ThemedText>
-              <Ionicons name="close" size={14} color={theme.primary} />
+              <Ionicons name="close" size={14} color={theme.brand} />
             </Pressable>
           ))}
         </View>
       ) : null}
-      <Modal
+      <SheetModal
         visible={open}
         transparent
         animationType="slide"
@@ -251,7 +251,7 @@ export function MultiSelectField({
             </View>
           </View>
         </KeyboardAvoidingView>
-      </Modal>
+      </SheetModal>
     </View>
   );
 }

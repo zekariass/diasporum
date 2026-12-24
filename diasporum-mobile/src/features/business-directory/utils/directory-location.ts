@@ -45,15 +45,16 @@ export async function getDeviceLocation(digits = 5): Promise<DeviceLocationResul
 }
 
 /**
- * Ambient fix for distance labels: never re-prompts after a denial. Uses the
- * OS-cached position when permission is already granted, falls back to the
- * interactive request only while permission is undetermined.
+ * Ambient fix for distance labels: never prompts. Uses the OS-cached position
+ * when permission is already granted; otherwise returns without a fix, so the
+ * system dialog only appears after the member asks for something location-based
+ * (Near me, sort by distance) and the reason is obvious.
  */
 export async function getDeviceLocationQuietly(digits = 5): Promise<DeviceLocationResult> {
   try {
     const status = await Location.getForegroundPermissionsAsync();
     if (status.status === "denied") return { ok: false, reason: "denied" };
-    if (!status.granted) return getDeviceLocation(digits);
+    if (!status.granted) return { ok: false, reason: "unavailable" };
     const cached = await Location.getLastKnownPositionAsync();
     const position =
       cached ??

@@ -120,7 +120,7 @@ function MemberChip({
             styles.followBtn,
             followed
               ? { backgroundColor: "transparent", borderColor: theme.border }
-              : { backgroundColor: theme.primarySurface, borderColor: theme.primarySurface },
+              : { backgroundColor: theme.brandSubtle, borderColor: theme.brandSubtle },
             pressed && styles.pressed,
           ]}
           accessibilityRole="button"
@@ -128,18 +128,18 @@ function MemberChip({
           testID={`pulse-follow-${profile.id}`}
         >
           {busy ? (
-            <ActivityIndicator size="small" color={theme.primary} />
+            <ActivityIndicator size="small" color={theme.brand} />
           ) : (
             <>
               <Ionicons
                 name={followed ? "checkmark" : "person-add-outline"}
                 size={14}
-                color={followed ? theme.textSecondary : theme.primary}
+                color={followed ? theme.textSecondary : theme.brand}
               />
               <ThemedText
                 style={[
                   styles.followLabel,
-                  { color: followed ? theme.textSecondary : theme.primary },
+                  { color: followed ? theme.textSecondary : theme.brand },
                 ]}
               >
                 {label}
@@ -176,8 +176,8 @@ export function PulseCard({
       testID="pulse-card"
     >
       <View style={styles.header}>
-        <View style={[styles.headerIcon, { backgroundColor: theme.primarySurface }]}>
-          <Ionicons name="people" size={22} color={theme.primary} />
+        <View style={[styles.headerIcon, { backgroundColor: theme.brandSubtle }]}>
+          <Ionicons name="people" size={22} color={theme.brand} />
         </View>
         <View style={styles.headerCopy}>
           <ThemedText style={styles.headerTitle}>Community Pulse</ThemedText>
@@ -196,9 +196,9 @@ export function PulseCard({
             testID="pulse-refresh"
           >
             {refreshing ? (
-              <ActivityIndicator size="small" color={theme.primary} />
+              <ActivityIndicator size="small" color={theme.brand} />
             ) : (
-              <Ionicons name="refresh" size={20} color={theme.primary} />
+              <Ionicons name="refresh" size={20} color={theme.brand} />
             )}
           </Pressable>
         ) : null}
@@ -226,11 +226,11 @@ export function PulseCard({
           testID="pulse-discover"
         >
           <View
-            style={[styles.discoverIcon, { backgroundColor: theme.primarySurface }]}
+            style={[styles.discoverIcon, { backgroundColor: theme.brandSubtle }]}
           >
-            <Ionicons name="arrow-forward" size={22} color={theme.primary} />
+            <Ionicons name="arrow-forward" size={22} color={theme.brand} />
           </View>
-          <ThemedText style={[styles.discoverLabel, { color: theme.primary }]}>
+          <ThemedText style={[styles.discoverLabel, { color: theme.brand }]}>
             Discover
           </ThemedText>
         </Pressable>

@@ -6,7 +6,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Linking,
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -57,6 +56,9 @@ import {
 import { usePostTranslation } from "../hooks/use-post-translation";
 import { consumePostDetailSeed } from "../utils/post-detail-seed";
 import { publishFeedUpdate } from "../utils/feed-updates";
+import { appAlert } from "@/shared/components/alert-host";
+import { useNow } from "@/hooks/use-now";
+import { CategoryBadge, showsCategoryBadge } from "@/shared/components/social/category-badge";
 
 
 export default function PostDetailScreen({
@@ -71,6 +73,7 @@ export default function PostDetailScreen({
   onCommentCountChange?: (id: string, count: number) => void;
 } = {}) {
   const styles = useThemedStyles(createStyles);
+  const now = useNow();
   const params = useLocalSearchParams<{ id: string }>();
   const id = postId ?? params.id;
   const theme = useTheme();
@@ -83,6 +86,7 @@ export default function PostDetailScreen({
   const [seed] = useState(() => consumePostDetailSeed(id));
   const [post, setPost] = useState<PostRow | null>(seed?.post ?? null);
   const [tags, setTags] = useState<string[]>(seed?.tags ?? []);
+  const [categoryName, setCategoryName] = useState<string | null>(seed?.categoryName ?? null);
   const [media, setMedia] = useState<MediaAttachment[]>(seed?.media ?? []);
   const [poll, setPoll] = useState<Poll | null>(seed?.poll ?? null);
   const [comments, setComments] = useState<CommentRow[]>([]);
@@ -150,6 +154,7 @@ export default function PostDetailScreen({
         p.post.postType === "POLL" ? await feedApi.getPoll(id) : null;
       setPost(p.post);
       setTags(p.tags);
+      setCategoryName(p.categoryName ?? null);
       setMedia(p.media);
       setPoll(loadedPoll);
       setComments(c.items);
@@ -339,7 +344,7 @@ export default function PostDetailScreen({
   };
 
   const confirmDeleteComment = (c: CommentRow) =>
-    Alert.alert("Delete comment?", "This can't be undone.", [
+    appAlert("Delete comment?", "This can't be undone.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
@@ -532,7 +537,7 @@ export default function PostDetailScreen({
                         themeColor="textSecondary"
                       >
                         {author?.username ? `@${author.username} · ` : ""}
-                        {timeAgo(post.publishedAt)}
+                        {timeAgo(post.publishedAt, now)}
                       </ThemedText>
                       {post.sponsored ? (
                         <ThemedText
@@ -544,6 +549,12 @@ export default function PostDetailScreen({
                       ) : null}
                     </View>
                   </Pressable>
+                  {/* Same category badge as the feed card. */}
+                  {showsCategoryBadge(categoryName) ? (
+                    <View style={styles.categoryRow}>
+                      <CategoryBadge name={categoryName} />
+                    </View>
+                  ) : null}
                   {tx.shownTitle ? (
                     <ThemedText style={styles.postTitle}>
                       {tx.shownTitle}
@@ -588,22 +599,22 @@ export default function PostDetailScreen({
                       }
                       accessibilityRole="button"
                       accessibilityLabel={post.ctaLabel}
-                      style={[styles.ctaButton, { borderColor: theme.primary }]}
+                      style={[styles.ctaButton, { borderColor: theme.brand }]}
                     >
                       <ThemedText
-                        style={[styles.ctaButtonText, { color: theme.primary }]}
+                        style={[styles.ctaButtonText, { color: theme.brand }]}
                       >
                         {post.ctaLabel}
                       </ThemedText>
                       <Ionicons
                         name="open-outline"
                         size={14}
-                        color={theme.primary}
+                        color={theme.brand}
                       />
                     </Pressable>
                   ) : null}
 
-                  {/* Action row — like · reply · share · save */}
+                  {/* Action row — like · reply · share · translate, save on the right (as in the feed) */}
                   <View
                     style={[styles.actions, { borderTopColor: theme.border }]}
                   >
@@ -670,25 +681,6 @@ export default function PostDetailScreen({
                         </ThemedText>
                       ) : null}
                     </Pressable>
-                    <View style={styles.actionSpacer} />
-                    <Pressable
-                      onPress={() => void toggleSave()}
-                      style={({ pressed }) => [
-                        styles.action,
-                        pressed && styles.actionPressed,
-                      ]}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel={saved ? "Unsave post" : "Save post"}
-                    >
-                      <Ionicons
-                        name={saved ? "bookmark" : "bookmark-outline"}
-                        size={21}
-                        color={
-                          saved ? theme.brand : theme.textSecondary
-                        }
-                      />
-                    </Pressable>
                     {post.body && !poll ? (
                       // Ghost icon, same as the feed card.
                       <>
@@ -705,6 +697,26 @@ export default function PostDetailScreen({
                         </Pressable>
                       </>
                     ) : null}
+                    {/* Save — pinned to the right edge, as on the feed card. */}
+                    <Pressable
+                      onPress={() => void toggleSave()}
+                      style={({ pressed }) => [
+                        styles.action,
+                        styles.saveAction,
+                        pressed && styles.actionPressed,
+                      ]}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={saved ? "Unsave post" : "Save post"}
+                    >
+                      <Ionicons
+                        name={saved ? "bookmark" : "bookmark-outline"}
+                        size={21}
+                        color={
+                          saved ? theme.brand : theme.textSecondary
+                        }
+                      />
+                    </Pressable>
                   </View>
 
                   {comments.length > 0 && (
@@ -932,6 +944,7 @@ function CommentItem({
   theme: ReturnType<typeof useTheme>;
 }) {
   const styles = useThemedStyles(createStyles);
+  const now = useNow();
   return (
     <View
       style={[
@@ -971,7 +984,7 @@ function CommentItem({
             {authorName}
           </ThemedText>
           <ThemedText style={styles.commentMeta} themeColor="textSecondary">
-            {timeAgo(comment.createdAt)}
+            {timeAgo(comment.createdAt, now)}
           </ThemedText>
         </View>
         <ThemedText style={styles.commentText}>{comment.body}</ThemedText>
@@ -1073,9 +1086,12 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
   // Same adaptive-gap pattern as the feed card: spacers shrink before the
   // actions do as counts widen.
   actionSpacer: { width: 16, flexShrink: 1 },
+  saveAction: { marginLeft: "auto" },
+  categoryRow: { flexDirection: "row", marginTop: Spacing.two, marginBottom: Spacing.two },
   action: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 28, flexShrink: 0 },
   actionPressed: { opacity: 0.55 },
-  moreBtn: { padding: 4 },
+  // Pinned to the trailing edge, where the feed card keeps its "…".
+  moreBtn: { padding: 4, marginLeft: "auto" },
   menuBackdrop: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   menu: {
     position: "absolute",

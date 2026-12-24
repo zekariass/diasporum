@@ -27,7 +27,6 @@ import {
   isCommunityModuleEnabled,
 } from "@/core/session/community-capabilities";
 import { NavigationDrawerProvider } from "@/core/navigation/drawer-context";
-import { DrawerEdgeGestures } from "@/core/navigation/drawer-edge-gestures";
 import { AppDrawers } from "@/core/navigation/app-drawers";
 import { ActivityProvider } from "@/features/notifications/hooks/use-activity";
 import { ToastProvider } from "@/shared/components/social/toast";
@@ -82,9 +81,9 @@ export default function AppLayout() {
     <ActivityProvider>
       <ToastProvider>
         <NavigationDrawerProvider>
-          <DrawerEdgeGestures>
-            <Stack screenOptions={{ headerShown: false }} />
-          </DrawerEdgeGestures>
+          {/* Drawers open from header buttons only: screen-edge swipes are
+              the system Back gesture on Android and on pushed iOS screens. */}
+          <Stack screenOptions={{ headerShown: false }} />
           <AppDrawers />
         </NavigationDrawerProvider>
       </ToastProvider>

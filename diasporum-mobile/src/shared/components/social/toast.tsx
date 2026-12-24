@@ -130,7 +130,7 @@ function ToastView({ toast, onHide }: { toast: ToastState; onHide: () => void })
             accessibilityRole="button"
             accessibilityLabel={toast.actionLabel}
           >
-            <ThemedText style={[TextStyles.button, { color: theme.primary }]}>
+            <ThemedText style={[TextStyles.button, { color: theme.brand }]}>
               {toast.actionLabel}
             </ThemedText>
           </Pressable>

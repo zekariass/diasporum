@@ -9,7 +9,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
@@ -18,6 +18,7 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useSession } from "@/core/session/session-provider";
 import { isCommunityModuleEnabled } from "@/core/session/community-capabilities";
 import { blackAlpha, StaticColors } from '@/constants/theme';
+import { isReduceMotionOn, motionDuration } from "@/hooks/use-reduce-motion";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -37,7 +38,6 @@ interface Props {
 
 export function CreateSheet({ visible, onClose }: Props) {
   const theme = useTheme();
-  const router = useRouter();
   const insets = useSafeAreaInsets();
   const { session } = useSession();
 
@@ -60,7 +60,7 @@ export function CreateSheet({ visible, onClose }: Props) {
       title: "Event",
       description: "Organize a gathering and sell tickets or collect RSVPs",
       icon: "calendar-outline",
-      color: theme.categoryJobs,
+      color: theme.categoryEvents,
       route: "/(app)/events/create",
     });
   }
@@ -70,7 +70,7 @@ export function CreateSheet({ visible, onClose }: Props) {
       title: "Business profile",
       description: "List a business in the community directory",
       icon: "storefront-outline",
-      color: theme.categoryVehicles,
+      color: theme.categoryShop,
       route: "/(app)/businesses/create",
     });
   }
@@ -96,7 +96,7 @@ export function CreateSheet({ visible, onClose }: Props) {
     Animated.parallel([
       Animated.timing(translateY, {
         toValue: 0,
-        duration: 280,
+        duration: motionDuration(280, isReduceMotionOn()),
         useNativeDriver: true,
       }),
       Animated.timing(opacity, {
@@ -113,7 +113,7 @@ export function CreateSheet({ visible, onClose }: Props) {
     Animated.parallel([
       Animated.timing(translateY, {
         toValue: Dimensions.get("window").height,
-        duration: 220,
+        duration: motionDuration(220, isReduceMotionOn()),
         useNativeDriver: true,
       }),
       Animated.timing(opacity, {

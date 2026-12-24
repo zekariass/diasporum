@@ -100,7 +100,7 @@ export default function MatchDetailScreen() {
       <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
         <ScreenHeader title="Match details" />
         {loading ? (
-          <ActivityIndicator style={styles.loader} color={theme.primary} />
+          <ActivityIndicator style={styles.loader} color={theme.brand} />
         ) : error && !match ? (
           <ErrorState message={error} onRetry={() => {
             setLoading(true);

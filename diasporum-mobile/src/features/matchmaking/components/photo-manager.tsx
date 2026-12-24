@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   StyleSheet,
   View,
@@ -26,6 +25,7 @@ import { matchmakingError } from "../services/matchmaking-errors";
 import { useSession } from "@/core/session/session-provider";
 import { VideoThumbnail } from "./video-thumbnail";
 import { StaticColors, blackAlpha } from '@/constants/theme';
+import { appAlert } from "@/shared/components/alert-host";
 
 const COLUMNS = 3;
 
@@ -125,7 +125,7 @@ export function MatchmakingPhotoManager({
   const remove = (item: MatchmakingProfilePhoto) => {
     const noun = item.kind === "VIDEO" ? "video" : "photo";
     const lastPhoto = item.kind === "PHOTO" && photoCount === 1;
-    Alert.alert(
+    appAlert(
       item.isPrimary ? "Remove your main photo?" : `Remove ${noun}?`,
       lastPhoto
         ? "Without a photo, everyone sees your avatar, including matches you swapped photos with."

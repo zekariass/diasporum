@@ -86,15 +86,15 @@ export default function SellScreen() {
 
   return (
     <ThemedView style={{ flex: 1 }}>
-      <SafeAreaView style={{ flex: 1 }} edges={["top", "left", "right"]}>
+      <SafeAreaView style={{ flex: 1 }} edges={["left", "right"]}>
         {error || !data ? (
           <ErrorState message={error ?? "Could not load your shops."}
             onRetry={() => { setLoading(true); void load(); }} />
         ) : shops.length === 0 ? (
           <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 24, justifyContent: "center", gap: 18 }}
             refreshControl={<RefreshControl refreshing={refreshing}
-              onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.primary} />}>
-            <Ionicons name="storefront-outline" size={56} color={theme.primary} />
+              onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.brand} />}>
+            <Ionicons name="storefront-outline" size={56} color={theme.brand} />
             <ThemedText style={{ color: theme.text, fontSize: 20, fontWeight: "700" }}>Sell on Diasporum</ThemedText>
             <ThemedText style={{ color: theme.textSecondary, lineHeight: 21 }}>
               List items from your diaspora community — clothing, food, crafts and more.
@@ -125,7 +125,7 @@ export default function SellScreen() {
               onPress={() => void startOnboarding()} loading={onboarding}
               disabled={data.onboardingMarkets.length === 0 || !marketId} />
             <Pressable onPress={() => router.push("/(app)/shop/seller/onboarding?type=business" as never)}>
-              <ThemedText style={{ color: theme.primary, textAlign: "center" }}>
+              <ThemedText style={{ color: theme.brand, textAlign: "center" }}>
                 Sell as a business instead
               </ThemedText>
             </Pressable>
@@ -135,7 +135,7 @@ export default function SellScreen() {
             data={shops}
             keyExtractor={(s) => s.id}
             refreshControl={<RefreshControl refreshing={refreshing}
-              onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.primary} />}
+              onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.brand} />}
             contentContainerStyle={{ padding: 16, gap: 12 }}
             ListHeaderComponent={
               <View style={{ gap: 12, marginBottom: 8 }}>
@@ -160,7 +160,7 @@ export default function SellScreen() {
               >
                 <Ionicons
                   name={shop.sellerType === "BUSINESS" ? "briefcase" : "storefront"}
-                  size={30} color={theme.primary}
+                  size={30} color={theme.brand}
                 />
                 <View style={{ flex: 1, gap: 4 }}>
                   <ThemedText type="smallBold" style={{ color: theme.text }}>
@@ -179,10 +179,10 @@ export default function SellScreen() {
             ListFooterComponent={
               <View style={{ alignItems: "center", gap: 10, padding: 10 }}>
                 <Pressable onPress={() => router.push("/(app)/shop/seller/onboarding?type=individual" as never)}>
-                  <ThemedText style={{ color: theme.primary }}>Add another listing shop</ThemedText>
+                  <ThemedText style={{ color: theme.brand }}>Add another listing shop</ThemedText>
                 </Pressable>
                 <Pressable onPress={() => router.push("/(app)/shop/seller/onboarding?type=business" as never)}>
-                  <ThemedText style={{ color: theme.primary }}>Open a business shop</ThemedText>
+                  <ThemedText style={{ color: theme.brand }}>Open a business shop</ThemedText>
                 </Pressable>
               </View>
             }

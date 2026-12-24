@@ -9,8 +9,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
@@ -25,7 +24,6 @@ import { ChoiceChip } from "@/shared/components/social/choice-chip";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
-import { useShopUnread } from "../hooks/use-shop-unread";
 import { ShopEmpty, ShopProductCard, ShopUnavailableState } from "../components/shop-ui";
 import { isShopModuleUnavailable, shopActionErrorMessage } from "../utils/payment-labels";
 import { MarketGate } from "../components/market-picker";
@@ -37,9 +35,7 @@ import { appliedFilters, type AppliedFilterKey } from "../utils/applied-filters"
 import { countryInSentence } from "../utils/country-grammar";
 import { browseEmptyCopy } from "../utils/browse-empty";
 import { ShopRightDrawer } from "../components/shop-filter-drawers";
-import { useNavigationDrawers } from "@/core/navigation/drawer-context";
 import { useFeatureRightDrawer } from "@/core/navigation/feature-right-drawer";
-import { AppTabBar } from "@/core/navigation/app-tab-bar";
 import type { Category, ProductCard } from "../types/shop-types";
 import { SponsoredCard } from "@/features/ads/components/sponsored-card";
 import { sponsoredRowKey, useSponsoredList } from "@/features/ads/hooks/use-sponsored-list";
@@ -85,7 +81,6 @@ export default function BrowseScreen() {
   });
   // Shopping's feature drawer on Browse: category + sort + condition (one
   // draft) + shop menu. shop/_layout supplies the menu-only fallback.
-  const { openRight } = useNavigationDrawers();
   useFeatureRightDrawer(
     <ShopRightDrawer
       discovery={{
@@ -98,17 +93,6 @@ export default function BrowseScreen() {
         },
       }}
     />,
-  );
-  const unread = useShopUnread();
-  const [cartCount, setCartCount] = useState(0);
-  useFocusEffect(
-    useCallback(() => {
-      let live = true;
-      api.cartCount()
-        .then((r) => { if (live) setCartCount(r.count ?? 0); })
-        .catch(() => {});
-      return () => { live = false; };
-    }, [api]),
   );
 
   const [cursor, setCursor] = useState<string | null>(null);
@@ -200,37 +184,8 @@ export default function BrowseScreen() {
 
   return (
     <ThemedView style={styles.root}>
-      <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
-        <View style={styles.topBar}>
-          <ThemedText style={TextStyles.largeTitle} accessibilityRole="header">Shop</ThemedText>
-          <View style={styles.topActions}>
-            <Pressable
-              onPress={() => router.push("/(app)/shop/cart" as never)}
-              accessibilityRole="button"
-              accessibilityLabel={cartCount > 0 ? `Cart, ${cartCount} items` : "Cart"}
-              style={styles.iconBtn}
-            >
-              <Ionicons name="cart-outline" size={22} color={theme.text} />
-              {cartCount > 0 ? (
-                <View style={[styles.badge, { backgroundColor: theme.brand }]}>
-                  <ThemedText style={[TextStyles.badge, { color: theme.textOnBrand }]}>
-                    {cartCount > 99 ? "99+" : cartCount}
-                  </ThemedText>
-                </View>
-              ) : null}
-            </Pressable>
-            <Pressable
-              onPress={openRight}
-              accessibilityRole="button"
-              accessibilityLabel={unread > 0 ? `Filters and shop menu, ${unread} unread messages` : "Filters and shop menu"}
-              style={styles.iconBtn}
-            >
-              <Ionicons name="options-outline" size={22} color={theme.text} />
-              {unread > 0 ? <View style={[styles.dot, { backgroundColor: theme.brand }]} /> : null}
-            </Pressable>
-          </View>
-        </View>
-
+      {/* shop/(tabs)/_layout owns the header, safe area and app tab bar. */}
+      <View style={styles.root}>
         <Pressable
           onPress={() => searchRef.current?.focus()}
           accessible={false}
@@ -304,7 +259,7 @@ export default function BrowseScreen() {
           viewabilityConfig={sponsored.viewabilityConfig}
           contentContainerStyle={styles.list}
           refreshControl={<RefreshControl refreshing={refreshing}
-            onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.primary} />}
+            onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.brand} />}
           onEndReachedThreshold={0.5}
           onEndReached={() => { if (cursor) void load(cursor); }}
           keyboardShouldPersistTaps="handled"
@@ -357,8 +312,7 @@ export default function BrowseScreen() {
           }
         />
         )}
-      </SafeAreaView>
-      <AppTabBar active="discover" />
+      </View>
     </ThemedView>
   );
 }
@@ -384,28 +338,6 @@ function BrowseEmpty({
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  topBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    height: 56,
-    paddingLeft: Spacing.three,
-    paddingRight: Spacing.two,
-  },
-  topActions: { flexDirection: "row", alignItems: "center" },
-  iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  badge: {
-    position: "absolute",
-    top: 4,
-    right: 2,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
-    paddingHorizontal: 3,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  dot: { position: "absolute", top: 10, right: 9, width: 8, height: 8, borderRadius: 4 },
   search: {
     flexDirection: "row",
     alignItems: "center",

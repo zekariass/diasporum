@@ -58,6 +58,8 @@ import { PhotoViewerModal } from "@/shared/components/photo-viewer-modal";
 import { PollCard } from "./poll-card";
 import { IdentityLine } from "@/shared/components/social/identity-line";
 import { CategoryBadge, categoryAccent, showsCategoryBadge } from "@/shared/components/social/category-badge";
+import { haptic } from "@/shared/utils/haptics";
+import { useNow } from "@/hooks/use-now";
 
 const TYPE_LABEL: Record<string, string> = {
   ANNOUNCEMENT: "Announcement",
@@ -447,6 +449,7 @@ export const PostItem = React.memo(function PostItem({
   const [confirmClose, setConfirmClose] = useState(false);
   const theme = useTheme();
   const { apiClient, session } = useSession();
+  const now = useNow();
   const socialApi = React.useMemo(() => createSocialApi(apiClient), [apiClient]);
   const feedApi = React.useMemo(() => createFeedApi(apiClient), [apiClient]);
   const tx = usePostTranslation(item.sourceId, item.body, item.title);
@@ -463,9 +466,15 @@ export const PostItem = React.memo(function PostItem({
       : item.targetMode !== "SINGLE_COMMUNITY"
         ? TARGET_MODE_BADGE[item.targetMode]
         : null;
-  const handle = item.author?.username ?? item.author?.displayName ?? "member";
-  const reacted = !!item.viewerReaction;
   const authorId = item.author?.id ?? null;
+  // The signed-in user's own posts show their current name and photo, so an
+  // edit shows up at once instead of after the list is next refetched.
+  const me = authorId != null && authorId === session?.me?.id ? session?.profile : null;
+  const authorName = me?.displayName ?? item.author?.displayName;
+  const authorUsername = me?.username ?? item.author?.username;
+  const authorMediaId = me ? me.avatarMediaId : item.author?.avatarMediaId;
+  const handle = authorUsername ?? authorName ?? "member";
+  const reacted = !!item.viewerReaction;
   const isOwn = isOwner || (authorId != null && authorId === session?.me.id);
   const [following, setFollowing] = useState<boolean | null>(() =>
     authorId ? (followStates.get(authorId) ?? null) : null,
@@ -559,8 +568,8 @@ export const PostItem = React.memo(function PostItem({
           accessibilityLabel={authorId && !isOwn ? `Open ${handle}'s profile` : undefined}
         >
           <Avatar
-            name={item.author?.displayName ?? item.author?.username}
-            mediaId={item.author?.avatarMediaId}
+            name={authorName ?? authorUsername}
+            mediaId={authorMediaId}
             userId={item.author?.id}
             size={SocialLayout.avatarFeed}
             badgeSlot={!isOwn}
@@ -574,9 +583,9 @@ export const PostItem = React.memo(function PostItem({
       {/* Content column */}
       <View style={styles.body}>
         <IdentityLine
-          displayName={item.author?.displayName}
-          username={item.author?.username}
-          time={timeAgo(item.publishedAt)}
+          displayName={authorName}
+          username={authorUsername}
+          time={timeAgo(item.publishedAt, now)}
           onMore={() => (menuOpen ? closeMenu() : openMenu())}
           moreRef={moreRef}
         />
@@ -590,7 +599,7 @@ export const PostItem = React.memo(function PostItem({
               {
                 backgroundColor: isPoll
                   ? theme.brand
-                  : theme.primarySurface,
+                  : theme.brandSubtle,
               },
             ]}
           >
@@ -598,13 +607,13 @@ export const PostItem = React.memo(function PostItem({
               <Ionicons
                 name={typeIcon}
                 size={13}
-                color={isPoll ? theme.textOnBrand : theme.primary}
+                color={isPoll ? theme.textOnBrand : theme.brand}
               />
             ) : null}
             <ThemedText
               style={[
                 styles.typeLabel,
-                { color: isPoll ? theme.textOnBrand : theme.primary },
+                { color: isPoll ? theme.textOnBrand : theme.brand },
               ]}
             >
               {typeLabel}
@@ -706,12 +715,12 @@ export const PostItem = React.memo(function PostItem({
             onPress={() => Linking.openURL(item.ctaUrl!).catch(() => {})}
             accessibilityRole="button"
             accessibilityLabel={item.ctaLabel}
-            style={[styles.ctaButton, { borderColor: theme.primary }]}
+            style={[styles.ctaButton, { borderColor: theme.brand }]}
           >
-            <ThemedText style={[styles.ctaButtonText, { color: theme.primary }]}>
+            <ThemedText style={[styles.ctaButtonText, { color: theme.brand }]}>
               {item.ctaLabel}
             </ThemedText>
-            <Ionicons name="open-outline" size={14} color={theme.primary} />
+            <Ionicons name="open-outline" size={14} color={theme.brand} />
           </Pressable>
         ) : null}
 
@@ -857,7 +866,11 @@ export const PostItem = React.memo(function PostItem({
           {!isPoll ? (
             <>
               <Pressable
-                onPress={() => onReact?.("LIKE")}
+                onPress={() => {
+                  // A light tap only when liking, not when taking it back.
+                  if (!reacted) haptic.light();
+                  onReact?.("LIKE");
+                }}
                 style={({ pressed }) => [
                   styles.action,
                   pressed && styles.actionPressed,
@@ -944,7 +957,10 @@ export const PostItem = React.memo(function PostItem({
           ) : null}
           {/* Save/Bookmark — pinned to the right edge. */}
           <Pressable
-            onPress={onSave}
+            onPress={() => {
+              haptic.selection();
+              onSave?.();
+            }}
             style={({ pressed }) => [
               styles.action,
               styles.saveAction,

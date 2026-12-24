@@ -4,13 +4,16 @@
  *   right     → the CURRENT FEATURE's registered drawer (filters, sorting,
  *               feature sub-navigation); a no-op where none is registered
  *   community → CommunityDrawer (community switching; reached from the
- *               FeatureDrawer footer and the feed header — never by swipe)
+ *               FeatureDrawer footer and the feed header)
+ *
+ * Drawers open from header buttons only — no screen-edge swipes, which
+ * belong to the system Back gesture.
  *
  * A single nullable `openDrawer` value enforces mutual exclusion — opening one
  * drawer closes any other. Mounted once inside (app)/_layout.
  *
  * Three contexts keep re-renders contained:
- *  - control  (openDrawer + open/close actions) — header buttons, gestures
+ *  - control  (openDrawer + open/close actions) — header buttons
  *  - registry (stable register/clear functions)  — feature registrations
  *  - node     (the registered right-drawer node)  — only RightDrawerHost
  * Re-registering a node on every feature-screen render therefore never

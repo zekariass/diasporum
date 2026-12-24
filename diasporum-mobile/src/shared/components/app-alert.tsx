@@ -15,6 +15,7 @@ import type { ComponentProps } from "react";
 import {
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   View,
 } from "react-native";
@@ -25,6 +26,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { StaticColors } from '@/constants/theme';
+import { t } from "@/core/i18n";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -50,8 +52,13 @@ export interface AppAlertOptions {
 
 interface AppAlertProps extends AppAlertOptions {
   visible: boolean;
-  /** Backdrop tap, hardware back, and every action run through this. */
+  /** Every action runs through this (before the action's own onPress). */
   onDismiss: () => void;
+  /**
+   * Backdrop tap and hardware back. Defaults to `onDismiss`; pass a no-op to
+   * make the alert answerable only through its actions.
+   */
+  onBackdropPress?: () => void;
   testID?: string;
 }
 
@@ -69,7 +76,7 @@ const TONE_COLOR = {
   error: { fg: "error", bg: "errorSurface" },
 } as const;
 
-const DEFAULT_ACTIONS: AppAlertAction[] = [{ label: "OK", style: "primary" }];
+const defaultActions = (): AppAlertAction[] => [{ label: t("common.ok"), style: "primary" }];
 
 export function AppAlert({
   visible,
@@ -77,10 +84,12 @@ export function AppAlert({
   message,
   tone = "info",
   icon,
-  actions = DEFAULT_ACTIONS,
+  actions = defaultActions(),
   onDismiss,
+  onBackdropPress,
   testID,
 }: AppAlertProps) {
+  const backdrop = onBackdropPress ?? onDismiss;
   const theme = useTheme();
   const toneColors = TONE_COLOR[tone];
   return (
@@ -89,14 +98,14 @@ export function AppAlert({
       transparent
       animationType="fade"
       statusBarTranslucent
-      onRequestClose={onDismiss}
+      onRequestClose={backdrop}
     >
       <View style={styles.root} testID={testID}>
         <Pressable
           style={[StyleSheet.absoluteFill, { backgroundColor: theme.scrim }]}
-          onPress={onDismiss}
+          onPress={backdrop}
           accessibilityRole="button"
-          accessibilityLabel="Dismiss alert"
+          accessibilityLabel={t("common.dismissAlert")}
         />
         <View
           accessibilityViewIsModal
@@ -135,15 +144,20 @@ export function AppAlert({
               {message}
             </ThemedText>
           ) : null}
-          <View style={styles.actions}>
-            {actions.map((action) => {
+          {/* Long choice lists scroll inside the card instead of overflowing it. */}
+          <ScrollView
+            style={styles.actionsScroll}
+            contentContainerStyle={styles.actions}
+            bounces={false}
+          >
+            {actions.map((action, index) => {
               const filled =
                 action.style === "destructive" || action.style === "primary";
               const fill =
-                action.style === "destructive" ? theme.error : theme.primary;
+                action.style === "destructive" ? theme.danger : theme.brand;
               return (
                 <Pressable
-                  key={action.label}
+                  key={`${index}:${action.label}`}
                   onPress={() => {
                     onDismiss();
                     action.onPress?.();
@@ -166,7 +180,7 @@ export function AppAlert({
                       filled
                         ? // Text on error/primary fill follows the ActionSheet
                           // confirm rule: white (light) / black (dark).
-                          { color: theme.onPrimary }
+                          { color: theme.textOnBrand }
                         : { color: theme.text },
                     ]}
                   >
@@ -175,7 +189,7 @@ export function AppAlert({
                 </Pressable>
               );
             })}
-          </View>
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -213,6 +227,7 @@ const styles = StyleSheet.create({
   card: {
     width: "100%",
     maxWidth: 360,
+    maxHeight: "90%",
     alignItems: "center",
     borderRadius: BorderRadius.xl,
     borderWidth: StyleSheet.hairlineWidth,
@@ -238,11 +253,8 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginTop: Spacing.one,
   },
-  actions: {
-    alignSelf: "stretch",
-    gap: Spacing.two,
-    marginTop: Spacing.three,
-  },
+  actionsScroll: { alignSelf: "stretch", flexGrow: 0, marginTop: Spacing.three },
+  actions: { gap: Spacing.two },
   action: {
     minHeight: 48,
     borderRadius: 9999,

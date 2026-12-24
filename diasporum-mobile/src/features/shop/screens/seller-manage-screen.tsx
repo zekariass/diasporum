@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -32,6 +32,7 @@ import type {
 import { canManagePricing } from "../utils/seller-permissions";
 import { shopActionErrorMessage } from "../utils/payment-labels";
 import { SellerPayoutPanel } from "../components/seller-payout-panel";
+import { appAlert } from "@/shared/components/alert-host";
 
 const TABS = ["inventory", "shipping", "earnings", "discounts"] as const;
 
@@ -118,7 +119,7 @@ export default function SellerManageScreen() {
       await load();
       return true;
     } catch (cause) {
-      Alert.alert("Payouts", shopActionErrorMessage(cause, "Try again."));
+      appAlert("Payouts", shopActionErrorMessage(cause, "Try again."));
       return false;
     } finally {
       setPayoutBusy(false);

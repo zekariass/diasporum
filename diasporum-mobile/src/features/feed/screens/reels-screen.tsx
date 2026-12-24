@@ -20,7 +20,6 @@ import {
   AppState,
   FlatList,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -60,6 +59,7 @@ import type { FeedItem } from "../types/feed-types";
 import { timeAgo } from "../utils/time-ago";
 
 import { getFeedMediaUrl, refreshFeedMediaUrl } from "../utils/media-cache";
+import { SheetModal } from "@/shared/components/sheet-modal";
 
 const DOUBLE_TAP_MS = 260;
 const TEXT_SHADOW = {
@@ -1160,7 +1160,7 @@ export default function ReelsScreen() {
           </ThemedText>
         </Pressable>
       )}
-      <Modal
+      <SheetModal
         visible={comments !== null}
         transparent
         animationType="slide"
@@ -1188,7 +1188,7 @@ export default function ReelsScreen() {
             )}
           </View>
         </KeyboardAvoidingView>
-      </Modal>
+      </SheetModal>
     </ThemedView>
   );
 }

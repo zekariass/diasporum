@@ -486,7 +486,7 @@ export function ProfileForm({
                 {
                   backgroundColor:
                     index < filledSegments
-                      ? theme.primary
+                      ? theme.brand
                       : theme.backgroundElement,
                 },
               ]}
@@ -499,7 +499,7 @@ export function ProfileForm({
           style={styles.progressLabel}
         >
           Profile completion:{" "}
-          <ThemedText style={{ color: theme.primary, fontWeight: "800" }}>
+          <ThemedText style={{ color: theme.brand, fontWeight: "800" }}>
             {completion}%
           </ThemedText>
         </ThemedText>

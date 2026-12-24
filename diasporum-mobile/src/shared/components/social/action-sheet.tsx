@@ -8,7 +8,6 @@
  */
 import React, { useState } from "react";
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,6 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { IconSize, TextStyles } from "@/shared/theme/text-styles";
+import { SheetModal } from "@/shared/components/sheet-modal";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -128,7 +128,7 @@ export function ActionSheet({
           style={({ pressed }) => [
             styles.confirmBtn,
             {
-              backgroundColor: view.item.destructive ? theme.error : theme.primary,
+              backgroundColor: view.item.destructive ? theme.error : theme.brand,
             },
             pressed && styles.pressed,
           ]}
@@ -137,7 +137,7 @@ export function ActionSheet({
             style={[
               TextStyles.button,
               // Text on the error fill: white (light) / black (dark) – both ≥ 4.5:1.
-              { color: view.item.destructive ? theme.background : theme.onPrimary },
+              { color: view.item.destructive ? theme.background : theme.textOnBrand },
             ]}
           >
             {confirm.confirmLabel}
@@ -209,7 +209,7 @@ export function ActionSheet({
   }
 
   return (
-    <Modal
+    <SheetModal
       visible={visible}
       transparent
       animationType="slide"
@@ -237,7 +237,7 @@ export function ActionSheet({
           {content}
         </View>
       </View>
-    </Modal>
+    </SheetModal>
   );
 }
 

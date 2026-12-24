@@ -47,9 +47,9 @@ export function CommunityChoiceList({
             accessibilityRole="checkbox"
             accessibilityState={{ checked: ticked }}
             accessibilityLabel={c.name}
-            style={[styles.row, { borderColor: ticked ? theme.primary : theme.border }]}
+            style={[styles.row, { borderColor: ticked ? theme.brand : theme.border }]}
           >
-            <View style={[styles.flag, { backgroundColor: theme.primarySurface }]}>
+            <View style={[styles.flag, { backgroundColor: theme.brandSubtle }]}>
               <ThemedText style={styles.flagText}>{flag ?? "🌍"}</ThemedText>
             </View>
             <View style={styles.text}>
@@ -63,7 +63,7 @@ export function CommunityChoiceList({
             <View
               style={[
                 styles.check,
-                ticked ? { backgroundColor: theme.primary } : { borderWidth: 1.5, borderColor: theme.border },
+                ticked ? { backgroundColor: theme.brand } : { borderWidth: 1.5, borderColor: theme.border },
               ]}
             >
               {ticked ? <Ionicons name="checkmark" size={15} color={theme.textOnBrand} /> : null}

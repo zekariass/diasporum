@@ -33,14 +33,14 @@ export function DocumentBubble({ attachment, fetchUrl }: Props) {
     <Pressable onPress={open} style={[styles.card, { backgroundColor: theme.backgroundElement }]} accessibilityRole="button" accessibilityLabel={`Open document`}>
       <View style={styles.icon}>
         {loading
-          ? <ActivityIndicator color={theme.primary} />
+          ? <ActivityIndicator color={theme.brand} />
           : <ThemedText style={styles.emoji}>{name}</ThemedText>}
       </View>
       <View style={styles.meta}>
         <ThemedText style={styles.name} numberOfLines={2}>{attachment.mimeType?.split('/')[1]?.toUpperCase() ?? 'FILE'}</ThemedText>
         {attachment.sizeBytes ? <ThemedText style={styles.size} themeColor="textSecondary">{fmtSize(attachment.sizeBytes)}</ThemedText> : null}
       </View>
-      <Ionicons name="download-outline" size={20} color={theme.primary} />
+      <Ionicons name="download-outline" size={20} color={theme.brand} />
     </Pressable>
   );
 }

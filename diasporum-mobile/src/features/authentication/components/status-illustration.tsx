@@ -16,9 +16,9 @@ export function StatusIllustration({
   tone?: Tone;
 }) {
   const theme = useTheme();
-  const color = tone === 'success' ? theme.success : tone === 'error' ? theme.error : theme.primary;
+  const color = tone === 'success' ? theme.success : tone === 'error' ? theme.error : theme.brand;
   const surface =
-    tone === 'success' ? theme.successSurface : tone === 'error' ? theme.errorSurface : theme.primarySurface;
+    tone === 'success' ? theme.successSurface : tone === 'error' ? theme.errorSurface : theme.brandSubtle;
   return (
     <View style={styles.wrap} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <View style={[styles.ring, { backgroundColor: surface }]}>

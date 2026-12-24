@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
@@ -26,6 +26,7 @@ import {
   type Feedback,
 } from "./directory-ui";
 import { ReportSheet } from "./report-form";
+import { appAlert } from "@/shared/components/alert-host";
 
 type Panel =
   | { kind: "review"; reviewId: string | null }
@@ -189,7 +190,7 @@ export function BusinessReviews({
   };
 
   const confirmDelete = (review: BusinessReview) =>
-    Alert.alert(
+    appAlert(
       "Delete your review?",
       "Your rating will be removed from this business's score. You can write a new review later.",
       [
@@ -247,8 +248,8 @@ export function BusinessReviews({
         ordered.map((review) => (
           <Card key={review.id} tone={review.mine ? "primary" : undefined}>
             <View style={styles.reviewHeader}>
-              <View style={[styles.avatar, { backgroundColor: theme.primarySurface }]}>
-                <ThemedText style={[styles.avatarText, { color: theme.primary }]}>
+              <View style={[styles.avatar, { backgroundColor: theme.brandSubtle }]}>
+                <ThemedText style={[styles.avatarText, { color: theme.brand }]}>
                   {initials(reviewerName(review)) || "?"}
                 </ThemedText>
               </View>
@@ -265,8 +266,8 @@ export function BusinessReviews({
             </View>
             {review.body ? <ThemedText style={styles.body}>{review.body}</ThemedText> : null}
             {review.ownerResponse ? (
-              <View style={[styles.response, { backgroundColor: theme.backgroundElement, borderLeftColor: theme.primary }]}>
-                <ThemedText style={[styles.responseTitle, { color: theme.primary }]}>Response from the business</ThemedText>
+              <View style={[styles.response, { backgroundColor: theme.backgroundElement, borderLeftColor: theme.brand }]}>
+                <ThemedText style={[styles.responseTitle, { color: theme.brand }]}>Response from the business</ThemedText>
                 <ThemedText style={styles.body}>{review.ownerResponse}</ThemedText>
               </View>
             ) : null}
@@ -467,7 +468,7 @@ function TextAction({
     >
       <ThemedText
         type="smallBold"
-        style={{ color: danger ? theme.error : muted ? theme.textSecondary : theme.primary }}
+        style={{ color: danger ? theme.error : muted ? theme.textSecondary : theme.brand }}
       >
         {label}
       </ThemedText>

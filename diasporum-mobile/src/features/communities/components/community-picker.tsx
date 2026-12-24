@@ -209,13 +209,13 @@ export function CommunityPicker(props: CommunityPickerProps) {
         <View
           style={[
             styles.triggerIcon,
-            { backgroundColor: theme.primarySurface },
+            { backgroundColor: theme.brandSubtle },
           ]}
         >
           <Ionicons
             name="people-outline"
             size={16}
-            color={theme.primary}
+            color={theme.brand}
           />
         </View>
         <ThemedText

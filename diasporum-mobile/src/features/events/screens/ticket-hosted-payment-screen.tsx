@@ -135,7 +135,7 @@ export default function TicketHostedPaymentScreen() {
           startInLoadingState
           renderLoading={() => (
             <View style={styles.center}>
-              <ActivityIndicator color={theme.primary} />
+              <ActivityIndicator color={theme.brand} />
             </View>
           )}
           onError={() => setPhase({ kind: "error", message: "The checkout page couldn't be loaded." })}
@@ -157,7 +157,7 @@ export default function TicketHostedPaymentScreen() {
 
       {phase.kind === "confirming" ? (
         <View style={styles.center}>
-          <ActivityIndicator color={theme.primary} />
+          <ActivityIndicator color={theme.brand} />
           <ThemedText style={styles.centerText}>Checking your payment…</ThemedText>
         </View>
       ) : null}

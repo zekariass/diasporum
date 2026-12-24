@@ -6,7 +6,8 @@
  */
 
 import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Image, StyleSheet, View } from "react-native";
+import { Image } from "expo-image";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { useSession } from "@/core/session/session-provider";
@@ -125,10 +126,10 @@ export function EventCover({ eventId, coverMediaId, style }: Props) {
     );
   }
   return (
-    <Image
+    <Image transition={150}
       source={{ uri }}
       style={[styles.image, style]}
-      resizeMode="cover"
+      contentFit="cover"
       accessibilityLabel="Event cover"
       onError={handleError}
     />

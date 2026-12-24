@@ -23,6 +23,7 @@ import { TextStyles } from "@/shared/theme/text-styles";
 import { timeAgo } from "../utils/time-ago";
 import { Avatar } from "./avatar";
 import type { EventSummary } from "../types/feed-types";
+import { useNow } from "@/hooks/use-now";
 
 function isOnline(mode: string): boolean {
   return mode === "ONLINE_VOICE" || mode === "ONLINE_EXTERNAL";
@@ -110,7 +111,7 @@ export const EventCard = React.memo(function EventCard({
   publishedAt: string;
   onPress: () => void;
 }) {
-  
+  const now = useNow();
   const theme = useTheme();
   const online = isOnline(eventSummary.eventMode);
   const participation = participationLabel(eventSummary);
@@ -131,7 +132,7 @@ export const EventCard = React.memo(function EventCard({
       </View>
 
       <View style={styles.body}>
-        <IdentityLine displayName={organizerName} time={timeAgo(publishedAt)} />
+        <IdentityLine displayName={organizerName} time={timeAgo(publishedAt, now)} />
 
         <View style={styles.badgeRow}>
           <CategoryBadge name="Events" />

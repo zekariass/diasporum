@@ -56,7 +56,7 @@ function PayoutRow({ item }: { item: SellerPayoutItem }) {
       {lines.length > 0 ? (
         <Pressable onPress={() => setOpen((v) => !v)} accessibilityRole="button"
           accessibilityLabel={open ? "Hide breakdown" : "Show breakdown"}>
-          <ThemedText type="small" style={{ color: theme.primary }}>
+          <ThemedText type="small" style={{ color: theme.brand }}>
             {open ? "Hide breakdown" : "Show breakdown"}
           </ThemedText>
         </Pressable>

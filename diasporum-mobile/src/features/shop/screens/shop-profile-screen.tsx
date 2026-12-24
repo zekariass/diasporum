@@ -14,6 +14,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
+import { Avatar } from "@/shared/components/social/avatar";
 import { createShopApi } from "../services/shop-api";
 import { useMarket } from "../services/use-market";
 import { countryInSentence } from "../utils/country-grammar";
@@ -46,12 +47,12 @@ function MenuSection({ title, items }: { title: string; items: MenuItem[] }) {
               pressed && { opacity: 0.7 },
             ]}
           >
-            <Ionicons name={item.icon} size={20} color={theme.primary} />
+            <Ionicons name={item.icon} size={20} color={theme.brand} />
             <ThemedText style={[styles.menuLabel, { color: theme.text }]}>
               {item.label}
             </ThemedText>
             {item.badge != null && item.badge > 0 ? (
-              <View style={[styles.badge, { backgroundColor: theme.primary }]}>
+              <View style={[styles.badge, { backgroundColor: theme.brand }]}>
                 <ThemedText style={styles.badgeText}>
                   {item.badge > 99 ? "99+" : item.badge}
                 </ThemedText>
@@ -85,7 +86,6 @@ export default function ShopProfileScreen() {
 
   const displayName = session?.profile?.displayName ?? "Marketplace account";
   const username = session?.profile?.username;
-  const initial = displayName.trim().charAt(0).toUpperCase() || "?";
 
   const shopping: MenuItem[] = [
     { icon: "heart-outline", label: "Favourites", route: "/(app)/shop/wishlist" },
@@ -104,18 +104,19 @@ export default function ShopProfileScreen() {
 
   return (
     <ThemedView style={styles.root}>
-      <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
+      <SafeAreaView style={styles.safeArea} edges={["left", "right"]}>
         <ScrollView contentContainerStyle={styles.content}>
           <Pressable
             onPress={() => router.navigate("/(app)/(tabs)/profile" as never)}
             accessibilityRole="button"
             style={({ pressed }) => [styles.identity, pressed && { opacity: 0.8 }]}
           >
-            <View style={[styles.avatar, { backgroundColor: theme.backgroundElement }]}>
-              <ThemedText style={[styles.avatarText, { color: theme.textSecondary }]}>
-                {initial}
-              </ThemedText>
-            </View>
+            <Avatar
+              name={displayName}
+              mediaId={session?.profile?.avatarMediaId}
+              userId={session?.me?.id}
+              size={56}
+            />
             <View style={styles.identityText}>
               <ThemedText style={[styles.name, { color: theme.text }]} numberOfLines={1}>
                 {displayName}
@@ -142,11 +143,6 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1 },
   content: { padding: 16, gap: 20 },
   identity: { flexDirection: "row", alignItems: "center", gap: 12 },
-  avatar: {
-    width: 56, height: 56, borderRadius: 28,
-    alignItems: "center", justifyContent: "center",
-  },
-  avatarText: { fontSize: 22, fontWeight: "700" },
   identityText: { flex: 1, gap: 2 },
   name: { fontSize: 20, fontWeight: "700" },
   section: { gap: 8 },

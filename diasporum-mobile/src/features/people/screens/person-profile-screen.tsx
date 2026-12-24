@@ -9,7 +9,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Pressable,
   RefreshControl,
@@ -38,6 +37,7 @@ import { displayNameOf, FollowButton } from "../components/person-row";
 import { useAuthorPosts } from "../hooks/use-author-posts";
 import { useRelationships } from "../hooks/use-relationships";
 import { createPeopleApi, type PersonProfile } from "../services/people-api";
+import { appAlert } from "@/shared/components/alert-host";
 
 function Stat({ value, label }: { value: number; label: string }) {
   return (
@@ -126,7 +126,7 @@ export default function PersonProfileScreen() {
         }
         void load();
       } catch (err) {
-        Alert.alert("Something went wrong", ApiError.isApiError(err) ? err.userMessage : "Please try again.");
+        appAlert("Something went wrong", ApiError.isApiError(err) ? err.userMessage : "Please try again.");
       } finally {
         setBlockBusy(false);
       }
@@ -135,7 +135,7 @@ export default function PersonProfileScreen() {
       void run();
       return;
     }
-    Alert.alert(
+    appAlert(
       `Block ${name}?`,
       "They won't be able to follow or message you, and you won't see each other's posts.",
       [

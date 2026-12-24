@@ -41,6 +41,7 @@ import {
   notificationTone,
   toneColors,
 } from "../utils/notification-route";
+import { useNow } from "@/hooks/use-now";
 
 function NotificationRow({
   item,
@@ -55,7 +56,8 @@ function NotificationRow({
 }) {
   const theme = useTheme();
   const tone = toneColors(notificationTone(item.type), theme);
-  const time = timeAgo(item.createdAt);
+  const now = useNow();
+  const time = timeAgo(item.createdAt, now);
   return (
     <Pressable
       onPress={() => onPress(item)}
@@ -217,8 +219,8 @@ export default function NotificationsScreen() {
               accessibilityRole="button"
               accessibilityLabel="Mark all notifications as read"
             >
-              <Ionicons name="checkmark-done" size={18} color={theme.primary} />
-              <ThemedText style={[TextStyles.labelSmall, { color: theme.primary }]}>
+              <Ionicons name="checkmark-done" size={18} color={theme.brand} />
+              <ThemedText style={[TextStyles.labelSmall, { color: theme.brand }]}>
                 Mark all read
               </ThemedText>
             </Pressable>

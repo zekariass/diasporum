@@ -11,9 +11,11 @@ import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import type { ProfileListing } from "../types/profile-content";
+import { useNow } from "@/hooks/use-now";
 
 export function ReplyRow({ reply, onPress }: { reply: FeedReply; onPress?: () => void }) {
   const theme = useTheme();
+  const now = useNow();
   const context = reply.post;
   return (
     <Pressable
@@ -24,7 +26,7 @@ export function ReplyRow({ reply, onPress }: { reply: FeedReply; onPress?: () =>
     >
       <ThemedText style={TextStyles.caption} themeColor="textSecondary">
         {context ? `Replying to ${context.authorName ?? "a member"}` : "The post is no longer available"}
-        {` · ${timeAgo(reply.createdAt)}`}
+        {` · ${timeAgo(reply.createdAt, now)}`}
       </ThemedText>
       <ThemedText style={TextStyles.body}>{reply.body}</ThemedText>
       {context?.excerpt ? (

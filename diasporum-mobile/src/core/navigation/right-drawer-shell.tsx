@@ -27,6 +27,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useNavigationDrawers, useRegisteredRightDrawer } from "./drawer-context";
 import { blackAlpha, StaticColors } from '@/constants/theme';
+import { isReduceMotionOn, motionDuration } from "@/hooks/use-reduce-motion";
 
 const PANEL_WIDTH = 320;
 
@@ -50,11 +51,11 @@ export function RightDrawerShell({
     if (visible) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setMounted(true);
-      Animated.timing(slide, { toValue: 0, duration: 260, useNativeDriver: true }).start();
+      Animated.timing(slide, { toValue: 0, duration: motionDuration(260, isReduceMotionOn()), useNativeDriver: true }).start();
     } else {
       // Unmount only when the exit animation completes — re-opening mid-close
       // interrupts it (finished=false) and must keep the drawer mounted.
-      Animated.timing(slide, { toValue: PANEL_WIDTH, duration: 220, useNativeDriver: true }).start(
+      Animated.timing(slide, { toValue: PANEL_WIDTH, duration: motionDuration(220, isReduceMotionOn()), useNativeDriver: true }).start(
         ({ finished }) => {
           if (finished) setMounted(false);
         },
@@ -119,7 +120,7 @@ export function DrawerHeader({ title, icon }: { title: string; icon?: IconName }
   return (
     <View style={[styles.head, { borderBottomColor: theme.border }]}>
       {icon ? (
-        <View style={[styles.headIcon, { backgroundColor: theme.primarySurface }]}>
+        <View style={[styles.headIcon, { backgroundColor: theme.brandSubtle }]}>
           <Ionicons name={icon} size={18} color={theme.brand} />
         </View>
       ) : null}
@@ -187,7 +188,7 @@ export function DrawerItem({
       accessibilityState={{ selected: active }}
       style={({ pressed }) => [
         styles.item,
-        active && { backgroundColor: theme.primarySurface },
+        active && { backgroundColor: theme.brandSubtle },
         pressed && !active && styles.pressed,
       ]}
     >

@@ -54,7 +54,7 @@ export function WizardHeader({
         <View style={styles.headerSide}>
           {showBrand ? (
             <View style={styles.brand} accessibilityLabel="Diasporum Dating">
-              <Ionicons name="heart" size={18} color={theme.primary} />
+              <Ionicons name="heart" size={18} color={theme.brand} />
               <ThemedText style={styles.brandLabel}>Dating</ThemedText>
             </View>
           ) : (
@@ -69,7 +69,7 @@ export function WizardHeader({
           )}
         </View>
         <View style={styles.stageHeading}>
-          <Ionicons name={icon} size={17} color={theme.primary} />
+          <Ionicons name={icon} size={17} color={theme.brand} />
           <ThemedText style={styles.stageTitle} numberOfLines={1}>{title}</ThemedText>
         </View>
         <ThemedText type="small" themeColor="textSecondary" style={styles.counter}>
@@ -83,7 +83,7 @@ export function WizardHeader({
           <View key={index} style={[
             styles.segment,
             index === step && styles.segmentCurrent,
-            { backgroundColor: index <= step ? theme.primary : theme.backgroundElement },
+            { backgroundColor: index <= step ? theme.brand : theme.backgroundElement },
           ]} />
         ))}
       </View>
@@ -93,7 +93,7 @@ export function WizardHeader({
           accessibilityValue={{ min: 0, max: subTotal, now: subStep + 1 }}>
           {Array.from({ length: subTotal }, (_, index) => (
             <View key={index} style={[styles.subSegment, {
-              backgroundColor: index <= subStep ? theme.primary : theme.backgroundElement,
+              backgroundColor: index <= subStep ? theme.brand : theme.backgroundElement,
             }]} />
           ))}
         </View>
@@ -114,9 +114,9 @@ export function StepQuestion({ icon, title, description }: {
   const theme = useTheme();
   return (
     <View style={styles.question}>
-      <View style={[styles.questionIcon, { backgroundColor: theme.primarySurface }]}
+      <View style={[styles.questionIcon, { backgroundColor: theme.brandSubtle }]}
         accessibilityElementsHidden importantForAccessibility="no">
-        <Ionicons name={icon} size={24} color={theme.primary} />
+        <Ionicons name={icon} size={24} color={theme.brand} />
       </View>
       <ThemedText style={styles.questionTitle}>{title}</ThemedText>
       {description ? (
@@ -158,18 +158,18 @@ export function OptionCard({ icon, label, hint, selected, onPress, accessibility
       style={({ pressed }) => [
         styles.card,
         {
-          backgroundColor: selected ? theme.primarySurface : theme.backgroundElement,
-          borderColor: selected ? theme.primary : theme.border,
+          backgroundColor: selected ? theme.brandSubtle : theme.backgroundElement,
+          borderColor: selected ? theme.brand : theme.border,
         },
         pressed && styles.pressed,
       ]}>
       <View style={[styles.cardIcon, {
-        backgroundColor: selected ? theme.primary : theme.background,
+        backgroundColor: selected ? theme.brand : theme.background,
       }]}>
         <Ionicons name={icon} size={26}
-          color={selected ? StaticColors.white : theme.primary} />
+          color={selected ? StaticColors.white : theme.brand} />
       </View>
-      <ThemedText style={[styles.cardLabel, selected && { color: theme.primary }]}>
+      <ThemedText style={[styles.cardLabel, selected && { color: theme.brand }]}>
         {label}
       </ThemedText>
       {hint ? (
@@ -178,7 +178,7 @@ export function OptionCard({ icon, label, hint, selected, onPress, accessibility
         </ThemedText>
       ) : null}
       {selected ? (
-        <View style={[styles.cardCheck, { backgroundColor: theme.primary }]}>
+        <View style={[styles.cardCheck, { backgroundColor: theme.brand }]}>
           <Ionicons name="checkmark" size={12} color={StaticColors.white} />
         </View>
       ) : null}
@@ -367,21 +367,21 @@ export function OptionRows({ label, options, value, onChange, required = false }
               style={({ pressed }) => [
                 styles.row,
                 {
-                  backgroundColor: active ? theme.primarySurface : theme.backgroundElement,
-                  borderColor: active ? theme.primary : theme.border,
+                  backgroundColor: active ? theme.brandSubtle : theme.backgroundElement,
+                  borderColor: active ? theme.brand : theme.border,
                 },
                 pressed && styles.pressed,
               ]}>
               {option.icon ? (
                 <View style={[styles.rowIcon, {
-                  backgroundColor: active ? theme.primary : theme.background,
+                  backgroundColor: active ? theme.brand : theme.background,
                 }]}>
                   <Ionicons name={option.icon} size={18}
-                    color={active ? StaticColors.white : theme.primary} />
+                    color={active ? StaticColors.white : theme.brand} />
                 </View>
               ) : null}
               <View style={styles.rowCopy}>
-                <ThemedText style={[styles.rowLabel, active && { color: theme.primary }]}>
+                <ThemedText style={[styles.rowLabel, active && { color: theme.brand }]}>
                   {option.label}
                 </ThemedText>
                 {option.hint ? (
@@ -389,7 +389,7 @@ export function OptionRows({ label, options, value, onChange, required = false }
                 ) : null}
               </View>
               {active ? (
-                <Ionicons name="checkmark-circle" size={20} color={theme.primary} />
+                <Ionicons name="checkmark-circle" size={20} color={theme.brand} />
               ) : (
                 <View style={[styles.rowCircle, { borderColor: theme.border }]} />
               )}
@@ -463,14 +463,14 @@ export function OptionChips({ label, options, value, onChange, required = false 
               style={({ pressed }) => [
                 styles.chip,
                 {
-                  backgroundColor: active ? theme.primary : theme.backgroundElement,
-                  borderColor: active ? theme.primary : theme.border,
+                  backgroundColor: active ? theme.brand : theme.backgroundElement,
+                  borderColor: active ? theme.brand : theme.border,
                 },
                 pressed && styles.pressed,
               ]}>
               {option.icon ? (
                 <Ionicons name={option.icon} size={15}
-                  color={active ? StaticColors.white : theme.primary} />
+                  color={active ? StaticColors.white : theme.brand} />
               ) : null}
               <ThemedText style={[styles.chipText, active && styles.chipTextActive]}>
                 {option.label}
@@ -497,9 +497,9 @@ export function ToggleCard({ icon, label, hint, value, onChange, disabled = fals
     <View style={[styles.toggleCard, {
       backgroundColor: theme.backgroundElement, borderColor: theme.border,
     }]}>
-      <View style={[styles.toggleIcon, { backgroundColor: theme.primarySurface }]}
+      <View style={[styles.toggleIcon, { backgroundColor: theme.brandSubtle }]}
         accessibilityElementsHidden importantForAccessibility="no">
-        <Ionicons name={icon} size={18} color={theme.primary} />
+        <Ionicons name={icon} size={18} color={theme.brand} />
       </View>
       <View style={styles.toggleCopy}>
         <ThemedText style={styles.toggleLabel}>{label}</ThemedText>
@@ -508,7 +508,7 @@ export function ToggleCard({ icon, label, hint, value, onChange, disabled = fals
         ) : null}
       </View>
       <Switch value={value} onValueChange={onChange} disabled={disabled}
-        trackColor={{ false: theme.border, true: theme.primary }}
+        trackColor={{ false: theme.border, true: theme.brand }}
         thumbColor={theme.staticWhite}
         accessibilityLabel={label} />
     </View>

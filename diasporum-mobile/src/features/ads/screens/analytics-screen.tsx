@@ -124,7 +124,7 @@ export default function AdsAnalyticsScreen() {
       {error ? (
         <View style={styles.state}><ErrorState message={error} onRetry={load} /></View>
       ) : campaigns === null || metricsLoading ? (
-        <ActivityIndicator style={styles.loading} accessibilityLabel="Loading analytics" color={theme.primary} />
+        <ActivityIndicator style={styles.loading} accessibilityLabel="Loading analytics" color={theme.brand} />
       ) : campaigns.length === 0 ? (
         <ThemedText style={TextStyles.body} themeColor="textSecondary">Create a campaign to start collecting performance data.</ThemedText>
       ) : (
@@ -140,14 +140,14 @@ export default function AdsAnalyticsScreen() {
           <View style={styles.tabs}>
             {TABS.map((item) => {
               const selected = tab === item;
-              return <Pressable key={item} onPress={() => setTab(item)} accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={item} style={[styles.tab, { borderColor: selected ? theme.primary : theme.border, backgroundColor: selected ? theme.primarySurface : theme.background }]}><ThemedText style={[TextStyles.buttonSmall, { color: selected ? theme.primaryDark : theme.textSecondary }]}>{item}</ThemedText></Pressable>;
+              return <Pressable key={item} onPress={() => setTab(item)} accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={item} style={[styles.tab, { borderColor: selected ? theme.brand : theme.border, backgroundColor: selected ? theme.brandSubtle : theme.background }]}><ThemedText style={[TextStyles.buttonSmall, { color: selected ? theme.primaryDark : theme.textSecondary }]}>{item}</ThemedText></Pressable>;
             })}
           </View>
           {tab === "Performance" ? (
             <>
               <PerformanceChart points={points} />
               <ThemedText style={TextStyles.caption} themeColor="textSecondary">Daily impressions across all campaigns. Metrics are based on each campaign timezone.</ThemedText>
-              <View style={[styles.note, { backgroundColor: theme.primarySurface }]}><ThemedText style={[TextStyles.caption, { color: theme.primaryDark }]}>Conversion reporting is unavailable because conversion attribution is not implemented in the backend.</ThemedText></View>
+              <View style={[styles.note, { backgroundColor: theme.brandSubtle }]}><ThemedText style={[TextStyles.caption, { color: theme.primaryDark }]}>Conversion reporting is unavailable because conversion attribution is not implemented in the backend.</ThemedText></View>
             </>
           ) : tab === "Placements" ? renderBreakdown(byPlacement, "No placement delivery was recorded in this period.") : renderBreakdown(byCreative, "No creative delivery was recorded in this period.")}
         </>

@@ -241,7 +241,7 @@ export default function EventParticipantsScreen() {
             }
           >
             <View style={[s.privacyNote, { backgroundColor: theme.backgroundElement }]}>
-              <Ionicons name="shield-checkmark-outline" size={16} color={theme.primary} />
+              <Ionicons name="shield-checkmark-outline" size={16} color={theme.brand} />
               <ThemedText style={s.privacyText} themeColor="textSecondary">
                 Only people who can see this event are listed, and people who have blocked you or
                 whom you have blocked are left out. Names and usernames are all you see here.

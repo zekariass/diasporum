@@ -443,6 +443,12 @@ class FeedModuleIntegrationTest {
                 .andReturn();
         assertEquals(first.getResponse().getContentAsString(),
                 replay.getResponse().getContentAsString());
+        // Post detail names the category, as the feed card does.
+        String categoryName = jdbc.queryForObject(
+                "SELECT name FROM country_categories WHERE id=?", String.class, category);
+        mvc.perform(get("/api/v1/feed/posts/" + firstId).with(asU1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.categoryName").value(categoryName));
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM feed_posts", Integer.class));
 
         mvc.perform(post("/api/v1/feed/posts").with(asU1)

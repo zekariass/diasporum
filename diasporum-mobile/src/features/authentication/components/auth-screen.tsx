@@ -115,7 +115,7 @@ export function AuthFooterLink({
       style={styles.footerLink}>
       <ThemedText style={styles.footerText} themeColor="textSecondary">
         {prompt}{' '}
-        <ThemedText style={[styles.footerText, styles.footerAction, { color: theme.primary }]}>
+        <ThemedText style={[styles.footerText, styles.footerAction, { color: theme.brand }]}>
           {action}
         </ThemedText>
       </ThemedText>

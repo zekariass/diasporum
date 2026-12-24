@@ -60,7 +60,7 @@ import {
   HERO_HEIGHT,
   ManageBtn,
 } from "../components/event-detail-parts";
-import { ReportSheet } from "@/features/shop/components/report-sheet";
+import { ReportSheet } from "@/shared/components/report-sheet";
 import { useTicketQuote } from "../hooks/use-ticket-quote";
 import { useTicketApi } from "../hooks/use-ticket-api";
 import type { CheckoutResume, Reservation, TicketType } from "../types/ticket-types";

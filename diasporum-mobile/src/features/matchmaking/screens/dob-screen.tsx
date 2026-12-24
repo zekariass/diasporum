@@ -14,6 +14,7 @@ import { Spacing } from '@/shared/theme/spacing';
 import { toIsoDate } from '@/shared/utils/date-of-birth';
 import { WizardHeader } from '../components/wizard-ui';
 import { matchmakingError } from '../services/matchmaking-errors';
+import { TextStyles } from '@/shared/theme/text-styles';
 
 /**
  * One-time date-of-birth collection shown when the account has no stored
@@ -58,12 +59,12 @@ export default function DatingDobScreen({ onSaved }: { onSaved: () => void }) {
           onBack={safeBackOrHome} />
         <ScrollView contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled">
-          <View style={[styles.iconWrap, { backgroundColor: theme.primarySurface }]}
+          <View style={[styles.iconWrap, { backgroundColor: theme.brandSubtle }]}
             accessibilityElementsHidden importantForAccessibility="no">
-            <Ionicons name="calendar" size={44} color={theme.primary} />
+            <Ionicons name="calendar" size={44} color={theme.brand} />
           </View>
 
-          <ThemedText type="title" style={styles.center}>When is your birthday?</ThemedText>
+          <ThemedText style={[TextStyles.largeTitle, styles.center]} accessibilityRole="header">When is your birthday?</ThemedText>
           <ThemedText themeColor="textSecondary" style={styles.center}>
             Dating is for members aged 18 or older.
           </ThemedText>
@@ -84,7 +85,7 @@ export default function DatingDobScreen({ onSaved }: { onSaved: () => void }) {
           ) : null}
 
           <PrimaryButton label="Continue" onPress={() => void save()}
-            loading={saving} disabled={!picked || saving} />
+            loading={saving} disabled={!picked || saving} style={styles.cta} />
         </ScrollView>
       </SafeAreaView>
     </ThemedView>
@@ -104,4 +105,6 @@ const styles = StyleSheet.create({
   center: { textAlign: 'center', maxWidth: 330 },
   field: { alignSelf: 'stretch', gap: Spacing.one },
   error: { fontSize: 13, textAlign: 'center' },
+  // Full width, like the primary action in the other setup steps.
+  cta: { alignSelf: 'stretch' },
 });

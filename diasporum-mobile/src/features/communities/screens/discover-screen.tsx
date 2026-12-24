@@ -32,6 +32,7 @@ import type { CommunityView } from "../types/community-types";
 import { summaryLine } from "../utils/community-format";
 import { EXPLORE_ENTRIES } from "../utils/explore-entries";
 import { CommunityAvatar } from "@/features/communities/components/community-avatar";
+import { haptic } from "@/shared/utils/haptics";
 
 /** Suggestions are deliberately few: the rest of the catalogue is searchable. */
 export const SUGGESTION_LIMIT = 3;
@@ -115,6 +116,7 @@ export default function DiscoverScreen() {
     setActionError(null);
     try {
       await setActiveCommunity(id);
+      haptic.selection();
       router.navigate("/(app)/(tabs)" as never);
     } catch (err) {
       setActionError(ApiError.isApiError(err) ? err.userMessage : "Couldn't switch community.");
@@ -127,6 +129,7 @@ export default function DiscoverScreen() {
     setActionError(null);
     try {
       await joinCommunity(id);
+      haptic.success();
       setWelcome({ id, name });
     } catch (err) {
       setActionError(ApiError.isApiError(err) ? err.userMessage : "Couldn't join the community.");
@@ -189,7 +192,7 @@ export default function DiscoverScreen() {
             ) : null}
           </View>
           {overview ? (
-            <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={2}>
               {summaryLine(overview)}
             </ThemedText>
           ) : null}
@@ -327,7 +330,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: Space.sm,
-    height: 44,
+    minHeight: 44,
     marginHorizontal: Space.lg,
     paddingHorizontal: Space.md,
     borderRadius: BorderRadius.full,
@@ -357,7 +360,7 @@ const styles = StyleSheet.create({
   homeChip: { paddingHorizontal: Space.sm, paddingVertical: 2, borderRadius: BorderRadius.full },
   join: {
     minWidth: 64,
-    height: 34,
+    minHeight: 34,
     paddingHorizontal: Space.md,
     borderRadius: BorderRadius.full,
     alignItems: "center",

@@ -24,8 +24,8 @@ export function displayNameOf(p: Pick<ProfileSummary, "displayName" | "username"
 function Chip({ label, tone }: { label: string; tone: "neutral" | "primary" | "error" }) {
   const theme = useTheme();
   const bg =
-    tone === "primary" ? theme.primarySurface : tone === "error" ? theme.errorSurface : theme.backgroundElement;
-  const fg = tone === "primary" ? theme.primary : tone === "error" ? theme.error : theme.textSecondary;
+    tone === "primary" ? theme.brandSubtle : tone === "error" ? theme.errorSurface : theme.backgroundElement;
+  const fg = tone === "primary" ? theme.brand : tone === "error" ? theme.error : theme.textSecondary;
   return (
     <View style={[styles.chip, { backgroundColor: bg }]}>
       <ThemedText style={[styles.chipText, { color: fg }]}>{label}</ThemedText>
@@ -60,7 +60,7 @@ export function FollowButton({
         compact && styles.followCompact,
         following
           ? { backgroundColor: "transparent", borderColor: theme.border }
-          : { backgroundColor: theme.primary, borderColor: theme.primary },
+          : { backgroundColor: theme.brand, borderColor: theme.brand },
         (busy || pressed || !rel) && styles.pressed,
       ]}
       accessibilityRole="button"
@@ -68,13 +68,13 @@ export function FollowButton({
       accessibilityState={{ busy, disabled: busy || !rel }}
     >
       {busy ? (
-        <ActivityIndicator size="small" color={following ? theme.textSecondary : theme.onPrimary} />
+        <ActivityIndicator size="small" color={following ? theme.textSecondary : theme.textOnBrand} />
       ) : (
         <>
           {following ? (
             <Ionicons name={friends ? "people" : "checkmark"} size={14} color={theme.text} />
           ) : null}
-          <ThemedText style={[styles.followText, { color: following ? theme.text : theme.onPrimary }]}>
+          <ThemedText style={[styles.followText, { color: following ? theme.text : theme.textOnBrand }]}>
             {label}
           </ThemedText>
         </>

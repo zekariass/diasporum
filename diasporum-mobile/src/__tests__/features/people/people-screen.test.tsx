@@ -117,6 +117,14 @@ describe("PeopleScreen", () => {
     expect(screen.getByText("Members of Ethiopians in Leeds")).toBeTruthy();
   });
 
+  it("leaves the viewer out of the Members count as well as the list", async () => {
+    routeGets();
+    await mount();
+    expect(await screen.findByText("Abebe")).toBeTruthy();
+    // The server's total of 4 includes the viewer, who is never listed.
+    expect(screen.getByRole("tab", { name: "Members, 3" })).toBeTruthy();
+  });
+
   it("never offers actions on a person the viewer blocked", async () => {
     routeGets();
     await mount();

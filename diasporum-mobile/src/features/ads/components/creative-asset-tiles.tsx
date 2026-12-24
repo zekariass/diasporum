@@ -47,7 +47,7 @@ function TileImage({ uri, fit, label }: { uri: string | null; fit: "cover" | "co
   if (!uri) {
     return (
       <View style={[StyleSheet.absoluteFill, styles.center]}>
-        <ActivityIndicator size="small" color={theme.primary} />
+        <ActivityIndicator size="small" color={theme.brand} />
       </View>
     );
   }
@@ -121,8 +121,8 @@ export function AssetRoleTile({
 
   const header = (
     <View style={styles.head}>
-      <View style={[styles.headIcon, { backgroundColor: theme.primarySurface }]}>
-        <Ionicons name={ROLE_ICONS[role]} size={15} color={theme.primary} />
+      <View style={[styles.headIcon, { backgroundColor: theme.brandSubtle }]}>
+        <Ionicons name={ROLE_ICONS[role]} size={15} color={theme.brand} />
       </View>
       <View style={styles.headText}>
         <ThemedText style={styles.title}>{label}</ThemedText>
@@ -142,15 +142,15 @@ export function AssetRoleTile({
       style={({ pressed }) => [
         styles.empty,
         shape,
-        { borderColor: theme.primaryLight, backgroundColor: theme.primarySurface },
+        { borderColor: theme.primaryLight, backgroundColor: theme.brandSubtle },
         (pressed || disabled) && styles.dim,
       ]}
     >
       {uploading ? (
-        <ActivityIndicator color={theme.primary} accessibilityLabel={`Uploading ${lower}`} />
+        <ActivityIndicator color={theme.brand} accessibilityLabel={`Uploading ${lower}`} />
       ) : (
         <>
-          <View style={[styles.plus, { backgroundColor: theme.primary }]}>
+          <View style={[styles.plus, { backgroundColor: theme.brand }]}>
             <Ionicons name="add" size={18} color={StaticColors.white} />
           </View>
           <ThemedText style={[styles.emptyText, { color: theme.primaryDark }]}>{text}</ThemedText>
@@ -229,7 +229,7 @@ export function AssetRoleTile({
         <View style={[styles.wide, wide, styles.frame, { backgroundColor: theme.backgroundElement }]}>
           {role === "PRIMARY_VIDEO" ? (
             <View style={[StyleSheet.absoluteFill, styles.center, { gap: Spacing.one }]}>
-              <Ionicons name="videocam" size={28} color={theme.primary} />
+              <Ionicons name="videocam" size={28} color={theme.brand} />
               <ThemedText style={styles.hint} themeColor="textSecondary">
                 Video added
               </ThemedText>
@@ -282,7 +282,7 @@ function TextAction({
       hitSlop={6}
       style={disabled ? styles.dim : undefined}
     >
-      <ThemedText style={[styles.textAction, { color: danger ? theme.error : theme.primary }]}>
+      <ThemedText style={[styles.textAction, { color: danger ? theme.error : theme.brand }]}>
         {text}
       </ThemedText>
     </Pressable>

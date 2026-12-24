@@ -15,7 +15,6 @@ import {
   ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -33,6 +32,7 @@ import type { CommunityRef } from "../types/community-targeting.types";
 import { CommunityListItem } from "./community-list-item";
 import { CommunitySearchInput } from "./community-search-input";
 import { SelectedCommunityChips } from "./selected-community-chips";
+import { SheetModal } from "@/shared/components/sheet-modal";
 
 export interface CommunityPickerSheetProps {
   visible: boolean;
@@ -128,7 +128,7 @@ export function CommunityPickerSheet({
   const searchingRemotely = onSearchChange != null;
 
   return (
-    <Modal
+    <SheetModal
       visible={visible}
       transparent
       animationType="slide"
@@ -208,16 +208,16 @@ export function CommunityPickerSheet({
             <View
               style={[
                 styles.limitNote,
-                { backgroundColor: theme.primarySurface },
+                { backgroundColor: theme.brandSubtle },
               ]}
             >
               <Ionicons
                 name="information-circle-outline"
                 size={15}
-                color={theme.primary}
+                color={theme.brand}
               />
               <ThemedText
-                style={[styles.limitText, { color: theme.primary }]}
+                style={[styles.limitText, { color: theme.brand }]}
               >
                 You can select up to {maxSelections} communities. Remove one
                 to pick another.
@@ -238,7 +238,7 @@ export function CommunityPickerSheet({
             </View>
           ) : loading && displayed.length === 0 ? (
             <View style={styles.state}>
-              <ActivityIndicator color={theme.primary} />
+              <ActivityIndicator color={theme.brand} />
               <ThemedText themeColor="textSecondary">
                 Loading communities…
               </ThemedText>
@@ -267,7 +267,7 @@ export function CommunityPickerSheet({
                 loadingMore ? (
                   <ActivityIndicator
                     style={styles.moreSpinner}
-                    color={theme.primary}
+                    color={theme.brand}
                   />
                 ) : error ? (
                   <Pressable
@@ -306,7 +306,7 @@ export function CommunityPickerSheet({
 
           {searchingRemotely && loading && displayed.length > 0 ? (
             <View style={styles.refreshNote}>
-              <ActivityIndicator size="small" color={theme.primary} />
+              <ActivityIndicator size="small" color={theme.brand} />
             </View>
           ) : null}
 
@@ -349,7 +349,7 @@ export function CommunityPickerSheet({
           ) : null}
         </View>
       </KeyboardAvoidingView>
-    </Modal>
+    </SheetModal>
   );
 }
 

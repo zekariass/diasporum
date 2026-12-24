@@ -4,7 +4,7 @@
  * server; push notifications have no row because the app cannot deliver them.
  */
 import React, { useCallback, useMemo, useState } from "react";
-import { Alert, ScrollView, StyleSheet } from "react-native";
+import { ScrollView, StyleSheet } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 
@@ -31,6 +31,7 @@ import { Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 
 import { accountDeletionErrorMessage } from "../utils/account-deletion-errors";
+import { appAlert } from "@/shared/components/alert-host";
 
 export default function SettingsScreen() {
   const theme = useTheme();
@@ -99,7 +100,7 @@ export default function SettingsScreen() {
   };
 
   const logOut = () =>
-    Alert.alert("Log out", "Log out of Diasporum on this device?", [
+    appAlert("Log out", "Log out of Diasporum on this device?", [
       { text: "Cancel", style: "cancel" },
       { text: "Log out", style: "destructive", onPress: () => void auth.logout() },
     ]);
@@ -115,7 +116,7 @@ export default function SettingsScreen() {
   };
 
   const deleteAccount = () =>
-    Alert.alert(
+    appAlert(
       "Delete your account?",
       "You will be signed out everywhere. Your profile, posts, dating profile and messages "
         + "will be permanently erased after 30 days. Sign in again before then to cancel. "

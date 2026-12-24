@@ -6,7 +6,7 @@
  */
 
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { Alert, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -43,6 +43,7 @@ import {
 import type { EventFormState } from "../components/event-form";
 import type { EventDetail } from "../types/event-types";
 import { zonedToUtc } from "../utils/event-time";
+import { appAlert } from "@/shared/components/alert-host";
 
 export default function EditEventScreen() {
   const s = useThemedStyles(createS);
@@ -266,7 +267,7 @@ export default function EditEventScreen() {
         }
 
         if (Object.keys(patch).length === 0) {
-          Alert.alert("Nothing to update", "No fields have changed.");
+          appAlert("Nothing to update", "No fields have changed.");
           return;
         }
         await eventApi.updateEvent(id, patch);

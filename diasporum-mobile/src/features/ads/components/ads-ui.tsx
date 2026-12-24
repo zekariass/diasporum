@@ -275,7 +275,7 @@ export function UnderlineTabs<T extends string>({
               {o.label}
             </ThemedText>
             <View
-              style={[styles.tabIndicator, { backgroundColor: on ? theme.primary : "transparent" }]}
+              style={[styles.tabIndicator, { backgroundColor: on ? theme.brand : "transparent" }]}
             />
           </Pressable>
         );
@@ -331,8 +331,8 @@ export function Section({
     >
       <View style={styles.sectionHead}>
         {icon ? (
-          <View style={[styles.sectionIcon, { backgroundColor: theme.primarySurface }]}>
-            <Ionicons name={icon} size={16} color={theme.primary} />
+          <View style={[styles.sectionIcon, { backgroundColor: theme.brandSubtle }]}>
+            <Ionicons name={icon} size={16} color={theme.brand} />
           </View>
         ) : null}
         <View style={styles.sectionHeadText}>
@@ -482,7 +482,7 @@ export function DateField({
           },
         ]}
       >
-        <Ionicons name="calendar-outline" size={18} color={theme.primary} />
+        <Ionicons name="calendar-outline" size={18} color={theme.brand} />
         <ThemedText style={styles.dateText} numberOfLines={1}>
           {shown}
         </ThemedText>
@@ -545,7 +545,7 @@ export function TimeField({
           },
         ]}
       >
-        <Ionicons name="time-outline" size={18} color={theme.primary} />
+        <Ionicons name="time-outline" size={18} color={theme.brand} />
         <ThemedText style={styles.dateText} numberOfLines={1}>
           {shown}
         </ThemedText>
@@ -591,8 +591,8 @@ export function ListRow({
       accessibilityLabel={title}
       style={({ pressed }) => [styles.listRow, pressed && { backgroundColor: theme.pressed }]}
     >
-      <View style={[styles.listRowIcon, { backgroundColor: theme.primarySurface }]}>
-        <Ionicons name={icon} size={18} color={theme.primary} />
+      <View style={[styles.listRowIcon, { backgroundColor: theme.brandSubtle }]}>
+        <Ionicons name={icon} size={18} color={theme.brand} />
       </View>
       <View style={styles.listRowBody}>
         <ThemedText style={TextStyles.name} numberOfLines={1}>{title}</ThemedText>
@@ -621,8 +621,8 @@ export function StatTile({ label, value, icon }: { label: string; value: string;
   return (
     <View style={[styles.stat, { backgroundColor: theme.surface }]}>
       {icon ? (
-        <View style={[styles.statIcon, { backgroundColor: theme.primarySurface }]}>
-          <Ionicons name={icon} size={14} color={theme.primary} />
+        <View style={[styles.statIcon, { backgroundColor: theme.brandSubtle }]}>
+          <Ionicons name={icon} size={14} color={theme.brand} />
         </View>
       ) : null}
       <ThemedText style={styles.statValue} numberOfLines={1}>
@@ -651,8 +651,8 @@ export function EmptyCard({
   const theme = useTheme();
   return (
     <View style={[styles.empty, { backgroundColor: theme.surface, borderColor: theme.borderDefault }]}>
-      <View style={[styles.emptyRing, { backgroundColor: theme.primarySurface }]}>
-        <View style={[styles.emptyBadge, { backgroundColor: theme.primary }]}>
+      <View style={[styles.emptyRing, { backgroundColor: theme.brandSubtle }]}>
+        <View style={[styles.emptyBadge, { backgroundColor: theme.brand }]}>
           <Ionicons name={icon} size={26} color={StaticColors.white} />
         </View>
       </View>

@@ -7,6 +7,7 @@ import { PrimaryButton } from './primary-button';
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import type { ThemeTokens } from '@/constants/theme';
 import { Spacing } from '@/shared/theme/spacing';
+import { t } from "@/core/i18n";
 
 interface ErrorStateProps {
   message: string;
@@ -14,7 +15,7 @@ interface ErrorStateProps {
   retryLabel?: string;
 }
 
-export function ErrorState({ message, onRetry, retryLabel = 'Try again' }: ErrorStateProps) {
+export function ErrorState({ message, onRetry, retryLabel = t('common.retry') }: ErrorStateProps) {
   const styles = useThemedStyles(createStyles);
   return (
     <ThemedView style={styles.container} accessibilityRole="alert" accessibilityLiveRegion="assertive">

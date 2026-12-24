@@ -11,12 +11,13 @@ import { Spacing } from "@/shared/theme/spacing";
 import { MatchmakingHeader } from "../components/matchmaking-header";
 import { MatchGrid } from "../components/match-grid";
 import {
-  DatingBottomNavigation,
+  DatingSectionTabs,
   EmptyState,
 } from "../components/matchmaking-ui";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { usePagedMatchmaking } from "../hooks/use-paged-matchmaking";
 import type { MatchView } from "../types/matchmaking-types";
+import { AppTabBar } from "@/core/navigation/app-tab-bar";
 
 const matchId = (match: MatchView) => match.id;
 
@@ -52,13 +53,14 @@ export default function MatchesScreen() {
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top"]}>
         <MatchmakingHeader showFilter={false} />
+        <DatingSectionTabs active="matches" />
         <View style={styles.heading}>
           <ThemedText style={styles.title} accessibilityRole="header">
             Matches{matchCount !== null ? ` (${matchCount})` : ""}
           </ThemedText>
         </View>
         {page.loading ? (
-          <ActivityIndicator style={styles.loader} color={theme.primary} />
+          <ActivityIndicator style={styles.loader} color={theme.brand} />
         ) : page.error && page.items.length === 0 ? (
           <ErrorState message={page.error} onRetry={page.refresh} />
         ) : (
@@ -94,8 +96,8 @@ export default function MatchesScreen() {
             />
           </View>
         ) : null}
-        <DatingBottomNavigation active="matches" />
       </SafeAreaView>
+      <AppTabBar active="discover" />
     </ThemedView>
   );
 }

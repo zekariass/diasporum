@@ -70,7 +70,7 @@ export default function MyReturnsScreen() {
             data={returns}
             keyExtractor={(r) => r.id}
             refreshControl={<RefreshControl refreshing={refreshing}
-              onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.primary} />}
+              onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.brand} />}
             contentContainerStyle={{ padding: 16, gap: 10 }}
             onEndReachedThreshold={0.5}
             onEndReached={() => { if (cursor) void load(cursor); }}

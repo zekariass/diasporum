@@ -170,7 +170,7 @@ export function MatchGrid({
         <RefreshControl
           refreshing={refreshing}
           onRefresh={onRefresh}
-          tintColor={theme.primary}
+          tintColor={theme.brand}
         />
       }
       onEndReached={onLoadMore}
@@ -179,7 +179,7 @@ export function MatchGrid({
       ListFooterComponent={
         loadingMore ? (
           <View style={styles.footer}>
-            <ActivityIndicator color={theme.primary} size="small" />
+            <ActivityIndicator color={theme.brand} size="small" />
           </View>
         ) : undefined
       }

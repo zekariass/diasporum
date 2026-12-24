@@ -8,7 +8,7 @@
  */
 
 import React, { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, RefreshControl, Share, StyleSheet, View } from "react-native";
+import { ActivityIndicator, FlatList, RefreshControl, Share, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -43,6 +43,7 @@ import {
   type ProfileTabDef,
   type ProfileTabKey,
 } from "../types/profile-content";
+import { appAlert } from "@/shared/components/alert-host";
 
 const PAGE_SIZE = 20;
 
@@ -122,7 +123,7 @@ export default function ProfileScreen() {
       try {
         updatePoll(item, await feedApi.closePoll(item.sourceId));
       } catch (cause) {
-        Alert.alert("Couldn't close poll", ApiError.isApiError(cause) ? cause.userMessage : "Please try again.");
+        appAlert("Couldn't close poll", ApiError.isApiError(cause) ? cause.userMessage : "Please try again.");
       }
     },
     [feedApi, updatePoll],
@@ -137,7 +138,7 @@ export default function ProfileScreen() {
         await feedApi.deletePost(item.sourceId);
       } catch {
         posts.setItems((items) => restoreAt(items, item, Math.max(0, index)));
-        Alert.alert("Couldn't delete post", "It has been restored. Please try again.");
+        appAlert("Couldn't delete post", "It has been restored. Please try again.");
       }
     },
     [posts, feedApi],
@@ -242,6 +243,7 @@ export default function ProfileScreen() {
         onSettings={() => router.push("/(app)/settings" as never)}
       />
       <ProfileHeader
+        userId={session?.me?.id ?? null}
         displayName={profile?.displayName ?? null}
         username={profile?.username ?? null}
         bio={profile?.bio ?? null}

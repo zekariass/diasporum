@@ -7,7 +7,6 @@ import { blackAlpha } from '@/constants/theme';
 import React, { useMemo, useState } from "react";
 import {
   FlatList,
-  Modal,
   Pressable,
   StyleSheet,
   TextInput,
@@ -17,6 +16,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "@/hooks/use-theme";
 import { ThemedText } from "@/components/themed-text";
+import { SheetModal } from "@/shared/components/sheet-modal";
 
 export interface PickerOption {
   id: string;
@@ -69,7 +69,7 @@ export function OptionPicker({
         style={({ pressed }) => [
           styles.field,
           soft
-            ? { backgroundColor: theme.primarySurface, borderWidth: 0, borderRadius: 12 }
+            ? { backgroundColor: theme.brandSubtle, borderWidth: 0, borderRadius: 12 }
             : { borderColor: theme.border, backgroundColor: theme.backgroundElement },
           pressed && { opacity: 0.75 },
           disabled && { opacity: 0.5 },
@@ -77,7 +77,7 @@ export function OptionPicker({
       >
         {icon ? (
           <View style={[styles.iconChip, { backgroundColor: theme.background }]}>
-            <Ionicons name={icon} size={14} color={theme.primary} />
+            <Ionicons name={icon} size={14} color={theme.brand} />
           </View>
         ) : null}
         <ThemedText
@@ -97,11 +97,11 @@ export function OptionPicker({
         <Ionicons
           name="chevron-down"
           size={16}
-          color={soft ? theme.primary : theme.textMuted}
+          color={soft ? theme.brand : theme.textMuted}
         />
       </Pressable>
 
-      <Modal visible={open} animationType="slide" transparent
+      <SheetModal visible={open} animationType="slide" transparent
         onRequestClose={close}>
         <Pressable style={styles.backdrop} onPress={close} />
         <View style={[styles.sheet,
@@ -141,7 +141,7 @@ export function OptionPicker({
                     {item.label}
                   </ThemedText>
                   {isSelected ? (
-                    <Ionicons name="checkmark" size={18} color={theme.primary} />
+                    <Ionicons name="checkmark" size={18} color={theme.brand} />
                   ) : null}
                 </Pressable>
               );
@@ -153,7 +153,7 @@ export function OptionPicker({
             }
           />
         </View>
-      </Modal>
+      </SheetModal>
     </>
   );
 }

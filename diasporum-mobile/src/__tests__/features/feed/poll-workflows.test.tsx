@@ -1,5 +1,4 @@
 import React from "react";
-import { Alert } from "react-native";
 import {
   fireEvent,
   render,
@@ -679,17 +678,15 @@ describe("Feed Poll workflows", () => {
     mockFeedState.items = [
       { ...item, author: item.author && { ...item.author, id: "author-2" } },
     ];
-    jest
-      .spyOn(Alert, "alert")
-      .mockImplementation((title, _message, buttons) => {
-        if (title === "Report poll")
-          buttons?.find((button) => button.text === "scam")?.onPress?.();
-      });
     await mount(<HomeFeedScreen />);
 
     await fireEvent.press(screen.getByLabelText("Post options"));
     expect(screen.queryByLabelText("Close poll")).toBeNull();
     await fireEvent.press(screen.getByLabelText("Report poll"));
+    // The reason sheet lists every reason in readable words (no 3-button cap).
+    expect(screen.getByLabelText("Something else")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Scam or fraud"));
+    await fireEvent.press(screen.getByLabelText("Send report"));
 
     await waitFor(() =>
       expect(mockFeedApi.reportPost).toHaveBeenCalledWith("post-1", {

@@ -106,7 +106,7 @@ export function CaseDetailBody({ item, perspective }: {
       ) : null}
 
       {item.sellerResponse ? (
-        <View style={[quote, { borderLeftColor: theme.primary }]}>
+        <View style={[quote, { borderLeftColor: theme.brand }]}>
           <ThemedText type="smallBold" style={{ color: theme.textSecondary }}>
             {perspective === "seller" ? "Your response" : "Seller's response"}
             {item.sellerRespondedAt ? ` · ${caseTimestamp(item.sellerRespondedAt)}` : ""}

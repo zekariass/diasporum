@@ -259,8 +259,8 @@ export default function BusinessDetailScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => void load("refresh")}
-              tintColor={theme.primary}
-              colors={[theme.primary]}
+              tintColor={theme.brand}
+              colors={[theme.brand]}
             />
           }
         >
@@ -398,7 +398,7 @@ export default function BusinessDetailScreen() {
                       <ThemedText
                         style={[
                           styles.tabLabel,
-                          { color: active ? theme.primary : theme.text },
+                          { color: active ? theme.brand : theme.text },
                           active && styles.tabLabelActive,
                         ]}
                       >
@@ -407,7 +407,7 @@ export default function BusinessDetailScreen() {
                       <View
                         style={[
                           styles.tabUnderline,
-                          { backgroundColor: active ? theme.primary : "transparent" },
+                          { backgroundColor: active ? theme.brand : "transparent" },
                         ]}
                       />
                     </Pressable>
@@ -448,7 +448,7 @@ export default function BusinessDetailScreen() {
                           hitSlop={6}
                           style={({ pressed }) => pressed && styles.pressed}
                         >
-                          <ThemedText style={[styles.readMore, { color: theme.primary }]}>
+                          <ThemedText style={[styles.readMore, { color: theme.brand }]}>
                             {aboutExpanded ? "Show less" : "Read more"}
                           </ThemedText>
                         </Pressable>
@@ -468,7 +468,7 @@ export default function BusinessDetailScreen() {
                     onPress={directions}
                     style={({ pressed }) => [styles.infoRow, pressed && { backgroundColor: theme.backgroundElement }]}
                   >
-                    <Ionicons name="location-outline" size={20} color={theme.primary} style={styles.infoLeading} />
+                    <Ionicons name="location-outline" size={20} color={theme.brand} style={styles.infoLeading} />
                     <View style={styles.infoCopy}>
                       <ThemedText style={styles.infoLabel} numberOfLines={2}>{branchAddress}</ThemedText>
                       {distance ? (
@@ -494,7 +494,7 @@ export default function BusinessDetailScreen() {
                     onPress={() => open(telUrl(branchPhone), "the phone app")}
                     style={({ pressed }) => [styles.infoRow, pressed && { backgroundColor: theme.backgroundElement }]}
                   >
-                    <Ionicons name="call-outline" size={20} color={theme.primary} style={styles.infoLeading} />
+                    <Ionicons name="call-outline" size={20} color={theme.brand} style={styles.infoLeading} />
                     <ThemedText style={styles.infoLabel}>{branchPhone}</ThemedText>
                     <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
                   </Pressable>
@@ -507,7 +507,7 @@ export default function BusinessDetailScreen() {
                     onPress={() => open(`mailto:${business.email}`, "your email app")}
                     style={({ pressed }) => [styles.infoRow, pressed && { backgroundColor: theme.backgroundElement }]}
                   >
-                    <Ionicons name="mail-outline" size={20} color={theme.primary} style={styles.infoLeading} />
+                    <Ionicons name="mail-outline" size={20} color={theme.brand} style={styles.infoLeading} />
                     <ThemedText style={styles.infoLabel} numberOfLines={1}>{business.email}</ThemedText>
                     <Ionicons name="chevron-forward" size={16} color={theme.textSecondary} />
                   </Pressable>
@@ -520,11 +520,11 @@ export default function BusinessDetailScreen() {
                     onPress={() => open(website, "the website")}
                     style={({ pressed }) => [styles.infoRow, pressed && { backgroundColor: theme.backgroundElement }]}
                   >
-                    <Ionicons name="globe-outline" size={20} color={theme.primary} style={styles.infoLeading} />
-                    <ThemedText style={[styles.infoLabel, { color: theme.primary }]} numberOfLines={1}>
+                    <Ionicons name="globe-outline" size={20} color={theme.brand} style={styles.infoLeading} />
+                    <ThemedText style={[styles.infoLabel, { color: theme.brand }]} numberOfLines={1}>
                       {websiteLabel}
                     </ThemedText>
-                    <Ionicons name="open-outline" size={16} color={theme.primary} />
+                    <Ionicons name="open-outline" size={16} color={theme.brand} />
                   </Pressable>
                 ) : null}
 
@@ -543,7 +543,7 @@ export default function BusinessDetailScreen() {
                     onPress={writeReview}
                     style={({ pressed }) => [
                       styles.reviewButton,
-                      { backgroundColor: theme.primary },
+                      { backgroundColor: theme.brand },
                       pressed && styles.pressed,
                     ]}
                   >
@@ -703,14 +703,14 @@ function ActionTile({
       style={({ pressed }) => [
         styles.actionTile,
         {
-          backgroundColor: active ? theme.primarySurface : theme.elevated,
-          borderColor: active ? theme.primary : theme.border,
+          backgroundColor: active ? theme.brandSubtle : theme.elevated,
+          borderColor: active ? theme.brand : theme.border,
         },
         cardShadow,
         (pressed || busy) && styles.pressed,
       ]}
     >
-      <Ionicons name={icon} size={21} color={theme.primary} />
+      <Ionicons name={icon} size={21} color={theme.brand} />
       <ThemedText style={styles.actionLabel} numberOfLines={1}>
         {label}
       </ThemedText>

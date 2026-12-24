@@ -5,7 +5,8 @@
  * reviews, with save and "Add to cart" pinned at the bottom.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Image } from "expo-image";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -34,6 +35,7 @@ import { deliveryLine, dispatchLine, priceWord } from "../utils/delivery";
 import { unavailableLabel, unavailableMessage } from "../utils/availability";
 import { useResolvedMarketId } from "../services/use-market";
 import type { ProductDetail } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 const GALLERY_HEIGHT = 300;
 
@@ -94,12 +96,12 @@ export default function ProductDetailScreen() {
     setAdding(true);
     try {
       await api.addToCart(variant.id, 1, market);
-      Alert.alert("Added to cart", undefined, [
+      appAlert("Added to cart", undefined, [
         { text: "Keep browsing", style: "cancel" },
         { text: "View cart", onPress: () => router.push("/(app)/shop/cart" as never) },
       ]);
     } catch (cause) {
-      Alert.alert("Could not add to cart", shopActionErrorMessage(cause, "Please try again."));
+      appAlert("Could not add to cart", shopActionErrorMessage(cause, "Please try again."));
     } finally {
       setAdding(false);
     }
@@ -188,7 +190,7 @@ export default function ProductDetailScreen() {
               onMomentumScrollEnd={(event) => setPage(Math.round(event.nativeEvent.contentOffset.x / width))}
             >
               {product.media.length > 0 ? product.media.map((image) => (
-                <Image key={image.mediaId} source={{ uri: image.url ?? undefined }}
+                <Image transition={150} key={image.mediaId} source={{ uri: image.url ?? undefined }}
                   accessibilityLabel={image.altText ?? product.name}
                   style={{ width, height: GALLERY_HEIGHT, backgroundColor: theme.categoryShopSubtle }} />
               )) : (
@@ -218,7 +220,7 @@ export default function ProductDetailScreen() {
 
             <Pressable onPress={openShop} accessibilityRole="button" accessibilityLabel={`Visit ${shop.shopName}`} style={styles.seller}>
               {shop.logoUrl ? (
-                <Image source={{ uri: shop.logoUrl }} style={styles.logo} />
+                <Image transition={150} source={{ uri: shop.logoUrl }} style={styles.logo} />
               ) : (
                 <Avatar name={shop.shopName} size={32} />
               )}

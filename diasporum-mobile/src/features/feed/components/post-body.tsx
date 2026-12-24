@@ -131,17 +131,17 @@ export function PostBody({
           accessibilityRole="button"
           style={styles.more}
         >
-          <ThemedText style={[TextStyles.secondary, { color: theme.primary }]}>
+          <ThemedText style={[TextStyles.secondary, { color: theme.brand }]}>
             {expanded ? FeedStrings.showLess : FeedStrings.showMore}
           </ThemedText>
         </Pressable>
       ) : null}
       {extraTags.length > 0 ? (
-        <ThemedText style={[TextStyles.secondary, { color: theme.primary }]}>
+        <ThemedText style={[TextStyles.secondary, { color: theme.brand }]}>
           {extraTags.map((t, i) => (
             <ThemedText
               key={t}
-              style={[TextStyles.secondary, { color: theme.primary }]}
+              style={[TextStyles.secondary, { color: theme.brand }]}
               onPress={() =>
                 router.push({
                   pathname: "/(app)/posts/tag/[tag]",

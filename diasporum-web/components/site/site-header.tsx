@@ -26,7 +26,7 @@ export function SiteHeader({
   mobileSearch?: ReactNode;
 }) {
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-white/95 shadow-[0_1px_2px_rgba(30,10,60,0.04)] backdrop-blur">
+    <header className="sticky top-0 z-40 border-b border-line bg-white/95 shadow-[0_1px_2px_rgba(21,20,26,0.04)] backdrop-blur">
       <div className="mx-auto flex h-[68px] max-w-[1272px] items-center gap-5 px-4 sm:px-6">
         <Logo />
 

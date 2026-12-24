@@ -171,6 +171,8 @@ export interface PostDetail {
   media: MediaAttachment[];
   viewerReaction: ReactionKey | null;
   saved: boolean;
+  /** Display name of the post's practical category; absent on older servers. */
+  categoryName?: string | null;
 }
 
 export interface PostRow {

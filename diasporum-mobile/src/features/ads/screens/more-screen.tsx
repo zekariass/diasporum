@@ -34,7 +34,7 @@ export default function AdsMoreScreen() {
 
   return (
     <AdsShell title="More" subtitle="Accounts, billing and support">
-      {error ? <ErrorState message={error} onRetry={load} /> : accounts === null ? <ActivityIndicator accessibilityLabel="Loading accounts" color={theme.primary} /> : (
+      {error ? <ErrorState message={error} onRetry={load} /> : accounts === null ? <ActivityIndicator accessibilityLabel="Loading accounts" color={theme.brand} /> : (
         <>
           <Section title="Advertising accounts" icon="people-circle-outline">
             <ListRow icon="person-outline" title="Personal advertising" subtitle={session?.profile?.displayName ?? session?.profile?.username ?? "Signed-in user"} />

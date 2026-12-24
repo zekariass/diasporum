@@ -164,7 +164,7 @@ describe('Messages screen — header', () => {
   it('has no drawer hamburger, only the title and the two tabs', async () => {
     mockApi();
     await mount(<MessagesScreen />);
-    expect(await screen.findByText('Messages')).toBeTruthy();
+    expect(await screen.findByText('Inbox')).toBeTruthy();
     expect(screen.queryByLabelText('Open navigation menu')).toBeNull();
     expect(screen.getByRole('tab', { name: 'Social' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Marketplace' })).toBeTruthy();

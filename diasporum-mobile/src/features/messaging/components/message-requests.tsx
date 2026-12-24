@@ -45,8 +45,8 @@ export function RequestsEntry({ requests, onPress }: {
         pressed && styles.pressed,
       ]}
     >
-      <View style={[styles.entryIcon, { backgroundColor: theme.primarySurface }]}>
-        <Ionicons name="mail-unread-outline" size={22} color={theme.primary} />
+      <View style={[styles.entryIcon, { backgroundColor: theme.brandSubtle }]}>
+        <Ionicons name="mail-unread-outline" size={22} color={theme.brand} />
       </View>
       <View style={styles.entryBody}>
         <ThemedText style={TextStyles.name}>Message requests</ThemedText>
@@ -78,13 +78,13 @@ function RequestRow({ item, acting, onRespond }: {
         )}
         <View style={styles.actions}>
           <Pressable
-            style={({ pressed }) => [styles.btn, { backgroundColor: theme.primary }, (pressed || acting) && styles.pressed]}
+            style={({ pressed }) => [styles.btn, { backgroundColor: theme.brand }, (pressed || acting) && styles.pressed]}
             onPress={() => onRespond(true)}
             disabled={acting}
             accessibilityRole="button"
             accessibilityLabel={`Accept request from ${item.sender.displayName}`}
           >
-            <ThemedText style={[TextStyles.buttonSmall, { color: theme.onPrimary }]}>Accept</ThemedText>
+            <ThemedText style={[TextStyles.buttonSmall, { color: theme.textOnBrand }]}>Accept</ThemedText>
           </Pressable>
           <Pressable
             style={({ pressed }) => [styles.btn, { backgroundColor: theme.backgroundElement }, (pressed || acting) && styles.pressed]}

@@ -14,6 +14,7 @@ import ConversationScreen from '@/features/messaging/screens/conversation-thread
 import { useMessagingRealtime } from '@/features/messaging/hooks/use-realtime';
 import { useThread } from '@/features/messaging/hooks/use-thread';
 import { messagingRealtime } from '@/features/messaging/services/realtime-service';
+import { ApiError } from '@/core/api/api-error';
 import { __state as ablyState } from '../../../../__mocks__/ably';
 
 const mockClient = { get: jest.fn(), post: jest.fn(), put: jest.fn(), patch: jest.fn(), delete: jest.fn() };
@@ -144,6 +145,25 @@ describe('realtime connection', () => {
       '/api/v1/realtime/token', {}, { authenticated: true });
     expect(cb.mock.calls[0][0]).toBeNull();
     expect(cb.mock.calls[0][1]).toMatchObject({ clientId: 'u1' });
+  });
+
+  it('stops retrying while the server reports realtime unavailable', async () => {
+    mockClient.post.mockRejectedValueOnce(new ApiError({
+      code: 'SERVER_ERROR', httpStatus: 503, backendCode: 'REALTIME_UNAVAILABLE',
+    }));
+    const first = await renderHook(() => useMessagingRealtime());
+    await waitFor(() => expect(ablyState.instances.length).toBe(1));
+    const cb = jest.fn();
+    (ablyState.instances[0].options.authCallback as (
+        p: unknown, c: (e: unknown, t: unknown) => void) => void)({}, cb);
+    await waitFor(() => expect(ablyState.instances[0].closed).toBe(true));
+    expect(cb.mock.calls[0][1]).toBeNull();
+
+    // A screen mounting again inside the back-off window does not reconnect.
+    await first.unmount();
+    await renderHook(() => useMessagingRealtime());
+    await act(async () => {});
+    expect(ablyState.instances.length).toBe(1);
   });
 
   it('unmount releases the connection (unsubscribe + close)', async () => {

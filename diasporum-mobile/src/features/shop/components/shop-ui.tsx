@@ -23,7 +23,7 @@ import { TextStyles } from "@/shared/theme/text-styles";
 import type { Money, ProductCard } from "../types/shop-types";
 import { shipByNote } from "../utils/fulfilment";
 import { currencyExponent } from "../utils/money-input";
-import { StaticColors } from '@/constants/theme';
+import { StaticColors, Fonts } from '@/constants/theme';
 
 // ------------------------------------------------------------------ money
 
@@ -361,7 +361,7 @@ export function SegmentedTabs<T extends string>({
             <Text style={[
               styles.segmentLabel,
               { color: selected ? theme.text : theme.textSecondary,
-                fontWeight: selected ? "700" : "500" },
+                fontFamily: selected ? Fonts.bold : Fonts.medium },
             ]}>
               {tab.label}
             </Text>
@@ -410,7 +410,10 @@ export function ShopEmpty({
   return (
     <ThemedView style={styles.empty}>
       <Ionicons name={icon} size={40} color={theme.textMuted} />
-      <ThemedText type="subtitle" style={{ color: theme.text }}>{title}</ThemedText>
+      {/* Same scale as the app's other empty states (the 32pt subtitle dwarfed the page). */}
+      <ThemedText style={[TextStyles.title, styles.emptyTitle, { color: theme.text }]} accessibilityRole="header">
+        {title}
+      </ThemedText>
       {message ? (
         <ThemedText type="small" style={[styles.emptyMsg, { color: theme.textSecondary }]}>
           {message}
@@ -472,7 +475,7 @@ const styles = StyleSheet.create({
   price: { ...TextStyles.name },
   compareAt: { fontSize: 12, textDecorationLine: "line-through" },
   pill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, alignSelf: "flex-start" },
-  pillText: { fontSize: 11, fontWeight: "700", letterSpacing: 0.3, textTransform: "capitalize" },
+  pillText: { fontSize: 11, fontFamily: Fonts.bold, letterSpacing: 0.3, textTransform: "capitalize" },
   card: { borderRadius: 12, overflow: "hidden" },
   cardPressed: { opacity: 0.85 },
   cardImageWrap: { aspectRatio: 1, borderRadius: 12, overflow: "hidden", justifyContent: "center" },
@@ -494,10 +497,10 @@ const styles = StyleSheet.create({
     position: "absolute", left: 8, bottom: 8, borderRadius: 8,
     paddingHorizontal: 8, paddingVertical: 3,
   },
-  soldOutText: { color: StaticColors.white, fontSize: 10, fontWeight: "700" },
+  soldOutText: { color: StaticColors.white, fontSize: 10, fontFamily: Fonts.bold },
   cardBody: { paddingTop: 8, gap: 2 },
   chip: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 8 },
-  chipText: { fontSize: 13, fontWeight: "600" },
+  chipText: { fontSize: 13, fontFamily: Fonts.semiBold },
   segmentedTrack: {
     flexDirection: "row", borderRadius: 12, padding: 3, marginHorizontal: 16,
   },
@@ -509,6 +512,7 @@ const styles = StyleSheet.create({
   },
   headerText: { gap: 2, flex: 1 },
   empty: { alignItems: "center", justifyContent: "center", padding: 32, gap: 10 },
+  emptyTitle: { textAlign: "center" },
   emptyMsg: { textAlign: "center" },
   ratingRow: { flexDirection: "row", alignItems: "center", gap: 2 },
   section: { marginTop: 4, marginBottom: 2 },

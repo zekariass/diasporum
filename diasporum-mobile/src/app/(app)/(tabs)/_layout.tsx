@@ -24,6 +24,10 @@ import { CreateSheet } from "@/shared/components/create-sheet";
 import { useActivity } from "@/features/notifications/hooks/use-activity";
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import type { ThemeTokens } from '@/constants/theme';
+import { Fonts } from "@/constants/theme";
+import { TextStyles } from "@/shared/theme/text-styles";
+import { haptic } from "@/shared/utils/haptics";
+import { t } from "@/core/i18n";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -66,6 +70,7 @@ export default function TabsLayout() {
   return (
     <>
       <Tabs
+        screenListeners={{ tabPress: () => haptic.selection() }}
         screenOptions={{
           headerShown: false,
           tabBarActiveTintColor: theme.text,
@@ -89,23 +94,26 @@ export default function TabsLayout() {
       >
         <Tabs.Screen
           name="index"
-          options={{ title: "Home", tabBarIcon: tabIcon("index") }}
+          options={{ title: t("tabs.home"), tabBarIcon: tabIcon("index") }}
         />
         <Tabs.Screen
           name="discover"
-          options={{ title: "Discover", tabBarIcon: tabIcon("discover") }}
+          options={{ title: t("tabs.discover"), tabBarIcon: tabIcon("discover") }}
         />
         <Tabs.Screen
           name="create"
           options={{
-            title: "Create",
+            title: t("tabs.create"),
             tabBarLabel: () => null,
             tabBarButton: () => (
               <View style={styles.createWrap}>
                 <Pressable
-                  onPress={() => setCreateOpen(true)}
+                  onPress={() => {
+                    haptic.light();
+                    setCreateOpen(true);
+                  }}
                   accessibilityRole="button"
-                  accessibilityLabel="Create"
+                  accessibilityLabel={t("tabs.create")}
                   style={({ pressed }) => [
                     styles.createBtn,
                     { backgroundColor: theme.backgroundElement },
@@ -115,7 +123,7 @@ export default function TabsLayout() {
                   <Ionicons name="add" size={24} color={theme.text} />
                 </Pressable>
                 <Text style={[styles.tabLabel, { color: theme.textSecondary }]}>
-                  Create
+                  {t("tabs.create")}
                 </Text>
               </View>
             ),
@@ -124,7 +132,7 @@ export default function TabsLayout() {
         <Tabs.Screen
           name="messages"
           options={{
-            title: "Inbox",
+            title: t("tabs.inbox"),
             tabBarIcon: tabIcon("messages"),
             tabBarBadge:
               messagesUnread > 0
@@ -137,7 +145,7 @@ export default function TabsLayout() {
         />
         <Tabs.Screen
           name="profile"
-          options={{ title: "Profile", tabBarIcon: tabIcon("profile") }}
+          options={{ title: t("tabs.profile"), tabBarIcon: tabIcon("profile") }}
         />
         {/* Kept routable, hidden from the tab bar. Reels moved to /(app)/reels. */}
         <Tabs.Screen name="explore" options={{ href: null }} />
@@ -154,13 +162,15 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     backgroundColor: theme.brand,
     color: theme.textOnBrand,
     fontSize: 10,
-    fontWeight: "800",
+    fontFamily: Fonts.bold,
   },
-  tabLabel: { fontSize: 10, lineHeight: 13, fontWeight: "600", marginTop: 2 },
-  createWrap: { flex: 1, alignItems: "center", justifyContent: "center" },
+  tabLabel: { ...TextStyles.tabLabel, marginTop: 2 },
+  // Top-aligned and 32 tall so the Create label sits on the same line as the
+  // other tab labels (a centered 36pt button pushed it ~5pt lower).
+  createWrap: { flex: 1, alignItems: "center", justifyContent: "flex-start" },
   createBtn: {
     width: 56,
-    height: 36,
+    height: 32,
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",

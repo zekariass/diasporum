@@ -20,7 +20,6 @@
 
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
-  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -60,6 +59,7 @@ import { createDirectoryApi } from "../services/directory-api";
 import type { BusinessDetail, BusinessMetrics } from "../types/directory-types";
 import { directoryErrorMessage } from "../utils/directory-errors";
 import { cardOpenStatus, plural } from "../utils/directory-format";
+import { appAlert } from "@/shared/components/alert-host";
 
 type ManageTab = "overview" | "listings" | "reviews" | "media" | "settings";
 
@@ -181,7 +181,7 @@ export default function ManageBusinessScreen() {
     onConfirm: () => void,
     destructive = true,
   ) =>
-    Alert.alert(title, message, [
+    appAlert(title, message, [
       { text: "Cancel", style: "cancel" },
       { text: action, style: destructive ? "destructive" : "default", onPress: onConfirm },
     ]);
@@ -255,7 +255,7 @@ export default function ManageBusinessScreen() {
     );
 
   const choosePeriod = () =>
-    Alert.alert("Reporting period", "Metrics cover the selected number of days.", [
+    appAlert("Reporting period", "Metrics cover the selected number of days.", [
       ...PERIODS.map((days) => ({
         text: periodLabel(days),
         onPress: () => void loadMetrics(days),
@@ -278,12 +278,12 @@ export default function ManageBusinessScreen() {
               onPress={() => router.push(viewRoute)}
               style={({ pressed }) => [
                 styles.viewListing,
-                { borderColor: theme.primary },
+                { borderColor: theme.brand },
                 pressed && styles.pressed,
               ]}
             >
-              <Ionicons name="open-outline" size={14} color={theme.primary} />
-              <ThemedText style={[styles.viewListingText, { color: theme.primary }]}>
+              <Ionicons name="open-outline" size={14} color={theme.brand} />
+              <ThemedText style={[styles.viewListingText, { color: theme.brand }]}>
                 View Listing
               </ThemedText>
             </Pressable>
@@ -300,8 +300,8 @@ export default function ManageBusinessScreen() {
                 void load("refresh");
                 void loadMetrics(metrics.days);
               }}
-              tintColor={theme.primary}
-              colors={[theme.primary]}
+              tintColor={theme.brand}
+              colors={[theme.brand]}
             />
           }
         >
@@ -615,7 +615,7 @@ function SummaryCard({
               {business.name}
             </ThemedText>
             {verified ? (
-              <Ionicons name="checkmark-circle" size={16} color={theme.primary} />
+              <Ionicons name="checkmark-circle" size={16} color={theme.brand} />
             ) : null}
           </View>
           <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
@@ -701,18 +701,18 @@ function ManageTabs({
             style={[
               styles.tabCard,
               {
-                backgroundColor: selected ? theme.primarySurface : theme.elevated,
-                borderColor: selected ? theme.primary : theme.border,
+                backgroundColor: selected ? theme.brandSubtle : theme.elevated,
+                borderColor: selected ? theme.brand : theme.border,
               },
             ]}
           >
             <Ionicons
               name={item.icon}
               size={18}
-              color={selected ? theme.primary : theme.textMuted}
+              color={selected ? theme.brand : theme.textMuted}
             />
             <ThemedText
-              style={[styles.tabLabel, { color: selected ? theme.primary : theme.text }]}
+              style={[styles.tabLabel, { color: selected ? theme.brand : theme.text }]}
               numberOfLines={1}
             >
               {item.label}
@@ -833,8 +833,8 @@ function MetricTile({
       ? Math.round(((current - previous) / previous) * 100)
       : null;
   return (
-    <View style={[styles.metric, { backgroundColor: theme.primarySurface }]}>
-      <Ionicons name={icon} size={16} color={theme.primary} />
+    <View style={[styles.metric, { backgroundColor: theme.brandSubtle }]}>
+      <Ionicons name={icon} size={16} color={theme.brand} />
       {value == null && !unavailable ? (
         <View style={[styles.metricSkeleton, { backgroundColor: theme.border }]} />
       ) : (
@@ -916,11 +916,11 @@ function QuickActions({
               onPress={action.onPress}
               style={({ pressed }) => [
                 styles.actionTile,
-                { backgroundColor: theme.primarySurface },
+                { backgroundColor: theme.brandSubtle },
                 pressed && styles.pressed,
               ]}
             >
-              <Ionicons name={action.icon} size={19} color={theme.primary} />
+              <Ionicons name={action.icon} size={19} color={theme.brand} />
               <ThemedText style={[styles.actionLabel, { color: theme.text }]} numberOfLines={2}>
                 {action.label}
               </ThemedText>
@@ -1038,14 +1038,14 @@ function ManageRow({
       onPress={onPress}
       style={({ pressed }) => [styles.manageRow, pressed && styles.pressed]}
     >
-      <Ionicons name={icon} size={22} color={theme.primary} />
+      <Ionicons name={icon} size={22} color={theme.brand} />
       <View style={styles.flexGap}>
         <View style={styles.manageTitleRow}>
           <ThemedText type="smallBold" style={styles.manageTitle} numberOfLines={1}>
             {title}
           </ThemedText>
           {badge ? (
-            <ThemedText type="small" style={{ color: theme.primary }}>
+            <ThemedText type="small" style={{ color: theme.brand }}>
               {badge}
             </ThemedText>
           ) : null}
@@ -1089,7 +1089,7 @@ function ListingsTab({
                 {business.name}
               </ThemedText>
               {business.verificationStatus === "VERIFIED" ? (
-                <Ionicons name="checkmark-circle" size={14} color={theme.primary} />
+                <Ionicons name="checkmark-circle" size={14} color={theme.brand} />
               ) : null}
             </View>
             <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>

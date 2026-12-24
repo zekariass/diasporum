@@ -5,7 +5,6 @@
 import React, { useState } from "react";
 import {
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -21,6 +20,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { SearchableList, type SearchableListItem } from "./searchable-list";
 import { blackAlpha } from '@/constants/theme';
+import { SheetModal } from "@/shared/components/sheet-modal";
 
 export type SelectOption = SearchableListItem;
 
@@ -106,7 +106,7 @@ export function SelectField({
           {hint}
         </ThemedText>
       ) : null}
-      <Modal
+      <SheetModal
         visible={open}
         transparent
         animationType="slide"
@@ -157,7 +157,7 @@ export function SelectField({
             />
           </View>
         </KeyboardAvoidingView>
-      </Modal>
+      </SheetModal>
     </View>
   );
 }

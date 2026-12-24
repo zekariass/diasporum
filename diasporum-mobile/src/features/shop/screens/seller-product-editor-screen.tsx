@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, TextInput, View } from "react-native";
+import { Pressable, TextInput, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -44,6 +44,7 @@ import {
 import { shopActionErrorMessage } from "../utils/payment-labels";
 import { canManagePricing, NO_PRICE_OR_DISCOUNT_ROLE_NOTE } from "../utils/seller-permissions";
 import type { AttributeDefinition, Category, Market, ProductInput, SellerProduct } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 // Must match products.condition CHECK in V28.
 const CONDITIONS = ["NEW", "LIKE_NEW", "USED_GOOD", "USED_FAIR", "REFURBISHED", "OTHER"];
@@ -160,7 +161,7 @@ export default function SellerProductEditorScreen() {
   const addPhotos = async () => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert("Photos", "Photo library access is required.");
+      appAlert("Photos", "Photo library access is required.");
       return;
     }
     const room = MAX_PHOTOS - photos.length;
@@ -177,7 +178,7 @@ export default function SellerProductEditorScreen() {
         setPhotos((current) => current.map((p) => (p.key === key ? { ...p, mediaId, uploading: false } : p)));
       } catch {
         setPhotos((current) => current.filter((p) => p.key !== key));
-        Alert.alert("Upload failed", "One photo could not be uploaded.");
+        appAlert("Upload failed", "One photo could not be uploaded.");
       }
     }
   };
@@ -195,7 +196,7 @@ export default function SellerProductEditorScreen() {
         const wasPending = isPendingReview(product?.status);
         setProduct(saved);
         if (isPendingReview(saved.status) && !wasPending) {
-          Alert.alert("Sent for review", REVIEW_NOTE, [{ text: "OK", onPress: () => router.back() }], {
+          appAlert("Sent for review", REVIEW_NOTE, [{ text: "OK", onPress: () => router.back() }], {
             onDismiss: () => router.back(),
           });
           return;
@@ -205,7 +206,7 @@ export default function SellerProductEditorScreen() {
       }
       router.back();
     } catch (cause) {
-      Alert.alert("Could not save", shopActionErrorMessage(cause, "Try again."));
+      appAlert("Could not save", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setSaving(false);
     }
@@ -214,21 +215,21 @@ export default function SellerProductEditorScreen() {
   const save = async () => {
     if (!shopId) return;
     if (!market) {
-      Alert.alert("Market unavailable", marketError
+      appAlert("Market unavailable", marketError
         ?? "Your shop's market could not be loaded, so prices can't be set. Try again.");
       return;
     }
     if (!categoryId) {
-      Alert.alert("Check details", "Choose a category.");
+      appAlert("Check details", "Choose a category.");
       return;
     }
     const missing = productDefs.filter((d) => d.required && !productAttrs[d.attributeKey]?.trim());
     if (missing.length) {
-      Alert.alert("Missing details", `Required: ${missing.map((d) => d.displayName).join(", ")}`);
+      appAlert("Missing details", `Required: ${missing.map((d) => d.displayName).join(", ")}`);
       return;
     }
     if (!canSetPrices && (!isEdit || variants.some((v) => !v.id))) {
-      Alert.alert("Ask a shop admin", isEdit
+      appAlert("Ask a shop admin", isEdit
         ? "Adding a variant means setting its price. " + NO_PRICE_OR_DISCOUNT_ROLE_NOTE
         : "Every listing needs a price. " + NO_PRICE_OR_DISCOUNT_ROLE_NOTE);
       return;
@@ -238,16 +239,16 @@ export default function SellerProductEditorScreen() {
     const built = variants.map((v) => variantInputFrom(v, variantDefs, priced));
     if (!name.trim() || built.length === 0
         || built.some((v) => !Number.isFinite(v.prices[0].amountMinor) || v.prices[0].amountMinor <= 0)) {
-      Alert.alert("Check details", "Name and a valid price for every variant are required.");
+      appAlert("Check details", "Name and a valid price for every variant are required.");
       return;
     }
     const stepProblem = variantPriceStepProblem(variants, market.defaultCurrency);
     if (stepProblem) {
-      Alert.alert("Check the price", stepProblem);
+      appAlert("Check the price", stepProblem);
       return;
     }
     if (photos.some((p) => p.uploading)) {
-      Alert.alert("Photos", "Wait for photos to finish uploading.");
+      appAlert("Photos", "Wait for photos to finish uploading.");
       return;
     }
     const marketCountryIds = Array.from(new Set([...(product?.marketCountryIds ?? []), market.countryId]));
@@ -271,7 +272,7 @@ export default function SellerProductEditorScreen() {
       condition: body.condition ?? null, categoryId, attributes: (body.attributes ?? {}) as Record<string, string>,
       tags: body.tags ?? [], mediaIds: body.mediaIds ?? [],
     })) {
-      Alert.alert("Send back for review?", PRODUCT_EDIT_WARNING, [
+      appAlert("Send back for review?", PRODUCT_EDIT_WARNING, [
         { text: "Cancel", style: "cancel" },
         { text: "Save changes", onPress: () => void persist(shopId, body) },
       ]);
@@ -327,7 +328,7 @@ export default function SellerProductEditorScreen() {
               <View style={{ backgroundColor: theme.errorSurface, borderRadius: 12, padding: 12, gap: 6 }}>
                 <ThemedText type="small" style={{ color: theme.error }}>{marketError}</ThemedText>
                 <Pressable onPress={() => { setLoading(true); void load(); }}>
-                  <ThemedText type="smallBold" style={{ color: theme.primary }}>Retry</ThemedText>
+                  <ThemedText type="smallBold" style={{ color: theme.brand }}>Retry</ThemedText>
                 </Pressable>
               </View>
             ) : null}
@@ -456,7 +457,7 @@ export default function SellerProductEditorScreen() {
               </ThemedText>
               {canSetPrices ? (
                 <Pressable onPress={() => setVariants((c) => [...c, newVariant()])}>
-                  <ThemedText type="link" style={{ color: theme.primary }}>+ Add variant</ThemedText>
+                  <ThemedText type="link" style={{ color: theme.brand }}>+ Add variant</ThemedText>
                 </Pressable>
               ) : null}
             </View>

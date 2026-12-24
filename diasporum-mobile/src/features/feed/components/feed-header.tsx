@@ -1,8 +1,7 @@
 /**
  * FeedHeader — Figma "Top App Bar / Home": what is being viewed on the
- * left (opens the community switcher), notifications on the right.
- * The feature drawer stays reachable by swiping from the left edge; every
- * destination in it is also on the Discover tab.
+ * left (opens the community switcher), the home-country clock and
+ * notifications on the right. Every feature is one tap away on Discover.
  */
 import React from "react";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -18,6 +17,8 @@ import { TextStyles } from "@/shared/theme/text-styles";
 import { useActiveCommunityName } from "../hooks/use-active-community-name";
 import { useViewingAll } from "../hooks/use-viewing-all";
 import { CommunityAvatar } from "@/features/communities/components/community-avatar";
+import { BackHomeStrip } from "./back-home-strip";
+import { haptic } from "@/shared/utils/haptics";
 
 export function FeedHeader() {
   const theme = useTheme();
@@ -32,7 +33,10 @@ export function FeedHeader() {
   return (
     <View style={styles.row}>
       <Pressable
-        onPress={openCommunity}
+        onPress={() => {
+          haptic.selection();
+          openCommunity();
+        }}
         style={({ pressed }) => [styles.switcher, pressed && styles.pressed]}
         accessibilityRole="button"
         accessibilityLabel="Switch community"
@@ -57,6 +61,8 @@ export function FeedHeader() {
           </View>
         </View>
       </Pressable>
+
+      <BackHomeStrip compact />
 
       <Pressable
         onPress={() => router.push("/(app)/notifications" as never)}
@@ -85,7 +91,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    height: 56,
+    minHeight: 56,
     paddingLeft: Space.lg,
     paddingRight: Space.sm,
     gap: Space.sm,
@@ -96,8 +102,8 @@ const styles = StyleSheet.create({
   nameRow: { flexDirection: "row", alignItems: "center", gap: Space.xs },
   name: { flexShrink: 1 },
   action: {
-    width: 40,
-    height: 40,
+    minWidth: 44,
+    minHeight: 44,
     borderRadius: BorderRadius.full,
     alignItems: "center",
     justifyContent: "center",

@@ -8,7 +8,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -67,6 +66,7 @@ import {
   PUBLISH_EXPLANATION,
   visibilitySummary,
 } from "../utils/event-form-copy";
+import { appAlert } from "@/shared/components/alert-host";
 
 type Step = 0 | 1 | 2;
 const STEP_TITLES = ["Audience", "Details", "Review"] as const;
@@ -369,7 +369,7 @@ export default function CreateEventScreen() {
           draft,
         });
         if (draft) {
-          Alert.alert(
+          appAlert(
             "Draft saved",
             "You can publish it later from My events.",
           );
@@ -501,9 +501,9 @@ export default function CreateEventScreen() {
             </ThemedText>
           </View>
           <View
-            style={[s.stepCount, { backgroundColor: theme.primarySurface }]}
+            style={[s.stepCount, { backgroundColor: theme.brandSubtle }]}
           >
-            <ThemedText style={[s.stepCountText, { color: theme.primary }]}>
+            <ThemedText style={[s.stepCountText, { color: theme.brand }]}>
               {step + 1}/3
             </ThemedText>
           </View>
@@ -511,12 +511,12 @@ export default function CreateEventScreen() {
 
         <StepProgress current={step} />
 
-        <View style={[s.intro, { backgroundColor: theme.primarySurface }]}>
+        <View style={[s.intro, { backgroundColor: theme.brandSubtle }]}>
           <View style={[s.introIcon, { backgroundColor: theme.background }]}>
-            <Ionicons name={stepContent.icon} size={24} color={theme.primary} />
+            <Ionicons name={stepContent.icon} size={24} color={theme.brand} />
           </View>
           <View style={s.introCopy}>
-            <ThemedText style={[s.introEyebrow, { color: theme.primary }]}>
+            <ThemedText style={[s.introEyebrow, { color: theme.brand }]}>
               {stepContent.eyebrow}
             </ThemedText>
             <ThemedText style={s.introTitle}>{stepContent.title}</ThemedText>
@@ -545,7 +545,7 @@ export default function CreateEventScreen() {
             >
               {joined.loading || audienceLoading ? (
                 <View style={s.loadingRow}>
-                  <ActivityIndicator size="small" color={theme.primary} />
+                  <ActivityIndicator size="small" color={theme.brand} />
                   <ThemedText themeColor="textSecondary" style={s.loadingText}>
                     Loading your communities…
                   </ThemedText>
@@ -697,13 +697,13 @@ export default function CreateEventScreen() {
                   style={[
                     s.reviewCover,
                     s.reviewCoverEmpty,
-                    { backgroundColor: theme.primarySurface },
+                    { backgroundColor: theme.brandSubtle },
                   ]}
                 >
                   <Ionicons
                     name="calendar-outline"
                     size={40}
-                    color={theme.primary}
+                    color={theme.brand}
                   />
                 </View>
               )}
@@ -711,11 +711,11 @@ export default function CreateEventScreen() {
                 <View
                   style={[
                     s.categoryBadge,
-                    { backgroundColor: theme.primarySurface },
+                    { backgroundColor: theme.brandSubtle },
                   ]}
                 >
                   <ThemedText
-                    style={[s.categoryBadgeText, { color: theme.primary }]}
+                    style={[s.categoryBadgeText, { color: theme.brand }]}
                   >
                     {categoryName}
                   </ThemedText>
@@ -727,7 +727,7 @@ export default function CreateEventScreen() {
                   <Ionicons
                     name="time-outline"
                     size={17}
-                    color={theme.primary}
+                    color={theme.brand}
                   />
                   <ThemedText style={s.reviewDate} themeColor="textSecondary">
                     {reviewRows.find(([label]) => label === "When")?.[1] ?? "—"}
@@ -754,7 +754,7 @@ export default function CreateEventScreen() {
                   hitSlop={8}
                   style={({ pressed }) => pressed && s.pressed}
                 >
-                  <ThemedText style={[s.editLink, { color: theme.primary }]}>
+                  <ThemedText style={[s.editLink, { color: theme.brand }]}>
                     Edit details
                   </ThemedText>
                 </Pressable>
@@ -826,7 +826,7 @@ export default function CreateEventScreen() {
               <Ionicons
                 name="shield-checkmark-outline"
                 size={20}
-                color={theme.primary}
+                color={theme.brand}
               />
               <View style={s.reviewNoteCopy}>
                 <ThemedText style={s.reviewNoteText} themeColor="textSecondary">
@@ -1006,7 +1006,7 @@ function StepProgress({ current }: { current: Step }) {
             <ThemedText
               style={[
                 s.stepLabel,
-                index === current && { color: theme.primary },
+                index === current && { color: theme.brand },
               ]}
               themeColor="textSecondary"
             >
@@ -1019,7 +1019,7 @@ function StepProgress({ current }: { current: Step }) {
                 s.stepConnector,
                 {
                   backgroundColor:
-                    index < current ? theme.primary : theme.border,
+                    index < current ? theme.brand : theme.border,
                 },
               ]}
             />
@@ -1052,9 +1052,9 @@ function PickerSection({
     >
       <View style={s.sectionHeader}>
         <View
-          style={[s.sectionIcon, { backgroundColor: theme.primarySurface }]}
+          style={[s.sectionIcon, { backgroundColor: theme.brandSubtle }]}
         >
-          <Ionicons name={icon} size={19} color={theme.primary} />
+          <Ionicons name={icon} size={19} color={theme.brand} />
         </View>
         <View style={s.sectionHeaderCopy}>
           <ThemedText style={s.sectionTitle}>{title}</ThemedText>
@@ -1092,8 +1092,8 @@ function OptionRow({
       style={({ pressed }) => [
         s.optionRow,
         {
-          backgroundColor: selected ? theme.primarySurface : theme.background,
-          borderColor: selected ? theme.primary : theme.border,
+          backgroundColor: selected ? theme.brandSubtle : theme.background,
+          borderColor: selected ? theme.brand : theme.border,
         },
         pressed && s.pressed,
       ]}
@@ -1116,7 +1116,7 @@ function OptionRow({
       </View>
       <View style={s.optionTexts}>
         <ThemedText
-          style={[s.optionLabel, selected && { color: theme.primary }]}
+          style={[s.optionLabel, selected && { color: theme.brand }]}
           numberOfLines={2}
         >
           {label}
@@ -1131,7 +1131,7 @@ function OptionRow({
         style={[
           s.optionRadio,
           {
-            borderColor: selected ? theme.primary : theme.border,
+            borderColor: selected ? theme.brand : theme.border,
             backgroundColor: selected ? theme.brand : "transparent",
           },
         ]}

@@ -4,7 +4,7 @@
  * them (before the due date); a marketplace moderator then decides it.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, TextInput, View } from "react-native";
+import { Pressable, TextInput, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -22,6 +22,7 @@ import { ShopEmpty } from "../components/shop-ui";
 import { CaseDetailBody, CaseSummaryCard } from "../components/case-card";
 import { buildCaseResponse, canRespondToCase, caseErrorMessage, MAX_CASE_TEXT } from "../utils/cases";
 import type { BuyerCaseView } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 export default function SellerCasesScreen() {
   const { shopId } = useLocalSearchParams<{ shopId: string }>();
@@ -60,7 +61,7 @@ export default function SellerCasesScreen() {
       setError(null);
     } catch (cause) {
       const message = caseErrorMessage(cause, "Could not load cases.");
-      if (nextCursor) Alert.alert("Cases", message);
+      if (nextCursor) appAlert("Cases", message);
       else {
         setError(message);
         setCases([]);
@@ -83,7 +84,7 @@ export default function SellerCasesScreen() {
       setReplyTo(null);
       setReply("");
     } catch (cause) {
-      Alert.alert("Could not respond", caseErrorMessage(cause));
+      appAlert("Could not respond", caseErrorMessage(cause));
       void load();
     } finally {
       setSaving(false);
@@ -157,15 +158,15 @@ export default function SellerCasesScreen() {
                       <Pressable onPress={() => { setReplyTo(c.id); setReply(""); }}
                         accessibilityRole="button"
                         style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                        <Ionicons name="chatbox-outline" size={15} color={theme.primary} />
-                        <ThemedText type="small" style={{ color: theme.primary }}>Respond</ThemedText>
+                        <Ionicons name="chatbox-outline" size={15} color={theme.brand} />
+                        <ThemedText type="small" style={{ color: theme.brand }}>Respond</ThemedText>
                       </Pressable>
                     )
                   ) : null}
                   <Pressable accessibilityRole="link"
                     onPress={() => router.push(
                       `/(app)/shop/seller/order-detail?shopId=${shopId}&orderId=${c.sellerOrderId}` as never)}>
-                    <ThemedText type="small" style={{ color: theme.primary }}>View order</ThemedText>
+                    <ThemedText type="small" style={{ color: theme.brand }}>View order</ThemedText>
                   </Pressable>
                 </View>
               );

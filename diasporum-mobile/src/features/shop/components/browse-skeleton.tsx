@@ -4,14 +4,20 @@ import { Animated, StyleSheet, View } from "react-native";
 
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { useReduceMotion } from "@/hooks/use-reduce-motion";
 
 const ROWS = 3;
 
 export function BrowseSkeleton({ cardWidth }: { cardWidth: number }) {
   const theme = useTheme();
   const [pulse] = useState(() => new Animated.Value(0.55));
+  const reduce = useReduceMotion();
 
   useEffect(() => {
+    if (reduce) {
+      pulse.setValue(0.8);
+      return;
+    }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, { toValue: 1, duration: 700, useNativeDriver: true }),
@@ -20,7 +26,7 @@ export function BrowseSkeleton({ cardWidth }: { cardWidth: number }) {
     );
     loop.start();
     return () => loop.stop();
-  }, [pulse]);
+  }, [pulse, reduce]);
 
   const block = { backgroundColor: theme.backgroundSelected };
   return (

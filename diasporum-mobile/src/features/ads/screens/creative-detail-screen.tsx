@@ -1,7 +1,8 @@
 /** Creative details with campaign-independent approval status and live-style preview. */
 
 import React, { useCallback, useState } from "react";
-import { ActivityIndicator, Image, StyleSheet, View } from "react-native";
+import { Image } from "expo-image";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
@@ -44,7 +45,7 @@ export default function CreativeDetailScreen() {
   const preview = usePreviewSlot(campaign, creative, campaign?.businessAccountId ? "Business" : (session?.profile?.displayName ?? "You"));
 
   if (error) return <AdsShell title="Creative details"><View style={styles.state}><ErrorState message={error} onRetry={load} /></View></AdsShell>;
-  if (!campaign) return <AdsShell title="Creative details"><ActivityIndicator style={styles.loading} accessibilityLabel="Loading creative" color={theme.primary} /></AdsShell>;
+  if (!campaign) return <AdsShell title="Creative details"><ActivityIndicator style={styles.loading} accessibilityLabel="Loading creative" color={theme.brand} /></AdsShell>;
   if (!creative || !preview) return <AdsShell title="Creative details"><View style={styles.state}><ErrorState message="This creative is no longer available." onRetry={load} /></View></AdsShell>;
 
   const primaryImage = preview.assets.find((asset) => asset.role === "PRIMARY_IMAGE" || asset.role === "CAROUSEL_IMAGE" || asset.role === "THUMBNAIL");
@@ -59,7 +60,7 @@ export default function CreativeDetailScreen() {
         <CreativeStatusBadge status={creative.status} />
       </View>
       {creative.rejectionReason ? <View style={[styles.rejection, { backgroundColor: theme.errorSurface }]}><ThemedText style={[TextStyles.caption, { color: theme.error }]}>{creative.rejectionReason}</ThemedText></View> : null}
-      {primaryImage?.url ? <Image source={{ uri: primaryImage.url }} style={styles.image} resizeMode="cover" accessibilityLabel={`${creative.name} preview image`} /> : null}
+      {primaryImage?.url ? <Image transition={150} source={{ uri: primaryImage.url }} style={styles.image} contentFit="cover" accessibilityLabel={`${creative.name} preview image`} /> : null}
       <SponsoredCard slot={preview} onPress={() => {}} variant={(campaign.placements[0] ?? "").startsWith("FEED_") ? "post" : "card"} style={styles.preview} />
       <Section title="Creative setup" icon="information-circle-outline">
         <InfoRow label="Type" value={creative.creativeType === "PROMOTED_CONTENT" ? "Promoted content" : "Dedicated creative"} />

@@ -66,9 +66,9 @@ export default function AdsBillingScreen() {
 
   return (
     <AdsShell title="Billing" subtitle="Append-only campaign ledger">
-      {error ? <ErrorState message={error} onRetry={load} /> : rows === null ? <ActivityIndicator style={styles.loading} accessibilityLabel="Loading billing" color={theme.primary} /> : (
+      {error ? <ErrorState message={error} onRetry={load} /> : rows === null ? <ActivityIndicator style={styles.loading} accessibilityLabel="Loading billing" color={theme.brand} /> : (
         <>
-          <View style={[styles.notice, { backgroundColor: theme.primarySurface }]}>
+          <View style={[styles.notice, { backgroundColor: theme.brandSubtle }]}>
             <ThemedText style={[TextStyles.caption, { color: theme.primaryDark }]}>Ledger entries cannot be edited or deleted. In-app deposits, refunds and payment checkout are not currently available.</ThemedText>
           </View>
           {partial ? <ThemedText style={[TextStyles.caption, { color: theme.warning }]}>Some campaign ledgers could not be loaded.</ThemedText> : null}

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Image, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Image } from "expo-image";
+import { Pressable, ScrollView, TextInput, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -31,6 +32,7 @@ import { ShopTownSetting } from "../components/shop-town-setting";
 import { buildShopMediaPayload, MAX_SHOP_GALLERY, type ShopMediaPayload } from "../utils/shop-media-payload";
 import type { SellerShopDetail } from "../types/shop-types";
 import { blackAlpha, StaticColors } from '@/constants/theme';
+import { appAlert } from "@/shared/components/alert-host";
 
 /**
  * Edit the shop identity — name, description, logo, cover, gallery, target
@@ -75,7 +77,7 @@ export default function SellerShopSettingsScreen() {
   /** Tells the seller when an edit has put the shop back into review (status comes from the response). */
   const noteReview = (before: string | undefined, after: SellerShopDetail) => {
     if (isPendingReview(after.shop.status) && !isPendingReview(before)) {
-      Alert.alert("Sent for review", SHOP_REVIEW_NOTE);
+      appAlert("Sent for review", SHOP_REVIEW_NOTE);
     }
   };
 
@@ -90,7 +92,7 @@ export default function SellerShopSettingsScreen() {
       setDescription(saved.shop.description ?? "");
       noteReview(before, saved);
     } catch (cause) {
-      Alert.alert("Could not save", shopActionErrorMessage(cause, "Try again."));
+      appAlert("Could not save", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setSaving(false);
     }
@@ -101,7 +103,7 @@ export default function SellerShopSettingsScreen() {
     // A live shop edited materially is hidden until approved again: confirm first.
     if (detail && isLiveShop(detail.shop.status)
         && isMaterialShopTextEdit(detail.shop, name, description)) {
-      Alert.alert("Send back for review?", SHOP_EDIT_WARNING, [
+      appAlert("Send back for review?", SHOP_EDIT_WARNING, [
         { text: "Cancel", style: "cancel" },
         { text: "Save changes", onPress: () => void persistSave() },
       ]);
@@ -117,7 +119,7 @@ export default function SellerShopSettingsScreen() {
     try {
       setDetail(await api.updateShop(shopId, detail.shop.name, detail.shop.description ?? undefined, show));
     } catch (cause) {
-      Alert.alert("Could not save", shopActionErrorMessage(cause, "Try again."));
+      appAlert("Could not save", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setSaving(false);
     }
@@ -134,7 +136,7 @@ export default function SellerShopSettingsScreen() {
   /** Photos are moderated content too: warn before changing them on a live shop. */
   const confirmPhotoChange = (proceed: () => void) => {
     if (detail && isLiveShop(detail.shop.status)) {
-      Alert.alert("Send back for review?", SHOP_EDIT_WARNING, [
+      appAlert("Send back for review?", SHOP_EDIT_WARNING, [
         { text: "Cancel", style: "cancel" },
         { text: "Continue", onPress: proceed },
       ]);
@@ -149,7 +151,7 @@ export default function SellerShopSettingsScreen() {
     if (!shopId || !detail) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert("Photos", "Photo library access is required.");
+      appAlert("Photos", "Photo library access is required.");
       return;
     }
     const galleryRoom = MAX_SHOP_GALLERY - detail.gallery.length;
@@ -173,7 +175,7 @@ export default function SellerShopSettingsScreen() {
         : role === "cover" ? { coverMediaId: mediaIds[0] }
         : { galleryMediaIds: [...detail.gallery.map((g) => g.mediaId), ...mediaIds] });
     } catch (cause) {
-      Alert.alert("Upload failed", shopActionErrorMessage(cause, "Try again."));
+      appAlert("Upload failed", shopActionErrorMessage(cause, "Try again."));
       void load();
     } finally {
       setUploading(null);
@@ -183,7 +185,7 @@ export default function SellerShopSettingsScreen() {
   const removeGalleryImage = (mediaId: string) => {
     if (!detail) return;
     const live = isLiveShop(detail.shop.status);
-    Alert.alert("Remove photo",
+    appAlert("Remove photo",
       live ? `Remove this photo from your shop gallery? ${SHOP_EDIT_WARNING}` : "Remove this photo from your shop gallery?", [
       { text: "Cancel", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: async () => {
@@ -191,7 +193,7 @@ export default function SellerShopSettingsScreen() {
         try {
           await saveMedia({ galleryMediaIds: detail.gallery.map((g) => g.mediaId).filter((id) => id !== mediaId) });
         } catch (cause) {
-          Alert.alert("Could not remove", shopActionErrorMessage(cause, "Try again."));
+          appAlert("Could not remove", shopActionErrorMessage(cause, "Try again."));
         } finally {
           setUploading(null);
         }
@@ -204,7 +206,7 @@ export default function SellerShopSettingsScreen() {
     const body = paused
       ? "Your items will be hidden from buyers until you resume."
       : "Your shop will go live again if all setup checks pass.";
-    Alert.alert(title, body, [
+    appAlert(title, body, [
       { text: "Cancel", style: "cancel" },
       { text: title, onPress: async () => {
         setSaving(true);
@@ -216,7 +218,7 @@ export default function SellerShopSettingsScreen() {
           }
           await load();
         } catch (cause) {
-          Alert.alert("Could not update", shopActionErrorMessage(cause, "Try again."));
+          appAlert("Could not update", shopActionErrorMessage(cause, "Try again."));
         } finally {
           setSaving(false);
         }
@@ -256,7 +258,7 @@ export default function SellerShopSettingsScreen() {
                 backgroundColor: theme.backgroundElement,
                 alignItems: "center", justifyContent: "center", gap: 6 }}>
               {detail?.coverUrl ? (
-                <Image source={{ uri: detail.coverUrl }} style={{ width: "100%", height: "100%" }} />
+                <Image transition={150} source={{ uri: detail.coverUrl }} style={{ width: "100%", height: "100%" }} />
               ) : (
                 <>
                   <Ionicons name="image-outline" size={24} color={theme.textMuted} />
@@ -272,7 +274,7 @@ export default function SellerShopSettingsScreen() {
                   backgroundColor: theme.backgroundElement,
                   alignItems: "center", justifyContent: "center" }}>
                 {detail?.logoUrl ? (
-                  <Image source={{ uri: detail.logoUrl }} style={{ width: "100%", height: "100%" }} />
+                  <Image transition={150} source={{ uri: detail.logoUrl }} style={{ width: "100%", height: "100%" }} />
                 ) : (
                   <Ionicons name="storefront-outline" size={24} color={theme.textMuted} />
                 )}
@@ -312,7 +314,7 @@ export default function SellerShopSettingsScreen() {
                   <View key={item.mediaId} style={{ width: 84, height: 84, borderRadius: 10, overflow: "hidden",
                     backgroundColor: theme.backgroundElement, alignItems: "center", justifyContent: "center" }}>
                     {item.url ? (
-                      <Image source={{ uri: item.url }} style={{ width: 84, height: 84 }} />
+                      <Image transition={150} source={{ uri: item.url }} style={{ width: 84, height: 84 }} />
                     ) : (
                       <Ionicons name="image-outline" size={22} color={theme.textMuted} />
                     )}

@@ -31,7 +31,7 @@ import { useSession } from '@/core/session/session-provider';
 import { ApiError } from '@/core/api/api-error';
 import { BorderRadius, Elevation, Spacing } from '@/shared/theme/spacing';
 
-const HOME_PERKS = ['Posting here is free', 'Join others to read and reply for free'] as const;
+const HOME_PERKS = ['Posting here is free', 'Read and reply in other communities for free'] as const;
 
 function CountryName({ country }: { country: CountryView | null | undefined }) {
   if (!country) return null;
@@ -87,7 +87,7 @@ export default function CommunityPreviewScreen() {
   if (loading) {
     body = (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color={theme.primary} />
+        <ActivityIndicator size="large" color={theme.brand} />
         <ThemedText themeColor="textSecondary">Finding your community…</ThemedText>
       </View>
     );
@@ -123,8 +123,8 @@ export default function CommunityPreviewScreen() {
                 contentPosition={{ top: '55%', left: '50%' }}
               />
               <View style={[styles.badge, { backgroundColor: theme.canvas }]}>
-                <Ionicons name="home" size={12} color={theme.primary} />
-                <ThemedText style={[styles.badgeText, { color: theme.primary }]}>Your home</ThemedText>
+                <Ionicons name="home" size={12} color={theme.brand} />
+                <ThemedText style={[styles.badgeText, { color: theme.brand }]}>Your home</ThemedText>
               </View>
             </View>
             <View style={styles.cardBody}>
@@ -137,7 +137,7 @@ export default function CommunityPreviewScreen() {
               <View style={[styles.rule, { backgroundColor: theme.border }]} />
               {HOME_PERKS.map((perk) => (
                 <View key={perk} style={styles.perk}>
-                  <Ionicons name="checkmark-circle" size={20} color={theme.primary} />
+                  <Ionicons name="checkmark-circle" size={20} color={theme.brand} />
                   <ThemedText style={styles.perkText}>{perk}</ThemedText>
                 </View>
               ))}

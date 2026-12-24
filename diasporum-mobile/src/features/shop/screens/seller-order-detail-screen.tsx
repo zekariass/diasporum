@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Pressable, TextInput, View } from "react-native";
+import { Pressable, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Linking from "expo-linking";
@@ -33,6 +33,7 @@ import {
   sellerShipmentProblem,
 } from "../utils/fulfilment";
 import type { RateView, SellerOrderDetail } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 /** Seller order detail — actions gated on the backend's allowedActions. */
 export default function SellerOrderDetailScreen() {
@@ -81,7 +82,7 @@ export default function SellerOrderDetailScreen() {
       await fn();
       await load();
     } catch (cause) {
-      Alert.alert("Action failed", shopActionErrorMessage(cause, "Try again."));
+      appAlert("Action failed", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setBusy(false);
     }
@@ -90,7 +91,7 @@ export default function SellerOrderDetailScreen() {
   // Cancels a shipment that has no label; the backend answers with the refreshed order, so no reload.
   const cancelShipment = useCallback((shipmentId: string) => {
     if (!shopId || !orderId) return;
-    Alert.alert("Cancel shipment", "This shipment hasn't been handed to a carrier. Cancelling it makes its items available to ship again.", [
+    appAlert("Cancel shipment", "This shipment hasn't been handed to a carrier. Cancelling it makes its items available to ship again.", [
       { text: "Keep shipment", style: "cancel" },
       { text: "Cancel shipment", style: "destructive", onPress: async () => {
         setBusy(true);
@@ -98,7 +99,7 @@ export default function SellerOrderDetailScreen() {
           setOrder(await api.cancelShipment(shopId, orderId, shipmentId));
           setRates((current) => (current?.shipmentId === shipmentId ? null : current));
         } catch (cause) {
-          Alert.alert("Could not cancel the shipment", shopActionErrorMessage(cause, "Try again."));
+          appAlert("Could not cancel the shipment", shopActionErrorMessage(cause, "Try again."));
           void load();
         } finally {
           setBusy(false);
@@ -144,7 +145,7 @@ export default function SellerOrderDetailScreen() {
           <Pressable accessibilityLabel="Message buyer"
             onPress={() => router.push(`/(app)/shop/message?sellerOrderId=${order.id}` as never)}
             style={{ padding: 6 }}>
-            <Ionicons name="chatbubble-ellipses-outline" size={22} color={theme.primary} />
+            <Ionicons name="chatbubble-ellipses-outline" size={22} color={theme.brand} />
           </Pressable>
           {refundBadge(order.refundStatus) ? <StatusPill status={refundBadge(order.refundStatus)!} /> : null}
           <StatusPill status={order.status} />
@@ -241,7 +242,7 @@ export default function SellerOrderDetailScreen() {
               {allowed.has("CANCEL") ? (
                 <View style={{ flex: 1 }}>
                   <PrimaryButton label="Decline" variant="secondary" loading={busy}
-                    onPress={() => Alert.alert("Decline order", "The buyer will be refunded.", [
+                    onPress={() => appAlert("Decline order", "The buyer will be refunded.", [
                       { text: "Keep", style: "cancel" },
                       { text: "Decline", style: "destructive",
                         onPress: () => void act(() => api.cancelSellerOrder(shopId!, orderId!, "Declined by seller")) },
@@ -347,7 +348,7 @@ export default function SellerOrderDetailScreen() {
             <View key={s.id} style={{ backgroundColor: theme.backgroundElement, borderRadius: 12,
               padding: 12, gap: 8 }}>
               <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-                <Ionicons name="cube" size={16} color={theme.primary} />
+                <Ionicons name="cube" size={16} color={theme.brand} />
                 <ThemedText style={{ color: theme.text, flex: 1 }}>
                   {[s.carrierName, s.serviceName, s.trackingNumber].filter(Boolean).join(" · ") || "Shipment"}
                 </ThemedText>
@@ -378,7 +379,7 @@ export default function SellerOrderDetailScreen() {
                   </View>
                   <View style={{ flex: 1 }}>
                     <PrimaryButton label="Void" variant="secondary" loading={busy}
-                      onPress={() => Alert.alert("Void label", "Refund and void this label?", [
+                      onPress={() => appAlert("Void label", "Refund and void this label?", [
                         { text: "Cancel", style: "cancel" },
                         { text: "Void", style: "destructive",
                           onPress: () => void act(() => api.voidLabel(shopId!, orderId!, s.id)) },
@@ -398,7 +399,7 @@ export default function SellerOrderDetailScreen() {
               ) : null}
               {s.trackingUrl ? (
                 <Pressable onPress={() => void Linking.openURL(s.trackingUrl!)}>
-                  <ThemedText type="link" style={{ color: theme.primary }}>Track shipment</ThemedText>
+                  <ThemedText type="link" style={{ color: theme.brand }}>Track shipment</ThemedText>
                 </Pressable>
               ) : null}
               {(s.events ?? []).slice(0, 4).map((e) => (
@@ -439,8 +440,8 @@ export default function SellerOrderDetailScreen() {
                 ) : (
                   <Pressable onPress={() => { setTrackingFor(s.id); setTrackCode("IN_TRANSIT"); }}
                     style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                    <Ionicons name="add-circle-outline" size={15} color={theme.primary} />
-                    <ThemedText type="small" style={{ color: theme.primary }}>
+                    <Ionicons name="add-circle-outline" size={15} color={theme.brand} />
+                    <ThemedText type="small" style={{ color: theme.brand }}>
                       Add tracking update
                     </ThemedText>
                   </Pressable>

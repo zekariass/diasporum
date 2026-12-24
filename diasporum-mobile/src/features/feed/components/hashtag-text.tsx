@@ -31,6 +31,7 @@ import {
   NUMBERED,
   QUOTE,
 } from "../utils/markdown-syntax";
+import { Fonts } from "@/constants/theme";
 
 interface Part {
   key: number;
@@ -158,8 +159,8 @@ export function HashtagText({
         <Text
           key={p.key}
           style={[
-            p.tag && [styles.tag, { color: theme.primary }],
-            p.link && !p.tag && [styles.link, { color: theme.primary }],
+            p.tag && [styles.tag, { color: theme.brand }],
+            p.link && !p.tag && [styles.link, { color: theme.brand }],
             p.bold && styles.bold,
             (p.italic || p.quote) && styles.italic,
             p.strike && styles.strike,
@@ -201,13 +202,13 @@ const MONO: TextStyle["fontFamily"] =
   Platform.OS === "ios" ? "Menlo" : "monospace";
 
 const styles = StyleSheet.create({
-  tag: { fontWeight: "400" },
+  tag: { fontFamily: Fonts.regular },
   link: { textDecorationLine: "underline" },
-  hCompact: { fontWeight: "600" },
-  h1: { fontSize: 21, fontWeight: "700", lineHeight: 27 },
-  h2: { fontSize: 18, fontWeight: "700", lineHeight: 24 },
-  h3: { fontSize: 16, fontWeight: "600", lineHeight: 22 },
-  bold: { fontWeight: "700" },
+  hCompact: { fontFamily: Fonts.semiBold },
+  h1: { fontSize: 21, fontFamily: Fonts.bold, lineHeight: 27 },
+  h2: { fontSize: 18, fontFamily: Fonts.bold, lineHeight: 24 },
+  h3: { fontSize: 16, fontFamily: Fonts.semiBold, lineHeight: 22 },
+  bold: { fontFamily: Fonts.bold },
   italic: { fontStyle: "italic" },
   strike: { textDecorationLine: "line-through" },
   code: {
@@ -215,5 +216,5 @@ const styles = StyleSheet.create({
     fontSize: 13,
     borderRadius: 6,
   },
-  bullet: { fontWeight: "600" },
+  bullet: { fontFamily: Fonts.semiBold },
 });

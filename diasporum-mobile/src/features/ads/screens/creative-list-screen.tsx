@@ -6,7 +6,7 @@
  */
 
 import React, { useCallback, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -31,6 +31,7 @@ import type { CampaignView, CreativeView, PickOption } from "../types/advertiser
 import { friendlyAdsMessage } from "../utils/ads-errors";
 import { campaignActions, canEditCreative, creativeStatusInfo } from "../utils/campaign-status";
 import { FORMAT_LABELS } from "../utils/creative-form";
+import { appAlert } from "@/shared/components/alert-host";
 
 type Row = { creative: CreativeView; campaign: CampaignView };
 
@@ -128,7 +129,7 @@ export default function CreativeListScreen() {
   const add = () => (open.length === 1 ? addTo(open[0].id) : setPicking(true));
 
   const archive = (row: Row) => {
-    Alert.alert("Archive creative", `"${row.creative.name}" will stop showing and can't be edited again.`, [
+    appAlert("Archive creative", `"${row.creative.name}" will stop showing and can't be edited again.`, [
       { text: "Keep", style: "cancel" },
       {
         text: "Archive",

@@ -7,6 +7,7 @@ import {
   ScrollView,
   StyleSheet,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
@@ -64,6 +65,9 @@ interface LocationNotice {
 
 export default function BusinessesScreen() {
   const theme = useTheme();
+  // On narrow phones the labelled "Your business" pill squeezes the title to
+  // "Busin…"; there it collapses to its icon (the label stays for VoiceOver).
+  const compactOwner = useWindowDimensions().width < 400;
   const brandFill = useBrandFill();
   const router = useRouter();
   const { apiClient, session } = useSession();
@@ -399,14 +403,21 @@ export default function BusinessesScreen() {
             onPress={() => setMenuOpen(true)}
             style={({ pressed }) => [
               styles.ownerButton,
+              compactOwner && styles.ownerButtonCompact,
               { backgroundColor: brandFill },
               pressed && styles.pressed,
             ]}
           >
-            <Ionicons name="briefcase-outline" size={15} color={theme.textOnBrand} />
-            <ThemedText style={[styles.ownerButtonText, { color: theme.textOnBrand }]}>
-              Your business
-            </ThemedText>
+            <Ionicons
+              name="briefcase-outline"
+              size={compactOwner ? 18 : 15}
+              color={theme.textOnBrand}
+            />
+            {compactOwner ? null : (
+              <ThemedText style={[styles.ownerButtonText, { color: theme.textOnBrand }]}>
+                Your business
+              </ThemedText>
+            )}
           </Pressable>
         </View>
 
@@ -468,7 +479,7 @@ export default function BusinessesScreen() {
               hitSlop={{ top: 8, bottom: 8, right: 8 }}
               style={({ pressed }) => [styles.metaButton, pressed && styles.pressed]}
             >
-              <Ionicons name="location" size={15} color={theme.primary} />
+              <Ionicons name="location" size={15} color={theme.brand} />
               <ThemedText style={styles.locationText} numberOfLines={1}>
                 {locationLabel}
               </ThemedText>
@@ -506,8 +517,8 @@ export default function BusinessesScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={refresh}
-              tintColor={theme.primary}
-              colors={[theme.primary]}
+              tintColor={theme.brand}
+              colors={[theme.brand]}
             />
           }
           onEndReached={() => void loadMore()}
@@ -528,7 +539,7 @@ export default function BusinessesScreen() {
                 ) : null}
                 {loading ? (
                   <View style={styles.updating} accessibilityLiveRegion="polite">
-                    <ActivityIndicator size="small" color={theme.primary} />
+                    <ActivityIndicator size="small" color={theme.brand} />
                     <ThemedText type="small" themeColor="textSecondary">
                       Updating results…
                     </ThemedText>
@@ -558,7 +569,7 @@ export default function BusinessesScreen() {
                   onPress={() => void loadMore()}
                   style={({ pressed }) => [pressed && styles.pressed]}
                 >
-                  <ThemedText style={[styles.loadMoreText, { color: theme.primary }]}>
+                  <ThemedText style={[styles.loadMoreText, { color: theme.brand }]}>
                     Load more
                   </ThemedText>
                 </Pressable>
@@ -568,7 +579,7 @@ export default function BusinessesScreen() {
             )
           }
         />
-        <AppTabBar />
+        <AppTabBar active="discover" />
       </SafeAreaView>
 
       {filtersOpen ? (
@@ -656,8 +667,8 @@ function SortSheet({
             styles.sortRow,
             { borderColor: theme.border },
             selected === option.sort && {
-              borderColor: theme.primary,
-              backgroundColor: theme.primarySurface,
+              borderColor: theme.brand,
+              backgroundColor: theme.brandSubtle,
             },
             pressed && styles.pressed,
           ]}
@@ -665,18 +676,18 @@ function SortSheet({
           <Ionicons
             name={option.icon}
             size={18}
-            color={selected === option.sort ? theme.primary : theme.textSecondary}
+            color={selected === option.sort ? theme.brand : theme.textSecondary}
           />
           <ThemedText
             style={[
               styles.sortRowText,
-              selected === option.sort && { color: theme.primary },
+              selected === option.sort && { color: theme.brand },
             ]}
           >
             {sortLabel(option.sort)}
           </ThemedText>
           {selected === option.sort ? (
-            <Ionicons name="checkmark" size={18} color={theme.primary} />
+            <Ionicons name="checkmark" size={18} color={theme.brand} />
           ) : null}
         </Pressable>
       ))}
@@ -706,6 +717,7 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.full,
     paddingHorizontal: Spacing.three,
   },
+  ownerButtonCompact: { width: 40, paddingHorizontal: 0, justifyContent: "center" },
   ownerButtonText: { fontSize: 13, fontWeight: "700" },
   controls: { gap: Spacing.two + 2, paddingBottom: Spacing.one },
   searchRow: {

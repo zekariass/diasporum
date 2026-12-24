@@ -53,6 +53,11 @@ public class AuthService {
 
     public record AuthResult(UUID userId, String accessToken, String refreshToken, UUID sessionId) {}
 
+    /** Whether a password sign-up must confirm its email before it can sign in. */
+    public boolean requiresEmailVerification() {
+        return requireEmailVerification;
+    }
+
     // ---- Registration ----
 
     @Transactional

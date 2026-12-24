@@ -3,7 +3,7 @@
  * Create, edit and delete entries; checkout already reuses saved addresses.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -28,6 +28,7 @@ import {
   type AddressDraft,
 } from "../components/shop-forms";
 import type { AddressView } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 export default function AddressesScreen() {
   const router = useRouter();
@@ -78,7 +79,7 @@ export default function AddressesScreen() {
   const save = async () => {
     const input = addressDraftToInput(draft);
     if (!input) {
-      Alert.alert("Address", "Complete country, street and city. Add a postcode if your area uses one.");
+      appAlert("Address", "Complete country, street and city. Add a postcode if your area uses one.");
       return;
     }
     setSaving(true);
@@ -92,21 +93,21 @@ export default function AddressesScreen() {
       setEditing(null);
       await load();
     } catch (cause) {
-      Alert.alert("Could not save", shopActionErrorMessage(cause, "Try again."));
+      appAlert("Could not save", shopActionErrorMessage(cause, "Try again."));
     } finally {
       setSaving(false);
     }
   };
 
   const remove = (address: AddressView) => {
-    Alert.alert("Delete address", address.formatted, [
+    appAlert("Delete address", address.formatted, [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: async () => {
         try {
           await api.deleteAddress(address.id);
           await load();
         } catch (cause) {
-          Alert.alert("Could not delete", shopActionErrorMessage(cause, "Try again."));
+          appAlert("Could not delete", shopActionErrorMessage(cause, "Try again."));
         }
       } },
     ]);
@@ -123,7 +124,7 @@ export default function AddressesScreen() {
             Saved addresses
           </ThemedText>
           <Pressable onPress={() => openForm()} accessibilityLabel="Add address" hitSlop={8}>
-            <Ionicons name="add-circle-outline" size={24} color={theme.primary} />
+            <Ionicons name="add-circle-outline" size={24} color={theme.brand} />
           </Pressable>
         </View>
         {error ? <ErrorState message={error} onRetry={() => void load()} /> : addresses === null ? (
@@ -132,7 +133,7 @@ export default function AddressesScreen() {
           <KeyboardAwareScrollView contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: insets.bottom + 24 }}>
             {formOpen ? (
               <View style={{ backgroundColor: theme.backgroundElement, borderRadius: 14,
-                padding: 14, gap: 10, borderWidth: 1, borderColor: theme.primary }}>
+                padding: 14, gap: 10, borderWidth: 1, borderColor: theme.brand }}>
                 <ThemedText type="smallBold" style={{ color: theme.text }}>
                   {editing ? "Edit address" : "New address"}
                 </ThemedText>
@@ -157,11 +158,11 @@ export default function AddressesScreen() {
             {addresses.map((a) => (
               <View key={a.id} style={{ backgroundColor: theme.backgroundElement,
                 borderRadius: 14, padding: 14, flexDirection: "row", gap: 10 }}>
-                <Ionicons name="location-outline" size={18} color={theme.primary}
+                <Ionicons name="location-outline" size={18} color={theme.brand}
                   style={{ marginTop: 2 }} />
                 <ThemedText style={{ color: theme.text, flex: 1 }}>{a.formatted}</ThemedText>
                 <Pressable onPress={() => openForm(a)} hitSlop={6} accessibilityLabel="Edit address">
-                  <Ionicons name="pencil-outline" size={18} color={theme.primary} />
+                  <Ionicons name="pencil-outline" size={18} color={theme.brand} />
                 </Pressable>
                 <Pressable onPress={() => remove(a)} hitSlop={6} accessibilityLabel="Delete address">
                   <Ionicons name="trash-outline" size={18} color={theme.error} />

@@ -80,7 +80,7 @@ export function OtherCommunitiesSheet({
         </View>
       ) : items === null ? (
         <View style={styles.state}>
-          <ActivityIndicator color={theme.primary} />
+          <ActivityIndicator color={theme.brand} />
         </View>
       ) : items.length === 0 ? (
         <View style={styles.state}>

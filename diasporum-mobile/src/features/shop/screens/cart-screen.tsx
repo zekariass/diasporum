@@ -6,7 +6,8 @@
  * amount actually charged for the address.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Image, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { Image } from "expo-image";
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -29,6 +30,7 @@ import { isShopModuleUnavailable, shopActionErrorMessage } from "../utils/paymen
 import { MarketGate } from "../components/market-picker";
 import { cartDelivery, priceWord } from "../utils/delivery";
 import type { Cart, CartItem } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 /** CartService line issue codes → buyer copy. Any issue blocks checkout. */
 function cartIssueMessage(item: CartItem): string | null {
@@ -84,7 +86,7 @@ export default function CartScreen() {
       setCart(quantity <= 0 ? await api.removeCartItem(itemId, market?.countryId ?? "")
         : await api.updateCartItem(itemId, quantity, market?.countryId ?? ""));
     } catch (cause) {
-      Alert.alert("Cart error", shopActionErrorMessage(cause, "Try again."));
+      appAlert("Cart error", shopActionErrorMessage(cause, "Try again."));
     }
   }, [api, market]);
 
@@ -162,7 +164,7 @@ export default function CartScreen() {
                   </Pressable>
                   {group.items.map((item) => (
                     <View key={item.id} style={[styles.line, { borderBottomColor: theme.borderSubtle }]}>
-                      <Image source={{ uri: item.imageUrl ?? undefined }}
+                      <Image transition={150} source={{ uri: item.imageUrl ?? undefined }}
                         style={[styles.thumb, { backgroundColor: theme.categoryShopSubtle }]} />
                       <View style={styles.lineText}>
                         <ThemedText style={TextStyles.name} numberOfLines={2}>{item.productName}</ThemedText>

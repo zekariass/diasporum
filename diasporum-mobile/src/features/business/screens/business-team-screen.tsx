@@ -1,6 +1,5 @@
 import React, { useCallback, useMemo, useState } from "react";
 import {
-  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -31,6 +30,7 @@ import type {
   BusinessRole,
   BusinessWorkspace,
 } from "../types/business-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 const INVITABLE: BusinessRole[] = [
   "ADMINISTRATOR",
@@ -152,7 +152,7 @@ export default function BusinessTeamScreen() {
       await action();
       await load();
     } catch (cause) {
-      Alert.alert(
+      appAlert(
         "Action failed",
         ApiError.isApiError(cause)
           ? cause.userMessage
@@ -165,7 +165,7 @@ export default function BusinessTeamScreen() {
 
   function confirmRevoke(member: BusinessMember) {
     const self = member.userId === myUserId;
-    Alert.alert(
+    appAlert(
       self ? "Leave workspace?" : "Remove member?",
       self
         ? "You will lose access to this Business Workspace."
@@ -185,7 +185,7 @@ export default function BusinessTeamScreen() {
   }
 
   function confirmWithdraw(member: BusinessMember) {
-    Alert.alert(
+    appAlert(
       "Withdraw invitation?",
       `The invitation sent to ${member.displayName ?? member.username ?? "this person"} will be cancelled.`,
       [
@@ -203,7 +203,7 @@ export default function BusinessTeamScreen() {
   }
 
   function confirmTransfer(member: BusinessMember) {
-    Alert.alert(
+    appAlert(
       "Transfer ownership?",
       `${member.displayName ?? member.username ?? "This member"} becomes the owner. Your role changes to Administrator.`,
       [
@@ -226,7 +226,7 @@ export default function BusinessTeamScreen() {
       (r) => r !== member.role && rankOf(r) < rankOf(myRole ?? ""),
     );
     if (options.length === 0) return;
-    Alert.alert(
+    appAlert(
       "Change role",
       `New role for ${member.displayName ?? member.username ?? "member"}:`,
       [

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -20,6 +20,7 @@ import { OrderSellerCard } from "../components/order-seller-card";
 import { BUYER_CANCEL_TITLE, buyerCancelMessage } from "../utils/fulfilment";
 import { shopActionErrorMessage } from "../utils/payment-labels";
 import type { OrderDetail } from "../types/shop-types";
+import { appAlert } from "@/shared/components/alert-host";
 
 /** Payment rows that still accept a hosted payment (mirrors OrderService.paymentUrl). */
 const OPEN_PAYMENT_STATUSES = new Set(["CREATED", "REQUIRES_ACTION", "PROCESSING"]);
@@ -85,7 +86,7 @@ export default function OrderDetailScreen() {
       const outcome = await openOrderPayment(current.paymentUrl, current.id);
       setPaymentResult(outcome);
     } catch {
-      Alert.alert("Payment", "Could not open the payment page. Try again.");
+      appAlert("Payment", "Could not open the payment page. Try again.");
     } finally {
       setActing(false);
       void load();
@@ -94,7 +95,7 @@ export default function OrderDetailScreen() {
 
   const cancel = useCallback(() => {
     if (!id) return;
-    Alert.alert("Cancel order", "Are you sure?", [
+    appAlert("Cancel order", "Are you sure?", [
       { text: "Keep order", style: "cancel" },
       { text: "Cancel order", style: "destructive", onPress: async () => {
         setActing(true);
@@ -102,7 +103,7 @@ export default function OrderDetailScreen() {
           await api.cancelOrder(id);
           await load();
         } catch (cause) {
-          Alert.alert("Could not cancel", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
+          appAlert("Could not cancel", ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
         } finally {
           setActing(false);
         }
@@ -111,7 +112,7 @@ export default function OrderDetailScreen() {
   }, [api, id, load]);
 
   const confirmDelivery = useCallback((sellerOrderId: string) => {
-    Alert.alert("Confirm received", "Confirm you received every item from this seller?", [
+    appAlert("Confirm received", "Confirm you received every item from this seller?", [
       { text: "Not yet", style: "cancel" },
       { text: "Confirm", onPress: async () => {
         setActing(true);
@@ -120,7 +121,7 @@ export default function OrderDetailScreen() {
           orderRef.current = next;
           setOrder(next);
         } catch (cause) {
-          Alert.alert("Could not confirm",
+          appAlert("Could not confirm",
             ApiError.isApiError(cause) ? cause.userMessage : "Try again.");
           void load();
         } finally {
@@ -133,7 +134,7 @@ export default function OrderDetailScreen() {
   // Past the ship-by date the buyer cancels what the seller never dispatched and is refunded for it;
   // the backend answers with the refreshed order.
   const cancelUnshipped = useCallback((sellerOrderId: string, shopName: string) => {
-    Alert.alert(BUYER_CANCEL_TITLE, buyerCancelMessage(shopName), [
+    appAlert(BUYER_CANCEL_TITLE, buyerCancelMessage(shopName), [
       { text: "Keep waiting", style: "cancel" },
       { text: "Cancel and refund", style: "destructive", onPress: async () => {
         setActing(true);
@@ -142,7 +143,7 @@ export default function OrderDetailScreen() {
           orderRef.current = next;
           setOrder(next);
         } catch (cause) {
-          Alert.alert("Could not cancel", shopActionErrorMessage(cause, "Try again."));
+          appAlert("Could not cancel", shopActionErrorMessage(cause, "Try again."));
           void load();
         } finally {
           setActing(false);
@@ -183,7 +184,7 @@ export default function OrderDetailScreen() {
         </View>
         <ScrollView contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 40 }}
           refreshControl={<RefreshControl refreshing={refreshing}
-            onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.primary} />}>
+            onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.brand} />}>
           {confirming ? (
             <Banner tone="success" icon="checkmark-circle-outline"
               title="Payment received — confirming…"

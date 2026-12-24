@@ -38,7 +38,7 @@ export function CommunitySearchInput({
         onChangeText={onChangeText}
         placeholder={placeholder}
         placeholderTextColor={theme.textSecondary}
-        selectionColor={theme.primary}
+        selectionColor={theme.brand}
         autoCapitalize="none"
         autoCorrect={false}
         autoFocus={autoFocus}
