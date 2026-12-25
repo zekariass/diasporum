@@ -17,6 +17,8 @@ export interface BillingOption {
   providerDisplayName: string;
   methods: string[];
   requiresManualVerification: boolean;
+  storeProductId?: string;
+  storePriceLabel?: string;
 }
 
 export interface BillingOptionsView {

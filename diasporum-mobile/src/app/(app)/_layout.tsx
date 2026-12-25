@@ -31,6 +31,7 @@ import { AppDrawers } from "@/core/navigation/app-drawers";
 import { ActivityProvider } from "@/features/notifications/hooks/use-activity";
 import { ToastProvider } from "@/shared/components/social/toast";
 import { FEATURE_FLAGS } from "@/core/config/feature-flags";
+import { RevenueCatProvider } from "@/core/revenuecat/revenuecat-provider";
 
 export default function AppLayout() {
   const { authState } = useAuth();
@@ -78,15 +79,17 @@ export default function AppLayout() {
   }
 
   return (
-    <ActivityProvider>
-      <ToastProvider>
-        <NavigationDrawerProvider>
-          {/* Drawers open from header buttons only: screen-edge swipes are
-              the system Back gesture on Android and on pushed iOS screens. */}
-          <Stack screenOptions={{ headerShown: false }} />
-          <AppDrawers />
-        </NavigationDrawerProvider>
-      </ToastProvider>
-    </ActivityProvider>
+    <RevenueCatProvider userId={session?.me.id}>
+      <ActivityProvider>
+        <ToastProvider>
+          <NavigationDrawerProvider>
+            {/* Drawers open from header buttons only: screen-edge swipes are
+                the system Back gesture on Android and on pushed iOS screens. */}
+            <Stack screenOptions={{ headerShown: false }} />
+            <AppDrawers />
+          </NavigationDrawerProvider>
+        </ToastProvider>
+      </ActivityProvider>
+    </RevenueCatProvider>
   );
 }

@@ -423,6 +423,8 @@ public class BillingCheckoutService {
                     (String) details.get(PaymentProvider.PROVIDER_PAYMENT_ID), url,
                     details.get(PaymentProvider.HOSTED_CHECKOUT_EXPIRES_AT) instanceof String at
                             ? java.time.Instant.parse(at) : null);
+        } else if (details.get(PaymentProvider.PROVIDER_PAYMENT_ID) instanceof String ppid) {
+            purchases.setProviderPaymentId(paymentId, ppid);
         }
         return initiation;
     }

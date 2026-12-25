@@ -14,6 +14,7 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { BillingShell } from "../components/billing-shell";
 import { DetailRow } from "../components/detail-row";
 import { useBillingApi } from "../hooks/use-billing-api";
+import { useRevenueCatPurchase } from "../hooks/use-revenuecat-purchase";
 import type {
   BillingOption,
   BillingOptionsView,
@@ -49,6 +50,7 @@ export default function CheckoutScreen() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const rc = useRevenueCatPurchase();
 
   // Stable per attempt (retries reuse it); regenerated only when the selection changes.
   const idempotencyKey = useRef<string>(Crypto.randomUUID());
@@ -142,6 +144,39 @@ export default function CheckoutScreen() {
       } else {
         return;
       }
+      // RevenueCat: backend returns REQUIRES_ACTION with nativePurchase flag
+      if (
+        result.status === "REQUIRES_ACTION" &&
+        result.details?.nativePurchase &&
+        rc.available
+      ) {
+        const productId =
+          (option?.storeProductId ?? option?.priceId) || "";
+        const pkg = rc.packages.find(
+          (p) => p.product.identifier === productId,
+        );
+        if (!pkg) {
+          setError("This product isn't available in the store right now.");
+          return;
+        }
+        const success = await rc.purchase(pkg);
+        if (!success) {
+          setError(rc.error ?? "Purchase was cancelled.");
+          return;
+        }
+        // Tell the backend to verify the purchase with RevenueCat's API
+        const confirmed = await api.confirmPayment(result.paymentId);
+        if (confirmed.status === "SUCCEEDED") {
+          router.replace("/(app)/billing" as never);
+        } else {
+          setError(
+            "Your purchase went through, but we're still verifying it. " +
+              "It should appear on your account shortly.",
+          );
+        }
+        return;
+      }
+
       goToResult(result);
     } catch (e) {
       setError(friendlyBillingMessage(e, "We couldn't start your payment."));

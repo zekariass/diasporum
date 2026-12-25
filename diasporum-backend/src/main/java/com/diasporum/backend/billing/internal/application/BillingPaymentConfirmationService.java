@@ -35,7 +35,7 @@ public class BillingPaymentConfirmationService {
     private static final Pattern UUID_PREFIX = Pattern.compile(
             "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})");
     /** Providers whose payments are settled by asking the provider (unsigned callbacks). */
-    static final String[] PULL_PROVIDERS = {"ARIFPAY"};
+    static final String[] PULL_PROVIDERS = {"ARIFPAY", "REVENUECAT"};
 
     private final BillingPurchaseRepository purchases;
     /** Provider configuration is owned by the payments module (DB-A-2). */
@@ -145,6 +145,11 @@ public class BillingPaymentConfirmationService {
      * id the nonce starts with); the outcome comes from {@link #confirm}.
      */
     public void onProviderCallback(String providerKey, Map<String, Object> payload) {
+        // RevenueCat sends { event: { id, type, app_user_id, ... } }
+        if ("REVENUECAT".equals(providerKey)) {
+            handleRevenueCatCallback(payload);
+            return;
+        }
         Object data = payload.get("data") instanceof Map<?, ?> m ? m : payload;
         Map<?, ?> fields = (Map<?, ?>) data;
         String sessionId = firstString(fields, "sessionId", "SessionId", "uuid");
@@ -171,6 +176,35 @@ public class BillingPaymentConfirmationService {
         PaymentState state = confirm(paymentId.get());
         purchases.markWebhookEvent(providerKey, eventId, "PENDING".equals(state.status()) ? "RECEIVED"
                 : "PROCESSED", null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void handleRevenueCatCallback(Map<String, Object> payload) {
+        Map<String, Object> evt = payload.get("event") instanceof Map<?, ?> m
+                ? (Map<String, Object>) m : payload;
+        String rcEventId = str(evt, "id");
+        String appUserId = str(evt, "app_user_id");
+
+        String eventId = rcEventId != null ? rcEventId
+                : String.valueOf(appUserId) + ":" + Integer.toHexString(payload.hashCode());
+        if (!purchases.recordWebhookEvent("REVENUECAT", eventId, "notify", toJson(payload))) {
+            return;
+        }
+        // Match by app_user_id which is stored as providerPaymentId on the payment row
+        Optional<UUID> paymentId = appUserId == null ? Optional.empty()
+                : purchases.paymentByProviderPaymentId("REVENUECAT", appUserId);
+        if (paymentId.isEmpty()) {
+            purchases.markWebhookEvent("REVENUECAT", eventId, "IGNORED", "No matching payment");
+            return;
+        }
+        PaymentState state = confirm(paymentId.get());
+        purchases.markWebhookEvent("REVENUECAT", eventId,
+                "PENDING".equals(state.status()) ? "RECEIVED" : "PROCESSED", null);
+    }
+
+    private static String str(Map<String, Object> map, String key) {
+        Object v = map.get(key);
+        return v != null ? String.valueOf(v) : null;
     }
 
     /** Catches payments whose customer never came back to the app and whose callback was lost. */
