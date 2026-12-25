@@ -138,6 +138,11 @@ public class BillingPurchaseRepository {
                 (rs, i) -> rs.getObject(1, UUID.class), providerKey, providerPaymentId).stream().findFirst();
     }
 
+    public int setProviderPaymentId(UUID paymentId, String providerPaymentId) {
+        return jdbc.update("UPDATE billing_payments SET provider_payment_id=? WHERE id=? AND status='PENDING'",
+                providerPaymentId, paymentId);
+    }
+
     /** Remembers the hosted checkout page a provider opened for a still-pending payment. */
     public int recordHostedCheckout(UUID paymentId, String providerPaymentId, String url,
             Instant expiresAt) {

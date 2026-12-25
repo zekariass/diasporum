@@ -30,6 +30,7 @@ export function arrangementLabel(arrangement: string): string {
 }
 
 export function optionPriceLabel(o: BillingOption): string {
+  if (o.storePriceLabel) return o.storePriceLabel;
   return `${formatAmount(o.amount, o.currencyCode)} / ${formatInterval(o.billingInterval, o.intervalCount)}`;
 }
 

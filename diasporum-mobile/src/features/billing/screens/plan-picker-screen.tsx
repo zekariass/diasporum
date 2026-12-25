@@ -7,12 +7,15 @@ import { ErrorState } from "@/shared/components/error-state";
 import { BillingShell } from "../components/billing-shell";
 import { PlanCard, optionKey } from "../components/plan-card";
 import { useBillingApi } from "../hooks/use-billing-api";
+import { useRevenueCatPurchase } from "../hooks/use-revenuecat-purchase";
 import type { BillingOption, BillingOptionsView } from "../types/billing-types";
 import { friendlyBillingMessage } from "../utils/billing-errors";
+import { formatInterval } from "../utils/billing-format";
 
 export default function PlanPickerScreen() {
   const api = useBillingApi();
   const router = useRouter();
+  const rc = useRevenueCatPurchase();
   const [view, setView] = useState<BillingOptionsView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -48,13 +51,27 @@ export default function PlanPickerScreen() {
 
   const plans = useMemo(() => {
     const map = new Map<string, { name: string; options: BillingOption[] }>();
-    for (const o of view?.options ?? []) {
+    for (const rawOpt of view?.options ?? []) {
+      let o = rawOpt;
+      // Overlay store prices for RevenueCat options on native
+      if (o.providerKey === "REVENUECAT" && rc.available) {
+        const productId = o.storeProductId ?? o.priceId;
+        const pkg = rc.packages.find(
+          (p) => p.product.identifier === productId,
+        );
+        if (pkg) {
+          o = {
+            ...o,
+            storePriceLabel: `${pkg.product.priceString} / ${formatInterval(o.billingInterval, o.intervalCount)}`,
+          };
+        }
+      }
       const entry = map.get(o.planKey) ?? { name: o.planDisplayName, options: [] };
       entry.options.push(o);
       map.set(o.planKey, entry);
     }
     return Array.from(map.entries());
-  }, [view]);
+  }, [view, rc.available, rc.packages]);
 
   const onContinue = (o: BillingOption) => {
     router.push({

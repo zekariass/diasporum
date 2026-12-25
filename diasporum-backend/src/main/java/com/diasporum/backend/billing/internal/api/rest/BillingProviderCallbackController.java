@@ -1,6 +1,7 @@
 package com.diasporum.backend.billing.internal.api.rest;
 
 import com.diasporum.backend.billing.internal.application.BillingPaymentConfirmationService;
+import com.diasporum.backend.billing.internal.infrastructure.integration.RevenueCatProperties;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -10,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -25,11 +27,14 @@ import org.springframework.web.util.HtmlUtils;
 @RequestMapping("/api/v1/billing")
 public class BillingProviderCallbackController {
     private final BillingPaymentConfirmationService confirmations;
+    private final RevenueCatProperties revenueCatProperties;
     private final String appReturnUrl;
 
     public BillingProviderCallbackController(BillingPaymentConfirmationService confirmations,
+            RevenueCatProperties revenueCatProperties,
             @Value("${diasporum.billing.app-return-url:diasporummobile://billing}") String appReturnUrl) {
         this.confirmations = confirmations;
+        this.revenueCatProperties = revenueCatProperties;
         this.appReturnUrl = appReturnUrl;
     }
 
@@ -37,6 +42,17 @@ public class BillingProviderCallbackController {
     @PostMapping("/webhooks/arifpay")
     public Map<String, Object> arifPayNotify(@RequestBody(required = false) Map<String, Object> body) {
         confirmations.onProviderCallback("ARIFPAY", body == null ? Map.of() : body);
+        return Map.of("received", true);
+    }
+
+    @PostMapping("/webhooks/revenuecat")
+    public Map<String, Object> revenueCatNotify(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestBody(required = false) Map<String, Object> body) {
+        if (!revenueCatProperties.webhookAuthorizationMatches(authorization)) {
+            return Map.of("received", false, "error", "unauthorized");
+        }
+        confirmations.onProviderCallback("REVENUECAT", body == null ? Map.of() : body);
         return Map.of("received", true);
     }
 
