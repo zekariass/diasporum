@@ -56,6 +56,13 @@ export function createFeedApi(client: ApiClient) {
         { authenticated: true },
       ),
 
+    /** Posts in one community that contain every word of `query`, newest first. */
+    searchPosts: (communityId: string, query: string, cursor?: string, size = 20) =>
+      client.get<FeedPage>(
+        `/api/v1/feed/search?communityId=${communityId}&q=${encodeURIComponent(query)}&size=${size}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+        { authenticated: true },
+      ),
+
     /** Country practical categories — GET /categories?module=FEED (or COMMUNITY_HELP). */
     feedCategories: (countryId: string, module = "FEED") =>
       client.get<{ items: import("../types/feed-types").CategoryView[] }>(

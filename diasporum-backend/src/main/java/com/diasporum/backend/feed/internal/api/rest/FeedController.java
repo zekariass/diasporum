@@ -163,6 +163,16 @@ public class FeedController {
         return service.allCommunitiesFeed(principal.userId(), mode, cursor, size);
     }
 
+    /** Posts in one community that contain every word of {@code q}. */
+    @GetMapping("/search")
+    public FeedPage search(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestParam UUID communityId,
+            @RequestParam String q,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int size) {
+        return service.searchPosts(principal.userId(), communityId, q, cursor, size);
+    }
+
     // ---- hashtags ----
 
     /** Prefix suggestions for composer autocomplete. */

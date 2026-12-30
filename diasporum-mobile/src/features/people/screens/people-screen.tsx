@@ -3,7 +3,8 @@
  * community. Filter chips: Members (with "Suggested for you" from the follow
  * graph on top) / Following / Followers; each section is a rounded card. Relationship flags load in ONE batched request per
  * page (no per-row calls); rows open the person's profile and offer
- * Follow / Follow back and Message. Client-side search, infinite scroll,
+ * Follow / Follow back and Message. Search covers every member on the server,
+ * and the loaded people under Following / Followers. Infinite scroll,
  * pull-to-refresh and skeletons. People the viewer blocked are never
  * actionable; members blocked in either direction are hidden by the backend.
  */
@@ -23,6 +24,8 @@ import { membersLabel } from '@/features/communities/utils/community-format';
 import { createExploreApi } from '@/features/feed/services/explore-api';
 import type { ProfileSummary } from '@/features/feed/types/feed-types';
 import { useCountriesById } from '@/features/onboarding/hooks/use-countries-by-id';
+import { useMemberSearch } from '@/features/search/hooks/use-member-search';
+import { useSearchText } from '@/features/search/hooks/use-search-text';
 import { useTheme } from '@/hooks/use-theme';
 import {
   FilterChipRow,
@@ -209,6 +212,15 @@ export default function PeopleScreen() {
     void message(p.id);
   }, [message]);
 
+  const text = useSearchText(search);
+  const found = useMemberSearch(communityId, tab === 'members' ? text.query : '');
+  const searchingMembers = tab === 'members' && (text.query !== '' || text.typing);
+  const foundPeople = found.items;
+  useEffect(() => {
+    void loadRels(foundPeople.map(p => p.id));
+  }, [foundPeople, loadRels]);
+
+  // One letter is too short for the server, so it only narrows the loaded people.
   const query = search.trim().toLowerCase();
   const matches = useCallback((p: ProfileSummary) =>
     !query
@@ -218,7 +230,7 @@ export default function PeopleScreen() {
 
   const active = tabs[tab];
   const rows = useMemo<Row[]>(() => {
-    const people = active.items.filter(matches);
+    const people = searchingMembers ? foundPeople : active.items.filter(matches);
     if (query) {
       return personRows(people.map(p => ({ key: p.id, person: p })));
     }
@@ -241,7 +253,7 @@ export default function PeopleScreen() {
     }
     out.push(...personRows(people.map(p => ({ key: p.id, person: p }))));
     return out;
-  }, [active.items, communityName, matches, query, rels, suggestions, tab]);
+  }, [active.items, communityName, foundPeople, matches, query, rels, searchingMembers, suggestions, tab]);
 
   const renderRow = useCallback(({ item }: { item: Row }) => {
     if (item.kind === 'header') {
@@ -320,7 +332,19 @@ export default function PeopleScreen() {
           />
         </View>
 
-        {error && !active.loaded ? (
+        {searchingMembers && found.error ? (
+          <StateView
+            icon="cloud-offline-outline"
+            tone="error"
+            title="Couldn't search people"
+            body={found.error}
+            actionLabel="Try again"
+            actionIcon="refresh"
+            onAction={found.retry}
+          />
+        ) : searchingMembers && (text.query === '' || found.pending) ? (
+          <RowSkeleton rows={6} trailing label="Searching people" />
+        ) : error && !active.loaded ? (
           <StateView
             icon="cloud-offline-outline"
             tone="error"
@@ -337,7 +361,7 @@ export default function PeopleScreen() {
             data={rows}
             renderItem={renderRow}
             keyExtractor={r => r.key}
-            onEndReached={loadMore}
+            onEndReached={searchingMembers ? found.loadMore : loadMore}
             onEndReachedThreshold={0.4}
             contentContainerStyle={[st.listContent, rows.length === 0 && st.grow]}
             keyboardShouldPersistTaps="handled"
@@ -353,7 +377,7 @@ export default function PeopleScreen() {
             }
             ListHeaderComponent={query && rows.length ? <SectionHeading title="Search results" /> : undefined}
             ListFooterComponent={
-              loadingMore ? <ActivityIndicator style={st.footer} color={theme.brand} />
+              loadingMore || (searchingMembers && found.hasMore) ? <ActivityIndicator style={st.footer} color={theme.brand} />
                 : error ? (
                   <ThemedText style={[TextStyles.caption, st.footerText]} themeColor="textSecondary">
                     {error} Pull to retry.

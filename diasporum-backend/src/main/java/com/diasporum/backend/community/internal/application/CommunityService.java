@@ -363,6 +363,60 @@ public class CommunityService {
                 CommunityService::row, communityId, size, page * size);
     }
 
+    /** One page of a member search; {@code total} counts every match. */
+    public record MemberMatches(List<UUID> userIds, int total) {
+    }
+
+    private static final int SEARCH_MAX_WORDS = 5;
+
+    /**
+     * Other members whose name, username or bio contains every word of
+     * {@code q}, best name matches first. Same access as {@link #members};
+     * also leaves out blocked pairs and members who chose not to be found.
+     */
+    public MemberMatches searchMembers(UUID viewerId, UUID communityId, String q,
+            int page, int size) {
+        requireMemberList(viewerId, communityId);
+        var text = q.strip().replaceFirst("^@+", "");
+        if (text.length() < 2) {
+            return new MemberMatches(List.of(), 0);
+        }
+        var where = new StringBuilder(" FROM community_memberships cm"
+                + " JOIN profiles p ON p.id=cm.user_id"
+                + " JOIN users u ON u.id=cm.user_id AND u.account_status='ACTIVE'"
+                + " WHERE cm.community_id=? AND cm.status='ACTIVE' AND cm.user_id<>?"
+                + " AND NOT EXISTS (SELECT 1 FROM user_blocks b"
+                + " WHERE (b.blocker_user_id=? AND b.blocked_user_id=cm.user_id)"
+                + " OR (b.blocked_user_id=? AND b.blocker_user_id=cm.user_id))"
+                + " AND COALESCE((SELECT ups.profile_discoverable"
+                + " FROM user_privacy_settings ups WHERE ups.user_id=cm.user_id),true)");
+        var args = new java.util.ArrayList<Object>(
+                List.of(communityId, viewerId, viewerId, viewerId));
+        for (String word : java.util.Arrays.stream(text.split("\\s+"))
+                .limit(SEARCH_MAX_WORDS).toList()) {
+            where.append(" AND (p.display_name ILIKE ? OR p.username ILIKE ?"
+                    + " OR p.bio ILIKE ?)");
+            args.addAll(java.util.Collections.nCopies(3, "%" + likeText(word) + "%"));
+        }
+        Integer total = jdbc.queryForObject("SELECT count(*)" + where,
+                Integer.class, args.toArray());
+        String start = likeText(text) + "%";
+        args.addAll(List.of(start, start, "% " + start, "%" + start, "%" + start,
+                size, page * size));
+        var ids = jdbc.queryForList("SELECT cm.user_id" + where
+                        + " ORDER BY CASE"
+                        + " WHEN p.display_name ILIKE ? OR p.username ILIKE ? THEN 0"
+                        + " WHEN p.display_name ILIKE ? THEN 1"
+                        + " WHEN p.display_name ILIKE ? OR p.username ILIKE ? THEN 2"
+                        + " ELSE 3 END, lower(p.display_name), p.id LIMIT ? OFFSET ?",
+                UUID.class, args.toArray());
+        return new MemberMatches(ids, total == null ? 0 : total);
+    }
+
+    private static String likeText(String s) {
+        return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
     public Set<UUID> hiddenMembers(UUID viewerId, List<MembershipView> members) {
         var ids = members.stream().map(MembershipView::userId).toList();
         return social.blockedWith(viewerId, ids);

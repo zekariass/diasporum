@@ -1,7 +1,7 @@
 /**
  * FeedHeader — Home's top bar: the community's flag, "Ethiopians in UK ▾"
  * (opens the community switcher) over the time in the viewer's origin country,
- * then Search (Explore) and Notifications with an unread dot. The local time
+ * then Search and Notifications with an unread dot. The local time
  * is left to the phone's own status bar.
  */
 import React, { useEffect, useState } from "react";
@@ -90,7 +90,7 @@ export function FeedHeader() {
         variant="raised"
         icon="search"
         label="Search"
-        onPress={() => router.push("/(app)/(tabs)/explore" as never)}
+        onPress={() => router.push("/(app)/search" as never)}
       />
       <RoundIconButton
         variant="raised"

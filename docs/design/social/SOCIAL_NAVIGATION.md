@@ -109,7 +109,7 @@ Clips ›                                     (9:16 tiles)
 | Route | Purpose | Status |
 |---|---|---|
 | `/(app)/(tabs)/index` | Home | Exists |
-| `/(app)/(tabs)/explore` | Explore (make it a visible tab) | Exists (hidden) |
+| `/(app)/search` | Search (opened from Home) | Exists |
 | `/(app)/(tabs)/messages` | Inbox | Exists |
 | `/(app)/(tabs)/profile` | Own profile | Exists |
 | `/(app)/(tabs)/rooms` | Remove from tabs; keep the route for deep links | Exists (placeholder) |

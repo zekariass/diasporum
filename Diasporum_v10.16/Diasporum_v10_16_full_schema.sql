@@ -18552,6 +18552,13 @@ CREATE INDEX ix_feed_posts_search ON public.feed_posts USING gin (to_tsvector('e
 
 
 --
+-- Name: ix_feed_posts_search_plain; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_feed_posts_search_plain ON public.feed_posts USING gin (to_tsvector('simple'::regconfig, ((COALESCE(title, ''::text) || ' '::text) || body)));
+
+
+--
 -- Name: ix_feed_posts_target_current_country; Type: INDEX; Schema: public; Owner: -
 --
 
