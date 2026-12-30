@@ -178,15 +178,31 @@ export async function restoreSession(
   }
 }
 
-/** Revokes the current session server-side; local state already cleared. */
+/** Renews tokens for the sign-out calls only: nothing is written back to the phone. */
+const NOT_STORED: AuthStorage = {
+  getTokens: async () => null,
+  saveTokens: async () => {},
+  clearTokens: async () => {},
+};
+
+/**
+ * Revokes the current session server-side; local state already cleared. An
+ * expired access token is renewed first, or the server would reject the calls
+ * and keep the session alive. `beforeRevoke` runs while the token still works.
+ */
 export async function logout(
   tokens: AuthTokens,
   config: AppConfig,
-  storage: AuthStorage
+  storage: AuthStorage,
+  beforeRevoke?: (accessToken: string) => Promise<void>
 ): Promise<void> {
   await storage.clearTokens();
   try {
-    await post(config, '/api/v1/auth/logout', undefined, tokens.accessToken);
+    const { accessToken } = isTokenExpired(tokens)
+      ? await (refreshPromise ?? performRefresh(tokens, config, NOT_STORED))
+      : tokens;
+    await beforeRevoke?.(accessToken);
+    await post(config, '/api/v1/auth/logout', undefined, accessToken);
   } catch {
     // best-effort — local logout already completed
   }

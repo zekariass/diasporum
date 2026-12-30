@@ -29,7 +29,8 @@ class AuthServiceVerificationSwitchTest {
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles(profile);
         return new AuthService(db, encoder, mock(SessionService.class), mock(TokenService.class), email,
-                mock(AccountDeletionService.class), Duration.ofDays(30), Duration.ofDays(90),
+                mock(AccountDeletionService.class),
+                mock(com.diasporum.backend.notifications.NotificationsApi.class), Duration.ofDays(30), Duration.ofDays(90),
                 required, environment);
     }
 

@@ -61,6 +61,7 @@ import { appAlert } from "@/shared/components/alert-host";
 import { PostStatsBanner } from "@/features/ads/components/post-stats-banner";
 import { useNow } from "@/hooks/use-now";
 import { CategoryBadge, showsCategoryBadge } from "@/shared/components/social/category-badge";
+import { postShareUrl } from "@/core/linking/share-links";
 
 
 export default function PostDetailScreen({
@@ -314,10 +315,11 @@ export default function PostDetailScreen({
     } catch {
       /* tracking is best-effort — still open the sheet */
     }
+    const link = postShareUrl(post.id);
     void Share.share({
       message: post.body
-        ? post.body.slice(0, 140)
-        : "Check this out on Diasporum",
+        ? `${post.body.slice(0, 140)}\n${link}`
+        : `Check this out on Diasporum\n${link}`,
     });
   };
 

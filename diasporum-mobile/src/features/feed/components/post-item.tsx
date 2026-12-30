@@ -61,6 +61,7 @@ import { displayNameFor, IdentityLine } from "@/shared/components/social/identit
 import { CategoryBadge, categoryAccent, showsCategoryBadge } from "@/shared/components/social/category-badge";
 import { haptic } from "@/shared/utils/haptics";
 import { useNow } from "@/hooks/use-now";
+import { postShareUrl } from "@/core/linking/share-links";
 
 const TYPE_LABEL: Record<string, string> = {
   ANNOUNCEMENT: "Announcement",
@@ -532,10 +533,11 @@ export const PostItem = React.memo(function PostItem({
     // Track the share so the count updates in place via feed-updates; the
     // system sheet opens regardless of the tracking call's result.
     void feedApi.sharePost(item.sourceId, "SYSTEM_SHARE").catch(() => {});
+    const link = postShareUrl(item.sourceId);
     void Share.share({
       message: item.body
-        ? `${item.body.slice(0, 140)}`
-        : "Check this out on Diasporum",
+        ? `${item.body.slice(0, 140)}\n${link}`
+        : `Check this out on Diasporum\n${link}`,
     });
   };
   const closeMenu = () => {

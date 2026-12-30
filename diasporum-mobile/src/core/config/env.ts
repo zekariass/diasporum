@@ -6,6 +6,8 @@
  * Client-safe values only — never secrets.
  */
 
+import { siteUrl } from './site-url';
+
 export type AppEnv = 'development' | 'staging' | 'production';
 
 export interface AppConfig {
@@ -25,6 +27,14 @@ export interface AppConfig {
    * Client-safe. Empty = paid ticket checkout is unavailable (free tickets
    * still work). */
   readonly stripePublishableKey: string;
+  /** Public website origin (https, no trailing slash) for share links such as
+   * `${siteUrl}/p/<postId>`. Empty = shares fall back to app-only links. */
+  readonly siteUrl: string;
+  /** Sentry DSN for crash and error reports. Client-safe. Empty = Sentry off. */
+  readonly sentryDsn: string;
+  /** EAS project id the Expo push token is issued for. Empty = read from the
+   * app config (`extra.eas.projectId`, written by `eas init`). */
+  readonly easProjectId: string;
 }
 
 class ConfigValidationError extends Error {
@@ -86,6 +96,9 @@ function buildConfig(): AppConfig {
     authRedirectUri: optionalEnv(process.env.EXPO_PUBLIC_AUTH_REDIRECT_URI)
       || 'diasporummobile://',
     stripePublishableKey: optionalEnv(process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY),
+    siteUrl: siteUrl(),
+    sentryDsn: optionalEnv(process.env.EXPO_PUBLIC_SENTRY_DSN),
+    easProjectId: optionalEnv(process.env.EXPO_PUBLIC_EAS_PROJECT_ID),
   };
 }
 

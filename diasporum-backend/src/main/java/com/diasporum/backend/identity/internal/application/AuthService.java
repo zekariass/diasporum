@@ -1,5 +1,6 @@
 package com.diasporum.backend.identity.internal.application;
 
+import com.diasporum.backend.notifications.NotificationsApi;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -25,12 +26,14 @@ public class AuthService {
     private final long sessionTtlSeconds;
 
     private final AccountDeletionService accountDeletion;
+    private final NotificationsApi notifications;
     /** False only for local testing: registration then needs no email link. */
     private final boolean requireEmailVerification;
 
     public AuthService(JdbcTemplate db, PasswordEncoder passwordEncoder,
             SessionService sessionService, TokenService tokenService,
             EmailService emailService, AccountDeletionService accountDeletion,
+            NotificationsApi notifications,
             @org.springframework.beans.factory.annotation.Value("${diasporum.auth.jwt.refresh-token-ttl:P30D}") java.time.Duration refreshTtl,
             @org.springframework.beans.factory.annotation.Value("${diasporum.auth.jwt.absolute-session-ttl:P90D}") java.time.Duration sessionTtl,
             @org.springframework.beans.factory.annotation.Value("${diasporum.auth.require-email-verification:true}") boolean requireEmailVerification,
@@ -47,6 +50,7 @@ public class AuthService {
         this.tokenService = tokenService;
         this.emailService = emailService;
         this.accountDeletion = accountDeletion;
+        this.notifications = notifications;
         this.refreshTtlSeconds = refreshTtl.getSeconds();
         this.sessionTtlSeconds = sessionTtl.getSeconds();
     }
@@ -144,8 +148,12 @@ public class AuthService {
     @Transactional
     public void logout(UUID sessionId) { sessionService.revoke(sessionId, "USER_LOGOUT"); }
 
+    /** Signs out everywhere: every session is revoked and no device keeps receiving pushes. */
     @Transactional
-    public void logoutAll(UUID userId) { sessionService.revokeAllForUser(userId, "USER_LOGOUT_ALL"); }
+    public void logoutAll(UUID userId) {
+        sessionService.revokeAllForUser(userId, "USER_LOGOUT_ALL");
+        notifications.deactivateAllDevices(userId);
+    }
 
     // ---- Email verification ----
 

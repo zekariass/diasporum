@@ -53,6 +53,7 @@ const CONFIG: AppConfig = {
   googleWebClientId: 'test-web-client', appleClientId: 'test-apple',
   authRedirectUri: 'diasporummobile://callback',
   stripePublishableKey: '',
+  siteUrl: '', sentryDsn: '', easProjectId: '',
 };
 
 function makeTokens(overrides: Partial<AuthTokens> = {}): AuthTokens {
@@ -266,6 +267,21 @@ describe('logout', () => {
     const storage = makeStorage();
     await logout(makeTokens(), CONFIG, storage);
     expect(storage.clearTokens).toHaveBeenCalled();
+  });
+
+  it('renews an expired token so the server hears about the sign-out', async () => {
+    const renewed = { accessToken: 'new-at', refreshToken: 'new-rt', expiresIn: 300, tokenType: 'Bearer', userId: 'u1', sessionId: 's1' };
+    (globalThis.fetch as jest.Mock).mockResolvedValue({ status: 200, json: () => Promise.resolve(renewed) });
+    const storage = makeStorage();
+    const beforeRevoke = jest.fn().mockResolvedValue(undefined);
+    await logout(makeTokens({ expiresAt: Date.now() - 1000 }), CONFIG, storage, beforeRevoke);
+    expect(beforeRevoke).toHaveBeenCalledWith('new-at');
+    expect(globalThis.fetch).toHaveBeenLastCalledWith(
+      'http://localhost:8080/api/v1/auth/logout',
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer new-at' }) }),
+    );
+    // Signing out must leave nothing on the phone.
+    expect(storage.saveTokens).not.toHaveBeenCalled();
   });
 });
 

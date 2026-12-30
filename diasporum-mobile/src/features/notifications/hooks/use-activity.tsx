@@ -27,6 +27,7 @@ import { AppState } from "react-native";
 import { useSession } from "@/core/session/session-provider";
 import { useMessagingRealtime } from "@/features/messaging/hooks/use-realtime";
 import { createMessagingApi } from "@/features/messaging/services/messaging-api";
+import { setAppBadge } from "../push/push-badge";
 import { createNotificationsApi } from "../services/notifications-api";
 
 export const PRESENCE_HEARTBEAT_MS = 30_000;
@@ -62,6 +63,7 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
   const notifications = useMemo(() => createNotificationsApi(apiClient), [apiClient]);
   const [messagesUnread, setMessagesUnread] = useState(0);
   const [notificationsUnread, setNotificationsUnread] = useState(0);
+  const loaded = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
@@ -71,7 +73,12 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
       notifications.unreadCount(),
     ]);
     if (m.status === "fulfilled") setMessagesUnread(m.value.total);
-    if (n.status === "fulfilled") setNotificationsUnread(n.value.unread);
+    if (n.status === "fulfilled") {
+      setNotificationsUnread(n.value.unread);
+      // Also when the count is unchanged here: a push may have moved the icon's number.
+      setAppBadge(n.value.unread);
+      loaded.current = true;
+    }
   }, [messaging, notifications]);
 
   const refresh = useCallback(() => {
@@ -88,6 +95,11 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  // Notifications read in the app: the icon's number follows.
+  useEffect(() => {
+    if (loaded.current) setAppBadge(notificationsUnread);
+  }, [notificationsUnread]);
 
   // Live badge refreshes.
   useEffect(() => {

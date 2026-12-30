@@ -41,6 +41,7 @@ import { createCommunityApi } from "../services/community-api";
 import { membersLabel, routeLabel, summaryLine } from "../utils/community-format";
 import { CommunityAvatar } from "@/features/communities/components/community-avatar";
 import { appAlert } from "@/shared/components/alert-host";
+import { inviteShareUrl } from "@/core/linking/share-links";
 
 type Tab = "POSTS" | "EVENTS" | "MEMBERS" | "ABOUT";
 const TABS: { key: Tab; label: string }[] = [
@@ -148,7 +149,7 @@ export default function CommunityScreen() {
     }, "Couldn't open the composer");
   const invite = () => {
     void Share.share({
-      message: `Join me in ${overview?.name ?? "my community"} on Diasporum.`,
+      message: `Join me in ${overview?.name ?? "my community"} on Diasporum.\n${inviteShareUrl(id)}`,
     }).catch(() => {});
   };
 

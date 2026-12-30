@@ -11,3 +11,8 @@ diasporum:
       # invokes OutboxDispatcher#dispatch() directly, and a scheduled thread
       # polling a torn-down Testcontainers DB stalls JVM shutdown.
       scheduling-enabled: false
+  push:
+    expo:
+      # Never poll in tests; push tests enable delivery and invoke
+      # PushDispatcher / PushReceiptChecker directly against a local stub.
+      scheduling-enabled: false

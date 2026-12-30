@@ -6760,6 +6760,7 @@ CREATE TABLE public.device_tokens (
     invalidation_reason text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    session_id uuid,
     CONSTRAINT device_tokens_check CHECK (((is_active AND (invalidated_at IS NULL)) OR (NOT is_active))),
     CONSTRAINT device_tokens_platform_check CHECK ((platform = ANY (ARRAY['IOS'::text, 'ANDROID'::text, 'WEB'::text]))),
     CONSTRAINT device_tokens_provider_check CHECK ((provider = ANY (ARRAY['EXPO'::text, 'APNS'::text, 'FCM'::text])))
@@ -18166,6 +18167,20 @@ CREATE INDEX ix_device_tokens_active_provider ON public.device_tokens USING btre
 
 
 --
+-- Name: ix_device_tokens_invalidated; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_device_tokens_invalidated ON public.device_tokens USING btree (invalidated_at) WHERE (NOT is_active);
+
+
+--
+-- Name: ix_device_tokens_session; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_device_tokens_session ON public.device_tokens USING btree (session_id) WHERE (session_id IS NOT NULL);
+
+
+--
 -- Name: ix_device_tokens_user; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -19454,6 +19469,13 @@ CREATE INDEX ix_moderation_queue_pending ON public.moderation_queue USING btree 
 
 
 --
+-- Name: ix_notification_deliveries_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_notification_deliveries_created ON public.notification_deliveries USING btree (created_at);
+
+
+--
 -- Name: ix_notification_deliveries_due; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -19465,6 +19487,20 @@ CREATE INDEX ix_notification_deliveries_due ON public.notification_deliveries US
 --
 
 CREATE INDEX ix_notification_deliveries_receipt ON public.notification_deliveries USING btree (provider, provider_receipt_id) WHERE (provider_receipt_id IS NOT NULL);
+
+
+--
+-- Name: ix_notification_deliveries_receipt_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_notification_deliveries_receipt_due ON public.notification_deliveries USING btree (sent_at) WHERE ((status = 'SENT'::text) AND (receipt_checked_at IS NULL));
+
+
+--
+-- Name: ix_notification_deliveries_sending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_notification_deliveries_sending ON public.notification_deliveries USING btree (last_attempt_at) WHERE (status = 'SENDING'::text);
 
 
 --
@@ -19577,6 +19613,13 @@ CREATE INDEX ix_organiser_payout_verified_by ON public.event_organiser_payout_ac
 --
 
 CREATE INDEX ix_outbox_due ON public.outbox_events USING btree (available_at, created_at) WHERE (published_at IS NULL);
+
+
+--
+-- Name: ix_outbox_push_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_outbox_push_created ON public.outbox_events USING btree (created_at) WHERE (destination = 'PUSH'::public.outbox_destination);
 
 
 --
@@ -24894,6 +24937,14 @@ ALTER TABLE ONLY public.country_verifications
 
 ALTER TABLE ONLY public.country_verifications
     ADD CONSTRAINT country_verifications_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: device_tokens device_tokens_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.device_tokens
+    ADD CONSTRAINT device_tokens_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.user_sessions(id) ON DELETE CASCADE;
 
 
 --

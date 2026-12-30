@@ -44,6 +44,7 @@ import {
   type ProfileTabKey,
 } from "../types/profile-content";
 import { appAlert } from "@/shared/components/alert-host";
+import { inviteShareUrl } from "@/core/linking/share-links";
 
 const PAGE_SIZE = 20;
 
@@ -223,8 +224,8 @@ export default function ProfileScreen() {
   const invite = () => {
     void Share.share({
       message: activeCommunity
-        ? `Join me in ${activeCommunity.communityName} on Diasporum.\ndiasporummobile://community/${activeCommunity.communityId}`
-        : "Join me on Diasporum.",
+        ? `Join me in ${activeCommunity.communityName} on Diasporum.\n${inviteShareUrl(activeCommunity.communityId)}`
+        : `Join me on Diasporum.\n${inviteShareUrl()}`,
     }).catch(() => {});
   };
 

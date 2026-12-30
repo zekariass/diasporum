@@ -36,6 +36,12 @@ public interface NotificationsApi {
      */
     void markTargetRead(UUID recipientUserId, String targetType, UUID targetId);
 
+    /**
+     * Deactivates every active push device of {@code userId} (sign-out
+     * everywhere), so no install keeps receiving that account's pushes.
+     */
+    void deactivateAllDevices(UUID userId);
+
     record NotificationCommand(UUID recipientUserId, String type, String title,
             String body, String targetType, UUID targetId, String dedupeKey) {
     }

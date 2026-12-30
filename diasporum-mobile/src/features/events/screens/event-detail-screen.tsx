@@ -80,6 +80,7 @@ import { friendlyTicketMessage, ticketErrorCode } from "../utils/ticket-errors";
 import { createSocialApi } from "@/features/profile/services/social-api";
 import { Avatar } from "@/shared/components/social/avatar";
 import { TextStyles } from "@/shared/theme/text-styles";
+import { eventShareUrl } from "@/core/linking/share-links";
 
 /** About text longer than this is folded behind "Read more". */
 const ABOUT_FOLD = 320;
@@ -424,7 +425,7 @@ export default function EventDetailScreen() {
     const when = formatEventDate(e.startsAt, e.timezone);
     try {
       await Share.share({
-        message: `${e.title} — ${when}\ndiasporummobile://events/${e.id}`,
+        message: `${e.title} — ${when}\n${eventShareUrl(e.id)}`,
       });
     } catch {
       // User dismissed the sheet or no share target — not an error.

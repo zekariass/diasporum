@@ -13,11 +13,17 @@ import {
 import { AlertHost } from '@/shared/components/alert-host';
 import { applyLayoutDirection } from '@/core/i18n';
 import { AuthProvider } from '@/core/auth/auth-provider';
-import { SessionProvider } from '@/core/session/session-provider';
+import { SessionProvider, useSession } from '@/core/session/session-provider';
 import { buildNavigationTheme } from '@/core/navigation/navigation-theme';
 import { GlobeStage } from '@/features/globe/globe-stage';
 import { ThemeProvider, useThemePreference } from '@/shared/theme/theme-provider';
+import { initSentry, setSentryUser, wrapRoot } from '@/core/monitoring/sentry';
+import { showPushInForeground } from '@/features/notifications/push/push-presentation';
+import { useEffect } from 'react';
 
+// Crash reporting first, so startup errors are caught too (off without a DSN).
+initSentry();
+showPushInForeground();
 SplashScreen.preventAutoHideAsync();
 // English-only for now: keeps an RTL-language phone from mirroring English UI.
 applyLayoutDirection();
@@ -46,6 +52,7 @@ function ThemedNavigation() {
               <Stack.Screen name="(onboarding)" options={{ ...OVER_GLOBE, animation: 'none' }} />
             </Stack>
           </GlobeStage>
+          <SentryUser />
           {/* Themed replacement for the native alert dialog (appAlert). */}
           <AlertHost />
         </SessionProvider>
@@ -54,7 +61,15 @@ function ThemedNavigation() {
   );
 }
 
-export default function RootLayout() {
+/** Ties crash reports to the signed-in account's id (nothing else). */
+function SentryUser() {
+  const { session } = useSession();
+  const userId = session?.me?.id ?? null;
+  useEffect(() => setSentryUser(userId), [userId]);
+  return null;
+}
+
+function RootLayout() {
   const [fontsLoaded] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
@@ -74,3 +89,5 @@ export default function RootLayout() {
     </ThemeProvider>
   );
 }
+
+export default wrapRoot(RootLayout);
