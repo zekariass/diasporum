@@ -732,6 +732,10 @@ describe("Post detail engagement", () => {
     mockParams = { id: "post-1" };
   });
 
+  /** Someone else's post: your own also shows its counts in a stats banner. */
+  const theirPost = (overrides: Partial<PostRow>) =>
+    makePost({ postType: "GENERAL", authorId: "author-9", ...overrides });
+
   const makeDetail = (post: PostRow) => ({
     post,
     media: [],
@@ -742,7 +746,7 @@ describe("Post detail engagement", () => {
 
   it("toggles like and updates the reaction count optimistically", async () => {
     mockFeedApi.getPost.mockResolvedValue(
-      makeDetail(makePost({ postType: "GENERAL", reactionCount: 3 })),
+      makeDetail(theirPost({ reactionCount: 3 })),
     );
     await mount(<PostDetailScreen />);
     expect(await screen.findByText("3")).toBeTruthy();
@@ -760,9 +764,20 @@ describe("Post detail engagement", () => {
     expect(await screen.findByText("3")).toBeTruthy();
   });
 
+  it("keeps the stats banner on your own post in step with the action row", async () => {
+    mockFeedApi.getPost.mockResolvedValue(
+      makeDetail(makePost({ postType: "GENERAL", reactionCount: 3 })),
+    );
+    await mount(<PostDetailScreen />);
+    expect(await screen.findAllByText("3")).toHaveLength(2);
+
+    await fireEvent.press(screen.getByLabelText("Like"));
+    expect(await screen.findAllByText("4")).toHaveLength(2);
+  });
+
   it("rolls back the reaction when the API call fails", async () => {
     mockFeedApi.getPost.mockResolvedValue(
-      makeDetail(makePost({ postType: "GENERAL", reactionCount: 2 })),
+      makeDetail(theirPost({ reactionCount: 2 })),
     );
     mockFeedApi.react.mockRejectedValue(new Error("network"));
     await mount(<PostDetailScreen />);
@@ -771,6 +786,7 @@ describe("Post detail engagement", () => {
     await fireEvent.press(screen.getByLabelText("Like"));
     await waitFor(() => expect(mockFeedApi.react).toHaveBeenCalled());
     expect(await screen.findByText("2")).toBeTruthy();
+    expect(screen.getByLabelText("Like")).toBeTruthy();
   });
 
   it("toggles save state", async () => {
@@ -815,7 +831,7 @@ describe("Post detail engagement", () => {
   it("posts a comment and bumps the comment count", async () => {
     mockFeedApi.getPost.mockResolvedValue(
       makeDetail(
-        makePost({ postType: "GENERAL", commentCount: 2, body: "Hello" }),
+        theirPost({ commentCount: 2, body: "Hello" }),
       ),
     );
     mockFeedApi.comment.mockResolvedValue({

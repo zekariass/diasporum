@@ -53,18 +53,18 @@ describe("CreateSheet", () => {
     await mount();
     expect(screen.getByText("Create")).toBeTruthy();
     expect(screen.getByText("In Ethiopians in London")).toBeTruthy();
-    for (const label of ["Create post", "Create event", "Create business profile", "Create ad"]) {
+    for (const label of ["Create post", "Create event", "Create business profile", "Promote"]) {
       expect(screen.getByLabelText(label)).toBeTruthy();
     }
   });
 
-  it("hides items whose module is off; ads are always offered", async () => {
+  it("hides items whose module is off; promoting is always offered", async () => {
     mockAccess = access({ FEED: true, EVENTS: false, BUSINESS_DIRECTORY: false });
     await mount();
     expect(screen.getByLabelText("Create post")).toBeTruthy();
     expect(screen.queryByLabelText("Create event")).toBeNull();
     expect(screen.queryByLabelText("Create business profile")).toBeNull();
-    expect(screen.getByLabelText("Create ad")).toBeTruthy();
+    expect(screen.getByLabelText("Promote")).toBeTruthy();
   });
 
   it("closes, then opens the chosen composer", async () => {

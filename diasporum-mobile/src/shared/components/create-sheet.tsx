@@ -37,6 +37,8 @@ type IconName = ComponentProps<typeof Ionicons>["name"];
 interface CreateOption {
   key: string;
   title: string;
+  /** Screen-reader label, when "Create <title>" would not read well. */
+  label?: string;
   description: string;
   icon: IconName;
   /** Theme tokens for the icon and its tile tint. */
@@ -95,6 +97,7 @@ export function CreateSheet({ visible, onClose }: Props) {
   options.push({
     key: "ad",
     title: "Promote",
+    label: "Promote",
     description: "Boost a post or run an ad",
     icon: "rocket-outline",
     color: "brand",
@@ -197,7 +200,7 @@ export function CreateSheet({ visible, onClose }: Props) {
                 key={option.key}
                 onPress={() => select(option)}
                 accessibilityRole="button"
-                accessibilityLabel={`Create ${option.title.toLowerCase()}`}
+                accessibilityLabel={option.label ?? `Create ${option.title.toLowerCase()}`}
                 accessibilityHint={option.description}
                 style={({ pressed }) => [
                   styles.option,

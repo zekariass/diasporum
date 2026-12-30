@@ -10,6 +10,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import OrderDetailScreen from "@/features/shop/screens/order-detail-screen";
 import SellerOrderDetailScreen from "@/features/shop/screens/seller-order-detail-screen";
 import SellerOrdersScreen from "@/features/shop/screens/seller-orders-screen";
+import { formatShipByDate } from "@/features/shop/utils/fulfilment";
 import { ApiError } from "@/core/api/api-error";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), canGoBack: jest.fn(() => true) };
@@ -47,10 +48,6 @@ jest.mock("@/features/shop/services/payment-session", () => ({ openOrderPayment:
 
 const gbp = (amountMinor: number) => ({ amountMinor, currencyCode: "GBP", exponent: 2 });
 const day = (offsetDays: number) => new Date(Date.now() + offsetDays * 86_400_000).toISOString();
-const shortDate = (iso: string) => {
-  const d = new Date(iso);
-  return `${d.getDate()} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()]}`;
-};
 const auth = { authenticated: true };
 
 function mount(element: React.ReactElement) {
@@ -97,7 +94,7 @@ describe("Buyer order — ship-by and cancelling unshipped items", () => {
     const shipBy = day(3);
     mockClient.get.mockResolvedValue(buyerOrder({ shipBy }));
     await mount(<OrderDetailScreen />);
-    expect(await screen.findByText(`Ship by ${shortDate(shipBy)}`)).toBeTruthy();
+    expect(await screen.findByText(`Ship by ${formatShipByDate(shipBy)}`)).toBeTruthy();
     expect(screen.queryByText("Cancel and get a refund")).toBeNull();
   });
 
@@ -119,7 +116,7 @@ describe("Buyer order — ship-by and cancelling unshipped items", () => {
     }));
     await mount(<OrderDetailScreen />);
 
-    expect(await screen.findByText(`The seller hasn't shipped these items by ${shortDate(shipBy)}. You can cancel them and get a refund.`)).toBeTruthy();
+    expect(await screen.findByText(`The seller hasn't shipped these items by ${formatShipByDate(shipBy)}. You can cancel them and get a refund.`)).toBeTruthy();
     await fireEvent.press(screen.getByText("Cancel and get a refund"));
     const [title, message, buttons] = lastAlert("Cancel and get a refund")!;
     expect(title).toBe("Cancel and get a refund");
@@ -198,8 +195,8 @@ describe("Seller orders — ship-by, refund badges and cancelling a shipment", (
       ],
     });
     await mount(<SellerOrdersScreen />);
-    expect(await screen.findByText(`Ship by ${shortDate(late)} (overdue)`)).toBeTruthy();
-    expect(screen.getByText(`Ship by ${shortDate(soon)}`)).toBeTruthy();
+    expect(await screen.findByText(`Ship by ${formatShipByDate(late)} (overdue)`)).toBeTruthy();
+    expect(screen.getByText(`Ship by ${formatShipByDate(soon)}`)).toBeTruthy();
     // Shipped (delivered) and fully refunded orders have nothing left to ship.
     expect(screen.getAllByText(/Ship by/)).toHaveLength(2);
     // The refund filter chips share these labels; the row badges are the lower-case pill text.
@@ -222,7 +219,7 @@ describe("Seller orders — ship-by, refund badges and cancelling a shipment", (
       items: [sellerItem({ quantity: 3, shippedQuantity: 1, cancelledQuantity: 1 })],
     }));
     await mount(<SellerOrderDetailScreen />);
-    expect(await screen.findByText(`Ship by ${shortDate(shipBy)} (overdue)`)).toBeTruthy();
+    expect(await screen.findByText(`Ship by ${formatShipByDate(shipBy)} (overdue)`)).toBeTruthy();
     expect(screen.getByText("Partly refunded")).toBeTruthy();
     expect(screen.getByText("1 cancelled (not shipped in time)")).toBeTruthy();
   });
