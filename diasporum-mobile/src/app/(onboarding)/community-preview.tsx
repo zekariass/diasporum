@@ -13,6 +13,7 @@ import Svg, { Path } from 'react-native-svg';
 
 import { GlobePalette } from '@/constants/colors';
 import { ApiError } from '@/core/api/api-error';
+import { t } from '@/core/i18n';
 import { useSession } from '@/core/session/session-provider';
 import { createCommunityApi } from '@/features/communities/services/community-api';
 import type { CommunityPreviewResponse } from '@/features/communities/types/community-types';
@@ -35,7 +36,7 @@ import { useCountriesById } from '@/features/onboarding/hooks/use-countries-by-i
 import { splitCommunityName } from '@/features/onboarding/utils/community-name';
 import { toggleChoice } from '@/features/onboarding/utils/starting-communities';
 
-const HOME_PERKS = ['Posting here is free', 'Read and reply in others for free'] as const;
+const HOME_PERKS = ['onboarding.perkPostFree', 'onboarding.perkReadFree'] as const;
 
 /** A quick answer should not flash a loading message. */
 const LOADING_DELAY_MS = 500;
@@ -65,9 +66,9 @@ export default function CommunityPreviewScreen() {
       if (ApiError.isApiError(err) && (err.httpStatus === 404 || err.httpStatus === 409)) {
         setNoCommunity(true);
       } else if (ApiError.isApiError(err) && err.httpStatus === 422) {
-        setError('Your countries are not set yet. Go back and choose them.');
+        setError(t('onboarding.countriesNotSet'));
       } else {
-        setError(ApiError.isApiError(err) ? err.userMessage : 'Failed to load your community.');
+        setError(ApiError.isApiError(err) ? err.userMessage : t('onboarding.communityLoadFailed'));
       }
     } finally {
       setLoading(false);
@@ -107,7 +108,7 @@ export default function CommunityPreviewScreen() {
       <>
         <GlobeBlock top={communityLayout(frame).contentTop}>
           <Rise delay={1000}>
-            <GlobeText style={styles.eyebrow}>Your home community</GlobeText>
+            <GlobeText style={styles.eyebrow}>{t('onboarding.homeCommunity')}</GlobeText>
           </Rise>
           <View style={styles.name} accessible accessibilityRole="header" accessibilityLabel={community.name}>
             <Rise delay={1100}>
@@ -127,7 +128,7 @@ export default function CommunityPreviewScreen() {
             {HOME_PERKS.map((perk) => (
               <View key={perk} style={styles.perk}>
                 <GlobeCheck />
-                <GlobeText style={styles.perkText}>{perk}</GlobeText>
+                <GlobeText style={styles.perkText}>{t(perk)}</GlobeText>
               </View>
             ))}
           </Rise>
@@ -137,12 +138,14 @@ export default function CommunityPreviewScreen() {
               accessibilityRole="button"
               accessibilityLabel={
                 extras.length > 0
-                  ? `Add other communities, ${extras.length} added`
-                  : 'Add other communities'
+                  ? t('onboarding.addOtherCommunitiesCount', { count: extras.length })
+                  : t('onboarding.addOtherCommunities')
               }
               style={({ pressed }) => [styles.others, pressed && styles.pressed]}>
               <GlobeText style={styles.othersText}>
-                {extras.length > 0 ? `Other communities (${extras.length} added)` : 'Add other communities'}
+                {extras.length > 0
+                  ? t('onboarding.otherCommunitiesCount', { count: extras.length })
+                  : t('onboarding.addOtherCommunities')}
               </GlobeText>
               <Svg width={20} height={20} viewBox="0 0 24 24">
                 <Path
@@ -160,7 +163,7 @@ export default function CommunityPreviewScreen() {
         <GlobeBlock bottom={bottom}>
           <Rise delay={1600}>
             <GlobeButton
-              label="Join community"
+              label={t('onboarding.joinCommunity')}
               onPress={() =>
                 leave(() =>
                   router.push({
@@ -172,7 +175,7 @@ export default function CommunityPreviewScreen() {
                     },
                   } as never))}
             />
-            <GlobeNote>Posting in other communities needs Premium.</GlobeNote>
+            <GlobeNote>{t('onboarding.postingNeedsPremium')}</GlobeNote>
           </Rise>
         </GlobeBlock>
 
@@ -191,8 +194,8 @@ export default function CommunityPreviewScreen() {
     body = (
       <GlobeBlock top={countriesLayout(frame).contentTop}>
         <Rise delay={LOADING_DELAY_MS}>
-          <View accessible accessibilityRole="progressbar" accessibilityLabel="Finding your community…">
-            <GlobeText style={styles.status}>Finding your community…</GlobeText>
+          <View accessible accessibilityRole="progressbar" accessibilityLabel={t('onboarding.findingCommunity')}>
+            <GlobeText style={styles.status}>{t('onboarding.findingCommunity')}</GlobeText>
           </View>
         </Rise>
       </GlobeBlock>
@@ -203,17 +206,17 @@ export default function CommunityPreviewScreen() {
         <GlobeBlock top={countriesLayout(frame).contentTop}>
           <Rise>
             <GlobeText style={[globeTextStyles.title, globeTextStyles.centred]} accessibilityRole="header">
-              We couldn’t load it
+              {t('onboarding.couldNotLoadIt')}
             </GlobeText>
             <GlobeText style={styles.status} accessibilityRole="alert">
-              {error ?? 'Failed to load your community.'}
+              {error ?? t('onboarding.communityLoadFailed')}
             </GlobeText>
           </Rise>
         </GlobeBlock>
         <GlobeBlock bottom={bottom}>
           <Rise delay={100} style={styles.actions}>
-            <GlobeButton label="Try again" onPress={() => void load()} />
-            <GlobeButton label="Change my countries" variant="plain" onPress={goBack} />
+            <GlobeButton label={t('common.retry')} onPress={() => void load()} />
+            <GlobeButton label={t('onboarding.changeCountries')} variant="plain" onPress={goBack} />
           </Rise>
         </GlobeBlock>
       </>

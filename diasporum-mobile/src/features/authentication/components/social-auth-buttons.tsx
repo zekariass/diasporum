@@ -10,6 +10,7 @@ import Svg, { Path } from 'react-native-svg';
 
 import { GlobePalette } from '@/constants/colors';
 import { AccentColors } from '@/constants/theme';
+import { t } from '@/core/i18n';
 import { GlobeOutlineButton } from '@/features/globe/components/globe-controls';
 import { GlobeText } from '@/features/globe/components/globe-text';
 
@@ -42,7 +43,7 @@ export function SocialAuthButtons({
         <View style={styles.provider}>
           <GlobeOutlineButton
             label="Apple"
-            accessibilityLabel="Continue with Apple"
+            accessibilityLabel={t('auth.continueWithApple')}
             icon={<Ionicons name="logo-apple" size={20} color={GlobePalette.white} />}
             onPress={onApple}
             disabled={disabled}
@@ -51,8 +52,8 @@ export function SocialAuthButtons({
       ) : null}
       <View style={styles.provider}>
         <GlobeOutlineButton
-          label={appleAvailable ? 'Google' : 'Continue with Google'}
-          accessibilityLabel="Continue with Google"
+          label={appleAvailable ? 'Google' : t('auth.continueWithGoogle')}
+          accessibilityLabel={t('auth.continueWithGoogle')}
           icon={<GoogleGlyph size={18} />}
           onPress={onGoogle}
           disabled={disabled}
@@ -62,7 +63,7 @@ export function SocialAuthButtons({
   );
 }
 
-export function OrDivider({ label = 'or' }: { label?: string }) {
+export function OrDivider({ label = t('auth.or') }: { label?: string }) {
   return (
     <View style={styles.dividerRow} accessibilityElementsHidden importantForAccessibility="no">
       <View style={styles.line} />

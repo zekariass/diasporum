@@ -8,6 +8,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 
+import { t } from '@/core/i18n';
 import { AuthField, type AuthFieldHandle } from '@/features/authentication/components/auth-field';
 import {
   AuthFooterLink,
@@ -45,8 +46,8 @@ export default function RegisterScreen() {
   }, []);
 
   const errors = {
-    email: !isValidEmail(email) ? 'Enter a valid email address.' : null,
-    password: !isPasswordAcceptable(password) ? 'Your password needs all of the above.' : null,
+    email: !isValidEmail(email) ? t('auth.invalidEmail') : null,
+    password: !isPasswordAcceptable(password) ? t('auth.passwordIncomplete') : null,
   };
   const valid = !errors.email && !errors.password;
 
@@ -70,12 +71,12 @@ export default function RegisterScreen() {
   return (
     <AuthScreen transition={transition} onBack={goBack}>
       <AuthHeading
-        title="Create your account"
-        subtitle="Then three quick steps to your community."
+        title={t('auth.registerTitle')}
+        subtitle={t('auth.registerSubtitle')}
       />
       {state.error ? <ErrorBanner message={state.error} onDismiss={clearError} /> : null}
       <AuthField
-        label="Email"
+        label={t('auth.email')}
         value={email}
         onChangeText={setEmail}
         autoCapitalize="none"
@@ -90,7 +91,7 @@ export default function RegisterScreen() {
       />
       <AuthField
         ref={passwordRef}
-        label="Password"
+        label={t('auth.password')}
         password
         value={password}
         onChangeText={setPassword}
@@ -101,7 +102,7 @@ export default function RegisterScreen() {
         onSubmitEditing={() => void submit()}
         hint={<PasswordChecklist password={password} showUnmet={touched} />}
       />
-      <GlobeButton label="Create account" onPress={() => void submit()} loading={state.isLoading} />
+      <GlobeButton label={t('auth.createAccount')} onPress={() => void submit()} loading={state.isLoading} />
       <OrDivider />
       <SocialAuthButtons
         appleAvailable={appleAvailable}
@@ -111,8 +112,8 @@ export default function RegisterScreen() {
       />
       <View>
         <AuthFooterLink
-          prompt="Already have an account?"
-          action="Log in"
+          prompt={t('auth.haveAccount')}
+          action={t('auth.logIn')}
           onPress={() => transition.leave(() => router.replace('/(auth)/login' as never))}
         />
         <LegalNote />

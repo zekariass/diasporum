@@ -8,6 +8,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { ThemedText } from '@/components/themed-text';
+import { t } from '@/core/i18n';
 import { useTheme } from '@/hooks/use-theme';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 import type { CountryView } from '@/features/communities/types/community-types';
@@ -55,8 +56,8 @@ export function CountrySelectField({
       <Pressable
         onPress={() => setOpen(true)}
         accessibilityRole="button"
-        accessibilityLabel={`${caption}: ${selected?.name ?? 'not selected'}`}
-        accessibilityHint="Opens the country list"
+        accessibilityLabel={`${caption}: ${selected?.name ?? t('common.notSelected')}`}
+        accessibilityHint={t('onboarding.opensCountryList')}
         style={({ pressed }) => [
           styles.field,
           {
