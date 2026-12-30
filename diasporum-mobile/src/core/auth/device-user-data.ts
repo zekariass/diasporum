@@ -12,8 +12,10 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 export const TICKET_WALLET_PREFIX = "diasporum:ticket-wallet:";
 /** When the user last left each Home feed (feed catch-up divider). */
 export const FEED_LAST_VISIT_PREFIX = "diasporum:feed-last-visit:";
+/** A shared link waiting to be opened (core/linking/pending-link). */
+const PENDING_LINK_PREFIX = "diasporum:pending-link";
 
-const PREFIXES = [TICKET_WALLET_PREFIX, FEED_LAST_VISIT_PREFIX];
+const PREFIXES = [TICKET_WALLET_PREFIX, FEED_LAST_VISIT_PREFIX, PENDING_LINK_PREFIX];
 
 /** Best effort: a storage failure never blocks signing out. */
 export async function clearDeviceUserData(): Promise<void> {
