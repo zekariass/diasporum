@@ -84,6 +84,20 @@ export const en = {
     openCommunity: "Open {name}",
     loading: "Searching",
   },
+  restorePurchases: {
+    action: "Restore purchases",
+    hint: "Looks for a Premium subscription bought with the App Store or Google Play account on this device",
+    successTitle: "Your Premium is restored",
+    successBody: "Premium is active on your account again.",
+    nothingTitle: "Nothing to restore",
+    nothingBody: "We didn't find an active Premium subscription for the App Store or Google Play account on this device.",
+    pendingTitle: "Almost there",
+    pendingBody: "We found your purchase but couldn't finish updating your account. Please try again in a few minutes.",
+    errorTitle: "Couldn't restore purchases",
+    errorBody: "Something went wrong restoring your purchases. Please try again.",
+    unavailable: "The store can't be reached right now. Please try again in a few minutes.",
+    notRecognised: "We found your purchase but couldn't match it to a plan. Please contact support.",
+  },
 } as const;
 
 /** The catalogue's shape with every leaf widened to string. */
