@@ -8,23 +8,81 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.temporal.TemporalAdjusters;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
 
 /** JDBC entitlement resolver with durable grant and quota usage accounting. */
 @Service
 public class BillingService implements BillingApi {
 
-    private final JdbcTemplate jdbc;
+    private static final String IN_GOOD_STANDING = "s.status IN ('ACTIVE','TRIALING')"
+            + " AND (s.current_period_end IS NULL OR s.current_period_end>now())";
 
-    public BillingService(JdbcTemplate jdbc) {
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
+
+    public BillingService(JdbcTemplate jdbc, ObjectMapper json) {
         this.jdbc = jdbc;
+        this.json = json;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public FeatureAccess personalAccess(UUID userId, String featureKey) {
+        return access("user_id", "FREE", userId, featureKey);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public FeatureAccess businessAccess(UUID businessAccountId, String featureKey) {
+        return access("business_account_id", "BUSINESS_FREE", businessAccountId, featureKey);
+    }
+
+    private FeatureAccess access(String ownerColumn, String freePlanKey, UUID ownerId, String featureKey) {
+        if (ownerId == null || featureKey == null) {
+            return FeatureAccess.NONE;
+        }
+        return jdbc.query("SELECT e.quantity_limit,e.config::text FROM billing_plan_entitlements e"
+                        + " JOIN billing_features f ON f.id=e.feature_id AND f.is_active AND f.feature_key=?"
+                        + " WHERE e.enabled AND e.plan_id=COALESCE((SELECT s.plan_id FROM billing_subscriptions s"
+                        + " JOIN billing_plans p ON p.id=s.plan_id AND p.is_active WHERE s." + ownerColumn + "=? AND "
+                        + IN_GOOD_STANDING + " ORDER BY s.created_at DESC LIMIT 1),"
+                        + "(SELECT id FROM billing_plans WHERE plan_key=? AND is_active))",
+                (rs, i) -> new FeatureAccess(true, rs.getObject("quantity_limit", Long.class),
+                        config(rs.getString("config"))), featureKey, ownerId, freePlanKey)
+                .stream().findFirst().orElse(FeatureAccess.NONE);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> config(String value) {
+        return value == null ? Map.of() : json.readValue(value, Map.class);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<UUID> premiumBadgeHolders(Collection<UUID> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return Set.of();
+        }
+        return new HashSet<>(jdbc.queryForList("SELECT DISTINCT s.user_id FROM billing_subscriptions s"
+                        + " JOIN billing_plans p ON p.id=s.plan_id AND p.is_active AND NOT p.is_free"
+                        + " JOIN billing_plan_entitlements e ON e.plan_id=p.id AND e.enabled"
+                        + " JOIN billing_features f ON f.id=e.feature_id AND f.is_active"
+                        + " AND f.feature_key='PREMIUM_BADGE'"
+                        + " JOIN user_privacy_settings ps ON ps.user_id=s.user_id AND ps.show_premium_badge"
+                        + " WHERE s.user_id=ANY(?) AND " + IN_GOOD_STANDING,
+                UUID.class, (Object) userIds.toArray(new UUID[0])));
     }
 
     @Override
@@ -100,6 +158,12 @@ public class BillingService implements BillingApi {
     private UUID personalFreePlanId() {
         return jdbc.query("SELECT id FROM billing_plans"
                         + " WHERE plan_key='FREE' AND account_type='PERSONAL' AND is_active=true",
+                (rs, i) -> rs.getObject("id", UUID.class)).stream().findFirst().orElse(null);
+    }
+
+    private UUID businessFreePlanId() {
+        return jdbc.query("SELECT id FROM billing_plans"
+                        + " WHERE plan_key='BUSINESS_FREE' AND account_type='BUSINESS' AND is_active=true",
                 (rs, i) -> rs.getObject("id", UUID.class)).stream().findFirst().orElse(null);
     }
 
@@ -577,8 +641,8 @@ public class BillingService implements BillingApi {
                         rs.getTimestamp("current_period_start") == null ? null
                                 : rs.getTimestamp("current_period_start").toInstant()), accountId)
                 .stream().findFirst().orElse(null);
-        UUID planId = subscription == null && personal ? personalFreePlanId()
-                : subscription == null ? null : subscription.planId();
+        UUID planId = subscription != null ? subscription.planId()
+                : personal ? personalFreePlanId() : businessFreePlanId();
         if (planId == null) {
             return new VAllowance(null, null, 0);
         }

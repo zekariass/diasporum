@@ -96,6 +96,13 @@ public class FeedController {
         return service.postDetail(principal.userId(), postId);      // viewable-enforced
     }
 
+    /** The author's own view of how far a post reached. */
+    @GetMapping("/posts/{postId}/stats")
+    public FeedService.PostStats stats(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID postId) {
+        return service.stats(principal.userId(), postId);
+    }
+
     @PatchMapping("/posts/{postId}")
     public PostRow update(@AuthenticationPrincipal DiasporumUserPrincipal principal, @PathVariable UUID postId,
             @RequestBody Map<String, Object> b) {
@@ -335,11 +342,11 @@ public class FeedController {
 
     /** Batch profile summaries for post/comment author IDs — one call per page. */
     @GetMapping("/authors")
-    public List<IdentityApi.ProfileSummary> authors(
+    public List<FeedService.AuthorView> authors(
             @AuthenticationPrincipal DiasporumUserPrincipal principal,
             @RequestParam List<UUID> ids) {
         principal.userId(); // authenticated check — profileSummaries is already public-safe
-        return identity.profileSummaries(ids);
+        return service.authors(ids);
     }
 
     /** Another member's published posts (profile screen), audience-gated per post. */

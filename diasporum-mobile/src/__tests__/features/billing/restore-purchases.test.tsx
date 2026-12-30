@@ -79,6 +79,7 @@ const activeSub = {
   userId: "u",
   planId: "plan-1",
   planKey: "SILVER",
+  planDisplayName: "Premium",
   status: "ACTIVE",
   billingArrangement: "RECURRING",
   currentPeriodStart: "2026-12-01T00:00:00Z",
@@ -247,7 +248,7 @@ describe("Premium screens", () => {
       fireEvent.press(button);
     });
 
-    await waitFor(() => expect(screen.getByText("SILVER")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Premium")).toBeTruthy());
     expect(alertSpy).toHaveBeenCalledWith(R.successTitle, R.successBody);
   });
 

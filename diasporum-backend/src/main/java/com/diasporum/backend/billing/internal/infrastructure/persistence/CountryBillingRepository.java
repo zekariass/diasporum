@@ -35,7 +35,8 @@ public class CountryBillingRepository {
 
     private static final String PRICE_SELECT = "SELECT pr.id,pr.plan_id,pl.plan_key,"
             + "pl.display_name AS plan_display_name,pr.country_id,pr.currency_code,pr.amount,"
-            + "pr.billing_interval,pr.interval_count,pr.billing_arrangement "
+            + "pr.billing_interval,pr.interval_count,pr.billing_arrangement,"
+            + "pl.is_purchasable,pr.provider_price_id "
             + "FROM billing_plan_prices pr "
             + "JOIN billing_plans pl ON pl.id=pr.plan_id AND pl.is_active";
 
@@ -172,12 +173,12 @@ public class CountryBillingRepository {
 
     public UUID insertPrice(UUID planId, UUID countryId, String currencyCode,
             java.math.BigDecimal amount, String billingInterval, int intervalCount,
-            String billingArrangement) {
+            String billingArrangement, String storeProductId) {
         return jdbc.queryForObject("INSERT INTO billing_plan_prices(plan_id,country_id,"
-                        + "currency_code,amount,billing_interval,interval_count,billing_arrangement)"
-                        + " VALUES(?,?,?,?,?,?,?) RETURNING id", UUID.class,
+                        + "currency_code,amount,billing_interval,interval_count,billing_arrangement,"
+                        + "provider_price_id) VALUES(?,?,?,?,?,?,?,?) RETURNING id", UUID.class,
                 planId, countryId, currencyCode, amount, billingInterval, intervalCount,
-                billingArrangement);
+                billingArrangement, storeProductId);
     }
 
     /**
@@ -221,7 +222,8 @@ public class CountryBillingRepository {
                 rs.getString("plan_display_name"), rs.getObject("country_id", UUID.class),
                 rs.getString("currency_code"), rs.getBigDecimal("amount"),
                 rs.getString("billing_interval"), rs.getInt("interval_count"),
-                rs.getString("billing_arrangement"));
+                rs.getString("billing_arrangement"), rs.getBoolean("is_purchasable"),
+                rs.getString("provider_price_id"));
     }
 
     private static List<String> textArray(ResultSet rs, String column) throws SQLException {

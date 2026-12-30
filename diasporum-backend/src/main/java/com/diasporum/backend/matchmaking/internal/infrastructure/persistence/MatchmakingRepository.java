@@ -5,6 +5,7 @@ import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.Disco
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryCountry;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryKey;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryRow;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ExtraFilters;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.HistorySwipe;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.MatchPageRow;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.MatchRow;
@@ -299,24 +300,29 @@ public class MatchmakingRepository {
      * they are in one of those communities' dating pools, and lives in
      * {@code countryId} when one is given.
      *
-     * <p>Two phases in one keyset: candidates the actor has not deferred, by user
-     * id, then the deferred ones ("Not for now"), oldest deferral first. The key
-     * is {@code (deferred, deferred_at, user_id)}; {@code after} resumes after
-     * the last row of the previous page (null = from the start).
+     * <p>Two phases in one keyset: candidates the actor has not deferred, boosted
+     * profiles first and then by user id, and after them the deferred ones ("Not for
+     * now"), oldest deferral first. The key is {@code (deferred, not boosted,
+     * deferred_at, user_id)}; {@code after} resumes after the last row of the
+     * previous page (null = from the start). A boost never moves someone the actor
+     * put aside.
      */
     public List<DiscoveryRow> discover(UUID actor, List<UUID> communityIds,
-            UUID countryId, DiscoveryKey after, int limit) {
+            UUID countryId, ExtraFilters filters, DiscoveryKey after, int limit) {
         String ph = String.join(",", java.util.Collections.nCopies(communityIds.size(), "?"));
-        String sql = "SELECT " + PUBLIC_COLUMNS + ",d.deferred_at AS deferral_at" + PUBLIC_FROM
+        var narrowed = new java.util.ArrayList<Object>();
+        String narrowing = narrowing(filters, narrowed);
+        String sql = "SELECT " + PUBLIC_COLUMNS + ",d.deferred_at AS deferral_at,"
+                + DISCOVERY_BOOSTED + " AS boosted" + PUBLIC_FROM
                 + " LEFT JOIN matchmaking_deferrals d ON d.viewer_user_id=?"
                 + " AND d.target_user_id=mp.user_id"
-                + " WHERE " + DISCOVERY_KEY + ">(?::boolean,"
+                + " WHERE " + DISCOVERY_KEY + ">(?::boolean,?::boolean,"
                 + "COALESCE(?::timestamptz,'-infinity'::timestamptz),?::uuid)"
                 + " AND mp.user_id<>?"
                 + " AND EXISTS(SELECT 1 FROM community_memberships cm"
                 + " WHERE cm.user_id=mp.user_id AND cm.community_id IN (" + ph + ")"
                 + " AND " + IN_DATING_POOL + ")"
-                + (countryId == null ? "" : " AND p.current_country_id=?")
+                + (countryId == null ? "" : " AND p.current_country_id=?") + narrowing
                 + " AND matchmaking_user_is_eligible(mp.user_id)"
                 + " AND matchmaking_users_compatible(?,mp.user_id)"
                 + " AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE"
@@ -331,6 +337,7 @@ public class MatchmakingRepository {
         var args = new java.util.ArrayList<Object>();
         args.add(actor);
         args.add(after != null && after.deferredAt() != null);
+        args.add(after != null && !after.boosted());
         args.add(after == null || after.deferredAt() == null ? null
                 : Timestamp.from(after.deferredAt()));
         args.add(after == null || after.userId() == null ? ZERO_UUID : after.userId());
@@ -339,9 +346,72 @@ public class MatchmakingRepository {
         if (countryId != null) {
             args.add(countryId);
         }
+        args.addAll(narrowed);
         args.addAll(List.of(actor, actor, actor, actor, actor, actor, limit));
         return jdbc.query(sql, (rs, row) -> new DiscoveryRow(publicProfile(rs, row),
-                instant(rs, "deferral_at")), args.toArray());
+                instant(rs, "deferral_at"), rs.getBoolean("boosted")), args.toArray());
+    }
+
+    /** A filter keeps only candidates who stated one of the chosen values. */
+    private static String narrowing(ExtraFilters f, List<Object> args) {
+        var sql = new StringBuilder();
+        anyOf(sql, args, "mp.relationship_intention", f.intentions());
+        anyOf(sql, args, "mp.marriage_timeline", f.timelines());
+        anyOf(sql, args, "mp.education_level", f.education());
+        anyOf(sql, args, "mp.smoking", f.smoking());
+        anyOf(sql, args, "mp.drinking", f.drinking());
+        if (f.minHeightCm() != null) {
+            sql.append(" AND mp.height_cm>=?");
+            args.add(f.minHeightCm());
+        }
+        if (f.maxHeightCm() != null) {
+            sql.append(" AND mp.height_cm<=?");
+            args.add(f.maxHeightCm());
+        }
+        return sql.toString();
+    }
+
+    private static void anyOf(StringBuilder sql, List<Object> args, String column, List<String> values) {
+        if (!values.isEmpty()) {
+            sql.append(" AND ").append(column).append("::text=ANY(?)");
+            args.add(values.toArray(new String[0]));
+        }
+    }
+
+    public ExtraFilters extraFilters(UUID userId) {
+        return jdbc.query("SELECT relationship_intentions,marriage_timelines,education_levels,smoking,"
+                        + "drinking,min_height_cm,max_height_cm FROM matchmaking_extra_filters WHERE user_id=?",
+                (rs, row) -> new ExtraFilters(texts(rs, 1), texts(rs, 2), texts(rs, 3), texts(rs, 4),
+                        texts(rs, 5), rs.getObject(6, Integer.class), rs.getObject(7, Integer.class)), userId)
+                .stream().findFirst().orElse(ExtraFilters.NONE);
+    }
+
+    private static List<String> texts(ResultSet rs, int column) throws SQLException {
+        return List.of((String[]) rs.getArray(column).getArray());
+    }
+
+    public void saveExtraFilters(UUID userId, ExtraFilters f) {
+        jdbc.update("INSERT INTO matchmaking_extra_filters(user_id,relationship_intentions,marriage_timelines,"
+                        + "education_levels,smoking,drinking,min_height_cm,max_height_cm) VALUES(?,?,?,?,?,?,?,?)"
+                        + " ON CONFLICT(user_id) DO UPDATE SET"
+                        + " relationship_intentions=EXCLUDED.relationship_intentions,"
+                        + "marriage_timelines=EXCLUDED.marriage_timelines,education_levels=EXCLUDED.education_levels,"
+                        + "smoking=EXCLUDED.smoking,drinking=EXCLUDED.drinking,min_height_cm=EXCLUDED.min_height_cm,"
+                        + "max_height_cm=EXCLUDED.max_height_cm,updated_at=now()",
+                userId, f.intentions().toArray(new String[0]), f.timelines().toArray(new String[0]),
+                f.education().toArray(new String[0]), f.smoking().toArray(new String[0]),
+                f.drinking().toArray(new String[0]), f.minHeightCm(), f.maxHeightCm());
+    }
+
+    public Optional<Instant> boostedUntil(UUID userId) {
+        return jdbc.query("SELECT ends_at FROM matchmaking_profile_boosts WHERE user_id=? AND ends_at>now()"
+                        + " ORDER BY ends_at DESC LIMIT 1",
+                (rs, row) -> instant(rs, "ends_at"), userId).stream().findFirst();
+    }
+
+    public void insertBoost(UUID id, UUID userId, java.time.Duration length) {
+        jdbc.update("INSERT INTO matchmaking_profile_boosts(id,user_id,ends_at)"
+                + " VALUES(?,?,now()+?*interval '1 second')", id, userId, length.toSeconds());
     }
 
     /** Puts {@code target} aside for {@code viewer}; again moves them to the back. */
@@ -511,10 +581,19 @@ public class MatchmakingRepository {
     }
 
     public List<PublicProfileRow> sentLikes(UUID actor, UUID after, int limit) {
+        return decided("LIKE", "", actor, after, limit);
+    }
+
+    /** Passes that can be taken back: the person is still in dating and still a fit. */
+    public List<PublicProfileRow> passes(UUID actor, UUID after, int limit) {
+        return decided("PASS", " AND matchmaking_user_is_eligible(mp.user_id)", actor, after, limit);
+    }
+
+    private List<PublicProfileRow> decided(String action, String extra, UUID actor, UUID after, int limit) {
         return jdbc.query(PUBLIC_SELECT
                 + " JOIN matchmaking_swipes s ON s.target_user_id=mp.user_id AND s.swiper_user_id=?"
-                + " AND s.action='LIKE' AND s.status='ACTIVE'"
-                + " WHERE mp.user_id>? AND matchmaking_users_compatible(?,mp.user_id)"
+                + " AND s.action='" + action + "' AND s.status='ACTIVE'"
+                + " WHERE mp.user_id>? AND matchmaking_users_compatible(?,mp.user_id)" + extra
                 + " AND NOT EXISTS(SELECT 1 FROM matchmaking_matches m WHERE"
                 + " m.user_a_id=least(?::uuid,mp.user_id) AND m.user_b_id=greatest(?::uuid,mp.user_id))"
                 + " AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE"
@@ -881,9 +960,13 @@ public class MatchmakingRepository {
             + " JOIN profiles p ON p.id=mp.user_id"
             + " LEFT JOIN countries country ON country.id=p.current_country_id";
     private static final String PUBLIC_SELECT = "SELECT " + PUBLIC_COLUMNS + PUBLIC_FROM;
-    /** Discovery keyset: not deferred first (false < true), then by deferral time. */
-    private static final String DISCOVERY_KEY = "(d.deferred_at IS NOT NULL,"
+    private static final String DISCOVERY_BOOSTED = "(d.deferred_at IS NULL AND EXISTS("
+            + "SELECT 1 FROM matchmaking_profile_boosts pb"
+            + " WHERE pb.user_id=mp.user_id AND pb.ends_at>now()))";
+    /** Discovery keyset: not deferred first (false < true), boosted before others, then by deferral time. */
+    private static final String DISCOVERY_KEY = "(d.deferred_at IS NOT NULL,NOT " + DISCOVERY_BOOSTED + ","
             + "COALESCE(d.deferred_at,'-infinity'::timestamptz),mp.user_id)";
-    private static final String DISCOVERY_KEY_ORDER = "d.deferred_at IS NOT NULL,"
+    private static final String DISCOVERY_KEY_ORDER = "d.deferred_at IS NOT NULL,NOT "
+            + DISCOVERY_BOOSTED + ","
             + "COALESCE(d.deferred_at,'-infinity'::timestamptz),mp.user_id";
 }

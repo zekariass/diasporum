@@ -107,14 +107,35 @@ public final class MatchmakingModels {
 
     /**
      * Where a discovery page resumes. Discovery lists candidates the viewer has not
-     * put aside first (by user id), then the ones they deferred ("Not for now"),
-     * oldest deferral first. {@code deferredAt} is null in the first phase.
+     * put aside first (boosted profiles, then the rest, each by user id), then the
+     * ones they deferred ("Not for now"), oldest deferral first. {@code deferredAt}
+     * is null in the first phase, and {@code boosted} is false outside it.
      */
-    public record DiscoveryKey(Instant deferredAt, UUID userId) {
+    public record DiscoveryKey(Instant deferredAt, boolean boosted, UUID userId) {
     }
 
     /** A discovery candidate with the viewer's deferral time, if any. */
-    public record DiscoveryRow(PublicProfileRow profile, Instant deferredAt) {
+    public record DiscoveryRow(PublicProfileRow profile, Instant deferredAt, boolean boosted) {
+    }
+
+    /**
+     * One-way filters on what candidates wrote in their profile; empty means any. They narrow
+     * what the member sees and never who sees the member.
+     */
+    public record ExtraFilters(List<String> intentions, List<String> timelines, List<String> education,
+            List<String> smoking, List<String> drinking, Integer minHeightCm, Integer maxHeightCm) {
+
+        public static final ExtraFilters NONE = new ExtraFilters(List.of(), List.of(), List.of(),
+                List.of(), List.of(), null, null);
+    }
+
+    /** {@code included} false: the plan does not cover the filters, so they are kept but not applied. */
+    public record ExtraFiltersView(boolean included, ExtraFilters filters) {
+    }
+
+    /** {@code remaining} is null when unlimited; {@code activeUntil} null when no boost runs. */
+    public record ProfileBoostView(boolean included, int hours, Long limit, Long remaining,
+            Instant activeUntil) {
     }
 
     /** Internal gallery row (original media id only — resolved per viewer). */

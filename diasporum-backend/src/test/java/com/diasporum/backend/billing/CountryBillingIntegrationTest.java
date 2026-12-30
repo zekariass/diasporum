@@ -493,6 +493,7 @@ class CountryBillingIntegrationTest {
     @Test
     void switchingToADearerPlanConvertsRemainingTimeByValue() {
         configureEthiopiaPrepaid();
+        jdbc.update("UPDATE billing_plans SET is_purchasable=true WHERE plan_key='GOLD'");
         // Silver: 1,200 ETB a year (~3.29/day). Gold: 1,000 ETB a month (~33.33/day).
         UUID silverYear = silverPrepaidPrice(ethiopia, "ETB", "YEAR", 1, "1200.00");
         UUID goldMonth = admin.addPriceOption(adminUser, "GOLD", ethiopia, "ETB",

@@ -95,7 +95,17 @@ export interface BusinessOrder {
   paidAt: string | null;
 }
 
+/** One plan limit; `limit` null means no limit. */
+export interface BusinessLimit {
+  featureKey: string;
+  used: number;
+  limit: number | null;
+  /** Counted per month rather than in total. */
+  monthly: boolean;
+}
+
 export interface BusinessBilling {
+  limits?: BusinessLimit[];
   subscription: BusinessSubscription | null;
   seats: BusinessSeats;
   entitlements: BusinessEntitlement[];

@@ -282,13 +282,14 @@ public class AdsRepository {
         return jdbc.query("SELECT id,individual_user_id,business_account_id,status,pricing_model,charge_model,"
                         + "bid_amount_minor,currency_code,fixed_fee_amount_minor,budget_limit_minor,starts_at,ends_at,"
                         + "timezone,frequency_cap_count,frequency_cap_window_hours,total_impressions,total_clicks,"
-                        + "billable_units,total_spend_minor FROM ad_campaigns WHERE id=?" + (lock ? " FOR UPDATE" : ""),
+                        + "billable_units,total_spend_minor,benefit_feature_key,benefit_usage_id FROM ad_campaigns WHERE id=?" + (lock ? " FOR UPDATE" : ""),
                 (rs, i) -> new CampaignRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getObject(3, UUID.class), rs.getString(4), rs.getString(5), rs.getString(6),
                         rs.getObject(7, Long.class), rs.getString(8), rs.getObject(9, Long.class),
                         rs.getObject(10, Long.class), instant(rs, 11), instant(rs, 12), rs.getString(13),
                         rs.getObject(14, Integer.class), rs.getObject(15, Integer.class), rs.getLong(16),
-                        rs.getLong(17), rs.getLong(18), rs.getLong(19)), id).stream().findFirst();
+                        rs.getLong(17), rs.getLong(18), rs.getLong(19), rs.getString(20),
+                        rs.getObject(21, UUID.class)), id).stream().findFirst();
     }
 
     private static final String VIEW_COLS = "c.id,c.individual_user_id,c.business_account_id,c.name,c.description,"
@@ -297,7 +298,7 @@ public class AdsRepository {
             + "c.timezone,c.frequency_cap_count,c.frequency_cap_window_hours,c.status,c.rejection_reason,"
             + "c.total_impressions,c.total_clicks,c.total_spend_minor,"
             + "(SELECT COALESCE(SUM(l.amount_minor),0) FROM ad_campaign_budget_ledger l"
-            + " WHERE l.campaign_id=c.id AND l.entry_type<>'SPEND') AS funded,c.created_at,c.updated_at";
+            + " WHERE l.campaign_id=c.id AND l.entry_type<>'SPEND') AS funded,c.created_at,c.updated_at,c.benefit_feature_key";
 
     private CampaignView view(ResultSet rs) throws SQLException {
         long funded = rs.getLong("funded");
@@ -313,7 +314,7 @@ public class AdsRepository {
                 rs.getObject("frequency_cap_window_hours", Integer.class), rs.getString("status"),
                 rs.getString("rejection_reason"), rs.getLong("total_impressions"), rs.getLong("total_clicks"),
                 spend, funded, Math.max(0, funded - spend), instant(rs, "created_at"), instant(rs, "updated_at"),
-                List.of(), List.of(), List.of());
+                List.of(), List.of(), List.of(), rs.getString("benefit_feature_key"));
     }
 
     public Optional<CampaignView> campaignView(UUID id) {
@@ -326,7 +327,7 @@ public class AdsRepository {
                         v.frequencyCapCount(), v.frequencyCapWindowHours(), v.status(), v.rejectionReason(),
                         v.totalImpressions(), v.totalClicks(), v.totalSpendMinor(), v.fundedMinor(),
                         v.availableMinor(), v.createdAt(), v.updatedAt(), placementCodes(id), targets(id),
-                        creatives(id)));
+                        creatives(id), v.benefitFeatureKey()));
     }
 
     /** List rows for the advertiser's own campaigns — creatives and targets embedded, placements not. */
@@ -355,7 +356,7 @@ public class AdsRepository {
                 v.totalImpressions(), v.totalClicks(), v.totalSpendMinor(), v.fundedMinor(),
                 v.availableMinor(), v.createdAt(), v.updatedAt(), v.placements(),
                 targets.getOrDefault(v.id(), List.of()),
-                creatives.getOrDefault(v.id(), List.of()))).toList();
+                creatives.getOrDefault(v.id(), List.of()), v.benefitFeatureKey())).toList();
     }
 
     public List<CampaignView> reviewQueue() {
@@ -381,6 +382,56 @@ public class AdsRepository {
 
     public void setTotalSpend(UUID id, long spendMinor) {
         jdbc.update("UPDATE ad_campaigns SET total_spend_minor=? WHERE id=?", spendMinor, id);
+    }
+
+    // ------------------------------------------------------------------ plan benefits and boosts
+
+    public void setBenefit(UUID campaignId, String featureKey, UUID usageId) {
+        jdbc.update("UPDATE ad_campaigns SET benefit_feature_key=?,benefit_usage_id=? WHERE id=?",
+                featureKey, usageId, campaignId);
+    }
+
+    /** Starts the schedule now and keeps its length. */
+    public void restartSchedule(UUID campaignId) {
+        jdbc.update("UPDATE ad_campaigns SET starts_at=now(),ends_at=now()+(ends_at-starts_at) WHERE id=?",
+                campaignId);
+    }
+
+    public void lockBoosts(UUID postId) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended('ad-boost:'||?::text,0))", rs -> {
+        }, postId);
+    }
+
+    /** The author's boost of this post that is waiting or running, if any. */
+    public Optional<UUID> openBoost(UUID author, UUID postId) {
+        return jdbc.query("SELECT c.id FROM ad_campaigns c JOIN ad_creatives cr ON cr.campaign_id=c.id"
+                        + " JOIN ad_creative_sources s ON s.creative_id=cr.id"
+                        + " WHERE c.individual_user_id=? AND s.source_type='FEED_POST' AND s.source_id=?"
+                        + " AND c.status IN ('PENDING_REVIEW','PENDING_PAYMENT','ACTIVE','PAUSED')"
+                        + " AND (c.status='PENDING_REVIEW' OR c.ends_at>now()) ORDER BY c.created_at DESC LIMIT 1",
+                (rs, i) -> rs.getObject(1, UUID.class), author, postId).stream().findFirst();
+    }
+
+    public record BoostCommunity(String name, String origin, String destination, long originCommunities,
+            long originMembers, long destinationCommunities, long destinationMembers, long members) {
+    }
+
+    /** The post's community, and how far its origin and its country reach. */
+    public Optional<BoostCommunity> boostCommunity(UUID communityId) {
+        String reach = " FROM community_memberships m JOIN communities x ON x.id=m.community_id AND x.is_active"
+                + " WHERE m.status='ACTIVE' AND ";
+        return jdbc.query("SELECT c.name,o.name,d.name,"
+                        + "(SELECT count(*) FROM communities x WHERE x.is_active AND x.origin_country_id=c.origin_country_id),"
+                        + "(SELECT count(DISTINCT m.user_id)" + reach + "x.origin_country_id=c.origin_country_id),"
+                        + "(SELECT count(*) FROM communities x WHERE x.is_active"
+                        + " AND x.destination_country_id=c.destination_country_id),"
+                        + "(SELECT count(DISTINCT m.user_id)" + reach + "x.destination_country_id=c.destination_country_id),"
+                        + "(SELECT count(DISTINCT m.user_id)" + reach + "x.id=c.id)"
+                        + " FROM communities c JOIN countries o ON o.id=c.origin_country_id"
+                        + " JOIN countries d ON d.id=c.destination_country_id WHERE c.id=? AND c.is_active",
+                (rs, i) -> new BoostCommunity(rs.getString(1), rs.getString(2), rs.getString(3), rs.getLong(4),
+                        rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getLong(8)), communityId)
+                .stream().findFirst();
     }
 
     public void replacePlacements(UUID campaignId, Collection<UUID> placementIds) {

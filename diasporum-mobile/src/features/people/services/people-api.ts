@@ -28,6 +28,7 @@ export interface PersonProfile {
   followerCount: number;
   followingCount: number;
   relationship: RelationshipView;
+  premiumBadge?: boolean;
 }
 
 /** Backend cap for one batched relationship lookup. */

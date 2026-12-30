@@ -61,10 +61,12 @@ public final class BillingModels {
     /**
      * One purchasable price option. {@code countryId} null means the
      * currency-level default used when no country-specific row exists.
+     * {@code planOnSale} false means only existing subscribers may still buy (renew) it.
      */
     public record PriceOption(UUID id, UUID planId, String planKey, String planDisplayName,
             UUID countryId, String currencyCode, BigDecimal amount,
-            String billingInterval, int intervalCount, String billingArrangement) {
+            String billingInterval, int intervalCount, String billingArrangement,
+            boolean planOnSale, String storeProductId) {
 
         public boolean prepaid() {
             return PREPAID.equals(billingArrangement);
@@ -72,7 +74,7 @@ public final class BillingModels {
     }
 
     /** A subscription row as the purchase layer sees it. */
-    public record SubscriptionView(UUID id, UUID userId, UUID planId, String planKey,
+    public record SubscriptionView(UUID id, UUID userId, UUID planId, String planKey, String planDisplayName,
             String status, String billingArrangement, String sourceType, UUID countryId,
             String currencyCode, Instant currentPeriodStart, Instant currentPeriodEnd,
             boolean cancelAtPeriodEnd, String providerKey, String providerBillingId,
@@ -128,7 +130,7 @@ public final class BillingModels {
             UUID priceId, BigDecimal amount, String currencyCode, String billingInterval,
             int intervalCount, String billingArrangement, String providerKey,
             String providerDisplayName, List<String> methods,
-            boolean requiresManualVerification) {
+            boolean requiresManualVerification, String storeProductId) {
     }
 
     /** The caller's available options for their resolved billing country. */

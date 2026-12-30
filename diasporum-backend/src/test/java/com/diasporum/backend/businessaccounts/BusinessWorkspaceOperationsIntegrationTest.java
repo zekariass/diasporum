@@ -272,6 +272,31 @@ class BusinessWorkspaceOperationsIntegrationTest {
     }
 
     @Test
+    void billingShowsWhatThePlanAllowsAndUses() {
+        UUID owner = user("limits-owner");
+        var account = service.create(owner, "Limits Workspace");
+        var free = billing.billing(owner, account.id());
+        assertEquals(1, free.seats().used());
+        assertEquals(3L, free.seats().limit());
+        assertEquals(0L, limit(free, "BUSINESS_AD_CREDIT").limit());
+
+        jdbc.update("INSERT INTO billing_subscriptions(plan_id,business_account_id,status) SELECT id,?,'ACTIVE'"
+                + " FROM billing_plans WHERE plan_key='BUSINESS_SILVER'", account.id());
+        var silver = billing.billing(owner, account.id());
+        assertEquals(10L, silver.seats().limit());
+        assertEquals(5000L, limit(silver, "BUSINESS_AD_CREDIT").limit());
+        assertEquals(0, limit(silver, "BUSINESS_AD_CREDIT").used());
+        assertEquals(3L, limit(silver, "BUSINESS_PROFILE_CREATE").limit());
+        jdbc.update("DELETE FROM billing_subscriptions WHERE business_account_id=?", account.id());
+    }
+
+    private static com.diasporum.backend.businessaccounts.internal.application.BusinessBillingService.LimitView limit(
+            com.diasporum.backend.businessaccounts.internal.application.BusinessBillingService.BusinessBillingView view,
+            String key) {
+        return view.limits().stream().filter(l -> l.featureKey().equals(key)).findFirst().orElseThrow();
+    }
+
+    @Test
     void seatLimitBlocksAcceptanceWhenPlanCapsMembers() {
         UUID owner = user("seat-owner");
         UUID invitee = userWithUsername("seat-invitee", "seat-invitee");
@@ -358,7 +383,7 @@ class BusinessWorkspaceOperationsIntegrationTest {
         var empty = billing.billing(owner, account.id());
         assertNull(empty.subscription());
         assertEquals(1, empty.seats().used());
-        assertNull(empty.seats().limit());
+        assertEquals(3L, empty.seats().limit(), "the free plan's seats");
         assertTrue(empty.entitlements().isEmpty());
 
         jdbc.update("INSERT INTO billing_subscriptions(plan_id,"

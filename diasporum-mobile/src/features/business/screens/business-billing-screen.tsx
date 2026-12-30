@@ -15,6 +15,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { ApiError } from "@/core/api/api-error";
 import { safeBack } from "@/core/navigation/safe-back";
+import { t } from "@/core/i18n";
 import { useSession } from "@/core/session/session-provider";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { PrimaryButton } from "@/shared/components/primary-button";
@@ -22,6 +23,7 @@ import { PrimaryButton } from "@/shared/components/primary-button";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
 import { timeAgo } from "@/features/feed/utils/time-ago";
+import { PlanLimitRow } from "../components/plan-limit-row";
 import { createBusinessApi } from "../services/business-api";
 import type { BusinessBilling } from "../types/business-types";
 
@@ -169,40 +171,19 @@ export default function BusinessBillingScreen() {
                   )}
                 </>
               ) : (
-                <ThemedText style={styles.meta} themeColor="textSecondary">
-                  No subscription on this workspace. Paid plan upgrades will be
-                  available when business billing launches.
-                </ThemedText>
+                <>
+                  <ThemedText style={styles.planName}>{t("businessPlan.freePlan")}</ThemedText>
+                  <ThemedText style={styles.meta} themeColor="textSecondary">
+                    {t("businessPlan.freePlanBody")}
+                  </ThemedText>
+                </>
               )}
             </View>
 
-            <ThemedText style={styles.sectionTitle}>Team seats</ThemedText>
-            <View
-              style={[
-                styles.card,
-                {
-                  backgroundColor: theme.backgroundElement,
-                  borderColor: theme.border,
-                },
-              ]}
-            >
-              <ThemedText style={styles.seatsText}>
-                {billing.seats.used}{" "}
-                {billing.seats.limit == null
-                  ? "seats used"
-                  : `of ${billing.seats.limit} seats used`}
-              </ThemedText>
-              <ThemedText style={styles.meta} themeColor="textSecondary">
-                {billing.seats.limit == null
-                  ? "This plan does not cap team size."
-                  : "Members and accepted invitations count toward the plan limit."}
-              </ThemedText>
-            </View>
-
-            {billing.entitlements.length > 0 && (
+            {billing.limits?.length ? (
               <>
                 <ThemedText style={styles.sectionTitle}>
-                  Plan entitlements
+                  {t("businessPlan.allowance")}
                 </ThemedText>
                 <View
                   style={[
@@ -213,54 +194,15 @@ export default function BusinessBillingScreen() {
                     },
                   ]}
                 >
-                  {billing.entitlements.map((entitlement, index) => (
-                    <View
-                      key={entitlement.featureKey}
-                      style={[
-                        styles.entitlementRow,
-                        index > 0 && {
-                          borderTopWidth: StyleSheet.hairlineWidth,
-                          borderTopColor: theme.border,
-                        },
-                      ]}
-                    >
-                      <View style={styles.eventCopy}>
-                        <ThemedText style={styles.entitlementName}>
-                          {entitlement.displayName}
-                        </ThemedText>
-                        <ThemedText
-                          style={styles.meta}
-                          themeColor="textSecondary"
-                        >
-                          {entitlement.enabled
-                            ? entitlement.quantityLimit == null
-                              ? "Included"
-                              : `Up to ${entitlement.quantityLimit}${
-                                  entitlement.resetPeriod
-                                    ? ` per ${entitlement.resetPeriod.toLowerCase()}`
-                                    : ""
-                                }`
-                            : "Not included"}
-                        </ThemedText>
-                      </View>
-                      <Ionicons
-                        name={
-                          entitlement.enabled
-                            ? "checkmark-circle"
-                            : "close-circle-outline"
-                        }
-                        size={18}
-                        color={
-                          entitlement.enabled
-                            ? theme.brand
-                            : theme.textSecondary
-                        }
-                      />
-                    </View>
+                  {billing.limits.map((limit) => (
+                    <PlanLimitRow key={limit.featureKey} limit={limit} />
                   ))}
+                  <ThemedText style={styles.meta} themeColor="textSecondary">
+                    {t("businessPlan.keepsExisting")}
+                  </ThemedText>
                 </View>
               </>
-            )}
+            ) : null}
 
             {billing.orders.length > 0 && (
               <>
@@ -351,7 +293,6 @@ const styles = StyleSheet.create({
   },
   statusText: { fontSize: 11, fontWeight: "800" },
   meta: { fontSize: 12, lineHeight: 17 },
-  seatsText: { fontSize: 17, fontWeight: "800" },
   entitlementRow: {
     flexDirection: "row",
     alignItems: "center",

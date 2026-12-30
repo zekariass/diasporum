@@ -16,6 +16,7 @@ import { PrimaryButton } from "@/shared/components/primary-button";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
+import { DatingExtrasSection } from "../components/dating-extras-section";
 import { profileRequestFrom } from "../components/profile-form";
 import {
   EmptyState,
@@ -372,6 +373,8 @@ export default function MatchmakingSettingsScreen() {
                   />
                 </SettingsCard>
               </Section>
+
+              <DatingExtrasSection />
 
               {editable ? (
                 <Section

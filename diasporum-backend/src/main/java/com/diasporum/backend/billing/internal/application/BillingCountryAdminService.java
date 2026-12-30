@@ -130,7 +130,19 @@ public class BillingCountryAdminService {
     public UUID addPriceOption(UUID actor, String planKey, UUID countryId, String currencyCode,
             BigDecimal amount, String billingInterval, Integer intervalCount,
             String billingArrangement) {
+        return addPriceOption(actor, planKey, countryId, currencyCode, amount, billingInterval,
+                intervalCount, billingArrangement, null);
+    }
+
+    /** {@code storeProductId}: the App Store / Google Play product sold at this price, if any. */
+    @Transactional
+    public UUID addPriceOption(UUID actor, String planKey, UUID countryId, String currencyCode,
+            BigDecimal amount, String billingInterval, Integer intervalCount,
+            String billingArrangement, String storeProductId) {
         admin.requireGlobalAdmin(actor);
+        if (storeProductId != null && storeProductId.length() > 200) {
+            throw bad("BILLING_PRICE_OPTION_INVALID");
+        }
         UUID planId = config.planIdByKey(normalized(planKey)).orElseThrow(
                 () -> bad("BILLING_PLAN_NOT_FOUND"));
         String currency = requireCurrency(currencyCode);
@@ -148,7 +160,7 @@ public class BillingCountryAdminService {
             throw bad("BILLING_TERM_NOT_MEASURABLE");
         }
         UUID priceId = config.insertPrice(planId, countryId, currency, amount, interval, count,
-                arrangement);
+                arrangement, storeProductId);
         purchases.audit(actor, "BILLING_PRICE_OPTION_ADDED", "BILLING_PLAN_PRICE", priceId,
                 BillingSubscriptionService.json("planKey", normalized(planKey),
                         "currency", currency, "interval", interval,

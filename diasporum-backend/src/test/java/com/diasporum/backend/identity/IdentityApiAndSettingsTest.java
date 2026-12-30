@@ -107,9 +107,11 @@ class IdentityApiAndSettingsTest {
         assertEquals("INTERACTED_USERS", p.dmPermission());
         var up = settings.updatePrivacySettings(id,
                 new com.diasporum.backend.identity.internal.api.rest.UpdatePrivacySettingsRequest(
-                        false, null, null, null, null, null, "NONE", null, null));
+                        false, null, null, null, null, null, "NONE", null, null, false));
         assertEquals(false, up.profileDiscoverable());
         assertEquals("NONE", up.dmPermission());
+        assertEquals(true, p.showPremiumBadge());
+        assertEquals(false, up.showPremiumBadge());
     }
 
     @Test

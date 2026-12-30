@@ -1,14 +1,17 @@
 package com.diasporum.backend.ads;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.diasporum.backend.ads.internal.application.AdBoostService;
 import com.diasporum.backend.ads.internal.application.AdCampaignService;
 import com.diasporum.backend.ads.internal.application.AdDeliveryService;
 import com.diasporum.backend.ads.internal.application.AdReviewService;
 import com.diasporum.backend.ads.internal.domain.AdModels.AssetInput;
+import com.diasporum.backend.ads.internal.domain.AdModels.BoostInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.CampaignInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.CreativeInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.CreativeView;
@@ -92,6 +95,9 @@ class AdsPromotedSourcesIntegrationTest {
 
     @Autowired AdCampaignService ads;
     @Autowired AdReviewService review;
+    @Autowired AdBoostService boosts;
+    @Autowired com.diasporum.backend.feed.FeedApi feed;
+    @Autowired com.diasporum.backend.billing.BillingApi billing;
     @Autowired AdDeliveryService delivery;
     @Autowired CommunityService communities;
     @Autowired ApplicationContext ctx;
@@ -113,7 +119,7 @@ class AdsPromotedSourcesIntegrationTest {
                     "products", "shop_media", "shops", "marketplace_sellers", "service_provider_media",
                     "service_providers", "spare_bag_sender_request_media", "spare_bag_sender_requests",
                     "spare_bag_traveller_journeys", "spare_bag_traveller_profiles", "media_objects",
-                    "global_user_roles", "billing_usage_records", "billing_entitlement_grants",
+                    "global_user_roles", "billing_usage_records", "billing_subscriptions", "billing_entitlement_grants",
                     "community_memberships", "communities"}) {
                 jdbc.update("DELETE FROM " + table);
             }
@@ -202,22 +208,20 @@ class AdsPromotedSourcesIntegrationTest {
     }
 
     @Test
-    void feedPostBoostFollowsPostVisibilityAndBorrowsPostImage() {
+    void feedPostBoostReachesItsTargetsAndBorrowsPostImage() {
         UUID communityPost = feedPost(advertiser, "COMMUNITY", etGb);
         UUID photo = media(advertiser, "FEED_IMAGE", "posts/photo");
         jdbc.update("INSERT INTO feed_post_media(post_id,media_id,sort_order) VALUES(?,?,0)",
                 communityPost, photo);
         UUID countryPost = feedPost(advertiser, "COUNTRY", etGb);
 
-        // These campaigns target the whole UK so the Nigerian community is
-        // eligible too — source visibility is what differs.
+        // Both target the whole UK, so the Nigerian community is included.
         live(gbCampaign(), promoted("FEED_POST", communityPost));
         live(gbCampaign(), promoted("FEED_POST", countryPost));
         assertEquals(Set.of(communityPost, countryPost), sourceIds(serve(viewerEtGb, etGb)));
-        // Same country, different browsing community: the COUNTRY post still
-        // serves; the COMMUNITY post only serves inside its own community.
-        assertEquals(Set.of(countryPost), sourceIds(serve(viewerNgGb, ngGb)));
-        assertTrue(serve(viewerEtUs, etUs).isEmpty(), "posts don't reach viewers abroad");
+        // The advertiser picked the audience, so a community post travels too.
+        assertEquals(Set.of(communityPost, countryPost), sourceIds(serve(viewerNgGb, ngGb)));
+        assertTrue(serve(viewerEtUs, etUs).isEmpty(), "nobody outside the targeted country");
 
         AdsApi.AdSlot slot = serve(viewerEtGb, etGb).stream()
                 .filter(s -> communityPost.equals(s.sourceId())).findFirst().orElseThrow();
@@ -262,6 +266,134 @@ class AdsPromotedSourcesIntegrationTest {
                 ads.get(advertiser, id).creatives().get(0).assets().get(0).url());
         ads.submit(advertiser, id);
         assertNotNull(review.campaign(admin, id).creatives().get(0).assets().get(0).url());
+    }
+
+    // ------------------------------------------------------------------ boosts
+
+    @Test
+    void freeBoostRunsForItsFullLengthWithoutPaymentAndOpensThePostToItsAudience() {
+        UUID post = feedPost(advertiser, "COMMUNITY", etGb);
+        assertEquals("PREMIUM_REQUIRED", code(() -> boosts.boost(advertiser, free(post, "ORIGIN"))));
+        premium(advertiser);
+
+        var options = boosts.options(advertiser, post);
+        assertEquals(List.of("COMMUNITY", "ORIGIN", "COUNTRY"),
+                options.audiences().stream().map(a -> a.key()).toList());
+        assertEquals(List.of(1L, 2L, 2L), options.audiences().stream().map(a -> a.communities()).toList());
+        assertTrue(options.free().included());
+        assertEquals(1L, options.free().remaining());
+
+        var campaign = boosts.boost(advertiser, free(post, "ORIGIN"));
+        assertEquals("PENDING_REVIEW", campaign.status());
+        assertEquals(0L, boosts.options(advertiser, post).free().remaining());
+        assertEquals(campaign.id(), boosts.options(advertiser, post).runningCampaignId());
+        assertEquals("AD_BOOST_ALREADY_OPEN", code(() -> boosts.boost(advertiser, free(post, "ORIGIN"))));
+        assertFalse(feed.canView(viewerEtUs, post), "not opened before it is approved");
+
+        // A slow review must not eat into the promised days.
+        jdbc.update("UPDATE ad_campaigns SET starts_at=now()-interval '5 days',ends_at=now()-interval '2 days'"
+                + " WHERE id=?", campaign.id());
+        var live = review.approve(admin, campaign.id());
+        assertEquals("ACTIVE", live.status());
+        assertEquals(live.budgetLimitMinor(), live.fundedMinor());
+        long hours = ChronoUnit.HOURS.between(Instant.now(), live.endsAt());
+        assertTrue(hours >= 71 && hours <= 72, "three days from approval, was " + hours + "h");
+
+        assertEquals(Set.of(post), sourceIds(serve(viewerEtUs, etUs)));
+        assertTrue(serve(viewerNgGb, ngGb).isEmpty());
+        assertTrue(feed.canView(viewerEtUs, post), "people shown the boost can open the post");
+        assertFalse(feed.canView(viewerNgGb, post), "others still cannot");
+
+        UUID other = feedPost(advertiser, "COMMUNITY", etGb);
+        assertEquals("ENTITLEMENT_QUOTA_EXCEEDED", code(() -> boosts.boost(advertiser, free(other, "COMMUNITY"))));
+        assertTrue(ads.list(advertiser, null).size() == 1, "a refused boost leaves nothing behind");
+        assertEquals("AD_CAMPAIGN_NOT_EDITABLE", code(() -> ads.addCreative(advertiser, campaign.id(),
+                promoted("FEED_POST", other))));
+    }
+
+    @Test
+    void aFreeBoostThatNeverRanIsGivenBack() {
+        premium(advertiser);
+        UUID post = feedPost(advertiser, "COMMUNITY", etGb);
+
+        UUID rejected = boosts.boost(advertiser, free(post, "COMMUNITY")).id();
+        review.reject(admin, rejected, "Photo shows a price list");
+        assertEquals(1L, boosts.options(advertiser, post).free().remaining());
+        assertEquals("AD_CAMPAIGN_INVALID_TRANSITION", code(() -> ads.submit(advertiser, rejected)));
+
+        UUID withdrawn = boosts.boost(advertiser, free(post, "COMMUNITY")).id();
+        assertEquals("CANCELLED", ads.withdraw(advertiser, withdrawn).status());
+        assertEquals(1L, boosts.options(advertiser, post).free().remaining());
+
+        UUID approved = boosts.boost(advertiser, free(post, "COMMUNITY")).id();
+        review.approve(admin, approved);
+        assertEquals(0, ads.cancel(advertiser, approved).fundedMinor(), "no refundable money is left behind");
+        assertEquals(1L, boosts.options(advertiser, post).free().remaining());
+
+        UUID shown = boosts.boost(advertiser, free(post, "COMMUNITY")).id();
+        review.approve(admin, shown);
+        jdbc.update("UPDATE ad_campaigns SET total_impressions=1 WHERE id=?", shown);
+        ads.cancel(advertiser, shown);
+        assertEquals(0L, boosts.options(advertiser, post).free().remaining(), "a boost people saw is used");
+    }
+
+    @Test
+    void paidBoostIsAimedByAudienceAndWaitsForPayment() {
+        UUID post = feedPost(advertiser, "COMMUNITY", etGb);
+        assertTrue(boosts.options(advertiser, post).paidAvailable());
+        assertEquals("AD_BUDGET_REQUIRED",
+                code(() -> boosts.boost(advertiser, new BoostInput(post, "COUNTRY", false, null, 7))));
+        assertEquals("AD_SCHEDULE_INVALID",
+                code(() -> boosts.boost(advertiser, new BoostInput(post, "COUNTRY", false, 1000L, 90))));
+        assertEquals("AD_SOURCE_NOT_OWNED",
+                code(() -> boosts.boost(stranger, new BoostInput(post, "COUNTRY", false, 1000L, 7))));
+
+        var campaign = boosts.boost(advertiser, new BoostInput(post, "COUNTRY", false, 1000L, 7));
+        assertEquals("DESTINATION_COUNTRY", campaign.targets().get(0).dimension());
+        assertEquals(gb, campaign.targets().get(0).countryId());
+        assertEquals("PENDING_PAYMENT", review.approve(admin, campaign.id()).status());
+        review.deposit(admin, campaign.id(), 1000, "BANK-REF", "dep-" + campaign.id());
+        assertEquals(Set.of(post), sourceIds(serve(viewerNgGb, ngGb)));
+        assertFalse(boosts.options(viewerEtGb, feedPost(viewerEtGb, "COMMUNITY", etGb)).paidAvailable());
+    }
+
+    @Test
+    void businessAdCreditPaysForViewsAndReturnsWhenUnused() {
+        UUID business = UUID.randomUUID();
+        jdbc.update("INSERT INTO business_accounts(id,created_by_user_id,account_name) VALUES(?,?,'Habesha Foods')",
+                business, advertiser);
+        jdbc.update("INSERT INTO business_account_members(business_account_id,user_id,role_key,accepted_at)"
+                + " VALUES(?,?,'OWNER',now()) ON CONFLICT DO NOTHING", business, advertiser);
+        jdbc.update("INSERT INTO billing_subscriptions(plan_id,business_account_id,status,current_period_start,"
+                + "current_period_end) SELECT id,?,'ACTIVE',now(),now()+interval '30 days' FROM billing_plans"
+                + " WHERE plan_key='BUSINESS_SILVER'", business);
+        UUID image = media(advertiser, "AD_CREATIVE", "ads/shop");
+        var input = campaign();
+        var businessCampaign = new CampaignInput(business, input.name(), null, null, null, "PREPAID_BUDGET", "CPM",
+                null, null, null, 100_000_000L, null, input.startsAt(), input.endsAt(), "UTC", null, null,
+                input.placements(), input.targets());
+        UUID id = ads.create(advertiser, businessCampaign).id();
+        ads.addCreative(advertiser, id, new CreativeInput("Hero", "DEDICATED", "NATIVE_CARD", "Fresh injera", null,
+                null, null, null, null, Map.of(), List.of(new AssetInput(image, "PRIMARY_IMAGE")), null));
+        ads.submit(advertiser, id);
+
+        var live = review.approve(admin, id);
+        assertEquals("ACTIVE", live.status());
+        assertEquals(5000 * live.bidAmountMinor() / 1000, live.fundedMinor(), "5,000 views at the rate card price");
+        assertFalse(billing.preview(null, business, "BUSINESS_AD_CREDIT", "AD_CAMPAIGN", id, 1).allowed());
+
+        assertEquals(0, ads.cancel(advertiser, id).fundedMinor());
+        assertTrue(billing.preview(null, business, "BUSINESS_AD_CREDIT", "AD_CAMPAIGN", id, 5000).allowed());
+    }
+
+    private static BoostInput free(UUID post, String audience) {
+        return new BoostInput(post, audience, true, null, null);
+    }
+
+    private void premium(UUID user) {
+        jdbc.update("INSERT INTO billing_subscriptions(plan_id,user_id,status,current_period_start,"
+                + "current_period_end) SELECT id,?,'ACTIVE',now(),now()+interval '30 days' FROM billing_plans"
+                + " WHERE plan_key='SILVER'", user);
     }
 
     // ------------------------------------------------------------------ fixtures

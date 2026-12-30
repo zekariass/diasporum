@@ -87,7 +87,8 @@ public class BillingCountryAdminController {
         UUID priceId = service.addPriceOption(principal.userId(), string(body.get("planKey")),
                 uuid(body.get("countryId")), string(body.get("currencyCode")),
                 decimal(body.get("amount")), string(body.get("billingInterval")),
-                integer(body.get("intervalCount")), string(body.get("billingArrangement")));
+                integer(body.get("intervalCount")), string(body.get("billingArrangement")),
+                string(body.get("storeProductId")));
         return Map.of("id", priceId);
     }
 

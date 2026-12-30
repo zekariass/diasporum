@@ -112,12 +112,14 @@ Add a question and 2 to 20 options (250 characters each). Under **More settings*
 | Action | How |
 | --- | --- |
 | Like, reply, share, save | The buttons under the post |
-| Read it in your language | **Translate post** (language from Settings → Language, or **Choose another language**) |
+| Read it in your language | **Translate post** (language from Settings → Translate posts into, or **Choose another language**) |
 | Follow or block the author | **···** → **Follow** or **Block** |
 | Report it | **···** → **Report post**, then pick a reason |
 | Edit, close a poll, mark help resolved, delete | **···** on your own post |
 | Promote it | **Boost post** on your own post (see Advertising) |
 | See posts with a tag | Tap the hashtag |
+
+On your own post you also see how it is doing: views, reactions, comments and shares. Your own visits don’t count as views. With Premium you see which communities and countries the views came from.
 
 Tap a post to open it with its replies. You can reply to the post or to any reply, and delete your own replies.
 
@@ -348,8 +350,10 @@ The workspace has:
 | Business Profiles | Your directory listings |
 | Inbox | Messages sent to the business |
 | Team | **Invite member** by username, **Change role**, **Make owner** |
-| Billing | Subscription and team seats |
+| Billing | Your plan, and how much of each limit you have used |
 | Settings | **Close workspace** |
+
+What a workspace can hold depends on its plan. The free plan has room for 3 team members, 1 business profile and 3 locations. Bigger plans allow more and include a monthly number of ad views. They can’t be bought in the app yet: contact Diasporum, and an admin puts your business on the plan. At a limit you keep everything you already have; you just can’t add more.
 
 Tap **Return to Personal Diasporum** to go back to your own account.
 
@@ -399,6 +403,16 @@ Each card shows one person. Use the buttons at the bottom:
 
 Tap **Show skipped profiles** to bring back people you skipped, or **Show everyone** to widen past your preferences. The card menu has **Block** and **Report**.
 
+**Undo** right after a pass or a like is free for everyone.
+
+### Dating extras with Premium
+
+- **People you passed on** (Dating settings): look again at people you passed on and tap **Bring back**. They appear in Discover again and are never told.
+- **Boost my profile** (Dating settings): be shown first in your communities for a while (24 hours, once a month, by default).
+- **Premium filters** (Dating preferences): what someone is looking for, marriage timeline, education, smoking, drinking and height. While a filter is on, people who left that answer out are hidden.
+
+If Premium ends, the filters stop applying and come back if you renew.
+
 ### Matches and chat
 
 When two people like each other you see **It’s a Match!** Choose **Open chat**, **View match** or **Keep discovering**. You can **Unmatch** at any time; the chat then closes for both of you.
@@ -426,12 +440,16 @@ Open either from **+ Create → Promote** or **Settings → Advertising**. The f
 
 ### Boost a post
 
-1. Pick the post to boost.
-2. Choose an audience: **My community**, all communities from your origin country worldwide, all communities in your country of residence, or **Pick communities**.
-3. Choose a budget and a duration: **3 days**, **1 week** or **2 weeks**.
-4. Check the reach estimate and tap **Boost post**.
+1. On your own post, tap **···** → **Boost**.
+2. Choose how to boost:
+   - **Use your free boost**, included in Premium: about 2,000 views over 3 days, once a month by default.
+   - **Set your own budget**: choose an amount and **3 days**, **1 week** or **2 weeks**. This shows only where paid boosts are available.
+3. Choose who sees it: the community you posted in, everyone from your origin country, or everyone in your country of residence. The wider choices show only when they reach more than one community.
+4. Tap **Boost post**.
 
-The boost is reviewed, usually within a few hours. Then you pay and it goes live. Track it with **View in Ads Manager**.
+While a boost to a wider audience runs, people outside the community can open the post and comment on it.
+
+Every boost is reviewed, usually within a few hours. A free boost then starts by itself; a paid one starts once you pay: open it in Ads Manager and tap **Add funds**. A post can have one boost at a time. If a free boost is rejected or never shown, you get it back.
 
 ### Ads Manager
 
@@ -456,7 +474,7 @@ On a campaign you can **Pause**, **Resume**, **Edit**, **Add ad**, **Withdraw fr
 
 ### Paying for ads
 
-The **Billing** page is a read-only record of deposits and spend. You cannot top up inside the app yet; an admin records deposits for you. Campaigns spend from that balance.
+The **Billing** page shows your deposits and spend. Once a campaign is approved, tap **Add funds** on it to pay with the methods offered in your billing country. A bank transfer counts once an admin has verified your proof of payment. Campaigns spend from that balance. On a business plan with included ad views, those pay first.
 
 ### What members see
 
@@ -474,20 +492,23 @@ On first launch the app may ask for your consent, as Google requires in some reg
 
 ## Subscriptions and billing
 
-Reading, replying, messaging and posting in your home community are always free. **Premium** is for members who want to post more widely.
+Reading, replying, messaging, searching and posting in your home community are always free, and so are asking for help there, translation, blocking and reporting. Premium never moves your posts above other people’s in the normal feed. There is one plan, **Premium**, paid monthly or yearly.
 
 ### What Premium adds
 
-- Post to any community you have joined, not only your home community.
-- Post to several communities at once.
-- A monthly allowance of posts outside your home community.
-- No Google ads in your feed.
-- Manage or cancel at any time.
+- **Posts in other communities**: a monthly allowance, to one community or several at once.
+- **A free post boost** every month.
+- **Detailed post stats**: which communities and countries saw your post.
+- **Dating extras**: a second look at people you passed on, more filters, and a profile boost.
+- **A Premium badge**: a small diamond next to your name. It does not mean “verified”. Hide it with **Settings → Privacy & safety → Show Premium badge**.
+- **No Google ads** in your feed.
+
+The plans screen always shows the current amounts.
 
 ### Get Premium
 
 1. Go to **Settings → Premium**, tap the Premium card on your profile, or tap **Get Premium** when the app suggests it.
-2. Tap **View plans** and pick a plan with **Choose a plan**. Plans and prices depend on your country.
+2. Choose **Monthly** or **Yearly**. When yearly costs less per month, the screen shows how much you save. Prices depend on your country.
 3. At checkout, check **Pay with**, **Term** and **Price**, then pay.
 
 If you see **Subscriptions aren’t available in your country yet.**, plans have not been set up for your country.
@@ -520,7 +541,8 @@ Choose **System**, **Light** or **Dark**.
 ### Account
 
 - **Home community**: the community you belong to by default and post to for free.
-- **Language**: the language posts are translated into. The app itself is in English.
+- **App language**: the language of menus, buttons and messages: English, Amharic, Tigrinya or Somali. Text that isn’t translated yet appears in English.
+- **Translate posts into**: the language posts are translated into.
 - **Privacy & safety**: see below.
 
 ### Privacy & safety
@@ -533,6 +555,7 @@ Choose **System**, **Light** or **Dark**.
 | Allow followers | Let people follow you |
 | Message requests | Let people you don’t know send a request first |
 | Direct messages | Who can message you: **Everyone**, **My communities**, **Mutual follows**, **People I’ve dealt with** or **Nobody** |
+| Show Premium badge | Premium members only. Show or hide the diamond next to your name |
 | Personalised ads | Off by default. Turn on to let ads use your interests. |
 
 ### Subscription, dating and business
@@ -587,7 +610,7 @@ To remove access, set `revoked_at = now()` on that row. Without the role you see
 | Ad review | See campaigns waiting for review, open one to check its advertiser, targeting, budget, schedule and ledger, then **Approve** or **Reject** with a reason the advertiser sees. Approved campaigns go live once funded. |
 | Ad review → Google ads in the feed | Turn Google ads on or off for everyone. When on, feed ad slots that members’ campaigns leave empty show a Google ad, never to subscribers. Each change is logged with its time. |
 | Ad pricing | Set rate cards per country (or a global default) for flat daily, per-1,000-views (CPM) and per-click (CPC) pricing. Changes apply to campaigns saved afterwards; a pricing model with no rate is not offered in that country. |
-| Billing | See which features each subscription plan includes (read only) |
+| Plans and billing | Set what each plan includes, its limits and its prices, and put a business on a plan (see below) |
 | Moderation | Work through member reports (open, actioned, dismissed). Dismiss, remove the content, mute the member for up to 365 days, or ban them, with a reason. Resolving one report closes all open reports on the same content. |
 | Manual payouts | Pay sellers by bank transfer: reveal payout details (logged), then mark **Paid** with the bank reference, or **Failed** |
 | Payee accounts | Check and verify sellers’ payout accounts |
@@ -598,7 +621,16 @@ To remove access, set `revoked_at = now()` on that row. Without the role you see
 | Payment routes | Choose which provider account collects payments for a market, currency and method, and which pays out sellers |
 | Payment corridors | Allow buyers in one country to buy from sellers in another, after a compliance approval |
 
-Spare bag, Ticketing, Community access, Services and Taxonomy appear as “coming soon”.
+### Change plans, limits and prices
+
+Open **Plans and billing**. Changes apply right away, without a new app version, and are logged.
+
+- **Name, description, On sale**: what members see, and whether anyone new can buy the plan. People who already have a plan keep it when it goes off sale.
+- **Features**: tap **Edit** on a feature to include it or not, set its limit and how often it starts again, and change its settings (for example views and days per boost, or hours per dating boost).
+- **Prices**: add a monthly and a yearly price per country, or one for all other countries. For phones, enter the store product ID and set the same amount in App Store Connect and Google Play, because the store charges its own price. A warning shows when yearly is no cheaper than twelve months. To change a price, add the new one and retire the old one; people already paying keep the old price.
+- **Businesses → Who has what**: search a business, choose its plan and, if you like, its last day. Use this once a business has paid you.
+
+Members can pay for boosts and ads with their own money only when **Create ad campaign** (under **Reach**) is included in their plan. Switch it on for the **Free** plan too if everyone should be able to pay for boosts.
 
 ### Admin tasks with no screen yet
 
@@ -746,7 +778,7 @@ Feature switches in the app’s code (`src/core/config/feature-flags.ts`): `clip
 | No push notifications | Push needs a development or store build (not Expo Go) and push turned on on the server. |
 | Paid tickets don’t appear | Stripe is not configured on the server. |
 | Shop checkout shows no payment method | No payment routes are set for that country. |
-| Ads never go live | In MANUAL funding mode the advertiser needs a deposit; record one through the admin API. |
+| Ads never go live | In MANUAL funding mode the campaign needs funds: the advertiser pays with **Add funds**, or an admin verifies the transfer under **Plans and billing → Payment proofs** or records a deposit through the admin API. |
 | Google ads don’t show | The switch is off, the viewer is a subscriber, the AdMob unit id is missing, or Google had no ad to fill. |
 | Links open the website, not the app | Set APPLE\_TEAM\_ID and the Android signing fingerprints on the web server, then make a new app build. |
 | Everyone is signed out after a server restart | The local profile uses temporary signing keys. Set fixed keys outside local. |

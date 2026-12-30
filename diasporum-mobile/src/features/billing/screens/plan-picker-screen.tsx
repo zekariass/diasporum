@@ -6,19 +6,24 @@ import { ThemedText } from "@/components/themed-text";
 import { t } from "@/core/i18n";
 import { ErrorState } from "@/shared/components/error-state";
 import { BillingShell } from "../components/billing-shell";
+import { BenefitList } from "../components/benefit-list";
 import { PlanCard, optionKey } from "../components/plan-card";
 import { RestorePurchasesButton } from "../components/restore-purchases-button";
 import { useBillingApi } from "../hooks/use-billing-api";
 import { useRevenueCatPurchase } from "../hooks/use-revenuecat-purchase";
-import type { BillingOption, BillingOptionsView } from "../types/billing-types";
+import type { BillingOption, BillingOptionsView, MemberBenefits } from "../types/billing-types";
 import { friendlyBillingMessage } from "../utils/billing-errors";
 import { formatInterval } from "../utils/billing-format";
+import { benefitLines } from "../utils/plan-benefits";
+import { savingPercent } from "../utils/plan-terms";
+import { TextStyles } from "@/shared/theme/text-styles";
 
 export default function PlanPickerScreen() {
   const api = useBillingApi();
   const router = useRouter();
   const rc = useRevenueCatPurchase();
   const [view, setView] = useState<BillingOptionsView | null>(null);
+  const [offer, setOffer] = useState<MemberBenefits["offer"]>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Record<string, string>>({});
@@ -27,16 +32,19 @@ export default function PlanPickerScreen() {
     setLoading(true);
     setError(null);
     try {
-      const v = await api.options();
+      // The prices are what matters: without the benefits the plan can still be bought.
+      const [v, benefits] = await Promise.all([api.options(), api.benefits().catch(() => null)]);
       setView(v);
-      // Preselect when a plan offers exactly one option.
+      setOffer(benefits?.offer ?? null);
+      // Preselect the only option, or the term that saves the most.
       const pre: Record<string, string> = {};
       const byPlan = new Map<string, BillingOption[]>();
       for (const o of v.options) {
         byPlan.set(o.planKey, [...(byPlan.get(o.planKey) ?? []), o]);
       }
       byPlan.forEach((opts, planKey) => {
-        if (opts.length === 1) pre[planKey] = optionKey(opts[0]);
+        const best = opts.reduce((a, b) => (savingPercent(b, opts) > savingPercent(a, opts) ? b : a));
+        if (opts.length === 1 || savingPercent(best, opts) > 0) pre[planKey] = optionKey(best);
       });
       setSelected(pre);
     } catch (e) {
@@ -64,6 +72,9 @@ export default function PlanPickerScreen() {
         if (pkg) {
           o = {
             ...o,
+            // The store charges its own price; compare and show that one.
+            amount: pkg.product.price,
+            currencyCode: pkg.product.currencyCode,
             storePriceLabel: `${pkg.product.priceString} / ${formatInterval(o.billingInterval, o.intervalCount)}`,
           };
         }
@@ -75,6 +86,8 @@ export default function PlanPickerScreen() {
     return Array.from(map.entries());
   }, [view, rc.available, rc.packages]);
 
+  const offerLines = benefitLines(offer?.benefits);
+
   const onContinue = (o: BillingOption) => {
     router.push({
       pathname: "/(app)/billing/checkout",
@@ -83,7 +96,7 @@ export default function PlanPickerScreen() {
   };
 
   return (
-    <BillingShell title={t("premium.choosePlan")} backFallback="/(app)/billing">
+    <BillingShell title={t("premium.plansTitle")} backFallback="/(app)/billing">
       {loading ? (
         <ActivityIndicator accessibilityLabel={t("premium.loadingPlans")} />
       ) : error ? (
@@ -91,15 +104,23 @@ export default function PlanPickerScreen() {
           <ErrorState message={error} onRetry={load} />
         </View>
       ) : plans.length === 0 ? (
-        <ThemedText themeColor="textSecondary">
-          {t("premium.noPlans")}
-        </ThemedText>
+        <>
+          <ThemedText themeColor="textSecondary">{t("premium.noPlans")}</ThemedText>
+          {offerLines.length > 0 ? (
+            <>
+              <ThemedText style={TextStyles.headline} accessibilityRole="header">{t("premium.whatItAdds")}</ThemedText>
+              <BenefitList lines={offerLines} />
+            </>
+          ) : null}
+        </>
       ) : (
         <>
           {plans.map(([planKey, plan]) => (
             <PlanCard
               key={planKey}
               planName={plan.name}
+              description={offer?.planKey === planKey ? offer.description : null}
+              benefits={offer?.planKey === planKey ? benefitLines(offer.benefits) : []}
               options={plan.options}
               selectedKey={selected[planKey] ?? null}
               onSelect={(o) =>

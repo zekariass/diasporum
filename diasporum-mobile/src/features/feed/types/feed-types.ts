@@ -5,6 +5,25 @@
 import type { RsvpStatus } from "@/features/events/types/event-types";
 
 // ---- ProfileSummary (IdentityApi.ProfileSummary — serialized in FeedItem.author) ----
+export interface ViewShare {
+  id: string;
+  name: string;
+  views: number;
+}
+
+/** GET /feed/posts/{id}/stats, author only. The two lists are empty without the plan benefit. */
+export interface PostStats {
+  postId: string;
+  views: number;
+  boostViews: number;
+  reactions: number;
+  comments: number;
+  shares: number;
+  breakdownIncluded: boolean;
+  communities: ViewShare[];
+  countries: ViewShare[];
+}
+
 export interface ProfileSummary {
   id: string;
   username: string;
@@ -13,6 +32,7 @@ export interface ProfileSummary {
   profileCompleted: boolean;
   avatarMediaId: string | null;
   bio?: string | null;
+  premiumBadge?: boolean;
   /** Author's origin country UUID — present since V1 of ProfileSummary. */
   originCountryId?: string | null;
   /** Author's current country UUID — present since V1 of ProfileSummary. */

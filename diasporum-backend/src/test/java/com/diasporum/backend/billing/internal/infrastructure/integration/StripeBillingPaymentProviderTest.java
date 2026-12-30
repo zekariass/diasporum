@@ -106,7 +106,7 @@ class StripeBillingPaymentProviderTest {
 
     private static CheckoutCommand command(UUID paymentId, String arrangement, String amount, String currency) {
         PriceOption price = new PriceOption(UUID.randomUUID(), UUID.randomUUID(), "SILVER", "Silver", null, currency,
-                new BigDecimal(amount), "MONTH", 1, arrangement);
+                new BigDecimal(amount), "MONTH", 1, arrangement, true, null);
         return new CheckoutCommand(UUID.randomUUID(), UUID.randomUUID(), "GB", price, "STRIPE", null,
                 UUID.randomUUID(), paymentId, new BigDecimal(amount), currency, Map.of(), "buyer@example.test", null);
     }

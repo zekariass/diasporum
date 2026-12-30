@@ -25,7 +25,7 @@ import org.springframework.stereotype.Repository;
 public class BillingPurchaseRepository {
 
     private static final String SUBSCRIPTION_SELECT = "SELECT s.id,s.user_id,s.plan_id,"
-            + "pl.plan_key,s.status,s.billing_arrangement,s.source_type,s.country_id,"
+            + "pl.plan_key,pl.display_name AS plan_display_name,s.status,s.billing_arrangement,s.source_type,s.country_id,"
             + "s.currency_code,s.current_period_start,s.current_period_end,"
             + "s.cancel_at_period_end,s.provider_key,s.provider_billing_id,s.source_order_id,"
             + "s.renewal_reminder_sent_at FROM billing_subscriptions s "
@@ -344,6 +344,10 @@ public class BillingPurchaseRepository {
                 years, months, sourceOrderId, subscriptionId);
     }
 
+    public String planName(UUID planId) {
+        return jdbc.queryForObject("SELECT display_name FROM billing_plans WHERE id=?", String.class, planId);
+    }
+
     /**
      * Supersedes the live subscription of an owner when a different row takes
      * over, so the "one live subscription per owner" index is never violated.
@@ -400,7 +404,7 @@ public class BillingPurchaseRepository {
     private static SubscriptionView subscriptionRow(ResultSet rs, int i) throws SQLException {
         return new SubscriptionView(rs.getObject("id", UUID.class),
                 rs.getObject("user_id", UUID.class), rs.getObject("plan_id", UUID.class),
-                rs.getString("plan_key"), rs.getString("status"),
+                rs.getString("plan_key"), rs.getString("plan_display_name"), rs.getString("status"),
                 rs.getString("billing_arrangement"), rs.getString("source_type"),
                 rs.getObject("country_id", UUID.class), rs.getString("currency_code"),
                 instant(rs, "current_period_start"), instant(rs, "current_period_end"),

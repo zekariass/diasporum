@@ -26,6 +26,7 @@ import { Toggle } from "@/shared/components/toggle";
 import { ActionSheet } from "@/shared/components/social/action-sheet";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
+import { ExtraFiltersSection } from "../components/extra-filters-section";
 import { profileRequestFrom } from "../components/profile-form";
 import { photosPublicHint, PRIVACY_COPY, type PrivacyChoices } from "../components/privacy-toggles";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
@@ -294,6 +295,8 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
               value={labelOf(WANTS_CHILDREN_PREFERENCES, preferences.wantsChildrenPreference)} onPress={() => openPicker("wants")} />
             <SettingsRow icon="book-outline" title="Religion" value={countLabel(preferences.religionIds)} onPress={() => openPicker("religion")} />
             <SettingsRow icon="language-outline" title="Languages" value={countLabel(preferences.languageIds)} onPress={() => openPicker("language")} />
+
+            <ExtraFiltersSection references={references} />
           </ScrollView>
         )}
       </SafeAreaView>

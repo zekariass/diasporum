@@ -26,10 +26,12 @@ public class DiscoveryService {
     private final CommunityApi community;
     private final TaxonomyApi taxonomy;
     private final CandidateHandles handles;
+    private final PremiumDatingService premium;
 
     public DiscoveryService(MatchmakingRepository repository, MatchmakingAccess access,
             MatchmakingProfileVisibilityService visibility, CommunityApi community,
-            TaxonomyApi taxonomy, CandidateHandles handles) {
+            TaxonomyApi taxonomy, CandidateHandles handles, PremiumDatingService premium) {
+        this.premium = premium;
         this.handles = handles;
         this.taxonomy = taxonomy;
         this.repository = repository;
@@ -57,15 +59,16 @@ public class DiscoveryService {
             scope = List.of(communityId);
         }
         var position = MatchmakingSupport.discoveryCursor(cursor);
-        var after = position == null ? null : new DiscoveryKey(position.deferredAt(),
+        var after = position == null ? null : new DiscoveryKey(position.deferredAt(), position.boosted(),
                 handles.fromHandle(actor, position.id()));
-        List<DiscoveryRow> rows = repository.discover(actor, scope, countryId, after, limit + 1);
+        List<DiscoveryRow> rows = repository.discover(actor, scope, countryId,
+                premium.activeFilters(actor), after, limit + 1);
         String next = null;
         if (rows.size() > limit) {
             rows = rows.subList(0, limit);
             var last = rows.get(rows.size() - 1);
             // Like every cursor, it carries the viewer's handle, not the user id (DAT-01).
-            next = MatchmakingSupport.discoveryCursor(last.deferredAt(),
+            next = MatchmakingSupport.discoveryCursor(last.deferredAt(), last.boosted(),
                     handles.toHandle(actor, last.profile().userId()));
         }
         var page = new Page<>(visibility.resolveAll(actor,
@@ -111,6 +114,15 @@ public class DiscoveryService {
         int limit = MatchmakingSupport.limit(size);
         return profilePage(actor, repository.sentLikes(actor,
                 after(actor, cursor), limit + 1), limit);
+    }
+
+    /** People the member passed on and could still meet (second look). */
+    @Transactional(readOnly = true)
+    public Page<PublicProfileView> passes(UUID actor, String cursor, int size) {
+        access.requireEligible(actor);
+        premium.requireSecondLook(actor);
+        int limit = MatchmakingSupport.limit(size);
+        return profilePage(actor, repository.passes(actor, after(actor, cursor), limit + 1), limit);
     }
 
     @Transactional(readOnly = true)

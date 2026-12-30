@@ -258,6 +258,31 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
+/** Filters that come with Premium. An empty list or null means any. */
+export interface ExtraFilters {
+  intentions: string[];
+  timelines: string[];
+  education: string[];
+  smoking: string[];
+  drinking: string[];
+  minHeightCm: number | null;
+  maxHeightCm: number | null;
+}
+
+export interface ExtraFiltersView {
+  included: boolean;
+  filters: ExtraFilters;
+}
+
+/** `limit`/`remaining` null means no limit. */
+export interface ProfileBoostView {
+  included: boolean;
+  hours: number;
+  limit: number | null;
+  remaining: number | null;
+  activeUntil: string | null;
+}
+
 export interface ReferenceOption {
   id: string;
   label: string;

@@ -78,6 +78,35 @@ const mount = (node: React.ReactElement) =>
     </SafeAreaProvider>,
   );
 
+describe("Premium badge setting", () => {
+  it("shows only to members whose plan has the badge, and hides it for others", async () => {
+    const view = await mount(<ContactPrivacySection />);
+    await screen.findByText("People I've dealt with");
+    expect(screen.queryByText("Show Premium badge")).toBeNull();
+    await view.unmount();
+
+    const answer = mockClient.get.getMockImplementation()!;
+    mockClient.get.mockImplementation((path: string) =>
+      path.endsWith("/billing/benefits")
+        ? Promise.resolve({ premium: true, benefits: [{ featureKey: "PREMIUM_BADGE", settings: {} }], offer: null })
+        : path.endsWith("/privacy-settings")
+          ? Promise.resolve({ ...privacy, showPremiumBadge: true })
+          : answer(path),
+    );
+    await mount(<ContactPrivacySection />);
+    await screen.findByText("Show Premium badge");
+    await screen.findByText("People I've dealt with");
+    await fireEvent.press(screen.getByLabelText("Show Premium badge"));
+    await waitFor(() =>
+      expect(mockClient.patch).toHaveBeenCalledWith(
+        "/api/v1/me/privacy-settings",
+        { showPremiumBadge: false },
+        { authenticated: true },
+      ),
+    );
+  });
+});
+
 describe("SettingsScreen", () => {
   it("shows the account values the server holds and routes each row", async () => {
     await mount(<SettingsScreen />);

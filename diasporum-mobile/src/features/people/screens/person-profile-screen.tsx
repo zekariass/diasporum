@@ -30,6 +30,7 @@ import { PostItem } from "@/features/feed/components/post-item";
 import type { FeedItem } from "@/features/feed/types/feed-types";
 import { openPostDetail } from "@/features/feed/utils/post-detail-seed";
 import { useTheme } from "@/hooks/use-theme";
+import { PremiumBadge } from "@/shared/components/social/premium-badge";
 import { RowSkeleton, StateView } from "@/shared/components/screen-states";
 
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
@@ -176,6 +177,7 @@ export default function PersonProfileScreen() {
         <ThemedText style={styles.name} numberOfLines={2}>
           {name}
         </ThemedText>
+        {profile.premiumBadge ? <PremiumBadge size={16} /> : null}
         {rel?.followedBy && !rel.following ? (
           <View style={[styles.chip, { backgroundColor: theme.backgroundElement }]}>
             <ThemedText style={[styles.chipText, { color: theme.textSecondary }]}>Follows you</ThemedText>

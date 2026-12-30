@@ -5,6 +5,7 @@ import type {
   BillingOptionsView,
   CheckoutRequest,
   CheckoutResult,
+  MemberBenefits,
   PaymentState,
   PurchasedPrice,
   ProofRequest,
@@ -35,6 +36,9 @@ export function createBillingApi(client: ApiClient) {
         ? { ...view, options: visibleOptions(view.options, Platform.OS) }
         : view;
     },
+
+    benefits: () =>
+      client.get<MemberBenefits>(`${BASE}/benefits`, { authenticated: true }),
 
     checkout: (req: CheckoutRequest) =>
       client.post<CheckoutResult>(`${BASE}/checkout`, req, {

@@ -10,22 +10,26 @@ import { PrimaryButton } from "@/shared/components/primary-button";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { BillingShell } from "../components/billing-shell";
 import { DetailRow } from "../components/detail-row";
+import { BenefitList } from "../components/benefit-list";
 import { RestorePurchasesButton } from "../components/restore-purchases-button";
 import { StatusChip } from "../components/status-chip";
 import { useBillingApi } from "../hooks/use-billing-api";
-import type { SubscriptionView } from "../types/billing-types";
+import type { MemberBenefits, SubscriptionView } from "../types/billing-types";
 import { friendlyBillingMessage } from "../utils/billing-errors";
 import {
   arrangementLabel,
   canRenew,
   formatDate,
 } from "../utils/billing-format";
+import { benefitLines } from "../utils/plan-benefits";
+import { TextStyles } from "@/shared/theme/text-styles";
 
 export default function SubscriptionScreen() {
   const api = useBillingApi();
   const router = useRouter();
   const theme = useTheme();
   const [sub, setSub] = useState<SubscriptionView | null>(null);
+  const [benefits, setBenefits] = useState<MemberBenefits | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -33,7 +37,9 @@ export default function SubscriptionScreen() {
     setLoading(true);
     setError(null);
     try {
-      setSub(await api.subscription());
+      const [current, included] = await Promise.all([api.current(), api.benefits().catch(() => null)]);
+      setSub(current?.subscription ?? null);
+      setBenefits(included);
     } catch (e) {
       setError(friendlyBillingMessage(e, t("premium.subscriptionLoadFailed")));
     } finally {
@@ -45,6 +51,8 @@ export default function SubscriptionScreen() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [load]);
+
+  const lines = benefitLines(benefits?.premium ? benefits.benefits : benefits?.offer?.benefits);
 
   const goPlans = () => router.push("/(app)/billing/plans" as never);
   const goRenew = () =>
@@ -69,6 +77,12 @@ export default function SubscriptionScreen() {
           <ThemedText themeColor="textSecondary">
             {t("premium.noSubscription")}
           </ThemedText>
+          {lines.length > 0 ? (
+            <>
+              <ThemedText style={TextStyles.headline} accessibilityRole="header">{t("premium.whatItAdds")}</ThemedText>
+              <BenefitList lines={lines} />
+            </>
+          ) : null}
           <PrimaryButton label={t("premium.choosePlan")} onPress={goPlans} />
           <RestorePurchasesButton onRestored={() => void load()} />
         </>
@@ -76,7 +90,7 @@ export default function SubscriptionScreen() {
         <>
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.borderDefault }]}>
             <StatusChip status={sub.status} />
-            <DetailRow label={t("premium.plan")} value={sub.planKey} emphasized />
+            <DetailRow label={t("premium.plan")} value={sub.planDisplayName} emphasized />
             <DetailRow
               label={t("premium.billing")}
               value={arrangementLabel(sub.billingArrangement)}
@@ -93,6 +107,13 @@ export default function SubscriptionScreen() {
               </ThemedText>
             ) : null}
           </View>
+
+          {benefits?.premium && lines.length > 0 ? (
+            <>
+              <ThemedText style={TextStyles.headline} accessibilityRole="header">{t("premium.included")}</ThemedText>
+              <BenefitList lines={lines} />
+            </>
+          ) : null}
 
           {canRenew(sub) ? (
             <PrimaryButton label={t("premium.renew")} onPress={goRenew} />

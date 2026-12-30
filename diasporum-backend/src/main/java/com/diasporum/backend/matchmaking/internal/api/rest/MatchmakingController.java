@@ -10,16 +10,20 @@ import com.diasporum.backend.matchmaking.internal.application.MatchmakingPhotoSe
 import com.diasporum.backend.matchmaking.internal.application.MatchmakingProfileService;
 import com.diasporum.backend.matchmaking.internal.application.PhotoRevealService;
 import com.diasporum.backend.matchmaking.internal.application.PreferenceService;
+import com.diasporum.backend.matchmaking.internal.application.PremiumDatingService;
 import com.diasporum.backend.matchmaking.internal.application.RecordSwipeService;
 import com.diasporum.backend.matchmaking.internal.application.ReferenceDataService;
 import com.diasporum.backend.matchmaking.internal.application.RewindSwipeService;
 import com.diasporum.backend.matchmaking.internal.application.UnmatchService;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.DiscoveryOptionsView;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.EligibilityView;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ExtraFilters;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ExtraFiltersView;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.MatchView;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.Page;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.PreferenceCommand;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.PreferenceView;
+import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ProfileBoostView;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ProfileCommand;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ProfilePhotoListView;
 import com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ProfileView;
@@ -68,6 +72,7 @@ public class MatchmakingController {
     private final CandidateHandles handles;
     private final PhotoRevealService reveals;
     private final DeferCandidateService deferrals;
+    private final PremiumDatingService premium;
 
     public MatchmakingController(MatchmakingProfileService profiles,
             EligibilityService eligibility, PreferenceService preferences, DiscoveryService discovery,
@@ -75,7 +80,8 @@ public class MatchmakingController {
             RewindSwipeService rewinds, MatchService matches, UnmatchService unmatches,
             ReferenceDataService referenceData, MatchmakingPhotoService photoService,
             CandidateHandles handles, PhotoRevealService reveals,
-            DeferCandidateService deferrals) {
+            DeferCandidateService deferrals, PremiumDatingService premium) {
+        this.premium = premium;
         this.deferrals = deferrals;
         this.reveals = reveals;
         this.handles = handles;
@@ -326,6 +332,43 @@ public class MatchmakingController {
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int limit) {
         return masked(principal.userId(), discovery.sentLikes(principal.userId(), cursor, limit));
+    }
+
+    // ---- plan extras ----
+
+    @GetMapping("/passes")
+    public Page<PublicProfileView> passes(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") int limit) {
+        return masked(principal.userId(), discovery.passes(principal.userId(), cursor, limit));
+    }
+
+    /** Takes a pass back; the person is shown in discovery again. */
+    @DeleteMapping("/passes/{targetUserId}")
+    public SwipeResult bringBack(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @PathVariable UUID targetUserId) {
+        return premium.bringBack(principal.userId(), handles.fromHandle(principal.userId(), targetUserId));
+    }
+
+    @GetMapping("/extra-filters")
+    public ExtraFiltersView extraFilters(@AuthenticationPrincipal DiasporumUserPrincipal principal) {
+        return premium.filters(principal.userId());
+    }
+
+    @PutMapping("/extra-filters")
+    public ExtraFiltersView saveExtraFilters(@AuthenticationPrincipal DiasporumUserPrincipal principal,
+            @RequestBody ExtraFilters request) {
+        return premium.saveFilters(principal.userId(), request);
+    }
+
+    @GetMapping("/boost")
+    public ProfileBoostView boost(@AuthenticationPrincipal DiasporumUserPrincipal principal) {
+        return premium.boost(principal.userId());
+    }
+
+    @PostMapping("/boost")
+    public ProfileBoostView startBoost(@AuthenticationPrincipal DiasporumUserPrincipal principal) {
+        return premium.startBoost(principal.userId());
     }
 
     @GetMapping("/matches")

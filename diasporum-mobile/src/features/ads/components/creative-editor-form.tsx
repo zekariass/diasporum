@@ -406,7 +406,7 @@ export function CreativeEditorForm({
       {promoted ? (
         <Section
           title="Content to promote"
-          subtitle="Must be published and openable by the audience when you submit. A community post can only be boosted inside its own community."
+          subtitle="Must be published and openable by the audience when you submit."
           icon="pricetag-outline"
           error={errors.sourceId}
         >

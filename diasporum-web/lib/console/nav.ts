@@ -47,11 +47,11 @@ export const CONSOLE_SECTIONS: ConsoleSection[] = [
   },
   {
     segment: "billing",
-    label: "Billing",
+    label: "Plans and billing",
     icon: "billing",
     ready: true,
     api: "/admin/billing",
-    description: "Extended-community feature entitlements per plan (read-only).",
+    description: "What each plan includes, its limits and prices, and which plan a business is on.",
   },
   {
     segment: "moderation",

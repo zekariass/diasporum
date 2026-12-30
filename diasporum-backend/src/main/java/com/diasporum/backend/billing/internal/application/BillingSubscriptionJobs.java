@@ -27,6 +27,8 @@ public class BillingSubscriptionJobs {
 
     private static final Logger log = LoggerFactory.getLogger(BillingSubscriptionJobs.class);
     private static final int REMINDER_BATCH = 200;
+    private static final java.time.format.DateTimeFormatter END_DATE = java.time.format.DateTimeFormatter
+            .ofPattern("d MMMM yyyy", java.util.Locale.ENGLISH).withZone(java.time.ZoneOffset.UTC);
 
     private final BillingPurchaseRepository purchases;
     private final BillingSubscriptionService subscriptions;
@@ -75,8 +77,8 @@ public class BillingSubscriptionJobs {
             try {
                 notifications.notify(subscription.userId(), "BILLING_RENEWAL_REMINDER",
                         "Your subscription is ending soon",
-                        "Your " + subscription.planKey() + " subscription ends on "
-                                + subscription.currentPeriodEnd()
+                        "Your " + purchases.planName(subscription.planId()) + " subscription ends on "
+                                + END_DATE.format(subscription.currentPeriodEnd())
                                 + ". Renew to keep your benefits.",
                         "BILLING_SUBSCRIPTION", subscription.id(),
                         "billing-renewal:" + subscription.id() + ":"

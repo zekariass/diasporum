@@ -70,10 +70,11 @@ public class AdCampaignService {
     private final AdsProperties properties;
     private final AdAssetUrls urls;
     private final AdRateCardService rateCards;
+    private final AdPlanFunding planFunding;
 
     public AdCampaignService(AdsRepository repository, AdAccess access, BillingApi billing, MediaApi media,
             FeedApi feed, ObjectMapper json, AdsProperties properties, AdAssetUrls urls,
-            AdRateCardService rateCards) {
+            AdRateCardService rateCards, AdPlanFunding planFunding) {
         this.repository = repository;
         this.access = access;
         this.billing = billing;
@@ -83,6 +84,7 @@ public class AdCampaignService {
         this.properties = properties;
         this.urls = urls;
         this.rateCards = rateCards;
+        this.planFunding = planFunding;
     }
 
     // ------------------------------------------------------------------ reference data
@@ -128,7 +130,7 @@ public class AdCampaignService {
     @Transactional
     public CampaignView update(UUID actor, UUID id, CampaignInput input) {
         CampaignRow row = access.requireOwnCampaign(actor, id, true);
-        if (!DRAFT_LIKE.contains(row.status())) throw conflict("AD_CAMPAIGN_NOT_EDITABLE");
+        if (!DRAFT_LIKE.contains(row.status()) || row.freeBoost()) throw conflict("AD_CAMPAIGN_NOT_EDITABLE");
         CampaignInput c = normalize(actor, input);
         if (!Objects.equals(c.businessAccountId(), row.businessAccountId())) {
             throw bad("AD_ADVERTISER_IMMUTABLE");
@@ -154,7 +156,9 @@ public class AdCampaignService {
     @Transactional
     public CampaignView submit(UUID actor, UUID id) {
         CampaignRow row = access.requireOwnCampaign(actor, id, true);
-        if (!DRAFT_LIKE.contains(row.status())) throw conflict("AD_CAMPAIGN_INVALID_TRANSITION");
+        if (!DRAFT_LIKE.contains(row.status()) || (row.freeBoost() && row.benefitUsageId() == null)) {
+            throw conflict("AD_CAMPAIGN_INVALID_TRANSITION");
+        }
         if (!row.endsAt().isAfter(Instant.now())) throw bad("AD_SCHEDULE_ENDED");
         List<String> formats = repository.placementFormats(id);
         if (formats.isEmpty()) throw bad("AD_PLACEMENT_REQUIRED");
@@ -174,7 +178,7 @@ public class AdCampaignService {
                 throw bad("AD_SOURCE_NOT_PROMOTABLE");
             }
         }
-        if (!properties.autoFund()) {
+        if (!properties.autoFund() && !row.freeBoost()) {
             billing.consume(new BillingApi.ConsumptionCommand(row.individualUserId(), row.businessAccountId(),
                     "AD_CAMPAIGN_CREATE", 1, "AD_CAMPAIGN", id, "ad-campaign-submit:" + id));
         }
@@ -199,11 +203,11 @@ public class AdCampaignService {
         repository.markReviewed(id, actor, null);
         repository.reviewPendingCreatives(id, "APPROVED", actor, null);
         repository.approvedCreativeFeedPostIds(id).forEach(feed::publishSponsoredPost);
-        CampaignRow fresh = repository.campaign(id, false)
-                .orElseThrow(() -> notFound("AD_CAMPAIGN_NOT_FOUND"));
-        if (properties.autoFund()) {
-            long amount = "FLAT".equals(fresh.chargeModel())
-                    ? fresh.fixedFeeAmountMinor() : fresh.budgetLimitMinor();
+        CampaignRow fresh = planFunding.fund(actor, repository.campaign(id, false)
+                .orElseThrow(() -> notFound("AD_CAMPAIGN_NOT_FOUND")));
+        long amount = ("FLAT".equals(fresh.chargeModel()) ? fresh.fixedFeeAmountMinor() : fresh.budgetLimitMinor())
+                - repository.credits(id);
+        if (properties.autoFund() && amount > 0) {
             repository.insertLedger(id, "DEPOSIT", amount, fresh.currencyCode(),
                     "AUTO_FUND_DEV", null, actor, "ad-auto-fund:" + id);
         }
@@ -216,6 +220,12 @@ public class AdCampaignService {
         CampaignRow row = access.requireOwnCampaign(actor, id, true);
         if (!"PENDING_REVIEW".equals(row.status())) throw conflict("AD_CAMPAIGN_INVALID_TRANSITION");
         repository.context(actor, "USER", "WITHDRAWN");
+        if (row.freeBoost()) {
+            // Nothing to edit in a free boost: withdrawing it gives the boost back.
+            repository.setStatus(id, "CANCELLED");
+            planFunding.release(actor, row);
+            return get(actor, id);
+        }
         repository.setStatus(id, "DRAFT");
         repository.moveCreatives(id, "PENDING_REVIEW", "DRAFT");
         return get(actor, id);
@@ -249,6 +259,7 @@ public class AdCampaignService {
         // Unspent prepaid funds stay on the ledger for an admin refund/adjustment.
         repository.context(actor, "USER", "CANCELLED_BY_ADVERTISER");
         repository.setStatus(id, "CANCELLED");
+        planFunding.release(actor, row);
         return get(actor, id);
     }
 
@@ -278,7 +289,7 @@ public class AdCampaignService {
     @Transactional
     public CreativeView addCreative(UUID actor, UUID campaignId, CreativeInput input) {
         CampaignRow row = access.requireOwnCampaign(actor, campaignId, true);
-        if (TERMINAL.contains(row.status())) throw conflict("AD_CAMPAIGN_NOT_EDITABLE");
+        if (TERMINAL.contains(row.status()) || row.freeBoost()) throw conflict("AD_CAMPAIGN_NOT_EDITABLE");
         CreativeInput c = normalizeCreative(actor, row, input, Set.of());
         String status = creativeStatusFor(row);
         reopenIfRejected(actor, row);
@@ -296,7 +307,7 @@ public class AdCampaignService {
         CreativeRow existing = repository.creative(creativeId, true)
                 .orElseThrow(() -> notFound("AD_CREATIVE_NOT_FOUND"));
         CampaignRow row = access.requireOwnCampaign(actor, existing.campaignId(), true);
-        if (TERMINAL.contains(row.status()) || "ARCHIVED".equals(existing.status())) {
+        if (TERMINAL.contains(row.status()) || row.freeBoost() || "ARCHIVED".equals(existing.status())) {
             throw conflict("AD_CREATIVE_NOT_EDITABLE");
         }
         Set<UUID> attached = repository.creatives(row.id()).stream()

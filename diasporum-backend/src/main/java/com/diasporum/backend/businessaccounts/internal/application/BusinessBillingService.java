@@ -1,5 +1,6 @@
 package com.diasporum.backend.businessaccounts.internal.application;
 
+import com.diasporum.backend.billing.BillingApi;
 import com.diasporum.backend.businessaccounts.internal.application.BusinessAccountAuthorization.Capabilities;
 import java.time.Instant;
 import java.util.List;
@@ -9,8 +10,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Read-only workspace billing view: the account's current subscription, its
- * plan entitlements, team-seat usage and recent orders. No payment or
+ * Read-only workspace billing view: the account's current subscription, what
+ * its plan allows and how much is used, and recent orders. No payment or
  * subscription-mutation flow is fabricated — provider integration is a
  * separate milestone, so this view only reports what is actually stored.
  */
@@ -19,16 +20,19 @@ public class BusinessBillingService {
 
     private final JdbcTemplate jdbc;
     private final Membership membership;
+    private final BillingApi billing;
 
-    public BusinessBillingService(JdbcTemplate jdbc, Membership membership) {
+    public BusinessBillingService(JdbcTemplate jdbc, Membership membership, BillingApi billing) {
         this.jdbc = jdbc;
         this.membership = membership;
+        this.billing = billing;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public BusinessBillingView billing(UUID actor, UUID accountId) {
         membership.requireCapability(actor, accountId, Capabilities::manageBilling);
-        return new BusinessBillingView(subscription(accountId), seats(accountId),
+        SeatsView seats = seats(accountId);
+        return new BusinessBillingView(subscription(accountId), seats, limits(accountId, seats),
                 entitlements(accountId), orders(accountId));
     }
 
@@ -53,17 +57,34 @@ public class BusinessBillingService {
                         + " FROM business_account_members"
                         + " WHERE business_account_id=? AND accepted_at IS NOT NULL"
                         + " AND revoked_at IS NULL", Long.class, accountId);
-        Long limit = jdbc.query("SELECT e.quantity_limit"
-                        + " FROM billing_subscriptions s"
-                        + " JOIN billing_plan_entitlements e ON e.plan_id=s.plan_id"
-                        + " JOIN billing_features f ON f.id=e.feature_id"
-                        + " WHERE s.business_account_id=? AND e.enabled"
-                        + " AND f.feature_key='BUSINESS_TEAM_SEATS'"
-                        + " AND s.status IN ('TRIALING','ACTIVE','PAST_DUE','PAUSED')"
-                        + " ORDER BY s.created_at DESC LIMIT 1",
-                (rs, i) -> rs.getObject(1, Long.class), accountId)
-                .stream().findFirst().orElse(null);
-        return new SeatsView(used, limit);
+        var plan = billing.businessAccess(accountId, "BUSINESS_TEAM_SEATS");
+        return new SeatsView(used, plan.included() ? plan.limit() : null);
+    }
+
+    /** What the plan allows and how much of it is used; the free plan answers without a subscription. */
+    private List<LimitView> limits(UUID accountId, SeatsView seats) {
+        return List.of(new LimitView("BUSINESS_TEAM_SEATS", seats.used(), seats.limit(), false),
+                counted(accountId, "BUSINESS_PROFILE_CREATE", "SELECT count(*) FROM business_listings"
+                        + " WHERE business_account_id=? AND deleted_at IS NULL AND status<>'DELETED'"),
+                counted(accountId, "BUSINESS_LOCATION_CREATE", "SELECT count(*) FROM business_locations bl"
+                        + " JOIN business_listings b ON b.id=bl.business_id WHERE b.business_account_id=?"
+                        + " AND bl.is_active AND b.deleted_at IS NULL"),
+                metered(accountId, "AD_CAMPAIGN_CREATE"), metered(accountId, "BUSINESS_AD_CREDIT"));
+    }
+
+    private LimitView counted(UUID accountId, String featureKey, String countSql) {
+        var plan = billing.businessAccess(accountId, featureKey);
+        Long used = jdbc.queryForObject(countSql, Long.class, accountId);
+        return new LimitView(featureKey, used == null ? 0 : used, plan.included() ? plan.limit() : null, false);
+    }
+
+    private LimitView metered(UUID accountId, String featureKey) {
+        var plan = billing.businessAccess(accountId, featureKey);
+        if (!plan.included()) return new LimitView(featureKey, 0, 0L, true);
+        if (plan.limit() == null) return new LimitView(featureKey, 0, null, true);
+        Long left = billing.preview(null, accountId, featureKey, "BUSINESS_ACCOUNT", accountId, 1)
+                .remainingFreeQuota();
+        return new LimitView(featureKey, left == null ? 0 : Math.max(0, plan.limit() - left), plan.limit(), true);
     }
 
     private List<EntitlementView> entitlements(UUID accountId) {
@@ -102,7 +123,7 @@ public class BusinessBillingService {
     }
 
     public record BusinessBillingView(SubscriptionView subscription,
-            SeatsView seats, List<EntitlementView> entitlements,
+            SeatsView seats, List<LimitView> limits, List<EntitlementView> entitlements,
             List<OrderView> orders) {
     }
 
@@ -112,6 +133,10 @@ public class BusinessBillingService {
     }
 
     public record SeatsView(long used, Long limit) {
+    }
+
+    /** {@code limit} null: no limit. {@code monthly}: use counts again each billing period. */
+    public record LimitView(String featureKey, long used, Long limit, boolean monthly) {
     }
 
     public record EntitlementView(String featureKey, String displayName,

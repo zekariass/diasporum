@@ -1330,6 +1330,59 @@ class FeedModuleIntegrationTest {
         assertEquals(3L, count);
     }
 
+    @Test
+    void postStatsAreForTheAuthorAndWhereItWasSeenNeedsPremium() throws Exception {
+        UUID id = makePost(u1, "GENERAL");
+        jdbc.update("INSERT INTO feed_post_community_stats(post_id,community_id,metric_date,impressions_count)"
+                + " VALUES(?,?,CURRENT_DATE,4),(?,?,CURRENT_DATE-1,3)", id, community, id, community);
+
+        var free = service.stats(u1, id);
+        assertEquals(7, free.views());
+        assertEquals(0, free.boostViews());
+        assertFalse(free.breakdownIncluded());
+        assertTrue(free.communities().isEmpty());
+        assertEquals("NOT_POST_AUTHOR", reason(() -> service.stats(u2, id)));
+
+        grantPremium(u1);
+        var premium = service.stats(u1, id);
+        assertEquals(1, premium.communities().size());
+        assertEquals(community, premium.communities().get(0).id());
+        assertEquals(7, premium.communities().get(0).views());
+        assertEquals(7, premium.countries().get(0).views());
+    }
+
+    @Test
+    void ownPostsInTheFeedAreNotCountedAsViews() throws Exception {
+        UUID own = makePost(u1, "GENERAL");
+        UUID other = makePost(u2, "GENERAL");
+        service.communityFeed(u1, community, null, null, null, 10);
+        long deadline = System.currentTimeMillis() + 5000;
+        while (service.stats(u2, other).views() == 0 && System.currentTimeMillis() < deadline) {
+            Thread.onSpinWait();
+        }
+        assertEquals(1, service.stats(u2, other).views());
+        assertEquals(0, service.stats(u1, own).views());
+    }
+
+    @Test
+    void premiumBadgeShowsOnAuthorsUntilTheMemberHidesIt() throws Exception {
+        var asU2 = authentication(new UsernamePasswordAuthenticationToken(
+                new DiasporumUserPrincipal(u2, UUID.randomUUID(), "u2@test.com", List.of()), null, List.of()));
+        grantPremium(u1);
+        makePost(u1, "GENERAL");
+        mvc.perform(get("/api/v1/feed/authors").param("ids", u1 + "," + u2).with(asU2))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id=='" + u1 + "')].premiumBadge").value(true))
+                .andExpect(jsonPath("$[?(@.id=='" + u2 + "')].premiumBadge").value(false));
+        mvc.perform(get("/api/v1/feed/community").param("communityId", community.toString()).with(asU2))
+                .andExpect(jsonPath("$.items[0].author.id").value(u1.toString()))
+                .andExpect(jsonPath("$.items[0].author.premiumBadge").value(true));
+
+        jdbc.update("UPDATE user_privacy_settings SET show_premium_badge=false WHERE user_id=?", u1);
+        mvc.perform(get("/api/v1/feed/authors").param("ids", u1.toString()).with(asU2))
+                .andExpect(jsonPath("$[0].premiumBadge").value(false));
+    }
+
     // ---- cross-module consistency (social review) ----
 
     private String reason(org.junit.jupiter.api.function.Executable call) {

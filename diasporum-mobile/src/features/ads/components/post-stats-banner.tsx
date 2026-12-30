@@ -1,21 +1,20 @@
 /**
- * PostStatsBanner — shows engagement stats on a user's own post and suggests
- * boosting it when it's doing well. Designed to sit below the post in the
- * detail screen or as a subtle inline card.
- *
- * Shows: views, reactions, shares.
- * Boost suggestion triggers when:
- *  - reactions >= 5 OR shares >= 2 (the post is getting organic engagement)
- *  - OR the user has no boosts yet (first-time nudge)
+ * How the viewer's own post is doing, under the post: views and engagement,
+ * where people saw it (a Premium benefit), and a way to boost it.
  */
 
-import React from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
 import { Fonts } from "@/constants/theme";
+import { t } from "@/core/i18n";
+import { useSession } from "@/core/session/session-provider";
+import { PremiumTeaser } from "@/features/billing/components/premium-teaser";
+import { createFeedApi } from "@/features/feed/services/feed-api";
+import type { PostStats, ViewShare } from "@/features/feed/types/feed-types";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
@@ -26,12 +25,10 @@ interface Props {
   reactionCount: number;
   commentCount: number;
   shareCount: number;
-  communityName?: string;
-  originCountryName?: string;
-  currentCountryName?: string;
-  /** Set to true if the user hasn't boosted anything yet, to show a first-time nudge. */
-  firstTime?: boolean;
+  canBoost?: boolean;
 }
+
+const SHOWN = 5;
 
 function compact(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
@@ -39,31 +36,48 @@ function compact(n: number): string {
   return String(n);
 }
 
-function StatChip({
-  icon,
-  value,
-  label,
-}: {
-  icon: React.ComponentProps<typeof Ionicons>["name"];
-  value: number;
-  label: string;
-}) {
-  const theme = useTheme();
+function Stat({ value, label }: { value: number; label: string }) {
   return (
-    <View style={statStyles.chip} accessibilityLabel={`${value} ${label}`}>
-      <Ionicons name={icon} size={15} color={theme.textSecondary} />
-      <ThemedText style={statStyles.value}>{compact(value)}</ThemedText>
-      <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+    <View style={styles.stat} accessible accessibilityLabel={`${value} ${label}`}>
+      <ThemedText style={styles.statValue}>{compact(value)}</ThemedText>
+      <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
         {label}
       </ThemedText>
     </View>
   );
 }
 
-const statStyles = StyleSheet.create({
-  chip: { flexDirection: "row", alignItems: "center", gap: 4 },
-  value: { fontFamily: Fonts.semiBold, fontSize: 14, lineHeight: 18 },
-});
+function Breakdown({ title, rows }: { title: string; rows: ViewShare[] }) {
+  const theme = useTheme();
+  const most = Math.max(...rows.map((r) => r.views), 1);
+  return (
+    <View style={styles.breakdown}>
+      <ThemedText style={TextStyles.labelSmall} themeColor="textSecondary" accessibilityRole="header">
+        {title}
+      </ThemedText>
+      {rows.slice(0, SHOWN).map((row) => (
+        <View
+          key={row.id}
+          style={styles.breakdownRow}
+          accessible
+          accessibilityLabel={`${row.name}, ${row.views} ${t(row.views === 1 ? "postStats.viewsOne" : "postStats.views")}`}
+        >
+          <View style={styles.breakdownText}>
+            <ThemedText style={[TextStyles.secondary, styles.breakdownName]} numberOfLines={1}>
+              {row.name}
+            </ThemedText>
+            <ThemedText style={TextStyles.labelSmall}>{compact(row.views)}</ThemedText>
+          </View>
+          <View style={[styles.track, { backgroundColor: theme.borderSubtle }]}>
+            <View
+              style={[styles.fill, { backgroundColor: theme.brand, width: `${Math.max(3, (row.views / most) * 100)}%` }]}
+            />
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
 
 export function PostStatsBanner({
   postId,
@@ -71,58 +85,75 @@ export function PostStatsBanner({
   reactionCount,
   commentCount,
   shareCount,
-  communityName,
-  originCountryName,
-  currentCountryName,
-  firstTime = false,
+  canBoost = true,
 }: Props) {
   const theme = useTheme();
-  const doingWell = reactionCount >= 5 || shareCount >= 2;
-  const showSuggestion = doingWell || firstTime;
+  const { apiClient } = useSession();
+  const api = useMemo(() => createFeedApi(apiClient), [apiClient]);
+  const [stats, setStats] = useState<PostStats | null>(null);
 
-  const openBoost = () => {
-    const params = new URLSearchParams({ postId });
-    if (postTitle) params.set("postTitle", postTitle);
-    if (communityName) params.set("communityName", communityName);
-    if (originCountryName) params.set("originCountry", originCountryName);
-    if (currentCountryName) params.set("currentCountry", currentCountryName);
-    router.push(`/(app)/ads/boost?${params.toString()}` as never);
-  };
+  useEffect(() => {
+    let current = true;
+    // The counts below come with the post, so a failed load only hides the views.
+    api
+      .postStats(postId)
+      .then((s) => current && setStats(s))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [api, postId]);
+
+  const doingWell = canBoost && (reactionCount >= 5 || shareCount >= 2);
+
+  const openBoost = () =>
+    router.push({
+      pathname: "/(app)/ads/boost",
+      params: { postId, ...(postTitle ? { postTitle } : {}) },
+    } as never);
 
   return (
     <View style={[styles.root, { borderColor: theme.borderDefault }]}>
-      {/* Stats row */}
       <View style={styles.stats}>
-        <StatChip icon="heart" value={reactionCount} label="reactions" />
-        <StatChip icon="chatbubble" value={commentCount} label="comments" />
-        <StatChip icon="share-social" value={shareCount} label="shares" />
+        {stats ? (
+          <Stat value={stats.views} label={t(stats.views === 1 ? "postStats.viewsOne" : "postStats.views")} />
+        ) : null}
+        <Stat value={reactionCount} label={t("postStats.reactions")} />
+        <Stat value={commentCount} label={t("postStats.comments")} />
+        <Stat value={shareCount} label={t("postStats.shares")} />
       </View>
+      {stats && stats.boostViews > 0 ? (
+        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+          {t("postStats.fromBoost", { count: stats.boostViews.toLocaleString() })}
+        </ThemedText>
+      ) : null}
 
-      {/* Boost suggestion */}
-      {showSuggestion ? (
+      {stats?.breakdownIncluded && stats.communities.length > 0 ? (
+        <Breakdown title={t("postStats.byCommunity")} rows={stats.communities} />
+      ) : null}
+      {stats?.breakdownIncluded && stats.countries.length > 0 ? (
+        <Breakdown title={t("postStats.byCountry")} rows={stats.countries} />
+      ) : null}
+      {stats && !stats.breakdownIncluded && stats.views > 0 ? (
+        <PremiumTeaser title={t("postStats.teaserTitle")} body={t("postStats.teaserBody")} />
+      ) : null}
+
+      {doingWell ? (
         <Pressable
           onPress={openBoost}
           accessibilityRole="button"
-          accessibilityLabel="Boost this post to reach more people"
+          accessibilityLabel={`${t("postStats.boostDoingWell")}. ${t("postStats.boostDoingWellBody")}`}
           style={({ pressed }) => [
             styles.suggestion,
-            { backgroundColor: theme.brandSubtle, borderColor: theme.brand },
+            { backgroundColor: theme.brandSubtle },
             pressed && styles.pressed,
           ]}
         >
-          <View style={[styles.boostIcon, { backgroundColor: theme.brand }]}>
-            <Ionicons name="rocket" size={16} color={theme.textOnBrand} />
-          </View>
+          <Ionicons name="rocket-outline" size={20} color={theme.brand} />
           <View style={styles.suggestionText}>
-            <ThemedText style={[TextStyles.name, { color: theme.brand }]}>
-              {doingWell
-                ? "This post is doing well — boost it!"
-                : "Reach more people with a boost"}
-            </ThemedText>
+            <ThemedText style={TextStyles.name}>{t("postStats.boostDoingWell")}</ThemedText>
             <ThemedText style={TextStyles.caption} themeColor="textSecondary">
-              {doingWell
-                ? `${compact(reactionCount)} people reacted. Boost to reach thousands more.`
-                : "Promote this post to other communities and countries."}
+              {t("postStats.boostDoingWellBody")}
             </ThemedText>
           </View>
           <Ionicons name="chevron-forward" size={18} color={theme.brand} />
@@ -135,32 +166,27 @@ export function PostStatsBanner({
 const styles = StyleSheet.create({
   root: {
     gap: Spacing.two + 4,
+    marginTop: Spacing.two,
     paddingVertical: Spacing.three - 2,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  stats: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.three,
-    paddingHorizontal: Spacing.three,
-  },
+  stats: { flexDirection: "row", gap: Spacing.two },
+  stat: { flex: 1, minWidth: 0 },
+  statValue: { fontFamily: Fonts.semiBold, fontSize: 17, lineHeight: 22 },
+  breakdown: { gap: Spacing.two },
+  breakdownRow: { gap: 4 },
+  breakdownText: { flexDirection: "row", alignItems: "baseline", gap: Spacing.two },
+  breakdownName: { flex: 1, minWidth: 0 },
+  track: { height: 4, borderRadius: 2, overflow: "hidden" },
+  fill: { height: 4, borderRadius: 2 },
   suggestion: {
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two + 4,
-    marginHorizontal: Spacing.three,
     paddingVertical: Spacing.two + 4,
     paddingHorizontal: Spacing.three - 2,
     borderRadius: BorderRadius.lg,
-    borderWidth: 1,
-  },
-  boostIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
   },
   suggestionText: { flex: 1, gap: 2 },
-  pressed: { opacity: 0.8, transform: [{ scale: 0.98 }] },
+  pressed: { opacity: 0.8 },
 });

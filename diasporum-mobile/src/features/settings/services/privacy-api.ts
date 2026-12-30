@@ -11,6 +11,7 @@ export interface ContactPrivacy {
   allowFollowers: boolean;
   allowMessageRequests: boolean;
   dmPermission: DmPermission;
+  showPremiumBadge?: boolean;
 }
 
 export const DM_PERMISSIONS: readonly { id: DmPermission; label: string; sublabel?: string }[] = [

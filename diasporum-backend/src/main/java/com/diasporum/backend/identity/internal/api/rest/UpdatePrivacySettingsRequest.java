@@ -9,5 +9,6 @@ public record UpdatePrivacySettingsRequest(Boolean profileDiscoverable,
         Boolean allowMessageRequests,
         @Pattern(regexp = "^(NONE|MUTUAL_FOLLOWERS|COMMUNITY_MEMBERS|INTERACTED_USERS|EVERYONE)$")
         String dmPermission,
-        Boolean allowPeopleSuggestions, Boolean allowMatchmakingDiscovery) {
+        Boolean allowPeopleSuggestions, Boolean allowMatchmakingDiscovery,
+        Boolean showPremiumBadge) {
 }
