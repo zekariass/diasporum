@@ -3,7 +3,7 @@
  * active, with a central rounded-square Create action.
  * Home, Discover, +Create, Inbox, Profile (Figma tab bar).
  * Events, Shop and Dating are reached from Discover; Ads from Profile.
- * Explore and the legacy Communities redirect stay routable but are not tab items.
+ * The legacy Communities redirect stays routable but is not a tab item.
  */
 
 import { useState, type ComponentProps } from "react";
@@ -148,7 +148,6 @@ export default function TabsLayout() {
           options={{ title: t("tabs.profile"), tabBarIcon: tabIcon("profile") }}
         />
         {/* Kept routable, hidden from the tab bar. Reels moved to /(app)/reels. */}
-        <Tabs.Screen name="explore" options={{ href: null }} />
         <Tabs.Screen name="communities" options={{ href: null }} />
       </Tabs>
       <CreateSheet visible={createOpen} onClose={() => setCreateOpen(false)} />

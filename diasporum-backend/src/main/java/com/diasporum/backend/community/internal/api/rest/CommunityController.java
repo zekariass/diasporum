@@ -177,12 +177,24 @@ public class CommunityController {
 
     // ---- members ----
 
+    /** Members in joining order or, with {@code q}, those matching a search. */
     @GetMapping("/communities/{communityId}/members")
     public Map<String, Object> members(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID communityId,
+            @RequestParam(required = false) String q,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int s) {
         UUID me = principal.userId();
+        if (q != null && !q.isBlank()) {
+            var found = service.searchMembers(me, communityId, q, Math.max(0, page), size(s));
+            // profileSummaries does not keep the order it was asked in.
+            var profiles = identity.profileSummaries(found.userIds()).stream()
+                    .sorted(java.util.Comparator.comparingInt(
+                            p -> found.userIds().indexOf(p.id())))
+                    .toList();
+            return Map.of("items", profiles, "total", found.total(),
+                    "page", page, "size", size(s));
+        }
         var members = service.members(me, communityId, page, size(s));
         var hidden = service.hiddenMembers(me, members);
         var visible = members.stream()

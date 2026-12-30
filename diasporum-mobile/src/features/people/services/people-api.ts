@@ -35,9 +35,10 @@ export const RELATIONSHIP_BATCH = 100;
 
 export function createPeopleApi(client: ApiClient) {
   return {
-    members: (communityId: string, page = 0, size = 30) =>
+    /** `q` searches every member by name, username or bio. */
+    members: (communityId: string, page = 0, size = 30, q?: string) =>
       client.get<PeoplePage>(
-        `/api/v1/communities/${communityId}/members?page=${page}&s=${size}`,
+        `/api/v1/communities/${communityId}/members?page=${page}&s=${size}${q ? `&q=${encodeURIComponent(q)}` : ''}`,
         { authenticated: true }),
 
     followers: (page = 0, size = 30) =>

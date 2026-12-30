@@ -981,6 +981,79 @@ class FeedModuleIntegrationTest {
                 + " VALUES(?,?)", a, b);
     }
 
+    // ---- search ----
+
+    private UUID textPost(UUID author, String title, String body) {
+        return service.createPost(author, community, "GENERAL", title, body, null,
+                "COMMUNITY", category, null).id();
+    }
+
+    private List<UUID> found(UUID viewer, String q) {
+        return service.searchPosts(viewer, community, q, null, 20).items().stream()
+                .map(FeedService.FeedItem::sourceId).toList();
+    }
+
+    @Test
+    void searchFindsPostsByEveryWordNewestFirst() {
+        UUID older = textPost(u1, "Visas", "Which immigration lawyer do you trust?");
+        UUID newer = textPost(u2, null, "My lawyer sorted my visa in a week");
+        UUID amharic = textPost(u1, null, "\u1230\u120B\u121D \u1208\u1201\u120B\u127D\u1201");
+        textPost(u1, null, "Coffee on Sunday?");
+        publishedHoursAgo(older, 24 * 400);
+
+        assertEquals(List.of(newer, older), found(u2, "visa lawyers"));   // title, body, word forms
+        assertEquals(List.of(older), found(u2, "immigrati"));             // half typed
+        assertEquals(List.of(older), found(u2, "  Immigration & LAWYER?! "));
+        assertEquals(List.of(amharic), found(u2, "\u1230\u120B"));
+        assertEquals(List.of(), found(u2, "visa coffee"));
+        for (String nothing : new String[]{"", "a", " &|!:*() ' ", "%"}) {
+            assertEquals(List.of(), found(u2, nothing), nothing);
+        }
+    }
+
+    @Test
+    void searchPagesWithoutRepeatingAPost() {
+        for (int i = 0; i < 5; i++) {
+            textPost(u1, null, "visa question " + i);
+        }
+        var seen = new ArrayList<UUID>();
+        String cursor = null;
+        do {
+            var page = service.searchPosts(u2, community, "visa", cursor, 2);
+            page.items().forEach(it -> seen.add(it.sourceId()));
+            cursor = page.nextCursor();
+        } while (cursor != null);
+        assertEquals(5, seen.size());
+        assertEquals(5, new java.util.HashSet<>(seen).size());
+    }
+
+    @Test
+    void searchShowsOnlyWhatTheFeedWouldShow() throws Exception {
+        setupMultiCommunityFixtures();
+        grantPremium(u1);
+        UUID visible = textPost(u1, null, "visa help");
+        UUID shared = service.createPost(u1, communityB, "GENERAL", null, "visa for both", null,
+                "COMMUNITY", null, null, null, "SELECTED_COMMUNITIES",
+                List.of(community, communityB), null, null).id();
+        service.createPost(u1, communityB, "GENERAL", null, "visa elsewhere", null,
+                "COMMUNITY", null, null);
+        service.deletePost(u1, textPost(u1, null, "visa deleted"));
+        UUID draft = textPost(u1, null, "visa draft");
+        jdbc.update("UPDATE feed_posts SET status='DRAFT' WHERE id=?", draft);
+        UUID ad = textPost(u1, null, "visa ad");
+        jdbc.update("UPDATE feed_posts SET is_sponsored=true WHERE id=?", ad);
+        service.createPost(u1, community, "REEL", null, "visa reel", null, "COMMUNITY",
+                null, List.of(readyMedia(u1, "FEED_VIDEO", "video/mp4", 10_000L)));
+
+        assertEquals(java.util.Set.of(visible, shared), java.util.Set.copyOf(found(u2, "visa")));
+        blockUser(u1, u2);
+        assertEquals(List.of(), found(u2, "visa"));
+        assertThrows(ResponseStatusException.class, () -> found(u3, "visa"));     // not a member
+        mvc.perform(get("/api/v1/feed/search").param("communityId", community.toString())
+                        .param("q", "visa"))
+                .andExpect(status().isUnauthorized());
+    }
+
     // ---- multi-community targeting (target_mode) ----
 
     /** Enables a metered feature on the FREE and SILVER (premium) plans. */

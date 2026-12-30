@@ -124,7 +124,7 @@ describe("FeedHeader", () => {
     expect(mockOpenCommunity).toHaveBeenCalled();
 
     await fireEvent.press(screen.getByLabelText("Search"));
-    expect(mockPush).toHaveBeenCalledWith("/(app)/(tabs)/explore");
+    expect(mockPush).toHaveBeenCalledWith("/(app)/search");
 
     await fireEvent.press(screen.getByLabelText("Notifications"));
     expect(mockPush).toHaveBeenCalledWith("/(app)/notifications");

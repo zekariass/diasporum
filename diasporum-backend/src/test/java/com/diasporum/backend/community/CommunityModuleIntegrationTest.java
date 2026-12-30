@@ -384,6 +384,64 @@ class CommunityModuleIntegrationTest {
                 .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
     }
 
+    private UUID member(String sub, String name, String username, String bio) {
+        var id = user(sub);
+        jdbc.update("UPDATE profiles SET origin_country_id=?, current_country_id=?,"
+                        + " display_name=?, username=?, bio=? WHERE id=?",
+                origin, dest, name, username, bio, id);
+        service.join(id, community);
+        return id;
+    }
+
+    private List<UUID> searched(String q) {
+        return service.searchMembers(u1, community, q, 0, 20).userIds();
+    }
+
+    @Test
+    void memberSearchCoversEveryoneAndPutsNamesFirst() throws Exception {
+        service.join(u1, community);
+        var hanna = member("m1", "Hanna Tesfaye", "hannat", "Nurse in Leeds");
+        var tesfa = member("m2", "Tesfa Alemu", "tesfa_a", null);
+        var helper = member("m3", "Elias Getachew", "elias", "Electrician, ask for Tesfaye");
+
+        assertEquals(List.of(tesfa, hanna, helper), searched("tesfa"));
+        assertEquals(List.of(hanna), searched("HANNA tes"));
+        assertEquals(List.of(tesfa), searched("@tesfa_"));               // _ is not a wildcard
+        assertEquals(List.of(helper), searched("electric"));
+        assertEquals(List.of(), searched("%%"));
+        assertEquals(List.of(), searched("h"));
+        var second = service.searchMembers(u1, community, "tesfa", 1, 2);
+        assertEquals(List.of(helper), second.userIds());
+        assertEquals(3, second.total());
+
+        mvc.perform(get("/api/v1/communities/" + community + "/members").param("q", "tesfa").with(as(u1)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(3))
+                .andExpect(jsonPath("$.items[0].id").value(tesfa.toString()))
+                .andExpect(jsonPath("$.items[2].id").value(helper.toString()));
+    }
+
+    @Test
+    void memberSearchLeavesOutPeopleTheViewerMayNotFind() {
+        service.join(u1, community);
+        var visible = member("m1", "Sara One", "sara1", null);
+        var blocked = member("m2", "Sara Two", "sara2", null);
+        var blocker = member("m3", "Sara Three", "sara3", null);
+        var hidden = member("m4", "Sara Four", "sara4", null);
+        var suspended = member("m5", "Sara Five", "sara5", null);
+        jdbc.update("INSERT INTO user_blocks(blocker_user_id,blocked_user_id) VALUES(?,?),(?,?)",
+                u1, blocked, blocker, u1);
+        jdbc.update("INSERT INTO user_privacy_settings(user_id,profile_discoverable) VALUES(?,false)"
+                + " ON CONFLICT(user_id) DO UPDATE SET profile_discoverable=false", hidden);
+        jdbc.update("UPDATE users SET account_status='SUSPENDED' WHERE id=?", suspended);
+        var left = member("m6", "Sara Six", "sara6", null);
+        jdbc.update("UPDATE community_memberships SET status='LEFT' WHERE user_id=?", left);
+
+        assertEquals(List.of(visible), searched("sara"));
+        assertEquals("NOT_A_MEMBER", assertThrows(ResponseStatusException.class,
+                () -> service.searchMembers(user("m7"), community, "sara", 0, 20)).getReason());
+    }
+
     @Test
     void roleChangesAndLastAdminProtection() {
         service.join(u1, community);
@@ -786,6 +844,8 @@ class CommunityModuleIntegrationTest {
         assertTrue(api.context(u1, neighbours).moduleEnabled("MATCHMAKING"));
         assertEquals("MEMBER_LIST_RESTRICTED", assertThrows(ResponseStatusException.class,
                 () -> service.members(u1, unrelated, 0, 20)).getReason());
+        assertEquals("MEMBER_LIST_RESTRICTED", assertThrows(ResponseStatusException.class,
+                () -> service.searchMembers(u1, unrelated, "te", 0, 20)).getReason());
         assertEquals(1, service.members(u1, neighbours, 0, 20).size());
         mvc.perform(get("/api/v1/communities/" + unrelated + "/members/" + u2).with(as(u1)))
                 .andExpect(status().isForbidden())

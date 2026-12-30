@@ -290,11 +290,14 @@ export function SectionOverline({
 export function SectionHeading({
   title,
   actionLabel,
+  actionAccessibilityLabel = actionLabel,
   onAction,
   compact = false,
 }: {
   title: string;
   actionLabel?: string;
+  /** When the visible label alone would be unclear, e.g. "See all". */
+  actionAccessibilityLabel?: string;
   onAction?: () => void;
   /** Smaller type and less space above. */
   compact?: boolean;
@@ -305,7 +308,12 @@ export function SectionHeading({
         {title}
       </ThemedText>
       {actionLabel && onAction ? (
-        <Pressable onPress={onAction} accessibilityRole="button" accessibilityLabel={actionLabel} hitSlop={8}>
+        <Pressable
+          onPress={onAction}
+          accessibilityRole="button"
+          accessibilityLabel={actionAccessibilityLabel}
+          hitSlop={8}
+        >
           <ThemedText style={TextStyles.labelSmall} themeColor="textBrand">
             {actionLabel}
           </ThemedText>

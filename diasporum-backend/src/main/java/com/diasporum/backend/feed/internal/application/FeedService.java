@@ -1114,10 +1114,6 @@ public class FeedService {
         boolean latest = "LATEST".equalsIgnoreCase(mode);
         int limit = clamp(size);
         var communityIds = viewed.stream().map(TaxonomyApi.CommunityView::id).toList();
-        var origins = viewed.stream().map(TaxonomyApi.CommunityView::originCountryId)
-                .distinct().toList();
-        var destinations = viewed.stream()
-                .map(TaxonomyApi.CommunityView::destinationCountryId).distinct().toList();
         var args = new ArrayList<Object>();
         args.add(viewer);                                   // ucv.user_id=?
         // Reels keep their own newest-first order.
@@ -1127,12 +1123,7 @@ public class FeedService {
             args.add(social.followingIds(viewer).stream().map(UUID::toString)
                     .collect(java.util.stream.Collectors.joining(",", "{", "}")));
         }
-        // Audience match params, one set per target_mode branch below.
-        args.addAll(communityIds);
-        args.addAll(communityIds);
-        args.addAll(origins);
-        args.addAll(destinations);
-        String inCommunities = placeholders(communityIds.size());
+        args.addAll(audienceArgs(viewed));
         // CAST(0 AS int) — a constant for LATEST; a bare "0" is read by
         // Postgres as ORDER-BY column position and is invalid SQL.
         String flag = latest ? "CAST(0 AS int)"
@@ -1178,20 +1169,7 @@ public class FeedService {
                         + " CROSS JOIN LATERAL (SELECT "
                         + (ranked ? RANK_TS : "fp.published_at") + " AS sort_ts) r"
                         + " WHERE fp.status='PUBLISHED' AND fp.deleted_at IS NULL"
-                        + " AND NOT fp.is_sponsored AND ("
-                        + "   (fp.target_mode='SINGLE_COMMUNITY' AND fp.community_id IN ("
-                        + inCommunities + "))"
-                        + "   OR (fp.target_mode='SELECTED_COMMUNITIES' AND EXISTS ("
-                        + "       SELECT 1 FROM feed_post_communities fpc"
-                        + "       WHERE fpc.post_id=fp.id AND fpc.community_id IN ("
-                        + inCommunities + ")))"
-                        + "   OR (fp.target_mode='ALL_SAME_ORIGIN'"
-                        + "       AND fp.author_origin_country_id IN ("
-                        + placeholders(origins.size()) + "))"
-                        + "   OR (fp.target_mode='ALL_SAME_CURRENT_COUNTRY'"
-                        + "       AND fp.author_current_country_id IN ("
-                        + placeholders(destinations.size()) + "))"
-                        + " )" + extra
+                        + " AND NOT fp.is_sponsored AND " + audienceSql(viewed) + extra
                         + " ORDER BY " + flag + ", r.sort_ts DESC,"
                         + " fp.id DESC LIMIT ?",
                 (rs, i) -> new Ranked(post(rs, i), rs.getInt("flag"),
@@ -1300,6 +1278,104 @@ public class FeedService {
                 .forEach((id, group) -> recordImpressions(id,
                         group.stream().map(FeedItem::sourceId).toList()));
         return new FeedPage(items, next);
+    }
+
+    private static List<UUID> origins(List<TaxonomyApi.CommunityView> viewed) {
+        return viewed.stream().map(TaxonomyApi.CommunityView::originCountryId)
+                .distinct().toList();
+    }
+
+    private static List<UUID> destinations(List<TaxonomyApi.CommunityView> viewed) {
+        return viewed.stream().map(TaxonomyApi.CommunityView::destinationCountryId)
+                .distinct().toList();
+    }
+
+    /** Posts addressed to any of {@code viewed}, one branch per target mode.
+     * Takes the parameters {@link #audienceArgs} returns. */
+    private static String audienceSql(List<TaxonomyApi.CommunityView> viewed) {
+        String inCommunities = placeholders(viewed.size());
+        return "((fp.target_mode='SINGLE_COMMUNITY' AND fp.community_id IN ("
+                + inCommunities + "))"
+                + " OR (fp.target_mode='SELECTED_COMMUNITIES' AND EXISTS ("
+                + "     SELECT 1 FROM feed_post_communities fpc"
+                + "     WHERE fpc.post_id=fp.id AND fpc.community_id IN ("
+                + inCommunities + ")))"
+                + " OR (fp.target_mode='ALL_SAME_ORIGIN'"
+                + "     AND fp.author_origin_country_id IN ("
+                + placeholders(origins(viewed).size()) + "))"
+                + " OR (fp.target_mode='ALL_SAME_CURRENT_COUNTRY'"
+                + "     AND fp.author_current_country_id IN ("
+                + placeholders(destinations(viewed).size()) + ")))";
+    }
+
+    private static List<Object> audienceArgs(List<TaxonomyApi.CommunityView> viewed) {
+        var ids = viewed.stream().map(TaxonomyApi.CommunityView::id).toList();
+        var args = new ArrayList<Object>(ids);
+        args.addAll(ids);
+        args.addAll(origins(viewed));
+        args.addAll(destinations(viewed));
+        return args;
+    }
+
+    private static final String POST_TEXT = "coalesce(fp.title,'') || ' ' || fp.body";
+    private static final int SEARCH_MAX_WORDS = 8;
+    private static final int SEARCH_MAX_WORD_LENGTH = 50;
+
+    /**
+     * Published posts in one community's feed that contain every word of
+     * {@code q}, newest first. English matching finds other forms of a word
+     * ("visas" for "visa"); plain matching finds words still being typed and
+     * other languages. Reels are left out, as in the standard feed.
+     */
+    public FeedPage searchPosts(UUID viewer, UUID communityId, String q,
+            String cursor, int size) {
+        community.requireReadableModule(viewer, communityId, "FEED");
+        var viewed = List.of(taxonomy.findCommunityById(communityId)
+                .orElseThrow(() -> bad("COMMUNITY_NOT_FOUND")));
+        String words = prefixQuery(q);
+        if (words.isEmpty()) {
+            return new FeedPage(List.of(), null);
+        }
+        int limit = clamp(size);
+        var args = new ArrayList<Object>(List.of(words, words));
+        args.addAll(audienceArgs(viewed));
+        String after = "";
+        if (cursor != null) {
+            var c = decode(cursor);
+            after = " AND (fp.published_at, fp.id) < (?, ?)";
+            args.add(java.sql.Timestamp.from(c.ts()));
+            args.add(c.id());
+        }
+        // The two to_tsvector expressions must stay as indexed
+        // (ix_feed_posts_search, ix_feed_posts_search_plain).
+        var rows = jdbc.query("SELECT " + prefix(POST_COLS) + " FROM feed_posts fp"
+                        + " WHERE (to_tsvector('english'," + POST_TEXT
+                        + ") @@ to_tsquery('english',?)"
+                        + " OR to_tsvector('simple'," + POST_TEXT
+                        + ") @@ to_tsquery('simple',?))"
+                        + " AND fp.status='PUBLISHED' AND fp.deleted_at IS NULL"
+                        + " AND NOT fp.is_sponsored AND fp.post_type<>'REEL'"
+                        + " AND " + audienceSql(viewed) + after
+                        + " ORDER BY fp.published_at DESC, fp.id DESC LIMIT ?",
+                FeedService::post, append(args, limit + 1));
+        return page(viewer, rows, limit, 0, communityId);
+    }
+
+    /** "visa Lawyer!" becomes "visa:* & lawyer:*"; empty when there is nothing
+     * to search for. Keeping letters and digits only makes it valid tsquery. */
+    private static String prefixQuery(String q) {
+        var words = java.util.Arrays.stream((q == null ? "" : q)
+                        .toLowerCase(java.util.Locale.ROOT)
+                        .split("[^\\p{L}\\p{M}\\p{N}]+"))
+                .filter(w -> !w.isEmpty())
+                .limit(SEARCH_MAX_WORDS)
+                .map(w -> w.length() > SEARCH_MAX_WORD_LENGTH
+                        ? w.substring(0, SEARCH_MAX_WORD_LENGTH) : w)
+                .toList();
+        if (words.stream().mapToInt(String::length).sum() < 2) {
+            return "";
+        }
+        return String.join(" & ", words.stream().map(w -> w + ":*").toList());
     }
 
     private static String placeholders(int count) {
@@ -1678,13 +1754,18 @@ public class FeedService {
     }
 
     private FeedPage page(UUID viewer, List<PostRow> rows, int limit, int flag) {
+        return page(viewer, rows, limit, flag, null);
+    }
+
+    private FeedPage page(UUID viewer, List<PostRow> rows, int limit, int flag,
+            UUID viewedCommunityId) {
         String next = null;
         if (rows.size() > limit) {
             rows = rows.subList(0, limit);
             var last = rows.get(rows.size() - 1);
             next = encode(flag, last.publishedAt(), last.id());
         }
-        return new FeedPage(toItems(viewer, rows, null), next);
+        return new FeedPage(toItems(viewer, rows, viewedCommunityId), next);
     }
 
     private static String encode(int flag, Instant ts, UUID id) {

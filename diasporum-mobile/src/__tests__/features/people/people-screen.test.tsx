@@ -223,13 +223,38 @@ describe("PeopleScreen", () => {
     expect(screen.getByText(/2 mutual connections/)).toBeTruthy();
   });
 
-  it("filters loaded people by search", async () => {
+  it("searches every member on the server, not just the loaded ones", async () => {
     routeGets();
+    const loaded = mockClient.get.getMockImplementation()!;
+    mockClient.get.mockImplementation((path: string) =>
+      path.includes("&q=zenebech")
+        ? Promise.resolve({ items: [person("z", "Zenebech")], total: 1, page: 0, size: 20 })
+        : loaded(path),
+    );
     await mount();
     await screen.findByText("Abebe");
+    await fireEvent.changeText(screen.getByLabelText("Search people"), "zenebech");
+    expect(await screen.findByText("Zenebech")).toBeTruthy();
+    expect(screen.queryByText("Abebe")).toBeNull();
+    expect(screen.getByText("Search results")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Clear search"));
+    expect(await screen.findByText("Abebe")).toBeTruthy();
+  });
+
+  it("filters the loaded people under Following", async () => {
+    routeGets();
+    const loaded = mockClient.get.getMockImplementation()!;
+    mockClient.get.mockImplementation((path: string) =>
+      path.startsWith("/api/v1/social/following")
+        ? Promise.resolve({ items: [members[0], members[1]], total: 2, page: 0, size: 30 })
+        : loaded(path),
+    );
+    await mount();
+    await fireEvent.press(await screen.findByRole("tab", { name: "Following" }));
+    await screen.findByText("Bethel");
     await fireEvent.changeText(screen.getByLabelText("Search people"), "beth");
     expect(screen.getByText("Bethel")).toBeTruthy();
     expect(screen.queryByText("Abebe")).toBeNull();
-    expect(screen.getByText("Search results")).toBeTruthy();
+    expect(mockClient.get.mock.calls.some(([path]) => String(path).includes("&q="))).toBe(false);
   });
 });
