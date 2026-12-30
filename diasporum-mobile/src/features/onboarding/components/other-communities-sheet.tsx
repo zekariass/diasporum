@@ -14,6 +14,7 @@ import { PrimaryButton } from '@/shared/components/primary-button';
 import { Spacing } from '@/shared/theme/spacing';
 import { useSession } from '@/core/session/session-provider';
 import { ApiError } from '@/core/api/api-error';
+import { t } from '@/core/i18n';
 import { createCommunityApi } from '@/features/communities/services/community-api';
 import type { CommunityView } from '@/features/communities/types/community-types';
 import { useCountriesById } from '../hooks/use-countries-by-id';
@@ -49,7 +50,7 @@ export function OtherCommunitiesSheet({
       const res = await createCommunityApi(apiClient).availableCommunities();
       setItems(byRelevance(res.items.filter((c) => c.active && c.id !== homeCommunityId), origin, current));
     } catch (e) {
-      setError(ApiError.isApiError(e) ? e.userMessage : 'Could not load communities.');
+      setError(ApiError.isApiError(e) ? e.userMessage : t('onboarding.communitiesLoadFailed'));
     }
   }, [apiClient, homeCommunityId, origin, current]);
 
@@ -61,22 +62,28 @@ export function OtherCommunitiesSheet({
   return (
     <Sheet
       visible={visible}
-      title="Add other communities"
+      title={t('onboarding.addOtherCommunities')}
       onClose={onClose}
       footer={
         <PrimaryButton
-          label={chosen.length === 0 ? 'Done' : `Add ${chosen.length} ${chosen.length === 1 ? 'community' : 'communities'}`}
+          label={
+            chosen.length === 0
+              ? t('common.done')
+              : chosen.length === 1
+                ? t('onboarding.addCommunitiesOne')
+                : t('onboarding.addCommunitiesMany', { count: chosen.length })
+          }
           onPress={onClose}
         />
       }
     >
       <ThemedText style={styles.intro} themeColor="textSecondary">
-        Free to read and reply. Posting there needs Premium.
+        {t('onboarding.othersIntro')}
       </ThemedText>
       {error ? (
         <View style={styles.state}>
           <ThemedText style={{ color: theme.error }}>{error}</ThemedText>
-          <PrimaryButton label="Try again" variant="secondary" onPress={() => void load()} />
+          <PrimaryButton label={t('common.retry')} variant="secondary" onPress={() => void load()} />
         </View>
       ) : items === null ? (
         <View style={styles.state}>
@@ -85,7 +92,7 @@ export function OtherCommunitiesSheet({
       ) : items.length === 0 ? (
         <View style={styles.state}>
           <ThemedText themeColor="textSecondary" style={styles.center}>
-            No other communities yet. More open up as the diaspora grows.
+            {t('onboarding.noOtherCommunities')}
           </ThemedText>
         </View>
       ) : (
@@ -100,7 +107,7 @@ export function OtherCommunitiesSheet({
           />
           {listedCommunities(items, chosen, query, session?.profile).length === 0 ? (
             <ThemedText themeColor="textSecondary" style={styles.center}>
-              {query.trim() ? 'No community matches that.' : 'None share your countries. Search to find others.'}
+              {query.trim() ? t('onboarding.noCommunityMatch') : t('onboarding.noneShareCountries')}
             </ThemedText>
           ) : null}
         </>

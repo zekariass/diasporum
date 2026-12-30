@@ -10,6 +10,7 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { useTheme } from "@/hooks/use-theme";
 import { activeCommunityContext } from "@/core/session/community-capabilities";
 import { useNavigationDrawers } from "@/core/navigation/drawer-context";
@@ -32,8 +33,8 @@ export function FeedHeader() {
   const { notificationsUnread } = useActivity();
   const { session } = useSession();
   const viewingAll = useViewingAll();
-  const activeName = useActiveCommunityName() ?? "Your community";
-  const name = viewingAll ? "All my communities" : activeName;
+  const activeName = useActiveCommunityName() ?? t("home.yourCommunity");
+  const name = viewingAll ? t("home.allCommunities") : activeName;
   const clock = useHomeClock();
   const origin = useCountry(activeCommunityContext(session?.access)?.originCountryId ?? null);
   const flag = viewingAll ? null : origin?.flagEmoji;
@@ -47,9 +48,9 @@ export function FeedHeader() {
         }}
         style={({ pressed }) => [styles.switcher, pressed && styles.pressed]}
         accessibilityRole="button"
-        accessibilityLabel="Switch community"
+        accessibilityLabel={t("home.switchCommunity")}
         accessibilityValue={{
-          text: clock ? `${name}. Time in ${clock.country}: ${clock.time}` : name,
+          text: clock ? t("home.clockValue", { name, country: clock.country, time: clock.time }) : name,
         }}
       >
         {viewingAll ? (
@@ -89,13 +90,17 @@ export function FeedHeader() {
       <RoundIconButton
         variant="raised"
         icon="search"
-        label="Search"
+        label={t("common.search")}
         onPress={() => router.push("/(app)/search" as never)}
       />
       <RoundIconButton
         variant="raised"
         icon="notifications-outline"
-        label={notificationsUnread > 0 ? `Notifications, ${notificationsUnread} unread` : "Notifications"}
+        label={
+          notificationsUnread > 0
+            ? t("home.notificationsUnread", { count: notificationsUnread })
+            : t("home.notifications")
+        }
         badge={notificationsUnread > 0}
         onPress={() => router.push("/(app)/notifications" as never)}
       />

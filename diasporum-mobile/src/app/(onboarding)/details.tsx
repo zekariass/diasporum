@@ -12,6 +12,7 @@ import { BackHandler } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { ApiError } from '@/core/api/api-error';
+import { t } from '@/core/i18n';
 import { useSession } from '@/core/session/session-provider';
 import type { CountryView } from '@/features/communities/types/community-types';
 import { GlobeScreen } from '@/features/globe/components/globe-screen';
@@ -33,7 +34,6 @@ import { createProfileApi } from '@/features/profile/services/profile-api';
 import type { UpdateProfileRequest } from '@/features/profile/types/profile-types';
 
 const USERNAME_PATTERN = /^[a-z0-9_]{3,20}$/;
-const USERNAME_RULE = '3 to 20 lowercase letters, numbers or underscores';
 
 type UsernameStatus = 'idle' | 'checking' | 'available' | 'taken' | 'invalid' | 'reserved';
 type Page = 'name' | 'countries';
@@ -85,7 +85,7 @@ export default function OnboardingDetailsScreen() {
       const res = await createTaxonomyApi(apiClient).countries({ active: true });
       setCountries(res.items);
     } catch (err) {
-      setCountriesError(ApiError.isApiError(err) ? err.userMessage : 'Failed to load countries.');
+      setCountriesError(ApiError.isApiError(err) ? err.userMessage : t('onboarding.countriesLoadFailed'));
     } finally {
       setCountriesLoading(false);
     }
@@ -167,25 +167,25 @@ export default function OnboardingDetailsScreen() {
   };
 
   const nameError = !displayName.trim()
-    ? 'Tell us what to call you.'
-    : displayName.trim().length > 80 ? 'Maximum 80 characters.' : null;
+    ? t('onboarding.nameRequired')
+    : displayName.trim().length > 80 ? t('onboarding.nameTooLong') : null;
   const usernameError = !username
-    ? 'Choose a username.'
-    : usernameStatus === 'taken' ? 'This username is taken.'
-      : usernameStatus === 'reserved' ? 'This username is reserved.'
-        : !USERNAME_PATTERN.test(username) ? USERNAME_RULE : null;
+    ? t('onboarding.usernameRequired')
+    : usernameStatus === 'taken' ? t('onboarding.usernameTaken')
+      : usernameStatus === 'reserved' ? t('onboarding.usernameReserved')
+        : !USERNAME_PATTERN.test(username) ? t('onboarding.usernameRule') : null;
 
   let hint: UsernameHint;
   if (usernameError && (attempted || ['taken', 'reserved', 'invalid'].includes(usernameStatus))) {
     hint = { text: usernameError, tone: 'bad' };
   } else if (!username) {
-    hint = { text: 'Your username follows your name', tone: 'plain' };
+    hint = { text: t('onboarding.usernameFollowsName'), tone: 'plain' };
   } else if (usernameStatus === 'checking') {
-    hint = { text: 'Checking availability…', tone: 'plain' };
+    hint = { text: t('onboarding.checkingAvailability'), tone: 'plain' };
   } else if (usernameStatus === 'available') {
-    hint = { text: `@${username} is available`, tone: 'good' };
+    hint = { text: t('onboarding.usernameAvailable', { username }), tone: 'good' };
   } else {
-    hint = { text: USERNAME_RULE, tone: 'plain' };
+    hint = { text: t('onboarding.usernameRule'), tone: 'plain' };
   }
 
   const goBack = useCallback(() => goTo('name'), [goTo]);
@@ -219,7 +219,7 @@ export default function OnboardingDetailsScreen() {
         setUsernameStatus('taken');
         goTo('name');
       } else {
-        setSaveError(ApiError.isApiError(err) ? err.userMessage : 'Could not save your details. Please try again.');
+        setSaveError(ApiError.isApiError(err) ? err.userMessage : t('onboarding.saveFailed'));
       }
     } finally {
       setSaving(false);

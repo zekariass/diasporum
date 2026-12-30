@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
@@ -23,7 +24,7 @@ export function SubscriptionEntryCard({
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel="Open subscription"
+      accessibilityLabel={t("premium.openSubscription")}
       style={({ pressed }) => [
         styles.card,
         { backgroundColor: theme.premiumSubtle },
@@ -34,12 +35,12 @@ export function SubscriptionEntryCard({
         <Ionicons name="diamond-outline" size={20} color={theme.premium} />
       </View>
       <View style={styles.copy}>
-        <ThemedText style={TextStyles.name}>{summary?.title ?? "Subscription"}</ThemedText>
+        <ThemedText style={TextStyles.name}>{summary?.title ?? t("premium.subscription")}</ThemedText>
         <ThemedText style={TextStyles.caption} themeColor="textSecondary">
-          {summary?.subtitle ?? "View your plan, pay or renew"}
+          {summary?.subtitle ?? t("premium.entrySubtitle")}
         </ThemedText>
       </View>
-      <ThemedText style={[TextStyles.labelSmall, { color: theme.premium }]}>{summary?.action ?? "Manage"}</ThemedText>
+      <ThemedText style={[TextStyles.labelSmall, { color: theme.premium }]}>{summary?.action ?? t("premium.manage")}</ThemedText>
     </Pressable>
   );
 }

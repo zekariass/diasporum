@@ -1,4 +1,5 @@
 import type { BillingOption, SubscriptionView } from "../types/billing-types";
+import { t } from "@/core/i18n";
 
 export const RENEWAL_WINDOW_DAYS = 14;
 
@@ -24,8 +25,8 @@ export function formatInterval(interval: string, count: number): string {
 }
 
 export function arrangementLabel(arrangement: string): string {
-  if (arrangement === "PREPAID") return "Prepaid term";
-  if (arrangement === "RECURRING") return "Auto-renewing";
+  if (arrangement === "PREPAID") return t("premium.prepaidTerm");
+  if (arrangement === "RECURRING") return t("premium.autoRenewing");
   return titleCase(arrangement.replace(/_/g, " "));
 }
 

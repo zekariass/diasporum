@@ -21,6 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
 import { ThemedText } from '@/components/themed-text';
+import { t } from '@/core/i18n';
 import { useTheme } from '@/hooks/use-theme';
 import { PrimaryButton } from '@/shared/components/primary-button';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
@@ -96,7 +97,7 @@ const CountryRow = memo(function CountryRow({
 function SkeletonRows() {
   const theme = useTheme();
   return (
-    <View style={styles.skeleton} accessibilityLabel="Loading countries">
+    <View style={styles.skeleton} accessibilityLabel={t('onboarding.loadingCountries')}>
       {Array.from({ length: 7 }, (_, i) => (
         <View key={i} style={styles.row}>
           <View style={[styles.skelFlag, { backgroundColor: theme.backgroundElement }]} />
@@ -207,10 +208,10 @@ export function CountryPickerSheet({
         <View style={[styles.stateIcon, { backgroundColor: theme.errorSurface }]}>
           <Ionicons name="cloud-offline-outline" size={26} color={theme.error} />
         </View>
-        <ThemedText style={styles.stateTitle}>Couldn&apos;t load countries</ThemedText>
+        <ThemedText style={styles.stateTitle}>{t('onboarding.countriesFailedTitle')}</ThemedText>
         <ThemedText style={styles.stateBody} themeColor="textSecondary">{error}</ThemedText>
         {onRetry ? (
-          <PrimaryButton label="Try again" onPress={onRetry} style={styles.retry} />
+          <PrimaryButton label={t('common.retry')} onPress={onRetry} style={styles.retry} />
         ) : null}
       </View>
     );
@@ -229,7 +230,7 @@ export function CountryPickerSheet({
           selected && !searching ? (
             <View style={styles.pinned}>
               <ThemedText style={styles.sectionLabel} themeColor="textSecondary">
-                Your selection
+                {t('onboarding.yourSelection')}
               </ThemedText>
               <CountryRow country={selected} selected onPress={pick} />
             </View>
@@ -250,9 +251,11 @@ export function CountryPickerSheet({
             <View style={[styles.stateIcon, { backgroundColor: theme.brandSubtle }]}>
               <Ionicons name="search" size={24} color={theme.brand} />
             </View>
-            <ThemedText style={styles.stateTitle}>No countries match “{query.trim()}”</ThemedText>
+            <ThemedText style={styles.stateTitle}>
+              {t('onboarding.noCountriesMatch', { query: query.trim() })}
+            </ThemedText>
             <ThemedText style={styles.stateBody} themeColor="textSecondary">
-              Try another spelling, a nationality or a country code.
+              {t('onboarding.noCountriesHint')}
             </ThemedText>
           </View>
         }
@@ -273,7 +276,7 @@ export function CountryPickerSheet({
             style={StyleSheet.absoluteFill}
             onPress={close}
             accessibilityRole="button"
-            accessibilityLabel={`Close ${title}`}
+            accessibilityLabel={t('common.closeNamed', { name: title })}
           />
         </Animated.View>
 
@@ -301,7 +304,7 @@ export function CountryPickerSheet({
                 onPress={close}
                 hitSlop={8}
                 accessibilityRole="button"
-                accessibilityLabel="Close"
+                accessibilityLabel={t('common.close')}
                 style={({ pressed }) => [
                   styles.closeButton,
                   { backgroundColor: theme.backgroundElement },
@@ -317,9 +320,9 @@ export function CountryPickerSheet({
             <TextInput
               value={query}
               onChangeText={setQuery}
-              placeholder="Search country or nationality"
+              placeholder={t('onboarding.searchCountryPlaceholder')}
               placeholderTextColor={theme.textSecondary}
-              accessibilityLabel="Search country"
+              accessibilityLabel={t('onboarding.searchCountry')}
               autoCorrect={false}
               autoCapitalize="none"
               returnKeyType="search"
@@ -330,7 +333,7 @@ export function CountryPickerSheet({
                 onPress={() => setQuery('')}
                 hitSlop={10}
                 accessibilityRole="button"
-                accessibilityLabel="Clear search">
+                accessibilityLabel={t('common.clearSearch')}>
                 <Ionicons name="close-circle" size={18} color={theme.textSecondary} />
               </Pressable>
             ) : null}

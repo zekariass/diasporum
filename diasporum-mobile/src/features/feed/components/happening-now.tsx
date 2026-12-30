@@ -8,6 +8,7 @@ import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "re
 import { LinearGradient } from "expo-linear-gradient";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { HighlightGradients, StaticColors, whiteAlpha } from "@/constants/colors";
 import { useNow } from "@/hooks/use-now";
 import { SectionHeading } from "@/shared/components/concept-kit";
@@ -27,28 +28,28 @@ const EVENING_HOUR = 17;
 export function happeningWhen(startsAt: string, timeZone: string, now: number): string {
   const tz = timeZone || "UTC";
   const start = Date.parse(startsAt);
-  if (!Number.isNaN(start) && start <= now) return "On now";
+  if (!Number.isNaN(start) && start <= now) return t("home.onNow");
   const day = toDateInput(startsAt, tz);
   const time = toTimeInput(startsAt, tz);
   if (day && day === toDateInput(new Date(now).toISOString(), tz)) {
-    return `${Number(time.slice(0, 2)) >= EVENING_HOUR ? "Tonight" : "Today"} · ${time}`;
+    return t(Number(time.slice(0, 2)) >= EVENING_HOUR ? "home.tonightAt" : "home.todayAt", { time });
   }
   if (day && day === toDateInput(new Date(now + DAY_MS).toISOString(), tz)) {
-    return `Tomorrow · ${time}`;
+    return t("home.tomorrowAt", { time });
   }
   return formatEventShort(startsAt, tz);
 }
 
 /** The place, or "Online"; null when neither is known. */
 export function happeningPlace({ event: e }: EventItem): string | null {
-  return e.locationName ?? (e.eventMode === "ONLINE_EXTERNAL" ? "Online" : null);
+  return e.locationName ?? (e.eventMode === "ONLINE_EXTERNAL" ? t("home.online") : null);
 }
 
 /** "Camden · 84 attending" — place (or Online) and the expected head count. */
 export function happeningMeta(item: EventItem): string {
   return [
     happeningPlace(item),
-    item.counts.attending > 0 ? `${item.counts.attending} attending` : null,
+    item.counts.attending > 0 ? t("home.attending", { count: item.counts.attending }) : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -71,7 +72,7 @@ export function HappeningNow({
 
   return (
     <View testID="happening-now">
-      <SectionHeading title="Happening now" actionLabel="See all" onAction={onSeeAll} compact />
+      <SectionHeading title={t("home.happeningNow")} actionLabel={t("common.seeAll")} onAction={onSeeAll} compact />
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -90,7 +91,7 @@ export function HappeningNow({
               onPress={() => onOpen(e.id)}
               accessibilityRole="button"
               accessibilityLabel={[e.title, when, meta].filter(Boolean).join(", ")}
-              accessibilityHint="Opens the event"
+              accessibilityHint={t("home.opensEvent")}
               style={({ pressed }) => [styles.card, { width: cardWidth }, pressed && styles.pressed]}
             >
               <LinearGradient

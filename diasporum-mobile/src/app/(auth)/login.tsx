@@ -8,6 +8,7 @@ import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Device from 'expo-device';
 
+import { t } from '@/core/i18n';
 import { AuthField, type AuthFieldHandle } from '@/features/authentication/components/auth-field';
 import {
   AuthFooterLink,
@@ -62,10 +63,10 @@ export default function LoginScreen() {
 
   return (
     <AuthScreen transition={transition} onBack={goBack}>
-      <AuthHeading title="Welcome back" subtitle="Log in to catch up with your community." />
+      <AuthHeading title={t('auth.loginTitle')} subtitle={t('auth.loginSubtitle')} />
       {state.error ? <ErrorBanner message={state.error} onDismiss={clearError} /> : null}
       <AuthField
-        label="Email"
+        label={t('auth.email')}
         value={email}
         onChangeText={setEmail}
         autoCapitalize="none"
@@ -80,7 +81,7 @@ export default function LoginScreen() {
       <View>
         <AuthField
           ref={passwordRef}
-          label="Password"
+          label={t('auth.password')}
           password
           value={password}
           onChangeText={setPassword}
@@ -93,10 +94,10 @@ export default function LoginScreen() {
           onPress={() => transition.leave(() => router.push('/(auth)/forgot-password' as never))}
           accessibilityRole="link"
           style={({ pressed }) => [styles.forgot, pressed && styles.pressed]}>
-          <GlobeText style={styles.forgotText}>Forgot password?</GlobeText>
+          <GlobeText style={styles.forgotText}>{t('auth.forgotPasswordLink')}</GlobeText>
         </Pressable>
       </View>
-      <GlobeButton label="Log in" onPress={submit} loading={state.isLoading} disabled={!valid} />
+      <GlobeButton label={t('auth.logIn')} onPress={submit} loading={state.isLoading} disabled={!valid} />
       <OrDivider />
       <SocialAuthButtons
         appleAvailable={appleAvailable}
@@ -105,8 +106,8 @@ export default function LoginScreen() {
         disabled={state.isLoading}
       />
       <AuthFooterLink
-        prompt="New here?"
-        action="Create an account"
+        prompt={t('auth.newHere')}
+        action={t('auth.createAnAccount')}
         onPress={() => transition.leave(() => router.replace('/(auth)/register' as never))}
       />
 

@@ -13,6 +13,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "reac
 
 import { ThemedText } from "@/components/themed-text";
 import type { ThemeTokens } from "@/constants/theme";
+import { t, type TranslationKey } from "@/core/i18n";
 import { useTheme } from "@/hooks/use-theme";
 import { categoryAccent } from "@/shared/components/social/category-badge";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
@@ -20,10 +21,10 @@ import { TextStyles } from "@/shared/theme/text-styles";
 import { haptic } from "@/shared/utils/haptics";
 import type { CategoryView, FeedMode } from "../types/feed-types";
 
-export const FEED_MODES: { key: FeedMode; label: string }[] = [
-  { key: "FOR_YOU", label: "For you" },
-  { key: "FOLLOWING", label: "Following" },
-  { key: "LATEST", label: "Latest" },
+export const FEED_MODES: { key: FeedMode; label: TranslationKey }[] = [
+  { key: "FOR_YOU", label: "home.modeForYou" },
+  { key: "FOLLOWING", label: "home.modeFollowing" },
+  { key: "LATEST", label: "home.modeLatest" },
 ];
 
 /** Categories that get a chip — everything but General. */
@@ -57,7 +58,7 @@ export function FeedFilterChips({
       horizontal
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={styles.row}
-      accessibilityLabel="Feed filters"
+      accessibilityLabel={t("home.feedFilters")}
     >
       {FEED_MODES.map((m) => {
         const selected = m.key === mode;
@@ -69,7 +70,7 @@ export function FeedFilterChips({
               onModeChange(m.key);
             }}
             accessibilityRole="button"
-            accessibilityLabel={`${m.label} feed`}
+            accessibilityLabel={t("home.modeFeedLabel", { mode: t(m.label) })}
             accessibilityState={{ selected }}
             hitSlop={{ top: 4, bottom: 4 }}
             style={({ pressed }) => [
@@ -81,7 +82,7 @@ export function FeedFilterChips({
             ]}
           >
             <ThemedText style={TextStyles.labelSmall} themeColor={selected ? "inverseText" : "textPrimary"}>
-              {m.label}
+              {t(m.label)}
             </ThemedText>
           </Pressable>
         );
@@ -111,7 +112,7 @@ export function FeedFilterChips({
                 }}
                 accessibilityRole="button"
                 accessibilityLabel={c.name}
-                accessibilityHint={selected ? "Shows every category again" : `Shows only ${c.name} posts`}
+                accessibilityHint={selected ? t("home.showEveryCategory") : t("home.showOnlyCategory", { name: c.name })}
                 accessibilityState={{ selected }}
                 hitSlop={{ top: 4, bottom: 4 }}
                 style={({ pressed }) => [
