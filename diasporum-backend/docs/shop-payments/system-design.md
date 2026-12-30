@@ -264,10 +264,36 @@ ArifPay orders (Ethiopia): see `arifpay.md`.
 A payout can never exceed what is available, because reservations debit `PAYABLE`. The provider's
 displayed balance is never used as the seller balance.
 
-**Reconciliation** (`POST /api/v1/admin/shop/finance/reconciliation/runs`) checks every settled
-payment, refund and transfer in a time window against its ledger posting. Exceptions are recorded
-and resolved with a note. Reconciliation against provider statements (balance transactions and
-settlement reports) is **not implemented**; it needs a report adapter per provider.
+**Reconciliation** (`POST /api/v1/admin/shop/finance/reconciliation/runs`, body `{from, to,
+providerStatements?}`) checks every settled payment, refund and transfer in a time window against
+its ledger posting (scope `INTERNAL_LEDGER`; the response keeps `items`, `matched`, `exceptions`,
+`runId`). Exceptions are recorded and resolved with a note.
+
+Unless `providerStatements` is `false`, the same request then compares each provider's own
+statement with the records (`ProviderStatementReconciliationService`, scope `PROVIDER_STATEMENT`,
+one run per provider, listed under `providerStatements` in the response):
+
+- `ProviderStatementAdapter` is the port; `StripeStatementAdapter` reads Stripe balance
+  transactions for the window (100 per page, `starting_after`, `data.source` expanded, at most
+  200 pages; a cut-short statement is marked `statementComplete=false` and never reports records
+  missing). Amounts are compared in the source object's currency, so FX-settled charges still match.
+- Records come from the window by their own timestamps; statement lines are read with a grace
+  margin (`diasporum.shop.reconciliation.statement-grace`, default `PT24H`) and lines without a
+  record in the window are looked up across all time, so timing differences are compared rather
+  than reported missing.
+- Item statuses: `MATCHED`, `AMOUNT_MISMATCH`, `CURRENCY_MISMATCH`, `MISSING_AT_PROVIDER` (a
+  settled record not on the statement) and `MISSING_IN_RECORDS` (marketplace money on the
+  statement with no settled record; V111). The statement line id is kept in
+  `provider_transaction_id`.
+- On a Stripe account shared with ticketing and subscriptions, a charge counts as marketplace
+  money only when it carries a `transfer_group` (set by marketplace checkouts), a refund only when
+  its charge is a marketplace payment, and every Connect transfer is marketplace money. Other lines
+  are counted as `unattributed`; payouts to the platform bank, fees, disputes and transfer
+  reversals are counted in `notReconciled` by type. Neither is reported as an exception.
+- A provider without a statement API (ArifPay, the manual payout rail) is reported
+  `STATEMENT_NOT_SUPPORTED`, an adapter without credentials `PROVIDER_NOT_CONFIGURED`, a provider
+  error `FAILED` (with a FAILED run row). None of these fails the request; the internal run is
+  committed before the provider is called, and no transaction is held open across provider calls.
 
 ## 6. APIs
 
@@ -418,7 +444,7 @@ Every admin mutation writes `audit_logs`.
 | Stripe Connect adapter | Pre-existing; updated call sites. **Not exercised against Stripe test mode in this change.** |
 | Payout rails other than Connect transfers (Flutterwave, Chapa, Paystack, Global Payouts, M-Pesa) | **Not implemented.** The `PayoutRailAdapter` port exists with no implementations; payouts become BLOCKED |
 | Local payment collection adapters (Chapa, Flutterwave, Paystack, Pesapal) | **Not implemented**; their capabilities are not enabled |
-| Provider-statement reconciliation | Not implemented (internal ledger reconciliation is) |
+| Provider-statement reconciliation | Implemented for Stripe balance transactions (V111); integration-tested with a statement double and unit-tested against a local Stripe stub, **not against Stripe test mode**. ArifPay and the manual rail report `STATEMENT_NOT_SUPPORTED` |
 | FX conversion | Not implemented |
 | Next.js admin UI | Not implemented: the APIs exist, but `diasporum-web` has no admin application |
 | Shop ↔ community targeting | Implemented: seller `communities` endpoints, shop detail, `communityId` search filter |

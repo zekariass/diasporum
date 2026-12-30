@@ -663,10 +663,25 @@ class ShopArifPayIntegrationTest {
         assertLedgerBalanced();
 
         Map<String, Object> run = finance.reconcile(admin, Instant.now().minus(3, ChronoUnit.DAYS),
-                Instant.now().plus(1, ChronoUnit.MINUTES));
+                Instant.now().plus(1, ChronoUnit.MINUTES), false);
         assertEquals("MATCHED", jdbc.queryForObject("SELECT status FROM payment_reconciliation_items WHERE run_id=? "
                 + "AND item_type='REFUND'", String.class, run.get("runId")));
         assertEquals(0, STRIPE_CALLS.get());
+
+        // With provider statements: ArifPay has no statement API and says so; the configured Stripe
+        // account is only read (one balance-transactions page, which this stub refuses), and neither
+        // fails the run.
+        Map<String, Object> withStatements = finance.reconcile(admin, Instant.now().minus(3, ChronoUnit.DAYS),
+                Instant.now().plus(1, ChronoUnit.MINUTES));
+        @SuppressWarnings("unchecked")
+        var statements = (List<Map<String, Object>>) withStatements.get("providerStatements");
+        assertEquals("STATEMENT_NOT_SUPPORTED", statements.stream().filter(s -> "ARIFPAY".equals(s.get("providerKey")))
+                .findFirst().orElseThrow().get("status"));
+        assertEquals("FAILED", statements.stream().filter(s -> "STRIPE".equals(s.get("providerKey")))
+                .findFirst().orElseThrow().get("status"));
+        assertEquals(1, STRIPE_CALLS.get());
+        assertEquals("MATCHED", jdbc.queryForObject("SELECT status FROM payment_reconciliation_items WHERE run_id=? "
+                + "AND item_type='REFUND'", String.class, withStatements.get("runId")));
     }
 
     @Test

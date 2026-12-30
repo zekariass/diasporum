@@ -540,10 +540,19 @@ class CountryBillingIntegrationTest {
                 + " WHERE user_id=?", Integer.class, buyer));
 
         // An unimplemented provider is refused even when configured as enabled.
+        admin.upsertCapability(adminUser, "CHAPA", ethiopia, true, true, false, true, false,
+                List.of("ETB"), List.of("CARD"), null);
+        paymentsAdmin.updateProvider(adminUser, "CHAPA", true, null, null);
+        assertEquals("PAYMENT_PROVIDER_NOT_IMPLEMENTED",
+                assertThrows(ResponseStatusException.class, () -> checkout.checkout(buyer,
+                        new CheckoutRequest(null, null, priceId, "PREPAID", null, null, null,
+                                "CHAPA", "CARD", "idem-chapa"))).getReason());
+
+        // An implemented provider without its credentials (no Stripe keys here) fails closed too.
         admin.upsertCapability(adminUser, "STRIPE", ethiopia, true, true, false, true, false,
                 List.of("ETB"), List.of("CARD"), null);
         paymentsAdmin.updateProvider(adminUser, "STRIPE", true, null, null);
-        assertEquals("PAYMENT_PROVIDER_NOT_IMPLEMENTED",
+        assertEquals("PAYMENT_PROVIDER_NOT_CONFIGURED",
                 assertThrows(ResponseStatusException.class, () -> checkout.checkout(buyer,
                         new CheckoutRequest(null, null, priceId, "PREPAID", null, null, null,
                                 "STRIPE", "CARD", "idem-stripe"))).getReason());

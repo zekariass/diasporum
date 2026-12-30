@@ -126,6 +126,12 @@ class ShopPaymentLifecycleIntegrationTest {
             return new OtherPaymentProvider();
         }
 
+        /** The TESTPAY provider's statement; available only while a test switches it on. */
+        @Bean
+        FakeStatementAdapter fakeStatementAdapter() {
+            return new FakeStatementAdapter();
+        }
+
         @Bean
         RecordingTaxProvider recordingTaxProvider() {
             return new RecordingTaxProvider();
@@ -145,6 +151,7 @@ class ShopPaymentLifecycleIntegrationTest {
     }
 
     @Autowired FakeShippoProvider fakeShippo;
+    @Autowired FakeStatementAdapter statementAdapter;
     @Autowired OtherPaymentProvider otherProvider;
     @Autowired ShopSupport shopSupport;
     @Autowired PlatformTransactionManager transactionManager;
@@ -242,6 +249,7 @@ class ShopPaymentLifecycleIntegrationTest {
     @BeforeEach
     void setup() {
         provider.reset();
+        statementAdapter.reset();
         taxProvider.reset();
         jdbc.execute("TRUNCATE tax_transaction_reversals, payment_reconciliation_items,payment_reconciliation_runs,marketplace_payout_attempts,"
                 + "marketplace_payout_items,marketplace_payouts,payee_payout_account_events,payee_payout_accounts,"
@@ -1151,6 +1159,139 @@ class ShopPaymentLifecycleIntegrationTest {
         assertEquals(3L, ((Number) result.get("items")).longValue());
         assertEquals(0L, ((Number) result.get("exceptions")).longValue());
         assertEquals(0, balance("SELLER.PAYABLE") + balance("SELLER.PENDING") + balance("SELLER.RESERVED"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> statementOf(Map<String, Object> result, String providerKey) {
+        return ((List<Map<String, Object>>) result.get("providerStatements")).stream()
+                .filter(s -> providerKey.equals(s.get("providerKey"))).findFirst().orElseThrow();
+    }
+
+    private String itemStatus(UUID runId, String providerReference) {
+        return jdbc.queryForObject("SELECT status FROM payment_reconciliation_items WHERE run_id=? AND provider_reference=?",
+                String.class, runId, providerReference);
+    }
+
+    @Test
+    void providerStatementReconciliationReportsMissingAndDifferingMovements() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID so = sellerOrder(orderId);
+        lifecycle.refundSellerOrder(so, 500, "GOODWILL", null, "stmt:1");
+        lifecycle.releaseSellerOrder(so);
+        lifecycle.processPendingTransfers();
+        UUID unbooked = placeOrder(1); // paid here, absent from the provider's statement
+        pay(unbooked);
+
+        var charge = jdbc.queryForMap("SELECT id,provider_charge_id,provider_payment_intent_id,amount_minor "
+                + "FROM marketplace_payments WHERE order_id=?", orderId);
+        var refund = jdbc.queryForMap("SELECT r.provider_refund_id,r.amount_minor FROM marketplace_refunds r "
+                + "JOIN marketplace_payments mp ON mp.id=r.payment_id WHERE mp.order_id=?", orderId);
+        var transfer = jdbc.queryForMap("SELECT provider_transfer_id,transfer_amount_minor FROM seller_transfers "
+                + "WHERE seller_order_id=?", so);
+        String chargeId = (String) charge.get("provider_charge_id");
+        Instant now = Instant.now();
+        statementAdapter.lines.addAll(List.of(
+                FakeStatementAdapter.line("txn_charge", "PAYMENT", chargeId, (Long) charge.get("amount_minor"), "USD",
+                        now.minusSeconds(30), chargeId, (String) charge.get("provider_payment_intent_id"), true),
+                // The provider refunded 100 less than recorded.
+                FakeStatementAdapter.line("txn_refund", "REFUND", (String) refund.get("provider_refund_id"),
+                        -((Long) refund.get("amount_minor") - 100), "USD", now.minusSeconds(20), chargeId, null, false),
+                // Same transfer, other currency.
+                FakeStatementAdapter.line("txn_transfer", "TRANSFER", (String) transfer.get("provider_transfer_id"),
+                        -(Long) transfer.get("transfer_amount_minor"), "EUR", now.minusSeconds(10), null, null, true),
+                // Marketplace money Diasporum has no record of.
+                FakeStatementAdapter.line("txn_unknown", "PAYMENT", "ch_unknown", 7000, "USD", now.minusSeconds(5),
+                        "ch_unknown", "pi_unknown", true),
+                // A ticket charge on a shared account and the platform's own bank payout: not shop records.
+                FakeStatementAdapter.line("txn_ticket", "PAYMENT", "ch_ticket", 2000, "USD", now.minusSeconds(5),
+                        "ch_ticket", null, false),
+                FakeStatementAdapter.line("txn_payout", "PAYOUT", "po_1", -9000, "USD", now.minusSeconds(5), null,
+                        null, false),
+                // Outside the window, matched to nothing: not reported.
+                FakeStatementAdapter.line("txn_old", "PAYMENT", "ch_old", 100, "USD", now.minusSeconds(3 * 3600),
+                        "ch_old", null, true)));
+        statementAdapter.enabled = true;
+
+        UUID adminUser = admin();
+        Instant from = now.minusSeconds(3600);
+        Map<String, Object> result = finance.reconcile(adminUser, from, now.plusSeconds(60));
+        // The internal run and its keys are unchanged.
+        assertEquals(4L, ((Number) result.get("items")).longValue());
+        assertEquals(0L, ((Number) result.get("exceptions")).longValue());
+        assertNotNull(result.get("runId"));
+
+        Map<String, Object> stmt = statementOf(result, KEY);
+        assertEquals("COMPLETED", stmt.get("status"));
+        assertEquals(1, stmt.get("matched"));
+        assertEquals(1, stmt.get("amountMismatches"));
+        assertEquals(1, stmt.get("currencyMismatches"));
+        assertEquals(1, stmt.get("missingInRecords"));
+        assertEquals(1, stmt.get("missingAtProvider"));
+        assertEquals(1, stmt.get("unattributed"));
+        assertEquals(Map.of("PAYOUT", 1), stmt.get("notReconciled"));
+        assertEquals(6, stmt.get("statementLines"));
+        // Statement lines were read with a grace margin around the window.
+        assertTrue(statementAdapter.windows.getFirst()[0].isBefore(from));
+
+        UUID runId = (UUID) stmt.get("runId");
+        assertEquals("PROVIDER_STATEMENT", jdbc.queryForObject("SELECT scope FROM payment_reconciliation_runs WHERE id=?",
+                String.class, runId));
+        assertEquals("MATCHED", itemStatus(runId, chargeId));
+        assertEquals("AMOUNT_MISMATCH", itemStatus(runId, (String) refund.get("provider_refund_id")));
+        assertEquals("CURRENCY_MISMATCH", itemStatus(runId, (String) transfer.get("provider_transfer_id")));
+        assertEquals("MISSING_IN_RECORDS", itemStatus(runId, "ch_unknown"));
+        assertEquals("txn_unknown", jdbc.queryForObject("SELECT provider_transaction_id FROM payment_reconciliation_items "
+                + "WHERE run_id=? AND provider_reference='ch_unknown'", String.class, runId));
+        assertEquals("MISSING_AT_PROVIDER", jdbc.queryForObject("SELECT i.status FROM payment_reconciliation_items i "
+                + "JOIN marketplace_payments mp ON mp.id=i.reference_id WHERE i.run_id=? AND mp.order_id=?",
+                String.class, runId, unbooked));
+        // Exceptions are listed and resolvable like internal ones.
+        assertEquals(4, finance.reconciliationItems(adminUser, runId, true).size());
+
+        // The Stripe adapter is installed but has no key here: reported, not failed.
+        assertEquals("PROVIDER_NOT_CONFIGURED", statementOf(result, "STRIPE").get("status"));
+
+        // Opting out keeps the original response.
+        assertFalse(finance.reconcile(adminUser, from, now.plusSeconds(60), false).containsKey("providerStatements"));
+    }
+
+    @Test
+    void providerStatementOutagesAndProvidersWithoutStatementsNeverFailTheRun() {
+        UUID orderId = placeOrder(1);
+        pay(orderId);
+        UUID adminUser = admin();
+        Instant now = Instant.now();
+
+        // A provider error: the statement run is FAILED, the internal run still completes.
+        statementAdapter.enabled = true;
+        statementAdapter.failing = true;
+        Map<String, Object> result = finance.reconcile(adminUser, now.minusSeconds(3600), now.plusSeconds(60));
+        assertEquals(1L, ((Number) result.get("items")).longValue());
+        Map<String, Object> failed = statementOf(result, KEY);
+        assertEquals("FAILED", failed.get("status"));
+        assertEquals("PROVIDER_STATEMENT_UNAVAILABLE", failed.get("error"));
+        assertEquals("FAILED", jdbc.queryForObject("SELECT status FROM payment_reconciliation_runs WHERE id=?",
+                String.class, failed.get("runId")));
+        assertEquals("COMPLETED", jdbc.queryForObject("SELECT status FROM payment_reconciliation_runs WHERE id=?",
+                String.class, result.get("runId")));
+
+        // A cut-short statement never claims records are missing at the provider.
+        statementAdapter.failing = false;
+        statementAdapter.complete = false;
+        Map<String, Object> partial = statementOf(finance.reconcile(adminUser, now.minusSeconds(3600),
+                now.plusSeconds(60)), KEY);
+        assertEquals(false, partial.get("statementComplete"));
+        assertEquals(0, partial.get("missingAtProvider"));
+        assertEquals(1, partial.get("notCheckedIncompleteStatement"));
+
+        // A provider with money in the window but no statement adapter (e.g. ArifPay, manual rail).
+        statementAdapter.enabled = false;
+        var noAdapters = new com.diasporum.backend.shopmarketplace.internal.application
+                .ProviderStatementReconciliationService(shopSupport, transactionManager, List.of(),
+                java.time.Duration.ofHours(24));
+        var entries = noAdapters.reconcile(adminUser, now.minusSeconds(3600), now.plusSeconds(60));
+        assertEquals(List.of(Map.of("providerKey", KEY, "status", "STATEMENT_NOT_SUPPORTED")), entries);
     }
 
     // ------------------------------------------------------------------ delivery, returns, moderation, reports
