@@ -24,7 +24,6 @@ import { formatEventDate } from "@/features/events/utils/event-time";
 import { ComposerBar } from "@/features/feed/components/composer-bar";
 import { PostItem } from "@/features/feed/components/post-item";
 import { PremiumPostingBanner, useLacksPremium } from "@/features/feed/components/premium-posting-banner";
-import { createExploreApi } from "@/features/feed/services/explore-api";
 import type { FeedItem, ProfileSummary } from "@/features/feed/types/feed-types";
 import { openPostDetail } from "@/features/feed/utils/post-detail-seed";
 import { ActionSheet } from "@/shared/components/social/action-sheet";
@@ -36,6 +35,7 @@ import { JoinedSheet } from "../components/joined-sheet";
 import { useCommunityOverviews } from "../hooks/use-community-overviews";
 import { postingRule } from "../utils/posting-rule";
 import { sharesCountry } from "../utils/shared-country";
+import { useCommunityMembers } from "../hooks/use-community-members";
 import { useCommunityPosts } from "../hooks/use-community-posts";
 import { createCommunityApi } from "../services/community-api";
 import { membersLabel, routeLabel, summaryLine } from "../utils/community-format";
@@ -87,7 +87,7 @@ export default function CommunityScreen() {
 
   const posts = useCommunityPosts(id, joined);
   const [events, setEvents] = useState<EventItem[] | null>(null);
-  const [members, setMembers] = useState<ProfileSummary[] | null>(null);
+  const members = useCommunityMembers(id, joined && tab === "MEMBERS" && !membersClosed);
 
   useEffect(() => {
     if (!joined) return;
@@ -98,16 +98,10 @@ export default function CommunityScreen() {
         .then((p) => !cancelled && setEvents(p.items))
         .catch(() => !cancelled && setEvents([]));
     }
-    if (tab === "MEMBERS" && members == null && !membersClosed) {
-      createExploreApi(apiClient)
-        .communityMembers(id)
-        .then((p) => !cancelled && setMembers(p.items))
-        .catch(() => !cancelled && setMembers([]));
-    }
     return () => {
       cancelled = true;
     };
-  }, [apiClient, id, joined, tab, events, members, membersClosed]);
+  }, [apiClient, id, joined, tab, events]);
 
   const run = useCallback(
     async (work: () => Promise<unknown>, failure: string) => {
@@ -166,7 +160,7 @@ export default function CommunityScreen() {
       : tab === "EVENTS"
         ? (events ?? []).map(({ event }) => ({ kind: "event", key: event.id, event }))
         : tab === "MEMBERS"
-          ? (members ?? []).map((member) => ({ kind: "member", key: member.id, member }))
+          ? members.items.map((member) => ({ kind: "member", key: member.id, member }))
           : [];
 
   const button = (label: string, icon: "checkmark" | "paper-plane-outline" | null, onPress: () => void, primary = false) => (
@@ -281,7 +275,7 @@ export default function CommunityScreen() {
   );
 
   const loading =
-    joined && ((tab === "POSTS" && posts.loading) || (tab === "EVENTS" && events == null) || (tab === "MEMBERS" && members == null && !membersClosed));
+    joined && ((tab === "POSTS" && posts.loading) || (tab === "EVENTS" && events == null) || (tab === "MEMBERS" && !membersClosed && members.loading));
   const emptyText = !joined
     ? "Join this community to see its posts, events and members."
     : tab === "POSTS"
@@ -290,7 +284,7 @@ export default function CommunityScreen() {
         ? "No upcoming events."
         : membersClosed
           ? "The member list is open only in communities that share your origin or residence country."
-          : "No members to show.";
+          : (members.error ?? "No members to show.");
 
   return (
     <ThemedView style={styles.root}>
@@ -313,11 +307,25 @@ export default function CommunityScreen() {
         </View>
 
         <FlatList
+          testID="community-list"
           data={rows}
           keyExtractor={(r) => r.key}
           ListHeaderComponent={header}
-          onEndReached={tab === "POSTS" ? posts.loadMore : undefined}
+          onEndReached={
+            tab === "POSTS" ? posts.loadMore : tab === "MEMBERS" && members.items.length > 0 ? members.loadMore : undefined
+          }
           contentContainerStyle={styles.list}
+          ListFooterComponent={
+            !joined || tab !== "MEMBERS" ? undefined : members.error ? (
+              <Pressable onPress={members.loadMore} accessibilityRole="button" style={styles.footer}>
+                <ThemedText style={TextStyles.labelSmall} themeColor="textBrand">
+                  {members.items.length ? "Couldn't load more. Try again" : "Try again"}
+                </ThemedText>
+              </Pressable>
+            ) : members.items.length && members.loading ? (
+              <ActivityIndicator style={styles.footer} color={theme.textSecondary} />
+            ) : undefined
+          }
           ListEmptyComponent={
             tab === "ABOUT" ? undefined : loading ? (
               <ActivityIndicator style={styles.empty} color={theme.textSecondary} />
@@ -450,6 +458,7 @@ const styles = StyleSheet.create({
   banner: { paddingTop: Space.md },
   about: { gap: Space.sm, padding: Space.lg },
   empty: { textAlign: "center", padding: Space.xl },
+  footer: { alignSelf: "center", padding: Space.lg },
   event: {
     flexDirection: "row",
     alignItems: "center",

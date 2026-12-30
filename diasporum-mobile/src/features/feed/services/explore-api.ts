@@ -6,8 +6,6 @@ import type { ProfileSummary, CommunitySummary } from '../types/feed-types';
 export function createExploreApi(client: ApiClient) {
   return {
     // People
-    communityMembers: (communityId: string) =>
-      client.get<{ items: ProfileSummary[] }>(`/api/v1/communities/${communityId}/members?size=50`, { authenticated: true }),
     following: () =>
       client.get<{ items: ProfileSummary[] }>('/api/v1/social/following?size=50', { authenticated: true }),
     follow: (targetId: string) =>
