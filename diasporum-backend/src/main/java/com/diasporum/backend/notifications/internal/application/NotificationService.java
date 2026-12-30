@@ -8,7 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Durable notification writer; existing outbox work handles delivery. */
+/** Durable notification writer; the PUSH outbox work its insert trigger enqueues drives push delivery. */
 @Service
 public class NotificationService implements NotificationsApi {
 
@@ -17,9 +17,11 @@ public class NotificationService implements NotificationsApi {
     private static final int MAX_BODY = 1500;
 
     private final JdbcTemplate jdbc;
+    private final DeviceTokenService devices;
 
-    public NotificationService(JdbcTemplate jdbc) {
+    public NotificationService(JdbcTemplate jdbc, DeviceTokenService devices) {
         this.jdbc = jdbc;
+        this.devices = devices;
     }
 
     @Override
@@ -87,8 +89,10 @@ public class NotificationService implements NotificationsApi {
 
     /**
      * Single insert path. A per-type in-app opt-out suppresses the row (and
-     * therefore its push work, which the insert trigger enqueues); an actor
-     * blocked with the recipient in either direction never produces one.
+     * therefore its push work, which the insert trigger enqueues into
+     * {@code outbox_events} with destination PUSH; {@link PushDispatcher} fans
+     * it out to devices); an actor blocked with the recipient in either
+     * direction never produces one.
      */
     private void insert(UUID actorUserId, UUID recipientUserId, String type, String title,
             String body, String targetType, UUID targetId, String dedupeKey) {
@@ -122,6 +126,12 @@ public class NotificationService implements NotificationsApi {
         jdbc.update("UPDATE notifications SET is_read=true, read_at=now()"
                 + " WHERE recipient_user_id=? AND target_type=? AND target_id=?"
                 + " AND NOT is_read", recipientUserId, targetType, targetId);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRED)
+    public void deactivateAllDevices(UUID userId) {
+        devices.deactivateAll(userId);
     }
 
     /**

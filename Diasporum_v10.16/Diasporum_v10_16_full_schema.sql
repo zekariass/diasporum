@@ -18166,6 +18166,13 @@ CREATE INDEX ix_device_tokens_active_provider ON public.device_tokens USING btre
 
 
 --
+-- Name: ix_device_tokens_invalidated; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_device_tokens_invalidated ON public.device_tokens USING btree (invalidated_at) WHERE (NOT is_active);
+
+
+--
 -- Name: ix_device_tokens_user; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -19454,6 +19461,13 @@ CREATE INDEX ix_moderation_queue_pending ON public.moderation_queue USING btree 
 
 
 --
+-- Name: ix_notification_deliveries_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_notification_deliveries_created ON public.notification_deliveries USING btree (created_at);
+
+
+--
 -- Name: ix_notification_deliveries_due; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -19465,6 +19479,20 @@ CREATE INDEX ix_notification_deliveries_due ON public.notification_deliveries US
 --
 
 CREATE INDEX ix_notification_deliveries_receipt ON public.notification_deliveries USING btree (provider, provider_receipt_id) WHERE (provider_receipt_id IS NOT NULL);
+
+
+--
+-- Name: ix_notification_deliveries_receipt_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_notification_deliveries_receipt_due ON public.notification_deliveries USING btree (sent_at) WHERE ((status = 'SENT'::text) AND (receipt_checked_at IS NULL));
+
+
+--
+-- Name: ix_notification_deliveries_sending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_notification_deliveries_sending ON public.notification_deliveries USING btree (last_attempt_at) WHERE (status = 'SENDING'::text);
 
 
 --
@@ -19577,6 +19605,13 @@ CREATE INDEX ix_organiser_payout_verified_by ON public.event_organiser_payout_ac
 --
 
 CREATE INDEX ix_outbox_due ON public.outbox_events USING btree (available_at, created_at) WHERE (published_at IS NULL);
+
+
+--
+-- Name: ix_outbox_push_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_outbox_push_created ON public.outbox_events USING btree (created_at) WHERE (destination = 'PUSH'::public.outbox_destination);
 
 
 --
