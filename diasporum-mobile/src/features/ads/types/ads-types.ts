@@ -65,6 +65,12 @@ export interface AdSlot {
 
 export interface AdServeResponse {
   items: AdSlot[];
+  /**
+   * Present when some of the requested slots that members' ads left empty may
+   * show an ad network's ad (the server's ADS_NETWORK_FILL switch; never for
+   * subscribers, feed only).
+   */
+  networkFill?: { provider: string; slots: number } | null;
 }
 
 export interface DeliveryRef {

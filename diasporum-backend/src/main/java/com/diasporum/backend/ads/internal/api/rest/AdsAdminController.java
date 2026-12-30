@@ -1,5 +1,6 @@
 package com.diasporum.backend.ads.internal.api.rest;
 
+import com.diasporum.backend.ads.internal.application.AdNetworkFillService;
 import com.diasporum.backend.ads.internal.application.AdRateCardService;
 import com.diasporum.backend.ads.internal.application.AdReviewService;
 import com.diasporum.backend.ads.internal.domain.AdModels.CampaignView;
@@ -29,10 +30,28 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdsAdminController {
     private final AdReviewService review;
     private final AdRateCardService rateCards;
+    private final AdNetworkFillService networkFill;
 
-    public AdsAdminController(AdReviewService review, AdRateCardService rateCards) {
+    public AdsAdminController(AdReviewService review, AdRateCardService rateCards,
+            AdNetworkFillService networkFill) {
         this.review = review;
         this.rateCards = rateCards;
+        this.networkFill = networkFill;
+    }
+
+    public record NetworkFillRequest(boolean enabled) {
+    }
+
+    /** Whether empty feed ad slots may show Google ads (global switch, off by default). */
+    @GetMapping("/network-fill")
+    public AdNetworkFillService.Setting networkFill(@AuthenticationPrincipal DiasporumUserPrincipal p) {
+        return networkFill.setting(p.userId());
+    }
+
+    @PutMapping("/network-fill")
+    public AdNetworkFillService.Setting setNetworkFill(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @RequestBody NetworkFillRequest body) {
+        return networkFill.set(p.userId(), body.enabled());
     }
 
     public record ReasonRequest(String reason) {

@@ -5,6 +5,10 @@
  * Ads are best-effort: any failure leaves the list empty and never surfaces an
  * error to the surrounding screen. Impressions are reported once per slot per
  * load; the backend still enforces frequency caps and ignores forged refs.
+ *
+ * `networkSlots` is how many further slots the server lets the app fill with a
+ * Google ad (0 unless its ADS_NETWORK_FILL switch is on, and always 0 without
+ * an AdMob ad unit for this build).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -14,8 +18,18 @@ import { router } from "expo-router";
 import { useSession } from "@/core/session/session-provider";
 import { createAdsApi } from "../services/ads-api";
 import { adDestination } from "../utils/ad-destination";
+import { nativeAdUnitId } from "../network/admob-units";
 import { adKey } from "../utils/sponsored-rows";
-import type { AdPlacementCode, AdSlot } from "../types/ads-types";
+import type { AdPlacementCode, AdServeResponse, AdSlot } from "../types/ads-types";
+
+const MAX_NETWORK_SLOTS = 5;
+
+/** Google slots the server allows, for a provider this app can show. */
+function networkSlotsOf(res: AdServeResponse | null | undefined): number {
+  const fill = res?.networkFill;
+  if (!fill || fill.provider !== "ADMOB" || typeof fill.slots !== "number") return 0;
+  return Math.max(0, Math.min(MAX_NETWORK_SLOTS, Math.floor(fill.slots)));
+}
 
 interface Options {
   /** Number of slots to request (backend clamps to 1..5). */
@@ -34,6 +48,7 @@ export function useSponsoredSlots(
   const { apiClient } = useSession();
   const api = useMemo(() => createAdsApi(apiClient), [apiClient]);
   const [slots, setSlots] = useState<AdSlot[]>([]);
+  const [network, setNetwork] = useState<{ communityId: string; slots: number } | null>(null);
   const reported = useRef(new Set<string>());
 
   useEffect(() => {
@@ -45,10 +60,14 @@ export function useSponsoredSlots(
     Promise.resolve()
       .then(() => api.serve(placement, communityId, limit))
       .then((res) => {
-        if (!cancelled) setSlots(Array.isArray(res?.items) ? res.items : []);
+        if (cancelled) return;
+        setSlots(Array.isArray(res?.items) ? res.items : []);
+        setNetwork({ communityId, slots: networkSlotsOf(res) });
       })
       .catch(() => {
-        if (!cancelled) setSlots([]);
+        if (cancelled) return;
+        setSlots([]);
+        setNetwork(null);
       });
     return () => {
       cancelled = true;
@@ -94,5 +113,10 @@ export function useSponsoredSlots(
     [enabled, communityId, slots],
   );
 
-  return { slots: visible, reportImpression, open };
+  const networkSlots =
+    enabled && communityId && network?.communityId === communityId && nativeAdUnitId()
+      ? network.slots
+      : 0;
+
+  return { slots: visible, networkSlots, reportImpression, open };
 }

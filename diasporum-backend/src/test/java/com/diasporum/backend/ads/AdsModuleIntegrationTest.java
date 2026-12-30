@@ -9,11 +9,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.diasporum.backend.ads.internal.application.AdCampaignService;
 import com.diasporum.backend.ads.internal.application.AdDeliveryService;
+import com.diasporum.backend.ads.internal.application.AdNetworkFillService;
 import com.diasporum.backend.ads.internal.application.AdRateCardService;
 import com.diasporum.backend.ads.internal.application.AdReviewService;
 import com.diasporum.backend.ads.internal.application.AdsJobs;
@@ -71,6 +73,7 @@ class AdsModuleIntegrationTest {
     @Autowired AdCampaignService ads;
     @Autowired AdReviewService review;
     @Autowired AdDeliveryService delivery;
+    @Autowired AdNetworkFillService networkFill;
     @Autowired AdRateCardService rateCards;
     @Autowired AdsJobs jobs;
     @Autowired CommunityService communities;
@@ -101,6 +104,7 @@ class AdsModuleIntegrationTest {
             }
             // Country-specific rate rows are test fixtures; the seeded global defaults stay.
             jdbc.update("DELETE FROM ad_rate_cards WHERE country_id IS NOT NULL");
+            jdbc.update("DELETE FROM feature_flags WHERE flag_key='ADS_NETWORK_FILL'");
         });
         et = country("Ethiopia", "ET", "ETH");
         er = country("Eritrea", "ER", "ERI");
@@ -666,5 +670,88 @@ class AdsModuleIntegrationTest {
                         .content("{\"countryId\":\"" + gb + "\",\"chargeModel\":\"CPC\",\"rateMinor\":25,"
                                 + "\"currencyCode\":\"GBP\"}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.chargeModel").value("CPC"));
+    }
+
+    // ------------------------------------------------------------------ ad network fill
+
+    private int networkSlots(UUID viewer, UUID communityId, String placement, int limit) {
+        jdbc.update("UPDATE ad_serves SET served_at=served_at - interval '31 minutes'");
+        return delivery.serve(viewer, placement, communityId, limit).networkSlots();
+    }
+
+    @Test
+    void networkAdsFillOnlyWhatMembersAdsLeaveAndOnlyOnceSwitchedOn() {
+        assertEquals(0, networkSlots(viewerEtGb, etGb, "FEED_NATIVE", 3), "off by default");
+        assertFalse(networkFill.setting(admin).enabled());
+        int audited = fillAudits();
+
+        assertTrue(networkFill.set(admin, true).enabled());
+        assertEquals(3, networkSlots(viewerEtGb, etGb, "FEED_NATIVE", 3), "no members' ads: all slots");
+
+        live(campaign("CPM", 100_000, null, null, List.of(include("COMMUNITY", etGb))),
+                dedicated("Members first"), 50_000);
+        AdDeliveryService.Serve serve = delivery.serve(viewerEtGb, "FEED_NATIVE", etGb, 3);
+        assertEquals(1, serve.items().size());
+        assertEquals(2, serve.networkSlots(), "the member's ad keeps its slot");
+        assertEquals(0, networkSlots(viewerEtGb, etGb, "FEED_NATIVE", 1), "nothing left over");
+
+        assertEquals(0, networkSlots(viewerEtGb, etGb, "MARKETPLACE_NATIVE", 3), "feed only");
+        assertEquals(0, networkSlots(viewerEtUs, erGb, "FEED_NATIVE", 3), "not for a community the viewer can't see");
+
+        networkFill.set(admin, false);
+        assertEquals(0, networkSlots(viewerEtGb, etGb, "FEED_NATIVE", 3), "off again for everyone");
+        assertEquals(audited + 2, fillAudits(), "each change is audited");
+    }
+
+    private int fillAudits() {
+        return jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE action_key='ADS_NETWORK_FILL_UPDATED'",
+                Integer.class);
+    }
+
+    @Test
+    void networkAdsSkipSubscribersAndHonourCountryAndCommunitySwitches() {
+        networkFill.set(admin, true);
+        UUID premium = member("ads-premium-viewer", et, gb, etGb);
+        jdbc.update("DELETE FROM billing_subscriptions WHERE user_id=?", premium);
+        assertEquals(3, networkSlots(premium, etGb, "FEED_NATIVE", 3));
+        jdbc.update("INSERT INTO billing_subscriptions(plan_id,user_id,status,current_period_start,current_period_end)"
+                + " SELECT id,?,'ACTIVE',now(),now() + interval '30 days' FROM billing_plans WHERE plan_key='SILVER'",
+                premium);
+        assertEquals(0, networkSlots(premium, etGb, "FEED_NATIVE", 3), "subscribers never see network ads");
+
+        // A country row overrides the global one, and a community row overrides both.
+        jdbc.update("INSERT INTO feature_flags(flag_key,country_id,is_enabled) VALUES('ADS_NETWORK_FILL',?,false)", gb);
+        assertEquals(0, networkSlots(viewerEtGb, etGb, "FEED_NATIVE", 3));
+        assertEquals(3, networkSlots(viewerEtUs, etUs, "FEED_NATIVE", 3));
+        jdbc.update("INSERT INTO feature_flags(flag_key,community_id,is_enabled) VALUES('ADS_NETWORK_FILL',?,true)", etGb);
+        assertEquals(3, networkSlots(viewerEtGb, etGb, "FEED_NATIVE", 3));
+        assertEquals(0, networkSlots(viewerErGb, erGb, "FEED_NATIVE", 3));
+    }
+
+    @Test
+    void theServeEndpointAddsNetworkFillOnlyWhenThereIsAny() throws Exception {
+        mvc.perform(get("/api/v1/ads/serve").param("placement", "FEED_NATIVE").param("communityId", etGb.toString())
+                        .param("limit", "3").with(asUser(viewerEtGb)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isArray())
+                .andExpect(jsonPath("$.networkFill").doesNotExist());
+
+        mvc.perform(put("/api/v1/admin/ads/network-fill").contentType("application/json")
+                        .content("{\"enabled\":true}").with(asUser(stranger)))
+                .andExpect(status().isForbidden());
+        mvc.perform(put("/api/v1/admin/ads/network-fill").contentType("application/json")
+                        .content("{\"enabled\":true}").with(asUser(admin)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(true));
+        mvc.perform(get("/api/v1/admin/ads/network-fill").with(asUser(admin)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(true));
+
+        mvc.perform(get("/api/v1/ads/serve").param("placement", "FEED_NATIVE").param("communityId", etGb.toString())
+                        .param("limit", "3").with(asUser(viewerEtGb)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.networkFill.provider").value("ADMOB"))
+                .andExpect(jsonPath("$.networkFill.slots").value(3));
     }
 }

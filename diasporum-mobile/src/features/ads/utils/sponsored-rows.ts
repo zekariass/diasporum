@@ -10,9 +10,9 @@
 
 import type { AdSlot } from "../types/ads-types";
 
-export type SponsoredRow<T> =
-  | { kind: "content"; key: string; item: T }
-  | { kind: "ad"; key: string; slot: AdSlot };
+export type ContentRow<T> = { kind: "content"; key: string; item: T };
+
+export type SponsoredRow<T> = ContentRow<T> | { kind: "ad"; key: string; slot: AdSlot };
 
 export interface InterleaveOptions {
   firstAfter?: number;
@@ -33,9 +33,23 @@ export function interleaveSponsored<T>(
   items: readonly T[],
   ads: readonly AdSlot[],
   keyOf: (item: T) => string,
-  { firstAfter = DEFAULT_FIRST_AFTER, every = DEFAULT_EVERY }: InterleaveOptions = {},
+  options: InterleaveOptions = {},
 ): SponsoredRow<T>[] {
-  const rows: SponsoredRow<T>[] = [];
+  return interleaveAds(items, ads, keyOf, (slot) => ({ kind: "ad", key: adKey(slot), slot }), options);
+}
+
+/**
+ * The same placement for any kind of ad row, e.g. members' ads followed by
+ * Google ads in the feed: `ads` fill the slots in order.
+ */
+export function interleaveAds<T, A, R>(
+  items: readonly T[],
+  ads: readonly A[],
+  keyOf: (item: T) => string,
+  adRow: (ad: A) => R,
+  { firstAfter = DEFAULT_FIRST_AFTER, every = DEFAULT_EVERY }: InterleaveOptions = {},
+): (ContentRow<T> | R)[] {
+  const rows: (ContentRow<T> | R)[] = [];
   const step = Math.max(1, every);
   const first = Math.max(1, firstAfter);
   let next = first;
@@ -45,13 +59,12 @@ export function interleaveSponsored<T>(
     const placed = i + 1;
     // Only insert when more content follows, so an ad never ends the list.
     if (placed === next && adIndex < ads.length && placed < items.length) {
-      const slot = ads[adIndex++];
-      rows.push({ kind: "ad", key: adKey(slot), slot });
+      rows.push(adRow(ads[adIndex++]));
       next += step;
     }
   });
   if (items.length > 0 && items.length <= first && ads.length > 0) {
-    rows.push({ kind: "ad", key: adKey(ads[0]), slot: ads[0] });
+    rows.push(adRow(ads[0]));
   }
   return rows;
 }
