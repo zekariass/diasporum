@@ -141,7 +141,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: Spacing.two,
     paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two + Spacing.one,
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.one,
   },
   chip: {
     flexDirection: "row",

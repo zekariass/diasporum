@@ -964,7 +964,7 @@ export const PostItem = React.memo(function PostItem({
       onPress={share}
       style={({ pressed }) => [
         styles.action,
-        isPoll && styles.pollAction,
+        isPoll ? styles.pollAction : thread && styles.shareAction,
         pressed && styles.actionPressed,
       ]}
       hitSlop={8}
@@ -1336,6 +1336,8 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     flexShrink: 0,
   },
   saveAction: { marginLeft: "auto", minWidth: 0 },
+  // Lines the last icon up with the right edge of the text.
+  shareAction: { minWidth: 32, justifyContent: "flex-end" },
   pollAction: { paddingHorizontal: 8 },
   actionPressed: { opacity: 0.55 },
   count: { fontSize: 13, lineHeight: 18 },

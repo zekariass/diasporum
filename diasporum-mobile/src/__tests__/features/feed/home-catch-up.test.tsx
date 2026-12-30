@@ -80,7 +80,6 @@ jest.mock("@/features/ads/hooks/use-sponsored-slots", () => ({
 }));
 jest.mock("@/features/feed/components/feed-header", () => ({
   FeedHeader: () => null,
-  HomeClocks: () => null,
 }));
 jest.mock("@/features/feed/components/happening-now", () => ({ HappeningNow: () => null }));
 jest.mock("@/features/feed/components/feed-controls", () => ({ FeedFilterChips: () => null }));

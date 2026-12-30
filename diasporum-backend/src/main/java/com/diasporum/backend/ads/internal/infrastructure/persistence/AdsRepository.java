@@ -644,7 +644,7 @@ public class AdsRepository {
             args.add(viewer.userId());
             sql.append(" AND NOT EXISTS(SELECT 1 FROM ad_serves sv"
                     + " WHERE sv.creative_id=cr.id AND sv.viewer_user_id=?"
-                    + " AND sv.created_at > now() - interval '30 minutes')");
+                    + " AND sv.served_at > now() - interval '30 minutes')");
             args.add(viewer.userId());
         }
         sql.append(" AND (c.individual_user_id IS NULL OR NOT EXISTS(SELECT 1 FROM user_blocks b WHERE"

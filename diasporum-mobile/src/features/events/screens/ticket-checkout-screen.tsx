@@ -35,7 +35,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Crypto from "expo-crypto";
 
@@ -629,7 +629,7 @@ function Frame({
   const theme = useTheme();
   return (
     <ThemedView style={[s.root, { backgroundColor: theme.backgroundElement }]}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={s.root} edges={["top", "left", "right", "bottom"]}>
         <EventsHeader title={title} subtitle={subtitle} onBack={onBack} />
         <ScrollView

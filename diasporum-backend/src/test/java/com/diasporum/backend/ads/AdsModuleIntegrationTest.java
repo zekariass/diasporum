@@ -183,7 +183,9 @@ class AdsModuleIntegrationTest {
         return id;
     }
 
+    /** Lets the 30-minute cooldown pass first, so callers test eligibility only. */
     private List<AdsApi.AdSlot> serve(UUID viewer, UUID communityId) {
+        jdbc.update("UPDATE ad_serves SET served_at=served_at - interval '31 minutes'");
         return delivery.eligibleAds(viewer, "FEED_NATIVE", communityId, 5);
     }
 
@@ -238,6 +240,18 @@ class AdsModuleIntegrationTest {
         assertEquals("UK offer", slot.headline());
         assertEquals("Learn More", slot.callToActionLabel());
         assertEquals("ads-advertiser", slot.advertiserName());
+    }
+
+    @Test
+    void theSameAdWaitsHalfAnHourBeforeReachingAViewerAgain() {
+        live(campaign("CPM", 100_000, null, null, List.of(include("COMMUNITY", etGb))),
+                dedicated("Once in a while"), 50_000);
+        assertEquals(1, delivery.eligibleAds(viewerEtGb, "FEED_NATIVE", etGb, 5).size());
+        assertTrue(delivery.eligibleAds(viewerEtGb, "FEED_NATIVE", etGb, 5).isEmpty());
+        assertEquals(1, delivery.eligibleAds(viewer2EtGb, "FEED_NATIVE", etGb, 5).size(),
+                "the wait is per viewer");
+        jdbc.update("UPDATE ad_serves SET served_at=now() - interval '31 minutes'");
+        assertEquals(1, delivery.eligibleAds(viewerEtGb, "FEED_NATIVE", etGb, 5).size());
     }
 
     @Test

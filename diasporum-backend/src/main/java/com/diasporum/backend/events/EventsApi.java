@@ -3,6 +3,7 @@ package com.diasporum.backend.events;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -38,6 +39,9 @@ public interface EventsApi {
      * tolerate missing ids.
      */
     List<EventSummary> eventSummaries(Collection<UUID> eventIds);
+
+    /** The viewer's RSVP status per event; events without one are absent. */
+    Map<UUID, String> myRsvps(UUID viewer, Collection<UUID> eventIds);
 
     /** Feed ordering reference: event id plus its merge-sort timestamp. */
     record EventFeedRef(UUID eventId, Instant sortTimestamp) {

@@ -1,9 +1,9 @@
 /**
  * HomeFeedScreen — the Home tab, laid out as concept "02 · Home": the
- * community header (switcher, search, notifications) stays fixed; the home /
- * local clocks, "Happening now" events, the one chip row (feed scope, then
- * category) and the timeline of raised post cards scroll beneath it on the
- * warm `surface` background. Posting lives on the tab bar's Create.
+ * community header (switcher, home time, search, notifications) stays fixed;
+ * "Happening now" events, the one chip row (feed scope, then category) and the
+ * flat timeline of posts and events scroll beneath it on the warm `surface`
+ * background. Posting lives on the tab bar's Create.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -16,7 +16,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -25,7 +25,7 @@ import { useThemedStyles } from '@/hooks/use-themed-styles';
 import type { ThemeTokens } from '@/constants/theme';
 import { PostItem } from "../components/post-item";
 import { EventCard } from "../components/event-card";
-import { FeedHeader, HomeClocks } from "../components/feed-header";
+import { FeedHeader } from "../components/feed-header";
 import { PremiumPostingBanner } from "../components/premium-posting-banner";
 import { FeedFilterChips } from "../components/feed-controls";
 import { HappeningNow } from "../components/happening-now";
@@ -36,6 +36,8 @@ import { CaughtUpDivider, NewPostsPill } from "../components/feed-catch-up";
 import { caughtUpIndex } from "../utils/feed-last-visit";
 import { FEATURE_FLAGS } from "@/core/config/feature-flags";
 import { useHappeningNow } from "../hooks/use-happening-now";
+import { useEventInterest } from "../hooks/use-event-interest";
+import { arrangeEvents } from "../utils/feed-events";
 import { useViewingAll } from "../hooks/use-viewing-all";
 import { createFeedApi } from "../services/feed-api";
 import { subscribePostCreated } from "../utils/feed-updates";
@@ -178,9 +180,16 @@ export default function HomeFeedScreen() {
   // Refetch the last opened post on return — picks up comments/likes/saves
   // made on the detail screen so counts stay current without a full refresh.
   const openedPostRef = useRef<string | null>(null);
+  const openedEventRef = useRef<FeedItem | null>(null);
   const { updatePost } = feed;
+  const { toggleInterested, refreshEvent } = useEventInterest(updatePost);
   useFocusEffect(
     useCallback(() => {
+      const event = openedEventRef.current;
+      if (event) {
+        openedEventRef.current = null;
+        void refreshEvent(event);
+      }
       const postId = openedPostRef.current;
       if (!postId) return;
       openedPostRef.current = null;
@@ -194,7 +203,7 @@ export default function HomeFeedScreen() {
           }),
         )
         .catch(() => {});
-    }, [feedApi, updatePost]),
+    }, [feedApi, updatePost, refreshEvent]),
   );
 
   const openPost = useCallback(
@@ -254,33 +263,44 @@ export default function HomeFeedScreen() {
   // Upcoming events of the browsed community(ies) above the chips.
   const happening = useHappeningNow({ viewingAll, reloadKey: adsReloadKey });
 
+  // Latest promises strict time order, so only For you spaces its events out.
+  const timeline = useMemo(
+    () =>
+      arrangeEvents(feed.items, {
+        shownAbove: happening && new Set(happening.map((e) => e.event.id)),
+        spaced: feed.mode === "FOR_YOU",
+        hasMore: feed.hasMore,
+      }),
+    [feed.items, feed.mode, feed.hasMore, happening],
+  );
+
   // Sponsored + pulse rows only in the unfiltered timeline, not Help / Polls.
   const rows = useMemo(() => {
     const base = interleaveSponsored(
-      feed.items,
+      timeline,
       feed.postType == null ? ads.slots : [],
       (i) => i.itemId,
     ) as FeedRow[];
     const withPulse =
-      !showPulse || feed.items.length === 0 || pulse == null || viewingAll
+      !showPulse || timeline.length === 0 || pulse == null || viewingAll
         ? base
         : // A small community still gets its pulse, after its last post.
-          insertAfterContent(base, Math.min(PULSE_AFTER, feed.items.length), {
+          insertAfterContent(base, Math.min(PULSE_AFTER, timeline.length), {
             kind: "pulse",
             key: "pulse",
           });
     // The caught-up divider goes above the first post that was already here
     // on the last visit.
-    const first = caughtUpIndex(feed.items, catchUp.since);
+    const first = caughtUpIndex(timeline, catchUp.since);
     if (first < 0) return withPulse;
     const at = withPulse.findIndex(
-      (r) => r.kind === "content" && r.item.itemId === feed.items[first].itemId,
+      (r) => r.kind === "content" && r.item.itemId === timeline[first].itemId,
     );
     if (at < 0) return withPulse;
     const next = [...withPulse];
     next.splice(at, 0, { kind: "caughtUp", key: "caught-up" });
     return next;
-  }, [feed.items, feed.postType, ads.slots, showPulse, pulse, viewingAll, catchUp.since]);
+  }, [timeline, feed.postType, ads.slots, showPulse, pulse, viewingAll, catchUp.since]);
 
   const hasCaughtUpDivider = rows.some((r) => r.kind === "caughtUp");
 
@@ -301,11 +321,12 @@ export default function HomeFeedScreen() {
         return (
           <EventCard
             eventSummary={item.payload.event}
-            publishedAt={item.publishedAt}
-            onPress={() =>
-              router.push(`/(app)/events/${item.sourceId}` as never)
-            }
-            style={styles.cardRow}
+            myRsvp={item.payload.myRsvp}
+            onPress={() => {
+              openedEventRef.current = item;
+              router.push(`/(app)/events/${item.sourceId}` as never);
+            }}
+            onToggleInterested={() => void toggleInterested(item)}
           />
         );
       }
@@ -355,7 +376,7 @@ export default function HomeFeedScreen() {
       router,
       session?.me.id,
       session?.memberships,
-      styles.cardRow,
+      toggleInterested,
       updatePoll,
       viewableIds,
     ],
@@ -462,9 +483,8 @@ export default function HomeFeedScreen() {
   // Everything but the header scrolls with the feed.
   const feedListHeader = (
     <View>
-      <HomeClocks />
       <HappeningNow
-        items={happening}
+        items={happening ?? []}
         onOpen={(eventId) => router.push(`/(app)/events/${eventId}` as never)}
         onSeeAll={() => router.push("/(app)/events" as never)}
       />
@@ -517,7 +537,7 @@ export default function HomeFeedScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: theme.surface }]}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={styles.safeArea} edges={["top"]}>
         <FeedHeader />
 
@@ -625,7 +645,7 @@ const createStyles = (theme: ThemeTokens) => StyleSheet.create({
     paddingHorizontal: Spacing.three + Spacing.one,
     paddingBottom: Spacing.one + Spacing.half,
   },
-  // Non-post rows (sponsored, pulse, event references, filter intro) are
+  // Non-post rows (sponsored, pulse, filter intro) are
   // the only blocks in the thread-style feed: inset raised cards, so they read
   // as different from people's posts.
   cardRow: {

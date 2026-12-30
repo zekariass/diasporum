@@ -17,7 +17,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { safeBack } from "@/core/navigation/safe-back";
@@ -474,7 +474,7 @@ export default function CreateEventScreen() {
 
   return (
     <View style={[s.root, { backgroundColor: theme.surface }]}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView
         style={s.safeArea}
         edges={["top", "bottom", "left", "right"]}

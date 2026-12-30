@@ -9,7 +9,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -109,7 +109,7 @@ export default function TicketOrdersScreen() {
 
   return (
     <ThemedView style={[s.root, { backgroundColor: theme.backgroundElement }]}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={s.root} edges={["top", "left", "right", "bottom"]}>
         <EventsHeader title="My orders" subtitle="Ticket purchases and refunds" onBack={safeBack} />
         <FlatList

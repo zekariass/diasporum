@@ -22,7 +22,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
 import { safeBack } from "@/core/navigation/safe-back";
@@ -397,7 +397,7 @@ export default function PostDetailScreen({
   if (loading || error || !post) {
     return (
       <ThemedView style={styles.root}>
-        {!commentsOnly && <StatusBar style="auto" />}
+        {!commentsOnly && <AppStatusBar />}
         <SafeAreaView
           style={styles.root}
           edges={commentsOnly ? ["bottom"] : ["top", "bottom"]}
@@ -567,7 +567,7 @@ export default function PostDetailScreen({
 
   return (
     <ThemedView style={[styles.root, !commentsOnly && { backgroundColor: theme.surface }]}>
-      {!commentsOnly && <StatusBar style="auto" />}
+      {!commentsOnly && <AppStatusBar />}
       <SafeAreaView
         style={styles.root}
         edges={commentsOnly ? ["bottom"] : ["top", "bottom"]}

@@ -1009,8 +1009,8 @@ public class FeedService {
     }
 
     /**
-     * Community feed. mode=FOR_YOU: eligible unseen first, newest first,
-     * then seen newest first (view-aware ordering). mode=LATEST: strict
+     * Community feed. mode=FOR_YOU: eligible unseen first, then seen, each
+     * ordered by {@link #RANK_TS}. mode=LATEST: strict
      * reverse-chronological, never reordered by view status. Optional
      * categoryId filters to a country practical category.
      */
@@ -1063,6 +1063,21 @@ public class FeedService {
                 categoryId, tag, postType, module, cursor, size);
     }
 
+    /**
+     * For-you position of a post, as a timestamp: when it was published, moved
+     * later for authors the viewer follows and for replies and likes. Because
+     * it is an offset from the publish time, old posts still sink. The viewer's
+     * own post gets both offsets in full, so nothing published before it can
+     * sit above it. Parameters: viewer, followed author ids (uuid[] literal).
+     */
+    private static final String RANK_TS = "fp.published_at"
+            + " + CASE WHEN fp.author_id=? THEN interval '72 hours' ELSE"
+            + " (CASE WHEN fp.author_id = ANY(?::uuid[])"
+            + "   THEN interval '48 hours' ELSE interval '0' END)"
+            + " + LEAST(interval '24 hours', interval '6 hours'"
+            + "   * log(2, 1 + fp.reaction_count + 2*fp.comment_count)::float8)"
+            + " END";
+
     /** Most communities one merged feed covers. */
     private static final int MERGED_FEED_COMMUNITY_CAP = 50;
 
@@ -1105,6 +1120,13 @@ public class FeedService {
                 .map(TaxonomyApi.CommunityView::destinationCountryId).distinct().toList();
         var args = new ArrayList<Object>();
         args.add(viewer);                                   // ucv.user_id=?
+        // Reels keep their own newest-first order.
+        boolean ranked = !latest && !"REEL".equals(postType);
+        if (ranked) {
+            args.add(viewer);
+            args.add(social.followingIds(viewer).stream().map(UUID::toString)
+                    .collect(java.util.stream.Collectors.joining(",", "{", "}")));
+        }
         // Audience match params, one set per target_mode branch below.
         args.addAll(communityIds);
         args.addAll(communityIds);
@@ -1136,10 +1158,10 @@ public class FeedService {
         }
         CursorParts cur = cursor != null ? decode(cursor) : null;
         if (cur != null) {
-            // Keyset: flag ASC, then published_at DESC, then id DESC.
+            // Keyset: flag ASC, then sort_ts DESC, then id DESC.
             extra += " AND (" + flag + " > ?"
-                    + " OR (" + flag + " = ? AND fp.published_at < ?)"
-                    + " OR (" + flag + " = ? AND fp.published_at = ?"
+                    + " OR (" + flag + " = ? AND r.sort_ts < ?)"
+                    + " OR (" + flag + " = ? AND r.sort_ts = ?"
                     + "      AND fp.id < ?))";
             args.add(cur.flag());
             args.add(cur.flag());
@@ -1149,10 +1171,12 @@ public class FeedService {
             args.add(cur.id());
         }
         args.add(limit + 1);
-        var rows = jdbc.query("SELECT " + prefix(POST_COLS) + ", " + flag + " AS flag"
+        var rows = jdbc.query("SELECT " + prefix(POST_COLS) + ", " + flag + " AS flag, r.sort_ts"
                         + " FROM feed_posts fp"
                         + " LEFT JOIN user_content_views ucv ON ucv.user_id=?"
                         + " AND ucv.content_type='FEED_POST' AND ucv.content_id=fp.id"
+                        + " CROSS JOIN LATERAL (SELECT "
+                        + (ranked ? RANK_TS : "fp.published_at") + " AS sort_ts) r"
                         + " WHERE fp.status='PUBLISHED' AND fp.deleted_at IS NULL"
                         + " AND NOT fp.is_sponsored AND ("
                         + "   (fp.target_mode='SINGLE_COMMUNITY' AND fp.community_id IN ("
@@ -1168,9 +1192,10 @@ public class FeedService {
                         + "       AND fp.author_current_country_id IN ("
                         + placeholders(destinations.size()) + "))"
                         + " )" + extra
-                        + " ORDER BY " + flag + ", fp.published_at DESC,"
+                        + " ORDER BY " + flag + ", r.sort_ts DESC,"
                         + " fp.id DESC LIMIT ?",
-                (rs, i) -> new Ranked(post(rs, i), rs.getInt("flag")),
+                (rs, i) -> new Ranked(post(rs, i), rs.getInt("flag"),
+                        rs.getTimestamp("sort_ts").toInstant()),
                 args.toArray());
 
         // Merge event references into the stream. Events stay outside the
@@ -1184,7 +1209,7 @@ public class FeedService {
                 && postType == null;
         var merged = new ArrayList<MergeEntry>(rows.size());
         for (var r : rows) {
-            merged.add(new MergeEntry(r.flag(), r.post().publishedAt(),
+            merged.add(new MergeEntry(r.flag(), r.sortTs(),
                     r.post().id(), r.post(), null));
         }
         var viewedEvents = new java.util.HashSet<UUID>();
@@ -1354,8 +1379,9 @@ public class FeedService {
         if (pageEvents.isEmpty()) {
             return Map.of();
         }
-        var summaries = eventsApi.eventSummaries(pageEvents.stream()
-                .map(MergeEntry::eventId).toList());
+        var eventIds = pageEvents.stream().map(MergeEntry::eventId).toList();
+        var summaries = eventsApi.eventSummaries(eventIds);
+        var rsvps = eventsApi.myRsvps(viewer, eventIds);
         var coverIds = summaries.stream()
                 .map(EventsApi.EventSummary::coverMediaId)
                 .filter(java.util.Objects::nonNull).toList();
@@ -1369,6 +1395,7 @@ public class FeedService {
         for (var s : summaries) {
             var payload = new java.util.HashMap<String, Object>();
             payload.put("event", s);
+            payload.put("myRsvp", rsvps.get(s.eventId()));
             var ids = s.coverMediaId() == null ? List.<UUID>of()
                     : List.of(s.coverMediaId());
             var attachments = ids.stream().map(assetById::get)
@@ -1423,7 +1450,7 @@ public class FeedService {
         });
     }
 
-    private record Ranked(PostRow post, int flag) {
+    private record Ranked(PostRow post, int flag, Instant sortTs) {
     }
 
     public FeedPage followingFeed(UUID viewer, String cursor, int size) {

@@ -8,7 +8,7 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { EventsHeader } from "../components/events-header";
@@ -316,7 +316,7 @@ export default function EditEventScreen() {
 
   return (
     <ThemedView style={s.root}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={s.safeArea} edges={["top", "left", "right"]}>
         <EventsHeader title="Edit event" subtitle={e.title} onBack={safeBack} />
 

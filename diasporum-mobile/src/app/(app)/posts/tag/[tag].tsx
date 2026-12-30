@@ -7,7 +7,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FlatList, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { useLocalSearchParams, router } from "expo-router";
 import { safeBack } from "@/core/navigation/safe-back";
 
@@ -82,7 +82,7 @@ export default function TagFeedScreen() {
 
   return (
     <ThemedView style={styles.root}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={styles.safeArea}>
         <View style={[styles.navBar, { borderBottomColor: theme.border }]}>
           <Pressable onPress={() => safeBack()} hitSlop={8} accessibilityLabel="Back">
