@@ -24,7 +24,7 @@ import org.springframework.stereotype.Component;
 public class RevenueCatPaymentProvider implements PaymentProvider {
 
     public static final String PROVIDER_KEY = RevenueCatClient.PROVIDER_KEY;
-    static final String ENTITLEMENT_ID = "premium";
+    public static final String ENTITLEMENT_ID = "premium";
 
     private static final Set<String> SUCCEEDED_EVENTS = Set.of(
             "INITIAL_PURCHASE", "RENEWAL", "PRODUCT_CHANGE", "UNCANCELLATION",

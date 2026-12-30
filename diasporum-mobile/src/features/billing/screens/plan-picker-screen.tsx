@@ -7,6 +7,7 @@ import { t } from "@/core/i18n";
 import { ErrorState } from "@/shared/components/error-state";
 import { BillingShell } from "../components/billing-shell";
 import { PlanCard, optionKey } from "../components/plan-card";
+import { RestorePurchasesButton } from "../components/restore-purchases-button";
 import { useBillingApi } from "../hooks/use-billing-api";
 import { useRevenueCatPurchase } from "../hooks/use-revenuecat-purchase";
 import type { BillingOption, BillingOptionsView } from "../types/billing-types";
@@ -94,18 +95,24 @@ export default function PlanPickerScreen() {
           {t("premium.noPlans")}
         </ThemedText>
       ) : (
-        plans.map(([planKey, plan]) => (
-          <PlanCard
-            key={planKey}
-            planName={plan.name}
-            options={plan.options}
-            selectedKey={selected[planKey] ?? null}
-            onSelect={(o) =>
-              setSelected((s) => ({ ...s, [planKey]: optionKey(o) }))
-            }
-            onContinue={onContinue}
+        <>
+          {plans.map(([planKey, plan]) => (
+            <PlanCard
+              key={planKey}
+              planName={plan.name}
+              options={plan.options}
+              selectedKey={selected[planKey] ?? null}
+              onSelect={(o) =>
+                setSelected((s) => ({ ...s, [planKey]: optionKey(o) }))
+              }
+              onContinue={onContinue}
+            />
+          ))}
+          <RestorePurchasesButton
+            options={view?.options ?? []}
+            onRestored={() => router.replace("/(app)/billing" as never)}
           />
-        ))
+        </>
       )}
     </BillingShell>
   );

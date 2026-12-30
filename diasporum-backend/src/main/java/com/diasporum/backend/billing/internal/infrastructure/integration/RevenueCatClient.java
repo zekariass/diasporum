@@ -61,7 +61,21 @@ public class RevenueCatClient {
 
     public record SubscriberResponse(Subscriber subscriber) {}
 
+    /** The subscriber, or empty when RevenueCat cannot be asked or does not know the user. */
     public Optional<SubscriberResponse> getSubscriber(String appUserId) {
+        try {
+            return lookupSubscriber(appUserId);
+        } catch (UnavailableException e) {
+            log.warn("RevenueCat getSubscriber failed: {}", e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Like {@link #getSubscriber}, but tells "RevenueCat could not be asked" (an
+     * {@link UnavailableException}) apart from "RevenueCat does not know this user" (empty).
+     */
+    public Optional<SubscriberResponse> lookupSubscriber(String appUserId) {
         if (!configured() || appUserId == null || appUserId.isBlank()) return Optional.empty();
         String url = properties.baseUrl() + "/subscribers/"
                 + URLEncoder.encode(appUserId, StandardCharsets.UTF_8);
@@ -75,16 +89,14 @@ public class RevenueCatClient {
         try {
             response = http.send(request, HttpResponse.BodyHandlers.ofString());
         } catch (IOException e) {
-            log.warn("RevenueCat getSubscriber failed: {}", e.toString());
-            return Optional.empty();
+            throw new UnavailableException(e.toString());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return Optional.empty();
+            throw new UnavailableException("interrupted");
         }
         if (response.statusCode() == 404) return Optional.empty();
         if (response.statusCode() / 100 != 2) {
-            log.warn("RevenueCat getSubscriber answered HTTP {}", response.statusCode());
-            return Optional.empty();
+            throw new UnavailableException("HTTP " + response.statusCode());
         }
         try {
             JsonNode root = json.readTree(response.body());
@@ -122,22 +134,38 @@ public class RevenueCatClient {
 
             return Optional.of(new SubscriberResponse(new Subscriber(entitlements, subscriptions)));
         } catch (RuntimeException e) {
-            log.warn("RevenueCat getSubscriber returned unparseable body: {}", e.toString());
-            return Optional.empty();
+            throw new UnavailableException("unparseable body: " + e);
         }
     }
 
     public boolean hasActiveEntitlement(String appUserId, String entitlementId) {
-        return getSubscriber(appUserId).map(r -> {
-            Entitlement ent = r.subscriber().entitlements().get(entitlementId);
-            if (ent == null) return false;
-            if (ent.expiresDate() == null) return true;
-            try {
-                return Instant.parse(ent.expiresDate()).isAfter(Instant.now());
-            } catch (RuntimeException e) {
-                return false;
-            }
-        }).orElse(false);
+        return getSubscriber(appUserId).flatMap(r -> activeEntitlement(r, entitlementId))
+                .isPresent();
+    }
+
+    /** The entitlement when it is active now: no expiry (lifetime) or an expiry in the future. */
+    public static Optional<Entitlement> activeEntitlement(SubscriberResponse response,
+            String entitlementId) {
+        if (response == null || response.subscriber() == null
+                || response.subscriber().entitlements() == null) {
+            return Optional.empty();
+        }
+        Entitlement ent = response.subscriber().entitlements().get(entitlementId);
+        if (ent == null) return Optional.empty();
+        if (ent.expiresDate() == null) return Optional.of(ent);
+        try {
+            return Instant.parse(ent.expiresDate()).isAfter(Instant.now())
+                    ? Optional.of(ent) : Optional.empty();
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** RevenueCat could not be asked: network, non-2xx answer or an unreadable body. */
+    public static final class UnavailableException extends RuntimeException {
+        public UnavailableException(String message) {
+            super(message);
+        }
     }
 
     private static String text(JsonNode node, String name) {

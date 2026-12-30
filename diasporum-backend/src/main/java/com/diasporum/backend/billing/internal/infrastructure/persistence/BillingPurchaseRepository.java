@@ -178,6 +178,13 @@ public class BillingPurchaseRepository {
                 providerKey, limit);
     }
 
+    /** A user's payments with one provider that are still waiting to be settled, oldest first. */
+    public List<UUID> pendingPaymentsOfUser(UUID userId, String providerKey) {
+        return jdbc.queryForList("SELECT p.id FROM billing_payments p JOIN billing_orders o ON o.id=p.order_id "
+                + "WHERE o.user_id=? AND p.provider_key=? AND p.status='PENDING' ORDER BY p.created_at",
+                UUID.class, userId, providerKey);
+    }
+
     /** Records a provider callback; false when the same event was already recorded. */
     public boolean recordWebhookEvent(String providerKey, String providerEventId, String eventType,
             String payloadJson) {

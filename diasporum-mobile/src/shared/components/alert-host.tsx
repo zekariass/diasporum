@@ -57,7 +57,7 @@ export function appAlert(
 const ERROR_TITLE =
   /^(could\s?n[o’']?t|can[’']?t|cannot|unable|failed|error|something went wrong|not (available|allowed)|invalid)/i;
 const SUCCESS_TITLE =
-  /(submitted|saved|sent|done|success|thank|copied|updated|created|published|confirmed|added)\b/i;
+  /(submitted|saved|sent|done|success|thank|copied|updated|created|published|confirmed|added|restored)\b/i;
 
 /** Picks the card's tone icon from what the alert says. */
 export function toneFor(title: string, buttons: AlertButton[]): AppAlertTone {

@@ -10,6 +10,7 @@ import { PrimaryButton } from "@/shared/components/primary-button";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { BillingShell } from "../components/billing-shell";
 import { DetailRow } from "../components/detail-row";
+import { RestorePurchasesButton } from "../components/restore-purchases-button";
 import { StatusChip } from "../components/status-chip";
 import { useBillingApi } from "../hooks/use-billing-api";
 import type { SubscriptionView } from "../types/billing-types";
@@ -69,6 +70,7 @@ export default function SubscriptionScreen() {
             {t("premium.noSubscription")}
           </ThemedText>
           <PrimaryButton label={t("premium.choosePlan")} onPress={goPlans} />
+          <RestorePurchasesButton onRestored={() => void load()} />
         </>
       ) : (
         <>
@@ -96,6 +98,7 @@ export default function SubscriptionScreen() {
             <PrimaryButton label={t("premium.renew")} onPress={goRenew} />
           ) : null}
           <PrimaryButton label={t("premium.viewPlans")} variant="secondary" onPress={goPlans} />
+          <RestorePurchasesButton onRestored={() => void load()} />
         </>
       )}
     </BillingShell>

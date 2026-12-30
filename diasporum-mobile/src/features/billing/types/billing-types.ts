@@ -99,3 +99,9 @@ export interface ProofResult {
   id: string;
   status: string;
 }
+
+/** POST /store-purchases/restore: what the backend made of the store purchase. */
+export interface StoreRestoreResult {
+  status: "RESTORED" | "NOTHING_TO_RESTORE" | "PENDING" | string;
+  subscription: SubscriptionView | null;
+}
