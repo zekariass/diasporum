@@ -26,10 +26,10 @@ public class CommunityPulseService {
 
     private static final String NEW_MEMBER_WINDOW = "30 days";
     private static final int NEW_MEMBER_PREVIEW_LIMIT = 4;
-    private static final int SUGGESTION_LIMIT = 3;
+    private static final int SUGGESTION_LIMIT = 10;
     /** Sample size pulled before profile filters — head-room so an inactive
      *  or incomplete profile in the random draw doesn't shrink the result. */
-    private static final int SUGGESTION_SAMPLE = 12;
+    private static final int SUGGESTION_SAMPLE = 40;
 
     private final JdbcTemplate jdbc;
     private final CommunityService community;
@@ -74,9 +74,8 @@ public class CommunityPulseService {
 
     /**
      * {@code excludedIds} keeps the suggestions tile fresh on refresh: ids the
-     * client is already displaying are left out of the random draw. When the
-     * remaining pool is empty (small community) the exclusion is ignored and a
-     * fresh draw runs — showing the same faces beats showing nobody.
+     * client is already displaying are drawn last, so they only fill the places
+     * a small community has nobody new for.
      */
     public CommunityPulse pulse(UUID viewerId, UUID communityId,
             java.util.Set<UUID> excludedIds) {
@@ -145,9 +144,6 @@ public class CommunityPulseService {
     private List<SuggestedMember> suggestedMembers(UUID viewerId,
             UUID communityId, java.util.Set<UUID> excludedIds) {
         var rows = drawCandidates(viewerId, communityId, excludedIds);
-        if (rows.isEmpty() && !excludedIds.isEmpty()) {
-            rows = drawCandidates(viewerId, communityId, java.util.Set.of());
-        }
         if (rows.isEmpty()) {
             return List.of();
         }
@@ -167,16 +163,16 @@ public class CommunityPulseService {
         return out;
     }
 
-    /** Random sample of still-followable community members. */
+    /** Random sample of still-followable community members, {@code excludedIds} last. */
     private List<SuggestionRow> drawCandidates(UUID viewerId, UUID communityId,
             java.util.Set<UUID> excludedIds) {
         var args = new java.util.ArrayList<Object>(List.of(
                 viewerId, communityId, viewerId, viewerId, viewerId, viewerId));
-        var excludeClause = "";
+        var shownLast = "";
         if (!excludedIds.isEmpty()) {
             var ph = String.join(",",
                     java.util.Collections.nCopies(excludedIds.size(), "?::uuid"));
-            excludeClause = " AND cm.user_id NOT IN (" + ph + ")";
+            shownLast = "(cm.user_id IN (" + ph + ")), ";
             args.addAll(excludedIds);
         }
         args.add(SUGGESTION_SAMPLE);
@@ -195,8 +191,7 @@ public class CommunityPulseService {
                         + " OR (b.blocked_user_id=? AND b.blocker_user_id=cm.user_id))"
                         + " AND COALESCE((SELECT ups.allow_followers"
                         + " FROM user_privacy_settings ups WHERE ups.user_id=cm.user_id),true)"
-                        + excludeClause
-                        + " ORDER BY random() LIMIT ?",
+                        + " ORDER BY " + shownLast + "random() LIMIT ?",
                 (rs, i) -> new SuggestionRow(rs.getObject("user_id", UUID.class),
                         rs.getBoolean("follows_you")),
                 args.toArray());

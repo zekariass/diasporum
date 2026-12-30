@@ -1,7 +1,7 @@
 /**
  * Loads the community pulse for the feed card. `refresh()` re-fetches with
- * the currently displayed suggestion ids as `exclude`, so the server draws a
- * different set of members when the pool allows it.
+ * the currently displayed suggestion ids as `exclude`, so the server suggests
+ * other members first.
  *
  * `follow(userId)` handles the suggested-members Follow button with an
  * optimistic flip to "Following"; failures roll back silently (the button

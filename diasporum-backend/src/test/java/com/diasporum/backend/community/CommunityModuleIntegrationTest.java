@@ -342,7 +342,7 @@ class CommunityModuleIntegrationTest {
         var suggested = pulse.suggestedMembers();
         var ids = suggested.stream().map(s -> s.profile().id()).toList();
 
-        assertTrue(suggested.size() <= 3);
+        assertEquals(2, suggested.size());
         assertTrue(ids.containsAll(List.of(suggestable, followsViewer)));
         assertFalse(ids.contains(alreadyFollowed));
         assertFalse(ids.contains(blockedMember));
@@ -356,6 +356,32 @@ class CommunityModuleIntegrationTest {
                 .filter(s -> s.profile().id().equals(suggestable))
                 .findFirst().orElseThrow();
         assertFalse(fresh.followsYou());
+    }
+
+    @Test
+    void communityPulseSuggestsTenMembersAndRefreshStaysFull() {
+        service.join(u1, community);                            // viewer
+        for (int i = 0; i < 13; i++) {
+            var id = user("ten" + i);
+            jdbc.update("UPDATE profiles SET origin_country_id=?,"
+                    + " current_country_id=?, profile_completed_at=now() WHERE id=?",
+                    origin, dest, id);
+            service.join(id, community);
+        }
+
+        var first = suggestedIds(java.util.Set.of());
+        assertEquals(10, first.size());
+
+        // Three members are new to the viewer: they lead, and shown ones fill up.
+        var second = suggestedIds(first);
+        assertEquals(10, second.size());
+        assertTrue(java.util.Collections.disjoint(first, List.copyOf(second).subList(0, 3)));
+    }
+
+    private java.util.Set<UUID> suggestedIds(java.util.Set<UUID> shown) {
+        return pulseService.pulse(u1, community, shown).suggestedMembers().stream()
+                .map(s -> s.profile().id())
+                .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
     }
 
     @Test
