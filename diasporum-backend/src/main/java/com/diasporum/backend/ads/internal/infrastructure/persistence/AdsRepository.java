@@ -121,6 +121,39 @@ public class AdsRepository {
                 actor == null ? "" : actor.toString(), source, reason == null ? "" : reason);
     }
 
+    // ------------------------------------------------------------------ ad network fill
+
+    /**
+     * The ad-network fill switch for a community: its own feature_flags row, else its
+     * destination country's, else the global one. No row anywhere means off.
+     */
+    public boolean networkFillEnabled(String flagKey, CommunityGeo community) {
+        Boolean enabled = jdbc.query("SELECT is_enabled FROM feature_flags WHERE flag_key=?"
+                        + " AND (community_id=? OR (community_id IS NULL AND (country_id=? OR country_id IS NULL)))"
+                        + " ORDER BY CASE WHEN community_id IS NOT NULL THEN 0"
+                        + " WHEN country_id IS NOT NULL THEN 1 ELSE 2 END LIMIT 1",
+                rs -> rs.next() ? rs.getBoolean(1) : null,
+                flagKey, community.id(), community.destinationCountryId());
+        return Boolean.TRUE.equals(enabled);
+    }
+
+    public record GlobalFlag(boolean enabled, Instant updatedAt) {
+    }
+
+    public Optional<GlobalFlag> globalFlag(String flagKey) {
+        return jdbc.query("SELECT is_enabled,updated_at FROM feature_flags WHERE flag_key=?"
+                        + " AND country_id IS NULL AND community_id IS NULL",
+                (rs, i) -> new GlobalFlag(rs.getBoolean(1), rs.getTimestamp(2).toInstant()), flagKey)
+                .stream().findFirst();
+    }
+
+    public void setGlobalFlag(String flagKey, boolean enabled, UUID actor) {
+        jdbc.update("INSERT INTO feature_flags(flag_key,is_enabled,updated_by) VALUES(?,?,?)"
+                + " ON CONFLICT(flag_key) WHERE country_id IS NULL AND community_id IS NULL"
+                + " DO UPDATE SET is_enabled=EXCLUDED.is_enabled,updated_by=EXCLUDED.updated_by,updated_at=now()",
+                flagKey, enabled, actor);
+    }
+
     // ------------------------------------------------------------------ reference data
 
     public List<PlacementView> placements() {

@@ -1,7 +1,9 @@
 "use server";
 
+import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
-import { approveCampaign, rejectCampaign } from "@/lib/ads/api";
+import { approveCampaign, rejectCampaign, setNetworkFill } from "@/lib/ads/api";
+import { guarded, type FinanceState } from "@/lib/shop-finance/action";
 import { REJECTION_REASON_MAX, REJECTION_REASON_MIN } from "@/lib/ads/types";
 import { isApiError, type ApiError } from "@/lib/api/types";
 import { consoleLoginPath } from "@/lib/console/access";
@@ -65,4 +67,14 @@ function reviewError(e: ApiError): Pick<ReviewState, "error" | "reasonError"> {
       return { error: "Your account no longer has platform-admin access." };
   }
   return { error: `${e.message} (${e.code})` };
+}
+
+/** Turns Google ads in empty feed slots on or off. PLATFORM_ADMIN is enforced by the backend. */
+export async function setNetworkFillAction(_prev: FinanceState, formData: FormData): Promise<FinanceState> {
+  const enabled = formData.get("enabled");
+  if (enabled !== "true" && enabled !== "false") return { error: "Invalid request." };
+  const result = await guarded(() => setNetworkFill(enabled === "true"));
+  if (!result.ok) return { error: result.error };
+  refresh();
+  return { done: enabled === "true" ? "Google ads are on." : "Google ads are off." };
 }

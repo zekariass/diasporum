@@ -1,6 +1,6 @@
 import "server-only";
 import { apiFetch } from "@/lib/api/server";
-import type { CampaignView, ChargeModel, LedgerEntryView, RateCardView } from "./types";
+import type { CampaignView, ChargeModel, LedgerEntryView, NetworkFillSetting, RateCardView } from "./types";
 
 /** `AdsAdminController` — `/api/v1/admin/ads/**`. PLATFORM_ADMIN is enforced by the backend. */
 
@@ -58,4 +58,14 @@ export function updateRateCard(
 /** Deletes a rate row (global defaults can be re-added; deletion is audited). */
 export function deleteRateCard(id: string): Promise<void> {
   return apiFetch<void>(`/admin/ads/rate-cards/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** Whether feed ad slots that members' campaigns leave empty may show Google ads. */
+export function getNetworkFill(): Promise<NetworkFillSetting> {
+  return apiFetch<NetworkFillSetting>("/admin/ads/network-fill");
+}
+
+/** Turns Google ads in empty feed slots on or off for everyone (audited by the backend). */
+export function setNetworkFill(enabled: boolean): Promise<NetworkFillSetting> {
+  return apiFetch<NetworkFillSetting>("/admin/ads/network-fill", { method: "PUT", body: { enabled } });
 }

@@ -76,7 +76,7 @@ jest.mock("@/features/feed/hooks/use-community-pulse", () => ({
   useCommunityPulse: () => ({ pulse: null, refreshing: false, refresh: jest.fn(), followedIds: new Set() }),
 }));
 jest.mock("@/features/ads/hooks/use-sponsored-slots", () => ({
-  useSponsoredSlots: () => ({ slots: [], reportImpression: jest.fn(), open: jest.fn() }),
+  useSponsoredSlots: () => ({ slots: [], networkSlots: 0, reportImpression: jest.fn(), open: jest.fn() }),
 }));
 jest.mock("@/features/feed/components/feed-header", () => ({
   FeedHeader: () => null,
