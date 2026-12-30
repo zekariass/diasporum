@@ -53,6 +53,7 @@ Anatomy (single line, `minHeight: 20`, baseline-aligned):
 | `compact` | Notification rows: name only, plus the action text |
 
 - **Verified indicator:** reserved slot after the name. Hidden until a real verification field exists **[Needs backend]**. **Do not** map `profileCompleted` to a tick.
+- **Premium badge:** a 12 pt `diamond` in `premium`, right after the name, when the server says `premiumBadge`. Never a tick, a seal or a brand-coloured mark: it must not read as "verified".
 - Tapping the name or avatar opens the profile, including your own (today your own author is not tappable; it should open the Profile tab).
 
 ## 3. PostContextLine  [Client-only, except where noted]
