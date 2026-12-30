@@ -381,7 +381,7 @@ describe("Business Workspace mobile UI", () => {
     );
   });
 
-  it("shows billing subscription, seats, and entitlements", async () => {
+  it("shows the business plan and how much of each limit is used", async () => {
     mockClient.get.mockResolvedValue({
       subscription: {
         planKey: "BUSINESS_PRO",
@@ -392,25 +392,23 @@ describe("Business Workspace mobile UI", () => {
         cancelAtPeriodEnd: false,
       },
       seats: { used: 3, limit: 10 },
-      entitlements: [
-        {
-          featureKey: "LISTING_MEDIA",
-          displayName: "Listing media",
-          featureKind: "QUANTITY",
-          enabled: true,
-          quantityLimit: 25,
-          resetPeriod: null,
-        },
+      limits: [
+        { featureKey: "BUSINESS_TEAM_SEATS", used: 3, limit: 10, monthly: false },
+        { featureKey: "BUSINESS_LOCATION_CREATE", used: 2, limit: null, monthly: false },
+        { featureKey: "BUSINESS_AD_CREDIT", used: 0, limit: 0, monthly: true },
+        { featureKey: "LISTING_MEDIA", used: 1, limit: 5, monthly: false },
       ],
+      entitlements: [],
       orders: [],
     });
     await renderScreen(<BusinessBillingScreen />);
 
     expect(await screen.findByText("Business Pro")).toBeTruthy();
-    expect(screen.getByText("3 of 10 seats used")).toBeTruthy();
-    expect(screen.getByText("Plan entitlements")).toBeTruthy();
-    expect(screen.getByText("Listing media")).toBeTruthy();
-    expect(screen.getByText("Up to 25")).toBeTruthy();
+    expect(screen.getByLabelText("Team members: 3 of 10")).toBeTruthy();
+    expect(screen.getByLabelText("Locations: 2 used, no limit")).toBeTruthy();
+    expect(screen.getByLabelText("Ad views included this month: Not included")).toBeTruthy();
+    // A limit the app has no words for never shows as a raw key.
+    expect(screen.queryByText(/LISTING_MEDIA/)).toBeNull();
     expect(mockClient.get).toHaveBeenCalledWith(
       "/api/v1/business-accounts/account-1/billing",
       { authenticated: true },

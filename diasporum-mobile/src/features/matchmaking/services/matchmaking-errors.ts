@@ -14,6 +14,15 @@ export function matchmakingError(error: unknown, fallback: string): string {
   if (!ApiError.isApiError(error)) return fallback;
   const code = (error.backendCode ?? error.message ?? '').toUpperCase();
 
+  if (/PREMIUM_REQUIRED/.test(code)) {
+    return 'This is part of Premium.';
+  }
+  if (/PASS_NOT_ACTIVE/.test(code)) {
+    return 'They are no longer in this list.';
+  }
+  if (/MATCHMAKING_BOOST_ACTIVE/.test(code)) {
+    return 'Your profile is already being boosted.';
+  }
   if (/ENTITLEMENT|ENTITLED|QUOTA/.test(code)) {
     return 'This action is not included in your plan right now. Check your subscription or try again after your allowance resets.';
   }

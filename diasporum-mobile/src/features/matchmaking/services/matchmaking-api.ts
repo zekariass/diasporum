@@ -1,5 +1,8 @@
 import type { ApiClient } from "@/core/api/api-client";
 import type {
+  ExtraFilters,
+  ExtraFiltersView,
+  ProfileBoostView,
   BlockedUser,
   DiscoveryFilter,
   DiscoveryOptions,
@@ -120,6 +123,16 @@ export function createMatchmakingApi(client: ApiClient) {
         AUTH,
       ),
     rewind: () => client.post<SwipeResult>(`${ROOT}/rewind`, {}, AUTH),
+    /** People passed on before, newest first. Premium. */
+    passes: (cursor?: string) =>
+      client.get<Page<PublicMatchmakingProfile>>(page(`${ROOT}/passes`, cursor), AUTH),
+    bringBack: (candidateId: string) =>
+      client.delete<SwipeResult>(`${ROOT}/passes/${encodeURIComponent(candidateId)}`, AUTH),
+    extraFilters: () => client.get<ExtraFiltersView>(`${ROOT}/extra-filters`, AUTH),
+    saveExtraFilters: (filters: ExtraFilters) =>
+      client.put<ExtraFiltersView>(`${ROOT}/extra-filters`, filters, AUTH),
+    profileBoost: () => client.get<ProfileBoostView>(`${ROOT}/boost`, AUTH),
+    startProfileBoost: () => client.post<ProfileBoostView>(`${ROOT}/boost`, {}, AUTH),
     matches: (cursor?: string) =>
       client.get<Page<MatchView>>(page(`${ROOT}/matches`, cursor), AUTH),
     match: (matchId: string) =>

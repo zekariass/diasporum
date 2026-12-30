@@ -14,6 +14,7 @@ import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { ThemedText } from "@/components/themed-text";
 import { ApiError } from "@/core/api/api-error";
 import { confirmCommunityAction } from "@/core/session/community-actions";
+import { t } from "@/core/i18n";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
@@ -461,6 +462,11 @@ export default function DiscoveryScreen() {
           <View style={styles.emptyActions}>
             <PrimaryButton label="Check again" variant="secondary" onPress={refresh} />
             {preferencesButton}
+            <PrimaryButton
+              label={t("datingExtras.lookAgain")}
+              variant="ghost"
+              onPress={() => router.push("/(app)/matchmaking/passes" as never)}
+            />
           </View>
         }
       />

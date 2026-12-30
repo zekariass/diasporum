@@ -1,501 +1,310 @@
 /**
- * BoostScreen — a simplified one-screen flow to boost an existing post.
- * Reuses the advertiser API under the hood but presents a radically simpler
- * UI: pick an audience, pick a budget, pick a duration, see an estimate, pay.
+ * Boosting one of your own posts on one screen: how to pay (a free Premium
+ * boost or your own budget), who sees it, and what that gets you. The server
+ * decides which of those are on offer and turns the choice into a campaign.
  *
- * Route: /(app)/ads/boost?postId=...&communityName=...&originCountry=...&currentCountry=...
+ * Route: /(app)/ads/boost?postId=...&postTitle=...
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from "react-native";
+import React, { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
 import { Fonts } from "@/constants/theme";
-import { useSession } from "@/core/session/session-provider";
+import { t } from "@/core/i18n";
+import { PremiumTeaser } from "@/features/billing/components/premium-teaser";
 import { useTheme } from "@/hooks/use-theme";
+import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import { StateView } from "@/shared/components/screen-states";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 
-import {
-  BoostAudiencePicker,
-  boostAudienceOptions,
-  type AudienceChoice,
-} from "../components/boost-audience-picker";
-import {
-  BoostBudgetPicker,
-  type BudgetOption,
-} from "../components/boost-budget-picker";
-import {
-  BoostDurationPicker,
-  DEFAULT_DURATIONS,
-} from "../components/boost-duration-picker";
-import { BoostReachEstimate } from "../components/boost-reach-estimate";
+import { BoostAudiencePicker } from "../components/boost-audience-picker";
+import { BoostBudgetPicker } from "../components/boost-budget-picker";
+import { BoostDurationPicker } from "../components/boost-duration-picker";
+import { ChoiceRow } from "../components/choice-row";
 import { useAdvertiserApi } from "../hooks/use-advertiser-api";
-import type { PricingOfferView, TargetInput } from "../types/advertiser-types";
+import type { BoostAudienceKey, BoostOptions } from "../types/advertiser-types";
 import { formatMinor, toMinor } from "../utils/ad-money";
-
-// ── Helpers ─────────────────────────────────────────────────────────────────
-
-function budgetOptions(
-  pricing: PricingOfferView | null,
-): { currency: string; options: BudgetOption[] } {
-  const rate = pricing?.rates.find((r) => r.chargeModel === "CPM");
-  const currency = rate?.currencyCode ?? "USD";
-  const cpmMinor = rate?.rateMinor ?? 500; // fallback: $5 CPM
-  // Rough reach at this CPM for each preset
-  function reach(amount: number): string {
-    const impressions = Math.round((amount * 100_000) / cpmMinor);
-    if (impressions >= 1000) {
-      return `~${(impressions / 1000).toFixed(impressions >= 10_000 ? 0 : 1)}K people`;
-    }
-    return `~${impressions.toLocaleString()} people`;
-  }
-  return {
-    currency,
-    options: [
-      { amount: 5, reach: reach(5) },
-      { amount: 10, reach: reach(10) },
-      { amount: 25, reach: reach(25) },
-    ],
-  };
-}
-
-function formatCost(amount: number, currency: string): string {
-  try {
-    return new Intl.NumberFormat(undefined, {
-      style: "currency",
-      currency,
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-    }).format(amount);
-  } catch {
-    return `${currency} ${amount}`;
-  }
-}
-
-function audienceLabel(choice: AudienceChoice, names: { origin: string | null; current: string | null; community: string | null }): string {
-  switch (choice) {
-    case "MY_COMMUNITY":
-      return names.community ?? "My community";
-    case "ALL_SAME_ORIGIN":
-      return names.origin ? `All ${names.origin} communities` : "All origin communities";
-    case "ALL_SAME_COUNTRY":
-      return names.current ? `All in ${names.current}` : "All local communities";
-    case "CUSTOM":
-      return "Custom audience";
-  }
-}
-
-// ── Screen ──────────────────────────────────────────────────────────────────
+import { friendlyAdsMessage } from "../utils/ads-errors";
+import {
+  boostAudiences,
+  boostPayments,
+  budgetPresets,
+  viewsFor,
+  type BoostPayment,
+} from "../utils/boost-plan";
 
 export default function BoostScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const theme = useTheme();
-  const params = useLocalSearchParams<{
-    postId: string;
-    postTitle?: string;
-    communityName?: string;
-    originCountry?: string;
-    currentCountry?: string;
-  }>();
-  const { apiClient } = useSession();
+  const { postId, postTitle } = useLocalSearchParams<{ postId: string; postTitle?: string }>();
   const api = useAdvertiserApi();
 
-  // ── State ───────────────────────────────────────────────────────────────
-  const [pricing, setPricing] = useState<PricingOfferView | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [options, setOptions] = useState<BoostOptions | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [payment, setPayment] = useState<BoostPayment | null>(null);
+  const [audience, setAudience] = useState<BoostAudienceKey>("COMMUNITY");
+  const [budget, setBudget] = useState<number | "custom">("custom");
+  const [customBudget, setCustomBudget] = useState("");
+  const [days, setDays] = useState(7);
   const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [submitted, setSubmitted] = useState<BoostPayment | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Selections
-  const [audience, setAudience] = useState<AudienceChoice>("MY_COMMUNITY");
-  const [budgetAmount, setBudgetAmount] = useState<number | null>(null);
-  const [customBudget, setCustomBudget] = useState("");
-  const [duration, setDuration] = useState(7);
-
-  // ── Load pricing ────────────────────────────────────────────────────────
-  useEffect(() => {
-    let cancelled = false;
-    api
-      .pricing()
-      .then((p) => {
-        if (!cancelled) {
-          setPricing(p);
-          setBudgetAmount(10); // default
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setError("Couldn't load pricing. Try again later.");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [api]);
-
-  // ── Derived ─────────────────────────────────────────────────────────────
-  const { currency, options: budgetOpts } = useMemo(
-    () => budgetOptions(pricing),
-    [pricing],
-  );
-
-  const audienceOpts = useMemo(
-    () =>
-      boostAudienceOptions(
-        params.communityName ?? null,
-        params.originCountry ?? null,
-        params.currentCountry ?? null,
-      ),
-    [params.communityName, params.originCountry, params.currentCountry],
-  );
-
-  const effectiveBudget = budgetAmount === -1
-    ? parseFloat(customBudget) || 0
-    : budgetAmount ?? 0;
-
-  const totalCost = effectiveBudget > 0 ? formatCost(effectiveBudget, currency) : null;
-
-  const durationLabel = DEFAULT_DURATIONS.find((d) => d.days === duration)?.label ?? `${duration} days`;
-
-  const reachEstimate = useMemo(() => {
-    if (!pricing || effectiveBudget <= 0) return null;
-    const rate = pricing.rates.find((r) => r.chargeModel === "CPM");
-    if (!rate || rate.rateMinor <= 0) return null;
-    const impressions = Math.round((effectiveBudget * 100_000) / rate.rateMinor);
-    // Show a range (± 30%)
-    const lo = Math.round(impressions * 0.7);
-    const hi = Math.round(impressions * 1.3);
-    const fmt = (n: number) =>
-      n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}K` : n.toLocaleString();
-    return `${fmt(lo)} – ${fmt(hi)}`;
-  }, [pricing, effectiveBudget, currency]);
-
-  // ── Submit ──────────────────────────────────────────────────────────────
-  const canSubmit = effectiveBudget > 0 && !submitting && !!params.postId;
-
-  const submit = useCallback(async () => {
-    if (!canSubmit || !params.postId) return;
-    setSubmitting(true);
-    setError(null);
+  const load = useCallback(async () => {
+    setLoadError(null);
     try {
-      const now = new Date();
-      const end = new Date(now.getTime() + duration * 86_400_000);
-      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-      // Map audience to targeting
-      const targets: TargetInput[] = [];
-      const campaign = await api.createCampaign({
-        name: params.postTitle
-          ? `Boost: ${params.postTitle.slice(0, 60)}`
-          : "Boosted post",
-        businessAccountId: null,
-        description: null,
-        objective: "AWARENESS",
-        campaignKind: "STANDARD",
-        pricingModel: "PREPAID_BUDGET",
-        chargeModel: "CPM",
-        budgetLimitMinor: toMinor(String(effectiveBudget), currency) ?? 0,
-        dailyBudgetLimitMinor: null,
-        startsAt: now.toISOString(),
-        endsAt: end.toISOString(),
-        timezone: tz,
-        frequencyCapCount: 3,
-        frequencyCapWindowHours: 24,
-        placements: ["FEED_NATIVE"],
-        targets,
-      });
-
-      // Add the post as a "promoted content" creative
-      await api.addCreative(campaign.id, {
-        name: "Boosted post",
-        creativeType: "PROMOTED_CONTENT",
-        format: "NATIVE_CARD",
-        source: { type: "FEED_POST", id: params.postId },
-        headline: null,
-        primaryText: null,
-        description: null,
-        languageCode: null,
-        callToActionCode: null,
-        callToActionUrl: null,
-        attributes: {},
-        assets: [],
-      });
-
-      // Auto-submit for review
-      await api.transition(campaign.id, "submit");
-      setSubmitted(true);
-    } catch (e: unknown) {
-      const msg =
-        e instanceof Error ? e.message : "Something went wrong. Please try again.";
-      setError(msg);
-    } finally {
-      setSubmitting(false);
+      const o = await api.boostOptions(postId);
+      setOptions(o);
+      setPayment(boostPayments(o)[0] ?? null);
+      setBudget(budgetPresets(o)[1]?.minor ?? "custom");
+    } catch (e) {
+      setLoadError(friendlyAdsMessage(e, t("boost.failed")));
     }
-  }, [canSubmit, params.postId, params.postTitle, effectiveBudget, duration, currency, audience, api]);
+  }, [api, postId]);
 
-  // ── Render ──────────────────────────────────────────────────────────────
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
+  }, [load]);
+
   const goBack = () => {
     if (router.canGoBack()) router.back();
     else router.replace("/(app)" as never);
   };
 
+  const currency = options?.currencyCode ?? "USD";
+  const free = payment === "FREE";
+  const budgetMinor = budget === "custom" ? (toMinor(customBudget, currency) ?? 0) : budget;
+  const views = free ? (options?.free.views ?? 0) : viewsFor(budgetMinor, options?.rateMinor ?? null);
+  const runDays = free ? (options?.free.days ?? 0) : days;
+  const canSubmit = !!payment && (free || budgetMinor > 0) && !submitting;
+
+  const submit = async () => {
+    if (!canSubmit || !payment) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api.boost({ postId, audience, free, ...(free ? {} : { budgetMinor, days }) });
+      setSubmitted(payment);
+    } catch (e) {
+      setError(friendlyAdsMessage(e, t("boost.submitFailed")));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const header = (title: string | null) => (
+    <View style={[styles.header, { paddingTop: insets.top, borderBottomColor: theme.borderSubtle }]}>
+      <Pressable
+        onPress={goBack}
+        style={styles.backBtn}
+        hitSlop={10}
+        accessibilityRole="button"
+        accessibilityLabel={t("boost.close")}
+      >
+        <Ionicons name="close" size={24} color={theme.text} />
+      </Pressable>
+      {title ? (
+        <ThemedText style={TextStyles.headline} accessibilityRole="header">{title}</ThemedText>
+      ) : null}
+    </View>
+  );
+
   if (submitted) {
     return (
       <View style={[styles.root, { backgroundColor: theme.canvas }]}>
-        <View style={[styles.header, { paddingTop: insets.top, borderBottomColor: theme.borderSubtle }]}>
-          <Pressable onPress={goBack} style={styles.backBtn} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
-            <Ionicons name="close" size={24} color={theme.text} />
-          </Pressable>
-        </View>
-        <View style={styles.successCenter}>
-          <View style={[styles.successIcon, { backgroundColor: theme.successSubtle }]}>
-            <Ionicons name="rocket" size={48} color={theme.success} />
-          </View>
-          <ThemedText style={TextStyles.title} accessibilityRole="header">
-            Boost submitted!
+        {header(null)}
+        <View style={styles.sent}>
+          <Ionicons name="rocket-outline" size={48} color={theme.brand} />
+          <ThemedText style={TextStyles.title} accessibilityRole="header">{t("boost.sentTitle")}</ThemedText>
+          <ThemedText style={[TextStyles.body, styles.sentBody]} themeColor="textSecondary">
+            {t(submitted === "FREE" ? "boost.sentBody" : "boost.sentBodyPaid")}
           </ThemedText>
-          <ThemedText style={[TextStyles.body, styles.successBody]} themeColor="textSecondary">
-            Your post has been submitted for review. Once approved, it will
-            start reaching people. You'll be notified when it goes live.
-          </ThemedText>
-          <View style={styles.successNextSteps}>
-            <NextStepRow
-              step="1"
-              title="Review"
-              subtitle="Our team checks the ad (usually within a few hours)"
-              done={false}
-            />
-            <NextStepRow
-              step="2"
-              title="Payment"
-              subtitle="We'll confirm your budget and payment"
-              done={false}
-            />
-            <NextStepRow
-              step="3"
-              title="Live"
-              subtitle="Your boosted post starts showing"
-              done={false}
+          <View style={styles.sentActions}>
+            <PrimaryButton label={t("boost.done")} onPress={goBack} />
+            <PrimaryButton
+              label={t("boost.seeProgress")}
+              variant="ghost"
+              onPress={() => router.replace("/(app)/ads" as never)}
             />
           </View>
-          <PrimaryButton
-            label="View in Ads Manager"
-            onPress={() => router.replace("/(app)/ads" as never)}
-          />
-          <PrimaryButton label="Done" variant="ghost" onPress={goBack} />
         </View>
       </View>
     );
   }
 
+  if (!options) {
+    return (
+      <View style={[styles.root, { backgroundColor: theme.canvas }]}>
+        {header(t("boost.title"))}
+        {loadError ? (
+          <ErrorState message={loadError} onRetry={() => void load()} />
+        ) : (
+          <ActivityIndicator style={styles.root} size="large" color={theme.brand} accessibilityLabel={t("common.loading")} />
+        )}
+      </View>
+    );
+  }
+
+  if (options.runningCampaignId) {
+    return (
+      <View style={[styles.root, { backgroundColor: theme.canvas }]}>
+        {header(t("boost.title"))}
+        <StateView
+          icon="rocket-outline"
+          title={t("boost.runningTitle")}
+          body={t("boost.runningBody")}
+          actionLabel={t("boost.seeProgress")}
+          onAction={() => router.replace(`/(app)/ads/campaigns/${options.runningCampaignId}` as never)}
+        />
+      </View>
+    );
+  }
+
+  const payments = boostPayments(options);
+  const usedUp = options.free.included && options.free.remaining === 0;
+
   return (
     <View style={[styles.root, { backgroundColor: theme.canvas }]}>
-      {/* Header */}
-      <View
-        style={[
-          styles.header,
-          { paddingTop: insets.top, borderBottomColor: theme.borderSubtle },
-        ]}
+      {header(t("boost.title"))}
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+        showsVerticalScrollIndicator={false}
       >
-        <Pressable
-          onPress={goBack}
-          style={styles.backBtn}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel="Close"
-        >
-          <Ionicons name="close" size={24} color={theme.text} />
-        </Pressable>
-        <ThemedText style={TextStyles.headline} accessibilityRole="header">
-          Boost post
-        </ThemedText>
-        <View style={styles.headerSpacer} />
-      </View>
-
-      {loading ? (
-        <View style={styles.loadingCenter}>
-          <ActivityIndicator size="large" color={theme.brand} accessibilityLabel="Loading" />
+        <View style={styles.post}>
+          {postTitle ? <ThemedText style={TextStyles.name} numberOfLines={2}>{postTitle}</ThemedText> : null}
+          <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
+            {t("boost.in", { name: options.communityName })}
+          </ThemedText>
         </View>
-      ) : (
-        <>
-          <ScrollView
-            contentContainerStyle={[
-              styles.content,
-              { paddingBottom: insets.bottom + 100 },
-            ]}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            {/* Post preview snippet */}
-            {params.postTitle ? (
-              <View
-                style={[
-                  styles.postSnippet,
-                  { backgroundColor: theme.surface, borderColor: theme.borderDefault },
-                ]}
-              >
-                <Ionicons name="document-text-outline" size={20} color={theme.textSecondary} />
-                <View style={styles.snippetText}>
-                  <ThemedText style={TextStyles.name} numberOfLines={2}>
-                    {params.postTitle}
-                  </ThemedText>
-                  {params.communityName ? (
-                    <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
-                      in {params.communityName}
-                    </ThemedText>
-                  ) : null}
-                </View>
-              </View>
-            ) : null}
 
-            {/* 1. Audience */}
+        {payments.length > 0 ? (
+          <View style={styles.section}>
+            <ThemedText style={TextStyles.overline} themeColor="textSecondary">{t("boost.howToPay")}</ThemedText>
+            <View style={styles.list} accessibilityRole="radiogroup">
+              {payments.includes("FREE") ? (
+                <ChoiceRow
+                  icon="diamond-outline"
+                  title={t("boost.free")}
+                  detail={t("boost.freeDetail", {
+                    views: options.free.views.toLocaleString(),
+                    days: options.free.days,
+                  })}
+                  note={
+                    options.free.remaining == null
+                      ? t("boost.freeUnlimited")
+                      : t("boost.freeLeft", { count: options.free.remaining })
+                  }
+                  selected={free}
+                  onPress={() => setPayment("FREE")}
+                />
+              ) : null}
+              {payments.includes("PAID") ? (
+                <ChoiceRow
+                  icon="wallet-outline"
+                  title={t("boost.ownBudget")}
+                  detail={t("boost.ownBudgetDetail")}
+                  selected={payment === "PAID"}
+                  onPress={() => setPayment("PAID")}
+                />
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+
+        {usedUp ? (
+          <ThemedText style={TextStyles.secondary} themeColor="textSecondary">{t("boost.freeUsed")}</ThemedText>
+        ) : null}
+        {!options.free.included ? (
+          <PremiumTeaser title={t("boost.teaserTitle")} body={t("boost.teaserBody")} />
+        ) : null}
+        {!options.paidAvailable && !payments.length ? (
+          <ThemedText style={TextStyles.secondary} themeColor="textSecondary">{t("boost.paidUnavailable")}</ThemedText>
+        ) : null}
+
+        {payment ? (
+          <>
             <BoostAudiencePicker
-              options={audienceOpts}
+              audiences={boostAudiences(options)}
               selected={audience}
               onSelect={setAudience}
             />
-
-            {/* 2. Budget */}
-            <BoostBudgetPicker
-              currency={currency}
-              options={budgetOpts}
-              selected={budgetAmount}
-              onSelect={setBudgetAmount}
-              customValue={customBudget}
-              onCustomChange={setCustomBudget}
-            />
-
-            {/* 3. Duration */}
-            <BoostDurationPicker
-              selected={duration}
-              onSelect={setDuration}
-            />
-
-            {/* 4. Estimate */}
-            <BoostReachEstimate
-              reachEstimate={reachEstimate}
-              totalCost={totalCost}
-              durationLabel={durationLabel}
-              audienceLabel={audienceLabel(audience, {
-                origin: params.originCountry ?? null,
-                current: params.currentCountry ?? null,
-                community: params.communityName ?? null,
-              })}
-            />
-
-            {error ? (
-              <View style={[styles.errorBanner, { backgroundColor: theme.dangerSubtle }]}>
-                <Ionicons name="alert-circle" size={18} color={theme.danger} />
-                <ThemedText style={[TextStyles.caption, { color: theme.danger, flex: 1 }]}>
-                  {error}
+            {audience !== "COMMUNITY" ? (
+              <View style={styles.note}>
+                <Ionicons name="eye-outline" size={18} color={theme.textSecondary} />
+                <ThemedText style={[TextStyles.caption, styles.noteText]} themeColor="textSecondary">
+                  {t("boost.outsiders", { name: options.communityName })}
                 </ThemedText>
               </View>
             ) : null}
-          </ScrollView>
+            {payment === "PAID" ? (
+              <>
+                <BoostBudgetPicker
+                  currency={currency}
+                  options={budgetPresets(options)}
+                  selected={budget}
+                  onSelect={setBudget}
+                  customValue={customBudget}
+                  onCustomChange={setCustomBudget}
+                />
+                <BoostDurationPicker selected={days} onSelect={setDays} />
+              </>
+            ) : null}
+            {views > 0 ? (
+              <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
+                {t("boost.estimate", { views: views.toLocaleString(), days: runDays })}
+              </ThemedText>
+            ) : null}
+          </>
+        ) : null}
 
-          {/* Sticky footer */}
-          <View
-            style={[
-              styles.footer,
-              {
-                backgroundColor: theme.canvas,
-                borderTopColor: theme.borderSubtle,
-                paddingBottom: insets.bottom + Spacing.three,
-              },
-            ]}
-          >
-            <View style={styles.footerSummary}>
-              <ThemedText style={TextStyles.caption} themeColor="textSecondary">
-                Total
-              </ThemedText>
-              <ThemedText style={styles.footerCost}>
-                {totalCost ?? "—"}
-              </ThemedText>
-            </View>
-            <PrimaryButton
-              label={submitting ? "Submitting…" : "Boost post"}
-              onPress={submit}
-              loading={submitting}
-              disabled={!canSubmit}
-              style={styles.boostButton}
-            />
+        {error ? (
+          <View style={[styles.errorBanner, { backgroundColor: theme.dangerSubtle }]}>
+            <Ionicons name="alert-circle" size={18} color={theme.danger} />
+            <ThemedText
+              accessibilityRole="alert"
+              style={[TextStyles.caption, styles.noteText, { color: theme.danger }]}
+            >
+              {error}
+            </ThemedText>
           </View>
-        </>
-      )}
+        ) : null}
+      </ScrollView>
+
+      {payment ? (
+        <View
+          style={[
+            styles.footer,
+            { borderTopColor: theme.borderSubtle, paddingBottom: insets.bottom + Spacing.three },
+          ]}
+        >
+          <View>
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary">{t("boost.total")}</ThemedText>
+            <ThemedText style={styles.total}>
+              {free ? t("boost.freeTotal") : budgetMinor > 0 ? formatMinor(budgetMinor, currency) : "—"}
+            </ThemedText>
+          </View>
+          <PrimaryButton
+            label={t("boost.submit")}
+            onPress={() => void submit()}
+            loading={submitting}
+            disabled={!canSubmit}
+            style={styles.submit}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
-
-// ── Next step row (success screen) ─────────────────────────────────────────
-
-function NextStepRow({
-  step,
-  title,
-  subtitle,
-  done,
-}: {
-  step: string;
-  title: string;
-  subtitle: string;
-  done: boolean;
-}) {
-  const theme = useTheme();
-  return (
-    <View style={nextStyles.row}>
-      <View
-        style={[
-          nextStyles.badge,
-          {
-            backgroundColor: done ? theme.success : theme.brandSubtle,
-          },
-        ]}
-      >
-        {done ? (
-          <Ionicons name="checkmark" size={14} color={theme.textOnBrand} />
-        ) : (
-          <ThemedText
-            style={[nextStyles.badgeText, { color: theme.brand }]}
-          >
-            {step}
-          </ThemedText>
-        )}
-      </View>
-      <View style={nextStyles.text}>
-        <ThemedText style={TextStyles.name}>{title}</ThemedText>
-        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
-          {subtitle}
-        </ThemedText>
-      </View>
-    </View>
-  );
-}
-
-const nextStyles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", gap: Spacing.three - 4 },
-  badge: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  badgeText: { fontFamily: Fonts.bold, fontSize: 13 },
-  text: { flex: 1, gap: 2 },
-});
-
-// ── Styles ──────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
@@ -507,15 +316,7 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.two + 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerSpacer: { width: 40 },
-  loadingCenter: { flex: 1, alignItems: "center", justifyContent: "center" },
+  backBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
   content: {
     padding: Spacing.three,
     gap: Spacing.four,
@@ -523,15 +324,11 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     width: "100%",
   },
-  postSnippet: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.three - 4,
-    padding: Spacing.three - 2,
-    borderRadius: BorderRadius.lg,
-    borderWidth: 1,
-  },
-  snippetText: { flex: 1, gap: 2 },
+  post: { gap: 2 },
+  section: { gap: Spacing.two + 4 },
+  list: { gap: Spacing.two },
+  note: { flexDirection: "row", gap: Spacing.two, marginTop: -Spacing.two },
+  noteText: { flex: 1 },
   errorBanner: {
     flexDirection: "row",
     alignItems: "center",
@@ -540,10 +337,6 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.md,
   },
   footer: {
-    position: "absolute",
-    bottom: 0,
-    left: 0,
-    right: 0,
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.three,
@@ -551,33 +344,9 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.three,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  footerSummary: { gap: 1 },
-  footerCost: {
-    fontFamily: Fonts.bold,
-    fontSize: 20,
-    lineHeight: 26,
-  },
-  boostButton: { flex: 1 },
-  successCenter: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: Spacing.four,
-    gap: Spacing.three,
-  },
-  successIcon: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: Spacing.two,
-  },
-  successBody: { textAlign: "center", maxWidth: 320 },
-  successNextSteps: {
-    width: "100%",
-    maxWidth: 360,
-    gap: Spacing.three,
-    paddingVertical: Spacing.three,
-  },
+  total: { fontFamily: Fonts.bold, fontSize: 20, lineHeight: 26 },
+  submit: { flex: 1 },
+  sent: { flex: 1, alignItems: "center", justifyContent: "center", padding: Spacing.four, gap: Spacing.three },
+  sentBody: { textAlign: "center", maxWidth: 320 },
+  sentActions: { width: "100%", maxWidth: 360, gap: Spacing.two, marginTop: Spacing.two },
 });

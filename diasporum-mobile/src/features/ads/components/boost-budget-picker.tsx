@@ -1,10 +1,6 @@
-/**
- * BoostBudgetPicker — visual preset budget buttons with a custom-amount
- * fallback. Each option shows the amount and a rough reach estimate.
- * The active selection is highlighted with the brand colour.
- */
+/** Preset boost budgets with the views each buys, and a box for any other amount. */
 
-import React, { useState } from "react";
+import React from "react";
 import { Pressable, StyleSheet, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -13,18 +9,13 @@ import { Fonts } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
-
-export interface BudgetOption {
-  amount: number;
-  /** e.g. "~1,200 people" */
-  reach: string;
-}
+import type { BudgetPreset } from "../utils/boost-plan";
 
 interface Props {
   currency: string;
-  options: BudgetOption[];
-  selected: number | null;
-  onSelect: (amount: number) => void;
+  options: BudgetPreset[];
+  selected: number | "custom";
+  onSelect: (choice: number | "custom") => void;
   customValue: string;
   onCustomChange: (value: string) => void;
   error?: string;
@@ -40,10 +31,7 @@ export function BoostBudgetPicker({
   error,
 }: Props) {
   const theme = useTheme();
-  const [showCustom, setShowCustom] = useState(false);
-
-  const isCustom =
-    showCustom || (selected !== null && !options.some((o) => o.amount === selected));
+  const isCustom = selected === "custom";
 
   return (
     <View style={styles.root}>
@@ -53,17 +41,14 @@ export function BoostBudgetPicker({
 
       <View style={styles.grid}>
         {options.map((option) => {
-          const active = !isCustom && selected === option.amount;
+          const active = !isCustom && selected === option.minor;
           return (
             <Pressable
-              key={option.amount}
-              onPress={() => {
-                setShowCustom(false);
-                onSelect(option.amount);
-              }}
+              key={option.minor}
+              onPress={() => onSelect(option.minor)}
               accessibilityRole="radio"
               accessibilityState={{ selected: active, checked: active }}
-              accessibilityLabel={`${currency} ${option.amount}, reaches ${option.reach}`}
+              accessibilityLabel={`${option.label}, ${option.reach}`}
               style={({ pressed }) => [
                 styles.option,
                 {
@@ -80,24 +65,14 @@ export function BoostBudgetPicker({
                   active && { color: theme.brand },
                 ]}
               >
-                {currency} {option.amount}
+                {option.label}
               </ThemedText>
-              <View style={styles.reachRow}>
-                <Ionicons
-                  name="people-outline"
-                  size={13}
-                  color={active ? theme.brand : theme.textMuted}
-                />
-                <ThemedText
-                  style={[
-                    TextStyles.caption,
-                    { color: active ? theme.brand : theme.textSecondary },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {option.reach}
-                </ThemedText>
-              </View>
+              <ThemedText
+                style={[TextStyles.caption, { color: active ? theme.brand : theme.textSecondary }]}
+                numberOfLines={1}
+              >
+                {option.reach}
+              </ThemedText>
             </Pressable>
           );
         })}
@@ -105,10 +80,7 @@ export function BoostBudgetPicker({
 
       {/* Custom amount toggle */}
       <Pressable
-        onPress={() => {
-          setShowCustom(true);
-          onSelect(-1); // signal custom
-        }}
+        onPress={() => onSelect("custom")}
         accessibilityRole="button"
         accessibilityLabel="Enter a custom amount"
         style={({ pressed }) => [
@@ -180,11 +152,6 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.bold,
     fontSize: 20,
     lineHeight: 26,
-  },
-  reachRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
   },
   customToggle: {
     paddingVertical: Spacing.three - 2,

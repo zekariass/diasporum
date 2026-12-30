@@ -4,6 +4,7 @@ import type { PurchasedPrice, SubscriptionView } from "@/features/billing/types/
 const sub = (over: Partial<SubscriptionView> = {}) =>
   ({
     planKey: "SILVER",
+    planDisplayName: "Premium",
     status: "ACTIVE",
     billingArrangement: "RECURRING",
     cancelAtPeriodEnd: false,
@@ -36,6 +37,6 @@ describe("summariseSubscription", () => {
 
   it("does not treat an unpaid renewal as active", () => {
     const summary = summariseSubscription(sub({ status: "PAST_DUE" }), null);
-    expect(summary).toMatchObject({ active: false, title: "Silver · Payment due" });
+    expect(summary).toMatchObject({ active: false, title: "Premium · Payment due" });
   });
 });

@@ -50,6 +50,7 @@ const mockFeedApi = {
   save: jest.fn(),
   unsave: jest.fn(),
   sharePost: jest.fn(),
+  postStats: jest.fn(() => Promise.reject(new Error("not under test"))),
 };
 
 const mockCategories = [

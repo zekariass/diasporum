@@ -121,12 +121,6 @@ interface Props {
   onPollChange?: (poll: Poll) => void;
   onClosePoll?: () => void;
   onReport?: () => void;
-  /** Community name for the boost screen. */
-  communityName?: string;
-  /** Author's origin country name (for boost audience picker). */
-  originCountryName?: string;
-  /** Author's current country name (for boost audience picker). */
-  currentCountryName?: string;
   /**
    * row (default): flat timeline row with a hairline divider.
    * thread: Home's thread style — flat on the page, avatar column on the
@@ -454,9 +448,6 @@ export const PostItem = React.memo(function PostItem({
   onPollChange,
   onClosePoll,
   onReport,
-  communityName,
-  originCountryName,
-  currentCountryName,
   variant = "row",
 }: Props) {
   const styles = useThemedStyles(createStyles);
@@ -832,9 +823,6 @@ export const PostItem = React.memo(function PostItem({
                   const title = item.title?.trim() || (item.body ?? "").split("\n").find((l) => l.trim())?.slice(0, 80)?.trim() || "";
                   const params = new URLSearchParams({ postId: item.sourceId });
                   if (title) params.set("postTitle", title);
-                  if (communityName) params.set("communityName", communityName);
-                  if (originCountryName) params.set("originCountry", originCountryName);
-                  if (currentCountryName) params.set("currentCountry", currentCountryName);
                   router.push(`/(app)/ads/boost?${params.toString()}` as never);
                 }}
                 style={styles.menuItem}
@@ -1059,9 +1047,6 @@ export const PostItem = React.memo(function PostItem({
           const title = item.title?.trim() || (item.body ?? "").split("\n").find((l) => l.trim())?.slice(0, 80)?.trim() || "";
           const bp = new URLSearchParams({ postId: item.sourceId });
           if (title) bp.set("postTitle", title);
-          if (communityName) bp.set("communityName", communityName);
-          if (originCountryName) bp.set("originCountry", originCountryName);
-          if (currentCountryName) bp.set("currentCountry", currentCountryName);
           return router.push(`/(app)/ads/boost?${bp.toString()}` as never);
         }
         case "profile":
@@ -1176,6 +1161,7 @@ export const PostItem = React.memo(function PostItem({
         <IdentityLine
           displayName={authorName}
           username={authorUsername}
+          premium={!!item.author?.premiumBadge}
           time={time}
           onMore={toggleMenu}
           moreRef={moreRef}

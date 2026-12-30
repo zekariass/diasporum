@@ -1,5 +1,5 @@
 import type { PurchasedPrice, SubscriptionView } from "../types/billing-types";
-import { formatAmount, formatInterval, humanizeKey } from "./billing-format";
+import { formatAmount, formatInterval } from "./billing-format";
 
 export interface SubscriptionSummary {
   /** A paid plan that currently grants its features. */
@@ -41,7 +41,7 @@ export function summariseSubscription(
   if (!sub || sub.planKey === "FREE" || !STATUS_LABEL[sub.status]) {
     return { active: false, planName: null, title: "Free plan", subtitle: "See what a paid plan adds", action: "View" };
   }
-  const planName = price?.planDisplayName ?? humanizeKey(sub.planKey);
+  const planName = sub.planDisplayName;
   const renews = sub.billingArrangement === "RECURRING" && !sub.cancelAtPeriodEnd;
   const end = shortDate(sub.currentPeriodEnd);
   const subtitle = [

@@ -17,6 +17,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
 import { IconSize, TextStyles } from "@/shared/theme/text-styles";
+import { PremiumBadge } from "./premium-badge";
 
 /**
  * Narrower than this, the inline handle would read as a bare "@…": it is
@@ -27,6 +28,8 @@ const MIN_HANDLE_WIDTH = 44;
 export interface IdentityLineProps {
   displayName?: string | null;
   username?: string | null;
+  /** Paying member who shows it; the server decides. */
+  premium?: boolean;
   /** Pre-formatted relative time ("2h"); omitted in stacked variant. */
   time?: string | null;
   /** Trailing marker after the time, e.g. "Author". */
@@ -49,6 +52,7 @@ export function displayNameFor(
 export function IdentityLine({
   displayName,
   username,
+  premium = false,
   time,
   suffix,
   variant = "inline",
@@ -95,6 +99,7 @@ export function IdentityLine({
         >
           <ThemedText style={TextStyles.name} numberOfLines={1}>
             {name}
+            {premium ? <> <PremiumBadge /></> : null}
           </ThemedText>
           {handle ? (
             <ThemedText
@@ -123,6 +128,7 @@ export function IdentityLine({
         <ThemedText style={[TextStyles.name, styles.name]} numberOfLines={1}>
           {name}
         </ThemedText>
+        {premium ? <PremiumBadge /> : null}
         {showInlineHandle ? (
           <ThemedText
             style={[TextStyles.meta, styles.handle]}

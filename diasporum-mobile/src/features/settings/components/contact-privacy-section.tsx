@@ -1,5 +1,5 @@
 /**
- * Who can follow and message you. Only the privacy settings the server enforces
+ * Who can follow and message you, and whether your Premium badge shows. Only the privacy settings the server enforces
  * are offered here.
  */
 import React, { useEffect, useMemo, useState } from "react";
@@ -7,7 +7,10 @@ import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { ApiError } from "@/core/api/api-error";
+import { t } from "@/core/i18n";
 import { useSession } from "@/core/session/session-provider";
+import { useMemberBenefits } from "@/features/billing/hooks/use-member-benefits";
+import { findBenefit } from "@/features/billing/utils/plan-benefits";
 import { useTheme } from "@/hooks/use-theme";
 import { OptionSheet } from "@/shared/components/option-sheet";
 import { GroupLabel, SettingsRow } from "@/shared/components/settings-row";
@@ -26,6 +29,7 @@ export function ContactPrivacySection() {
   const api = useMemo(() => createPrivacyApi(apiClient), [apiClient]);
   const [privacy, setPrivacy] = useState<ContactPrivacy | null>(null);
   const [picking, setPicking] = useState(false);
+  const premium = !!findBenefit(useMemberBenefits()?.benefits, "PREMIUM_BADGE");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -81,6 +85,20 @@ export function ContactPrivacySection() {
             onValueChange={(v) => void save({ allowMessageRequests: v })} />
         }
       />
+      {premium ? (
+        <>
+          <GroupLabel>{t("premium.group")}</GroupLabel>
+          <SettingsRow
+            icon="diamond-outline"
+            title={t("premium.showBadge")}
+            subtitle={t("premium.showBadgeDetail")}
+            trailing={
+              <Toggle value={!!privacy?.showPremiumBadge} disabled={!privacy} accessibilityLabel={t("premium.showBadge")}
+                onValueChange={(v) => void save({ showPremiumBadge: v })} />
+            }
+          />
+        </>
+      ) : null}
       <OptionSheet
         visible={picking}
         title="Who can message you directly"

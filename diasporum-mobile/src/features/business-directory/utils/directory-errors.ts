@@ -19,6 +19,10 @@ const MESSAGES: Record<string, string> = {
   NOT_BUSINESS_MANAGER: "Only people who manage this business can do that.",
   BUSINESS_ROLE_REQUIRED:
     "You need an owner, administrator or editor role in that Business Account.",
+  BUSINESS_PROFILE_LIMIT:
+    "Your plan has no room for another business profile. Close one, or contact us for a bigger plan.",
+  BUSINESS_LOCATION_LIMIT:
+    "Your plan has no room for another location. Remove one, or contact us for a bigger plan.",
   BUSINESS_NOT_FOUND: "This business is no longer available.",
   NOT_A_MEMBER: "You can only choose communities you belong to.",
   // lifecycle

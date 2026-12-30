@@ -7,6 +7,8 @@
 
 import type { ApiClient } from "@/core/api/api-client";
 import type {
+  BoostInput,
+  BoostOptions,
   CallToActionView,
   CampaignInput,
   CampaignView,
@@ -69,6 +71,11 @@ export function createAdvertiserApi(client: ApiClient) {
       client.get<Items<CallToActionView>>(`${BASE}/call-to-actions`, AUTH),
     /** The platform's pricing offer for the viewer's market — drives the editor. */
     pricing: () => client.get<PricingOfferView>(`${BASE}/pricing`, AUTH),
+
+    // ---- boosting one of your own posts ----
+    boostOptions: (postId: string) =>
+      client.get<BoostOptions>(`${BASE}/boosts/options${query([["postId", postId]])}`, AUTH),
+    boost: (input: BoostInput) => client.post<CampaignView>(`${BASE}/boosts`, input, AUTH),
 
     // ---- campaigns ----
     campaigns: (status?: string) =>

@@ -66,6 +66,8 @@ const MESSAGES: Record<string, string> = {
   AD_SOURCE_NOT_PROMOTABLE:
     "The promoted listing must be published and visible country-wide before you submit.",
   AD_METRICS_RANGE_INVALID: "That date range isn't valid.",
+  AD_BOOST_ALREADY_OPEN: "This post is already being boosted.",
+  PREMIUM_REQUIRED: "Free boosts are part of Premium.",
   ENTITLEMENT_NOT_CONFIGURED:
     "Your plan doesn't include ad campaigns. Upgrade your subscription to submit.",
   ENTITLEMENT_QUOTA_EXCEEDED:

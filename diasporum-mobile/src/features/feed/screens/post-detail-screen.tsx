@@ -58,6 +58,7 @@ import { usePostTranslation } from "../hooks/use-post-translation";
 import { consumePostDetailSeed } from "../utils/post-detail-seed";
 import { publishFeedUpdate } from "../utils/feed-updates";
 import { appAlert } from "@/shared/components/alert-host";
+import { PremiumBadge } from "@/shared/components/social/premium-badge";
 import { PostStatsBanner } from "@/features/ads/components/post-stats-banner";
 import { useNow } from "@/hooks/use-now";
 import { CategoryBadge, showsCategoryBadge } from "@/shared/components/social/category-badge";
@@ -477,6 +478,7 @@ export default function PostDetailScreen({
           <View style={styles.postHeader}>
             <ThemedText style={styles.identity} numberOfLines={1}>
               <ThemedText style={TextStyles.name}>{authorName}</ThemedText>
+              {author?.premiumBadge ? <> <PremiumBadge /></> : null}
               <ThemedText style={TextStyles.caption} themeColor="textSecondary">
                 {`  ${timeAgo(post.publishedAt, now)}${post.sponsored ? " · Sponsored" : ""}`}
               </ThemedText>
@@ -550,6 +552,7 @@ export default function PostDetailScreen({
               reactionCount={reactionCount}
               commentCount={post.commentCount}
               shareCount={shareCount}
+              canBoost={!poll && post.status === "PUBLISHED"}
             />
           ) : null}
         </View>

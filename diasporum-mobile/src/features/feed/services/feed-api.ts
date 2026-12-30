@@ -22,6 +22,7 @@ import type {
   ReportResponse,
   UpdatePollRequest,
   UpdatePostRequest,
+  PostStats,
 } from "../types/feed-types";
 
 type CommentWire = Omit<CommentRow, "parentCommentId"> & {
@@ -144,6 +145,12 @@ export function createFeedApi(client: ApiClient) {
         `/api/v1/feed/authors/${authorId}/posts?size=${size}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
         { authenticated: true },
       ),
+
+    /** How one of the viewer's own posts is doing. */
+    postStats: (postId: string) =>
+      client.get<PostStats>(`/api/v1/feed/posts/${encodeURIComponent(postId)}/stats`, {
+        authenticated: true,
+      }),
 
     /** The viewer's own comments, newest first. */
     myReplies: (cursor?: string, size = 20) =>

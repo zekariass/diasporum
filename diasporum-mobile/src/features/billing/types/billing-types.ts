@@ -54,6 +54,28 @@ export interface CheckoutResult {
   details: Record<string, unknown> | null;
 }
 
+/** One thing a plan includes. `limit`/`remaining` null means no limit. */
+export interface PlanBenefit {
+  featureKey: string;
+  limit: number | null;
+  resetPeriod: "DAY" | "WEEK" | "MONTH" | "YEAR" | "NEVER" | string | null;
+  quotaScope: string | null;
+  remaining: number | null;
+  settings: Record<string, number>;
+}
+
+/** GET /me/billing/benefits: what the member has, and what the plan on sale contains. */
+export interface MemberBenefits {
+  premium: boolean;
+  benefits: PlanBenefit[];
+  offer: {
+    planKey: string;
+    planName: string;
+    description: string | null;
+    benefits: PlanBenefit[];
+  } | null;
+}
+
 /** POST /payments/{id}/confirm: the payment's state as the provider reports it. */
 export interface PaymentState {
   paymentId: string;
@@ -66,6 +88,7 @@ export interface SubscriptionView {
   userId: string;
   planId: string;
   planKey: string;
+  planDisplayName: string;
   status: string;
   billingArrangement: BillingArrangement | string;
   sourceType: string;

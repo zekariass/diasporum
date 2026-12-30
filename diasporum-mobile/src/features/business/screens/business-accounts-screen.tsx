@@ -16,6 +16,7 @@ import { ThemedText } from "@/components/themed-text";
 import { NavBackButton } from "@/core/navigation/nav-drawer-button";
 import { ThemedView } from "@/components/themed-view";
 import { ApiError } from "@/core/api/api-error";
+import { t } from "@/core/i18n";
 import { useSession } from "@/core/session/session-provider";
 import { LoadingScreen } from "@/shared/components/loading-screen";
 import { PrimaryButton } from "@/shared/components/primary-button";
@@ -116,7 +117,9 @@ export default function BusinessAccountsScreen() {
       appAlert(
         "Invitation",
         ApiError.isApiError(cause)
-          ? cause.userMessage
+          ? cause.backendCode === "BUSINESS_TEAM_SEAT_LIMIT"
+            ? t("businessPlan.seatLimit")
+            : cause.userMessage
           : "The invitation could not be answered. Please try again.",
       );
       await load();

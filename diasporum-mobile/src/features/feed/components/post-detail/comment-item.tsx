@@ -10,6 +10,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { useNow } from "@/hooks/use-now";
 import { Avatar } from "@/shared/components/social/avatar";
+import { PremiumBadge } from "@/shared/components/social/premium-badge";
 import { SocialLayout, TextStyles } from "@/shared/theme/text-styles";
 import { Spacing } from "@/shared/theme/spacing";
 import { useTheme } from "@/hooks/use-theme";
@@ -90,6 +91,7 @@ export function CommentItem({
       <View style={styles.body}>
         <ThemedText style={styles.metaRow} numberOfLines={1}>
           <ThemedText style={TextStyles.name}>{authorName}</ThemedText>
+          {author?.premiumBadge ? <> <PremiumBadge /></> : null}
           <ThemedText style={TextStyles.caption} themeColor="textSecondary">
             {`  ${timeAgo(comment.createdAt, now)}`}
           </ThemedText>

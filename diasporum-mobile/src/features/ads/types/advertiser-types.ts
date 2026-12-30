@@ -156,6 +156,37 @@ export interface CreativeView {
   sourceId: string | null;
 }
 
+export type BoostAudienceKey = "COMMUNITY" | "ORIGIN" | "COUNTRY";
+
+export interface BoostAudience {
+  key: BoostAudienceKey;
+  name: string;
+  communities: number;
+  members: number;
+}
+
+/** GET /ads/boosts/options: what a boost of this post can reach and how it can be paid for. */
+export interface BoostOptions {
+  postId: string;
+  communityName: string;
+  audiences: BoostAudience[];
+  /** Price of a thousand views; null when the viewer's market has no price. */
+  rateMinor: number | null;
+  currencyCode: string | null;
+  paidAvailable: boolean;
+  /** `limit`/`remaining` null means no limit. */
+  free: { included: boolean; remaining: number | null; limit: number | null; views: number; days: number };
+  runningCampaignId: string | null;
+}
+
+export interface BoostInput {
+  postId: string;
+  audience: BoostAudienceKey;
+  free: boolean;
+  budgetMinor?: number;
+  days?: number;
+}
+
 export interface CampaignView {
   id: string;
   individualUserId: string | null;
@@ -188,6 +219,8 @@ export interface CampaignView {
   placements: string[];
   targets: TargetView[];
   creatives: CreativeView[];
+  /** The plan benefit paying for this campaign, if one does. */
+  benefitFeatureKey?: string | null;
 }
 
 export interface MetricRow {

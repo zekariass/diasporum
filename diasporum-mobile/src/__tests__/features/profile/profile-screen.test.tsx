@@ -151,7 +151,7 @@ function mockDefaultResponses() {
     if (url.startsWith("/api/v1/me/billing/subscription")) {
       return Promise.resolve({
         subscription: {
-          planKey: "SILVER", status: "ACTIVE", billingArrangement: "RECURRING",
+          planKey: "SILVER", planDisplayName: "Premium", status: "ACTIVE", billingArrangement: "RECURRING",
           cancelAtPeriodEnd: false, currentPeriodEnd: "2027-01-04T12:00:00Z",
         },
         price: { planDisplayName: "Premium", amount: 3.99, currencyCode: "GBP", billingInterval: "MONTH", intervalCount: 1 },
