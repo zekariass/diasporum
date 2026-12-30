@@ -359,7 +359,7 @@ public class CommunityService {
             int page, int size) {
         requireMemberList(viewerId, communityId);
         return jdbc.query(SELECT + " WHERE community_id=? AND status='ACTIVE'"
-                        + " ORDER BY joined_at LIMIT ? OFFSET ?",
+                        + " ORDER BY joined_at, user_id LIMIT ? OFFSET ?",
                 CommunityService::row, communityId, size, page * size);
     }
 

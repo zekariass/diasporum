@@ -398,6 +398,30 @@ class CommunityModuleIntegrationTest {
     }
 
     @Test
+    void memberPagesListEveryoneOnceInJoiningOrder() throws Exception {
+        service.join(u1, community);
+        for (int i = 0; i < 6; i++) {
+            member("p" + i, "Member " + i, "member" + i, null);
+        }
+        // Everyone but the first joined at the same moment.
+        jdbc.update("UPDATE community_memberships SET joined_at=now() WHERE user_id<>?", u1);
+        jdbc.update("UPDATE community_memberships SET joined_at=now() - interval '1 day' WHERE user_id=?", u1);
+        var expected = jdbc.queryForList("SELECT user_id::text FROM community_memberships"
+                + " ORDER BY joined_at, user_id", String.class);
+
+        var listed = new java.util.ArrayList<String>();
+        for (int page = 0; page < 3; page++) {
+            var body = mvc.perform(get("/api/v1/communities/" + community + "/members")
+                            .param("page", "" + page).param("s", "3").with(as(u1)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.total").value(7))
+                    .andReturn().getResponse().getContentAsString();
+            listed.addAll(com.jayway.jsonpath.JsonPath.<List<String>>read(body, "$.items[*].id"));
+        }
+        assertEquals(expected, listed);
+    }
+
+    @Test
     void memberSearchCoversEveryoneAndPutsNamesFirst() throws Exception {
         service.join(u1, community);
         var hanna = member("m1", "Hanna Tesfaye", "hannat", "Nurse in Leeds");

@@ -187,22 +187,24 @@ public class CommunityController {
         UUID me = principal.userId();
         if (q != null && !q.isBlank()) {
             var found = service.searchMembers(me, communityId, q, Math.max(0, page), size(s));
-            // profileSummaries does not keep the order it was asked in.
-            var profiles = identity.profileSummaries(found.userIds()).stream()
-                    .sorted(java.util.Comparator.comparingInt(
-                            p -> found.userIds().indexOf(p.id())))
-                    .toList();
-            return Map.of("items", profiles, "total", found.total(),
+            return Map.of("items", profilesInOrder(found.userIds()), "total", found.total(),
                     "page", page, "size", size(s));
         }
         var members = service.members(me, communityId, page, size(s));
         var hidden = service.hiddenMembers(me, members);
         var visible = members.stream()
                 .filter(m -> !hidden.contains(m.userId())).toList();
-        return Map.of("items", identity.profileSummaries(
+        return Map.of("items", profilesInOrder(
                         visible.stream().map(MembershipView::userId).toList()),
                 "total", service.activeMemberCount(communityId),
                 "page", page, "size", size(s));
+    }
+
+    /** profileSummaries does not keep the order it was asked in. */
+    private List<IdentityApi.ProfileSummary> profilesInOrder(List<UUID> ids) {
+        return identity.profileSummaries(ids).stream()
+                .sorted(java.util.Comparator.comparingInt(p -> ids.indexOf(p.id())))
+                .toList();
     }
 
     @GetMapping("/communities/{communityId}/members/{userId}")
