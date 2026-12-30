@@ -80,6 +80,7 @@ public class MessagingService {
     private final NotificationsApi notifications;
     private final ConversationIdentityResolver identityResolver;
     private final MatchIdentityProvider matchIdentities;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     public MessagingService(JdbcTemplate jdbc, IdentityApi identity,
             SocialApi social, CommunityApi community,
@@ -88,8 +89,10 @@ public class MessagingService {
             MessagingProperties props, ModerationApi moderation,
             NotificationsApi notifications,
             ConversationIdentityResolver identityResolver,
-            MatchIdentityProvider matchIdentities) {
+            MatchIdentityProvider matchIdentities,
+            org.springframework.context.ApplicationEventPublisher events) {
         this.matchIdentities = matchIdentities;
+        this.events = events;
         this.moderation = moderation;
         this.notifications = notifications;
         this.jdbc = jdbc;
@@ -1735,6 +1738,14 @@ public class MessagingService {
                             + ",\"createdAt\":\"" + createdAt + "\"}",
                     "dm-created:" + id);
             notifyRecipient(c, self, actor, finalBody, messageRequestId);
+            if (!c.dating()) {
+                Endpoint other = self.key().equals(c.endpointA().key())
+                        ? c.endpointB() : c.endpointA();
+                events.publishEvent(new com.diasporum.backend.messaging.MessagingApi
+                        .DirectMessageSentEvent(c.id(), id, actor, self.businessAccountId(),
+                        other.userId(), other.businessAccountId(), c.contextType(),
+                        c.contextId()));
+            }
             var myProfile = identity.profileSummary(actor).orElse(null);
             return new MessageView(id, c.id(), seq,
                     self.business() ? self.userId() : actor,

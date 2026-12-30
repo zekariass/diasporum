@@ -38,6 +38,12 @@ async function Entitlements({ searchParams }: Pick<PageProps<"/admin-console/bil
 
   return (
     <>
+      <Link
+        href={consolePath("/billing/payment-proofs")}
+        className="float-right rounded-xl bg-white px-4 py-2 text-sm font-semibold text-brand-700 ring-1 ring-line transition hover:bg-slate-50"
+      >
+        Payment proofs
+      </Link>
       <nav aria-label="Plan" className="inline-flex rounded-xl bg-white p-1 ring-1 ring-line">
         {PERSONAL_PLANS.map((p) => (
           <Link

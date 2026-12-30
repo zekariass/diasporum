@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
@@ -23,7 +24,7 @@ import { AdsShell } from "../components/ads-ui";
 
 const TABS = ["Performance", "Placements", "Creatives"] as const;
 type Tab = (typeof TABS)[number];
-type BreakdownRow = { key: string; label: string; impressions: number; clicks: number; invalidClicks: number; costByCurrency: Record<string, number> };
+type BreakdownRow = { key: string; label: string; impressions: number; clicks: number; invalidClicks: number; conversions: number; costByCurrency: Record<string, number> };
 
 function labelDate(value: string): string {
   const date = parseDateInput(value);
@@ -34,10 +35,11 @@ function breakdown(rows: CampaignMetricRow[], keyOf: (row: CampaignMetricRow) =>
   for (const row of rows) {
     const key = keyOf(row);
     if (!key) continue;
-    const current = map.get(key) ?? { key, label: labelOf(key), impressions: 0, clicks: 0, invalidClicks: 0, costByCurrency: {} };
+    const current = map.get(key) ?? { key, label: labelOf(key), impressions: 0, clicks: 0, invalidClicks: 0, conversions: 0, costByCurrency: {} };
     current.impressions += row.impressions;
     current.clicks += row.clicks;
     current.invalidClicks += row.invalidClicks;
+    current.conversions += row.conversions ?? 0;
     if (row.currencyCode) current.costByCurrency[row.currencyCode] = (current.costByCurrency[row.currencyCode] ?? 0) + row.costMinor;
     map.set(key, current);
   }
@@ -111,7 +113,7 @@ export default function AdsAnalyticsScreen() {
         <View key={item.key} style={[styles.breakdownRow, { borderColor: theme.border }]}>
           <View style={styles.flex}>
             <ThemedText style={TextStyles.name} numberOfLines={1}>{item.label}</ThemedText>
-            <ThemedText style={TextStyles.caption} themeColor="textSecondary">{item.impressions.toLocaleString()} impressions · {Math.max(0, item.clicks - item.invalidClicks).toLocaleString()} clicks</ThemedText>
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary">{t("adFunds.breakdownLine", { impressions: item.impressions.toLocaleString(), clicks: Math.max(0, item.clicks - item.invalidClicks).toLocaleString(), conversions: item.conversions.toLocaleString() })}</ThemedText>
           </View>
           <ThemedText style={TextStyles.name}>{currencySpendBreakdown(item.costByCurrency).join(" · ") || "—"}</ThemedText>
         </View>
@@ -135,6 +137,8 @@ export default function AdsAnalyticsScreen() {
             <MetricCard label="Impressions" value={summary.impressions.toLocaleString()} />
             <MetricCard label="Clicks" value={Math.max(0, summary.clicks - summary.invalidClicks).toLocaleString()} />
             <MetricCard label="CTR" value={formatCtr(summary.ctr)} />
+            <MetricCard label={t("adFunds.conversions")} value={summary.conversions.toLocaleString()} />
+            <MetricCard label={t("adFunds.conversionRate")} value={formatCtr(summary.conversionRate)} />
           </View>
           {metricsFailed ? <ThemedText style={[TextStyles.caption, { color: theme.warning }]}>Some campaigns could not be included because their metrics failed to load.</ThemedText> : null}
           <View style={styles.tabs}>
@@ -147,7 +151,7 @@ export default function AdsAnalyticsScreen() {
             <>
               <PerformanceChart points={points} />
               <ThemedText style={TextStyles.caption} themeColor="textSecondary">Daily impressions across all campaigns. Metrics are based on each campaign timezone.</ThemedText>
-              <View style={[styles.note, { backgroundColor: theme.brandSubtle }]}><ThemedText style={[TextStyles.caption, { color: theme.primaryDark }]}>Conversion reporting is unavailable because conversion attribution is not implemented in the backend.</ThemedText></View>
+              <View style={[styles.note, { backgroundColor: theme.brandSubtle }]}><ThemedText style={[TextStyles.caption, { color: theme.primaryDark }]}>{t("adFunds.conversionsNote")}</ThemedText></View>
             </>
           ) : tab === "Placements" ? renderBreakdown(byPlacement, "No placement delivery was recorded in this period.") : renderBreakdown(byCreative, "No creative delivery was recorded in this period.")}
         </>
