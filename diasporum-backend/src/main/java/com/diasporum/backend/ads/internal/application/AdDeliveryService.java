@@ -50,9 +50,12 @@ public class AdDeliveryService implements AdsApi {
     private final IdentityApi identity;
     private final AdAssetUrls assetUrls;
     private final BusinessAccountsApi businesses;
+    private final AdNetworkFillService networkFill;
 
     public AdDeliveryService(AdsRepository repository, AdAccess access, CommunityApi community,
-            IdentityApi identity, AdAssetUrls assetUrls, BusinessAccountsApi businesses) {
+            IdentityApi identity, AdAssetUrls assetUrls, BusinessAccountsApi businesses,
+            AdNetworkFillService networkFill) {
+        this.networkFill = networkFill;
         this.repository = repository;
         this.access = access;
         this.community = community;
@@ -63,14 +66,42 @@ public class AdDeliveryService implements AdsApi {
 
     // ------------------------------------------------------------------ serving
 
+    /**
+     * What one ad request gets: members' ads, plus how many of the remaining requested
+     * slots the app may fill from an ad network (0 unless {@link AdNetworkFillService} allows it).
+     */
+    public record Serve(List<AdSlot> items, int networkSlots) {
+    }
+
+    public Serve serve(UUID viewerId, String placementCode, UUID communityId, int limit) {
+        Optional<Placement> placement = placement(placementCode);
+        Optional<Viewer> viewer = viewer(viewerId, communityId);
+        if (placement.isEmpty() || viewer.isEmpty()) return new Serve(List.of(), 0);
+        int slots = slots(limit);
+        List<AdSlot> items = eligibleAds(placement.get(), viewer.get(), slots);
+        return new Serve(items, networkFill.slots(viewer.get(), placement.get().code(), slots, items.size()));
+    }
+
     @Override
     public List<AdSlot> eligibleAds(UUID viewerId, String placementCode, UUID communityId, int limit) {
-        Optional<Placement> placement = placementCode == null ? Optional.empty()
-                : repository.placement(placementCode.trim().toUpperCase(java.util.Locale.ROOT));
+        Optional<Placement> placement = placement(placementCode);
         Optional<Viewer> viewer = viewer(viewerId, communityId);
         if (placement.isEmpty() || viewer.isEmpty()) return List.of();
-        int slots = Math.max(1, Math.min(MAX_SLOTS, limit));
-        List<EligibleRow> rows = repository.eligible(placement.get(), viewer.get(), slots, null, null);
+        return eligibleAds(placement.get(), viewer.get(), slots(limit));
+    }
+
+    private Optional<Placement> placement(String placementCode) {
+        return placementCode == null ? Optional.empty()
+                : repository.placement(placementCode.trim().toUpperCase(java.util.Locale.ROOT));
+    }
+
+    private static int slots(int limit) {
+        return Math.max(1, Math.min(MAX_SLOTS, limit));
+    }
+
+    private List<AdSlot> eligibleAds(Placement placement, Viewer viewer, int slots) {
+        UUID viewerId = viewer.userId();
+        List<EligibleRow> rows = repository.eligible(placement, viewer, slots, null, null);
         Map<UUID, List<AssetView>> assets = new HashMap<>(
                 repository.assetsFor(rows.stream().map(EligibleRow::creativeId).toList()));
         for (EligibleRow r : rows) {
@@ -85,10 +116,10 @@ public class AdDeliveryService implements AdsApi {
             List<AdAsset> slotAssets = assets.getOrDefault(r.creativeId(), List.of()).stream()
                     .map(a -> new AdAsset(a.mediaId(), a.role(), a.displayOrder(), urls.get(a.mediaId())))
                     .toList();
-            UUID token = repository.insertServe(r.campaignId(), r.creativeId(), placement.get().id(),
-                    viewer.get().community().id(), viewerId, isSelfTraffic(viewerId, r), SERVE_TOKEN_TTL);
-            result.add(new AdSlot(token, r.campaignId(), r.creativeId(), placement.get().code(),
-                    viewer.get().community().id(), r.format(), names.get(r.campaignId()), r.headline(),
+            UUID token = repository.insertServe(r.campaignId(), r.creativeId(), placement.id(),
+                    viewer.community().id(), viewerId, isSelfTraffic(viewerId, r), SERVE_TOKEN_TTL);
+            result.add(new AdSlot(token, r.campaignId(), r.creativeId(), placement.code(),
+                    viewer.community().id(), r.format(), names.get(r.campaignId()), r.headline(),
                     r.primaryText(), r.description(), r.ctaCode(), r.ctaLabel(), r.ctaUrl(), r.sourceType(),
                     r.sourceId(), slotAssets, r.attributes(), engagementPost(r)));
         }

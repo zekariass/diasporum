@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { AdminOnly } from "@/components/console/admin-only";
-import { ApiProblem, Badge, EmptyState, Notice, PageHeader, SkeletonRows } from "@/components/console/ui";
-import { getReviewQueue } from "@/lib/ads/api";
+import { NetworkFillControl } from "@/components/console/network-fill-control";
+import { ApiProblem, Badge, EmptyState, Notice, PageHeader, Panel, SkeletonRows } from "@/components/console/ui";
+import { getNetworkFill, getReviewQueue } from "@/lib/ads/api";
 import { advertiserLabel, formatDateTime, humanize, pricingSummary } from "@/lib/ads/format";
 import { adminLoad } from "@/lib/console/access";
 import { consolePath } from "@/lib/console/config";
@@ -21,6 +22,7 @@ export default function AdReviewQueuePage({ searchParams }: PageProps<"/admin-co
         <Suspense fallback={<SkeletonRows />}>
           <AdminOnly>
             <ReviewOutcome searchParams={searchParams} />
+            <NetworkFill />
             <Queue />
           </AdminOnly>
         </Suspense>
@@ -44,6 +46,30 @@ async function ReviewOutcome({ searchParams }: Pick<PageProps<"/admin-console/ad
         </Link>
       )}
     </Notice>
+  );
+}
+
+/** The global switch for Google ads in feed slots members' campaigns leave empty. */
+async function NetworkFill() {
+  const result = await adminLoad(getNetworkFill);
+  if (!result.ok) return <ApiProblem error={result.error} />;
+  const { enabled, updatedAt } = result.data;
+  return (
+    <Panel
+      title="Google ads in the feed"
+      aside={<Badge tone={enabled ? "success" : "neutral"}>{enabled ? "On" : "Off"}</Badge>}
+    >
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="max-w-xl space-y-1 text-sm text-ink-soft">
+          <p>
+            When on, feed ad slots that members&apos; campaigns leave empty show a Google ad. Members&apos; ads always come
+            first; subscribers and other surfaces never get Google ads.
+          </p>
+          {updatedAt && <p className="text-xs text-muted">Last changed {formatDateTime(updatedAt)}</p>}
+        </div>
+        <NetworkFillControl enabled={enabled} />
+      </div>
+    </Panel>
   );
 }
 

@@ -2,8 +2,8 @@ package com.diasporum.backend.ads.internal.api.rest;
 
 import com.diasporum.backend.ads.AdsApi;
 import com.diasporum.backend.ads.internal.application.AdDeliveryService;
+import com.diasporum.backend.ads.internal.application.AdNetworkFillService;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -29,11 +29,19 @@ public class AdDeliveryController {
     public record PreferencesRequest(boolean interestTargeting) {
     }
 
+    /**
+     * {@code items} are members' ads. {@code networkFill}, present only when some of the
+     * requested slots may be filled by an ad network, says which network and how many;
+     * app versions that predate it ignore the field.
+     */
     @GetMapping("/api/v1/ads/serve")
-    public Map<String, List<AdsApi.AdSlot>> serve(@AuthenticationPrincipal DiasporumUserPrincipal p,
+    public Map<String, Object> serve(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @RequestParam String placement, @RequestParam(required = false) UUID communityId,
             @RequestParam(defaultValue = "1") int limit) {
-        return Map.of("items", delivery.eligibleAds(p.userId(), placement, communityId, limit));
+        AdDeliveryService.Serve serve = delivery.serve(p.userId(), placement, communityId, limit);
+        if (serve.networkSlots() == 0) return Map.of("items", serve.items());
+        return Map.of("items", serve.items(), "networkFill",
+                Map.of("provider", AdNetworkFillService.PROVIDER, "slots", serve.networkSlots()));
     }
 
     @PostMapping("/api/v1/ads/impressions")

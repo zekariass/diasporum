@@ -49,9 +49,13 @@ import { useTheme } from "@/hooks/use-theme";
 import type { FeedItem, Poll, ReportReason } from "../types/feed-types";
 import { ApiError } from "@/core/api/api-error";
 import { SponsoredCard } from "@/features/ads/components/sponsored-card";
+import { NetworkAdPost } from "@/features/ads/components/network-ad-post";
+import { useNetworkAds } from "@/features/ads/hooks/use-network-ads";
 import { useSponsoredSlots } from "@/features/ads/hooks/use-sponsored-slots";
+import { nativeAdUnitId } from "@/features/ads/network/admob-units";
 import {
-  interleaveSponsored,
+  adKey,
+  interleaveAds,
   type SponsoredRow,
 } from "@/features/ads/utils/sponsored-rows";
 import { PulseCard } from "../components/pulse-card";
@@ -63,6 +67,8 @@ import { t } from "@/core/i18n";
 
 type FeedRow =
   | SponsoredRow<FeedItem>
+  /** A slot members' ads left empty, for a Google ad when one loads. */
+  | { kind: "networkAd"; key: string }
   | { kind: "pulse"; key: string }
   | { kind: "caughtUp"; key: string };
 
@@ -234,6 +240,9 @@ export default function HomeFeedScreen() {
     enabled: feed.postType == null && feed.categoryId == null,
   });
   const { reportImpression, open: openAd } = ads;
+  const networkSlots = feed.postType == null ? ads.networkSlots : 0;
+  const networkAds = useNetworkAds(networkSlots);
+  const adUnitId = nativeAdUnitId();
   const { clearNewer } = catchUp;
   const onRefresh = useCallback(() => {
     setAdsReloadKey((k) => k + 1);
@@ -276,11 +285,14 @@ export default function HomeFeedScreen() {
 
   // Sponsored + pulse rows only in the unfiltered timeline, not Help / Polls.
   const rows = useMemo(() => {
-    const base = interleaveSponsored(
-      timeline,
-      feed.postType == null ? ads.slots : [],
-      (i) => i.itemId,
-    ) as FeedRow[];
+    // Members' ads take the first slots; Google ads only fill the rest.
+    const slots: FeedRow[] = [
+      ...(feed.postType == null ? ads.slots : []).map(
+        (slot): FeedRow => ({ kind: "ad", key: adKey(slot), slot }),
+      ),
+      ...Array.from({ length: networkSlots }, (_, i): FeedRow => ({ kind: "networkAd", key: `network-ad:${i}` })),
+    ];
+    const base = interleaveAds(timeline, slots, (i) => i.itemId, (row) => row) as FeedRow[];
     const withPulse =
       !showPulse || timeline.length === 0 || pulse == null || viewingAll
         ? base
@@ -300,7 +312,7 @@ export default function HomeFeedScreen() {
     const next = [...withPulse];
     next.splice(at, 0, { kind: "caughtUp", key: "caught-up" });
     return next;
-  }, [timeline, feed.postType, ads.slots, showPulse, pulse, viewingAll, catchUp.since]);
+  }, [timeline, feed.postType, ads.slots, networkSlots, showPulse, pulse, viewingAll, catchUp.since]);
 
   const hasCaughtUpDivider = rows.some((r) => r.kind === "caughtUp");
 
@@ -394,6 +406,16 @@ export default function HomeFeedScreen() {
           />
         );
       }
+      if (row.kind === "networkAd") {
+        return adUnitId ? (
+          <NetworkAdPost
+            adUnitId={adUnitId}
+            ready={networkAds.ready}
+            personalised={networkAds.personalised}
+            style={styles.cardRow}
+          />
+        ) : null;
+      }
       if (row.kind === "pulse" && pulse != null) {
         return (
           <PulseCard
@@ -424,6 +446,9 @@ export default function HomeFeedScreen() {
       viewingAll,
       styles,
       openAd,
+      adUnitId,
+      networkAds.ready,
+      networkAds.personalised,
       renderPost,
       pulse,
       refreshing,

@@ -123,3 +123,10 @@ export interface RateCardView {
 /** Backend rule (AdReviewService.reason): trimmed length 10–2000. */
 export const REJECTION_REASON_MIN = 10;
 export const REJECTION_REASON_MAX = 2000;
+
+/** `GET/PUT /admin/ads/network-fill` — whether empty feed ad slots may show Google ads. */
+export interface NetworkFillSetting {
+  enabled: boolean;
+  /** Null until the switch has been set once. */
+  updatedAt: string | null;
+}
