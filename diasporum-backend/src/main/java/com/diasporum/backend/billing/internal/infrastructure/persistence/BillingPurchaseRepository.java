@@ -199,6 +199,22 @@ public class BillingPurchaseRepository {
                 payloadJson) > 0;
     }
 
+    /**
+     * Records a signature-verified event (autocommit, before any processing) and claims it. False
+     * when the event was already handled (PROCESSED or IGNORED): a redelivery is then acknowledged
+     * without doing anything. RECEIVED, FAILED and PROCESSING events are processed again; every
+     * step downstream is idempotent (the payment row is locked and only a PENDING payment settles).
+     */
+    public boolean claimWebhookEvent(String providerKey, String providerEventId, String eventType,
+            String payloadJson) {
+        return jdbc.update("INSERT INTO billing_webhook_events(provider_key,provider_event_id,event_type,payload,"
+                + "status,attempt_count) VALUES(?,?,?,?::jsonb,'PROCESSING',1) "
+                + "ON CONFLICT(provider_key,provider_event_id) DO UPDATE "
+                + "SET attempt_count=billing_webhook_events.attempt_count+1,status='PROCESSING' "
+                + "WHERE billing_webhook_events.status NOT IN ('PROCESSED','IGNORED')", providerKey,
+                providerEventId, eventType, payloadJson) > 0;
+    }
+
     public void markWebhookEvent(String providerKey, String providerEventId, String status, String error) {
         jdbc.update("UPDATE billing_webhook_events SET status=?,last_error=?,processed_at=CASE WHEN ?='PROCESSED' "
                 + "THEN now() END WHERE provider_key=? AND provider_event_id=?", status, error, status, providerKey,

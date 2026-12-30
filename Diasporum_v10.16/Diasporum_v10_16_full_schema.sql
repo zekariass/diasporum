@@ -9935,11 +9935,19 @@ CREATE TABLE public.payment_reconciliation_items (
     resolved_by_user_id uuid,
     resolution_note text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    provider_transaction_id text,
     CONSTRAINT payment_reconciliation_items_check CHECK (((resolved_at IS NULL) = (resolved_by_user_id IS NULL))),
     CONSTRAINT payment_reconciliation_items_check1 CHECK (((resolved_at IS NULL) OR (resolution_note IS NOT NULL))),
     CONSTRAINT payment_reconciliation_items_item_type_check CHECK ((item_type = ANY (ARRAY['PAYMENT'::text, 'REFUND'::text, 'TRANSFER'::text, 'TRANSFER_REVERSAL'::text, 'PAYOUT'::text, 'DISPUTE'::text, 'FEE'::text]))),
-    CONSTRAINT payment_reconciliation_items_status_check CHECK ((status = ANY (ARRAY['MATCHED'::text, 'AMOUNT_MISMATCH'::text, 'MISSING_IN_LEDGER'::text, 'MISSING_AT_PROVIDER'::text])))
+    CONSTRAINT payment_reconciliation_items_status_check CHECK ((status = ANY (ARRAY['MATCHED'::text, 'AMOUNT_MISMATCH'::text, 'MISSING_IN_LEDGER'::text, 'MISSING_AT_PROVIDER'::text, 'MISSING_IN_RECORDS'::text, 'CURRENCY_MISMATCH'::text])))
 );
+
+
+--
+-- Name: COLUMN payment_reconciliation_items.provider_transaction_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.payment_reconciliation_items.provider_transaction_id IS 'Provider statement line id (Stripe balance transaction txn_...) for PROVIDER_STATEMENT runs; NULL otherwise.';
 
 
 --
