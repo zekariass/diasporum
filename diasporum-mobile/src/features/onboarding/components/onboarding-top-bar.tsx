@@ -4,19 +4,19 @@
  */
 
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { StyleSheet, View } from 'react-native';
 
-import { ThemedText } from '@/components/themed-text';
-import { useTheme } from '@/hooks/use-theme';
-import { Spacing } from '@/shared/theme/spacing';
+import { GlobePalette } from '@/constants/colors';
+import { BackButton } from '@/features/globe/components/back-button';
+import { GlobeText } from '@/features/globe/components/globe-text';
+import { useGlobeFrame } from '@/features/globe/hooks/use-globe-frame';
+import { screenLayout } from '@/features/globe/layout';
 
 export const ONBOARDING_STEP_LABELS = ['About you', 'Your countries', 'Your community'] as const;
 
 export const ONBOARDING_STEP_COUNT = ONBOARDING_STEP_LABELS.length;
 
 export function StepIndicator({ current }: { current: number }) {
-  const theme = useTheme();
   const total = ONBOARDING_STEP_COUNT;
   return (
     <View
@@ -28,7 +28,7 @@ export function StepIndicator({ current }: { current: number }) {
       {ONBOARDING_STEP_LABELS.map((label, i) => (
         <View
           key={label}
-          style={[styles.segment, { backgroundColor: i <= current ? theme.brand : theme.brandSubtle }]}
+          style={[styles.segment, { backgroundColor: i <= current ? GlobePalette.light : GlobePalette.idle }]}
         />
       ))}
     </View>
@@ -36,46 +36,41 @@ export function StepIndicator({ current }: { current: number }) {
 }
 
 export function OnboardingTopBar({ step, onBack }: { step: number; onBack?: () => void }) {
-  const theme = useTheme();
+  const { headerTop } = screenLayout(useGlobeFrame());
   return (
-    <View style={styles.container}>
-      <View style={styles.side}>
-        {onBack ? (
-          <Pressable
-            onPress={onBack}
-            hitSlop={12}
-            style={({ pressed }) => [styles.back, pressed && styles.pressed]}
-            accessibilityRole="button"
-            accessibilityLabel="Go back">
-            <Ionicons name="chevron-back" size={24} color={theme.text} />
-          </Pressable>
-        ) : null}
-      </View>
-      <View style={styles.center}>
-        <StepIndicator current={step} />
-      </View>
-      <View style={[styles.side, styles.count]}>
-        <ThemedText style={styles.caption} themeColor="textTertiary">
-          {step + 1} of {ONBOARDING_STEP_COUNT}
-        </ThemedText>
-      </View>
+    <View style={[styles.container, { top: headerTop }]}>
+      {onBack ? (
+        <BackButton onPress={onBack} />
+      ) : (
+        <View style={styles.back} />
+      )}
+      <StepIndicator current={step} />
+      <GlobeText style={styles.count} numberOfLines={1}>
+        {step + 1} of {ONBOARDING_STEP_COUNT}
+      </GlobeText>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
+    position: 'absolute',
+    left: 14,
+    right: 24,
+    height: 48,
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 56,
-    paddingHorizontal: Spacing.three,
+    justifyContent: 'space-between',
   },
-  side: { width: 48 },
-  back: { alignSelf: 'flex-start', padding: Spacing.one },
-  pressed: { opacity: 0.5 },
-  center: { flex: 1, alignItems: 'center' },
-  count: { alignItems: 'flex-end' },
-  caption: { fontSize: 13, lineHeight: 18 },
+  back: { width: 44, height: 44 },
   segments: { flexDirection: 'row', gap: 6 },
-  segment: { width: 48, height: 6, borderRadius: 3 },
+  segment: { width: 44, height: 5, borderRadius: 3 },
+  count: {
+    minWidth: 44,
+    textAlign: 'right',
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '500',
+    color: GlobePalette.mutedText,
+  },
 });

@@ -190,73 +190,88 @@ export default function BrowseScreen() {
     else setSort("RELEVANCE");
   }, []);
 
+  const listHeader = useMemo(() => (
+    <View>
+      <View style={styles.searchRow}>
+        <SearchPill
+          placeholder="Search products and sellers"
+          value={q}
+          onChangeText={(text) => {
+            setQ(text);
+            if (!text) setSubmitted("");
+          }}
+          onSubmitEditing={() => setSubmitted(q.trim())}
+          autoCapitalize="none"
+          style={styles.flex}
+        />
+        <RoundIconButton
+          icon="options-outline"
+          label={applied.length > 0 ? `Filters, ${applied.length} applied` : "Filters"}
+          badge={applied.length > 0}
+          onPress={openRight}
+        />
+      </View>
+
+      {market ? (
+        <ShopLocationBar
+          market={market}
+          markets={markets}
+          onSelectMarket={selectMarket}
+          communities={communityChoices}
+          selectedCommunityId={selectedCommunityId}
+          onSelectCommunity={selectCommunity}
+        />
+      ) : null}
+
+      {market && categories.length > 0 ? (
+        <View style={styles.categories}>
+          <FilterChipRow
+            options={categoryOptions}
+            value={categoryId ?? ALL_CATEGORIES}
+            onChange={(value) => setCategoryId(value === ALL_CATEGORIES ? null : value)}
+          />
+        </View>
+      ) : null}
+
+      {applied.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.chipRow}
+          style={styles.chips}
+          accessibilityLabel="Applied filters"
+        >
+          {applied.map((f) => (
+            <ChoiceChip
+              key={f.key}
+              label={f.label}
+              selected
+              trailingIcon="close"
+              accessibilityLabel={f.removeLabel}
+              onPress={() => removeFilter(f.key)}
+            />
+          ))}
+        </ScrollView>
+      ) : null}
+
+      {items.length > 0 ? (
+        <View style={styles.headingBlock}>
+          <ThemedText style={TextStyles.headline} accessibilityRole="header">{heading}</ThemedText>
+          {subheading ? (
+            <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
+              {subheading}
+            </ThemedText>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  ), [q, applied, openRight, market, markets, selectMarket, communityChoices, selectedCommunityId, selectCommunity, categories, categoryOptions, categoryId, items.length, heading, subheading, removeFilter]);
+
   return (
     <ThemedView style={styles.root}>
       {/* shop/(tabs)/_layout owns the header, safe area and app tab bar. */}
       <View style={styles.root}>
-        <View style={styles.searchRow}>
-          <SearchPill
-            placeholder="Search products and sellers"
-            value={q}
-            onChangeText={(text) => {
-              setQ(text);
-              if (!text) setSubmitted("");
-            }}
-            onSubmitEditing={() => setSubmitted(q.trim())}
-            autoCapitalize="none"
-            style={styles.flex}
-          />
-          <RoundIconButton
-            icon="options-outline"
-            label={applied.length > 0 ? `Filters, ${applied.length} applied` : "Filters"}
-            badge={applied.length > 0}
-            onPress={openRight}
-          />
-        </View>
-
-        {market ? (
-          <ShopLocationBar
-            market={market}
-            markets={markets}
-            onSelectMarket={selectMarket}
-            communities={communityChoices}
-            selectedCommunityId={selectedCommunityId}
-            onSelectCommunity={selectCommunity}
-          />
-        ) : null}
-
-        {market && categories.length > 0 ? (
-          <View style={styles.categories}>
-            <FilterChipRow
-              options={categoryOptions}
-              value={categoryId ?? ALL_CATEGORIES}
-              onChange={(value) => setCategoryId(value === ALL_CATEGORIES ? null : value)}
-            />
-          </View>
-        ) : null}
-
-        {applied.length > 0 ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={styles.chipRow}
-            style={styles.chips}
-            accessibilityLabel="Applied filters"
-          >
-            {applied.map((f) => (
-              <ChoiceChip
-                key={f.key}
-                label={f.label}
-                selected
-                trailingIcon="close"
-                accessibilityLabel={f.removeLabel}
-                onPress={() => removeFilter(f.key)}
-              />
-            ))}
-          </ScrollView>
-        ) : null}
-
         {!market ? (
           <MarketGate loading={marketLoading} error={marketError} onRetry={() => void reloadMarkets()} />
         ) : (
@@ -271,23 +286,12 @@ export default function BrowseScreen() {
           onEndReachedThreshold={0.5}
           onEndReached={() => { if (cursor) void load(cursor); }}
           keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="none"
-          ListHeaderComponent={
-            items.length > 0 ? (
-              <View style={styles.headingBlock}>
-                <ThemedText style={TextStyles.headline} accessibilityRole="header">{heading}</ThemedText>
-                {subheading ? (
-                  <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
-                    {subheading}
-                  </ThemedText>
-                ) : null}
-              </View>
-            ) : undefined
-          }
+          keyboardDismissMode="on-drag"
+          ListHeaderComponent={listHeader}
           renderItem={({ item: row }) =>
             row.kind === "ad" ? (
               <SponsoredCard slot={row.slot} onPress={sponsored.open}
-                style={{ marginHorizontal: 0, marginVertical: 0 }} />
+                style={{ marginHorizontal: Spacing.three, marginVertical: 0 }} />
             ) : (
               <View style={styles.pair}>
                 {row.item.map((item) => (
@@ -299,24 +303,26 @@ export default function BrowseScreen() {
             )
           }
           ListEmptyComponent={
-            loading ? (
-              <BrowseSkeleton cardWidth={cardWidth} />
-            ) : unavailable ? (
-              <ShopUnavailableState />
-            ) : error ? (
-              <ErrorState message={error} onRetry={() => void load()} />
-            ) : (
-              <BrowseEmpty
-                copy={browseEmptyCopy({
-                  query: submitted,
-                  communityName: selectedCommunity?.name,
-                  filtered: applied.length > 0,
-                  countryName: market?.countryName,
-                  countryIso2: market?.iso2,
-                })}
-                onShowAllCommunities={() => selectCommunity(null)}
-              />
-            )
+            <View style={styles.emptyWrap}>
+              {loading ? (
+                <BrowseSkeleton cardWidth={cardWidth} />
+              ) : unavailable ? (
+                <ShopUnavailableState />
+              ) : error ? (
+                <ErrorState message={error} onRetry={() => void load()} />
+              ) : (
+                <BrowseEmpty
+                  copy={browseEmptyCopy({
+                    query: submitted,
+                    communityName: selectedCommunity?.name,
+                    filtered: applied.length > 0,
+                    countryName: market?.countryName,
+                    countryIso2: market?.iso2,
+                  })}
+                  onShowAllCommunities={() => selectCommunity(null)}
+                />
+              )}
+            </View>
           }
         />
         )}
@@ -357,7 +363,8 @@ const styles = StyleSheet.create({
   categories: { flexShrink: 0, paddingBottom: Spacing.two },
   chips: { flexGrow: 0, flexShrink: 0 },
   chipRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two, paddingHorizontal: Spacing.three, paddingBottom: Spacing.two },
-  list: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.four, gap: Spacing.three },
-  headingBlock: { paddingTop: Spacing.one, gap: 2 },
-  pair: { flexDirection: "row", gap: 12 },
+  list: { paddingBottom: Spacing.four, gap: Spacing.three },
+  headingBlock: { paddingTop: Spacing.one, paddingHorizontal: Spacing.three, gap: 2 },
+  pair: { flexDirection: "row", gap: 12, paddingHorizontal: Spacing.three },
+  emptyWrap: { paddingHorizontal: Spacing.three },
 });

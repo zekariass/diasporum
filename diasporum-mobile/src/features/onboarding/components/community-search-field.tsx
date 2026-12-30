@@ -8,7 +8,7 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 export function CommunitySearchField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const theme = useTheme();
   return (
-    <View style={[styles.field, { backgroundColor: theme.surface }]}>
+    <View style={[styles.field, { backgroundColor: theme.surface, borderColor: theme.border }]}>
       <Ionicons name="search" size={18} color={theme.textSecondary} />
       <TextInput
         value={value}
@@ -27,6 +27,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.two,
+    borderWidth: 1.5,
     borderRadius: BorderRadius.full,
     paddingHorizontal: Spacing.three,
     minHeight: 44,

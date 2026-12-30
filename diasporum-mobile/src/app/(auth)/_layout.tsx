@@ -6,18 +6,28 @@
 import { Redirect, Stack } from 'expo-router';
 
 import { useAuth } from '@/core/auth/auth-provider';
-import { LoadingScreen } from '@/shared/components/loading-screen';
+import { GlobeStatus } from '@/features/globe/components/globe-screen';
 
 export default function AuthLayout() {
   const { authState } = useAuth();
 
   if (authState.status === 'loading') {
-    return <LoadingScreen />;
+    return <GlobeStatus message="Checking your session…" />;
   }
 
   if (authState.status === 'authenticated') {
-    return <Redirect href={"/(app)/(tabs)" as never} />;
+    // The root screen loads the session, then picks onboarding or the app.
+    return <Redirect href="/" />;
   }
 
-  return <Stack screenOptions={{ headerShown: false }} />;
+  return (
+    <Stack
+      screenOptions={{
+        headerShown: false,
+        // The screens bring themselves in and out over the globe.
+        animation: 'none',
+        gestureEnabled: false,
+      }}
+    />
+  );
 }

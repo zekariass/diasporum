@@ -8,10 +8,12 @@
  * the screen-edge gestures (left → navigation, right → feature drawer).
  */
 
+import { useMemo } from "react";
 import {
   Redirect,
   useRouter,
   Stack,
+  ThemeProvider as NavigationThemeProvider,
   useLocalSearchParams,
   usePathname,
 } from "expo-router";
@@ -28,6 +30,8 @@ import {
 } from "@/core/session/community-capabilities";
 import { NavigationDrawerProvider } from "@/core/navigation/drawer-context";
 import { AppDrawers } from "@/core/navigation/app-drawers";
+import { buildNavigationTheme } from "@/core/navigation/navigation-theme";
+import { useThemePreference } from "@/shared/theme/theme-provider";
 import { ActivityProvider } from "@/features/notifications/hooks/use-activity";
 import { ToastProvider } from "@/shared/components/social/toast";
 import { FEATURE_FLAGS } from "@/core/config/feature-flags";
@@ -36,6 +40,8 @@ import { RevenueCatProvider } from "@/core/revenuecat/revenuecat-provider";
 export default function AppLayout() {
   const { authState } = useAuth();
   const { session, isLoading, error, onboardingStep, refresh } = useSession();
+  const { scheme, tokens } = useThemePreference();
+  const navigationTheme = useMemo(() => buildNavigationTheme(scheme, tokens), [scheme, tokens]);
   const pathname = usePathname();
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string | string[] }>();
@@ -85,7 +91,9 @@ export default function AppLayout() {
           <NavigationDrawerProvider>
             {/* Drawers open from header buttons only: screen-edge swipes are
                 the system Back gesture on Android and on pushed iOS screens. */}
-            <Stack screenOptions={{ headerShown: false }} />
+            <NavigationThemeProvider value={navigationTheme}>
+              <Stack screenOptions={{ headerShown: false }} />
+            </NavigationThemeProvider>
             <AppDrawers />
           </NavigationDrawerProvider>
         </ToastProvider>

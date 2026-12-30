@@ -25,6 +25,8 @@ export function Toggle({
   accessibilityLabel: string;
 }) {
   const theme = useTheme();
+  // Over the globe the brand colour is white itself.
+  const knob = value && theme.brand === theme.staticWhite ? theme.textOnBrand : theme.staticWhite;
   return (
     <Pressable
       onPress={() => onValueChange(!value)}
@@ -42,7 +44,7 @@ export function Toggle({
       <View
         style={[
           styles.knob,
-          { backgroundColor: theme.staticWhite, alignSelf: value ? "flex-end" : "flex-start" },
+          { backgroundColor: knob, alignSelf: value ? "flex-end" : "flex-start" },
         ]}
       />
     </Pressable>

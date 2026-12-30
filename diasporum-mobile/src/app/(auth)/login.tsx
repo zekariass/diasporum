@@ -1,6 +1,6 @@
 /**
- * Login — brand tile and heading, email + password sign-in, then Google and
- * Apple (iOS) side by side, with the sign-up link pinned to the bottom.
+ * Login — email and password, then Apple (iOS) and Google side by side, with
+ * the sign-up link at the bottom.
  */
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -8,15 +8,11 @@ import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Device from 'expo-device';
 
-import { ThemedText } from '@/components/themed-text';
-import { PrimaryButton } from '@/shared/components/primary-button';
 import { AuthField, type AuthFieldHandle } from '@/features/authentication/components/auth-field';
 import {
   AuthFooterLink,
   AuthHeading,
   AuthScreen,
-  authStyles,
-  BrandTile,
   ErrorBanner,
 } from '@/features/authentication/components/auth-screen';
 import {
@@ -24,13 +20,15 @@ import {
   SocialAuthButtons,
 } from '@/features/authentication/components/social-auth-buttons';
 import { useAuthFlow } from '@/features/authentication/hooks/use-auth-flow';
+import { GlobeButton, GlobeNote } from '@/features/globe/components/globe-controls';
+import { GlobeText } from '@/features/globe/components/globe-text';
+import { useGlobeTransition } from '@/features/globe/components/motion';
 import { isAppleSignInAvailable } from '@/features/authentication/services/provider-signin';
 import { isValidEmail } from '@/features/authentication/utils/password-rules';
-import { safeBack } from '@/core/navigation/safe-back';
-import { Spacing } from '@/shared/theme/spacing';
 
 export default function LoginScreen() {
   const router = useRouter();
+  const transition = useGlobeTransition();
   const params = useLocalSearchParams<{ email?: string }>();
   const { state, loginWithPassword, loginWithGoogle, loginWithApple, clearError } =
     useAuthFlow();
@@ -46,7 +44,9 @@ export default function LoginScreen() {
   // An unverified account is sent to the verification screen, where the link can be resent.
   useEffect(() => {
     if (state.errorCode === 'EMAIL_NOT_VERIFIED') {
-      router.push({ pathname: '/(auth)/verify-email', params: { email: email.trim() } } as never);
+      transition.leave(() =>
+        router.push({ pathname: '/(auth)/verify-email', params: { email: email.trim() } } as never),
+      );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.errorCode]);
@@ -56,27 +56,28 @@ export default function LoginScreen() {
     if (valid && !state.isLoading) void loginWithPassword(email, password);
   };
 
+  const goBack = () =>
+    transition.leave(() =>
+      router.canGoBack() ? router.back() : router.replace('/(auth)/welcome' as never));
+
   return (
-    <AuthScreen onBack={() => (router.canGoBack() ? safeBack() : router.replace('/(auth)/welcome' as never))}>
-      <View style={styles.heading}>
-        <BrandTile />
-        <AuthHeading title="Welcome back" subtitle="Log in to catch up with your community." />
-      </View>
-
+    <AuthScreen transition={transition} onBack={goBack}>
+      <AuthHeading title="Welcome back" subtitle="Log in to catch up with your community." />
       {state.error ? <ErrorBanner message={state.error} onDismiss={clearError} /> : null}
-
-      <View style={styles.form}>
-        <AuthField
-          label="Email"
-          value={email}
-          onChangeText={setEmail}
-          autoCapitalize="none"
-          autoComplete="email"
-          keyboardType="email-address"
-          textContentType="emailAddress"
-          returnKeyType="next"
-          onSubmitEditing={() => passwordRef.current?.focus()}
-        />
+      <AuthField
+        label="Email"
+        value={email}
+        onChangeText={setEmail}
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="email"
+        keyboardType="email-address"
+        textContentType="emailAddress"
+        returnKeyType="next"
+        submitBehavior="submit"
+        onSubmitEditing={() => passwordRef.current?.focus()}
+      />
+      <View>
         <AuthField
           ref={passwordRef}
           label="Password"
@@ -89,54 +90,37 @@ export default function LoginScreen() {
           onSubmitEditing={submit}
         />
         <Pressable
-          onPress={() => router.push('/(auth)/forgot-password' as never)}
+          onPress={() => transition.leave(() => router.push('/(auth)/forgot-password' as never))}
           accessibilityRole="link"
-          hitSlop={8}
-          style={styles.forgot}>
-          <ThemedText style={styles.forgotText} themeColor="textBrand">
-            Forgot password?
-          </ThemedText>
+          style={({ pressed }) => [styles.forgot, pressed && styles.pressed]}>
+          <GlobeText style={styles.forgotText}>Forgot password?</GlobeText>
         </Pressable>
-        <PrimaryButton
-          label="Log in"
-          onPress={submit}
-          loading={state.isLoading}
-          disabled={!valid || state.isLoading}
-          style={authStyles.cta}
-        />
       </View>
-
+      <GlobeButton label="Log in" onPress={submit} loading={state.isLoading} disabled={!valid} />
       <OrDivider />
-
       <SocialAuthButtons
-        compact
         appleAvailable={appleAvailable}
         onApple={() => void loginWithApple()}
         onGoogle={() => void loginWithGoogle()}
         disabled={state.isLoading}
       />
-
       <AuthFooterLink
         prompt="New here?"
         action="Create an account"
-        onPress={() => router.replace('/(auth)/register' as never)}
+        onPress={() => transition.leave(() => router.replace('/(auth)/register' as never))}
       />
 
       {/* Only an emulator reaches the dev machine through 10.0.2.2; on a real
           phone the hint is wrong (it uses adb reverse or the LAN address). */}
       {__DEV__ && Platform.OS === 'android' && !Device.isDevice ? (
-        <ThemedText style={styles.devNote} themeColor="textSecondary">
-          Android emulator: use 10.0.2.2 for the backend host.
-        </ThemedText>
+        <GlobeNote>Android emulator: use 10.0.2.2 for the backend host.</GlobeNote>
       ) : null}
     </AuthScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  heading: { gap: Spacing.four },
-  form: { gap: Spacing.three },
-  forgot: { alignSelf: 'flex-end', marginTop: -Spacing.one },
-  forgotText: { fontSize: 13, fontWeight: '600' },
-  devNote: { fontSize: 11, fontStyle: 'italic', textAlign: 'center' },
+  forgot: { alignSelf: 'flex-end', height: 40, justifyContent: 'center', marginBottom: -10 },
+  forgotText: { fontSize: 14, lineHeight: 20, fontWeight: '600' },
+  pressed: { opacity: 0.6 },
 });

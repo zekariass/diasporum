@@ -87,7 +87,7 @@ const CountryRow = memo(function CountryRow({
           { borderColor: selected ? theme.brand : theme.border },
           selected && { backgroundColor: theme.brand },
         ]}>
-        {selected ? <Ionicons name="checkmark" size={14} color={StaticColors.white} /> : null}
+        {selected ? <Ionicons name="checkmark" size={14} color={theme.textOnBrand} /> : null}
       </View>
     </Pressable>
   );

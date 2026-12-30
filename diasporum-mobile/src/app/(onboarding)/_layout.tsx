@@ -9,7 +9,7 @@ import { Redirect, Stack } from 'expo-router';
 
 import { useAuth } from '@/core/auth/auth-provider';
 import { useSession } from '@/core/session/session-provider';
-import { LoadingScreen } from '@/shared/components/loading-screen';
+import { GlobeStatus } from '@/features/globe/components/globe-screen';
 import { ErrorState } from '@/shared/components/error-state';
 
 export default function OnboardingLayout() {
@@ -17,7 +17,7 @@ export default function OnboardingLayout() {
   const { session, isLoading, error, onboardingStep, refresh } = useSession();
 
   if (authState.status === 'loading' || isLoading) {
-    return <LoadingScreen message="Setting things up…" />;
+    return <GlobeStatus message="Setting things up…" keepScene />;
   }
 
   if (authState.status === 'unauthenticated') {
@@ -36,7 +36,8 @@ export default function OnboardingLayout() {
     <Stack
       screenOptions={{
         headerShown: false,
-        animation: 'slide_from_right',
+        // The screens bring themselves in and out over the globe.
+        animation: 'none',
         gestureEnabled: false,
       }}
     />
