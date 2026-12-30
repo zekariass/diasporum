@@ -25,7 +25,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Crypto from "expo-crypto";
@@ -744,7 +744,7 @@ export default function EventSalesScreen() {
 
   return (
     <ThemedView style={styles.root}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
         {header}
         {!loading && !loadError && currency ? tabBar : null}

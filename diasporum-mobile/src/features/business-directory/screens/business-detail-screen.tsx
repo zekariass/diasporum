@@ -22,7 +22,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { createURL } from "expo-linking";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -303,7 +303,7 @@ export default function BusinessDetailScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: theme.surface }]}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={styles.root} edges={["bottom"]}>
         <ScrollView
           showsVerticalScrollIndicator={false}

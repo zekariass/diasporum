@@ -13,7 +13,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FlatList, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
@@ -241,7 +241,7 @@ export default function EventsScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: theme.surface }]}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
         <View style={styles.header}>
           {/* Events is pushed from Discover: back returns there, as in Shop. */}

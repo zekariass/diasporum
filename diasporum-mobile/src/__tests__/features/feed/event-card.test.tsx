@@ -9,7 +9,7 @@ import type { EventSummary } from "@/features/feed/types/feed-types";
 
 jest.mock("@/global.css", () => ({}));
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
-jest.mock("@/features/feed/components/avatar", () => ({ Avatar: () => null }));
+jest.mock("@/shared/utils/haptics", () => ({ haptic: { selection: jest.fn() } }));
 jest.mock("@/features/events/components/event-cover", () => ({
   EventCover: () => null,
 }));
@@ -41,12 +41,14 @@ function makeEvent(overrides: Partial<EventSummary> = {}): EventSummary {
   };
 }
 
+const SOON = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+
 async function renderCard(event: EventSummary, onPress = jest.fn()) {
   await render(
     <EventCard
       eventSummary={event}
-      publishedAt={new Date().toISOString()}
       onPress={onPress}
+      onToggleInterested={jest.fn()}
     />,
   );
   return onPress;
@@ -93,13 +95,11 @@ describe("formatEventWhen", () => {
 });
 
 describe("EventCard", () => {
-  it("renders the organizer header, badge, date tile and event metadata", async () => {
+  it("renders the date tile and event metadata", async () => {
     await renderCard(makeEvent());
-    expect(screen.getByText("London Ethiopian Community")).toBeTruthy();
-    expect(screen.getByText("Events")).toBeTruthy();
     expect(screen.getByText("Ethiopian New Year Celebration")).toBeTruthy();
-    expect(screen.getByText("FEB")).toBeTruthy();
-    expect(screen.getByText("20")).toBeTruthy();
+    expect(screen.getByText("FEB", { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.getByText("20", { includeHiddenElements: true })).toBeTruthy();
     expect(screen.getByText(/(5:00 PM|17:00) · Leeds, United Kingdom/)).toBeTruthy();
     expect(screen.getByText("120 attending · 45 interested")).toBeTruthy();
   });
@@ -107,7 +107,7 @@ describe("EventCard", () => {
   it("invokes onPress when the preview is tapped", async () => {
     const onPress = await renderCard(makeEvent());
     fireEvent.press(
-      screen.getByLabelText("View event: Ethiopian New Year Celebration"),
+      screen.getByLabelText(/^View event: Ethiopian New Year Celebration, .*by London Ethiopian Community$/),
     );
     expect(onPress).toHaveBeenCalledTimes(1);
   });
@@ -152,7 +152,57 @@ describe("EventCard", () => {
         organizerDisplayName: null,
       }),
     );
-    expect(screen.getByText("Organizer")).toBeTruthy();
     expect(screen.getByText(/· Location to be announced/)).toBeTruthy();
+  });
+
+  it("toggles Interested on an upcoming event without opening it", async () => {
+    const onPress = jest.fn();
+    const onToggle = jest.fn();
+    const card = (myRsvp: "INTERESTED" | null) => (
+      <EventCard
+        eventSummary={makeEvent({ startsAt: SOON, endsAt: null })}
+        myRsvp={myRsvp}
+        onPress={onPress}
+        onToggleInterested={onToggle}
+      />
+    );
+    await render(card(null));
+    const button = screen.getByLabelText("Interested in Ethiopian New Year Celebration");
+    expect(button.props.accessibilityState).toMatchObject({ selected: false });
+    await fireEvent.press(button);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(onPress).not.toHaveBeenCalled();
+
+    await screen.rerender(card("INTERESTED"));
+    expect(
+      screen.getByLabelText("Interested in Ethiopian New Year Celebration").props.accessibilityState,
+    ).toMatchObject({ selected: true });
+  });
+
+  it.each([
+    ["GOING", "Going"],
+    ["WAITLISTED", "Waitlisted"],
+  ] as const)("opens the event instead of dropping a %s place", async (myRsvp, label) => {
+    const onPress = jest.fn();
+    const onToggle = jest.fn();
+    await render(
+      <EventCard
+        eventSummary={makeEvent({ startsAt: SOON, endsAt: null })}
+        myRsvp={myRsvp}
+        onPress={onPress}
+        onToggleInterested={onToggle}
+      />,
+    );
+    await fireEvent.press(screen.getByLabelText(`${label}: Ethiopian New Year Celebration`));
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  it("offers no response once the event has started or is cancelled", async () => {
+    await renderCard(makeEvent());
+    expect(screen.queryByText("Interested")).toBeNull();
+    await screen.unmount();
+    await renderCard(makeEvent({ startsAt: SOON, endsAt: null, cancelled: true }));
+    expect(screen.queryByText("Interested")).toBeNull();
   });
 });

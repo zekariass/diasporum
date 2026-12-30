@@ -16,7 +16,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -191,7 +191,7 @@ export default function EditProfileScreen() {
 
   return (
     <ThemedView style={styles.root}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === "ios" ? "padding" : "height"}>
         <SafeAreaView style={styles.root}>
           <View style={styles.header}>

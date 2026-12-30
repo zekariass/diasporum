@@ -175,8 +175,10 @@ function narrowUnit(value: number, unit: Unit): string {
         unit,
         unitDisplay: "narrow",
       });
-      // Engines without unit support print the bare number.
-      if (/^\d+$/.test(f.format(1))) f = null;
+      // Engines without unit support print the bare number, and Hermes on iOS
+      // converts to seconds ("7,200secs" for two hours).
+      const one = f.format(1);
+      if (/^\d+$/.test(one) || one.replace(/\D/g, "") !== "1") f = null;
     } catch {
       f = null;
     }

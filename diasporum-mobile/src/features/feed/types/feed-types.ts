@@ -2,6 +2,7 @@
  * Feed API types — mirror FeedService records exactly.
  * Verified against FeedController.java and FeedService.java.
  */
+import type { RsvpStatus } from "@/features/events/types/event-types";
 
 // ---- ProfileSummary (IdentityApi.ProfileSummary — serialized in FeedItem.author) ----
 export interface ProfileSummary {
@@ -318,6 +319,8 @@ export interface FeedPayload extends Record<string, unknown> {
   poll?: Poll;
   /** Typed event summary on EVENT_REFERENCE items. */
   event?: EventSummary;
+  /** The viewer's RSVP on EVENT_REFERENCE items. Absent on older backends. */
+  myRsvp?: RsvpStatus | null;
   /** In the all-communities feed: the community the item reached the viewer through. */
   viaCommunity?: { id: string; name: string };
 }

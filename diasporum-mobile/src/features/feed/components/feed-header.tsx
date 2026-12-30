@@ -1,10 +1,8 @@
 /**
- * FeedHeader — Home's top bar (concept "02 · Home"): the community's flag,
- * "Ethiopians in" over a large "UK ▾" (opens the community switcher), then
- * Search (Explore) and Notifications with an unread dot.
- *
- * HomeClocks is the line beneath it: the viewer's origin-country time beside
- * the time where they live ("Ethiopia 23:46 · United Kingdom 20:46").
+ * FeedHeader — Home's top bar: the community's flag, "Ethiopians in UK ▾"
+ * (opens the community switcher) over the time in the viewer's origin country,
+ * then Search (Explore) and Notifications with an unread dot. The local time
+ * is left to the phone's own status bar.
  */
 import React, { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -27,15 +25,6 @@ import { useCountry, useHomeCountry } from "../hooks/use-home-country";
 import { useViewingAll } from "../hooks/use-viewing-all";
 import { homeLocalTime } from "../utils/home-country";
 
-/**
- * "Ethiopians in UK" → { lead: "Ethiopians in", place: "UK" }. Names without
- * an "… in …" shape keep the whole name as the place under "Viewing".
- */
-export function splitCommunityName(name: string): { lead: string; place: string } {
-  const match = /^(.*\S)\s+in\s+(\S.*)$/i.exec(name.trim());
-  return match ? { lead: `${match[1]} in`, place: match[2] } : { lead: "Viewing", place: name };
-}
-
 export function FeedHeader() {
   const theme = useTheme();
   const router = useRouter();
@@ -44,9 +33,8 @@ export function FeedHeader() {
   const { session } = useSession();
   const viewingAll = useViewingAll();
   const activeName = useActiveCommunityName() ?? "Your community";
-  const { lead, place } = viewingAll
-    ? { lead: "Viewing", place: "All my communities" }
-    : splitCommunityName(activeName);
+  const name = viewingAll ? "All my communities" : activeName;
+  const clock = useHomeClock();
   const origin = useCountry(activeCommunityContext(session?.access)?.originCountryId ?? null);
   const flag = viewingAll ? null : origin?.flagEmoji;
 
@@ -60,7 +48,9 @@ export function FeedHeader() {
         style={({ pressed }) => [styles.switcher, pressed && styles.pressed]}
         accessibilityRole="button"
         accessibilityLabel="Switch community"
-        accessibilityValue={{ text: viewingAll ? place : activeName }}
+        accessibilityValue={{
+          text: clock ? `${name}. Time in ${clock.country}: ${clock.time}` : name,
+        }}
       >
         {viewingAll ? (
           <View style={[styles.mark, { backgroundColor: theme.brand }]}>
@@ -74,15 +64,25 @@ export function FeedHeader() {
           <CommunityAvatar communityId={session?.activeCommunityId} name={activeName} size={44} />
         )}
         <View style={styles.copy}>
-          <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={1}>
-            {lead}
-          </ThemedText>
-          <View style={styles.placeRow}>
-            <ThemedText style={[TextStyles.title, styles.place]} numberOfLines={1}>
-              {place}
+          <View style={styles.nameRow}>
+            <ThemedText
+              style={[TextStyles.headline, styles.name]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+            >
+              {name}
             </ThemedText>
-            <Ionicons name="chevron-down" size={18} color={theme.textPrimary} />
+            <Ionicons name="chevron-down" size={16} color={theme.textPrimary} />
           </View>
+          {clock ? (
+            <View style={styles.clock} testID="home-clock">
+              <Ionicons name="time-outline" size={14} color={theme.textSecondary} />
+              <ThemedText style={[TextStyles.caption, styles.clockText]} themeColor="textSecondary" numberOfLines={1}>
+                {`${clock.country} ${clock.time}`}
+              </ThemedText>
+            </View>
+          ) : null}
         </View>
       </Pressable>
 
@@ -103,48 +103,26 @@ export function FeedHeader() {
   );
 }
 
-/** Wall-clock "HH:MM" on this device (the viewer's local time). */
-function deviceLocalTime(now: Date): string {
-  try {
-    return new Intl.DateTimeFormat("en-GB", { hour: "numeric", minute: "2-digit" }).format(now);
-  } catch {
-    return `${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
-  }
-}
-
-export function HomeClocks() {
-  const theme = useTheme();
+/**
+ * The time in the viewer's origin country; null when it is unknown or they
+ * live there, where it would repeat the phone's clock.
+ */
+function useHomeClock(): { country: string; time: string } | null {
   const { session } = useSession();
   const home = useHomeCountry();
-  const here = useCountry(session?.profile?.currentCountryId ?? null);
+  const hereId = session?.profile?.currentCountryId ?? null;
   // `now` lives in state and is swapped at each minute boundary — never call
   // `new Date()` in render: the React Compiler can memoize it and freeze the
-  // clocks at mount.
+  // clock at mount.
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const id = setTimeout(() => setNow(new Date()), 60_000 - (now.getTime() % 60_000) + 50);
     return () => clearTimeout(id);
   }, [now]);
 
-  if (!home) return null;
-  const homeTime = homeLocalTime(home.iso2, now);
-  if (homeTime == null) return null;
-  const homeText = `${home.name} ${homeTime}`;
-  // Same country (or one we can't name) — the second clock would add nothing.
-  const localText =
-    here && here.id !== home.id ? `${here.name} ${deviceLocalTime(now)}` : null;
-  const label = localText
-    ? `Time in ${home.name}: ${homeTime}. Time in ${here?.name}: ${deviceLocalTime(now)}`
-    : `Time in ${home.name}: ${homeTime}`;
-
-  return (
-    <View style={styles.clocks} accessible accessibilityLabel={label} testID="home-clocks">
-      <Ionicons name="time-outline" size={14} color={theme.textSecondary} />
-      <ThemedText style={[TextStyles.caption, styles.clockText]} themeColor="textSecondary" numberOfLines={1}>
-        {localText ? `${homeText} · ${localText}` : homeText}
-      </ThemedText>
-    </View>
-  );
+  if (!home || home.id === hereId) return null;
+  const time = homeLocalTime(home.iso2, now);
+  return time == null ? null : { country: home.name, time };
 }
 
 const styles = StyleSheet.create({
@@ -166,15 +144,9 @@ const styles = StyleSheet.create({
   },
   flag: { fontSize: 22, lineHeight: 28 },
   copy: { flex: 1, minWidth: 0 },
-  placeRow: { flexDirection: "row", alignItems: "center", gap: Spacing.one },
-  place: { flexShrink: 1 },
-  clocks: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.one + Spacing.half,
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.one,
-  },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: Spacing.one },
+  name: { flexShrink: 1 },
+  clock: { flexDirection: "row", alignItems: "center", gap: Spacing.one },
   clockText: { flexShrink: 1 },
   pressed: { opacity: 0.6 },
 });

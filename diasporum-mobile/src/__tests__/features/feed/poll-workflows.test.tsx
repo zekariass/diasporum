@@ -145,7 +145,6 @@ jest.mock("@/features/feed/hooks/use-feed", () => ({
 }));
 jest.mock("@/features/feed/components/feed-header", () => ({
   FeedHeader: () => null,
-  HomeClocks: () => null,
 }));
 jest.mock("@/features/feed/components/community-drawer", () => ({
   CommunityDrawer: () => null,

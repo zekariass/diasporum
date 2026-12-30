@@ -1,12 +1,12 @@
 /**
- * Home (concept "02 · Home") — header buttons, the home / local clocks, the
+ * Home — header buttons, the origin-country clock, the
  * "Happening now" strip and the merged scope + category chip row.
  */
 import React from "react";
 import { fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
 
 import { FeedFilterChips } from "@/features/feed/components/feed-controls";
-import { FeedHeader, HomeClocks, splitCommunityName } from "@/features/feed/components/feed-header";
+import { FeedHeader } from "@/features/feed/components/feed-header";
 import { HappeningNow, happeningMeta, happeningWhen } from "@/features/feed/components/happening-now";
 import { useHappeningNow } from "@/features/feed/hooks/use-happening-now";
 import type { EventItem } from "@/features/events/types/event-types";
@@ -115,19 +115,9 @@ beforeEach(() => {
 });
 
 describe("FeedHeader", () => {
-  it("splits the community name into a small lead and a large place", () => {
-    expect(splitCommunityName("Ethiopians in UK")).toEqual({ lead: "Ethiopians in", place: "UK" });
-    expect(splitCommunityName("Eritreans in United States")).toEqual({
-      lead: "Eritreans in",
-      place: "United States",
-    });
-    expect(splitCommunityName("Habesha London")).toEqual({ lead: "Viewing", place: "Habesha London" });
-  });
-
   it("shows the community, opens the switcher, search and notifications", async () => {
     await render(<FeedHeader />);
-    expect(screen.getByText("Ethiopians in")).toBeTruthy();
-    expect(screen.getByText("United Kingdom")).toBeTruthy();
+    expect(screen.getByText("Ethiopians in United Kingdom")).toBeTruthy();
     expect(screen.getByText("\u{1F1EA}\u{1F1F9}")).toBeTruthy();
 
     await fireEvent.press(screen.getByLabelText("Switch community"));
@@ -149,22 +139,23 @@ describe("FeedHeader", () => {
   it("names the merged view when viewing every community", async () => {
     mockViewingAll = true;
     await render(<FeedHeader />);
-    expect(screen.getByText("Viewing")).toBeTruthy();
     expect(screen.getByText("All my communities")).toBeTruthy();
   });
 });
 
-describe("HomeClocks", () => {
-  it("shows the origin country's time beside the local time", async () => {
-    await render(<HomeClocks />);
-    expect(screen.getByLabelText(/^Time in Ethiopia: \d{1,2}:\d{2}\. Time in United Kingdom: \d{1,2}:\d{2}$/)).toBeTruthy();
-    expect(screen.getByText(/^Ethiopia \d{1,2}:\d{2} · United Kingdom \d{1,2}:\d{2}$/)).toBeTruthy();
+describe("FeedHeader clock", () => {
+  it("shows the origin country's time and reads it out", async () => {
+    await render(<FeedHeader />);
+    expect(screen.getByText(/^Ethiopia \d{1,2}:\d{2}$/)).toBeTruthy();
+    expect(screen.getByLabelText("Switch community").props.accessibilityValue.text).toMatch(
+      /^Ethiopians in United Kingdom\. Time in Ethiopia: \d{1,2}:\d{2}$/,
+    );
   });
 
-  it("shows one clock when the viewer lives in their origin country", async () => {
+  it("leaves the clock out when the viewer lives in their origin country", async () => {
     mockSession = session({ profile: { originCountryId: "et", currentCountryId: "et" } });
-    await render(<HomeClocks />);
-    expect(screen.getByText(/^Ethiopia \d{1,2}:\d{2}$/)).toBeTruthy();
+    await render(<FeedHeader />);
+    expect(screen.queryByTestId("home-clock")).toBeNull();
   });
 });
 
@@ -182,7 +173,8 @@ describe("HappeningNow", () => {
     );
     expect(screen.getByText("Happening now")).toBeTruthy();
     expect(screen.getByText("Event e1")).toBeTruthy();
-    expect(screen.getByText("Camden · 84 attending")).toBeTruthy();
+    expect(screen.getByLabelText(/^Event e1, .*Camden · 84 attending$/)).toBeTruthy();
+    expect(screen.getAllByText(/ · Camden$/)).toHaveLength(2);
 
     await fireEvent.press(screen.getByLabelText(/^Event e2, /));
     expect(onOpen).toHaveBeenCalledWith("e2");
@@ -215,8 +207,20 @@ describe("useHappeningNow", () => {
       nextCursor: null,
     });
     const { result } = await renderHook(() => useHappeningNow({ viewingAll: false }));
-    await waitFor(() => expect(result.current.map((i) => i.event.id)).toEqual(["live"]));
+    await waitFor(() => expect(result.current?.map((i) => i.event.id)).toEqual(["live"]));
     expect(mockDiscover).toHaveBeenCalledWith({ communityId: "community-1" }, undefined, 6);
+  });
+
+  it("shows three events and is null until they load", async () => {
+    mockDiscover.mockResolvedValue({ items: ["a", "b", "c", "d"].map((id) => makeEvent(id)), nextCursor: null });
+    const seen: unknown[] = [];
+    const { result } = await renderHook(() => {
+      const items = useHappeningNow({ viewingAll: false });
+      seen.push(items);
+      return items;
+    });
+    await waitFor(() => expect(result.current?.map((i) => i.event.id)).toEqual(["a", "b", "c"]));
+    expect(seen[0]).toBeNull();
   });
 
   it("spans every community in the merged view", async () => {
@@ -237,8 +241,8 @@ describe("useHappeningNow", () => {
     mockSession = session();
     mockDiscover.mockRejectedValue(new Error("offline"));
     const failed = await renderHook(() => useHappeningNow({ viewingAll: false }));
-    await waitFor(() => expect(mockDiscover).toHaveBeenCalled());
-    expect(failed.result.current).toEqual([]);
+    await waitFor(() => expect(failed.result.current).toEqual([]));
+    expect(mockDiscover).toHaveBeenCalled();
   });
 });
 

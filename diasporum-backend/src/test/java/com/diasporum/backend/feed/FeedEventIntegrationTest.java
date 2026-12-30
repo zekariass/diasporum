@@ -336,6 +336,36 @@ class FeedEventIntegrationTest {
         assertTrue(eventItem.viewed(), "viewed flag must be exposed on the item");
     }
 
+    @Test
+    void forYouEventsKeepTheirPublishTime() {
+        UUID eventId = createEvent(organizer, "timed event");
+        UUID postId = makePost(organizer, "followed post");
+        // A trigger keeps the original publish time on update.
+        jdbc.execute("ALTER TABLE feed_posts DISABLE TRIGGER USER");
+        jdbc.update("UPDATE feed_posts SET published_at=now() - interval '3 hours'"
+                + " WHERE id=?", postId);
+        jdbc.execute("ALTER TABLE feed_posts ENABLE TRIGGER USER");
+        jdbc.update("INSERT INTO user_follows(follower_user_id,"
+                + "followed_user_id)"
+                + " VALUES(?,?)", member, organizer);
+
+        var seen = new ArrayList<FeedService.FeedItem>();
+        String cursor = null;
+        do {
+            var page = service.communityFeed(member, community, "FOR_YOU", null,
+                    cursor, 1);
+            seen.addAll(page.items());
+            cursor = page.nextCursor();
+        } while (cursor != null && seen.size() < 10);
+
+        assertEquals(List.of("FEED_POST:" + postId, "EVENT_REFERENCE:" + eventId),
+                seen.stream().map(FeedService.FeedItem::itemId).toList());
+        assertTrue(seen.get(0).publishedAt().isBefore(Instant.now()),
+                "the rank must not leak into the shown time");
+        assertTrue(seen.get(1).publishedAt().isBefore(Instant.now()
+                .plus(1, ChronoUnit.MINUTES)));
+    }
+
     // =================== summary hydration ===================
 
     @Test
@@ -347,6 +377,9 @@ class FeedEventIntegrationTest {
         assertNotNull(item);
         var event = payloadEvent(item);
         assertEquals(1, event.rsvpCount(), "GOING rsvp must count");
+        assertEquals("GOING", item.payload().get("myRsvp"));
+        assertNull(findEventItem(feedItems(organizer, null), eventId)
+                .payload().get("myRsvp"), "someone else's RSVP is not mine");
         assertNotNull(event.organizerDisplayName());
         assertFalse(event.ticketsAvailable(),
                 "non-ticketed events report ticketsAvailable=false");

@@ -11,7 +11,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
+import { AppStatusBar } from '@/shared/components/app-status-bar';
 import { router } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
@@ -283,7 +283,7 @@ export default function PeopleScreen() {
 
   return (
     <ThemedView style={st.root}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={st.root} edges={['top']}>
         <View style={st.header}>
           <RoundIconButton icon="chevron-back" label="Go back" onPress={safeBackOrHome} />

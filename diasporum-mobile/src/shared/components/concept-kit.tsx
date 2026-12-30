@@ -291,14 +291,17 @@ export function SectionHeading({
   title,
   actionLabel,
   onAction,
+  compact = false,
 }: {
   title: string;
   actionLabel?: string;
   onAction?: () => void;
+  /** Smaller type and less space above. */
+  compact?: boolean;
 }) {
   return (
-    <View style={styles.headingRow}>
-      <ThemedText style={TextStyles.headline} accessibilityRole="header">
+    <View style={[styles.headingRow, compact && styles.headingCompact]}>
+      <ThemedText style={compact ? TextStyles.name : TextStyles.headline} accessibilityRole="header">
         {title}
       </ThemedText>
       {actionLabel && onAction ? (
@@ -404,6 +407,7 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.four,
     paddingBottom: Spacing.two,
   },
+  headingCompact: { paddingTop: Spacing.two + Spacing.one },
   card: { borderRadius: BorderRadius.lg, borderWidth: StyleSheet.hairlineWidth },
   clip: { overflow: "hidden" },
 });
