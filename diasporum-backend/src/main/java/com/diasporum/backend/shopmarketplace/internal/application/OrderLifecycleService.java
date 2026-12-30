@@ -331,6 +331,11 @@ public class OrderLifecycleService {
                         "new-order:" + so[0] + ":" + recipient);
             }
         }
+        support.publish(new com.diasporum.backend.shopmarketplace.ShopMarketplaceApi.OrderPaidEvent(orderId,
+                (UUID) order[0], jdbc.queryForList("SELECT DISTINCT oi.product_id FROM order_items oi "
+                        + "JOIN seller_orders so ON so.id=oi.seller_order_id WHERE so.order_id=? "
+                        + "AND so.status<>'CANCELLED' AND so.refund_status<>'REFUNDED' "
+                        + "AND oi.product_id IS NOT NULL", UUID.class, orderId)));
     }
 
     /**

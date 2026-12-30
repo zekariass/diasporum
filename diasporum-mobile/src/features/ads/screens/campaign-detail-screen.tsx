@@ -6,12 +6,13 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
+import { t } from "@/core/i18n";
 import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { SegmentedControl } from "@/shared/components/segmented-control";
@@ -26,6 +27,7 @@ import { StatTile } from "../components/stat-tile";
 import { useAdvertiserApi } from "../hooks/use-advertiser-api";
 import { useAudienceNames } from "../hooks/use-audience-names";
 import type { CampaignView, CreativeView, LedgerEntryView, MetricRow, PickOption } from "../types/advertiser-types";
+import { fundableCampaigns, inAppFundingEnabled } from "../utils/ad-funding";
 import { formatMinor } from "../utils/ad-money";
 import { formatCtr, summarizeMetrics } from "../utils/ad-metrics";
 import { friendlyAdsMessage } from "../utils/ads-errors";
@@ -154,6 +156,8 @@ export default function CampaignDetailScreen() {
   const liveCreatives = c.creatives.filter((creative) => creative.status !== "ARCHIVED");
   const fixed = c.pricingModel === "FIXED_FEE";
   const go = (route: string) => () => router.push(route as never);
+  const canFund = inAppFundingEnabled(Platform.OS) && fundableCampaigns([c]).length > 0;
+  const addFunds = go(`/(app)/ads/funds?campaignId=${c.id}`);
 
   const menuActions: ActionSheetItem[] = [
     ...(actions.edit ? [{ key: "edit", label: "Edit campaign", icon: "create-outline" as const, onPress: go(`/(app)/ads/campaigns/${c.id}/edit`) }] : []),
@@ -176,6 +180,7 @@ export default function CampaignDetailScreen() {
       ) : null}
       {actionError ? <ThemedText style={[TextStyles.secondary, { color: theme.error }]} accessibilityRole="alert">{actionError}</ThemedText> : null}
       <View style={styles.actionRow}>
+        {canFund && c.status === "PENDING_PAYMENT" ? <PillButton label={t("adFunds.entry")} icon="card" onPress={addFunds} disabled={disabled} style={styles.action} /> : null}
         {actions.submit ? <PillButton label="Submit for review" onPress={() => void run("submit")} loading={busy === "submit"} disabled={disabled} style={styles.action} /> : null}
         {actions.resume ? <PillButton label="Resume" icon="play" onPress={() => void run("resume")} loading={busy === "resume"} disabled={disabled} style={styles.action} /> : null}
         {actions.edit ? <PillButton label="Edit campaign" variant="outline" onPress={go(`/(app)/ads/campaigns/${c.id}/edit`)} disabled={disabled} style={styles.action} /> : null}
@@ -265,8 +270,8 @@ export default function CampaignDetailScreen() {
             })}
           </Section>
 
-          <Section title="Billing" subtitle="The budget ledger is append-only." icon="card-outline">
-            {ledger.length === 0 ? <ThemedText style={TextStyles.body} themeColor="textSecondary">No transactions recorded yet.{c.status === "PENDING_PAYMENT" ? " The Diasporum team will contact you with payment details." : ""}</ThemedText> : ledger.map((entry) => <InfoRow key={entry.id} label={`${LEDGER_LABELS[entry.entryType] ?? entry.entryType} · ${day(entry.createdAt)}${entry.reference ? ` · ${entry.reference}` : ""}${entry.reason ? ` — ${entry.reason}` : ""}`} value={formatMinor(entry.amountMinor, entry.currencyCode)} />)}
+          <Section title="Billing" subtitle="The budget ledger is append-only." icon="card-outline" right={canFund ? <PillButton label={t("adFunds.entry")} icon="add" variant="outline" onPress={addFunds} /> : undefined}>
+            {ledger.length === 0 ? <ThemedText style={TextStyles.body} themeColor="textSecondary">No transactions recorded yet.{c.status === "PENDING_PAYMENT" && !canFund ? " The Diasporum team will contact you with payment details." : ""}</ThemedText> : ledger.map((entry) => <InfoRow key={entry.id} label={`${LEDGER_LABELS[entry.entryType] ?? entry.entryType} · ${day(entry.createdAt)}${entry.reference ? ` · ${entry.reference}` : ""}${entry.reason ? ` — ${entry.reason}` : ""}`} value={formatMinor(entry.amountMinor, entry.currencyCode)} />)}
           </Section>
 
           {actions.cancel ? (

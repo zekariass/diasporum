@@ -74,4 +74,11 @@ public interface EventsApi {
             boolean ticketsAvailable,
             boolean soldOut, String categoryDisplayName) {
     }
+
+    /**
+     * Domain event: a ticket order was confirmed and its tickets issued, paid or free
+     * (published once per order, synchronously inside the fulfilment transaction).
+     */
+    record TicketOrderPaidEvent(UUID orderId, UUID eventId, UUID buyerUserId) {
+    }
 }

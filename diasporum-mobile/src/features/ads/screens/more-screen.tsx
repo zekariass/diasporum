@@ -49,7 +49,7 @@ export default function AdsMoreScreen() {
             <ListRow icon="information-circle-outline" title="How advertising works" subtitle="Introduction and feature overview" onPress={() => router.push("/(app)/ads/intro" as never)} chevron />
           </Section>
           <Section title="Unavailable for now" icon="time-outline">
-            <EmptyCard icon="time-outline" title="No global activity feed" message="The backend records campaign status history, but does not currently expose an advertiser-facing activity endpoint. Payment top-up and checkout are also unavailable in-app." />
+            <EmptyCard icon="time-outline" title="No global activity feed" message="The backend records campaign status history, but does not currently expose an advertiser-facing activity endpoint." />
           </Section>
         </>
       )}

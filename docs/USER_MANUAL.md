@@ -449,7 +449,7 @@ Open either from **+ Create → Promote** or **Settings → Advertising**. The f
 
 While a boost to a wider audience runs, people outside the community can open the post and comment on it.
 
-Every boost is reviewed, usually within a few hours. A free boost then starts by itself; a paid one starts once your payment is recorded. A post can have one boost at a time. If a free boost is rejected or never shown, you get it back.
+Every boost is reviewed, usually within a few hours. A free boost then starts by itself; a paid one starts once you pay: open it in Ads Manager and tap **Add funds**. A post can have one boost at a time. If a free boost is rejected or never shown, you get it back.
 
 ### Ads Manager
 
@@ -474,7 +474,7 @@ On a campaign you can **Pause**, **Resume**, **Edit**, **Add ad**, **Withdraw fr
 
 ### Paying for ads
 
-The **Billing** page is a read-only record of deposits and spend. You cannot top up inside the app yet; an admin records deposits for you. Campaigns spend from that balance. On a business plan with included ad views, those pay first.
+The **Billing** page shows your deposits and spend. Once a campaign is approved, tap **Add funds** on it to pay with the methods offered in your billing country. A bank transfer counts once an admin has verified your proof of payment. Campaigns spend from that balance. On a business plan with included ad views, those pay first.
 
 ### What members see
 
@@ -632,8 +632,6 @@ Open **Plans and billing**. Changes apply right away, without a new app version,
 
 Members can pay for boosts and ads with their own money only when **Create ad campaign** (under **Reach**) is included in their plan. Switch it on for the **Free** plan too if everyone should be able to pay for boosts.
 
-Spare bag, Ticketing, Community access, Services and Taxonomy appear as “coming soon”.
-
 ### Admin tasks with no screen yet
 
 These work through the server’s admin API only:
@@ -780,7 +778,7 @@ Feature switches in the app’s code (`src/core/config/feature-flags.ts`): `clip
 | No push notifications | Push needs a development or store build (not Expo Go) and push turned on on the server. |
 | Paid tickets don’t appear | Stripe is not configured on the server. |
 | Shop checkout shows no payment method | No payment routes are set for that country. |
-| Ads never go live | In MANUAL funding mode the advertiser needs a deposit; record one through the admin API. |
+| Ads never go live | In MANUAL funding mode the campaign needs funds: the advertiser pays with **Add funds**, or an admin verifies the transfer under **Plans and billing → Payment proofs** or records a deposit through the admin API. |
 | Google ads don’t show | The switch is off, the viewer is a subscriber, the AdMob unit id is missing, or Google had no ad to fill. |
 | Links open the website, not the app | Set APPLE\_TEAM\_ID and the Android signing fingerprints on the web server, then make a new app build. |
 | Everyone is signed out after a server restart | The local profile uses temporary signing keys. Set fixed keys outside local. |

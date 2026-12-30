@@ -64,4 +64,17 @@ public interface MessagingApi {
      */
     long countContextConversations(String contextType, UUID contextId,
             java.time.Instant since);
+
+    /**
+     * Domain event: a direct message was sent (published once per new message, synchronously
+     * inside the sending transaction; dating chats are never published). The sender is
+     * {@code senderUserId} personally, or the acting staff member of
+     * {@code senderBusinessAccountId}; the recipient side is a personal user, or a Business
+     * Account ({@code recipientBusinessAccountId} non-null) represented by
+     * {@code recipientUserId}. Metadata only: never the message body.
+     */
+    record DirectMessageSentEvent(UUID conversationId, UUID messageId, UUID senderUserId,
+            UUID senderBusinessAccountId, UUID recipientUserId, UUID recipientBusinessAccountId,
+            String contextType, UUID contextId) {
+    }
 }

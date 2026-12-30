@@ -77,9 +77,12 @@ public class TicketFulfilmentService {
     private final TicketLedger ledger;
     private final IdentityApi identity;
     private final TicketNotifications notifications;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     public TicketFulfilmentService(JdbcTemplate jdbc, TicketOrderStore store, TicketingAccess access,
-            TicketLedger ledger, IdentityApi identity, TicketNotifications notifications) {
+            TicketLedger ledger, IdentityApi identity, TicketNotifications notifications,
+            org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
         this.jdbc = jdbc;
         this.store = store;
         this.access = access;
@@ -150,6 +153,8 @@ public class TicketFulfilmentService {
                 "Platform fee (" + order.feePaidBy() + ") " + order.orderNumber(),
                 "order:" + orderId + ":fee");
         notifications.purchased(order.buyerUserId(), order.eventId(), e.title(), orderId, q);
+        events.publishEvent(new com.diasporum.backend.events.EventsApi.TicketOrderPaidEvent(orderId,
+                order.eventId(), order.buyerUserId()));
         return Outcome.CONFIRMED;
     }
 

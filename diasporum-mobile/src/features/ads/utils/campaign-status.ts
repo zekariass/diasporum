@@ -46,7 +46,7 @@ export const CAMPAIGN_STATUS_HINT: Partial<Record<CampaignStatus, string>> = {
   PENDING_REVIEW: "Our team is reviewing your campaign. You can withdraw it to make changes.",
   REJECTED: "Edit the campaign or its creatives, then submit again.",
   PENDING_PAYMENT:
-    "Approved. Your campaign starts once your payment is confirmed by the Diasporum team.",
+    "Approved. Your campaign starts once your payment is confirmed.",
   ACTIVE: "Your ads are eligible to show in the selected placements.",
   PAUSED: "Your ads are not showing. Resume to continue.",
   BUDGET_EXHAUSTED:

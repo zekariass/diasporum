@@ -45,9 +45,12 @@ public class ShopSupport {
     private final NotificationsApi notifications;
     /** Each notification in its own transaction (also when sent from afterCommit). */
     private final TransactionTemplate notificationTx;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     public ShopSupport(JdbcTemplate jdbc, IdentityApi identity, MediaApi media,
-            NotificationsApi notifications, PlatformTransactionManager transactionManager) {
+            NotificationsApi notifications, PlatformTransactionManager transactionManager,
+            org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
         this.jdbc = jdbc;
         this.identity = identity;
         this.media = media;
@@ -58,6 +61,11 @@ public class ShopSupport {
 
     public JdbcTemplate jdbc() {
         return jdbc;
+    }
+
+    /** Publishes a shop domain event (a public record of {@code ShopMarketplaceApi}). */
+    public void publish(Object event) {
+        events.publishEvent(event);
     }
 
     public ProfileSummary requireActive(UUID userId) {

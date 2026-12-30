@@ -799,13 +799,109 @@ public class AdsRepository {
 
     public List<MetricRow> metrics(UUID campaignId, LocalDate from, LocalDate to) {
         return jdbc.query("SELECT m.metric_date,m.creative_id,p.code,m.community_id,m.impressions_count,"
-                        + "m.clicks_count,m.invalid_clicks_count,m.delivery_cost_minor FROM ad_campaign_metrics m"
+                        + "m.clicks_count,m.invalid_clicks_count,m.delivery_cost_minor,m.conversions_count"
+                        + " FROM ad_campaign_metrics m"
                         + " LEFT JOIN ad_placement_types p ON p.id=m.placement_type_id WHERE m.campaign_id=?"
                         + " AND m.metric_date BETWEEN ? AND ? ORDER BY m.metric_date,m.creative_id,p.code",
                 (rs, i) -> new MetricRow(rs.getObject(1, LocalDate.class), rs.getObject(2, UUID.class),
                         rs.getString(3), rs.getObject(4, UUID.class), rs.getLong(5), rs.getLong(6), rs.getLong(7),
-                        rs.getLong(8)), campaignId, from, to);
+                        rs.getLong(8), rs.getLong(9)), campaignId, from, to);
     }
+
+    // ------------------------------------------------------------------ conversions
+
+    /**
+     * Remembers the viewer's latest valid click on a campaign for 7-day click-through
+     * attribution. A viewer who already converted on the campaign is not tracked again.
+     */
+    public void recordClickForAttribution(UUID campaignId, UUID creativeId, UUID placementId, UUID communityId,
+            UUID viewerId) {
+        jdbc.update("INSERT INTO ad_click_attributions(campaign_id,viewer_user_id,creative_id,placement_type_id,"
+                        + "community_id,clicked_at) SELECT ?,?,?,?,?,now() WHERE NOT EXISTS(SELECT 1 FROM"
+                        + " ad_conversion_events WHERE idempotency_key=" + CONVERSION_KEY_SQL + ")"
+                        + " ON CONFLICT(campaign_id,viewer_user_id) DO UPDATE SET creative_id=EXCLUDED.creative_id,"
+                        + "placement_type_id=EXCLUDED.placement_type_id,community_id=EXCLUDED.community_id,"
+                        + "clicked_at=EXCLUDED.clicked_at",
+                campaignId, viewerId, creativeId, placementId, communityId, campaignId, campaignId, viewerId);
+    }
+
+    /** A click that can still convert: the viewer clicked within the attribution window. */
+    public record AttributableClick(UUID campaignId, UUID creativeId, UUID placementId, UUID communityId,
+            String timezone, String currencyCode) {
+    }
+
+    /**
+     * The viewer's most recent click, within {@code windowDays}, on a campaign that {@code match}
+     * selects (a fixed SQL predicate over campaign {@code c}, never user input) with
+     * {@code matchArgs}. Locks the click row so concurrent signals convert it once.
+     */
+    public Optional<AttributableClick> latestAttributableClick(UUID viewerId, int windowDays, String match,
+            Object... matchArgs) {
+        List<Object> args = new ArrayList<>();
+        args.add(viewerId);
+        args.add(windowDays);
+        args.addAll(List.of(matchArgs));
+        return jdbc.query("SELECT a.campaign_id,a.creative_id,a.placement_type_id,a.community_id,c.timezone,"
+                        + "c.currency_code FROM ad_click_attributions a JOIN ad_campaigns c ON c.id=a.campaign_id"
+                        + " WHERE a.viewer_user_id=? AND a.clicked_at>now()-make_interval(days => ?)"
+                        + " AND a.clicked_at<=now() AND (" + match + ")"
+                        + " ORDER BY a.clicked_at DESC LIMIT 1 FOR UPDATE OF a SKIP LOCKED",
+                (rs, i) -> new AttributableClick(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getObject(3, UUID.class), rs.getObject(4, UUID.class), rs.getString(5),
+                        rs.getString(6).trim()), args.toArray()).stream().findFirst();
+    }
+
+    /**
+     * Records the conversion once per (campaign, viewer): the key is a SHA-256 of both, so no
+     * viewer id is stored. Returns false when this viewer already converted on the campaign.
+     */
+    public boolean insertConversion(AttributableClick click, UUID viewerId, String conversionType,
+            String sourceModule) {
+        return jdbc.update("INSERT INTO ad_conversion_events(campaign_id,creative_id,community_id,conversion_type,"
+                        + "attribution_method,source_module,attribution_reference_hash,idempotency_key,converted_at)"
+                        + " VALUES(?,?,?,?,'LAST_CLICK',?," + CONVERSION_HASH_SQL + "," + CONVERSION_KEY_SQL
+                        + ",now()) ON CONFLICT(idempotency_key) DO NOTHING",
+                click.campaignId(), click.creativeId(), click.communityId(), conversionType, sourceModule,
+                click.campaignId(), viewerId, click.campaignId(), click.campaignId(), viewerId) > 0;
+    }
+
+    /** The click converted (or can no longer): forget who made it. */
+    public void deleteClickAttribution(UUID campaignId, UUID viewerId) {
+        jdbc.update("DELETE FROM ad_click_attributions WHERE campaign_id=? AND viewer_user_id=?", campaignId,
+                viewerId);
+    }
+
+    /** Adds one conversion to the daily metrics row of the clicked creative, placement and community. */
+    public void addConversionMetric(AttributableClick click) {
+        jdbc.update("INSERT INTO ad_campaign_metrics(campaign_id,creative_id,placement_type_id,community_id,"
+                        + "metric_date,conversions_count,currency_code) VALUES(?,?,?,?,(now() AT TIME ZONE ?)::date,1,?)"
+                        + " ON CONFLICT(campaign_id,creative_id,placement_type_id,community_id,metric_date) DO UPDATE SET"
+                        + " conversions_count=ad_campaign_metrics.conversions_count+1",
+                click.campaignId(), click.creativeId(), click.placementId(), click.communityId(), click.timezone(),
+                click.currencyCode());
+    }
+
+    /** Clicks past the 7-day window (plus a day of slack) can no longer convert. */
+    public int purgeClickAttributions() {
+        return jdbc.update("DELETE FROM ad_click_attributions WHERE clicked_at < now() - interval '8 days'");
+    }
+
+    /**
+     * Conversion rows only exist to count each viewer once. Once a campaign has ended and its
+     * last possible click is outside the attribution window, they are deleted; the daily
+     * aggregate in ad_campaign_metrics stays.
+     */
+    public int purgeConversionEvents() {
+        return jdbc.update("DELETE FROM ad_conversion_events e USING ad_campaigns c WHERE c.id=e.campaign_id"
+                + " AND c.ends_at < now() - interval '8 days'");
+    }
+
+    /** SHA-256 of 'campaign:viewer' (params: campaign, viewer). */
+    private static final String CONVERSION_HASH_SQL = "sha256(convert_to(?::text||':'||?::text,'UTF8'))";
+
+    /** Idempotency key of a (campaign, viewer) conversion (params: campaign, campaign, viewer). */
+    private static final String CONVERSION_KEY_SQL = "'ad-conv:'||?::text||':'||encode(" + CONVERSION_HASH_SQL
+            + ",'hex')";
 
     // ------------------------------------------------------------------ budget ledger
 
@@ -817,6 +913,19 @@ public class AdsRepository {
                         + " VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id",
                 (rs, i) -> rs.getObject(1, UUID.class), campaignId, type, amountMinor, currency, reference, reason,
                 createdBy, idempotencyKey).stream().findFirst();
+    }
+
+    /**
+     * A DEPOSIT for a payment settled by billing, linked to its billing order and payment.
+     * The key is per billing order, so a replayed settlement never credits twice.
+     */
+    public Optional<UUID> insertPaidDeposit(UUID campaignId, long amountMinor, String currency, String reference,
+            UUID createdBy, UUID billingOrderId, UUID billingPaymentId) {
+        return jdbc.query("INSERT INTO ad_campaign_budget_ledger(campaign_id,entry_type,amount_minor,currency_code,"
+                        + "billing_order_id,billing_payment_id,source_reference,created_by_user_id,idempotency_key)"
+                        + " VALUES(?,'DEPOSIT',?,?,?,?,?,?,?) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id",
+                (rs, i) -> rs.getObject(1, UUID.class), campaignId, amountMinor, currency, billingOrderId,
+                billingPaymentId, reference, createdBy, "ad-billing-order:" + billingOrderId).stream().findFirst();
     }
 
     public record LedgerKeyRow(UUID campaignId, String entryType, long amountMinor) {

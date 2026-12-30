@@ -232,6 +232,11 @@ export interface MetricRow {
   clicks: number;
   invalidClicks: number;
   costMinor: number;
+  /**
+   * Click-through conversions attributed to this row on the day they happened (backend
+   * `AdConversionService`). Never identifies who converted. Optional for older backends.
+   */
+  conversions?: number;
 }
 
 export interface PlacementView {
@@ -265,4 +270,93 @@ export interface PickOption {
   id: string;
   label: string;
   detail?: string | null;
+}
+
+// ---- self-serve funding ("Add funds") ----
+
+/** Machine reasons the backend gives when a campaign cannot be funded in the app. */
+export type FundingReason =
+  | "AD_CAMPAIGN_NOT_FUNDABLE"
+  | "AD_SCHEDULE_ENDED"
+  | "AD_CAMPAIGN_FULLY_FUNDED"
+  | "AD_CURRENCY_NOT_PAYABLE"
+  | "AD_NO_PAYMENT_METHOD";
+
+export interface FundingMethodView {
+  providerKey: string;
+  displayName: string;
+  methods: string[];
+  requiresManualVerification: boolean;
+}
+
+/** GET /api/v1/ads/campaigns/{id}/funding. */
+export interface FundingView {
+  campaignId: string;
+  status: CampaignStatus;
+  chargeModel: string;
+  currencyCode: string;
+  fundedMinor: number;
+  amountDueMinor: number;
+  minAmountMinor: number;
+  maxAmountMinor: number;
+  fundable: boolean;
+  reason: FundingReason | string | null;
+  methods: FundingMethodView[];
+}
+
+export interface DepositRequest {
+  amountMinor: number;
+  providerKey: string;
+  method: string;
+  payerPhone?: string | null;
+  idempotencyKey: string;
+}
+
+/** POST /api/v1/ads/campaigns/{id}/deposits: what the app must do next. */
+export interface DepositCheckoutView {
+  depositId: string;
+  paymentId: string;
+  campaignId: string;
+  amountMinor: number;
+  currencyCode: string;
+  providerKey: string;
+  /** REQUIRES_ACTION (open details.paymentUrl), PENDING (transfer + proof) or SUCCEEDED. */
+  status: string;
+  instructions: string | null;
+  details: Record<string, unknown> | null;
+}
+
+export type DepositStatus =
+  | "PAID"
+  | "AWAITING_PAYMENT"
+  | "AWAITING_VERIFICATION"
+  | "PROOF_REJECTED"
+  | "FAILED";
+
+/** GET /api/v1/ads/deposits. */
+export interface DepositView {
+  depositId: string;
+  paymentId: string;
+  campaignId: string;
+  campaignName: string;
+  amountMinor: number;
+  currencyCode: string;
+  providerKey: string;
+  requiresManualVerification: boolean;
+  status: DepositStatus | string;
+  rejectionReason: string | null;
+  createdAt: string;
+  paidAt: string | null;
+}
+
+/** POST /api/v1/me/billing/payments/{id}/confirm. */
+export interface DepositPaymentState {
+  paymentId: string;
+  status: "PENDING" | "SUCCEEDED" | "FAILED" | "CANCELED" | string;
+}
+
+export interface DepositProofRequest {
+  proofReference?: string | null;
+  mediaObjectId?: string | null;
+  notes?: string | null;
 }

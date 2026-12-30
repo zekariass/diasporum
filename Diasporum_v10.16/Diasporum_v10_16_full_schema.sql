@@ -5257,6 +5257,27 @@ COMMENT ON COLUMN public.ad_campaigns.benefit_feature_key IS 'Plan feature that 
 
 
 --
+-- Name: ad_click_attributions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ad_click_attributions (
+    campaign_id uuid NOT NULL,
+    viewer_user_id uuid NOT NULL,
+    creative_id uuid NOT NULL,
+    placement_type_id uuid,
+    community_id uuid,
+    clicked_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE ad_click_attributions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.ad_click_attributions IS 'Latest valid ad click per (campaign, viewer) for 7-day click-through attribution. Purged after 8 days or on conversion.';
+
+
+--
 -- Name: ad_community_sponsorships; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5295,9 +5316,10 @@ CREATE TABLE public.ad_conversion_events (
     converted_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT ad_conversion_events_attribution_method_check CHECK (((attribution_method)::text = ANY ((ARRAY['LAST_CLICK'::character varying, 'LAST_VIEW'::character varying, 'MULTI_TOUCH'::character varying, 'DIRECT'::character varying])::text[]))),
-    CONSTRAINT ad_conversion_events_conversion_type_check CHECK (((conversion_type)::text = ANY ((ARRAY['SIGN_UP'::character varying, 'PURCHASE'::character varying, 'LEAD'::character varying, 'PAGE_VIEW'::character varying, 'ADD_TO_CART'::character varying, 'CHECKOUT'::character varying, 'CONTACT'::character varying, 'DOWNLOAD'::character varying, 'OTHER'::character varying])::text[]))),
     CONSTRAINT ad_conversion_events_conversion_value_minor_check CHECK (((conversion_value_minor IS NULL) OR (conversion_value_minor >= 0))),
-    CONSTRAINT ad_conversion_events_currency_code_check CHECK (((currency_code IS NULL) OR (currency_code ~ '^[A-Z]{3}$'::text)))
+    CONSTRAINT ad_conversion_events_currency_code_check CHECK (((currency_code IS NULL) OR (currency_code ~ '^[A-Z]{3}$'::text))),
+    CONSTRAINT ck_ad_conversion_events_reference_hash CHECK (((attribution_reference_hash IS NULL) OR (octet_length(attribution_reference_hash) = 32))),
+    CONSTRAINT ck_ad_conversion_events_type CHECK (((conversion_type)::text = ANY ((ARRAY['SIGN_UP'::character varying, 'PURCHASE'::character varying, 'LEAD'::character varying, 'PAGE_VIEW'::character varying, 'ADD_TO_CART'::character varying, 'CHECKOUT'::character varying, 'CONTACT'::character varying, 'DOWNLOAD'::character varying, 'SAVE'::character varying, 'OTHER'::character varying])::text[])))
 );
 
 
@@ -5305,7 +5327,7 @@ CREATE TABLE public.ad_conversion_events (
 -- Name: TABLE ad_conversion_events; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.ad_conversion_events IS 'Not written by the ads module yet (no click-id attribution). Per-event rows: add a retention policy before enabling.';
+COMMENT ON TABLE public.ad_conversion_events IS 'One row per attributed conversion (no viewer id: attribution_reference_hash is SHA-256 of campaign and viewer, used only to count each viewer once). Purged 8 days after the campaign ends; reports read ad_campaign_metrics.';
 
 
 --
@@ -5778,13 +5800,33 @@ CREATE TABLE public.billing_orders (
     subscription_id uuid,
     country_id uuid,
     plan_price_id uuid,
+    purpose text DEFAULT 'SUBSCRIPTION'::text NOT NULL,
+    purpose_reference_id uuid,
+    description text,
     CONSTRAINT billing_orders_check CHECK (((((user_id IS NOT NULL))::integer + ((business_account_id IS NOT NULL))::integer) = 1)),
     CONSTRAINT billing_orders_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT billing_orders_status_check CHECK ((status = ANY (ARRAY['PENDING'::text, 'REQUIRES_ACTION'::text, 'PAID'::text, 'FAILED'::text, 'CANCELED'::text, 'PARTIALLY_REFUNDED'::text, 'REFUNDED'::text]))),
     CONSTRAINT billing_orders_subtotal_amount_check CHECK ((subtotal_amount >= (0)::numeric)),
     CONSTRAINT billing_orders_tax_amount_check CHECK ((tax_amount >= (0)::numeric)),
-    CONSTRAINT billing_orders_total_amount_check CHECK ((total_amount >= (0)::numeric))
+    CONSTRAINT billing_orders_total_amount_check CHECK ((total_amount >= (0)::numeric)),
+    CONSTRAINT ck_billing_orders_description CHECK (((description IS NULL) OR (length(description) <= 200))),
+    CONSTRAINT ck_billing_orders_purpose CHECK ((purpose = ANY (ARRAY['SUBSCRIPTION'::text, 'AD_DEPOSIT'::text]))),
+    CONSTRAINT ck_billing_orders_purpose_reference CHECK (((purpose = 'SUBSCRIPTION'::text) OR ((purpose_reference_id IS NOT NULL) AND (subscription_id IS NULL))))
 );
+
+
+--
+-- Name: COLUMN billing_orders.purpose; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.billing_orders.purpose IS 'What a paid order buys: SUBSCRIPTION (a term of billing_subscriptions) or AD_DEPOSIT (ad campaign budget).';
+
+
+--
+-- Name: COLUMN billing_orders.purpose_reference_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.billing_orders.purpose_reference_id IS 'The purchased thing in the owning module (AD_DEPOSIT: ad_campaigns.id). Not a foreign key on purpose.';
 
 
 --
@@ -13452,6 +13494,14 @@ ALTER TABLE ONLY public.ad_campaigns
 
 
 --
+-- Name: ad_click_attributions ad_click_attributions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_click_attributions
+    ADD CONSTRAINT ad_click_attributions_pkey PRIMARY KEY (campaign_id, viewer_user_id);
+
+
+--
 -- Name: ad_community_sponsorships ad_community_sponsorships_campaign_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -17640,6 +17690,20 @@ CREATE INDEX ix_ad_campaigns_user_status ON public.ad_campaigns USING btree (ind
 
 
 --
+-- Name: ix_ad_click_attributions_clicked; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_ad_click_attributions_clicked ON public.ad_click_attributions USING btree (clicked_at);
+
+
+--
+-- Name: ix_ad_click_attributions_viewer; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_ad_click_attributions_viewer ON public.ad_click_attributions USING btree (viewer_user_id, clicked_at DESC);
+
+
+--
 -- Name: ix_ad_community_sponsorships_community; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -17843,10 +17907,24 @@ CREATE INDEX ix_billing_orders_plan_price ON public.billing_orders USING btree (
 
 
 --
+-- Name: ix_billing_orders_purpose_reference; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_billing_orders_purpose_reference ON public.billing_orders USING btree (purpose, purpose_reference_id) WHERE (purpose <> 'SUBSCRIPTION'::text);
+
+
+--
 -- Name: ix_billing_orders_subscription; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX ix_billing_orders_subscription ON public.billing_orders USING btree (subscription_id) WHERE (subscription_id IS NOT NULL);
+
+
+--
+-- Name: ix_billing_orders_user_purpose; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_billing_orders_user_purpose ON public.billing_orders USING btree (user_id, purpose, created_at DESC) WHERE (purpose <> 'SUBSCRIPTION'::text);
 
 
 --
@@ -23909,6 +23987,46 @@ ALTER TABLE ONLY public.ad_campaigns
 
 ALTER TABLE ONLY public.ad_campaigns
     ADD CONSTRAINT ad_campaigns_reviewed_by_user_id_fkey FOREIGN KEY (reviewed_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: ad_click_attributions ad_click_attributions_campaign_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_click_attributions
+    ADD CONSTRAINT ad_click_attributions_campaign_id_fkey FOREIGN KEY (campaign_id) REFERENCES public.ad_campaigns(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ad_click_attributions ad_click_attributions_community_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_click_attributions
+    ADD CONSTRAINT ad_click_attributions_community_id_fkey FOREIGN KEY (community_id) REFERENCES public.communities(id) ON DELETE SET NULL;
+
+
+--
+-- Name: ad_click_attributions ad_click_attributions_creative_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_click_attributions
+    ADD CONSTRAINT ad_click_attributions_creative_id_fkey FOREIGN KEY (creative_id) REFERENCES public.ad_creatives(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ad_click_attributions ad_click_attributions_placement_type_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_click_attributions
+    ADD CONSTRAINT ad_click_attributions_placement_type_id_fkey FOREIGN KEY (placement_type_id) REFERENCES public.ad_placement_types(id) ON DELETE SET NULL;
+
+
+--
+-- Name: ad_click_attributions ad_click_attributions_viewer_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_click_attributions
+    ADD CONSTRAINT ad_click_attributions_viewer_user_id_fkey FOREIGN KEY (viewer_user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 
 --
