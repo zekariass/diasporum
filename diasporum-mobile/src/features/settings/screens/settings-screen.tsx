@@ -1,7 +1,12 @@
 /**
  * Settings (Figma "Settings"): appearance, account, subscription and dating,
  * business tools and the account actions. Every control reads and writes the
- * server; push notifications have no row because the app cannot deliver them.
+ * server except Appearance and App language, which are kept on this device;
+ * push notifications have no row because the app cannot deliver them.
+ *
+ * Two language rows, on purpose: "App language" is the interface language
+ * (this device), "Translate posts into" is the server-side language posts are
+ * translated into.
  */
 import React, { useCallback, useMemo, useState } from "react";
 import { ScrollView, StyleSheet } from "react-native";
@@ -12,6 +17,8 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { createApiClient } from "@/core/api/api-client";
 import { ApiError } from "@/core/api/api-error";
+import { APP_LANGUAGES, deviceLanguages, nativeLanguageName, resolveAppLanguage, t } from "@/core/i18n";
+import { useAppLanguage } from "@/core/i18n/language-provider";
 import { useAuth } from "@/core/auth/auth-provider";
 import { useSession } from "@/core/session/session-provider";
 import { createAuthApi } from "@/features/authentication/services/auth-api";
@@ -48,6 +55,8 @@ export default function SettingsScreen() {
   const [languages, setLanguages] = useState<LanguageView[]>([]);
   const [language, setLanguage] = useState<string | null>(null);
   const [languageOpen, setLanguageOpen] = useState(false);
+  const [appLanguageOpen, setAppLanguageOpen] = useState(false);
+  const appLanguage = useAppLanguage();
   const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +83,16 @@ export default function SettingsScreen() {
     (c) => c.communityId === session.access?.defaultCommunityId,
   );
   const languageName = languages.find((l) => l.languageCode === language)?.displayName;
+  const appLanguageValue =
+    appLanguage.preference === "system"
+      ? t("settings.systemDefaultWith", {
+          language: nativeLanguageName(resolveAppLanguage("system", deviceLanguages())),
+        })
+      : nativeLanguageName(appLanguage.preference);
+  const appLanguageOptions = [
+    { id: "system", label: t("settings.systemDefault") },
+    ...APP_LANGUAGES.map((l) => ({ id: l.code, label: l.nativeName })),
+  ];
 
   const changeVisibility = async (next: boolean) => {
     setVisible(next);
@@ -82,7 +101,7 @@ export default function SettingsScreen() {
       await matchmaking.setDiscoveryOptIn(next);
     } catch (cause) {
       setVisible(!next);
-      setError(message(cause, "Could not change your dating visibility."));
+      setError(message(cause, t("settings.datingVisibilityFailed")));
     }
   };
 
@@ -95,14 +114,14 @@ export default function SettingsScreen() {
       setPreferredTranslationLanguage(code, session?.me?.id ?? null);
     } catch (cause) {
       setLanguage(before);
-      setError(message(cause, "Could not change your language."));
+      setError(message(cause, t("settings.languageFailed")));
     }
   };
 
   const logOut = () =>
-    appAlert("Log out", "Log out of Diasporum on this device?", [
-      { text: "Cancel", style: "cancel" },
-      { text: "Log out", style: "destructive", onPress: () => void auth.logout() },
+    appAlert(t("settings.logOut"), t("settings.logOutConfirm"), [
+      { text: t("common.cancel"), style: "cancel" },
+      { text: t("settings.logOut"), style: "destructive", onPress: () => void auth.logout() },
     ]);
 
   const logOutEverywhere = async () => {
@@ -111,20 +130,18 @@ export default function SettingsScreen() {
       await authApi.logoutAll();
       void auth.logout();
     } catch (cause) {
-      setError(message(cause, "Could not sign out everywhere."));
+      setError(message(cause, t("settings.logOutAllFailed")));
     }
   };
 
   const deleteAccount = () =>
     appAlert(
-      "Delete your account?",
-      "You will be signed out everywhere. Your profile, posts, dating profile and messages "
-        + "will be permanently erased after 30 days. Sign in again before then to cancel. "
-        + "Orders and tickets are kept anonymised where the law requires it.",
+      t("settings.deleteAccountTitle"),
+      t("settings.deleteAccountBody"),
       [
-        { text: "Cancel", style: "cancel" },
+        { text: t("common.cancel"), style: "cancel" },
         {
-          text: "Delete account",
+          text: t("settings.deleteAccount"),
           style: "destructive",
           onPress: () => {
             void (async () => {
@@ -135,7 +152,7 @@ export default function SettingsScreen() {
                 // The server has already revoked every session, this one included.
                 void auth.logout();
               } catch (cause) {
-                setError(accountDeletionErrorMessage(cause, "Could not delete your account. Please try again."));
+                setError(accountDeletionErrorMessage(cause, t("settings.deleteFailed")));
               } finally {
                 setBusy(false);
               }
@@ -150,7 +167,7 @@ export default function SettingsScreen() {
   return (
     <ThemedView style={styles.root}>
       <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
-        <ScreenBar title="Settings" onMore={() => setMenuOpen(true)} />
+        <ScreenBar title={t("settings.title")} onMore={() => setMenuOpen(true)} />
         <ScrollView contentContainerStyle={styles.content}>
           {error ? (
             <ThemedText accessibilityRole="alert" style={[TextStyles.caption, styles.pad, { color: theme.danger }]}>
@@ -160,53 +177,68 @@ export default function SettingsScreen() {
 
           <AppearanceSetting />
 
-          <GroupLabel>ACCOUNT</GroupLabel>
+          <GroupLabel>{t("settings.groupAccount")}</GroupLabel>
           <SettingsRow
             icon="home-outline"
-            title="Home community"
-            value={defaultCommunity?.communityName ?? "Not set"}
+            title={t("settings.homeCommunity")}
+            value={defaultCommunity?.communityName ?? t("settings.notSet")}
             onPress={defaultCommunity ? go(`/(app)/community/${defaultCommunity.communityId}`) : undefined}
           />
           <SettingsRow
+            icon="language-outline"
+            title={t("settings.appLanguage")}
+            subtitle={t("settings.appLanguageSubtitle")}
+            value={appLanguageValue}
+            onPress={() => setAppLanguageOpen(true)}
+          />
+          <SettingsRow
             icon="globe-outline"
-            title="Language"
-            subtitle="Preselected when you translate a post"
-            value={languageName ?? "Not set"}
+            title={t("settings.translateInto")}
+            subtitle={t("settings.translateIntoSubtitle")}
+            value={languageName ?? t("settings.notSet")}
             onPress={() => setLanguageOpen(true)}
           />
-          <SettingsRow icon="shield-checkmark-outline" title="Privacy & safety" onPress={go("/(app)/settings/security")} />
+          <SettingsRow
+            icon="shield-checkmark-outline"
+            title={t("settings.privacySafety")}
+            onPress={go("/(app)/settings/security")}
+          />
 
-          <GroupLabel>SUBSCRIPTION & DATING</GroupLabel>
+          <GroupLabel>{t("settings.groupSubscription")}</GroupLabel>
           <SettingsRow
             icon="diamond-outline"
-            title="Premium"
-            value={subscription ? (subscription.active ? "Active" : "Free") : undefined}
+            title={t("settings.premium")}
+            value={subscription ? (subscription.active ? t("settings.active") : t("settings.free")) : undefined}
             onPress={go("/(app)/billing")}
           />
           <SettingsRow
             icon="heart-outline"
-            title="Visible in dating"
-            subtitle="Only people in communities you choose"
+            title={t("settings.visibleInDating")}
+            subtitle={t("settings.visibleInDatingSubtitle")}
             trailing={
               <Toggle
                 value={!!visible}
                 disabled={visible === null}
                 onValueChange={(v) => void changeVisibility(v)}
-                accessibilityLabel="Visible in dating"
+                accessibilityLabel={t("settings.visibleInDating")}
               />
             }
           />
 
-          <GroupLabel>BUSINESS</GroupLabel>
-          <SettingsRow icon="briefcase-outline" title="Business workspace" onPress={go("/(app)/business")} />
-          <SettingsRow icon="megaphone-outline" title="Advertising" onPress={go("/(app)/ads")} />
+          <GroupLabel>{t("settings.groupBusiness")}</GroupLabel>
+          <SettingsRow
+            icon="briefcase-outline"
+            title={t("settings.businessWorkspace")}
+            onPress={go("/(app)/business")}
+          />
+          <SettingsRow icon="megaphone-outline" title={t("settings.advertising")} onPress={go("/(app)/ads")} />
 
-          <GroupLabel>ACCOUNT ACTIONS</GroupLabel>
-          <SettingsRow icon="log-out-outline" title="Log out" destructive onPress={logOut} />
+          <GroupLabel>{t("settings.groupAccountActions")}</GroupLabel>
+          <SettingsRow icon="log-out-outline" title={t("settings.logOut")} destructive onPress={logOut} />
           <SettingsRow
             icon="trash-outline"
-            title="Delete account"
-            subtitle="Permanently remove your profile and data"
+            title={t("settings.deleteAccount")}
+            subtitle={t("settings.deleteAccountSubtitle")}
             destructive
             onPress={busy ? undefined : deleteAccount}
           />
@@ -214,8 +246,19 @@ export default function SettingsScreen() {
       </SafeAreaView>
 
       <OptionSheet
+        visible={appLanguageOpen}
+        title={t("settings.appLanguage")}
+        options={appLanguageOptions}
+        value={appLanguage.preference}
+        onSelect={(id) => {
+          setAppLanguageOpen(false);
+          if (id) appLanguage.setPreference(id);
+        }}
+        onClose={() => setAppLanguageOpen(false)}
+      />
+      <OptionSheet
         visible={languageOpen}
-        title="Language"
+        title={t("settings.translateInto")}
         searchable
         options={languages.map((l) => ({ id: l.languageCode, label: l.displayName }))}
         value={language}
@@ -231,10 +274,10 @@ export default function SettingsScreen() {
         groups={[[
           {
             key: "logout-all",
-            label: "Log out of all devices",
+            label: t("settings.logOutAll"),
             icon: "log-out-outline",
             destructive: true,
-            confirm: { message: "Every session is ended, this one included.", confirmLabel: "Log out all" },
+            confirm: { message: t("settings.logOutAllConfirm"), confirmLabel: t("settings.logOutAllAction") },
             onPress: () => void logOutEverywhere(),
           },
         ]]}

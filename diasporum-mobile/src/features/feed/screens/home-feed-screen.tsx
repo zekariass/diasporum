@@ -63,7 +63,7 @@ import { useCommunityPulse } from "../hooks/use-community-pulse";
 import { appAlert } from "@/shared/components/alert-host";
 import { ReportSheet } from "@/shared/components/report-sheet";
 import { REPORT_REASON_LABELS } from "../strings";
-import { t } from "@/core/i18n";
+import { t, type TranslationKey } from "@/core/i18n";
 
 type FeedRow =
   | SponsoredRow<FeedItem>
@@ -103,19 +103,25 @@ function insertAfterContent(rows: FeedRow[], nth: number, row: FeedRow): FeedRow
 
 const FILTER_INTRO: Record<
   "HELP" | "POLL",
-  { title: string; body: string; cta: string; icon: "hand-left-outline" | "stats-chart-outline"; route: string }
+  {
+    title: TranslationKey;
+    body: TranslationKey;
+    cta: TranslationKey;
+    icon: "hand-left-outline" | "stats-chart-outline";
+    route: string;
+  }
 > = {
   HELP: {
-    title: "Community help",
-    body: "Requests and offers from people in your community.",
-    cta: "Ask for help",
+    title: "home.helpIntroTitle",
+    body: "home.helpIntroBody",
+    cta: "home.askForHelp",
     icon: "hand-left-outline",
     route: "/(app)/posts/create?categoryCode=HELP",
   },
   POLL: {
-    title: "Polls",
-    body: "Vote on what your community is deciding.",
-    cta: "Create a poll",
+    title: "home.pollIntroTitle",
+    body: "home.pollIntroBody",
+    cta: "home.createPoll",
     icon: "stats-chart-outline",
     route: "/(app)/posts/create?categoryCode=POLL",
   },
@@ -535,9 +541,9 @@ export default function HomeFeedScreen() {
             <Ionicons name={intro.icon} size={20} color={theme.brand} />
           </View>
           <View style={styles.filterCopy}>
-            <ThemedText style={styles.filterTitle}>{intro.title}</ThemedText>
+            <ThemedText style={styles.filterTitle}>{t(intro.title)}</ThemedText>
             <ThemedText style={styles.filterBody} themeColor="textSecondary">
-              {intro.body}
+              {t(intro.body)}
             </ThemedText>
           </View>
           <Pressable
@@ -548,10 +554,10 @@ export default function HomeFeedScreen() {
               pressed && styles.pressed,
             ]}
             accessibilityRole="button"
-            accessibilityLabel={intro.cta}
+            accessibilityLabel={t(intro.cta)}
           >
             <Ionicons name="add" size={16} color={theme.textOnBrand} />
-            <ThemedText style={styles.filterCtaText}>{intro.cta}</ThemedText>
+            <ThemedText style={styles.filterCtaText}>{t(intro.cta)}</ThemedText>
           </Pressable>
         </View>
       ) : null}

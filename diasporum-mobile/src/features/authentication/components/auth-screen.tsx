@@ -17,6 +17,7 @@ import Animated, {
 
 import { ThemedText } from '@/components/themed-text';
 import { GlobePalette } from '@/constants/colors';
+import { t, tParts } from '@/core/i18n';
 import { BackButton } from '@/features/globe/components/back-button';
 import { globeTextStyles } from '@/features/globe/components/globe-controls';
 import { GlobeScreen } from '@/features/globe/components/globe-screen';
@@ -140,7 +141,7 @@ export function ErrorBanner({ message, onDismiss }: { message: string; onDismiss
     <Pressable
       onPress={onDismiss}
       accessibilityRole="alert"
-      accessibilityHint={onDismiss ? 'Tap to dismiss' : undefined}
+      accessibilityHint={onDismiss ? t('auth.tapToDismiss') : undefined}
       style={[styles.banner, { backgroundColor: theme.errorSurface }]}>
       <Ionicons name="alert-circle" size={18} color={theme.error} />
       <ThemedText style={[styles.bannerText, { color: theme.error }]}>{message}</ThemedText>
@@ -174,8 +175,10 @@ export function AuthFooterLink({
 export function LegalNote() {
   return (
     <GlobeText style={styles.legal}>
-      By continuing you agree to our <GlobeText style={styles.legalName}>Terms of Service</GlobeText> and{' '}
-      <GlobeText style={styles.legalName}>Privacy Policy</GlobeText>.
+      {tParts('auth.legal', {
+        terms: <GlobeText key="terms" style={styles.legalName}>{t('auth.terms')}</GlobeText>,
+        privacy: <GlobeText key="privacy" style={styles.legalName}>{t('auth.privacy')}</GlobeText>,
+      })}
     </GlobeText>
   );
 }

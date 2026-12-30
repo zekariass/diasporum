@@ -18,6 +18,7 @@ import { ApiError } from '@/core/api/api-error';
 import { AuthError } from '@/core/auth/auth-errors';
 import { authResponseToTokens } from '@/core/auth/auth-types';
 import * as authService from '@/core/auth/auth-service';
+import { t } from '@/core/i18n';
 
 export interface FlowState {
   isLoading: boolean;
@@ -30,12 +31,12 @@ function toMessage(e: unknown): string {
   if (AuthError.isAuthError(e)) return e.userMessage;
   if (ApiError.isApiError(e)) {
     if (e.code === 'UNAUTHENTICATED' || e.httpStatus === 401)
-      return 'Incorrect email or password.';
-    if (e.httpStatus === 409) return 'An account with this email already exists.';
-    if (e.isForbidden) return 'This account is restricted.';
+      return t('auth.incorrectCredentials');
+    if (e.httpStatus === 409) return t('auth.emailTaken');
+    if (e.isForbidden) return t('auth.accountRestricted');
     return e.userMessage;
   }
-  return 'Something went wrong. Please try again.';
+  return t('common.somethingWentWrong');
 }
 
 export function useAuthFlow() {

@@ -16,6 +16,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { useTheme } from "@/hooks/use-theme";
 
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
@@ -63,8 +64,8 @@ export function OptionSheet({
   options,
   onClose,
   searchable,
-  searchPlaceholder = "Search…",
-  emptyLabel = "Nothing found.",
+  searchPlaceholder = t("common.searchEllipsis"),
+  emptyLabel = t("common.nothingFound"),
   ...selection
 }: {
   visible: boolean;

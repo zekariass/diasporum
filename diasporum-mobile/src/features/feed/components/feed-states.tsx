@@ -6,6 +6,7 @@ import React from "react";
 import { Animated, Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { useTheme } from "@/hooks/use-theme";
 
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
@@ -20,7 +21,7 @@ export function FeedSkeleton() {
   return (
     <Animated.View
       style={{ opacity: pulse }}
-      accessibilityLabel="Loading feed"
+      accessibilityLabel={t("home.loadingFeed")}
     >
       {[0, 1, 2, 3].map((i) => (
         <View
@@ -70,7 +71,7 @@ export function FeedError({
           color={theme.brand}
         />
       </View>
-      <ThemedText style={styles.emptyTitle}>Couldn&apos;t load the feed</ThemedText>
+      <ThemedText style={styles.emptyTitle}>{t("home.loadFailed")}</ThemedText>
       <ThemedText style={styles.emptyBody} themeColor="textSecondary">
         {message}
       </ThemedText>
@@ -78,10 +79,10 @@ export function FeedError({
         onPress={onRetry}
         style={[styles.emptyBtn, { backgroundColor: theme.brand }]}
         accessibilityRole="button"
-        accessibilityLabel="Retry loading the feed"
+        accessibilityLabel={t("home.retryFeed")}
       >
         <ThemedText style={[styles.emptyBtnText, { color: StaticColors.white }]}>
-          Try again
+          {t("common.retry")}
         </ThemedText>
       </Pressable>
     </View>
@@ -121,12 +122,12 @@ export function FeedEmpty({
           />
         </View>
         <ThemedText style={styles.emptyTitle}>
-          {help ? "No help posts yet" : "No polls yet"}
+          {help ? t("home.noHelpPosts") : t("home.noPolls")}
         </ThemedText>
         <ThemedText style={styles.emptyBody} themeColor="textSecondary">
           {help
-            ? "Ask your community for a hand, or offer yours."
-            : "Ask your community a question and let them vote."}
+            ? t("home.helpEmptyBody")
+            : t("home.pollEmptyBody")}
         </ThemedText>
         {onCreateKind ? (
           <Pressable
@@ -135,7 +136,7 @@ export function FeedEmpty({
             accessibilityRole="button"
           >
             <ThemedText style={[styles.emptyBtnText, { color: theme.textOnBrand }]}>
-              {help ? "Ask for help" : "Create a poll"}
+              {help ? t("home.askForHelp") : t("home.createPoll")}
             </ThemedText>
           </Pressable>
         ) : null}
@@ -148,9 +149,9 @@ export function FeedEmpty({
         <View style={[styles.emptyIcon, { backgroundColor: theme.brandSubtle }]}>
           <Ionicons name="people-outline" size={28} color={theme.brand} />
         </View>
-        <ThemedText style={styles.emptyTitle}>No posts from people you follow</ThemedText>
+        <ThemedText style={styles.emptyTitle}>{t("home.noFollowingPosts")}</ThemedText>
         <ThemedText style={styles.emptyBody} themeColor="textSecondary">
-          Follow people in your community and their posts will appear here.
+          {t("home.followingEmptyBody")}
         </ThemedText>
         <Pressable
           onPress={onFindPeople}
@@ -158,7 +159,7 @@ export function FeedEmpty({
           accessibilityRole="button"
         >
           <ThemedText style={[styles.emptyBtnText, { color: theme.textOnBrand }]}>
-            Find people
+            {t("home.findPeople")}
           </ThemedText>
         </Pressable>
       </View>
@@ -172,12 +173,12 @@ export function FeedEmpty({
         <Ionicons name="chatbubbles-outline" size={28} color={theme.brand} />
       </View>
       <ThemedText style={styles.emptyTitle}>
-        {filtered ? "Nothing in this category yet" : "No posts yet"}
+        {filtered ? t("home.noCategoryPosts") : t("home.noPosts")}
       </ThemedText>
       <ThemedText style={styles.emptyBody} themeColor="textSecondary">
         {filtered
-          ? "No community posts match this filter yet."
-          : "Be the first to share with your community."}
+          ? t("home.noFilterPosts")
+          : t("home.beFirst")}
       </ThemedText>
       <Pressable
         onPress={filtered ? onClear : onCreate}
@@ -185,7 +186,7 @@ export function FeedEmpty({
         accessibilityRole="button"
       >
         <ThemedText style={[styles.emptyBtnText, { color: theme.textOnBrand }]}>
-          {filtered ? "Show all posts" : "Create a post"}
+          {filtered ? t("home.showAllPosts") : t("home.createPost")}
         </ThemedText>
       </Pressable>
     </View>

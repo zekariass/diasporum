@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
 
@@ -36,7 +37,7 @@ export function BillingShell({ title, children, backFallback }: BillingShellProp
         <Pressable
           onPress={goBack}
           accessibilityRole="button"
-          accessibilityLabel="Go back"
+          accessibilityLabel={t("common.back")}
           hitSlop={12}
         >
           <Ionicons name="chevron-back" size={26} color={theme.text} />

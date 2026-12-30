@@ -3,6 +3,7 @@ import { Pressable, StyleSheet } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { GlobePalette } from '@/constants/colors';
+import { t } from '@/core/i18n';
 
 /** Back chevron in the header of a globe screen. */
 export function BackButton({ onPress }: { onPress: () => void }) {
@@ -12,7 +13,7 @@ export function BackButton({ onPress }: { onPress: () => void }) {
       hitSlop={8}
       style={({ pressed }) => [styles.back, pressed && styles.pressed]}
       accessibilityRole="button"
-      accessibilityLabel="Go back">
+      accessibilityLabel={t('common.back')}>
       <Svg width={24} height={24} viewBox="0 0 24 24">
         <Path
           d="M15 5l-7 7 7 7"

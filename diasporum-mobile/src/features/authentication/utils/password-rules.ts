@@ -4,6 +4,8 @@
  * client-side strength floor shown as a live checklist.
  */
 
+import { t } from '@/core/i18n';
+
 export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 128;
 
@@ -17,11 +19,11 @@ export function passwordRules(password: string): PasswordRule[] {
   return [
     {
       key: 'length',
-      label: `Minimum ${PASSWORD_MIN} characters`,
+      label: t('auth.passwordMinLength', { count: PASSWORD_MIN }),
       met: password.length >= PASSWORD_MIN && password.length <= PASSWORD_MAX,
     },
-    { key: 'letter', label: 'A letter', met: /\p{L}/u.test(password) },
-    { key: 'number', label: 'A number', met: /\d/.test(password) },
+    { key: 'letter', label: t('auth.passwordLetter'), met: /\p{L}/u.test(password) },
+    { key: 'number', label: t('auth.passwordNumber'), met: /\d/.test(password) },
   ];
 }
 

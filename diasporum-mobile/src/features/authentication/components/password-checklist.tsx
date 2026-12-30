@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { ThemedText } from '@/components/themed-text';
+import { t } from '@/core/i18n';
 import { useTheme } from '@/hooks/use-theme';
 import { passwordRules } from '@/features/authentication/utils/password-rules';
 
@@ -20,7 +21,7 @@ export function PasswordChecklist({ password, showUnmet }: { password: string; s
             key={rule.key}
             style={styles.item}
             accessible
-            accessibilityLabel={`${rule.label}: ${rule.met ? 'met' : 'not met'}`}>
+            accessibilityLabel={t(rule.met ? 'auth.ruleMet' : 'auth.ruleNotMet', { rule: rule.label })}>
             <Ionicons
               name={rule.met ? 'checkmark' : 'ellipse-outline'}
               size={14}

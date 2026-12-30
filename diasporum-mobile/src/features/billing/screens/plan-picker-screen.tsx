@@ -3,6 +3,7 @@ import { ActivityIndicator, View } from "react-native";
 import { useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { ErrorState } from "@/shared/components/error-state";
 import { BillingShell } from "../components/billing-shell";
 import { PlanCard, optionKey } from "../components/plan-card";
@@ -39,7 +40,7 @@ export default function PlanPickerScreen() {
       });
       setSelected(pre);
     } catch (e) {
-      setError(friendlyBillingMessage(e, "We couldn't load subscription plans."));
+      setError(friendlyBillingMessage(e, t("premium.plansLoadFailed")));
     } finally {
       setLoading(false);
     }
@@ -82,16 +83,16 @@ export default function PlanPickerScreen() {
   };
 
   return (
-    <BillingShell title="Choose a plan" backFallback="/(app)/billing">
+    <BillingShell title={t("premium.choosePlan")} backFallback="/(app)/billing">
       {loading ? (
-        <ActivityIndicator accessibilityLabel="Loading plans" />
+        <ActivityIndicator accessibilityLabel={t("premium.loadingPlans")} />
       ) : error ? (
         <View style={{ minHeight: 280 }}>
           <ErrorState message={error} onRetry={load} />
         </View>
       ) : plans.length === 0 ? (
         <ThemedText themeColor="textSecondary">
-          No subscription plans are available for your country right now.
+          {t("premium.noPlans")}
         </ThemedText>
       ) : (
         <>
