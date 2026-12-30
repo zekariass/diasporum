@@ -35,9 +35,13 @@ public class BillingPurchaseRepository {
             + "provider_key,provider_payment_id,status,amount,currency_code"
             + " FROM billing_payments";
 
-    private static final String PROOF_SELECT = "SELECT id,payment_id,submitted_by_user_id,"
-            + "proof_reference,media_object_id,notes,status,verified_by_user_id,verified_at,"
-            + "rejection_reason,created_at FROM billing_payment_proofs";
+    /** Proofs with what is being paid for, so staff can match a transfer to its order. */
+    private static final String PROOF_SELECT = "SELECT pf.id,pf.payment_id,pf.submitted_by_user_id,"
+            + "pf.proof_reference,pf.media_object_id,pf.notes,pf.status,pf.verified_by_user_id,"
+            + "pf.verified_at,pf.rejection_reason,pf.created_at,bo.purpose,bo.purpose_reference_id,"
+            + "bp.amount,bp.currency_code,bp.provider_key FROM billing_payment_proofs pf"
+            + " LEFT JOIN billing_payments bp ON bp.id=pf.payment_id"
+            + " LEFT JOIN billing_orders bo ON bo.id=bp.order_id";
 
     /** Statuses the entitlement resolver treats as granting a plan. */
     private static final String LIVE_STATUSES = "('TRIALING','ACTIVE','PAST_DUE','PAUSED')";
@@ -223,12 +227,12 @@ public class BillingPurchaseRepository {
     }
 
     public Optional<PaymentProofView> proof(UUID proofId) {
-        return jdbc.query(PROOF_SELECT + " WHERE id=?",
+        return jdbc.query(PROOF_SELECT + " WHERE pf.id=?",
                 BillingPurchaseRepository::proofRow, proofId).stream().findFirst();
     }
 
     public List<PaymentProofView> proofsByStatus(String status, int limit, int offset) {
-        return jdbc.query(PROOF_SELECT + " WHERE status=? ORDER BY created_at LIMIT ? OFFSET ?",
+        return jdbc.query(PROOF_SELECT + " WHERE pf.status=? ORDER BY pf.created_at LIMIT ? OFFSET ?",
                 BillingPurchaseRepository::proofRow, status, limit, offset);
     }
 
@@ -404,7 +408,10 @@ public class BillingPurchaseRepository {
                 rs.getString("proof_reference"), rs.getObject("media_object_id", UUID.class),
                 rs.getString("notes"), rs.getString("status"),
                 rs.getObject("verified_by_user_id", UUID.class), instant(rs, "verified_at"),
-                rs.getString("rejection_reason"), instant(rs, "created_at"));
+                rs.getString("rejection_reason"), instant(rs, "created_at"),
+                rs.getString("purpose"), rs.getObject("purpose_reference_id", UUID.class),
+                rs.getBigDecimal("amount"), rs.getString("currency_code") == null ? null
+                        : rs.getString("currency_code").trim(), rs.getString("provider_key"));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

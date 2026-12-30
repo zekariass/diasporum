@@ -33,4 +33,12 @@ public interface ShopMarketplaceApi {
     /** A personal user, or a Business Account (businessAccountId non-null). */
     record ConversationEndpoint(UUID userId, UUID businessAccountId) {
     }
+
+    /**
+     * Domain event: a customer's order was paid and placed (published once, synchronously
+     * inside the transaction that finalises the verified payment). {@code productIds} are the
+     * distinct products of the seller orders that went ahead (not cancelled or refunded).
+     */
+    record OrderPaidEvent(UUID orderId, UUID customerUserId, java.util.List<UUID> productIds) {
+    }
 }

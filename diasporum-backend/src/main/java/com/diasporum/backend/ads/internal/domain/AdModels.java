@@ -67,8 +67,13 @@ public final class AdModels {
     public record AssetView(UUID mediaId, String role, int displayOrder, String url) {
     }
 
+    /**
+     * One daily metrics row. {@code conversions} are click-through conversions attributed to
+     * this creative/placement/community on the day they happened (campaign timezone); see
+     * {@code AdConversionService} for the definition. Never says who converted.
+     */
     public record MetricRow(LocalDate date, UUID creativeId, String placementCode, UUID communityId,
-            long impressions, long clicks, long invalidClicks, long costMinor) {
+            long impressions, long clicks, long invalidClicks, long costMinor, long conversions) {
     }
 
     public record PlacementView(String code, String name, String surface, String format) {
@@ -91,6 +96,49 @@ public final class AdModels {
 
     public record CreativeRow(UUID id, UUID campaignId, String creativeType, String format,
             String status, String headline, UUID feedPostId) {
+    }
+
+    // ------------------------------------------------------------------ self-serve funding
+
+    /**
+     * How the advertiser can fund a campaign in the app. {@code fundable} is false with a
+     * machine {@code reason} when they cannot (campaign state, already funded, no payment
+     * method for the currency in their billing country). A FLAT campaign must be paid in full
+     * ({@code minAmountMinor == maxAmountMinor}); a prepaid budget accepts any amount up to
+     * what the budget limit still needs.
+     */
+    public record FundingView(UUID campaignId, String status, String chargeModel, String currencyCode,
+            long fundedMinor, long amountDueMinor, long minAmountMinor, long maxAmountMinor, boolean fundable,
+            String reason, List<FundingMethodView> methods) {
+    }
+
+    public record FundingMethodView(String providerKey, String displayName, List<String> methods,
+            boolean requiresManualVerification) {
+    }
+
+    /** Advertiser deposit request; the price is never client-supplied, only the amount to add. */
+    public record DepositRequest(Long amountMinor, String providerKey, String method, String payerPhone,
+            String idempotencyKey) {
+    }
+
+    /**
+     * What the app must do next to complete a deposit: open {@code details.paymentUrl}
+     * (REQUIRES_ACTION), follow transfer {@code instructions} and submit a proof (PENDING), or
+     * nothing (SUCCEEDED). {@code paymentId} drives the billing confirm/proof endpoints.
+     */
+    public record DepositCheckoutView(UUID depositId, UUID paymentId, UUID campaignId, long amountMinor,
+            String currencyCode, String providerKey, String status, String instructions,
+            Map<String, Object> details) {
+    }
+
+    /**
+     * One of the caller's in-app deposits. {@code status}: PAID (on the ledger),
+     * AWAITING_PAYMENT, AWAITING_VERIFICATION (transfer proof under review), PROOF_REJECTED
+     * (resubmit), or FAILED.
+     */
+    public record DepositView(UUID depositId, UUID paymentId, UUID campaignId, String campaignName,
+            long amountMinor, String currencyCode, String providerKey, boolean requiresManualVerification,
+            String status, String rejectionReason, Instant createdAt, Instant paidAt) {
     }
 
     // ------------------------------------------------------------------ rate cards

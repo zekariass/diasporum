@@ -46,12 +46,18 @@ public class AdsJobs {
         });
     }
 
-    /** Frequency/click counters are only needed for the current window (max 7 days). */
+    /**
+     * Frequency/click counters are only needed for the current window (max 7 days). Click
+     * attributions live as long as the 7-day conversion window; conversion rows (hashed, used to
+     * count each viewer once) go once their campaign can no longer convert.
+     */
     @Scheduled(fixedDelayString = "${diasporum.ads.jobs.counter-purge-interval:PT1H}")
     public void purgeCounters() {
         tx.executeWithoutResult(s -> {
             repository.purgeCounters();
             repository.purgeServes();
+            repository.purgeClickAttributions();
+            repository.purgeConversionEvents();
         });
     }
 }

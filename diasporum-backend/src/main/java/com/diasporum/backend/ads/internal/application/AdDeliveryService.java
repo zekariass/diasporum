@@ -173,6 +173,11 @@ public class AdDeliveryService implements AdsApi {
             billable = serve.impressionCounted() && counter[0] == 1 && counter[1] > 0;
             if (!billable) invalidClicks = 1;
             repository.markServeClick(serve.id());
+            if (billable) {
+                // Only valid clicks can lead to a click-through conversion (AdConversionService).
+                repository.recordClickForAttribution(c.id(), serve.creativeId(), placement.get().id(),
+                        viewer.get().community().id(), viewerId);
+            }
         } else {
             int cap = c.frequencyCapCount() == null ? DEFAULT_COUNTED_IMPRESSIONS_PER_DAY : c.frequencyCapCount();
             if (!repository.countImpression(c.id(), viewerId, c.frequencyCapWindowHours(), cap)) {
