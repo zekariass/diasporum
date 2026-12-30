@@ -39,6 +39,11 @@ export const en = {
   },
   feed: {
     caughtUp: "You're all caught up",
+    caughtUpBody: "Everything below was already here on your last visit.",
+    endOfFeed: "That's everything for now",
+    newPostsOne: "1 new post",
+    newPostsMany: "{count} new posts",
+    newPostsHint: "Shows the newest posts at the top",
     pullToRetry: "{message} Pull to retry.",
     from: "From {name}",
     couldNotClosePoll: "Couldn't close poll",
