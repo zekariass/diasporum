@@ -6,49 +6,46 @@
  * POST /me/onboarding/complete. A pair with no community picks some to read.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
+import Svg, { Path } from 'react-native-svg';
 
-import { ThemedText } from '@/components/themed-text';
-import { useTheme } from '@/hooks/use-theme';
-import { PrimaryButton } from '@/shared/components/primary-button';
-import { authStyles } from '@/features/authentication/components/auth-screen';
-import { StatusIllustration } from '@/features/authentication/components/status-illustration';
+import { GlobePalette } from '@/constants/colors';
+import { ApiError } from '@/core/api/api-error';
+import { useSession } from '@/core/session/session-provider';
+import { createCommunityApi } from '@/features/communities/services/community-api';
+import type { CommunityPreviewResponse } from '@/features/communities/types/community-types';
+import {
+  GlobeButton,
+  GlobeCheck,
+  GlobeNote,
+  globeTextStyles,
+} from '@/features/globe/components/globe-controls';
+import { GlobeBlock, GlobeScreen } from '@/features/globe/components/globe-screen';
+import { GlobeText } from '@/features/globe/components/globe-text';
+import { Rise, useGlobeTransition } from '@/features/globe/components/motion';
+import { useGlobeFrame } from '@/features/globe/hooks/use-globe-frame';
+import { communityLayout, countriesLayout, screenLayout } from '@/features/globe/layout';
+import { countryPoint, type GlobeScene } from '@/features/globe/scenes';
+import { NoCommunityYet } from '@/features/onboarding/components/no-community-yet';
 import { OnboardingTopBar } from '@/features/onboarding/components/onboarding-top-bar';
 import { OtherCommunitiesSheet } from '@/features/onboarding/components/other-communities-sheet';
-import { NoCommunityYet } from '@/features/onboarding/components/no-community-yet';
+import { useCountriesById } from '@/features/onboarding/hooks/use-countries-by-id';
+import { splitCommunityName } from '@/features/onboarding/utils/community-name';
 import { toggleChoice } from '@/features/onboarding/utils/starting-communities';
-import { StepHeading } from '@/features/onboarding/components/onboarding-ui';
-import { communityArtwork } from '@/features/onboarding/utils/community-artwork';
-import { createCommunityApi } from '@/features/communities/services/community-api';
-import type { CommunityPreviewResponse, CountryView } from '@/features/communities/types/community-types';
-import { useSession } from '@/core/session/session-provider';
-import { ApiError } from '@/core/api/api-error';
-import { BorderRadius, Elevation, Spacing } from '@/shared/theme/spacing';
 
-const HOME_PERKS = ['Posting here is free', 'Read and reply in other communities for free'] as const;
+const HOME_PERKS = ['Posting here is free', 'Read and reply in others for free'] as const;
 
-function CountryName({ country }: { country: CountryView | null | undefined }) {
-  if (!country) return null;
-  return (
-    <View style={styles.country}>
-      {country.flagEmoji ? <ThemedText style={styles.countryText}>{country.flagEmoji}</ThemedText> : null}
-      <ThemedText style={styles.countryText} themeColor="textSecondary" numberOfLines={1}>
-        {country.name}
-      </ThemedText>
-    </View>
-  );
-}
+/** A quick answer should not flash a loading message. */
+const LOADING_DELAY_MS = 500;
 
 export default function CommunityPreviewScreen() {
   const router = useRouter();
-  const theme = useTheme();
-  const { apiClient } = useSession();
+  const { apiClient, session } = useSession();
+  const frame = useGlobeFrame();
+  const transition = useGlobeTransition();
+  const { leave } = transition;
 
   const [preview, setPreview] = useState<CommunityPreviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -81,96 +78,103 @@ export default function CommunityPreviewScreen() {
   useEffect(() => { void load(); }, [load]);
 
   const goBack = () =>
-    router.canGoBack() ? router.back() : router.replace('/(onboarding)/details' as never);
+    leave(() =>
+      router.canGoBack() ? router.back() : router.replace('/(onboarding)/details?step=countries' as never));
 
+  // The preview names both countries; until it answers, use the profile's.
+  const countries = useCountriesById(apiClient);
+  const codeOf = (id: string | null | undefined) => (id ? countries.get(id)?.iso2 : undefined);
+  const fromCode = preview?.originCountry?.iso2 ?? codeOf(session?.profile?.originCountryId);
+  const homeCode = preview?.destinationCountry?.iso2 ?? codeOf(session?.profile?.currentCountryId);
+  const found = !loading && !error && preview !== null;
+  const known = Boolean(fromCode && homeCode);
+
+  const scene = useMemo<GlobeScene | null>(() => {
+    const from = countryPoint(fromCode);
+    const home = countryPoint(homeCode);
+    if (found) return { kind: 'community', from, home };
+    if (noCommunity) return { kind: 'waiting', from, home };
+    // Coming from the countries step the globe already shows both: leave it.
+    return known ? { kind: 'countries', from, home } : null;
+  }, [found, noCommunity, known, fromCode, homeCode]);
+
+  const { bottom } = screenLayout(frame);
   let body: React.ReactNode;
-  if (loading) {
-    body = (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color={theme.brand} />
-        <ThemedText themeColor="textSecondary">Finding your community…</ThemedText>
-      </View>
-    );
-  } else if (noCommunity) {
-    body = <NoCommunityYet onStarted={() => router.replace('/(app)/(tabs)' as never)} onEditDetails={goBack} />;
-  } else if (error || !preview) {
-    body = (
-      <View style={styles.center}>
-        <StatusIllustration icon="compass-outline" tone="error" />
-        <ThemedText style={styles.errorText} themeColor="textSecondary">
-          {error ?? 'Failed to load your community.'}
-        </ThemedText>
-        <PrimaryButton label="Try again" onPress={() => void load()} style={authStyles.cta} />
-        <PrimaryButton label="Edit my details" variant="ghost" onPress={goBack} style={authStyles.cta} />
-      </View>
-    );
-  } else {
+  if (found) {
     const { community, originCountry, destinationCountry } = preview;
+    const [people, place] = splitCommunityName(community.name);
     body = (
       <>
-        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-          <StepHeading title="Meet your community" />
-
-          <View
-            style={[styles.card, { backgroundColor: theme.canvas, borderColor: theme.border }]}
-            accessible
-            accessibilityLabel={`${community.name}. Your home community.`}>
-            <View style={styles.cardImage}>
-              <Image
-                source={communityArtwork(destinationCountry?.iso2)}
-                style={StyleSheet.absoluteFill}
-                contentFit="cover"
-                contentPosition={{ top: '55%', left: '50%' }}
-              />
-              <View style={[styles.badge, { backgroundColor: theme.canvas }]}>
-                <Ionicons name="home" size={12} color={theme.brand} />
-                <ThemedText style={[styles.badgeText, { color: theme.brand }]}>Your home</ThemedText>
-              </View>
-            </View>
-            <View style={styles.cardBody}>
-              <ThemedText style={styles.communityName}>{community.name}</ThemedText>
-              <View style={styles.countries}>
-                <CountryName country={originCountry} />
-                <Ionicons name="arrow-forward" size={14} color={theme.textSecondary} />
-                <CountryName country={destinationCountry} />
-              </View>
-              <View style={[styles.rule, { backgroundColor: theme.border }]} />
-              {HOME_PERKS.map((perk) => (
-                <View key={perk} style={styles.perk}>
-                  <Ionicons name="checkmark-circle" size={20} color={theme.brand} />
-                  <ThemedText style={styles.perkText}>{perk}</ThemedText>
-                </View>
-              ))}
-            </View>
+        <GlobeBlock top={communityLayout(frame).contentTop}>
+          <Rise delay={1000}>
+            <GlobeText style={styles.eyebrow}>Your home community</GlobeText>
+          </Rise>
+          <View style={styles.name} accessible accessibilityRole="header" accessibilityLabel={community.name}>
+            <Rise delay={1100}>
+              <GlobeText style={styles.nameText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.4}>
+                {people}
+              </GlobeText>
+            </Rise>
+            {place ? (
+              <Rise delay={1200}>
+                <GlobeText style={styles.nameText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.4}>
+                  {place}
+                </GlobeText>
+              </Rise>
+            ) : null}
           </View>
+          <Rise delay={1400} style={styles.perks}>
+            {HOME_PERKS.map((perk) => (
+              <View key={perk} style={styles.perk}>
+                <GlobeCheck />
+                <GlobeText style={styles.perkText}>{perk}</GlobeText>
+              </View>
+            ))}
+          </Rise>
+          <Rise delay={1500}>
+            <Pressable
+              onPress={() => setOthersOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel={
+                extras.length > 0
+                  ? `Add other communities, ${extras.length} added`
+                  : 'Add other communities'
+              }
+              style={({ pressed }) => [styles.others, pressed && styles.pressed]}>
+              <GlobeText style={styles.othersText}>
+                {extras.length > 0 ? `Other communities (${extras.length} added)` : 'Add other communities'}
+              </GlobeText>
+              <Svg width={20} height={20} viewBox="0 0 24 24">
+                <Path
+                  d="M12 5v14M5 12h14"
+                  fill="none"
+                  stroke={GlobePalette.white}
+                  strokeWidth={2.4}
+                  strokeLinecap="round"
+                />
+              </Svg>
+            </Pressable>
+          </Rise>
+        </GlobeBlock>
 
-          <PrimaryButton
-            label={extras.length > 0 ? `Other communities (${extras.length} added)` : '+ Add other communities'}
-            variant="ghost"
-            onPress={() => setOthersOpen(true)}
-            style={authStyles.cta}
-          />
-        </ScrollView>
-
-        <View style={styles.footer}>
-          <PrimaryButton
-            label="Join community"
-            onPress={() =>
-              router.push({
-                pathname: '/(onboarding)/complete',
-                params: {
-                  ...(destinationCountry?.iso2 ? { dest: destinationCountry.iso2 } : {}),
-                  ...(originCountry?.flagEmoji ? { from: originCountry.flagEmoji } : {}),
-                  ...(destinationCountry?.flagEmoji ? { to: destinationCountry.flagEmoji } : {}),
-                  ...(extras.length > 0 ? { also: extras.join(',') } : {}),
-                },
-              } as never)}
-            style={authStyles.cta}
-          />
-          <ThemedText style={styles.note} themeColor="textTertiary">
-            Posting in other communities needs Premium.
-          </ThemedText>
-        </View>
+        <GlobeBlock bottom={bottom}>
+          <Rise delay={1600}>
+            <GlobeButton
+              label="Join community"
+              onPress={() =>
+                leave(() =>
+                  router.push({
+                    pathname: '/(onboarding)/complete',
+                    params: {
+                      ...(originCountry?.iso2 ? { from: originCountry.iso2 } : {}),
+                      ...(destinationCountry?.iso2 ? { to: destinationCountry.iso2 } : {}),
+                      ...(extras.length > 0 ? { also: extras.join(',') } : {}),
+                    },
+                  } as never))}
+            />
+            <GlobeNote>Posting in other communities needs Premium.</GlobeNote>
+          </Rise>
+        </GlobeBlock>
 
         <OtherCommunitiesSheet
           visible={othersOpen}
@@ -181,76 +185,71 @@ export default function CommunityPreviewScreen() {
         />
       </>
     );
+  } else if (noCommunity) {
+    body = <NoCommunityYet onStarted={() => router.replace('/(app)/(tabs)' as never)} onEditDetails={goBack} />;
+  } else if (loading) {
+    body = (
+      <GlobeBlock top={countriesLayout(frame).contentTop}>
+        <Rise delay={LOADING_DELAY_MS}>
+          <View accessible accessibilityRole="progressbar" accessibilityLabel="Finding your community…">
+            <GlobeText style={styles.status}>Finding your community…</GlobeText>
+          </View>
+        </Rise>
+      </GlobeBlock>
+    );
+  } else {
+    body = (
+      <>
+        <GlobeBlock top={countriesLayout(frame).contentTop}>
+          <Rise>
+            <GlobeText style={[globeTextStyles.title, globeTextStyles.centred]} accessibilityRole="header">
+              We couldn’t load it
+            </GlobeText>
+            <GlobeText style={styles.status} accessibilityRole="alert">
+              {error ?? 'Failed to load your community.'}
+            </GlobeText>
+          </Rise>
+        </GlobeBlock>
+        <GlobeBlock bottom={bottom}>
+          <Rise delay={100} style={styles.actions}>
+            <GlobeButton label="Try again" onPress={() => void load()} />
+            <GlobeButton label="Change my countries" variant="plain" onPress={goBack} />
+          </Rise>
+        </GlobeBlock>
+      </>
+    );
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.canvas }]}>
-      <StatusBar style="auto" />
-      <SafeAreaView style={styles.flex}>
-        <OnboardingTopBar step={2} onBack={goBack} />
-        {body}
-      </SafeAreaView>
-    </View>
+    <GlobeScreen scene={scene} transition={transition}>
+      <OnboardingTopBar step={2} onBack={goBack} />
+      {body}
+    </GlobeScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  flex: { flex: 1 },
-  center: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.three,
-    paddingHorizontal: Spacing.four,
-  },
-  errorText: { fontSize: 15, lineHeight: 22, textAlign: 'center' },
-  scroll: {
-    flexGrow: 1,
-    paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.three,
-    paddingBottom: Spacing.three,
-    gap: Spacing.four - 4,
-    width: '100%',
-    maxWidth: 480,
-    alignSelf: 'center',
-  },
-  card: { borderWidth: 1, borderRadius: BorderRadius.xl, ...Elevation[2] },
-  cardImage: {
-    height: 200,
-    overflow: 'hidden',
-    borderTopLeftRadius: BorderRadius.xl,
-    borderTopRightRadius: BorderRadius.xl,
-  },
-  badge: {
-    position: 'absolute',
-    top: Spacing.three - 4,
-    left: Spacing.three - 4,
+  eyebrow: { fontSize: 16, lineHeight: 22, fontWeight: '500', color: GlobePalette.light },
+  // iOS sets large type a little high in a tight line.
+  name: { marginTop: 2, top: Platform.OS === 'ios' ? 3 : 0 },
+  nameText: { fontSize: 50, lineHeight: 52, fontWeight: '700', letterSpacing: -1.9 },
+  perks: { marginTop: 16, gap: 6 },
+  perk: { flexDirection: 'row', gap: 10 },
+  perkText: { flex: 1, fontSize: 15, lineHeight: 22 },
+  others: {
+    marginTop: 14,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 1.5,
+    borderColor: GlobePalette.border,
+    backgroundColor: GlobePalette.body,
+    paddingHorizontal: 18,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: Spacing.three - 4,
-    paddingVertical: 6,
-    borderRadius: BorderRadius.full,
+    justifyContent: 'space-between',
   },
-  badgeText: { fontSize: 13, lineHeight: 18, fontWeight: '700' },
-  cardBody: { padding: Spacing.three + 4, gap: Spacing.two + 2 },
-  communityName: { fontSize: 22, lineHeight: 28, fontWeight: '800', letterSpacing: -0.3 },
-  countries: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.two },
-  country: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
-  countryText: { fontSize: 14, lineHeight: 20, flexShrink: 1 },
-  rule: { height: StyleSheet.hairlineWidth, marginVertical: Spacing.one },
-  perk: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two + 2 },
-  perkText: { flex: 1, fontSize: 15, lineHeight: 22 },
-  footer: {
-    paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.two,
-    paddingBottom: Spacing.three,
-    gap: Spacing.two,
-    alignItems: 'center',
-    width: '100%',
-    maxWidth: 480,
-    alignSelf: 'center',
-  },
-  note: { fontSize: 12, lineHeight: 16, textAlign: 'center' },
+  othersText: { fontSize: 15, lineHeight: 22, fontWeight: '600' },
+  pressed: { opacity: 0.7 },
+  status: { marginTop: 8, fontSize: 16, lineHeight: 24, textAlign: 'center', color: GlobePalette.softText },
+  actions: { gap: 8 },
 });

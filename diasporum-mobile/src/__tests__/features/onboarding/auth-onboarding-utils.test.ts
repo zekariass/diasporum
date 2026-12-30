@@ -11,7 +11,8 @@ import {
   suggestUsername,
   usernameSuggestions,
 } from "@/features/onboarding/utils/username-suggestions";
-import { communityArtwork } from "@/features/onboarding/utils/community-artwork";
+import { quickCountries, shortCountryName } from "@/features/onboarding/utils/quick-countries";
+import { splitCommunityName } from "@/features/onboarding/utils/community-name";
 import {
   filterCountries,
   groupCountriesByLetter,
@@ -46,10 +47,10 @@ describe("isValidEmail", () => {
 
 describe("suggestUsername", () => {
   it.each([
-    ["Abel Tesfaye", "abel_tesfaye"],
-    ["  Zoë  Ñúñez ", "zoe_nunez"],
-    ["Mary-Jane O'Neil", "mary_jane_o_neil"],
-    ["A very long display name indeed", "a_very_long_display"],
+    ["Abel Tesfaye", "abeltesfaye"],
+    ["  Zoë  Ñúñez ", "zoenunez"],
+    ["Mary-Jane O'Neil", "maryjaneoneil"],
+    ["A very long display name indeed", "averylongdisplayname"],
     ["Al", ""],
     ["አበበ", ""],
   ])("%s → %s", (name, expected) => {
@@ -92,8 +93,8 @@ describe("country search helpers", () => {
 
 describe("usernameSuggestions", () => {
   it.each([
-    ["Abel Tesfaye", ["abel_tesfaye", "abeltesfaye", "abel_t"]],
-    ["Mary-Jane O'Neil", ["mary_jane_o_neil", "maryjaneoneil", "mary_n"]],
+    ["Abel Tesfaye", ["abeltesfaye", "abel_tesfaye", "abelt"]],
+    ["Mary-Jane O'Neil", ["maryjaneoneil", "mary_neil", "maryn"]],
     ["Zoë", ["zoe"]],
     ["Al", []],
     ["አበበ", []],
@@ -104,10 +105,40 @@ describe("usernameSuggestions", () => {
   });
 });
 
-describe("communityArtwork", () => {
-  it("uses the UK scene only for UK communities", () => {
-    expect(communityArtwork("GB")).toBe(communityArtwork("gb"));
-    expect(communityArtwork("GB")).not.toBe(communityArtwork("US"));
-    expect(communityArtwork(null)).toBe(communityArtwork("US"));
+describe("quickCountries", () => {
+  const country = (iso2: string, name: string) => ({
+    id: iso2.toLowerCase(), name, demonym: null, iso2, iso3: `${iso2}X`, flagEmoji: null, active: true,
   });
+  const ALL = [
+    country("AE", "United Arab Emirates"), country("BR", "Brazil"), country("CA", "Canada"),
+    country("DE", "Germany"), country("ER", "Eritrea"), country("ET", "Ethiopia"),
+    country("GB", "United Kingdom"), country("IN", "India"), country("NG", "Nigeria"),
+  ];
+  const ids = (list: { id: string }[]) => list.map((c) => c.id);
+
+  it("offers four tiles per question", () => {
+    expect(ids(quickCountries(ALL, "origin", null))).toEqual(["et", "ng", "in", "br"]);
+    expect(ids(quickCountries(ALL, "current", "ca"))).toEqual(["gb", "ca", "de", "ae"]);
+  });
+
+  it("gives the last tile to a country picked from the full list", () => {
+    expect(ids(quickCountries(ALL, "origin", "er"))).toEqual(["et", "ng", "in", "er"]);
+  });
+
+  it("skips countries the server does not offer", () => {
+    expect(ids(quickCountries(ALL.slice(0, 3), "origin", null))).toEqual(["br"]);
+    expect(quickCountries([], "origin", null)).toEqual([]);
+  });
+
+  it("shortens names that do not fit a tile", () => {
+    expect(ALL.filter((c) => ["GB", "AE", "CA"].includes(c.iso2)).map(shortCountryName)).toEqual(["UAE", "Canada", "UK"]);
+  });
+});
+
+describe("splitCommunityName", () => {
+  it.each([
+    ["Ethiopians in UK", ["Ethiopians", "in UK"]],
+    ["Ethiopians in the United Kingdom", ["Ethiopians", "in the United Kingdom"]],
+    ["Global Habesha", ["Global Habesha", null]],
+  ])("%s", (name, expected) => expect(splitCommunityName(name)).toEqual(expected));
 });

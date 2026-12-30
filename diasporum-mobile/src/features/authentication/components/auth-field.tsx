@@ -1,28 +1,17 @@
-/**
- * Auth / onboarding text field — label above the box, focus ring in the brand
- * colour, optional password visibility toggle. On the auth backdrop the box is
- * a raised tile with a thicker focus ring; elsewhere it is filled.
- */
+/** Email and password fields: the globe field with an error line and a show-password button. */
 
-import React, { forwardRef, useCallback, useRef, useState } from 'react';
-import {
-  Pressable,
-  StyleSheet,
-  TextInput,
-  View,
-  type TextInputProps,
-} from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, StyleSheet, View, type TextInputProps } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
-import { ThemedText } from '@/components/themed-text';
-import { useTheme } from '@/hooks/use-theme';
-import { useOnAuthBackdrop } from '@/features/authentication/components/auth-screen';
-import { BorderRadius, Spacing } from '@/shared/theme/spacing';
+import { GlobePalette } from '@/constants/colors';
+import { GlobeField, type GlobeFieldHandle } from '@/features/globe/components/globe-controls';
+import { GlobeText } from '@/features/globe/components/globe-text';
 
-/** Imperative handle of the underlying TextInput (focus/blur). */
-export type AuthFieldHandle = React.ComponentRef<typeof TextInput>;
+export type AuthFieldHandle = GlobeFieldHandle;
 
-export interface AuthFieldProps extends Omit<TextInputProps, 'placeholder'> {
+export interface AuthFieldProps extends Omit<TextInputProps, 'placeholder' | 'style'> {
+  ref?: React.Ref<AuthFieldHandle>;
   /** Shown above the field and used as the accessibility label. */
   label: string;
   error?: string | null;
@@ -30,102 +19,46 @@ export interface AuthFieldProps extends Omit<TextInputProps, 'placeholder'> {
   password?: boolean;
 }
 
-export const AuthField = forwardRef<AuthFieldHandle, AuthFieldProps>(function AuthField(
-  { label, error, hint, password = false, style, onFocus, onBlur, ...props },
-  ref,
-) {
-  const theme = useTheme();
-  const [focused, setFocused] = useState(false);
+export function AuthField({ label, error, hint, password = false, ...props }: AuthFieldProps) {
   const [visible, setVisible] = useState(false);
-  const raised = useOnAuthBackdrop();
-  const borderColor = error ? theme.error : focused ? theme.brand : theme.border;
-  const ring = raised && (focused || Boolean(error));
-
-  // The bordered row is larger than the TextInput's own touch area (icon,
-  // padding, vertical centering). Tapping anywhere in it should focus the
-  // input — and calling focus() also re-shows the IME when Android has the
-  // field focused but the keyboard suppressed.
-  const innerRef = useRef<AuthFieldHandle>(null);
-  const setRefs = useCallback(
-    (node: AuthFieldHandle | null) => {
-      innerRef.current = node;
-      if (typeof ref === 'function') ref(node);
-      else if (ref) ref.current = node;
-    },
-    [ref],
-  );
+  const secret = password ? { autoCapitalize: 'none' as const, autoCorrect: false } : null;
 
   return (
-    <View style={styles.container}>
-      <ThemedText
-        style={styles.label}
-        themeColor="textSecondary"
-        accessibilityElementsHidden
-        importantForAccessibility="no">
-        {label}
-      </ThemedText>
-      <Pressable
-        onPress={() => innerRef.current?.focus()}
-        style={[
-          styles.field,
-          { borderColor, backgroundColor: raised ? theme.surfaceRaised : theme.surface },
-          ring && styles.ring,
-        ]}>
-        <TextInput
-          ref={setRefs}
-          {...props}
-          accessibilityLabel={label}
-          secureTextEntry={password && !visible}
-          autoCapitalize={password ? 'none' : props.autoCapitalize}
-          autoCorrect={password ? false : props.autoCorrect}
-          onFocus={(e) => { setFocused(true); onFocus?.(e); }}
-          onBlur={(e) => { setFocused(false); onBlur?.(e); }}
-          style={[styles.input, { color: theme.text }, style]}
-        />
-        {password ? (
-          <Pressable
-            onPress={() => setVisible((v) => !v)}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel={visible ? 'Hide password' : 'Show password'}>
-            <Ionicons
-              name={visible ? 'eye-outline' : 'eye-off-outline'}
-              size={20}
-              color={theme.textSecondary}
-            />
-          </Pressable>
-        ) : null}
-      </Pressable>
+    <View>
+      <GlobeField
+        {...props}
+        {...secret}
+        label={label}
+        invalid={Boolean(error)}
+        secureTextEntry={password && !visible}
+        accessory={
+          password ? (
+            <Pressable
+              onPress={() => setVisible((v) => !v)}
+              style={styles.eye}
+              accessibilityRole="button"
+              accessibilityLabel={visible ? 'Hide password' : 'Show password'}>
+              <Ionicons
+                name={visible ? 'eye-outline' : 'eye-off-outline'}
+                size={20}
+                color={GlobePalette.mutedText}
+              />
+            </Pressable>
+          ) : null
+        }
+      />
       {error ? (
-        <ThemedText
-          style={[styles.message, { color: theme.error }]}
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite">
+        <GlobeText style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
           {error}
-        </ThemedText>
-      ) : typeof hint === 'string' ? (
-        <ThemedText style={styles.message} themeColor="textSecondary">{hint}</ThemedText>
-      ) : (
-        hint ?? null
-      )}
+        </GlobeText>
+      ) : null}
+      {hint ? <View style={styles.hint}>{hint}</View> : null}
     </View>
   );
-});
+}
 
 const styles = StyleSheet.create({
-  container: { gap: 6 },
-  label: { fontSize: 13, fontWeight: '600', lineHeight: 18 },
-  field: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two + 4,
-    minHeight: 52,
-    borderWidth: 1,
-    borderRadius: BorderRadius.md,
-    paddingHorizontal: Spacing.three,
-  },
-  // Thicker border, padding trimmed to match so the text does not shift.
-  ring: { borderWidth: 1.5, paddingHorizontal: Spacing.three - 0.5 },
-  input: { flex: 1, fontSize: 15, paddingVertical: Spacing.three - 2 },
-  message: { fontSize: 12, lineHeight: 16, marginLeft: 2 },
+  eye: { width: 48, height: 54, alignItems: 'center', justifyContent: 'center' },
+  error: { marginTop: 6, fontSize: 13, lineHeight: 18, color: GlobePalette.danger },
+  hint: { marginTop: 8 },
 });

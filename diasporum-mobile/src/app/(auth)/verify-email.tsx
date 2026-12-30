@@ -4,19 +4,19 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 
-import { ThemedText } from '@/components/themed-text';
-import { useTheme } from '@/hooks/use-theme';
-import { PrimaryButton } from '@/shared/components/primary-button';
 import {
   AuthHeading,
   AuthScreen,
-  authStyles,
   ErrorBanner,
 } from '@/features/authentication/components/auth-screen';
 import { StatusIllustration } from '@/features/authentication/components/status-illustration';
+import { GlobePalette } from '@/constants/colors';
+import { GlobeButton } from '@/features/globe/components/globe-controls';
+import { GlobeText } from '@/features/globe/components/globe-text';
+import { useGlobeTransition } from '@/features/globe/components/motion';
 import { createAuthApi } from '@/features/authentication/services/auth-api';
 import { createApiClient } from '@/core/api/api-client';
 import { useAuth } from '@/core/auth/auth-provider';
@@ -25,8 +25,8 @@ import { ApiError } from '@/core/api/api-error';
 const RESEND_COOLDOWN_S = 60;
 
 export default function VerifyEmailScreen() {
-  const theme = useTheme();
   const auth = useAuth();
+  const transition = useGlobeTransition();
   const { email, token } = useLocalSearchParams<{ email?: string; token?: string }>();
   const api = React.useMemo(() => createAuthApi(createApiClient({ authContext: auth })), [auth]);
 
@@ -80,16 +80,13 @@ export default function VerifyEmailScreen() {
     }
   };
 
-  const toLogin = () => router.replace('/(auth)/login' as never);
+  const toLogin = () => transition.leave(() => router.replace('/(auth)/login' as never));
 
   if (verifying) {
     return (
-      <AuthScreen>
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={theme.brand} />
-          <ThemedText style={styles.centerText} themeColor="textSecondary">
-            Confirming your verification link…
-          </ThemedText>
+      <AuthScreen transition={transition}>
+        <View accessible accessibilityRole="progressbar" accessibilityLabel="Confirming your verification link…">
+          <GlobeText style={styles.waiting}>Confirming your verification link…</GlobeText>
         </View>
       </AuthScreen>
     );
@@ -97,16 +94,16 @@ export default function VerifyEmailScreen() {
 
   if (verified) {
     return (
-      <AuthScreen>
+      <AuthScreen transition={transition}>
         <StatusIllustration icon="checkmark" tone="success" />
         <AuthHeading centered title="Email verified" subtitle="Your email is confirmed. You can log in now." />
-        <PrimaryButton label="Continue to log in" onPress={toLogin} style={authStyles.cta} />
+        <GlobeButton label="Continue to log in" onPress={toLogin} />
       </AuthScreen>
     );
   }
 
   return (
-    <AuthScreen onBack={toLogin}>
+    <AuthScreen transition={transition} onBack={toLogin}>
       <StatusIllustration icon="paper-plane-outline" tone={verifyError && token ? 'error' : 'brand'} />
       <AuthHeading
         centered
@@ -115,20 +112,17 @@ export default function VerifyEmailScreen() {
       />
       {verifyError ? <ErrorBanner message={verifyError} /> : null}
       {resent ? (
-        <ThemedText style={[styles.resent, { color: theme.success }]}>
-          Verification email resent.
-        </ThemedText>
+        <GlobeText style={styles.resent} accessibilityLiveRegion="polite">Verification email resent.</GlobeText>
       ) : null}
-      <View style={styles.actions}>
-        <PrimaryButton label="I’ve verified — log in" onPress={toLogin} style={authStyles.cta} />
+      <View>
+        <GlobeButton label="I’ve verified — log in" onPress={toLogin} />
         {email ? (
-          <PrimaryButton
+          <GlobeButton
             label={cooldown > 0 ? `Resend email in ${cooldown}s` : 'Resend email'}
             onPress={() => void resend()}
             loading={sending}
-            disabled={cooldown > 0 || sending}
-            variant="ghost"
-            style={authStyles.cta}
+            disabled={cooldown > 0}
+            variant="plain"
           />
         ) : null}
       </View>
@@ -137,8 +131,6 @@ export default function VerifyEmailScreen() {
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, paddingVertical: 64 },
-  centerText: { fontSize: 15, textAlign: 'center' },
-  resent: { fontSize: 14, fontWeight: '600', textAlign: 'center' },
-  actions: { marginTop: 'auto', gap: 8 },
+  waiting: { fontSize: 16, lineHeight: 24, textAlign: 'center', color: GlobePalette.softText },
+  resent: { fontSize: 14, lineHeight: 20, fontWeight: '600', textAlign: 'center', color: GlobePalette.success },
 });

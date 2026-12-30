@@ -10,38 +10,44 @@ import {
   Inter_700Bold,
 } from '@expo-google-fonts/inter';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { AlertHost } from '@/shared/components/alert-host';
 import { applyLayoutDirection } from '@/core/i18n';
 import { AuthProvider } from '@/core/auth/auth-provider';
 import { SessionProvider } from '@/core/session/session-provider';
 import { buildNavigationTheme } from '@/core/navigation/navigation-theme';
+import { GlobeStage } from '@/features/globe/globe-stage';
 import { ThemeProvider, useThemePreference } from '@/shared/theme/theme-provider';
 
 SplashScreen.preventAutoHideAsync();
 // English-only for now: keeps an RTL-language phone from mirroring English UI.
 applyLayoutDirection();
 
+/** Screens over the globe let it show through; (app) sets its own background. */
+const OVER_GLOBE = { contentStyle: { backgroundColor: 'transparent' } } as const;
+
 function ThemedNavigation() {
   const { scheme, tokens } = useThemePreference();
   return (
-    <NavigationThemeProvider value={buildNavigationTheme(scheme, tokens)}>
+    <NavigationThemeProvider value={buildNavigationTheme(scheme, tokens, 'transparent')}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <AuthProvider>
         <SessionProvider>
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              animation: 'fade',
-              contentStyle: { backgroundColor: tokens.canvas },
-              headerStyle: { backgroundColor: tokens.surfaceRaised },
-              headerTintColor: tokens.textPrimary,
-            }}
-          />
+          <GlobeStage>
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                animation: 'fade',
+                contentStyle: { backgroundColor: tokens.canvas },
+                headerStyle: { backgroundColor: tokens.surfaceRaised },
+                headerTintColor: tokens.textPrimary,
+              }}>
+              <Stack.Screen name="index" options={OVER_GLOBE} />
+              <Stack.Screen name="(auth)" options={OVER_GLOBE} />
+              <Stack.Screen name="(onboarding)" options={{ ...OVER_GLOBE, animation: 'none' }} />
+            </Stack>
+          </GlobeStage>
           {/* Themed replacement for the native alert dialog (appAlert). */}
           <AlertHost />
-          {/* After the navigator, so its light status bar wins while it is up. */}
-          <AnimatedSplashOverlay />
         </SessionProvider>
       </AuthProvider>
     </NavigationThemeProvider>

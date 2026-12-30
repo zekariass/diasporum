@@ -1,81 +1,113 @@
 /**
- * Shared layout for the unauthenticated screens: keyboard-safe scroll
- * container on the warm surface backdrop, round back button, heading block,
- * inline error banner and the brand tile.
+ * Shared layout for signing up, logging in and the email links: a form at the
+ * foot of the night screen with the globe turning above it. While the keyboard
+ * is up, or on a phone too short for both, the globe waits in the header.
  */
 
-import React, { createContext, useContext } from 'react';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
+import React, { useEffect, useMemo, useState } from 'react';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
+import { GlobePalette } from '@/constants/colors';
+import { BackButton } from '@/features/globe/components/back-button';
+import { globeTextStyles } from '@/features/globe/components/globe-controls';
+import { GlobeScreen } from '@/features/globe/components/globe-screen';
+import { GlobeText } from '@/features/globe/components/globe-text';
+import { Rise, type GlobeTransition } from '@/features/globe/components/motion';
+import { useGlobeFrame } from '@/features/globe/hooks/use-globe-frame';
+import { useKeyboardTop } from '@/features/globe/hooks/use-keyboard-top';
+import { accountLayout, GLOBE_COLUMN, GLOBE_MARGIN, screenLayout } from '@/features/globe/layout';
+import type { GlobeScene } from '@/features/globe/scenes';
 import { useTheme } from '@/hooks/use-theme';
-import { SolidMark } from '@/shared/components/brand-art';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
-import { TextStyles } from '@/shared/theme/text-styles';
 
-/**
- * True inside `AuthScreen`, whose backdrop is the tinted surface: fields and
- * buttons then sit on it as raised (white in light mode) tiles. Elsewhere
- * (welcome, onboarding) they keep their look on the plain canvas.
- */
-const OnAuthBackdrop = createContext(false);
+/** By then a large globe has mostly moved clear of the form. */
+const ROWS_AFTER_MS = 420;
 
-export function useOnAuthBackdrop() {
-  return useContext(OnAuthBackdrop);
+/** The rows follow the globe in, one after another; a row added later comes at once. */
+function Rows({ children }: { children: React.ReactNode }) {
+  const [arrived, setArrived] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setArrived(true), ROWS_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return React.Children.toArray(children).map((child, i) => (
+    <Rise key={(child as React.ReactElement).key ?? i} delay={arrived ? 0 : ROWS_AFTER_MS + i * 60}>
+      {child}
+    </Rise>
+  ));
 }
 
 export function AuthScreen({
   children,
+  transition,
   onBack,
 }: {
   children: React.ReactNode;
+  transition: GlobeTransition;
   onBack?: () => void;
 }) {
-  const theme = useTheme();
+  const frame = useGlobeFrame();
+  const calm = useReducedMotion();
+  const typing = useKeyboardTop() !== null;
+  const { headerTop, headerBottom, bottom } = screenLayout(frame);
+  const [formHeight, setFormHeight] = useState<number | null>(null);
+  const measured = formHeight !== null;
+  const { gap } = accountLayout(frame, formHeight ?? 0, typing);
+
+  // The form moves together with the globe when the keyboard or an error comes in.
+  const space = useSharedValue(0);
+  const [placed, setPlaced] = useState(false);
+  useEffect(() => {
+    if (!measured) return;
+    if (placed) {
+      space.set(withTiming(gap, { duration: calm ? 0 : 320, easing: Easing.inOut(Easing.cubic) }));
+    } else {
+      space.set(gap);
+      // The first position is not an arrival: set it, then animate from there.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPlaced(true);
+    }
+  }, [measured, placed, gap, calm, space]);
+  const spacer = useAnimatedStyle(() => ({ height: space.get() }));
+
+  const scene = useMemo<GlobeScene | null>(
+    () => (formHeight === null ? null : { kind: 'account', formHeight, typing }),
+    [formHeight, typing],
+  );
+
   return (
-    <View style={[styles.root, { backgroundColor: theme.surface }]}>
-      <StatusBar style="auto" />
-      <SafeAreaView style={styles.flex}>
-        <KeyboardAvoidingView
-          style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <ScrollView
-            contentContainerStyle={styles.scroll}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}>
-            <View style={styles.header}>
-              {onBack ? (
-                <Pressable
-                  onPress={onBack}
-                  hitSlop={4}
-                  style={({ pressed }) => [
-                    styles.back,
-                    { backgroundColor: theme.surfaceRaised },
-                    pressed && styles.pressed,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Go back">
-                  <Ionicons name="chevron-back" size={22} color={theme.textPrimary} />
-                </Pressable>
-              ) : null}
-            </View>
-            <OnAuthBackdrop value>
-              <View style={styles.body}>{children}</View>
-            </OnAuthBackdrop>
-          </ScrollView>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    </View>
+    <GlobeScreen scene={scene} transition={transition}>
+      <KeyboardAvoidingView
+        style={[styles.fill, { paddingTop: headerBottom }]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView
+          contentInsetAdjustmentBehavior="never"
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[styles.scroll, { paddingBottom: typing ? Spacing.two : bottom }]}>
+          <Animated.View style={spacer} />
+          <View
+            style={styles.form}
+            onLayout={(event) => setFormHeight(Math.round(event.nativeEvent.layout.height))}>
+            <Rows>{children}</Rows>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+      {onBack ? (
+        <View style={[styles.back, { top: headerTop + 2 }]}>
+          <BackButton onPress={onBack} />
+        </View>
+      ) : null}
+    </GlobeScreen>
   );
 }
 
@@ -89,14 +121,14 @@ export function AuthHeading({
   centered?: boolean;
 }) {
   return (
-    <View style={styles.heading}>
-      <ThemedText style={[TextStyles.largeTitle, centered && styles.centered]} accessibilityRole="header">
+    <View>
+      <GlobeText
+        style={[globeTextStyles.title, centered && globeTextStyles.centred]}
+        accessibilityRole="header">
         {title}
-      </ThemedText>
+      </GlobeText>
       {subtitle ? (
-        <ThemedText style={[styles.subtitle, centered && styles.centered]} themeColor="textSecondary">
-          {subtitle}
-        </ThemedText>
+        <GlobeText style={[styles.subtitle, centered && globeTextStyles.centred]}>{subtitle}</GlobeText>
       ) : null}
     </View>
   );
@@ -116,20 +148,7 @@ export function ErrorBanner({ message, onDismiss }: { message: string; onDismiss
   );
 }
 
-/** The app mark on a rounded brand tile (log in heading). Decorative. */
-export function BrandTile() {
-  const theme = useTheme();
-  return (
-    <View
-      style={[styles.tile, { backgroundColor: theme.brand }]}
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants">
-      <SolidMark height={28} color={theme.textOnBrand} />
-    </View>
-  );
-}
-
-/** "Prompt? Action" footer line with a tappable brand-coloured action. */
+/** "Prompt? Action" line with the action in bold. */
 export function AuthFooterLink({
   prompt,
   action,
@@ -139,59 +158,34 @@ export function AuthFooterLink({
   action: string;
   onPress: () => void;
 }) {
-  const theme = useTheme();
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="link"
       accessibilityLabel={`${prompt} ${action}`}
-      style={styles.footerLink}>
-      <ThemedText style={styles.footerText} themeColor="textSecondary">
-        {prompt}{' '}
-        <ThemedText style={[styles.footerText, styles.footerAction, { color: theme.brand }]}>
-          {action}
-        </ThemedText>
-      </ThemedText>
+      style={({ pressed }) => [styles.footerLink, pressed && styles.pressed]}>
+      <GlobeText style={styles.footerText}>
+        {prompt} <GlobeText style={styles.footerAction}>{action}</GlobeText>
+      </GlobeText>
     </Pressable>
   );
 }
 
-export const authStyles = StyleSheet.create({
-  /** Full-width pill CTA used across auth + onboarding. */
-  cta: { borderRadius: BorderRadius.full, minHeight: 52, alignSelf: 'stretch' },
-  form: { gap: Spacing.three - 2 },
-});
+export function LegalNote() {
+  return (
+    <GlobeText style={styles.legal}>
+      By continuing you agree to our <GlobeText style={styles.legalName}>Terms of Service</GlobeText> and{' '}
+      <GlobeText style={styles.legalName}>Privacy Policy</GlobeText>.
+    </GlobeText>
+  );
+}
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  flex: { flex: 1 },
-  scroll: {
-    flexGrow: 1,
-    paddingHorizontal: Spacing.four,
-    paddingBottom: Spacing.seven,
-  },
-  header: { minHeight: 60, justifyContent: 'flex-end' },
-  back: {
-    alignSelf: 'flex-start',
-    marginLeft: -Spacing.two,
-    width: 44,
-    height: 44,
-    borderRadius: BorderRadius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pressed: { opacity: 0.7 },
-  body: {
-    flex: 1,
-    gap: Spacing.four,
-    paddingTop: Spacing.five,
-    width: '100%',
-    maxWidth: 440,
-    alignSelf: 'center',
-  },
-  heading: { gap: Spacing.two },
-  centered: { textAlign: 'center' },
-  subtitle: { fontSize: 15, lineHeight: 22 },
+  fill: { flex: 1 },
+  scroll: { flexGrow: 1, paddingHorizontal: GLOBE_MARGIN, alignItems: 'center' },
+  form: { width: '100%', maxWidth: GLOBE_COLUMN, gap: 16 },
+  back: { position: 'absolute', left: 14 },
+  subtitle: { marginTop: 8, fontSize: 15, lineHeight: 22, color: GlobePalette.mutedText },
   banner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -200,14 +194,10 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.md,
   },
   bannerText: { flex: 1, fontSize: 13, lineHeight: 18, fontWeight: '500' },
-  tile: {
-    width: 56,
-    height: 56,
-    borderRadius: BorderRadius.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  footerLink: { alignSelf: 'center', marginTop: 'auto', paddingVertical: Spacing.two },
-  footerText: { fontSize: 14, lineHeight: 20, textAlign: 'center' },
-  footerAction: { fontWeight: '700' },
+  footerLink: { height: 44, justifyContent: 'center' },
+  pressed: { opacity: 0.6 },
+  footerText: { fontSize: 15, lineHeight: 22, textAlign: 'center', color: GlobePalette.mutedText },
+  footerAction: { fontSize: 15, lineHeight: 22, fontWeight: '600' },
+  legal: { fontSize: 12, lineHeight: 16, textAlign: 'center', color: GlobePalette.mutedText },
+  legalName: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
 });

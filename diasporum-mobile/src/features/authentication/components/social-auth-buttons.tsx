@@ -1,18 +1,17 @@
 /**
- * "Continue with Apple / Google" buttons and the "or continue with" divider.
+ * "Continue with Apple / Google" buttons and the "or" divider.
  * Apple is only offered where native Sign in with Apple is available (iOS).
  */
 
-import { AccentColors } from '@/constants/theme';
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
 
-import { ThemedText } from '@/components/themed-text';
-import { useTheme } from '@/hooks/use-theme';
-import { useOnAuthBackdrop } from '@/features/authentication/components/auth-screen';
-import { BorderRadius, Spacing } from '@/shared/theme/spacing';
+import { GlobePalette } from '@/constants/colors';
+import { AccentColors } from '@/constants/theme';
+import { GlobeOutlineButton } from '@/features/globe/components/globe-controls';
+import { GlobeText } from '@/features/globe/components/globe-text';
 
 function GoogleGlyph({ size }: { size: number }) {
   return (
@@ -25,101 +24,58 @@ function GoogleGlyph({ size }: { size: number }) {
   );
 }
 
-function SocialButton({
-  provider,
-  compact,
-  disabled,
-  onPress,
-}: {
-  provider: 'apple' | 'google';
-  /** Shares a row, so shows the provider name alone. */
-  compact: boolean;
-  disabled?: boolean;
-  onPress: () => void;
-}) {
-  const theme = useTheme();
-  const raised = useOnAuthBackdrop();
-  const name = provider === 'apple' ? 'Apple' : 'Google';
-  const label = `Continue with ${name}`;
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled: Boolean(disabled) }}
-      style={({ pressed }) => [
-        styles.button,
-        compact ? styles.compact : styles.full,
-        { borderColor: theme.border, backgroundColor: raised ? theme.surfaceRaised : theme.canvas },
-        pressed && { backgroundColor: raised ? theme.selected : theme.backgroundElement },
-        disabled && styles.disabled,
-      ]}>
-      {provider === 'apple' ? (
-        <Ionicons name="logo-apple" size={18} color={theme.text} />
-      ) : (
-        <GoogleGlyph size={18} />
-      )}
-      <ThemedText numberOfLines={1} style={styles.label}>
-        {compact ? name : label}
-      </ThemedText>
-    </Pressable>
-  );
-}
-
+/** Apple and Google side by side; Google alone spells out what it does. */
 export function SocialAuthButtons({
   appleAvailable,
   onApple,
   onGoogle,
   disabled,
-  compact = false,
 }: {
   appleAvailable: boolean;
   onApple: () => void;
   onGoogle: () => void;
   disabled?: boolean;
-  /** Side by side; a lone button (no Apple) keeps its full wording. */
-  compact?: boolean;
 }) {
-  const shared = compact && appleAvailable;
   return (
-    <View style={shared ? styles.row : styles.column}>
+    <View style={styles.row}>
       {appleAvailable ? (
-        <SocialButton provider="apple" compact={shared} disabled={disabled} onPress={onApple} />
+        <View style={styles.provider}>
+          <GlobeOutlineButton
+            label="Apple"
+            accessibilityLabel="Continue with Apple"
+            icon={<Ionicons name="logo-apple" size={20} color={GlobePalette.white} />}
+            onPress={onApple}
+            disabled={disabled}
+          />
+        </View>
       ) : null}
-      <SocialButton provider="google" compact={shared} disabled={disabled} onPress={onGoogle} />
+      <View style={styles.provider}>
+        <GlobeOutlineButton
+          label={appleAvailable ? 'Google' : 'Continue with Google'}
+          accessibilityLabel="Continue with Google"
+          icon={<GoogleGlyph size={18} />}
+          onPress={onGoogle}
+          disabled={disabled}
+        />
+      </View>
     </View>
   );
 }
 
 export function OrDivider({ label = 'or' }: { label?: string }) {
-  const theme = useTheme();
   return (
     <View style={styles.dividerRow} accessibilityElementsHidden importantForAccessibility="no">
-      <View style={[styles.line, { backgroundColor: theme.border }]} />
-      <ThemedText style={styles.dividerText} themeColor="textSecondary">{label}</ThemedText>
-      <View style={[styles.line, { backgroundColor: theme.border }]} />
+      <View style={styles.line} />
+      <GlobeText style={styles.dividerText}>{label}</GlobeText>
+      <View style={styles.line} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  column: { gap: Spacing.two + 2 },
-  row: { flexDirection: 'row', gap: Spacing.two },
-  button: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderRadius: BorderRadius.full,
-    minHeight: 52,
-    gap: 10,
-  },
-  full: { paddingHorizontal: Spacing.three },
-  compact: { flex: 1, paddingHorizontal: Spacing.two },
-  disabled: { opacity: 0.55 },
-  label: { fontSize: 15, fontWeight: '600', flexShrink: 1 },
-  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
-  line: { flex: 1, height: StyleSheet.hairlineWidth },
-  dividerText: { fontSize: 13, fontWeight: '500' },
+  row: { flexDirection: 'row', gap: 10 },
+  provider: { flex: 1 },
+  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  line: { flex: 1, height: 1, backgroundColor: GlobePalette.idle },
+  dividerText: { fontSize: 13, lineHeight: 18, color: GlobePalette.mutedText },
 });

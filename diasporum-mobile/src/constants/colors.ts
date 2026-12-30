@@ -235,9 +235,71 @@ export const BrandPalette = {
   violet950: '#2E1065',
   violetDeep: '#2D0B57',
 } as const;
+
+/**
+ * The splash, welcome and onboarding world: a dotted globe on a deep violet
+ * night, the same in light and dark mode.
+ */
+export const GlobePalette = {
+  ground: '#1A0B38',
+  body: '#26124F',
+  rim: '#5A3FA0',
+  land: '#B79CFF',
+  orbit: '#8F78CF',
+  /** Country lights, routes and progress. */
+  light: '#FFD08A',
+  lightClear: 'rgba(255,208,138,0)',
+  white: '#FFFFFF',
+  softText: '#E4DCF7',
+  mutedText: '#C9BFE6',
+  border: '#7F68BF',
+  activeRow: '#3B2270',
+  idle: '#4A3579',
+  idleText: '#D9D0F0',
+  buttonText: '#2E1065',
+  success: '#7EE2A8',
+  danger: '#FF9AA2',
+} as const;
+
 export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
 export type ThemeTokens = { [K in ThemeColor]: string };
 export type ColorScheme = 'light' | 'dark';
+
+/** Theme tokens for everything shown over the globe, so shared components fit in. */
+export const GlobeTokens: ThemeTokens = {
+  ...Colors.dark,
+  canvas: GlobePalette.ground,
+  background: GlobePalette.ground,
+  surface: GlobePalette.body,
+  surfaceRaised: GlobePalette.body,
+  backgroundElement: GlobePalette.body,
+  elevated: GlobePalette.body,
+  selected: GlobePalette.activeRow,
+  backgroundSelected: GlobePalette.activeRow,
+  textPrimary: GlobePalette.white,
+  text: GlobePalette.white,
+  textSecondary: GlobePalette.mutedText,
+  textTertiary: GlobePalette.mutedText,
+  textMuted: GlobePalette.mutedText,
+  textBrand: GlobePalette.white,
+  brand: GlobePalette.white,
+  primary: GlobePalette.white,
+  brandPressed: GlobePalette.softText,
+  primaryPressed: GlobePalette.softText,
+  brandSubtle: GlobePalette.activeRow,
+  primarySurface: GlobePalette.activeRow,
+  textOnBrand: GlobePalette.buttonText,
+  onPrimary: GlobePalette.buttonText,
+  textOnBrandSubtle: GlobePalette.white,
+  borderDefault: GlobePalette.border,
+  border: GlobePalette.border,
+  borderStrong: GlobePalette.border,
+  borderSubtle: GlobePalette.idle,
+  divider: GlobePalette.idle,
+  success: GlobePalette.success,
+  danger: GlobePalette.danger,
+  error: GlobePalette.danger,
+};
 
 /** Shadow ink for Figma elevation tokens (same in both themes). */
 export const ShadowColor = '#14121A';
