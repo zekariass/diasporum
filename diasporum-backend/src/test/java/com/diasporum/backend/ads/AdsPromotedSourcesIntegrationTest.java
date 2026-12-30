@@ -371,7 +371,9 @@ class AdsPromotedSourcesIntegrationTest {
         return id;
     }
 
+    /** Lets the 30-minute cooldown pass first, so callers test eligibility only. */
     private List<AdsApi.AdSlot> serve(UUID viewer, UUID communityId) {
+        jdbc.update("UPDATE ad_serves SET served_at=served_at - interval '31 minutes'");
         return delivery.eligibleAds(viewer, "FEED_NATIVE", communityId, 5);
     }
 
