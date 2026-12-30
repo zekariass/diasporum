@@ -1,0 +1,756 @@
+# Diasporum user manual
+
+Last updated: 30 December 2026
+
+## About this manual
+
+Diasporum is a community app for people living abroad. Each community pairs a home country with the country its members live in, for example “Ethiopians in the UK”. Members share posts, chat, find events, buy and sell, advertise, and meet people, all within the communities they join.
+
+The manual has three parts:
+
+| Part | Sections | For |
+| --- | --- | --- |
+| Using the app | Getting started to Settings, privacy and safety | Members using the iPhone or Android app |
+| Running the platform | Admin console | Platform admins who review ads, moderate content and manage payments |
+| Setting it up | Setup and deployment | Developers and operators who build, configure and release the apps |
+
+The last section collects common problems and their fixes. Some features depend on settings an operator turns on; where that is the case, the section says so.
+
+## Getting started
+
+You need a Diasporum account and one home community. Signing up takes three short steps after you confirm your email.
+
+### Create an account
+
+On the welcome screen, choose **Apple** (iPhone only), **Google**, or **Sign up with email**.
+
+With email:
+
+1. Enter your **Email** and a **Password** of at least 8 characters with a letter and a number.
+2. Tap **Create account**. A **Check your inbox** screen appears.
+3. Open the link in the email. When you see **Email verified**, tap **Continue to log in**.
+
+Already have an account? Tap **Already have an account? Log in**.
+
+### Forgot your password
+
+1. On **Log in**, tap **Forgot password?**, enter your email and tap **Send reset link**.
+2. Open the email link, enter a **New password** twice and tap **Reset password**.
+
+Resetting your password signs you out on all your other devices.
+
+### Set up your profile and community
+
+1. **Your name.** Enter a display name and a **Username**. The app tells you straight away if the username is taken. You can change both later.
+2. **Your countries.** Choose **I live in** (where you live today) and **I’m from** (where your family comes from), then tap **Find my community**.
+3. **Meet your community.** Tap **Join community** to join your home community.
+
+If your community doesn’t exist yet, you can **Start reading** other communities, or tap **Tell me when mine opens**. Until it opens, reading and replying are free and posting needs Premium.
+
+When you see **You’re in!**, tap **Explore my community**, or **Add a photo and bio**.
+
+### How communities work
+
+| Where | Read and reply | Post |
+| --- | --- | --- |
+| Your home community | Free | Free |
+| Other communities you join | Free | Premium |
+
+Your home community follows from your two countries. You can change your home country once every 30 days.
+
+## Home feed and posting
+
+Home shows your community’s posts, events and help requests. The bottom bar has **Home**, **Discover**, **+ Create**, **Inbox** and **Profile**.
+
+### Find your way around Home
+
+- **Top bar:** the community you’re viewing (tap to switch), the local time there, **Search**, and the notifications bell.
+- **Happening now:** events taking place soon; tap **see all** for the full list.
+- **Feed choices:**
+  - **For you:** posts picked for you.
+  - **Following:** posts from people you follow, in every community.
+  - **Latest:** newest first.
+- **Categories:** chips such as **Help** and **Polls** show only those posts. Tap the chip again to clear it.
+- **Community pulse:** a card that suggests members to follow.
+
+To see every community you’ve joined in one feed, tap the community name and choose **All my communities**.
+
+### Write a post
+
+1. Tap **+ Create**, then **Post**.
+2. Under **Post to**, choose where it goes:
+   - your home community (free);
+   - another community you’ve joined;
+   - **Everyone from my origin**;
+   - **Everyone in my country**.
+
+   Posting outside your home community needs Premium.
+3. Pick a **Category**. Choose **Help** to ask for or offer help.
+4. Write your text. The toolbar adds bold, italic, headings, quotes, lists, checklists and links.
+5. Under **Add to your post**, add up to 10 items of up to 25 MB each:
+   - **Photo**
+   - **Video**
+   - **Voice** (up to 5 minutes)
+   - **Audio file**
+   - **Document**
+   - **Poll**
+   - **Button link** (a button under your post)
+   - up to 10 **Hashtags**
+6. Tap publish and confirm **Publish post?**.
+
+### Make a poll
+
+Add a question and 2 to 20 options (250 characters each). Under **More settings** you can:
+
+- choose **Allow multiple answers**;
+- choose **Anonymous voting**;
+- choose an end date, or **No end date**;
+- choose when results show: **Immediately**, **After voting**, or **After poll closes**.
+
+### What you can do with a post
+
+| Action | How |
+| --- | --- |
+| Like, reply, share, save | The buttons under the post |
+| Read it in your language | **Translate post** (language from Settings → Language, or **Choose another language**) |
+| Follow or block the author | **···** → **Follow** or **Block** |
+| Report it | **···** → **Report post**, then pick a reason |
+| Edit, close a poll, mark help resolved, delete | **···** on your own post |
+| Promote it | **Boost post** on your own post (see Advertising) |
+| See posts with a tag | Tap the hashtag |
+
+Tap a post to open it with its replies. You can reply to the post or to any reply, and delete your own replies.
+
+Reasons for reporting: spam, scam or fraud, harassment or bullying, hate speech, sexual content, false information, impersonation, private information, or something else.
+
+### Features that may be turned off
+
+Short videos (Clips) and the **new posts** button, which marks where you left off, are switched off in the current version.
+
+## Communities, people and profiles
+
+You can join as many communities as you like, switch between them in one tap, and follow people in any of them.
+
+### Find and join communities
+
+1. Open **Discover** and type in **Search communities**, or browse **Your communities** and **Suggested for you**.
+2. Open a community. Its tabs are **Posts**, **Events**, **Members** and **About**.
+3. Tap **Join**. Choose **View its feed** to start reading, or **Not now**.
+
+Tap **Invite** on a community page to send friends a link to it.
+
+### Switch, leave or change your home community
+
+- **Switch:** tap the community name on Home, or **Switch community** on Profile.
+- **Leave:** on the community page, open **Community options** → **Leave community** and confirm.
+- **Change your home:** in **Edit profile**, change **From** or **Living in**. Posting in your old home will need Premium, and you can’t change again for 30 days.
+
+Some parts of a community, such as events, the shop, dating or the directory, can be off in that community. Their tile on Discover then looks faded. Opening one shows **isn’t available here**, with **Back to Home** and **Switch community**.
+
+If a community shares neither of your countries, its dating and member list stay closed to you.
+
+### Find people and follow them
+
+- **Discover → People** lists **Members** (with **Suggested for you**), your **Followers** and who you’re **Following**. Search by name, username or bio.
+- On someone’s profile, tap **Follow**, **Message**, or **Block**.
+- **Follows you** means they follow you. **Friends** means you follow each other.
+
+### Your profile
+
+The **Profile** tab shows your posts, replies and shop listings, plus these buttons:
+
+| Button | What it does |
+| --- | --- |
+| **Edit profile** | Change your photo, display name, username, bio, city, countries and date of birth |
+| **Share profile** | Send a link to your profile |
+| **Invite friends** | Send a link that brings friends into your community |
+| **Settings** | Your account, privacy and preferences |
+| **Switch community** | Choose which community you’re viewing |
+
+The subscription card shows your plan, or what Premium adds.
+
+### Links you share
+
+Shared posts, events and invites open in the Diasporum app when it’s installed. Otherwise they open a web page with a button to open the app and store links. These pages never show the post’s content to people outside the app.
+
+## Messages and notifications
+
+Private messages live in **Inbox**. Everything else that happens to you (follows, replies, reactions, tickets) arrives in notifications, and as a push on your phone if you allow it.
+
+### Send and receive messages
+
+1. Open **Inbox** and tap **+** (**New message**), then pick a person. Or tap **Message** on their profile.
+2. Type your message. You can attach a **Photo** or a **Document**.
+
+You see when the other person is typing and whether they’re online.
+
+To find a chat, use **Search conversations**, or filter by **All**, **Unread**, **Social** or **Marketplace** (shop chats). Verified businesses show a badge.
+
+### Message requests
+
+A message from someone you haven’t talked to arrives as a request. Tap **Accept** to reply, or **Decline**. Who can message you at all is set in Settings → Privacy & safety (see Settings, privacy and safety).
+
+### Notifications
+
+Tap the bell on Home.
+
+- Switch between **All** and **Unread**.
+- Tap an item to open what it’s about. **Mark as read** clears one; **Mark all notifications as read** clears them all.
+
+You get notifications for:
+
+- new followers, replies, comments and reactions;
+- messages and message requests;
+- moderation decisions about your content;
+- subscription renewal reminders;
+- ticket purchases (they open your tickets) and event payouts (they open your sales).
+
+### Push notifications
+
+After you sign in, the app asks once whether it may send notifications. If you allow it:
+
+- the same notifications arrive on your phone, and tapping one opens it in the app;
+- signing out stops pushes to that phone.
+
+To turn pushes off later, use your phone’s settings for Diasporum. There are no per-type notification settings in the app yet.
+
+## Events and tickets
+
+Open **Discover → Events** to find meetups, buy tickets or host your own event. The events bar has **Discover**, **Saved**, **Tickets** and **Account**, and the events menu adds **Create event**, **My events**, **My tickets** and **My orders**.
+
+### Find events
+
+- Use **Search events**, or the quick filters **Today**, **Weekend** and **Free**.
+- The filter panel narrows by date, format (**In person** or **Online**), visibility (all events, your communities, or country-wide) and category. Tap **Show events** to apply, or **Clear all**.
+
+### Respond to an event
+
+| You want to | Tap |
+| --- | --- |
+| Say you’ll come | **Going** (or **Join waitlist** when it’s full) |
+| Keep an eye on it | **Interested** |
+| Change your mind | **Can’t go**, or **Leave waitlist** |
+| Put it in your calendar | **Add to calendar** (the app asks for calendar access) |
+| See who’s coming | **View all participants** |
+| Flag a problem | **Report this event** |
+
+### Buy tickets
+
+1. On the event, tap **Get tickets** and choose how many of each type.
+2. Add a **Promo code** if you have one. Check the subtotal, discount, service fee and total, then tap **Continue**.
+3. Pay on the secure payment page. Your tickets are held for a few minutes while you pay; if the hold expires, start again.
+4. Find your tickets under **Tickets** and show the QR code at the door.
+
+Under **Orders** you can **Cancel order** or **Request a refund**, following the organiser’s refund policy.
+
+### Host an event
+
+1. Tap **+ Create → Event** (or **Create event** in the events menu).
+2. Choose **Host as**: yourself or a business you manage.
+3. Fill in the title, description, category, topic, **In person** venue or **Online** link, start and end times, timezone, and an optional capacity.
+4. Choose who it’s for: your community, selected communities, all communities from the same origin, or all communities in the same country. Tick **Show on the Diasporum website** to list it publicly.
+5. Tap **Publish**, or **Save draft**.
+
+On your event you can **Edit**, set up **Tickets**, see **Sales**, **Check in** guests, **Cancel event** or **Delete** it.
+
+### Sell tickets
+
+1. In **Tickets**, turn on **Sell tickets** and choose the currency.
+2. Choose who pays the booking fee: the buyer, or it comes out of your payout.
+3. Set a refund policy.
+4. Add **Ticket types**. Each has a name, whether it’s free, how many are available, a limit per order, sale dates, and an **On sale** switch.
+5. Optionally add **Promo codes**: a percentage or fixed amount, total uses, uses per person, and an expiry date.
+
+Before you can be paid, add a payout account under **Add payout account** (bank or mobile money).
+
+### Sales, refunds and check-in
+
+- **Sales** shows **Overview**, **Orders**, **Refunds** and **Payouts**. **Approve** or **Reject** refund requests, and tap **Request payout** to withdraw your balance.
+- **Check in** scans a ticket’s QR code, or you can type the **Ticket code**. It tells you if a ticket is already checked in, refunded, or for another event. Scans made without a connection are saved and sent later.
+
+Paid tickets need card payments to be set up on the platform. Free tickets always work.
+
+## Shop and marketplace
+
+The shop lets members buy from and sell to each other. Open **Discover → Shop**; its tabs are **Browse**, **Sell**, **Messages** and **Account**.
+
+### Buy something
+
+1. In **Browse**, search products and sellers, then open a product.
+2. Add it to your cart. On the product you can also **Message seller**, **Visit shop** or **Report item**.
+3. In the cart, add a **Promo code** if you have one and tap **Checkout**.
+4. Choose a delivery address (or **Add a new address**) and a payment method, then pay.
+
+Payment methods depend on your country. They can include card, Apple Pay, Google Pay, bank transfer, mobile money, M-Pesa, telebirr, and ArifPay (telebirr, CBE Birr or card).
+
+### Your orders
+
+**Account** holds your **Orders**, **Cart**, **Favourites**, **Saved addresses**, **My returns**, **My cases** and **Your shops**. On an order you can:
+
+| You want to | Tap |
+| --- | --- |
+| Finish paying | **Complete payment** |
+| Cancel before it ships | **Cancel order** |
+| Follow the parcel | **Track shipment** |
+| Say it arrived | **Confirm received** |
+| Send it back | **Request return** |
+| Get help with a problem | **Report a problem** (opens a case) |
+| Rate it | **Review this item** or **Review this shop** |
+| Ask the seller | **Message seller** |
+
+### Start selling
+
+1. Open **Sell**, choose the country you sell from, and tap **Start selling**.
+2. Create your shop as an individual, or tap **Sell as a business instead** to open a business shop.
+3. Follow **Continue setup** and **Finish payout setup** (bank or mobile money), then **Publish shop**.
+
+Your seller dashboard has:
+
+- **Products**
+- **Orders**
+- **Inventory & shipping**
+- **Earnings & payouts**
+- **Shipping & returns**
+- **Discount codes**
+- **Reviews**
+- **Buyer cases**
+- **Shop settings**
+
+### Products and orders
+
+- New products are reviewed before they go live. A product is in one of these states: **Drafts**, **In review**, **Live**, **Paused**, **Rejected**, **Out of stock** or **Archived**.
+- For each order: **Accept** or **Decline**, then **Start processing**, then **Dispatch**. You can buy a label (**Get label rates**, **Print label**) or **Mark shipped (manual)**.
+- Payouts pause while your seller account is under review.
+
+The shop opens country by country. A country’s checkout or seller sign-up can be off until the platform switches it on.
+
+## Businesses and directory
+
+The Business Directory lists local businesses run by and for the community. A business workspace lets a team manage a business’s profiles, messages and billing together.
+
+### Find a business
+
+1. Open **Discover → Business Directory** and search businesses and services, or sort the list.
+2. Open a business. Its tabs are **Overview**, **Locations** and **Photos**.
+3. Tap **Call**, **Directions**, **Website**, **Message** or **Share business**.
+
+Keep favourites under **Saved businesses**. Under **Ratings & Reviews**, tap **Write a review**, then **Publish review**. Use **Report business** if something is wrong.
+
+### Create a business workspace
+
+1. Go to **Settings → Business workspace** and tap **Create Business Account**.
+2. Enter the business name.
+
+The workspace has:
+
+| Area | What it does |
+| --- | --- |
+| Business Profiles | Your directory listings |
+| Inbox | Messages sent to the business |
+| Team | **Invite member** by username, **Change role**, **Make owner** |
+| Billing | Subscription and team seats |
+| Settings | **Close workspace** |
+
+Tap **Return to Personal Diasporum** to go back to your own account.
+
+### List your business in the directory
+
+1. Tap **+ Create → Business profile**.
+2. Fill in the basics, category and contact details.
+3. Choose who can see it: **Just me**, one community, selected communities, or everyone in the country.
+4. Add locations, with opening hours and a map pin.
+
+The profile starts as a draft. **Publish profile** becomes available once it has a category, contact details, a logo and at least one active location.
+
+As the owner you can **Respond publicly** to reviews. A business you manage can also host events, sell in the shop and run ads.
+
+## Dating
+
+Dating is a separate, opt-in space for members aged 18 or over. Your dating profile is apart from your main profile, and your photos stay private until you choose to show them.
+
+### Set up your dating profile
+
+1. Open **Dating** from Discover or your profile.
+2. Enter your date of birth and confirm **I confirm I am 18 or older**.
+3. Choose a nickname, an avatar, your gender and country.
+4. Optionally add a bio, habits, religion, children, height (80–250 cm), what you are looking for, and whether you are open to long distance or to relocating.
+5. Tap **Save and set preferences**.
+6. Set who you want to see: age range, distance, languages, religion and family plans.
+7. Under **Dating communities**, pick which of your joined communities to date within.
+8. Tap **See how you will appear**, check the preview, then tap **Activate my profile**.
+
+### Tabs
+
+| Tab | What it shows |
+| --- | --- |
+| Discover | The deck of profiles to look through |
+| Likes | Likes you received and likes you sent |
+| Matches | People who liked you back |
+| Messages | Chats with your matches |
+| Profile | Your dating profile, photos and settings |
+
+### Use the deck
+
+Each card shows one person. Use the buttons at the bottom:
+
+- **Like**: shows interest; you confirm before it is sent.
+- **Not interested**: hides the person.
+- **Not for now**: skips them for now. Swiping the card up does the same. There is no left or right swipe.
+
+Tap **Show skipped profiles** to bring back people you skipped, or **Show everyone** to widen past your preferences. The card menu has **Block** and **Report**.
+
+### Matches and chat
+
+When two people like each other you see **It’s a Match!** Choose **Open chat**, **View match** or **Keep discovering**. You can **Unmatch** at any time; the chat then closes for both of you.
+
+### Photos and privacy
+
+In a chat, tap **Ask to swap photos**. The other person answers **Swap photos** or **Not now**. After a swap you cannot hide your photos from that person again for a while (24 hours by default).
+
+You can also choose to show your photos to everyone, and whether to show your real name and your city.
+
+### Dating settings
+
+- **Allow discovery**: turn off to stop appearing in other people’s decks.
+- **Pause profile** / **Resume profile**: take a break without losing matches.
+- **Blocked members**: see and unblock people.
+- **Delete dating profile**: removes your dating profile, matches and dating chats. Your main account stays.
+
+The main **Settings** screen also has a **Visible in dating** switch.
+
+## Advertising
+
+Any member or business can pay to show posts, listings or a business to more people. There are two ways: a quick **Boost** for one post, and **Ads Manager** for full campaigns.
+
+Open either from **+ Create → Promote** or **Settings → Advertising**. The first time, read the intro and tap **Get started**.
+
+### Boost a post
+
+1. Pick the post to boost.
+2. Choose an audience: **My community**, all communities from your origin country worldwide, all communities in your country of residence, or **Pick communities**.
+3. Choose a budget and a duration: **3 days**, **1 week** or **2 weeks**.
+4. Check the reach estimate and tap **Boost post**.
+
+The boost is reviewed, usually within a few hours. Then you pay and it goes live. Track it with **View in Ads Manager**.
+
+### Ads Manager
+
+First choose the advertising account: your personal account or one of your businesses.
+
+Creating a campaign takes four steps:
+
+1. **Campaign**: name and goal.
+2. **Budget & pricing**: **Fixed daily**, **Per 1,000 views** or **Per click**, with a daily cap.
+3. **Creative**: an ad made from one of your posts, shop listings or your business.
+4. **Review**: tap **Submit for review**, or **Save draft and exit** to finish later.
+
+Targeting options:
+
+- Communities
+- Origin countries
+- Countries of residence
+- Interests. These reach only people who turned on personalised ads.
+- Schedule, placements and a limit on how often one person sees the ad
+
+On a campaign you can **Pause**, **Resume**, **Edit**, **Add ad**, **Withdraw from review** or **Cancel**. The analytics show impressions, clicks, click-through rate and spend.
+
+### Paying for ads
+
+The **Billing** page is a read-only record of deposits and spend. You cannot top up inside the app yet; an admin records deposits for you. Campaigns spend from that balance.
+
+### What members see
+
+Member ads appear in the feed as posts with a **Sponsored** label. Tap **Why am I seeing this?** to see why, or open **Ad options → Ad preferences** to change what you see.
+
+### Google ads
+
+The admin can switch on Google ads (AdMob) to fill feed slots that no member ad has taken. A Google ad looks like a post with an **Ad** badge and the AdChoices icon, and has no like or comment buttons. Google ads:
+
+- never replace member ads;
+- are never shown to Premium subscribers;
+- are not personalised unless you turned on **Personalised ads**.
+
+On first launch the app may ask for your consent, as Google requires in some regions.
+
+## Subscriptions and billing
+
+Reading, replying, messaging and posting in your home community are always free. **Premium** is for members who want to post more widely.
+
+### What Premium adds
+
+- Post to any community you have joined, not only your home community.
+- Post to several communities at once.
+- A monthly allowance of posts outside your home community.
+- No Google ads in your feed.
+- Manage or cancel at any time.
+
+### Get Premium
+
+1. Go to **Settings → Premium**, tap the Premium card on your profile, or tap **Get Premium** when the app suggests it.
+2. Tap **View plans** and pick a plan with **Choose a plan**. Plans and prices depend on your country.
+3. At checkout, check **Pay with**, **Term** and **Price**, then pay.
+
+If you see **Subscriptions aren’t available in your country yet.**, plans have not been set up for your country.
+
+### Ways to pay
+
+| Method | How it works |
+| --- | --- |
+| App Store / Google Play | Pay with your store account. Renews automatically; cancel in your store settings. |
+| ArifPay | Opens a secure checkout page; you return to the app when done. |
+| Bank transfer | Pay by transfer, upload proof and tap **Submit for verification**. It shows **Pending verification** until an admin approves it. |
+| Prepaid term | Pay for a fixed term. Tap **Renew for another term** before it ends. |
+
+Which methods you see depends on your country and device.
+
+### Manage your subscription
+
+Open **Settings → Premium** to see your plan, when it renews or ends, and to cancel. When Premium ends you keep everything you posted, but you can post outside your home community again only after you renew.
+
+If you change phones, sign in with the same account. Premium is tied to your account, not your device.
+
+## Settings, privacy and safety
+
+Open **Settings** from your profile.
+
+### Appearance
+
+Choose **System**, **Light** or **Dark**.
+
+### Account
+
+- **Home community**: the community you belong to by default and post to for free.
+- **Language**: the language posts are translated into. The app itself is in English.
+- **Privacy & safety**: see below.
+
+### Privacy & safety
+
+| Setting | What it does |
+| --- | --- |
+| Change password | Sets a new password and signs you out on every device |
+| Linked sign-in methods | **Link** or **Unlink** Google and Apple |
+| Active sessions | See where you are signed in and **Revoke** any session |
+| Allow followers | Let people follow you |
+| Message requests | Let people you don’t know send a request first |
+| Direct messages | Who can message you: **Everyone**, **My communities**, **Mutual follows**, **People I’ve dealt with** or **Nobody** |
+| Personalised ads | Off by default. Turn on to let ads use your interests. |
+
+### Subscription, dating and business
+
+- **Premium**: your plan; see Subscriptions and billing.
+- **Visible in dating**: show or hide your dating profile.
+- **Business workspace** and **Advertising**: see Businesses and directory, and Advertising.
+
+### Sign out and delete your account
+
+- **Log out** signs you out on this device.
+- **Log out of all devices** (in the **···** menu) signs you out everywhere.
+- **Delete account** signs you out everywhere and erases your account after 30 days. Signing in again within those 30 days cancels the deletion.
+
+### Block and report
+
+**Block** someone from their post, their profile, or their dating card. They can no longer see your content or contact you.
+
+**Report** content that breaks the rules. You can report:
+
+- posts and polls (choose one of nine reasons);
+- events;
+- shop items;
+- businesses and business reviews;
+- dating members.
+
+Moderators review every report. You get a notification when they decide.
+
+## Admin console
+
+The admin console is a private part of the website where platform admins review ads, moderate reports and run payments. It lives at `https://<site>/<ADMIN_CONSOLE_SLUG>/` and is switched off when that setting is empty.
+
+### Getting access
+
+1. An operator sets `ADMIN_CONSOLE_SLUG` on the website (16–128 letters, digits, `_` or `-`). Treat it like a password: it hides the console’s address.
+2. Your account needs the `PLATFORM_ADMIN` role. There is no screen for granting it yet; an operator adds it in the database:
+
+```sql
+INSERT INTO global_user_roles(user_id, role_key, scope_type)
+VALUES ('<your users.id>', 'PLATFORM_ADMIN', 'GLOBAL');
+```
+
+3. Open `https://<site>/<slug>/login` and sign in with your Diasporum email and password.
+
+To remove access, set `revoked_at = now()` on that row. Without the role you see a no-access page that shows the email you signed in with. Every admin action is checked again by the server, so the hidden address is not the only protection.
+
+### What each section does
+
+| Section | What you can do |
+| --- | --- |
+| Overview | Jump to any section |
+| Ad review | See campaigns waiting for review, open one to check its advertiser, targeting, budget, schedule and ledger, then **Approve** or **Reject** with a reason the advertiser sees. Approved campaigns go live once funded. |
+| Ad review → Google ads in the feed | Turn Google ads on or off for everyone. When on, feed ad slots that members’ campaigns leave empty show a Google ad, never to subscribers. Each change is logged with its time. |
+| Ad pricing | Set rate cards per country (or a global default) for flat daily, per-1,000-views (CPM) and per-click (CPC) pricing. Changes apply to campaigns saved afterwards; a pricing model with no rate is not offered in that country. |
+| Billing | See which features each subscription plan includes (read only) |
+| Moderation | Work through member reports (open, actioned, dismissed). Dismiss, remove the content, mute the member for up to 365 days, or ban them, with a reason. Resolving one report closes all open reports on the same content. |
+| Manual payouts | Pay sellers by bank transfer: reveal payout details (logged), then mark **Paid** with the bank reference, or **Failed** |
+| Payee accounts | Check and verify sellers’ payout accounts |
+| Shop finance | Fix failed transfers, blocked payouts, failed refunds, chargebacks and open disputes; re-queue or release earnings early |
+| Reconciliation | Compare payments, refunds, transfers and payouts with the ledger for a period, and resolve each difference with a note |
+| Shop markets | Per country: turn buyer checkout, seller sign-up, shipping and tax on or off, and set currencies |
+| Provider accounts | Declare which currencies each payment provider account settles in |
+| Payment routes | Choose which provider account collects payments for a market, currency and method, and which pays out sellers |
+| Payment corridors | Allow buyers in one country to buy from sellers in another, after a compliance approval |
+
+Spare bag, Ticketing, Community access, Services and Taxonomy appear as “coming soon”.
+
+### Admin tasks with no screen yet
+
+These work through the server’s admin API only:
+
+- Recording an ad campaign’s deposit or adjustment. With funding mode MANUAL, a campaign cannot go live until a deposit is recorded.
+- Approving or rejecting single ad creatives.
+- Reviewing sellers, shops, products and buyer reviews.
+- Creating and approving payment provider accounts, and the emergency switch that suspends a provider.
+- Ticket payouts and role grants.
+
+## Setup and deployment
+
+Diasporum is three apps in one repository: a Spring Boot server (`diasporum-backend`, Java 21, PostgreSQL with PostGIS), a Next.js website with the admin console (`diasporum-web`), and the Expo mobile app (`diasporum-mobile`). You need Docker, Java 21 and Node.
+
+### Run it on your computer
+
+1. **Database.** Copy `diasporum-backend/.env.example` to `diasporum-backend/.env` and set `DIASPORUM_DB_PASSWORD`. Then run `docker compose --env-file diasporum-backend/.env up -d`. PostGIS listens on `127.0.0.1:5433`. Stop and start it with `stop` and `start`; never run `docker compose down -v`, which deletes all data.
+2. **Server.** Export the variables from `.env` (Spring does not read the file itself), then run `./mvnw spring-boot:run -Dspring-boot.run.profiles=local` in `diasporum-backend`. It starts on port 8080 and creates the database tables on first start. Check `http://localhost:8080/actuator/health`.
+3. **Website.** In `diasporum-web`, copy `.env.example` to `.env.local` and run `npm run dev` (port 3000).
+4. **Mobile app.** In `diasporum-mobile`, copy `.env.example` to `.env`, set `EXPO_PUBLIC_APP_ENV=development` and `EXPO_PUBLIC_API_BASE_URL`, then run `npx expo start`. Use `http://10.0.2.2:8080` on the Android emulator, `http://localhost:8080` on the iOS simulator, and your computer’s network address on a real phone.
+5. **Sample data (optional).** Load `seed_reference_data.sql`, `seed_communities.sql` and `seed_categories.sql` with `psql`. The `local` profile also adds a demo shop with about 12 products.
+
+The `local` profile allows shortcuts: temporary sign-in keys, emails written to the log, automatic approval and funding of ads, and automatic approval of shop items. The server refuses to start with any of these outside `local`.
+
+| Check | Command |
+| --- | --- |
+| Server tests (needs Docker) | `./mvnw verify` |
+| Website | `npx eslint . && npx tsc --noEmit && npm test && npx next build` |
+| Mobile app | `npx expo lint && npx tsc --noEmit && npm test` |
+
+### Server settings
+
+Secrets are marked. Durations use ISO format, for example `PT15M` (15 minutes) or `P30D` (30 days).
+
+| Setting | Secret | Default | What it does |
+| --- | --- | --- | --- |
+| `DIASPORUM_DB_URL`, `_USERNAME`, `_PASSWORD` | Password | local database | Database connection. Outside `local`, set `SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD` instead. |
+| `DIASPORUM_JWT_PRIVATE_KEY`, `_PUBLIC_KEY`, `_ISSUER`, `_AUDIENCE`, `_KID` | Private key | none | Signs sign-in tokens. Make the key with `openssl genrsa -out jwt-private.pem 4096`; change `_KID` when you rotate it. |
+| `DIASPORUM_ACCESS_TOKEN_TTL`, `_REFRESH_TOKEN_TTL`, `_SESSION_TTL` |  | 15 min, 30 days, 90 days | How long a sign-in lasts |
+| `DIASPORUM_REQUIRE_EMAIL_VERIFICATION` |  | true | Members must confirm their email |
+| `DIASPORUM_GOOGLE_CLIENT_IDS`, `DIASPORUM_APPLE_CLIENT_ID` |  | none | Google and Apple sign-in |
+| `DIASPORUM_MAIL_PROVIDER` and `DIASPORUM_SMTP_*` or `DIASPORUM_ZEPTOMAIL_TOKEN` | SMTP password, ZeptoMail token | required | Sends email: `smtp`, `zeptomail`, or `local` (log only) |
+| `DIASPORUM_APP_BASE_URL`, `DIASPORUM_MAIL_FROM` |  |  | Links in verification and password emails, and the sender |
+| `DIASPORUM_CORS_ALLOWED_ORIGINS` |  | none | Websites allowed to call the server from a browser |
+| `DIASPORUM_FORWARD_HEADERS_STRATEGY` |  | none | Set `framework` behind a trusted proxy |
+| `DIASPORUM_RATE_LIMIT_ENABLED` |  | true | Limits requests per person and address |
+| `DIASPORUM_ACCOUNT_DELETION_GRACE_PERIOD` |  | 30 days | Time before a deleted account is erased; signing in cancels it |
+| `R2_ENABLED`, `CLOUDFLARE_R2_*` | Secret access key | off | Photo and video storage on Cloudflare R2; uploads up to 25 MB |
+| `ABLY_ENABLED`, `ABLY_API_KEY` | API key | off | Live updates for chat, typing and presence |
+| `DIASPORUM_MSG_*` |  | 30 new chats an hour, 60 messages a minute | Messaging limits |
+| `DIASPORUM_PUSH_ENABLED`, `EXPO_ACCESS_TOKEN` | Access token | off | Sends push notifications through Expo |
+| `DIASPORUM_TRANSLATION_PROVIDER`, `OPENAI_API_KEY` or `GOOGLE_TRANSLATE_API_KEY` | Keys | `openai` | Post translation: `openai`, `google`, or empty to turn it off |
+| `DIASPORUM_MATCHMAKING_HANDLE_SECRET` | Yes | required | Protects dating profile handles; make it with `openssl rand -base64 32` |
+| `STRIPE_SECRET_KEY`, `STRIPE_TICKETS_WEBHOOK_SECRET` | Yes | none | Paid event tickets. Without them only free tickets work. |
+| `PAYOUT_DATA_ENCRYPTION_KEY` | Yes | none | Encrypts organisers’ and sellers’ payout details; required for payouts |
+| `DIASPORUM_TICKET_ALLOWED_CURRENCIES` |  | GBP, USD, CAD, EUR, AUD | Ticket currencies |
+| `DIASPORUM_SHOP_STRIPE_*`, `DIASPORUM_SHOP_SHIPPO_*` | Yes | none | Shop payments and shipping labels |
+| `DIASPORUM_SHOP_PAYMENT_RETURN_URL`, `_CANCEL_URL` |  | none | Required before buyers can place orders |
+| `DIASPORUM_SHOP_MODERATION_MODE` |  | MANUAL | New sellers, shops and products wait for review |
+| `DIASPORUM_ARIFPAY_*` | API key | none | ArifPay checkout in Ethiopia (ETB), for subscriptions, the shop and tickets |
+| `DIASPORUM_REVENUECAT_API_KEY`, `_WEBHOOK_AUTH` | Yes | none | In-app subscription purchases |
+| `DIASPORUM_ADS_MODERATION_MODE`, `DIASPORUM_ADS_FUNDING_MODE` |  | MANUAL, MANUAL | Ads wait for admin review and a recorded deposit |
+
+The Google ads switch is not a setting: it is the `ADS_NETWORK_FILL` flag, changed in the admin console.
+
+### Website settings
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `API_BASE_URL`, `NEXT_PUBLIC_API_BASE_URL` | `http://localhost:8080/api/v1` | The server’s address |
+| `SITE_URL` | `http://localhost:3000` | The website’s own address |
+| `APP_STORE_URL`, `PLAY_STORE_URL` | none (“Coming soon”) | Store buttons |
+| `APPLE_TEAM_ID`, `ANDROID_SHA256_CERT_FINGERPRINTS` | none | Lets shared links open the app. For Android, list both the upload key and the Play app-signing key. |
+| `ADMIN_CONSOLE_SLUG` | none (console off) | Secret path of the admin console |
+| `ADMOB_PUBLISHER_ID` | none | Serves `/app-ads.txt` for Google ads |
+| `AUTH_COOKIE_SECURE` | on in production | Sign-in cookies only over https |
+
+### Mobile app settings
+
+Everything starting `EXPO_PUBLIC_` is built into the app and visible to anyone, so never put a secret there.
+
+| Setting | When it’s read | What it does |
+| --- | --- | --- |
+| `EXPO_PUBLIC_APP_ENV`, `EXPO_PUBLIC_API_BASE_URL` | App start (required) | Environment and server address |
+| `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID`, `_IOS_CLIENT_ID`, `_WEB_CLIENT_ID`, `EXPO_PUBLIC_APPLE_CLIENT_ID` | App start | Google and Apple sign-in |
+| `EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY` | App start | Paying for tickets by card |
+| `EXPO_PUBLIC_REVENUECAT_APPLE_API_KEY`, `_GOOGLE_API_KEY` | App start | In-app subscriptions |
+| `EXPO_PUBLIC_EXTERNAL_SUBSCRIPTION_CHECKOUT_PLATFORMS` | App start | Where ArifPay subscription checkout is offered; store rules may require `android` or empty |
+| `EXPO_PUBLIC_SITE_URL` | App and build | Share links, and the website the app opens links from |
+| `EXPO_PUBLIC_SENTRY_DSN` | App start | Crash reports |
+| `EXPO_PUBLIC_EAS_PROJECT_ID` | Build | Project for push tokens (usually written by `eas init`) |
+| `EXPO_PUBLIC_ADMOB_NATIVE_UNIT_ANDROID`, `_IOS` | App start | Google ad units; release builds without them show no Google ads |
+| `ADMOB_ANDROID_APP_ID`, `ADMOB_IOS_APP_ID` | Build | AdMob app ids; until set, only test ads |
+| `SENTRY_AUTH_TOKEN` (secret), `SENTRY_ORG`, `SENTRY_PROJECT` | Build | Readable crash reports |
+
+Feature switches in the app’s code (`src/core/config/feature-flags.ts`): `clips` (short videos) and `feedCatchUp` (new-posts pill), both off.
+
+### Turn on each service
+
+1. **Push notifications.** Run `eas init`, add an FCM V1 key (Android) and an APNs key (iOS) with `eas credentials`, then set `DIASPORUM_PUSH_ENABLED=true` on the server.
+2. **Share links that open the app.** Set `EXPO_PUBLIC_SITE_URL` in the app, and `APPLE_TEAM_ID` and `ANDROID_SHA256_CERT_FINGERPRINTS` on the website.
+3. **Crash reports.** Create a Sentry project, set `EXPO_PUBLIC_SENTRY_DSN`, and add the three `SENTRY_*` build settings in EAS.
+4. **Google ads.**
+   1. In AdMob, add both apps and a “Native advanced” ad unit for each.
+   2. Set the AdMob app ids and unit ids in the app.
+   3. Set up the GDPR consent and iOS tracking messages in AdMob’s Privacy & messaging.
+   4. Set `ADMOB_PUBLISHER_ID` on the website.
+   5. Turn the switch on in the admin console.
+5. **Payments.** Tickets: Stripe keys on the server and the publishable key in the app. Shop: Stripe or ArifPay, plus payment routes in the admin console (checkout offers nothing until a route exists). The step-by-step guide is `diasporum-backend/docs/shop-payments/deployment-and-migration.md`. Subscriptions: RevenueCat on both sides.
+6. **Email, storage, live chat and translation.** Set the mail provider, R2, Ably and the translation provider.
+
+### Release the mobile app
+
+- The `ios` and `android` folders are generated; change the apps only through `app.json`, `app.config.ts` and plugins.
+- Expo Go does not run push notifications, Google ads, in-app purchases, Google sign-in or Sentry. Use a development build (`npx expo run:android` or `run:ios`) or an EAS build (`npx eas-cli@latest build`).
+- Changing the AdMob app ids, `EXPO_PUBLIC_SITE_URL` or the Sentry build settings needs a new build.
+- Store checklist: subscriptions sold through in-app purchase; “contains ads” and privacy labels filled in; the website listed as the developer site so `app-ads.txt` is found.
+
+### Known gaps
+
+- There is no `eas.json`, CI pipeline or hosting setup yet; build profiles and hosting are up to you.
+- The `.env.example` files miss some settings listed above, and the mobile one still lists unused `EXPO_PUBLIC_KEYCLOAK_*` values.
+
+## Troubleshooting and FAQ
+
+### For members
+
+**A feature tile looks faded and won’t open.** That feature is turned off in your community. A community admin can turn it on.
+
+**I can’t post to another community.** Posting outside your home community needs Premium. See Subscriptions and billing.
+
+**I don’t get notifications.** Allow notifications for Diasporum in your phone’s settings. Check that you are signed in.
+
+**A shared link opens the website instead of the app.** Update the app. If that doesn’t help, the app links have not been set up yet (see below).
+
+**I can’t see Google ads, or I see them and don’t want them.** Google ads appear only when the admin has turned them on, and never for Premium subscribers.
+
+**I deleted my account by mistake.** Sign in again within 30 days to cancel the deletion.
+
+### For admins and developers
+
+| Problem | Cause and fix |
+| --- | --- |
+| No push notifications | Push needs a development or store build (not Expo Go) and push turned on on the server. |
+| Paid tickets don’t appear | Stripe is not configured on the server. |
+| Shop checkout shows no payment method | No payment routes are set for that country. |
+| Ads never go live | In MANUAL funding mode the advertiser needs a deposit; record one through the admin API. |
+| Google ads don’t show | The switch is off, the viewer is a subscriber, the AdMob unit id is missing, or Google had no ad to fill. |
+| Links open the website, not the app | Set APPLE\_TEAM\_ID and the Android signing fingerprints on the web server, then make a new app build. |
+| Everyone is signed out after a server restart | The local profile uses temporary signing keys. Set fixed keys outside local. |
+| The server won’t start outside local | A dev shortcut is still on, or MAIL\_PROVIDER or the matchmaking secret is missing. |
+| Database not found | The local database name differs (for example diasporum\_dev vs diasporum\_dev\_v10\_12); match the name in your settings. |
+| A physical phone can’t reach the server | Use your computer’s LAN IP address in the API URL, not localhost. |
+| Something works in a build but not in Expo Go | Push, Google ads and some native features need a development build. |
