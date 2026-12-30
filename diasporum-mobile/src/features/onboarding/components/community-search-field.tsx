@@ -2,6 +2,7 @@ import React from "react";
 import { StyleSheet, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
+import { t } from "@/core/i18n";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 
@@ -13,9 +14,9 @@ export function CommunitySearchField({ value, onChange }: { value: string; onCha
       <TextInput
         value={value}
         onChangeText={onChange}
-        placeholder="Search communities"
+        placeholder={t("onboarding.searchCommunities")}
         placeholderTextColor={theme.textSecondary}
-        accessibilityLabel="Search communities"
+        accessibilityLabel={t("onboarding.searchCommunities")}
         style={[styles.input, { color: theme.text }]}
       />
     </View>

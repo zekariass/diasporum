@@ -89,21 +89,38 @@ public final class BillingModels {
             BigDecimal amount, String currencyCode) {
     }
 
-    /** Manual-verification evidence ({@code billing_payment_proofs}). */
+    /**
+     * Manual-verification evidence ({@code billing_payment_proofs}) with what it pays for:
+     * {@code purpose} is the order's purpose (SUBSCRIPTION or a one-time purchase such as
+     * AD_DEPOSIT, whose {@code purposeReferenceId} is the ad campaign), and the amount due.
+     */
     public record PaymentProofView(UUID id, UUID paymentId, UUID submittedByUserId,
             String proofReference, UUID mediaObjectId, String notes, String status,
             UUID verifiedByUserId, Instant verifiedAt, String rejectionReason,
-            Instant createdAt) {
+            Instant createdAt, String purpose, UUID purposeReferenceId, BigDecimal amount,
+            String currencyCode, String providerKey) {
     }
 
     /**
      * Everything a provider needs to start collecting one payment. The order
      * and payment rows already exist in PENDING when this is handed over.
+     * {@code price} is null for a one-time purchase (V106), which carries a
+     * {@code description} for the provider's checkout page instead.
      */
     public record CheckoutCommand(UUID userId, UUID countryId, String countryIso2,
             PriceOption price, String providerKey, String method, UUID orderId,
             UUID paymentId, BigDecimal amount, String currencyCode,
-            Map<String, Object> providerConfig, String payerEmail, String payerPhone) {
+            Map<String, Object> providerConfig, String payerEmail, String payerPhone,
+            String description) {
+
+        /** A subscription term: the provider describes it from {@code price}. */
+        public CheckoutCommand(UUID userId, UUID countryId, String countryIso2,
+                PriceOption price, String providerKey, String method, UUID orderId,
+                UUID paymentId, BigDecimal amount, String currencyCode,
+                Map<String, Object> providerConfig, String payerEmail, String payerPhone) {
+            this(userId, countryId, countryIso2, price, providerKey, method, orderId, paymentId,
+                    amount, currencyCode, providerConfig, payerEmail, payerPhone, null);
+        }
     }
 
     /** One plan/term/provider combination offered to a specific caller. */

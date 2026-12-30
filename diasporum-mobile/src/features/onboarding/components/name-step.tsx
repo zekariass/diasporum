@@ -10,6 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { GlobePalette } from '@/constants/colors';
+import { t } from '@/core/i18n';
 import {
   GlobeButton,
   GlobeField,
@@ -88,7 +89,7 @@ export function NameStep({
         <Animated.View style={title}>
           <Rise delay={100}>
             <GlobeText style={[globeTextStyles.title, globeTextStyles.centred]} accessibilityRole="header">
-              What’s your name?
+              {t('onboarding.nameTitle')}
             </GlobeText>
           </Rise>
         </Animated.View>
@@ -102,8 +103,8 @@ export function NameStep({
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants">
             <Rise delay={250}>
-              <GlobeText style={styles.name} numberOfLines={1}>{name.trim() || 'Your name'}</GlobeText>
-              <GlobeText style={styles.handle} numberOfLines={1}>@{username || 'username'}</GlobeText>
+              <GlobeText style={styles.name} numberOfLines={1}>{name.trim() || t('onboarding.nameLabel')}</GlobeText>
+              <GlobeText style={styles.handle} numberOfLines={1}>@{username || t('onboarding.usernamePlaceholder')}</GlobeText>
             </Rise>
           </Animated.View>
         </GlobeBlock>
@@ -112,7 +113,7 @@ export function NameStep({
           <Rise delay={350}>
             <View onLayout={(e) => onFormHeight(Math.round(e.nativeEvent.layout.height))}>
               <GlobeField
-                label="Your name"
+                label={t('onboarding.nameLabel')}
                 value={name}
                 onChangeText={onName}
                 autoCapitalize="words"
@@ -132,7 +133,7 @@ export function NameStep({
               <View style={styles.second}>
                 <GlobeField
                   ref={usernameField}
-                  label="Username"
+                  label={t('onboarding.usernameLabel')}
                   value={username}
                   onChangeText={onUsername}
                   autoCapitalize="none"
@@ -157,7 +158,7 @@ export function NameStep({
                     key={s}
                     onPress={() => onSuggestion(s)}
                     accessibilityRole="button"
-                    accessibilityLabel={`Use @${s}`}
+                    accessibilityLabel={t('onboarding.useUsername', { username: s })}
                     style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}>
                     <GlobeText style={styles.chipText} numberOfLines={1}>@{s}</GlobeText>
                   </Pressable>
@@ -170,8 +171,8 @@ export function NameStep({
 
       <GlobeBlock bottom={bottom}>
         <Rise delay={450}>
-          <GlobeButton label="Continue" onPress={onContinue} loading={waiting} />
-          <GlobeNote>You can change both later.</GlobeNote>
+          <GlobeButton label={t('common.continue')} onPress={onContinue} loading={waiting} />
+          <GlobeNote>{t('onboarding.changeBothLater')}</GlobeNote>
         </Rise>
       </GlobeBlock>
     </>

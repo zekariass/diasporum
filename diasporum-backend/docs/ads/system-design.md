@@ -136,9 +136,60 @@ A model with no row in a market is simply unavailable there — the editor hides
   It holds an advisory lock and uses the key `ad-spend:{campaign}:{accruedTotal}`, so a retry or a
   second instance never posts twice.
 
-**Funding today:** an admin records a confirmed payment with `POST /api/v1/admin/ads/campaigns/{id}/deposits`.
-The idempotency key is required and is checked against the amount. This matches the manual-payment
-approach used by billing. A card checkout through `BillingApi` is not built yet.
+**Funding.** There are two ways a deposit reaches the ledger:
+
+- *Admin-recorded:* `POST /api/v1/admin/ads/campaigns/{id}/deposits` records a payment confirmed
+  outside Diasporum. The idempotency key is required and is checked against the amount.
+- *In-app ("Add funds", V106):* the advertiser pays through the same billing rails as Premium
+  checkout in their billing country (ArifPay hosted checkout, manual bank transfer + proof). No
+  new provider integration; RevenueCat/SDK-receipt providers are excluded.
+  - `GET /api/v1/ads/campaigns/{id}/funding` says what can be paid: a FLAT fee in full (minus
+    credits already received), or for prepaid budgets 1..(budget limit − credits). Fundable
+    statuses are PENDING_PAYMENT, ACTIVE, PAUSED and BUDGET_EXHAUSTED, before `ends_at`. When it
+    is not fundable, `reason` is one of `AD_CAMPAIGN_NOT_FUNDABLE`, `AD_SCHEDULE_ENDED`,
+    `AD_CAMPAIGN_FULLY_FUNDED`, `AD_CURRENCY_NOT_PAYABLE`, `AD_NO_PAYMENT_METHOD`.
+  - `POST /api/v1/ads/campaigns/{id}/deposits` (`AdFundingService.startDeposit`) asks
+    `BillingPurchasesApi.startOneTimePurchase` for a billing order with
+    `purpose = AD_DEPOSIT`, `purpose_reference_id = campaign`. The order/payment rows, idempotency
+    (`ad-deposit:{campaign}:{key}`, replays return the same checkout) and the provider call are
+    billing's. The response carries the hosted page URL or the transfer instructions.
+  - Confirmation is server-side only: `POST /me/billing/payments/{paymentId}/confirm` (provider
+    pull, also run by the billing reconcile job) or an admin verifying the transfer proof at
+    `/api/v1/admin/billing/payment-proofs/{id}/verify` (web console: Billing → Payment proofs).
+    On settlement `BillingOrderFulfilment` publishes `OneTimePurchasePaidEvent`; the ads listener
+    runs in the same transaction, locks the campaign, and appends one DEPOSIT (key
+    `ad-billing-order:{orderId}`, so it can never post twice). A PENDING_PAYMENT or
+    BUDGET_EXHAUSTED campaign that is now funded becomes ACTIVE.
+  - `GET /api/v1/ads/deposits` lists the caller's in-app deposits (PAID, AWAITING_PAYMENT,
+    AWAITING_VERIFICATION, PROOF_REJECTED, FAILED).
+  - Refunds of unspent budget remain an admin ADJUSTMENT.
+
+## Conversions (V107)
+
+Click-through attribution only (`AdConversionService` holds the authoritative definition):
+
+- A **conversion** is a member who made a *valid* (counted, non-self) click on a campaign's ad and then, within
+  **7 days** of that click, performs the campaign's target action:
+  - **CONTACT:** sends a direct message to the advertiser (the business account, or the
+    individual for a personal campaign). Messages sent as a business and dating chats do not count.
+  - **PURCHASE:** pays for a shop order containing the promoted SHOP_PRODUCT, or gets a ticket
+    (paid or free) for the promoted EVENT.
+  - **SAVE:** saves the promoted BUSINESS_PROFILE (first save only).
+- Attribution is last click: one action credits only the matching campaign the member clicked
+  most recently, on that click's creative, placement and community. Each (member, campaign)
+  converts **at most once**.
+- The signals are domain events the other modules publish after commit
+  (`MessagingApi.DirectMessageSentEvent`, `ShopMarketplaceApi.OrderPaidEvent`,
+  `EventsApi.TicketOrderPaidEvent`, `BusinessSavedEvent`); ads listens, other modules never call
+  ads. Failures are logged and never affect the action itself.
+- **Storage:** `ad_click_attributions` (campaign, viewer → latest valid click: creative,
+  placement, community, time) is the only place a viewer id lives; rows are deleted on conversion
+  and purged after 8 days. `ad_conversion_events` keeps one row per conversion with a SHA-256
+  hash of (campaign, viewer) for the at-most-once rule, no user id, and is purged 8 days after the
+  campaign ends. `ad_campaign_metrics.conversions_count` is the per day/creative/placement/community
+  aggregate (campaign timezone, day of the conversion).
+- **Exposure:** `GET /campaigns/{id}/metrics` rows carry `conversions`; nothing anywhere says who
+  converted. The hash is pseudonymisation, not anonymisation, while the campaign is live.
 
 ## Lifecycle
 
@@ -180,7 +231,7 @@ window is capped at 168h.
 
 | Audience | Endpoints |
 |---|---|
-| Advertiser | `/api/v1/ads/placements`, `/call-to-actions`, `/campaigns` (CRUD), `/campaigns/{id}/{submit,withdraw,pause,resume,cancel,metrics,ledger,creatives}`, `/creatives/{id}`, `/creatives/{id}/archive` |
+| Advertiser | `/api/v1/ads/placements`, `/call-to-actions`, `/campaigns` (CRUD), `/campaigns/{id}/{submit,withdraw,pause,resume,cancel,metrics,ledger,creatives,funding,deposits}`, `/deposits`, `/creatives/{id}`, `/creatives/{id}/archive` |
 | Client delivery | `GET /api/v1/ads/serve?placement=&communityId=&limit=`, `POST /api/v1/ads/{impressions,clicks}`, `GET/PUT /api/v1/me/ad-preferences` |
 | Admin (PLATFORM_ADMIN, audited) | `/api/v1/admin/ads/review-queue`, `/campaigns/{id}/{approve,reject,deposits,adjustments,ledger}`, `/creatives/{id}/{approve,reject}` |
 | Other modules | `AdsApi.eligibleAds / recordImpression / recordClick` |
@@ -223,8 +274,14 @@ To add a surface, call `useSponsoredSlots(<placement>, communityId)`, interleave
   because there is no currencies endpoint.
 - **Button link:** the app requires `https` because it opens only https ad links. The backend still
   also accepts `http`.
-- **Payment:** after approval the screens tell the advertiser that the Diasporum team confirms
-  payment, matching the admin-recorded deposits. There is no in-app payment.
+- **Payment:** "Add funds" (`/(app)/ads/funds[?campaignId=]`, `add-funds-screen`) starts an
+  in-app deposit; `funds/checkout` runs the hosted page and asks the backend to confirm,
+  `funds/transfer` shows transfer instructions and takes the proof. The billing screen lists
+  payments in progress. `EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS` ("android,ios" by default)
+  hides in-app funding per platform, in case a store requires its own in-app purchase; hidden
+  platforms keep the "the Diasporum team will contact you" flow.
+- **Conversions:** the analytics screen shows conversions and conversion rate (conversions per
+  valid click) and states the definition below.
 
 ## Not implemented
 
@@ -232,10 +289,9 @@ To add a surface, call `useSponsoredSlots(<placement>, communityId)`, interleave
   (mobile), and anywhere on web.
 - An admin review UI. Review exists only as a REST API.
 - Rendering carousel and video creatives. `SponsoredCard` shows the best still image only.
-- Paying for ads through `BillingApi` or a card checkout. Only admin-recorded deposits exist, and
-  there is no automatic refund of unspent budget on cancel; use an admin adjustment.
+- Store in-app purchase (Apple/Google) for ad funding, and an automatic refund of unspent budget
+  on cancel (use an admin adjustment).
 - Community sponsorships (`ad_community_sponsorships`): the table exists but no API uses it.
-- Conversion tracking (`ad_conversion_events`): there are no click ids, and it needs a retention
-  policy first.
+- View-through conversions and advertiser-defined conversion events (pixels, web purchases).
 - Integration with the moderation queue: review is the admin API only.
 - Promoting feed posts.

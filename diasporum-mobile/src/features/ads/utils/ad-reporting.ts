@@ -143,8 +143,21 @@ export interface MetricsSummary {
   impressions: number;
   clicks: number;
   invalidClicks: number;
+  /** Click-through conversions (backend `AdConversionService`); never who converted. */
+  conversions: number;
   costByCurrency: Record<string, number>;
   ctr: number | null;
+  /** Conversions per valid click (0..1), null with no valid clicks. */
+  conversionRate: number | null;
+}
+
+/**
+ * Conversions per valid click. A conversion can land on a later day than its click, so a
+ * short range can show more conversions than clicks; the rate is capped at 100%.
+ */
+export function conversionRate(conversions: number, validClickCount: number): number | null {
+  if (validClickCount <= 0) return null;
+  return Math.min(1, conversions / validClickCount);
 }
 
 export function summarizeRows(rows: MetricRow[]): MetricsSummary {
@@ -153,14 +166,16 @@ export function summarizeRows(rows: MetricRow[]): MetricsSummary {
       acc.impressions += row.impressions;
       acc.clicks += row.clicks;
       acc.invalidClicks += row.invalidClicks;
+      acc.conversions += row.conversions ?? 0;
       const currency = (row as Partial<CampaignMetricRow>).currencyCode;
       if (currency) acc.costByCurrency[currency] = (acc.costByCurrency[currency] ?? 0) + row.costMinor;
       return acc;
     },
-    { impressions: 0, clicks: 0, invalidClicks: 0, costByCurrency: {}, ctr: null },
+    { impressions: 0, clicks: 0, invalidClicks: 0, conversions: 0, costByCurrency: {}, ctr: null, conversionRate: null },
   );
   const valid = Math.max(0, summary.clicks - summary.invalidClicks);
   summary.ctr = summary.impressions > 0 ? valid / summary.impressions : null;
+  summary.conversionRate = conversionRate(summary.conversions, valid);
   return summary;
 }
 

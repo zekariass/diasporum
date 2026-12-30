@@ -3,16 +3,17 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import type { ThemeTokens } from '@/constants/theme';
+import { t, type TranslationKey } from '@/core/i18n';
 import { useThemedStyles } from '@/hooks/use-themed-styles';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
 import { TextStyles } from '@/shared/theme/text-styles';
 import { THEME_PREFERENCE_OPTIONS, type ThemePreference } from '@/shared/theme/theme-preference';
 import { useThemePreference } from '@/shared/theme/theme-provider';
 
-const LABELS: Record<ThemePreference, string> = {
-  system: 'System',
-  light: 'Light',
-  dark: 'Dark',
+const LABELS: Record<ThemePreference, TranslationKey> = {
+  system: 'settings.themeSystem',
+  light: 'settings.themeLight',
+  dark: 'settings.themeDark',
 };
 
 /** System / Light / Dark segmented control bound to the persisted theme preference. */
@@ -22,7 +23,7 @@ export function AppearanceSetting() {
 
   return (
     <View style={styles.root}>
-      <ThemedText style={styles.heading}>APPEARANCE</ThemedText>
+      <ThemedText style={styles.heading}>{t('settings.appearance')}</ThemedText>
       <View style={styles.track} accessibilityRole="radiogroup">
         {THEME_PREFERENCE_OPTIONS.map((option) => {
           const selected = option === preference;
@@ -32,11 +33,11 @@ export function AppearanceSetting() {
               onPress={() => setPreference(option)}
               accessibilityRole="radio"
               accessibilityState={{ selected }}
-              accessibilityLabel={`${LABELS[option]} appearance`}
+              accessibilityLabel={t('settings.themeOptionLabel', { option: t(LABELS[option]) })}
               style={[styles.segment, selected && styles.segmentSelected]}
             >
               <ThemedText style={[styles.label, selected && styles.labelSelected]}>
-                {LABELS[option]}
+                {t(LABELS[option])}
               </ThemedText>
             </Pressable>
           );

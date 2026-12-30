@@ -1,6 +1,14 @@
 import "server-only";
 import { apiFetch } from "@/lib/api/server";
-import type { CommunityView, CountryView, InterestView } from "./types";
+import type {
+  CategoryAdminView,
+  CommunityView,
+  CountryView,
+  CreateCategoryBody,
+  InterestView,
+  TaxonomyPage,
+  UpdateCategoryBody,
+} from "./types";
 
 /** Active countries for pickers — one page at the max size covers the full list. */
 export async function listActiveCountries(): Promise<CountryView[]> {
@@ -43,4 +51,52 @@ export async function resolveTargetLabels(ids: {
     communities: settled(communities, (c) => c.name),
     interests: new Map(interests.items.map((i) => [i.id, i.displayName])),
   };
+}
+
+/** Communities, active and inactive, matching a name/slug search and/or a destination country. */
+export function searchCommunities(filter: {
+  search?: string | null;
+  destinationCountryId?: string | null;
+  page?: number;
+  size?: number;
+}): Promise<TaxonomyPage<CommunityView>> {
+  return apiFetch<TaxonomyPage<CommunityView>>("/taxonomy/communities", {
+    query: {
+      search: filter.search || undefined,
+      destinationCountryId: filter.destinationCountryId || undefined,
+      page: filter.page ?? 0,
+      size: filter.size ?? 50,
+    },
+  });
+}
+
+export function getCommunity(id: string): Promise<CommunityView> {
+  return apiFetch<CommunityView>(`/taxonomy/communities/${encodeURIComponent(id)}`);
+}
+
+/*
+ * `TaxonomyAdminController` — `/admin/taxonomy/categories`: a country's practical categories
+ * (feed, event and community-help). PLATFORM_ADMIN is enforced by the backend; changes are audited.
+ */
+
+/** Every category of a country, inactive ones included, by sort order then name. */
+export function getCountryCategories(countryId: string): Promise<CategoryAdminView[]> {
+  return apiFetch<CategoryAdminView[]>("/admin/taxonomy/categories", { query: { countryId } });
+}
+
+export function createCountryCategory(body: CreateCategoryBody): Promise<CategoryAdminView> {
+  return apiFetch<CategoryAdminView>("/admin/taxonomy/categories", { method: "POST", body });
+}
+
+/** Updates presentation fields and modules; the category code can't change. */
+export function updateCountryCategory(id: string, body: UpdateCategoryBody): Promise<CategoryAdminView> {
+  return apiFetch<CategoryAdminView>(`/admin/taxonomy/categories/${encodeURIComponent(id)}`, { method: "PATCH", body });
+}
+
+/** Switches a category on or off; inactive categories disappear from the apps' pickers. */
+export function setCountryCategoryActive(id: string, active: boolean): Promise<CategoryAdminView> {
+  return apiFetch<CategoryAdminView>(`/admin/taxonomy/categories/${encodeURIComponent(id)}/active`, {
+    method: "POST",
+    body: { active },
+  });
 }

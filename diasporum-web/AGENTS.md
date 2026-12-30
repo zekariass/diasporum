@@ -10,7 +10,7 @@ hidden platform-admin console wired to the backend.
 - `/events`, `/events/[id]` — public events from `GET /api/v1/public/events[/{id}]` (no mock data: an unreachable or empty API shows an honest empty state and the page goes noindex). Filters and cursor paging are URL params; RSVP and tickets happen in the app (CTAs deep-link to `diasporummobile://events/<id>`, store links as fallback); `generateMetadata`, schema.org Event JSON-LD and `sitemap.ts` come from real events
 - `/p/[id]`, `/invite` — landing pages for links shared from the app (`components/share/`, `lib/share/`). Fixed copy only: no post content (posts are members-only) and nothing from the URL is rendered; "Open in the app" uses `diasporummobile://posts/<id>` / `community/<c>` (valid UUID `?c=`) / home. Both noindex; robots disallows `/p/`
 - `/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json` — app-link verification for `/p/*`, `/events/*`, `/invite`, built per request from `APPLE_TEAM_ID` / `ANDROID_SHA256_CERT_FINGERPRINTS` (unset → 404); excluded from the proxy matcher
-- Admin console — mounted at `/{ADMIN_CONSOLE_SLUG}/...` (see below); ad review, moderation, billing (read-only) and shop finance (manual payouts, payee accounts, failures, reconciliation, markets, provider accounts) are wired end to end
+- Admin console — mounted at `/{ADMIN_CONSOLE_SLUG}/...` (see below); ad review, moderation, billing (read-only) and shop finance (manual payouts, payee accounts, failures, reconciliation, markets, provider accounts), ticketing (organiser payouts, payout accounts, refunds, fee rules), community access (module flags, community activation, country-change waivers) and taxonomy (country categories) are wired end to end
 - `robots.ts` / `sitemap.ts` list public pages only (event URLs come from the public API)
 - Unit tests: `npm test` (Node's built-in runner on `lib/**/*.test.ts`; keep tested modules import-free or use `.ts` extensions)
 
@@ -33,7 +33,7 @@ lib/
   api/                  ← server API client (apiFetch), ApiError envelope
   auth/                 ← session cookies, refresh, auth DTOs
   console/              ← slug config, access probe, section registry (nav.ts)
-  ads/ billing/ taxonomy/ events/  ← per-domain types.ts + api.ts
+  ads/ billing/ taxonomy/ events/ ticketing/ community-access/  ← per-domain types.ts + api.ts
 ```
 
 ## Auth & API

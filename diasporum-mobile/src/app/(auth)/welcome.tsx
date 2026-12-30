@@ -9,6 +9,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { GlobePalette } from '@/constants/colors';
+import { t } from '@/core/i18n';
 import { AuthFooterLink, ErrorBanner, LegalNote } from '@/features/authentication/components/auth-screen';
 import { SocialAuthButtons } from '@/features/authentication/components/social-auth-buttons';
 import { useAuthFlow } from '@/features/authentication/hooks/use-auth-flow';
@@ -70,17 +71,17 @@ export default function WelcomeScreen() {
       <GlobeBlock top={contentTop}>
         <Rise delay={150}>
           <GlobeText style={globeTextStyles.title} accessibilityRole="header">
-            Find your people,{'\n'}wherever you are.
+            {t('auth.welcomeTitle')}
           </GlobeText>
         </Rise>
         <Rise delay={220}>
           <GlobeText style={styles.line}>
-            Join the community from your country, where you live now.
+            {t('auth.welcomeLine')}
           </GlobeText>
         </Rise>
         <Rise delay={300} style={styles.email}>
           <GlobeButton
-            label="Sign up with email"
+            label={t('auth.signUpWithEmail')}
             onPress={() => open('/(auth)/register')}
             disabled={state.isLoading}
           />
@@ -94,7 +95,7 @@ export default function WelcomeScreen() {
           />
         </Rise>
         <Rise delay={440} style={styles.login}>
-          <AuthFooterLink prompt="Already have an account?" action="Log in" onPress={() => open('/(auth)/login')} />
+          <AuthFooterLink prompt={t('auth.haveAccount')} action={t('auth.logIn')} onPress={() => open('/(auth)/login')} />
         </Rise>
         <Rise delay={500} style={styles.legal}>
           <LegalNote />

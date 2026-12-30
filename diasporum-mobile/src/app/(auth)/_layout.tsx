@@ -6,13 +6,14 @@
 import { Redirect, Stack } from 'expo-router';
 
 import { useAuth } from '@/core/auth/auth-provider';
+import { t } from '@/core/i18n';
 import { GlobeStatus } from '@/features/globe/components/globe-screen';
 
 export default function AuthLayout() {
   const { authState } = useAuth();
 
   if (authState.status === 'loading') {
-    return <GlobeStatus message="Checking your session…" />;
+    return <GlobeStatus message={t('auth.checkingSession')} />;
   }
 
   if (authState.status === 'authenticated') {

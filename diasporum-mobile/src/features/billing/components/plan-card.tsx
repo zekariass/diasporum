@@ -2,6 +2,7 @@ import React from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { useTheme } from "@/hooks/use-theme";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import {
@@ -79,7 +80,7 @@ export function PlanCard({
       })
       )}
       <PrimaryButton
-        label="Continue"
+        label={t("common.continue")}
         disabled={!selected}
         onPress={() => selected && onContinue(selected)}
       />

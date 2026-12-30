@@ -7,12 +7,17 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { GlobePalette } from '@/constants/colors';
+import { t } from '@/core/i18n';
 import { BackButton } from '@/features/globe/components/back-button';
 import { GlobeText } from '@/features/globe/components/globe-text';
 import { useGlobeFrame } from '@/features/globe/hooks/use-globe-frame';
 import { screenLayout } from '@/features/globe/layout';
 
-export const ONBOARDING_STEP_LABELS = ['About you', 'Your countries', 'Your community'] as const;
+export const ONBOARDING_STEP_LABELS = [
+  'onboarding.stepAboutYou',
+  'onboarding.stepCountries',
+  'onboarding.stepCommunity',
+] as const;
 
 export const ONBOARDING_STEP_COUNT = ONBOARDING_STEP_LABELS.length;
 
@@ -23,7 +28,11 @@ export function StepIndicator({ current }: { current: number }) {
       style={styles.segments}
       accessible
       accessibilityRole="progressbar"
-      accessibilityLabel={`Step ${current + 1} of ${total}: ${ONBOARDING_STEP_LABELS[current]}`}
+      accessibilityLabel={t('onboarding.stepProgress', {
+        current: current + 1,
+        total,
+        label: t(ONBOARDING_STEP_LABELS[current]),
+      })}
       accessibilityValue={{ min: 1, max: total, now: current + 1 }}>
       {ONBOARDING_STEP_LABELS.map((label, i) => (
         <View
@@ -46,7 +55,7 @@ export function OnboardingTopBar({ step, onBack }: { step: number; onBack?: () =
       )}
       <StepIndicator current={step} />
       <GlobeText style={styles.count} numberOfLines={1}>
-        {step + 1} of {ONBOARDING_STEP_COUNT}
+        {t('onboarding.stepCount', { current: step + 1, total: ONBOARDING_STEP_COUNT })}
       </GlobeText>
     </View>
   );

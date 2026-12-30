@@ -26,7 +26,8 @@ import tools.jackson.databind.ObjectMapper;
  * Settles provider-collected payments from what the provider's API says, never from the client
  * or an unsigned callback: the app's "I'm back from checkout" call, the provider's notify
  * callback and a reconcile job all end in {@link #confirm}, which asks the provider and then
- * marks the payment, the order and the subscription. Idempotent and safe to run concurrently
+ * marks the payment, the order and what it bought (a subscription term, or a one-time purchase
+ * such as an ad deposit). Idempotent and safe to run concurrently
  * (the payment row is locked and only a PENDING payment is settled).
  */
 @Service
@@ -44,17 +45,17 @@ public class BillingPaymentConfirmationService {
     /** Provider configuration is owned by the payments module (DB-A-2). */
     private final PaymentsApi payments;
     private final PaymentProviderRegistry registry;
-    private final BillingSubscriptionService subscriptions;
+    private final BillingOrderFulfilment fulfilment;
     private final ObjectMapper mapper;
     private final TransactionTemplate tx;
 
     public BillingPaymentConfirmationService(BillingPurchaseRepository purchases,
             PaymentsApi payments, PaymentProviderRegistry registry,
-            BillingSubscriptionService subscriptions, ObjectMapper mapper, TransactionTemplate tx) {
+            BillingOrderFulfilment fulfilment, ObjectMapper mapper, TransactionTemplate tx) {
         this.purchases = purchases;
         this.payments = payments;
         this.registry = registry;
-        this.subscriptions = subscriptions;
+        this.fulfilment = fulfilment;
         this.mapper = mapper;
         this.tx = tx;
     }
@@ -130,7 +131,8 @@ public class BillingPaymentConfirmationService {
                 }
                 if (payment.orderId() != null) {
                     purchases.markOrderPaid(payment.orderId());
-                    subscriptions.activateFromPaidOrder(payment.orderId(), null);
+                    // A subscription term, or a one-time purchase (e.g. an ad deposit).
+                    fulfilment.fulfil(payment.orderId(), payment.id());
                 }
                 purchases.audit(null, "BILLING_PAYMENT_CONFIRMED", "BILLING_PAYMENT", payment.id(),
                         BillingSubscriptionService.json("providerKey", payment.providerKey(),

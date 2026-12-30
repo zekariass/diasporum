@@ -12,6 +12,12 @@ import type {
   CampaignView,
   CreativeInput,
   CreativeView,
+  DepositCheckoutView,
+  DepositPaymentState,
+  DepositProofRequest,
+  DepositRequest,
+  DepositView,
+  FundingView,
   Items,
   LedgerEntryView,
   MetricRow,
@@ -22,6 +28,10 @@ import type {
 
 const AUTH = { authenticated: true } as const;
 const BASE = "/api/v1/ads";
+/** Ad deposits are billing payments: confirmation and transfer proofs use the billing rails. */
+const PAYMENTS = "/api/v1/me/billing/payments";
+
+const blank = (v: string | null | undefined) => (v && v.trim() ? v.trim() : undefined);
 
 const id = (value: string) => encodeURIComponent(value);
 
@@ -95,6 +105,32 @@ export function createAdvertiserApi(client: ApiClient) {
       ),
     ledger: (campaignId: string) =>
       client.get<Items<LedgerEntryView>>(`${BASE}/campaigns/${id(campaignId)}/ledger`, AUTH),
+
+    // ---- in-app funding ("Add funds") ----
+    /** What the caller can pay for this campaign now, and with which methods. */
+    funding: (campaignId: string) =>
+      client.get<FundingView>(`${BASE}/campaigns/${id(campaignId)}/funding`, AUTH),
+    /** Starts a deposit; funds reach the ledger only after server-side payment confirmation. */
+    startDeposit: (campaignId: string, req: DepositRequest) =>
+      client.post<DepositCheckoutView>(
+        `${BASE}/campaigns/${id(campaignId)}/deposits`,
+        { ...req, payerPhone: blank(req.payerPhone) },
+        AUTH,
+      ),
+    deposits: () => client.get<Items<DepositView>>(`${BASE}/deposits`, AUTH),
+    /** Back from a hosted checkout: the backend asks the provider whether it was paid. */
+    confirmDepositPayment: (paymentId: string) =>
+      client.post<DepositPaymentState>(`${PAYMENTS}/${id(paymentId)}/confirm`, {}, AUTH),
+    submitDepositProof: (paymentId: string, req: DepositProofRequest) =>
+      client.post<{ id: string; status: string }>(
+        `${PAYMENTS}/${id(paymentId)}/proofs`,
+        {
+          proofReference: blank(req.proofReference),
+          mediaObjectId: blank(req.mediaObjectId),
+          notes: blank(req.notes),
+        },
+        AUTH,
+      ),
 
     // ---- creatives ----
     addCreative: (campaignId: string, input: CreativeInput) =>

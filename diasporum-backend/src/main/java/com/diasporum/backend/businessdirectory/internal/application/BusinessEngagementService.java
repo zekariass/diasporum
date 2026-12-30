@@ -38,10 +38,13 @@ public class BusinessEngagementService extends DirectorySupport {
     private final BusinessDirectoryService directory;
     private final IdentityApi identity;
     private final MessagingApi messaging;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     public BusinessEngagementService(JdbcTemplate jdbc, BusinessDirectoryService directory,
-            IdentityApi identity, MessagingApi messaging) {
+            IdentityApi identity, MessagingApi messaging,
+            org.springframework.context.ApplicationEventPublisher events) {
         super(jdbc);
+        this.events = events;
         this.directory = directory;
         this.identity = identity;
         this.messaging = messaging;
@@ -256,8 +259,11 @@ public class BusinessEngagementService extends DirectorySupport {
     @Transactional
     public void save(UUID viewer, UUID businessId) {
         directory.requirePubliclyViewable(viewer, businessId);
-        jdbc.update("INSERT INTO business_saves(user_id,business_id) VALUES(?,?)"
-                + " ON CONFLICT DO NOTHING", viewer, businessId);
+        if (jdbc.update("INSERT INTO business_saves(user_id,business_id) VALUES(?,?)"
+                + " ON CONFLICT DO NOTHING", viewer, businessId) > 0) {
+            events.publishEvent(new com.diasporum.backend.businessdirectory.BusinessSavedEvent(
+                    viewer, businessId));
+        }
     }
 
     @Transactional

@@ -32,16 +32,16 @@ public class BillingCountryAdminService {
     private final BillingAdminService admin;
     private final CountryBillingRepository config;
     private final BillingPurchaseRepository purchases;
-    private final BillingSubscriptionService subscriptions;
+    private final BillingOrderFulfilment fulfilment;
     private final PaymentsApi payments;
 
     public BillingCountryAdminService(BillingAdminService admin,
             CountryBillingRepository config, BillingPurchaseRepository purchases,
-            BillingSubscriptionService subscriptions, PaymentsApi payments) {
+            BillingOrderFulfilment fulfilment, PaymentsApi payments) {
         this.admin = admin;
         this.config = config;
         this.purchases = purchases;
-        this.subscriptions = subscriptions;
+        this.fulfilment = fulfilment;
         this.payments = payments;
     }
 
@@ -184,6 +184,8 @@ public class BillingCountryAdminService {
      * is no webhook for an out-of-band transfer. Settling the payment marks
      * the order paid and activates or extends the subscription, so a prepaid
      * term starts when the money is confirmed rather than when it was claimed.
+     * A one-time purchase (an ad deposit) is fulfilled the same way, in the
+     * same transaction (see {@link BillingOrderFulfilment}).
      */
     @Transactional
     public PaymentProofView verifyPaymentProof(UUID actor, UUID proofId) {
@@ -200,11 +202,12 @@ public class BillingCountryAdminService {
         var payment = purchases.payment(proof.paymentId()).orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "BILLING_PAYMENT_NOT_FOUND"));
-        if ("PENDING".equals(payment.status())) {
-            purchases.markPaymentSucceeded(payment.id(), null);
+        // Only the call that wins the PENDING -> SUCCEEDED claim fulfils the order.
+        if ("PENDING".equals(payment.status())
+                && purchases.markPaymentSucceeded(payment.id(), null) > 0) {
             if (payment.orderId() != null) {
                 purchases.markOrderPaid(payment.orderId());
-                subscriptions.activateFromPaidOrder(payment.orderId(), null);
+                fulfilment.fulfil(payment.orderId(), payment.id());
             }
         }
         purchases.audit(actor, "BILLING_PAYMENT_PROOF_VERIFIED", "BILLING_PAYMENT_PROOF",

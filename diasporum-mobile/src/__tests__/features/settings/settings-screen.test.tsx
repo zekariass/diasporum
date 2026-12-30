@@ -1,9 +1,12 @@
 import React from "react";
 import { Alert } from "react-native";
+import * as SecureStore from "expo-secure-store";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ApiError } from "@/core/api/api-error";
+import { currentLanguage, setLanguage } from "@/core/i18n";
+import { LanguageProvider } from "@/core/i18n/language-provider";
 import SettingsScreen from "@/features/settings/screens/settings-screen";
 import { ContactPrivacySection } from "@/features/settings/components/contact-privacy-section";
 
@@ -33,6 +36,15 @@ jest.mock("@/core/session/session-provider", () => ({
 jest.mock("@/core/auth/auth-provider", () => ({ useAuth: () => mockAuth }));
 jest.mock("@/core/api/api-client", () => ({ createApiClient: () => mockClient }));
 jest.mock("@/features/authentication/services/auth-api", () => ({ createAuthApi: () => mockAuthApi }));
+// An English phone; the App language setting is kept on the device.
+jest.mock("expo-localization", () => ({ getLocales: () => [{ languageCode: "en", languageTag: "en-GB" }] }));
+const mockStore = new Map<string, string>();
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: jest.fn(async (key: string) => mockStore.get(key) ?? null),
+  setItemAsync: jest.fn(async (key: string, value: string) => {
+    mockStore.set(key, value);
+  }),
+}));
 
 const privacy = {
   allowMatchmakingDiscovery: false,
@@ -43,6 +55,8 @@ const privacy = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockStore.clear();
+  setLanguage("en");
   mockClient.get.mockImplementation((path: string) => {
     if (path.endsWith("/privacy-settings")) return Promise.resolve(privacy);
     if (path.endsWith("/me/settings")) return Promise.resolve({ preferredLanguageCode: "am" });
@@ -137,6 +151,48 @@ describe("SettingsScreen", () => {
     expect(mockAuth.logout).not.toHaveBeenCalled();
     expect(screen.queryByText(/ACCOUNT_DELETION/)).toBeNull();
     alert.mockRestore();
+  });
+});
+
+describe("SettingsScreen languages", () => {
+  const mountWithLanguage = () => mount(<LanguageProvider><SettingsScreen /></LanguageProvider>);
+
+  it("keeps the App language apart from the language posts are translated into", async () => {
+    await mountWithLanguage();
+
+    expect(await screen.findByLabelText("App language, System default (English)")).toBeTruthy();
+    expect(screen.getByText("Menus, buttons and messages in the app")).toBeTruthy();
+    expect(await screen.findByLabelText("Translate posts into, Amharic")).toBeTruthy();
+    expect(screen.getByText("Preselected when you translate a post")).toBeTruthy();
+  });
+
+  it("switches the interface language, remembers it on the device and leaves translation alone", async () => {
+    const view = await mountWithLanguage();
+    await fireEvent.press(await screen.findByLabelText("App language, System default (English)"));
+    await fireEvent.press(await screen.findByText("አማርኛ"));
+
+    // The screen is now in Amharic, translation setting untouched.
+    expect(await screen.findByText("ቅንብሮች")).toBeTruthy();
+    expect(screen.getByLabelText("የመተግበሪያ ቋንቋ, አማርኛ")).toBeTruthy();
+    expect(screen.getByLabelText("ልጥፎችን ተርጉም ወደ, Amharic")).toBeTruthy();
+    expect(currentLanguage()).toBe("am");
+    expect(SecureStore.setItemAsync).toHaveBeenCalledWith("dsp_app_language", "am");
+    expect(mockLanguage).not.toHaveBeenCalled();
+    expect(mockClient.patch).not.toHaveBeenCalled();
+
+    // Next launch: the saved choice wins over the English phone.
+    await view.unmount();
+    setLanguage("en");
+    await mountWithLanguage();
+    expect(await screen.findByText("ቅንብሮች")).toBeTruthy();
+    expect(currentLanguage()).toBe("am");
+
+    // Back to System default follows the phone again.
+    await fireEvent.press(screen.getByLabelText("የመተግበሪያ ቋንቋ, አማርኛ"));
+    await fireEvent.press(await screen.findByText("የስልኩ ነባሪ"));
+    expect(await screen.findByText("Settings")).toBeTruthy();
+    expect(currentLanguage()).toBe("en");
+    expect(mockStore.get("dsp_app_language")).toBe("system");
   });
 });
 

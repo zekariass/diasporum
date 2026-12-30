@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { GlobePalette } from '@/constants/colors';
+import { t, type TranslationKey } from '@/core/i18n';
 import type { CountryView } from '@/features/communities/types/community-types';
 import { GlobeButton, GlobeNote, globeTextStyles } from '@/features/globe/components/globe-controls';
 import { GlobeBlock } from '@/features/globe/components/globe-screen';
@@ -16,18 +17,18 @@ import { CountryPickerSheet } from './country-picker-sheet';
 
 const QUESTIONS = {
   origin: {
-    caption: 'I’m from',
-    title: 'I’m from',
-    subtitle: 'Where your family and roots come from',
+    caption: 'onboarding.originCaption',
+    title: 'onboarding.originTitle',
+    subtitle: 'onboarding.originSubtitle',
     icon: 'flag-outline',
   },
   current: {
-    caption: 'and I live in',
-    title: 'I live in',
-    subtitle: 'The country you call home today',
+    caption: 'onboarding.currentCaption',
+    title: 'onboarding.currentTitle',
+    subtitle: 'onboarding.currentSubtitle',
     icon: 'home-outline',
   },
-} as const;
+} as const satisfies Record<CountryQuestion, { caption: TranslationKey; title: TranslationKey; subtitle: TranslationKey; icon: string }>;
 
 export function CountriesStep({
   countries,
@@ -60,7 +61,9 @@ export function CountriesStep({
 
   const answers = { origin: originId, current: currentId };
   const chosenId = answers[asking];
-  const { title, subtitle, icon } = QUESTIONS[asking];
+  const title = t(QUESTIONS[asking].title);
+  const subtitle = t(QUESTIONS[asking].subtitle);
+  const { icon } = QUESTIONS[asking];
 
   const pick = (country: CountryView) => {
     onPick(asking, country);
@@ -79,13 +82,16 @@ export function CountriesStep({
           setOpen(true);
         }}
         accessibilityRole="button"
-        accessibilityLabel={`${QUESTIONS[question].title}: ${country?.name ?? 'not selected'}`}
-        accessibilityHint="Opens the full country list"
+        accessibilityLabel={t('onboarding.countryRowLabel', {
+          question: t(QUESTIONS[question].title),
+          country: country?.name ?? t('common.notSelected'),
+        })}
+        accessibilityHint={t('onboarding.opensCountryList')}
         accessibilityState={{ selected: active }}
         style={({ pressed }) => [styles.row, active && styles.rowActive, pressed && styles.pressed]}>
-        <GlobeText style={styles.caption}>{QUESTIONS[question].caption}</GlobeText>
+        <GlobeText style={styles.caption}>{t(QUESTIONS[question].caption)}</GlobeText>
         <GlobeText style={styles.value} numberOfLines={1}>
-          {country ? `${country.flagEmoji ?? ''} ${country.name}`.trim() : 'Choose a country'}
+          {country ? `${country.flagEmoji ?? ''} ${country.name}`.trim() : t('onboarding.chooseCountry')}
         </GlobeText>
       </Pressable>
     );
@@ -96,7 +102,7 @@ export function CountriesStep({
       <GlobeBlock top={titleTop}>
         <Rise delay={100}>
           <GlobeText style={[globeTextStyles.title, globeTextStyles.centred]} accessibilityRole="header">
-            Your two countries
+            {t('onboarding.countriesTitle')}
           </GlobeText>
         </Rise>
       </GlobeBlock>
@@ -109,10 +115,10 @@ export function CountriesStep({
             <Pressable
               onPress={onRetry}
               accessibilityRole="button"
-              accessibilityLabel={`${loadError} Try again`}
+              accessibilityLabel={`${loadError} ${t('common.retry')}`}
               style={({ pressed }) => [styles.retry, pressed && styles.pressed]}>
               <GlobeText style={styles.retryText} numberOfLines={2}>
-                {loadError} <GlobeText style={styles.retryAction}>Try again</GlobeText>
+                {loadError} <GlobeText style={styles.retryAction}>{t('common.retry')}</GlobeText>
               </GlobeText>
             </Pressable>
           ) : (
@@ -148,7 +154,7 @@ export function CountriesStep({
       <GlobeBlock bottom={bottom}>
         <Rise delay={400}>
           <GlobeButton
-            label="Find my community"
+            label={t('onboarding.findCommunity')}
             onPress={onContinue}
             loading={saving}
             disabled={!originId || !currentId}
@@ -156,7 +162,7 @@ export function CountriesStep({
           {saveError ? (
             <GlobeNote error>{saveError}</GlobeNote>
           ) : (
-            <GlobeNote>You can change your home once every 30 days.</GlobeNote>
+            <GlobeNote>{t('onboarding.homeChangeLimit')}</GlobeNote>
           )}
         </Rise>
       </GlobeBlock>

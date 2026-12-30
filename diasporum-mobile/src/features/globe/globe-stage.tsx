@@ -27,6 +27,7 @@ import { GlobeCanvas } from './components/globe-canvas';
 import { SplashText } from './components/splash-text';
 import { EXIT_MS } from './components/motion';
 import type { GlobeCommand } from './engine';
+import { t } from '@/core/i18n';
 import { useGlobeFrame } from './hooks/use-globe-frame';
 import { cameraFor, isSmall, moveDuration, type GlobeScene, type SceneKind } from './scenes';
 
@@ -234,7 +235,7 @@ export function GlobeStage({ children }: { children: React.ReactNode }) {
             leaving={phase === 'leaving'}
             status={
               held && !booted
-                ? authState.status === 'loading' ? 'Checking your session…' : 'Loading your profile…'
+                ? authState.status === 'loading' ? t('auth.checkingSession') : t('auth.loadingProfile')
                 : null
             }
           />

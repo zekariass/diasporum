@@ -1,12 +1,17 @@
 package com.diasporum.backend.ads.internal.api.rest;
 
 import com.diasporum.backend.ads.internal.application.AdCampaignService;
+import com.diasporum.backend.ads.internal.application.AdFundingService;
 import com.diasporum.backend.ads.internal.application.AdRateCardService;
 import com.diasporum.backend.ads.internal.domain.AdModels.CallToActionView;
 import com.diasporum.backend.ads.internal.domain.AdModels.CampaignInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.CampaignView;
 import com.diasporum.backend.ads.internal.domain.AdModels.CreativeInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.CreativeView;
+import com.diasporum.backend.ads.internal.domain.AdModels.DepositCheckoutView;
+import com.diasporum.backend.ads.internal.domain.AdModels.DepositRequest;
+import com.diasporum.backend.ads.internal.domain.AdModels.DepositView;
+import com.diasporum.backend.ads.internal.domain.AdModels.FundingView;
 import com.diasporum.backend.ads.internal.domain.AdModels.LedgerEntryView;
 import com.diasporum.backend.ads.internal.domain.AdModels.MetricRow;
 import com.diasporum.backend.ads.internal.domain.AdModels.PlacementView;
@@ -36,10 +41,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdvertiserAdsController {
     private final AdCampaignService campaigns;
     private final AdRateCardService rateCards;
+    private final AdFundingService funding;
 
-    public AdvertiserAdsController(AdCampaignService campaigns, AdRateCardService rateCards) {
+    public AdvertiserAdsController(AdCampaignService campaigns, AdRateCardService rateCards,
+            AdFundingService funding) {
         this.campaigns = campaigns;
         this.rateCards = rateCards;
+        this.funding = funding;
     }
 
     @GetMapping("/placements")
@@ -124,6 +132,30 @@ public class AdvertiserAdsController {
     public Map<String, List<LedgerEntryView>> ledger(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID id) {
         return Map.of("items", campaigns.ledger(p.userId(), id));
+    }
+
+    /** What the caller can pay for the campaign in the app now, and with which methods. */
+    @GetMapping("/campaigns/{id}/funding")
+    public FundingView funding(@AuthenticationPrincipal DiasporumUserPrincipal p, @PathVariable UUID id) {
+        return funding.funding(p.userId(), id);
+    }
+
+    /**
+     * Starts an in-app deposit ("Add funds"). The deposit reaches the ledger only once the
+     * payment is confirmed server-side: through {@code POST /me/billing/payments/{paymentId}/confirm}
+     * after a hosted checkout, or an admin verifying the transfer proof sent to
+     * {@code POST /me/billing/payments/{paymentId}/proofs}.
+     */
+    @PostMapping("/campaigns/{id}/deposits")
+    public ResponseEntity<DepositCheckoutView> deposit(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID id, @RequestBody DepositRequest body) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(funding.startDeposit(p.userId(), id, body));
+    }
+
+    /** The caller's in-app deposits and their payment state. */
+    @GetMapping("/deposits")
+    public Map<String, List<DepositView>> deposits(@AuthenticationPrincipal DiasporumUserPrincipal p) {
+        return Map.of("items", funding.deposits(p.userId()));
     }
 
     @PostMapping("/campaigns/{id}/creatives")

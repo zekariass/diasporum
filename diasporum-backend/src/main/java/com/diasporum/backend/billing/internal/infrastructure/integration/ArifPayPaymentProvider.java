@@ -24,7 +24,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * ArifPay hosted checkout for subscriptions (Ethiopia): the app shows ArifPay's checkout page in a
+ * ArifPay hosted checkout for subscriptions and one-time purchases such as ad deposits (Ethiopia): the app shows ArifPay's checkout page in a
  * WebView, where the customer pays with telebirr, CBE Birr, a card or a bank enabled on the
  * merchant account. HTTP and status parsing live in the shared {@link ArifPayClient}.
  *
@@ -84,11 +84,14 @@ public class ArifPayPaymentProvider implements PaymentProvider {
         // Unique per call (ArifPay requires it); the payment id prefix ties a callback to its payment.
         String nonce = command.paymentId() + "." + UUID.randomUUID().toString().substring(0, 8);
         String back = returnUrl + (returnUrl.contains("?") ? "&" : "?") + "paymentId=" + command.paymentId();
-        String name = command.price() == null || command.price().planDisplayName() == null
+        String name = command.description() != null ? command.description()
+                : command.price() == null || command.price().planDisplayName() == null
                 ? "Diasporum subscription" : "Diasporum " + command.price().planDisplayName();
+        String itemDescription = command.price() == null && command.description() != null
+                ? "One-time payment" : "Prepaid subscription term";
         Session session = client.createSession(new SessionRequest(nonce, back + "&result=success",
                 back + "&result=cancelled", back + "&result=error", notifyUrl, phone, command.payerEmail(),
-                expiresAt, List.of(new Item(name, 1, command.amount(), "Prepaid subscription term"))));
+                expiresAt, List.of(new Item(name, 1, command.amount(), itemDescription))));
         Map<String, Object> details = new LinkedHashMap<>();
         details.put(HOSTED_CHECKOUT_URL, session.paymentUrl());
         details.put(PROVIDER_PAYMENT_ID, session.sessionId());
