@@ -90,6 +90,7 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Static assets and metadata files never need the gate.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml).*)"],
+  // Static assets, metadata files and app-link verification files (/.well-known/…, which Apple and
+  // Google fetch without cookies and must get without a redirect) never need the gate.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|\\.well-known/).*)"],
 };
