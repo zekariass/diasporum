@@ -112,7 +112,7 @@ Add a question and 2 to 20 options (250 characters each). Under **More settings*
 | Action | How |
 | --- | --- |
 | Like, reply, share, save | The buttons under the post |
-| Read it in your language | **Translate post** (language from Settings → Language, or **Choose another language**) |
+| Read it in your language | **Translate post** (language from Settings → Translate posts into, or **Choose another language**) |
 | Follow or block the author | **···** → **Follow** or **Block** |
 | Report it | **···** → **Report post**, then pick a reason |
 | Edit, close a poll, mark help resolved, delete | **···** on your own post |
@@ -541,7 +541,8 @@ Choose **System**, **Light** or **Dark**.
 ### Account
 
 - **Home community**: the community you belong to by default and post to for free.
-- **Language**: the language posts are translated into. The app itself is in English.
+- **App language**: the language of menus, buttons and messages: English, Amharic, Tigrinya or Somali. Text that isn’t translated yet appears in English.
+- **Translate posts into**: the language posts are translated into.
 - **Privacy & safety**: see below.
 
 ### Privacy & safety

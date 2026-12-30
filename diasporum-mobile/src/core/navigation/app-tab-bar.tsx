@@ -136,7 +136,7 @@ export function AppTabBar({ active }: { active?: AppTab }) {
         }}
         accessibilityRole="tab"
         accessibilityLabel={
-          badge > 0 ? `${label}, ${badge} unread` : label
+          badge > 0 ? t("tabs.unreadLabel", { label, count: badge }) : label
         }
         accessibilityState={{ selected: isActive }}
         style={styles.tabItem}

@@ -7,6 +7,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { safeBackOrHome } from "@/core/navigation/safe-back";
 import { useTheme } from "@/hooks/use-theme";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
@@ -24,14 +25,14 @@ export function ScreenBar({
   const theme = useTheme();
   return (
     <View style={styles.bar}>
-      <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel="Back" style={styles.barIcon}>
+      <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel={t("common.backShort")} style={styles.barIcon}>
         <Ionicons name="chevron-back" size={22} color={theme.text} />
       </Pressable>
       <ThemedText style={[TextStyles.headline, styles.barTitle]} accessibilityRole="header" numberOfLines={1}>
         {title}
       </ThemedText>
       {onMore ? (
-        <Pressable onPress={onMore} accessibilityRole="button" accessibilityLabel="More options" style={styles.barIcon}>
+        <Pressable onPress={onMore} accessibilityRole="button" accessibilityLabel={t("common.moreOptions")} style={styles.barIcon}>
           <Ionicons name="ellipsis-horizontal" size={22} color={theme.text} />
         </Pressable>
       ) : (

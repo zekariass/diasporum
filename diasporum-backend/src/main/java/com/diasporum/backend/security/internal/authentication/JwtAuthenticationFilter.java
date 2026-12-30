@@ -30,6 +30,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         this.sessionService = sessionService;
     }
 
+    /**
+     * RevenueCat's webhook carries its own shared secret in the Authorization header, which is
+     * not a Diasporum token; the billing controller checks it. Reading it as a JWT would reject
+     * every RevenueCat event with a 401.
+     */
+    static final String REVENUECAT_WEBHOOK = "/api/v1/billing/webhooks/revenuecat";
+
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        return "POST".equals(request.getMethod()) && REVENUECAT_WEBHOOK.equals(path);
+    }
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
             FilterChain chain) throws ServletException, IOException {

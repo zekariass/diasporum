@@ -3,6 +3,7 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { useTheme } from "@/hooks/use-theme";
 import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
@@ -10,6 +11,7 @@ import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { BillingShell } from "../components/billing-shell";
 import { DetailRow } from "../components/detail-row";
 import { BenefitList } from "../components/benefit-list";
+import { RestorePurchasesButton } from "../components/restore-purchases-button";
 import { StatusChip } from "../components/status-chip";
 import { useBillingApi } from "../hooks/use-billing-api";
 import type { MemberBenefits, SubscriptionView } from "../types/billing-types";
@@ -20,7 +22,6 @@ import {
   formatDate,
 } from "../utils/billing-format";
 import { benefitLines } from "../utils/plan-benefits";
-import { t } from "@/core/i18n";
 import { TextStyles } from "@/shared/theme/text-styles";
 
 export default function SubscriptionScreen() {
@@ -40,7 +41,7 @@ export default function SubscriptionScreen() {
       setSub(current?.subscription ?? null);
       setBenefits(included);
     } catch (e) {
-      setError(friendlyBillingMessage(e, "We couldn't load your subscription."));
+      setError(friendlyBillingMessage(e, t("premium.subscriptionLoadFailed")));
     } finally {
       setLoading(false);
     }
@@ -62,11 +63,11 @@ export default function SubscriptionScreen() {
 
   return (
     <BillingShell
-      title="Subscription"
+      title={t("premium.subscription")}
       backFallback="/(app)/(tabs)/profile"
     >
       {loading ? (
-        <ActivityIndicator accessibilityLabel="Loading subscription" />
+        <ActivityIndicator accessibilityLabel={t("premium.loadingSubscription")} />
       ) : error ? (
         <View style={{ minHeight: 280 }}>
           <ErrorState message={error} onRetry={load} />
@@ -74,7 +75,7 @@ export default function SubscriptionScreen() {
       ) : !sub ? (
         <>
           <ThemedText themeColor="textSecondary">
-            You don&apos;t have an active subscription.
+            {t("premium.noSubscription")}
           </ThemedText>
           {lines.length > 0 ? (
             <>
@@ -82,26 +83,27 @@ export default function SubscriptionScreen() {
               <BenefitList lines={lines} />
             </>
           ) : null}
-          <PrimaryButton label="Choose a plan" onPress={goPlans} />
+          <PrimaryButton label={t("premium.choosePlan")} onPress={goPlans} />
+          <RestorePurchasesButton onRestored={() => void load()} />
         </>
       ) : (
         <>
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.borderDefault }]}>
             <StatusChip status={sub.status} />
-            <DetailRow label="Plan" value={sub.planDisplayName} emphasized />
+            <DetailRow label={t("premium.plan")} value={sub.planDisplayName} emphasized />
             <DetailRow
-              label="Billing"
+              label={t("premium.billing")}
               value={arrangementLabel(sub.billingArrangement)}
             />
             <DetailRow
               label={
-                sub.billingArrangement === "PREPAID" ? "Paid through" : "Next renewal"
+                sub.billingArrangement === "PREPAID" ? t("premium.paidThrough") : t("premium.nextRenewal")
               }
               value={formatDate(sub.currentPeriodEnd)}
             />
             {sub.cancelAtPeriodEnd ? (
               <ThemedText type="small" themeColor="textSecondary">
-                This subscription won&apos;t renew after the current period.
+                {t("premium.wontRenew")}
               </ThemedText>
             ) : null}
           </View>
@@ -114,9 +116,10 @@ export default function SubscriptionScreen() {
           ) : null}
 
           {canRenew(sub) ? (
-            <PrimaryButton label="Renew for another term" onPress={goRenew} />
+            <PrimaryButton label={t("premium.renew")} onPress={goRenew} />
           ) : null}
-          <PrimaryButton label="View plans" variant="secondary" onPress={goPlans} />
+          <PrimaryButton label={t("premium.viewPlans")} variant="secondary" onPress={goPlans} />
+          <RestorePurchasesButton onRestored={() => void load()} />
         </>
       )}
     </BillingShell>

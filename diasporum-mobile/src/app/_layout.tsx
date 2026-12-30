@@ -12,6 +12,7 @@ import {
 
 import { AlertHost } from '@/shared/components/alert-host';
 import { applyLayoutDirection } from '@/core/i18n';
+import { LanguageProvider, useAppLanguage } from '@/core/i18n/language-provider';
 import { AuthProvider } from '@/core/auth/auth-provider';
 import { SessionProvider, useSession } from '@/core/session/session-provider';
 import { buildNavigationTheme } from '@/core/navigation/navigation-theme';
@@ -25,7 +26,8 @@ import { useEffect } from 'react';
 initSentry();
 showPushInForeground();
 SplashScreen.preventAutoHideAsync();
-// English-only for now: keeps an RTL-language phone from mirroring English UI.
+// Every interface language so far is left to right: keeps an RTL-language
+// phone from mirroring a UI we don't translate into its language.
 applyLayoutDirection();
 
 /** Screens over the globe let it show through; (app) sets its own background. */
@@ -33,6 +35,9 @@ const OVER_GLOBE = { contentStyle: { backgroundColor: 'transparent' } } as const
 
 function ThemedNavigation() {
   const { scheme, tokens } = useThemePreference();
+  // Changing the App language remounts the screens so they render in it; the
+  // router keeps its state, so the member stays on the screen they were on.
+  const { language } = useAppLanguage();
   return (
     <NavigationThemeProvider value={buildNavigationTheme(scheme, tokens, 'transparent')}>
       <AppStatusBar />
@@ -40,6 +45,7 @@ function ThemedNavigation() {
         <SessionProvider>
           <GlobeStage>
             <Stack
+              key={language}
               screenOptions={{
                 headerShown: false,
                 animation: 'fade',
@@ -54,7 +60,7 @@ function ThemedNavigation() {
           </GlobeStage>
           <SentryUser />
           {/* Themed replacement for the native alert dialog (appAlert). */}
-          <AlertHost />
+          <AlertHost key={language} />
         </SessionProvider>
       </AuthProvider>
     </NavigationThemeProvider>
@@ -82,11 +88,13 @@ function RootLayout() {
   if (!fontsLoaded) return null;
 
   return (
-    <ThemeProvider>
-      <SafeAreaProvider>
-        <ThemedNavigation />
-      </SafeAreaProvider>
-    </ThemeProvider>
+    <LanguageProvider>
+      <ThemeProvider>
+        <SafeAreaProvider>
+          <ThemedNavigation />
+        </SafeAreaProvider>
+      </ThemeProvider>
+    </LanguageProvider>
   );
 }
 

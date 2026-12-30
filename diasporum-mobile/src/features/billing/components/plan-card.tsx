@@ -110,7 +110,7 @@ export function PlanCard({
         })}
       </View>
       <PrimaryButton
-        label={t("premium.continue")}
+        label={t("common.continue")}
         disabled={!selected}
         onPress={() => selected && onContinue(selected)}
       />

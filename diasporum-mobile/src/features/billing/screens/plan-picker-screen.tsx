@@ -3,10 +3,12 @@ import { ActivityIndicator, View } from "react-native";
 import { useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
 import { ErrorState } from "@/shared/components/error-state";
 import { BillingShell } from "../components/billing-shell";
 import { BenefitList } from "../components/benefit-list";
 import { PlanCard, optionKey } from "../components/plan-card";
+import { RestorePurchasesButton } from "../components/restore-purchases-button";
 import { useBillingApi } from "../hooks/use-billing-api";
 import { useRevenueCatPurchase } from "../hooks/use-revenuecat-purchase";
 import type { BillingOption, BillingOptionsView, MemberBenefits } from "../types/billing-types";
@@ -14,7 +16,6 @@ import { friendlyBillingMessage } from "../utils/billing-errors";
 import { formatInterval } from "../utils/billing-format";
 import { benefitLines } from "../utils/plan-benefits";
 import { savingPercent } from "../utils/plan-terms";
-import { t } from "@/core/i18n";
 import { TextStyles } from "@/shared/theme/text-styles";
 
 export default function PlanPickerScreen() {
@@ -47,7 +48,7 @@ export default function PlanPickerScreen() {
       });
       setSelected(pre);
     } catch (e) {
-      setError(friendlyBillingMessage(e, "We couldn't load subscription plans."));
+      setError(friendlyBillingMessage(e, t("premium.plansLoadFailed")));
     } finally {
       setLoading(false);
     }
@@ -97,14 +98,14 @@ export default function PlanPickerScreen() {
   return (
     <BillingShell title={t("premium.plansTitle")} backFallback="/(app)/billing">
       {loading ? (
-        <ActivityIndicator accessibilityLabel="Loading plans" />
+        <ActivityIndicator accessibilityLabel={t("premium.loadingPlans")} />
       ) : error ? (
         <View style={{ minHeight: 280 }}>
           <ErrorState message={error} onRetry={load} />
         </View>
       ) : plans.length === 0 ? (
         <>
-          <ThemedText themeColor="textSecondary">{t("premium.notOnSale")}</ThemedText>
+          <ThemedText themeColor="textSecondary">{t("premium.noPlans")}</ThemedText>
           {offerLines.length > 0 ? (
             <>
               <ThemedText style={TextStyles.headline} accessibilityRole="header">{t("premium.whatItAdds")}</ThemedText>
@@ -113,20 +114,26 @@ export default function PlanPickerScreen() {
           ) : null}
         </>
       ) : (
-        plans.map(([planKey, plan]) => (
-          <PlanCard
-            key={planKey}
-            planName={plan.name}
-            description={offer?.planKey === planKey ? offer.description : null}
-            benefits={offer?.planKey === planKey ? benefitLines(offer.benefits) : []}
-            options={plan.options}
-            selectedKey={selected[planKey] ?? null}
-            onSelect={(o) =>
-              setSelected((s) => ({ ...s, [planKey]: optionKey(o) }))
-            }
-            onContinue={onContinue}
+        <>
+          {plans.map(([planKey, plan]) => (
+            <PlanCard
+              key={planKey}
+              planName={plan.name}
+              description={offer?.planKey === planKey ? offer.description : null}
+              benefits={offer?.planKey === planKey ? benefitLines(offer.benefits) : []}
+              options={plan.options}
+              selectedKey={selected[planKey] ?? null}
+              onSelect={(o) =>
+                setSelected((s) => ({ ...s, [planKey]: optionKey(o) }))
+              }
+              onContinue={onContinue}
+            />
+          ))}
+          <RestorePurchasesButton
+            options={view?.options ?? []}
+            onRestored={() => router.replace("/(app)/billing" as never)}
           />
-        ))
+        </>
       )}
     </BillingShell>
   );

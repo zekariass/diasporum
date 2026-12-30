@@ -21,6 +21,7 @@ import { isValidEmail } from '@/features/authentication/utils/password-rules';
 import { createApiClient } from '@/core/api/api-client';
 import { useAuth } from '@/core/auth/auth-provider';
 import { ApiError } from '@/core/api/api-error';
+import { t } from '@/core/i18n';
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
@@ -40,7 +41,7 @@ export default function ForgotPasswordScreen() {
       await api.forgotPassword(email.trim());
       setSent(true); // generic success — no account-existence leak
     } catch (e) {
-      setError(ApiError.isApiError(e) ? e.userMessage : 'Request failed. Try again.');
+      setError(ApiError.isApiError(e) ? e.userMessage : t('auth.requestFailed'));
     } finally {
       setLoading(false);
     }
@@ -56,19 +57,19 @@ export default function ForgotPasswordScreen() {
       {sent ? (
         <AuthHeading
           centered
-          title="Check your inbox"
-          subtitle={`If an account exists for ${email.trim()}, a reset link is on its way. Open it on this device.`}
+          title={t('auth.checkInbox')}
+          subtitle={t('auth.resetSent', { email: email.trim() })}
         />
       ) : (
         <AuthHeading
-          title="Forgot your password?"
-          subtitle="Enter the email you signed up with and we'll send you a link to reset it."
+          title={t('auth.forgotTitle')}
+          subtitle={t('auth.forgotSubtitle')}
         />
       )}
       {error ? <ErrorBanner message={error} onDismiss={() => setError(null)} /> : null}
       {sent ? null : (
         <AuthField
-          label="Email address"
+          label={t('auth.emailAddress')}
           value={email}
           onChangeText={setEmail}
           autoCapitalize="none"
@@ -81,16 +82,16 @@ export default function ForgotPasswordScreen() {
         />
       )}
       {sent ? (
-        <GlobeButton label="Back to log in" onPress={toLogin} />
+        <GlobeButton label={t('auth.backToLogin')} onPress={toLogin} />
       ) : (
         <GlobeButton
-          label="Send reset link"
+          label={t('auth.sendResetLink')}
           onPress={() => void submit()}
           loading={loading}
           disabled={!isValidEmail(email)}
         />
       )}
-      {sent ? null : <AuthFooterLink prompt="Remembered it?" action="Log in" onPress={toLogin} />}
+      {sent ? null : <AuthFooterLink prompt={t('auth.rememberedIt')} action={t('auth.logIn')} onPress={toLogin} />}
     </AuthScreen>
   );
 }

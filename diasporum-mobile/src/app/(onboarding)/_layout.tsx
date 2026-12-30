@@ -8,6 +8,7 @@
 import { Redirect, Stack } from 'expo-router';
 
 import { useAuth } from '@/core/auth/auth-provider';
+import { t } from '@/core/i18n';
 import { useSession } from '@/core/session/session-provider';
 import { GlobeStatus } from '@/features/globe/components/globe-screen';
 import { ErrorState } from '@/shared/components/error-state';
@@ -17,7 +18,7 @@ export default function OnboardingLayout() {
   const { session, isLoading, error, onboardingStep, refresh } = useSession();
 
   if (authState.status === 'loading' || isLoading) {
-    return <GlobeStatus message="Setting things up…" keepScene />;
+    return <GlobeStatus message={t('onboarding.settingUp')} keepScene />;
   }
 
   if (authState.status === 'unauthenticated') {

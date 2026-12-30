@@ -12,6 +12,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { GlobePalette } from '@/constants/colors';
 import { ApiError } from '@/core/api/api-error';
+import { t } from '@/core/i18n';
 import { useSession } from '@/core/session/session-provider';
 import { createCommunityApi } from '@/features/communities/services/community-api';
 import type { OnboardingCompleteResponse } from '@/features/communities/types/community-types';
@@ -49,8 +50,8 @@ export default function CompleteScreen() {
     } catch (err) {
       setError(
         ApiError.isApiError(err) && err.httpStatus === 404
-          ? 'This community is not available right now. Please contact support.'
-          : ApiError.isApiError(err) ? err.userMessage : 'Something went wrong. Please try again.',
+          ? t('onboarding.communityUnavailable')
+          : ApiError.isApiError(err) ? err.userMessage : t('common.somethingWentWrong'),
       );
     }
   }, [apiClient, also]);
@@ -83,22 +84,24 @@ export default function CompleteScreen() {
       <>
         <GlobeBlock top={textTop}>
           <Rise delay={1300}>
-            <GlobeText style={styles.title} accessibilityRole="header">You’re in!</GlobeText>
+            <GlobeText style={styles.title} accessibilityRole="header">{t('onboarding.youreIn')}</GlobeText>
           </Rise>
           <Rise delay={1450}>
-            <GlobeText style={styles.line}>Welcome to {result.community.name}.</GlobeText>
+            <GlobeText style={styles.line}>
+              {t('onboarding.welcomeTo', { name: result.community.name })}
+            </GlobeText>
           </Rise>
         </GlobeBlock>
         <GlobeBlock bottom={bottom}>
           <Rise delay={1600} style={styles.actions}>
             <GlobeButton
-              label="Explore my community"
+              label={t('onboarding.exploreCommunity')}
               onPress={() => void leave('home')}
               loading={leaving === 'home'}
               disabled={leaving !== null}
             />
             <GlobeButton
-              label="Add a photo and bio"
+              label={t('onboarding.addPhotoBio')}
               variant="plain"
               onPress={() => void leave('profile')}
               loading={leaving === 'profile'}
@@ -114,16 +117,16 @@ export default function CompleteScreen() {
         <GlobeBlock top={communityLayout(frame).contentTop}>
           <Rise>
             <GlobeText style={[globeTextStyles.title, globeTextStyles.centred]} accessibilityRole="header">
-              We couldn’t join you just yet
+              {t('onboarding.couldNotJoin')}
             </GlobeText>
             <GlobeText style={styles.line} accessibilityRole="alert">{error}</GlobeText>
           </Rise>
         </GlobeBlock>
         <GlobeBlock bottom={bottom}>
           <Rise delay={100} style={styles.actions}>
-            <GlobeButton label="Try again" onPress={() => void join()} />
+            <GlobeButton label={t('common.retry')} onPress={() => void join()} />
             <GlobeButton
-              label="Back to my community"
+              label={t('onboarding.backToCommunity')}
               variant="plain"
               onPress={() =>
                 router.canGoBack() ? router.back() : router.replace('/(onboarding)/community-preview' as never)}
@@ -136,8 +139,8 @@ export default function CompleteScreen() {
     body = (
       <GlobeBlock top={communityLayout(frame).contentTop}>
         <Rise delay={500}>
-          <View accessible accessibilityRole="progressbar" accessibilityLabel="Setting up your community…">
-            <GlobeText style={styles.line}>Setting up your community…</GlobeText>
+          <View accessible accessibilityRole="progressbar" accessibilityLabel={t('onboarding.settingUpCommunity')}>
+            <GlobeText style={styles.line}>{t('onboarding.settingUpCommunity')}</GlobeText>
           </View>
         </Rise>
       </GlobeBlock>

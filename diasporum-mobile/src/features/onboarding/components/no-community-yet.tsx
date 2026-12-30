@@ -8,6 +8,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { GlobePalette } from "@/constants/colors";
 import { ApiError } from "@/core/api/api-error";
+import { t } from "@/core/i18n";
 import { useSession } from "@/core/session/session-provider";
 import { createCommunityApi } from "@/features/communities/services/community-api";
 import type { CommunityView } from "@/features/communities/types/community-types";
@@ -48,7 +49,7 @@ export function NoCommunityYet({ onStarted, onEditDetails }: { onStarted: () => 
       const res = await createCommunityApi(apiClient).availableCommunities();
       setItems(byRelevance(res.items.filter((c) => c.active), origin, current));
     } catch (e) {
-      setError(ApiError.isApiError(e) ? e.userMessage : "Could not load communities.");
+      setError(ApiError.isApiError(e) ? e.userMessage : t("onboarding.communitiesLoadFailed"));
     }
   }, [apiClient, origin, current]);
 
@@ -67,7 +68,7 @@ export function NoCommunityYet({ onStarted, onEditDetails }: { onStarted: () => 
       await refresh();
       onStarted();
     } catch (e) {
-      setError(ApiError.isApiError(e) ? e.userMessage : "Something went wrong. Please try again.");
+      setError(ApiError.isApiError(e) ? e.userMessage : t("common.somethingWentWrong"));
       setSaving(false);
     }
   }
@@ -77,10 +78,10 @@ export function NoCommunityYet({ onStarted, onEditDetails }: { onStarted: () => 
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View>
           <GlobeText style={globeTextStyles.title} accessibilityRole="header">
-            Yours isn’t open yet
+            {t("onboarding.notOpenTitle")}
           </GlobeText>
           <GlobeText style={styles.subtitle}>
-            Pick up to {MAX_STARTING_COMMUNITIES} to read until it opens.
+            {t("onboarding.pickUpTo", { count: MAX_STARTING_COMMUNITIES })}
           </GlobeText>
         </View>
         <CommunitySearchField value={query} onChange={setQuery} />
@@ -97,31 +98,31 @@ export function NoCommunityYet({ onStarted, onEditDetails }: { onStarted: () => 
             />
             {items && shown.length === 0 ? (
               <GlobeText style={styles.subtitle}>
-                {query.trim() ? "No community matches that." : "None share your countries. Search to find others."}
+                {query.trim() ? t("onboarding.noCommunityMatch") : t("onboarding.noneShareCountries")}
               </GlobeText>
             ) : null}
           </>
         )}
         <View style={[styles.notify, { backgroundColor: theme.selected }]}>
-          <ThemedText style={styles.notifyText}>Tell me when mine opens</ThemedText>
-          <Toggle value={notifyMe} onValueChange={setNotifyMe} accessibilityLabel="Tell me when mine opens" />
+          <ThemedText style={styles.notifyText}>{t("onboarding.notifyWhenOpen")}</ThemedText>
+          <Toggle value={notifyMe} onValueChange={setNotifyMe} accessibilityLabel={t("onboarding.notifyWhenOpen")} />
         </View>
         {error ? (
           <View style={styles.error}>
             <ThemedText style={{ color: theme.error }} accessibilityRole="alert">{error}</ThemedText>
-            {items === null ? <PrimaryButton label="Try again" variant="secondary" onPress={() => void load()} /> : null}
+            {items === null ? <PrimaryButton label={t("common.retry")} variant="secondary" onPress={() => void load()} /> : null}
           </View>
         ) : null}
       </ScrollView>
       <View style={[styles.footer, { paddingBottom: screenLayout(frame).bottom }]}>
         <GlobeButton
-          label="Start reading"
+          label={t("onboarding.startReading")}
           onPress={() => void start()}
           loading={saving}
           disabled={saving || chosen.length === 0}
         />
-        <GlobeButton label="Change my countries" variant="plain" onPress={onEditDetails} />
-        <GlobeNote>Reading and replying are free. Posting needs Premium until yours opens.</GlobeNote>
+        <GlobeButton label={t("onboarding.changeCountries")} variant="plain" onPress={onEditDetails} />
+        <GlobeNote>{t("onboarding.waitingNote")}</GlobeNote>
       </View>
     </Rise>
   );

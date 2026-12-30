@@ -10,6 +10,7 @@ import type {
   PurchasedPrice,
   ProofRequest,
   ProofResult,
+  StoreRestoreResult,
   SubscriptionView,
 } from "../types/billing-types";
 import { visibleOptions } from "../utils/hosted-checkout";
@@ -75,6 +76,15 @@ export function createBillingApi(client: ApiClient) {
         {},
         { authenticated: true },
       ),
+
+    /**
+     * After the store SDK restored: the backend asks RevenueCat about the caller and brings the
+     * account in line. The app's own view of the entitlement is never sent.
+     */
+    restoreStorePurchases: () =>
+      client.post<StoreRestoreResult>(`${BASE}/store-purchases/restore`, {}, {
+        authenticated: true,
+      }),
 
     submitProof: (paymentId: string, req: ProofRequest) =>
       client.post<ProofResult>(

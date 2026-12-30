@@ -12,10 +12,8 @@ export type ConsoleIcon =
   | "billing"
   | "shop"
   | "payments"
-  | "spare-bag"
   | "ticketing"
   | "community"
-  | "service"
   | "taxonomy";
 
 export interface ConsoleSection {
@@ -127,17 +125,30 @@ export const CONSOLE_SECTIONS: ConsoleSection[] = [
     api: "/admin/payments/corridors",
     description: "Compliance-approved cross-border pairs: which buyers can pay sellers paid out in another country.",
   },
-  { segment: "spare-bag", label: "Spare bag", icon: "spare-bag", ready: false, api: "/admin/spare-bag" },
-  { segment: "ticketing", label: "Ticketing", icon: "ticketing", ready: false, api: "/admin/ticketing" },
+  {
+    segment: "ticketing",
+    label: "Ticketing",
+    icon: "ticketing",
+    ready: true,
+    api: "/admin/ticketing",
+    description: "Organiser payouts and payout accounts, refunds paid by hand or forced by an admin, and the ticket fee rules of each market.",
+  },
   {
     segment: "community-access",
     label: "Community access",
     icon: "community",
-    ready: false,
+    ready: true,
     api: "/admin/community-access",
+    description: "Switch community modules on or off globally, per country or per community; activate communities; waive a member's country-change wait.",
   },
-  { segment: "service", label: "Services", icon: "service", ready: false, api: "/admin/service" },
-  { segment: "taxonomy", label: "Taxonomy", icon: "taxonomy", ready: false, api: "/admin/taxonomy" },
+  {
+    segment: "taxonomy",
+    label: "Taxonomy",
+    icon: "taxonomy",
+    ready: true,
+    api: "/admin/taxonomy/categories",
+    description: "Each country's practical categories for feed posts, events and community help: create, edit, switch on or off.",
+  },
 ];
 
 export function sectionHref(base: string, segment: string | null): string {

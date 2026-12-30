@@ -11,6 +11,7 @@ jest.mock("@/features/billing/hooks/use-billing-api", () => ({ useBillingApi: ()
 jest.mock("@/features/billing/hooks/use-revenuecat-purchase", () => ({
   useRevenueCatPurchase: () => ({ available: false, packages: [] }),
 }));
+jest.mock("react-native-purchases", () => ({ PURCHASES_ERROR_CODE: {}, isPurchasesError: () => false }));
 jest.mock("react-native-safe-area-context", () => ({
   ...jest.requireActual("react-native-safe-area-context"),
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
