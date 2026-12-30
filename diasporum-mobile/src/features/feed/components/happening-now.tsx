@@ -1,12 +1,11 @@
 /**
  * HappeningNow — Home's "Happening now" strip (concept "02 · Home"): the next
- * few upcoming events as large gradient cards in a horizontal carousel, with
+ * few upcoming events as small gradient cards in a horizontal carousel, with
  * "See all" opening the Events screen. Renders nothing when there are none.
  */
 import React from "react";
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { HighlightGradients, StaticColors, whiteAlpha } from "@/constants/colors";
@@ -40,11 +39,15 @@ export function happeningWhen(startsAt: string, timeZone: string, now: number): 
   return formatEventShort(startsAt, tz);
 }
 
+/** The place, or "Online"; null when neither is known. */
+export function happeningPlace({ event: e }: EventItem): string | null {
+  return e.locationName ?? (e.eventMode === "ONLINE_EXTERNAL" ? "Online" : null);
+}
+
 /** "Camden · 84 attending" — place (or Online) and the expected head count. */
 export function happeningMeta(item: EventItem): string {
-  const e = item.event;
   return [
-    e.locationName ?? (e.eventMode === "ONLINE_EXTERNAL" ? "Online" : null),
+    happeningPlace(item),
     item.counts.attending > 0 ? `${item.counts.attending} attending` : null,
   ]
     .filter(Boolean)
@@ -64,11 +67,11 @@ export function HappeningNow({
   const { width } = useWindowDimensions();
   if (items.length === 0) return null;
   // One card and a peek of the next — never wider than a comfortable read.
-  const cardWidth = Math.min(300, Math.round(width * 0.68));
+  const cardWidth = Math.min(240, Math.round(width * 0.62));
 
   return (
     <View testID="happening-now">
-      <SectionHeading title="Happening now" actionLabel="See all" onAction={onSeeAll} />
+      <SectionHeading title="Happening now" actionLabel="See all" onAction={onSeeAll} compact />
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -96,24 +99,12 @@ export function HappeningNow({
                 end={{ x: 1, y: 1 }}
                 style={StyleSheet.absoluteFill}
               />
-              <View style={styles.top}>
-                <View style={styles.icon}>
-                  <Ionicons name="calendar-outline" size={16} color={StaticColors.white} />
-                </View>
-                <ThemedText style={[TextStyles.overline, styles.white, styles.flex]} numberOfLines={1}>
-                  {when.toUpperCase()}
-                </ThemedText>
-              </View>
-              <View style={styles.bottom}>
-                <ThemedText style={[TextStyles.headline, styles.white]} numberOfLines={2}>
-                  {e.title}
-                </ThemedText>
-                {meta ? (
-                  <ThemedText style={[TextStyles.caption, styles.meta]} numberOfLines={1}>
-                    {meta}
-                  </ThemedText>
-                ) : null}
-              </View>
+              <ThemedText style={[TextStyles.caption, styles.when]} numberOfLines={1}>
+                {[when, happeningPlace(item)].filter(Boolean).join(" · ")}
+              </ThemedText>
+              <ThemedText style={[TextStyles.name, styles.title]} numberOfLines={2}>
+                {e.title}
+              </ThemedText>
             </Pressable>
           );
         })}
@@ -125,25 +116,14 @@ export function HappeningNow({
 const styles = StyleSheet.create({
   strip: { gap: Spacing.two + Spacing.one, paddingHorizontal: Spacing.three, paddingBottom: Spacing.one },
   card: {
-    minHeight: 140,
-    padding: Spacing.three,
+    minHeight: 84,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: BorderRadius.lg,
     overflow: "hidden",
-    justifyContent: "space-between",
-    gap: Spacing.three,
+    gap: Spacing.one,
   },
   pressed: { opacity: 0.88 },
-  top: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
-  icon: {
-    width: 28,
-    height: 28,
-    borderRadius: BorderRadius.sm,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: whiteAlpha(0.2),
-  },
-  flex: { flex: 1 },
-  bottom: { gap: 2 },
-  white: { color: StaticColors.white },
-  meta: { color: whiteAlpha(0.88) },
+  title: { color: StaticColors.white },
+  when: { color: whiteAlpha(0.9) },
 });

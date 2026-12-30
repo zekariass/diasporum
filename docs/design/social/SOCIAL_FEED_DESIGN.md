@@ -59,7 +59,7 @@ The first post now starts about 140 pt below the safe area (today it is about 28
 ### 2.1 Feed tabs
 | Tab | Source | Status | Notes |
 |---|---|---|---|
-| **For you** (default) | `GET /feed/community?mode=FOR_YOU` | **Exists** (ranking is "unseen first, then newest") | Rename nothing. Real ranking needs the backend. Do not claim "personalised" in copy. |
+| **For you** (default) | `GET /feed/community?mode=FOR_YOU` | **Exists** (unseen first; then publish time, moved later for people you follow and for replies and likes: `FeedService.RANK_TS`) | Rename nothing. Events already in "Happening now" are left out, and two posts come before each other event. |
 | **Following** | `GET /feed/following` | **Exists** | Spans all communities the viewer can read. **Every post shows a community context line** when it is not from the active community. |
 | **Latest** | `GET /feed/community?mode=LATEST` | **Exists** | Strictly newest first in the active community |
 

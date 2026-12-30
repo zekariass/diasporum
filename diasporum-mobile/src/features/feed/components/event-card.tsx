@@ -1,27 +1,22 @@
 /**
- * EventCard — feed-native rendering of EVENT_REFERENCE items (v10.17).
- *
- * The outer frame mirrors PostItem exactly — same avatar column, padding,
- * typography and divider — so an event reads as a natural timeline item: an
- * organizer header, the Events badge and a Figma "Reference Card" (date tile,
- * title, when and where, live RSVP counts) that taps through to Event Detail.
- * Feed interactions (reactions/comments) are post-only, so the event item
- * deliberately renders no action row rather than pretending.
+ * EventCard — an event in the Home timeline (EVENT_REFERENCE items): one flat
+ * row on the posts' grid, with the date where a post has its avatar, then the
+ * title, when and where, who is coming and an "Interested" button. The text
+ * opens the event, where going, waitlists and tickets are handled.
  */
 
 import React from "react";
-import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
+import { t } from "@/core/i18n";
+import type { RsvpStatus } from "@/features/events/types/event-types";
 import { useTheme } from "@/hooks/use-theme";
 
-import { CategoryBadge } from "@/shared/components/social/category-badge";
-import { IdentityLine } from "@/shared/components/social/identity-line";
 import { BorderRadius, Space } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
-import { timeAgo } from "../utils/time-ago";
-import { Avatar } from "./avatar";
+import { haptic } from "@/shared/utils/haptics";
 import type { EventSummary } from "../types/feed-types";
 import { useNow } from "@/hooks/use-now";
 
@@ -104,84 +99,163 @@ function participationLabel(event: EventSummary): string | null {
 
 export const EventCard = React.memo(function EventCard({
   eventSummary,
-  publishedAt,
+  myRsvp = null,
   onPress,
-  style,
+  onToggleInterested,
 }: {
   eventSummary: EventSummary;
-  publishedAt: string;
+  myRsvp?: RsvpStatus | null;
   onPress: () => void;
-  /** Extra container style (Home lays the row out as a card). */
-  style?: StyleProp<ViewStyle>;
+  onToggleInterested: () => void;
 }) {
   const now = useNow();
   const theme = useTheme();
-  const online = isOnline(eventSummary.eventMode);
+  const { title, startsAt, timezone, cancelled, soldOut } = eventSummary;
   const participation = participationLabel(eventSummary);
-  const organizerName = eventSummary.organizerDisplayName ?? "Organizer";
-  const date = dateTile(eventSummary.startsAt, eventSummary.timezone);
-  const place = online ? "Online event" : (eventSummary.locationName ?? "Location to be announced");
+  const date = dateTile(startsAt, timezone);
+  const place = isOnline(eventSummary.eventMode)
+    ? "Online event"
+    : (eventSummary.locationName ?? "Location to be announced");
+  const when = `${shortWhen(startsAt, timezone)} · ${place}`;
+  const state = cancelled ? "Cancelled" : soldOut ? "Sold out" : null;
+  const organizer = eventSummary.organizerDisplayName;
+  // Responses close when the event starts.
+  const open = !cancelled && Date.parse(startsAt) > now;
 
   return (
-    <View style={[styles.row, { borderBottomColor: theme.border }, style]} testID="event-feed-card">
-      {/* Avatar column — identical geometry to PostItem. */}
-      <View style={styles.avatarCol}>
-        <Avatar
-          name={organizerName}
-          mediaId={eventSummary.organizerAvatarMediaId}
-          userId={eventSummary.organizerId ?? undefined}
-          size={40}
-        />
+    // Tapping anywhere on the row opens the event; screen readers get the text
+    // and the button as two separate elements.
+    <Pressable
+      accessible={false}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.row,
+        { borderBottomColor: theme.borderSubtle },
+        pressed && styles.pressed,
+      ]}
+      testID="event-feed-card"
+    >
+      <View style={[styles.date, { backgroundColor: theme.categoryEventsSubtle }]} aria-hidden>
+        <ThemedText style={[TextStyles.badge, { color: theme.categoryEvents }]}>{date.month}</ThemedText>
+        <ThemedText style={[styles.day, { color: theme.categoryEvents }]}>{date.day}</ThemedText>
       </View>
 
       <View style={styles.body}>
-        <IdentityLine displayName={organizerName} time={timeAgo(publishedAt, now)} />
-
-        <View style={styles.badgeRow}>
-          <CategoryBadge name="Events" />
-          {eventSummary.cancelled ? (
-            <View style={[styles.state, { backgroundColor: theme.errorSurface }]}>
-              <ThemedText style={[TextStyles.badge, { color: theme.danger }]}>Cancelled</ThemedText>
-            </View>
-          ) : eventSummary.soldOut ? (
-            <View style={[styles.state, { backgroundColor: theme.backgroundElement }]}>
-              <ThemedText style={TextStyles.badge} themeColor="textSecondary">Sold out</ThemedText>
-            </View>
-          ) : null}
-        </View>
-
         <Pressable
           onPress={onPress}
           accessibilityRole="button"
-          accessibilityLabel={`View event: ${eventSummary.title}`}
-          style={({ pressed }) => [styles.reference, { borderColor: theme.border }, pressed && styles.pressed]}
+          accessibilityLabel={[
+            `View event: ${title}`,
+            `${date.day} ${date.month}`,
+            when,
+            organizer ? `by ${organizer}` : null,
+          ]
+            .filter(Boolean)
+            .join(", ")}
         >
-          <View style={[styles.date, { backgroundColor: theme.categoryEventsSubtle }]}>
-            <ThemedText style={[TextStyles.badge, { color: theme.categoryEvents }]}>{date.month}</ThemedText>
-            <ThemedText style={[TextStyles.title, { color: theme.categoryEvents }]}>{date.day}</ThemedText>
-          </View>
-          <View style={styles.referenceCopy}>
-            <ThemedText style={TextStyles.name} numberOfLines={2}>
-              {eventSummary.title}
-            </ThemedText>
-            <ThemedText style={TextStyles.caption} themeColor="textSecondary" numberOfLines={2}>
-              {`${shortWhen(eventSummary.startsAt, eventSummary.timezone)} · ${place}`}
-            </ThemedText>
-            {participation ? (
-              <ThemedText style={TextStyles.labelSmall} numberOfLines={1}>
-                {participation}
-              </ThemedText>
+          <ThemedText style={TextStyles.name} numberOfLines={2}>
+            {title}
+          </ThemedText>
+          <ThemedText style={[TextStyles.caption, styles.when]} themeColor="textSecondary" numberOfLines={1}>
+            {when}
+          </ThemedText>
+        </Pressable>
+
+        {state || participation || open ? (
+          <View style={styles.footer}>
+            <View style={styles.status}>
+              {state ? (
+                <View
+                  style={[
+                    styles.state,
+                    { backgroundColor: cancelled ? theme.errorSurface : theme.backgroundElement },
+                  ]}
+                >
+                  <ThemedText
+                    style={[TextStyles.badge, { color: cancelled ? theme.danger : theme.textSecondary }]}
+                  >
+                    {state}
+                  </ThemedText>
+                </View>
+              ) : null}
+              {participation ? (
+                <ThemedText
+                  style={[TextStyles.caption, styles.participation]}
+                  themeColor="textSecondary"
+                  numberOfLines={1}
+                >
+                  {participation}
+                </ThemedText>
+              ) : null}
+            </View>
+            {open ? (
+              <ResponseButton
+                title={title}
+                myRsvp={myRsvp}
+                onOpen={onPress}
+                onToggleInterested={onToggleInterested}
+              />
             ) : null}
           </View>
-          <Ionicons name="chevron-forward" size={18} color={theme.textSecondary} />
-        </Pressable>
+        ) : null}
       </View>
-    </View>
+    </Pressable>
   );
 });
 
+/**
+ * Toggles "Interested". Someone already going or waitlisted sees that instead,
+ * and the button opens the event: a stray tap must never give up their place.
+ */
+function ResponseButton({
+  title,
+  myRsvp,
+  onOpen,
+  onToggleInterested,
+}: {
+  title: string;
+  myRsvp: RsvpStatus | null;
+  onOpen: () => void;
+  onToggleInterested: () => void;
+}) {
+  const theme = useTheme();
+  const held = myRsvp === "GOING" || myRsvp === "WAITLISTED";
+  const selected = held || myRsvp === "INTERESTED";
+  const label =
+    myRsvp === "GOING"
+      ? t("feed.going")
+      : myRsvp === "WAITLISTED"
+        ? t("feed.waitlisted")
+        : t("feed.interested");
+  const color = selected ? theme.categoryEvents : theme.textPrimary;
+  return (
+    <Pressable
+      onPress={() => {
+        if (held) return onOpen();
+        haptic.selection();
+        onToggleInterested();
+      }}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel={held ? `${label}: ${title}` : t("feed.interestedIn", { title })}
+      accessibilityState={{ selected }}
+      style={({ pressed }) => [
+        styles.response,
+        {
+          backgroundColor: selected ? theme.categoryEventsSubtle : theme.surfaceRaised,
+          borderColor: selected ? theme.categoryEvents : theme.borderDefault,
+        },
+        pressed && styles.pressed,
+      ]}
+    >
+      <Ionicons name={held ? "checkmark" : selected ? "star" : "star-outline"} size={16} color={color} />
+      <ThemedText style={[TextStyles.labelSmall, { color }]}>{label}</ThemedText>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
-  // Outer geometry matches PostItem's row exactly.
+  // Outer geometry matches PostItem's thread row.
   row: {
     flexDirection: "row",
     gap: Space.md,
@@ -189,28 +263,40 @@ const styles = StyleSheet.create({
     maxWidth: 720,
     alignSelf: "center",
     paddingHorizontal: Space.lg,
-    paddingVertical: Space.md,
+    paddingTop: Space.lg,
+    paddingBottom: Space.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  avatarCol: { width: 40, flexShrink: 0, paddingTop: 1, alignItems: "center" },
-  body: { flex: 1, minWidth: 0, gap: Space.sm },
-  badgeRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
-  state: { paddingHorizontal: Space.sm, paddingVertical: 2, borderRadius: BorderRadius.full },
-  reference: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Space.md,
-    padding: Space.md,
-    borderWidth: 1,
-    borderRadius: BorderRadius.md,
-  },
   date: {
-    width: 48,
-    minHeight: 52,
+    width: 40,
+    height: 46,
+    flexShrink: 0,
     borderRadius: BorderRadius.sm,
     alignItems: "center",
     justifyContent: "center",
   },
-  referenceCopy: { flex: 1, minWidth: 0, gap: 2 },
+  day: { ...TextStyles.title, fontSize: 20, lineHeight: 24 },
+  body: { flex: 1, minWidth: 0 },
+  when: { marginTop: 2 },
+  footer: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: Space.md,
+    marginTop: Space.sm,
+  },
+  status: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: Space.sm },
+  participation: { flexShrink: 1 },
+  state: { paddingHorizontal: Space.sm, paddingVertical: 2, borderRadius: BorderRadius.full },
+  response: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    minHeight: 36,
+    paddingLeft: 11,
+    paddingRight: 14,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+  },
   pressed: { opacity: 0.7 },
 });

@@ -50,6 +50,11 @@ export const en = {
     couldNotDelete: "Couldn't delete post",
     restored: "It has been restored. Please try again.",
     tryAgain: "Please try again.",
+    couldNotUpdateInterest: "Couldn't update your response",
+    interested: "Interested",
+    interestedIn: "Interested in {title}",
+    going: "Going",
+    waitlisted: "Waitlisted",
   },
 } as const;
 

@@ -9,7 +9,7 @@
 import React, { useCallback, useMemo, useRef } from "react";
 import { RefreshControl, SectionList, StyleSheet } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { useRouter } from "expo-router";
 import { safeBack } from "@/core/navigation/safe-back";
 
@@ -95,7 +95,7 @@ export default function SavedEventsScreen() {
 
   return (
     <ThemedView style={[styles.root, { backgroundColor: theme.background }]}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
         <EventsHeader title="Saved" subtitle="Events you've saved for later" onBack={safeBack} />
 

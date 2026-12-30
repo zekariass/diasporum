@@ -16,7 +16,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
 
@@ -236,7 +236,7 @@ export default function PersonProfileScreen() {
 
   return (
     <ThemedView style={styles.root}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={styles.root} edges={["top"]}>
         <View style={styles.topBar}>
           <Pressable

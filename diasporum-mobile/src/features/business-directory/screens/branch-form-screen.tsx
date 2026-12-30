@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Switch, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
@@ -327,7 +327,7 @@ export default function BranchFormScreen() {
 
   return (
     <ThemedView style={styles.root}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={styles.root} edges={["top"]}>
         <DirectoryHeader title={title} subtitle={state.locationName.trim() || undefined} />
         <KeyboardAwareScrollView contentContainerStyle={directoryStyles.content}>

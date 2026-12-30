@@ -11,6 +11,7 @@ import com.diasporum.backend.moderation.internal.application.ModerationQueueServ
 import com.diasporum.backend.moderation.internal.application.ModerationQueueService.ActionCommand;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -284,6 +285,59 @@ class FeedModuleIntegrationTest {
         assertEquals("FEED_POST:" + a, page.items().get(1).itemId());
         assertFalse(page.items().get(0).viewed());
         assertTrue(page.items().get(1).viewed());
+    }
+
+    private void publishedHoursAgo(UUID post, int hours) {
+        // A trigger keeps the original publish time on update.
+        jdbc.execute("ALTER TABLE feed_posts DISABLE TRIGGER USER");
+        jdbc.update("UPDATE feed_posts SET published_at=now()"
+                + " - make_interval(hours => ?) WHERE id=?", hours, post);
+        jdbc.execute("ALTER TABLE feed_posts ENABLE TRIGGER USER");
+    }
+
+    private List<String> forYouIds(int pageSize) {
+        var ids = new ArrayList<String>();
+        String cursor = null;
+        do {
+            var page = service.communityFeed(u2, community, "FOR_YOU", null,
+                    cursor, pageSize);
+            page.items().forEach(i -> ids.add(i.itemId()));
+            cursor = page.nextCursor();
+        } while (cursor != null && ids.size() < 50);
+        return ids;
+    }
+
+    @Test
+    void forYouRanksFollowedThenDiscussedThenNewest() {
+        UUID u3 = user("feed-ranked-author");
+        jdbc.update("UPDATE profiles SET origin_country_id=?,"
+                + " current_country_id=(SELECT current_country_id FROM profiles"
+                + " WHERE id=?) WHERE id=?", origin, u1, u3);
+        communityService.join(u3, community);
+        UUID quiet = makePost(u1, "GENERAL");
+        UUID liked = makePost(u1, "GENERAL");
+        UUID followed = makePost(u3, "GENERAL");
+        UUID followedOld = makePost(u3, "GENERAL");
+        UUID own = makePost(u2, "GENERAL");
+        publishedHoursAgo(own, 1);
+        publishedHoursAgo(quiet, 2);
+        publishedHoursAgo(liked, 5);
+        publishedHoursAgo(followed, 10);
+        publishedHoursAgo(followedOld, 24 * 30);
+        socialFollow(u2, u3);
+        service.react(u2, liked, "LIKE");
+
+        var expected = List.of("FEED_POST:" + own, "FEED_POST:" + followed,
+                "FEED_POST:" + liked, "FEED_POST:" + quiet,
+                "FEED_POST:" + followedOld);
+        assertEquals(expected, forYouIds(20));
+        assertEquals(expected, forYouIds(1), "paging keeps the ranked order");
+        assertEquals(List.of("FEED_POST:" + own, "FEED_POST:" + quiet,
+                        "FEED_POST:" + liked, "FEED_POST:" + followed,
+                        "FEED_POST:" + followedOld),
+                service.communityFeed(u2, community, "LATEST", null, null, 20)
+                        .items().stream().map(FeedService.FeedItem::itemId)
+                        .toList(), "Latest stays newest first");
     }
 
     @Test

@@ -10,6 +10,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -106,6 +107,27 @@ public class EventsApiImpl implements EventsApi {
                 (rs, i) -> new EventFeedRef(rs.getObject("id", UUID.class),
                         rs.getTimestamp("sort_ts").toInstant()),
                 args.toArray());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, String> myRsvps(UUID viewer, Collection<UUID> eventIds) {
+        if (eventIds == null || eventIds.isEmpty()) {
+            return Map.of();
+        }
+        var args = new ArrayList<Object>();
+        args.add(viewer);
+        args.addAll(eventIds);
+        String ph = eventIds.stream().map(x -> "?::uuid")
+                .collect(Collectors.joining(","));
+        var out = new HashMap<UUID, String>();
+        jdbc.query("SELECT event_id, status::text FROM event_rsvps"
+                        + " WHERE user_id=? AND event_id IN (" + ph + ")",
+                rs -> {
+                    out.put(rs.getObject("event_id", UUID.class),
+                            rs.getString("status"));
+                }, args.toArray());
+        return out;
     }
 
     @Override

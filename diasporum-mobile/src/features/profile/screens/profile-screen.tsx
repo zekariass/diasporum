@@ -10,7 +10,7 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, RefreshControl, Share, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { useFocusEffect, useRouter } from "expo-router";
 
 import { ThemedView } from "@/components/themed-view";
@@ -276,7 +276,7 @@ export default function ProfileScreen() {
 
   return (
     <ThemedView style={styles.root}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={styles.root} edges={["top"]}>
         <FlatList
           data={rows}

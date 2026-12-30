@@ -1,7 +1,7 @@
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
 import { Stack, ThemeProvider as NavigationThemeProvider } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
+import { AppStatusBar } from '@/shared/components/app-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   Inter_400Regular,
@@ -35,7 +35,7 @@ function ThemedNavigation() {
   const { scheme, tokens } = useThemePreference();
   return (
     <NavigationThemeProvider value={buildNavigationTheme(scheme, tokens, 'transparent')}>
-      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+      <AppStatusBar />
       <AuthProvider>
         <SessionProvider>
           <GlobeStage>

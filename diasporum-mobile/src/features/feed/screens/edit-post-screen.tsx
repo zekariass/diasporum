@@ -10,7 +10,7 @@ import {
   StyleSheet, TextInput, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
+import { AppStatusBar } from '@/shared/components/app-status-bar';
 import { useLocalSearchParams } from 'expo-router';
 import { safeBack } from '@/core/navigation/safe-back';
 
@@ -214,7 +214,7 @@ export default function EditPostScreen() {
 
   return (
     <ThemedView style={styles.root}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <KeyboardAvoidingView style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <SafeAreaView style={styles.safeArea}>

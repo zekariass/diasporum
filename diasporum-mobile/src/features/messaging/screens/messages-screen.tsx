@@ -15,7 +15,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
+import { AppStatusBar } from '@/shared/components/app-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 
@@ -220,7 +220,7 @@ export function InboxScreen({ businessAccountId, filter, title, subtitle,
 
   return (
     <ThemedView style={styles.root}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={styles.safeArea} edges={['top']}>
         {header ?? (
           <View style={styles.header}>
@@ -323,7 +323,7 @@ export default function MessagesScreen() {
 
   return (
     <ThemedView style={styles.root}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={styles.safeArea} edges={['top']}>
         <LargeTitleHeader
           title={t('tabs.inbox')}

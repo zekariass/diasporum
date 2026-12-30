@@ -11,7 +11,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
@@ -215,7 +215,7 @@ export default function TicketOrderDetailScreen() {
 
   return (
     <ThemedView style={[s.root, { backgroundColor: theme.backgroundElement }]}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <SafeAreaView style={s.root} edges={["top", "left", "right", "bottom"]}>
         <EventsHeader
           title={`Order ${order.orderNumber}`}

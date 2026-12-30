@@ -23,7 +23,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import { AppStatusBar } from "@/shared/components/app-status-bar";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { safeBack } from "@/core/navigation/safe-back";
@@ -520,7 +520,7 @@ export default function EventDetailScreen() {
   if (loading) {
     return (
       <ThemedView style={s.root}>
-        <StatusBar style="auto" />
+        <AppStatusBar />
         <EventDetailSkeleton />
         {backButton}
       </ThemedView>
@@ -529,7 +529,7 @@ export default function EventDetailScreen() {
   if (error || !detail) {
     return (
       <ThemedView style={s.root}>
-        <StatusBar style="auto" />
+        <AppStatusBar />
         <ErrorState message={error ?? "This event isn't available any more."} onRetry={load} />
         {backButton}
       </ThemedView>
@@ -722,7 +722,7 @@ export default function EventDetailScreen() {
 
   return (
     <View style={[s.root, { backgroundColor: theme.surface }]}>
-      <StatusBar style="auto" />
+      <AppStatusBar />
       <View style={{ height: insets.top }} />
       <ScrollView
         ref={scrollRef}
