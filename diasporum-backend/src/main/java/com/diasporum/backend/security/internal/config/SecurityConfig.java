@@ -77,6 +77,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/ticket-payments").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/ticket-payments/arifpay").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/webhooks/ticket-payments/arifpay/return").permitAll()
+                // RevenueCat store-purchase events: the controller checks the shared Authorization value.
+                .requestMatchers(HttpMethod.POST, "/api/v1/billing/webhooks/revenuecat").permitAll()
                 // ArifPay notify (unsigned: only names a payment, confirmed via ArifPay's API)
                 // and the hosted-checkout return page (settles nothing).
                 .requestMatchers(HttpMethod.POST, "/api/v1/billing/webhooks/arifpay").permitAll()
