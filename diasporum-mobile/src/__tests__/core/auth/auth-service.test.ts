@@ -53,6 +53,7 @@ const CONFIG: AppConfig = {
   googleWebClientId: 'test-web-client', appleClientId: 'test-apple',
   authRedirectUri: 'diasporummobile://callback',
   stripePublishableKey: '',
+  siteUrl: '', sentryDsn: '', easProjectId: '',
 };
 
 function makeTokens(overrides: Partial<AuthTokens> = {}): AuthTokens {

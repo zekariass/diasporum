@@ -31,7 +31,6 @@ import {
 } from "react-native";
 import { NavBackButton } from "@/core/navigation/nav-drawer-button";
 import { useFocusEffect, useRouter } from "expo-router";
-import * as Linking from "expo-linking";
 import { ReelPlayer } from "../components/reel-player";
 import { createReelPlayback, type ReelPlayback } from "../utils/reel-playback";
 import PostDetailScreen from "./post-detail-screen";
@@ -60,6 +59,7 @@ import { timeAgo } from "../utils/time-ago";
 
 import { getFeedMediaUrl, refreshFeedMediaUrl } from "../utils/media-cache";
 import { SheetModal } from "@/shared/components/sheet-modal";
+import { postShareUrl } from "@/core/linking/share-links";
 
 const DOUBLE_TAP_MS = 260;
 const TEXT_SHADOW = {
@@ -383,9 +383,7 @@ export function ReelItem({
   // Native share sheet + recorded share event → feed_posts.share_count
   function share() {
     void action("share", async () => {
-      const url = Linking.createURL(`/posts/${item.sourceId}`, {
-        scheme: "diasporummobile",
-      });
+      const url = postShareUrl(item.sourceId);
       const result = await Share.share({
         message: `${caption.slice(0, 140) || "Watch this Reel on Diasporum"}\n${url}`,
       });

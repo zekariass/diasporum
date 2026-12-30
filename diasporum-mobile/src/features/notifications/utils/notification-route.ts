@@ -36,7 +36,9 @@ const TARGET_ROUTES: Record<string, (id: string) => string | null> = {
 /** Targets that need no id. */
 const ID_FREE_TARGETS = new Set(["SHOP", "SELLER_ORDER", "BILLING_SUBSCRIPTION"]);
 
-export function notificationRoute(n: NotificationView): string | null {
+export function notificationRoute(
+  n: Pick<NotificationView, "type" | "targetType" | "targetId">,
+): string | null {
   const { type, targetType, targetId } = n;
   if (!targetType) return null;
   // A moderation removal points at content that no longer exists.

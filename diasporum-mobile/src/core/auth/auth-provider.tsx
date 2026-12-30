@@ -25,6 +25,8 @@ import { authStorage } from './auth-storage';
 import * as authService from './auth-service';
 import { AuthError } from './auth-errors';
 import { clearDeviceUserData } from './device-user-data';
+import { unregisterPushDevice } from '@/features/notifications/push/push-device';
+import { setSentryUser } from '@/core/monitoring/sentry';
 import type { AuthState, AuthTokens, UserInfo } from './auth-types';
 
 export interface AuthContextValue {
@@ -125,6 +127,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     tokensRef.current = null;
     // Update state immediately so navigation reacts before the network call
     setAuthState({ status: 'unauthenticated' });
+    setSentryUser(null);
+    // Stop pushes to this phone while the outgoing token still works.
+    if (current) await unregisterPushDevice(appConfig, current.accessToken);
     await clearDeviceUserData();
 
     if (current) {

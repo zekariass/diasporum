@@ -70,7 +70,16 @@
         }
       ],
       "expo-localization",
-      "./plugins/with-stripe-disable-spm"
+      "./plugins/with-stripe-disable-spm",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/android-icon-monochrome.png",
+          "color": "#7C3AED",
+          "defaultChannel": "default"
+        }
+      ],
+      "@sentry/react-native"
     ],
     "experiments": {
       "typedRoutes": true,

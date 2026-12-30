@@ -33,6 +33,7 @@ import { AppDrawers } from "@/core/navigation/app-drawers";
 import { buildNavigationTheme } from "@/core/navigation/navigation-theme";
 import { useThemePreference } from "@/shared/theme/theme-provider";
 import { ActivityProvider } from "@/features/notifications/hooks/use-activity";
+import { usePushNotifications } from "@/features/notifications/hooks/use-push-notifications";
 import { ToastProvider } from "@/shared/components/social/toast";
 import { FEATURE_FLAGS } from "@/core/config/feature-flags";
 import { RevenueCatProvider } from "@/core/revenuecat/revenuecat-provider";
@@ -86,6 +87,7 @@ export default function AppLayout() {
 
   return (
     <RevenueCatProvider userId={session?.me.id}>
+      <PushNotifications />
       <ActivityProvider>
         <ToastProvider>
           <NavigationDrawerProvider>
@@ -100,4 +102,10 @@ export default function AppLayout() {
       </ActivityProvider>
     </RevenueCatProvider>
   );
+}
+
+/** Registers for push and opens tapped notifications; renders nothing. */
+function PushNotifications() {
+  usePushNotifications();
+  return null;
 }

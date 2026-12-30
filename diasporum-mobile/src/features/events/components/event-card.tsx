@@ -30,6 +30,7 @@ import {
 } from "../utils/event-time";
 import { TextStyles } from "@/shared/theme/text-styles";
 import { EventCover } from "./event-cover";
+import { eventShareUrl } from "@/core/linking/share-links";
 
 const RSVP_LABEL: Record<RsvpStatus, string> = {
   GOING: "Going",
@@ -60,7 +61,7 @@ export function hasFewSpotsLeft(item: EventItem): boolean {
 export async function shareEvent(e: EventItem["event"]) {
   try {
     await Share.share({
-      message: `${e.title} — ${formatEventDate(e.startsAt, e.timezone)}\ndiasporummobile://events/${e.id}`,
+      message: `${e.title} — ${formatEventDate(e.startsAt, e.timezone)}\n${eventShareUrl(e.id)}`,
     });
   } catch {
     // User dismissed the sheet — not an error.
