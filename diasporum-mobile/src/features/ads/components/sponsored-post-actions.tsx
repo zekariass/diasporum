@@ -14,6 +14,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
+import { postShareUrl } from "@/core/linking/share-links";
 import { useSession } from "@/core/session/session-provider";
 import {
   TranslateGlyph,
@@ -131,10 +132,11 @@ export function SponsoredPostActions({
       .sharePost(postId, "SYSTEM_SHARE")
       .then((res) => setPost((p) => (p ? { ...p, shareCount: res.shareCount } : p)))
       .catch(() => {});
+    const link = postShareUrl(postId);
     void Share.share({
       message: post.body
-        ? `${post.body.slice(0, 140)}`
-        : "Check this out on Diasporum",
+        ? `${post.body.slice(0, 140)}\n${link}`
+        : `Check this out on Diasporum\n${link}`,
     });
   };
 

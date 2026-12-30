@@ -14,7 +14,9 @@ import org.springframework.web.server.ResponseStatusException;
  * so it belongs to whoever registered it last: registering a token another
  * account holds moves it (the previous owner signed out on that device), and
  * queued pushes for the previous owner are cancelled so they never reach the
- * new one. Registration works whether or not push delivery is enabled.
+ * new one. The token also follows the session that registered it: a revoked or
+ * expired session receives no pushes ({@link PushDispatcher#DELIVERABLE}).
+ * Registration works whether or not push delivery is enabled.
  */
 @Service
 public class DeviceTokenService {
@@ -27,11 +29,12 @@ public class DeviceTokenService {
     static final int MAX_ACTIVE_PER_USER = 10;
 
     private static final String UPSERT = "INSERT INTO device_tokens(user_id,provider,token,"
-            + "platform,device_id,app_version,is_active,last_used_at)"
-            + " VALUES(?,'EXPO',?,?,?,?,true,now())"
+            + "platform,device_id,app_version,session_id,is_active,last_used_at)"
+            + " VALUES(?,'EXPO',?,?,?,?,"
+            + "(SELECT s.id FROM user_sessions s WHERE s.id=? AND s.user_id=?),true,now())"
             + " ON CONFLICT(token) DO UPDATE SET user_id=EXCLUDED.user_id,provider='EXPO',"
             + "platform=EXCLUDED.platform,device_id=EXCLUDED.device_id,"
-            + "app_version=EXCLUDED.app_version,is_active=true,invalidated_at=NULL,"
+            + "app_version=EXCLUDED.app_version,session_id=EXCLUDED.session_id,is_active=true,invalidated_at=NULL,"
             + "invalidation_reason=NULL,last_used_at=now(),updated_at=now()"
             + " RETURNING id";
 
@@ -66,7 +69,7 @@ public class DeviceTokenService {
     }
 
     @Transactional
-    public void register(UUID userId, String token, String platform, String deviceId,
+    public void register(UUID userId, UUID sessionId, String token, String platform, String deviceId,
             String appVersion) {
         String t = requireToken(token);
         String p = platform == null ? null : platform.trim().toUpperCase(java.util.Locale.ROOT);
@@ -75,7 +78,7 @@ public class DeviceTokenService {
         }
         String device = clean(deviceId, 200);
         UUID id = jdbc.queryForObject(UPSERT, UUID.class, userId, t, p, device,
-                clean(appVersion, 50));
+                clean(appVersion, 50), sessionId, userId);
         jdbc.update(CANCEL_FOREIGN, id, userId);
         if (device != null) {
             jdbc.update(REPLACE_SAME_DEVICE, userId, device, id);

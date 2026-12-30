@@ -6760,6 +6760,7 @@ CREATE TABLE public.device_tokens (
     invalidation_reason text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    session_id uuid,
     CONSTRAINT device_tokens_check CHECK (((is_active AND (invalidated_at IS NULL)) OR (NOT is_active))),
     CONSTRAINT device_tokens_platform_check CHECK ((platform = ANY (ARRAY['IOS'::text, 'ANDROID'::text, 'WEB'::text]))),
     CONSTRAINT device_tokens_provider_check CHECK ((provider = ANY (ARRAY['EXPO'::text, 'APNS'::text, 'FCM'::text])))
@@ -18173,6 +18174,13 @@ CREATE INDEX ix_device_tokens_invalidated ON public.device_tokens USING btree (i
 
 
 --
+-- Name: ix_device_tokens_session; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_device_tokens_session ON public.device_tokens USING btree (session_id) WHERE (session_id IS NOT NULL);
+
+
+--
 -- Name: ix_device_tokens_user; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -24929,6 +24937,14 @@ ALTER TABLE ONLY public.country_verifications
 
 ALTER TABLE ONLY public.country_verifications
     ADD CONSTRAINT country_verifications_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: device_tokens device_tokens_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.device_tokens
+    ADD CONSTRAINT device_tokens_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.user_sessions(id) ON DELETE CASCADE;
 
 
 --

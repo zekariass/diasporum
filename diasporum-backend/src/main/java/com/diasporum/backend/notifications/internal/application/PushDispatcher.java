@@ -44,7 +44,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>A notification is pushed only while the in-app inbox would show it:
  * unread, younger than {@code max-age}, recipient account active, actor not
  * blocked with the recipient nor inactive ({@link NotificationInboxService#VISIBLE}),
- * the token still the recipient's, and push not switched off for its category
+ * the token still the recipient's and the session that registered it neither
+ * revoked nor expired, and push not switched off for its category
  * ({@code notification_preferences.category_key} = the notification type, or
  * {@code MATCHMAKING} for every dating type; no row means on).
  * Everything is a no-op while {@code diasporum.push.expo.enabled=false}.
@@ -63,6 +64,9 @@ public class PushDispatcher {
      */
     static final String DELIVERABLE = "(d.is_active AND d.provider='EXPO'"
             + " AND d.user_id=n.recipient_user_id AND NOT n.is_read"
+            + " AND (d.session_id IS NULL OR EXISTS (SELECT 1 FROM user_sessions us"
+            + " WHERE us.id=d.session_id AND us.revoked_at IS NULL"
+            + " AND us.absolute_expires_at > now()))"
             + " AND n.created_at > now() - ?::interval"
             + " AND EXISTS (SELECT 1 FROM users ru WHERE ru.id=n.recipient_user_id"
             + " AND ru.deleted_at IS NULL AND ru.account_status='ACTIVE')"

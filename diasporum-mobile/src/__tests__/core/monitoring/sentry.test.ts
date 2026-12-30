@@ -35,3 +35,20 @@ it("starts once with no personal data and tags only the user id", () => {
   setSentryUser(null);
   expect(sentry.setUser).toHaveBeenLastCalledWith(null);
 });
+
+it("drops query strings, so search text and signed photo links stay private", () => {
+  const { initSentry, sentry } = load();
+  initSentry("https://key@sentry.example/1");
+  const options = sentry.init.mock.calls[0][0]!;
+  const crumb = options.beforeBreadcrumb!(
+    { category: "fetch", data: { url: "https://cdn.example/p.jpg?sig=abc", method: "GET" } },
+    {},
+  );
+  expect(crumb?.data).toEqual({ url: "https://cdn.example/p.jpg", method: "GET" });
+  const span = options.beforeSendSpan!({
+    op: "http.client",
+    description: "GET https://api.example/search?q=secret",
+    data: { "http.url": "https://api.example/search?q=secret", "http.query": "?q=secret" },
+  } as never);
+  expect(JSON.stringify(span)).not.toContain("secret");
+});

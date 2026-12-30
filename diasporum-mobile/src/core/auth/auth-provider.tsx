@@ -25,6 +25,7 @@ import { authStorage } from './auth-storage';
 import * as authService from './auth-service';
 import { AuthError } from './auth-errors';
 import { clearDeviceUserData } from './device-user-data';
+import { clearShownPushes } from '@/features/notifications/push/push-badge';
 import { unregisterPushDevice } from '@/features/notifications/push/push-device';
 import { setSentryUser } from '@/core/monitoring/sentry';
 import type { AuthState, AuthTokens, UserInfo } from './auth-types';
@@ -128,13 +129,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Update state immediately so navigation reacts before the network call
     setAuthState({ status: 'unauthenticated' });
     setSentryUser(null);
-    // Stop pushes to this phone while the outgoing token still works.
-    if (current) await unregisterPushDevice(appConfig, current.accessToken);
+    clearShownPushes();
     await clearDeviceUserData();
 
     if (current) {
       // Best-effort Keycloak end-session; local logout already done above
-      await authService.logout(current, appConfig, authStorage);
+      await authService.logout(current, appConfig, authStorage, (accessToken) =>
+        unregisterPushDevice(appConfig, accessToken)
+      );
     }
   }, []);
 

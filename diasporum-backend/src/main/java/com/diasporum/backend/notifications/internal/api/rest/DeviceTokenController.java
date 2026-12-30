@@ -44,8 +44,8 @@ public class DeviceTokenController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void register(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @Valid @RequestBody RegisterDeviceRequest request) {
-        devices.register(principal.userId(), request.token(), request.platform(),
-                request.deviceId(), request.appVersion());
+        devices.register(principal.userId(), principal.sessionId(), request.token(),
+                request.platform(), request.deviceId(), request.appVersion());
     }
 
     /** Idempotent: an unknown token, or one owned by someone else, is a no-op (still 204). */

@@ -311,6 +311,51 @@ class PushDeliveryIntegrationTest {
         assertEquals(true, tokenRow(theirs).get("is_active"));
     }
 
+    @Test
+    void aRevokedOrExpiredSessionStopsPushesUntilTheAppRegistersAgain() throws Exception {
+        String phone = token();
+        UUID first = session(me);
+        registerIn(me, first, phone);
+        system(me, "queued");
+        assertEquals(1, dispatcher.fanOut());
+
+        // Signed out on the server only: the phone never unregistered.
+        jdbc.update("UPDATE user_sessions SET revoked_at=now() WHERE id=?", first);
+        assertEquals(1, dispatcher.send());
+        assertEquals("CANCELLED", deliveries().get(0).get("status"));
+        system(me, "after-revoke");
+        dispatcher.fanOut();
+        assertEquals(1, deliveries().size());
+
+        UUID second = session(me);
+        registerIn(me, second, phone);
+        system(me, "signed-in-again");
+        dispatcher.fanOut();
+        assertEquals(2, deliveries().size());
+
+        jdbc.update("UPDATE user_sessions SET created_at=now()-interval '2 days',"
+                + "absolute_expires_at=now()-interval '1 day' WHERE id=?", second);
+        system(me, "after-expiry");
+        dispatcher.fanOut();
+        assertEquals(2, deliveries().size());
+    }
+
+    private UUID session(UUID user) {
+        return jdbc.queryForObject("INSERT INTO user_sessions(user_id,client_type,"
+                + "authentication_method,absolute_expires_at)"
+                + " VALUES(?,'IOS','PASSWORD',now()+interval '1 day') RETURNING id", UUID.class, user);
+    }
+
+    private void registerIn(UUID user, UUID session, String token) throws Exception {
+        mvc.perform(put("/api/v1/notifications/devices")
+                        .with(authentication(new UsernamePasswordAuthenticationToken(
+                                new DiasporumUserPrincipal(user, session, "t@test.com", List.of()),
+                                null, List.of())))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"token\":\"" + token + "\",\"platform\":\"IOS\"}"))
+                .andExpect(status().isNoContent());
+    }
+
     // ---- fan-out ----
 
     @Test

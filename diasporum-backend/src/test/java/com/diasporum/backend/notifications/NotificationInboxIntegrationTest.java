@@ -178,7 +178,7 @@ class NotificationInboxIntegrationTest {
 
     @Test
     void pushDisabledByDefaultStillRegistersTokensButCreatesNoDeliveries() {
-        devices.register(me, "ExponentPushToken[disabledModeToken01]", "IOS", null, null);
+        devices.register(me, null, "ExponentPushToken[disabledModeToken01]", "IOS", null, null);
         system(me, "quiet");
         assertEquals(0, push.fanOut());
         assertEquals(0, push.send());

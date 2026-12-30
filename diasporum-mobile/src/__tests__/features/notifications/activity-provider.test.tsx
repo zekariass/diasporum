@@ -5,7 +5,8 @@
 
 import React from "react";
 import { AppState, Text } from "react-native";
-import { act, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import * as Notifications from "expo-notifications";
 
 import { ActivityProvider, PRESENCE_HEARTBEAT_MS, useActivity } from "@/features/notifications/hooks/use-activity";
 
@@ -37,6 +38,8 @@ jest.mock("@/features/notifications/services/notifications-api", () => ({
   createNotificationsApi: () => mockNotifications,
 }));
 
+jest.mock("expo-notifications", () => ({ setBadgeCountAsync: jest.fn(async () => true) }));
+
 function Badges() {
   const { messagesUnread, notificationsUnread } = useActivity();
   return <Text>{`m=${messagesUnread} n=${notificationsUnread}`}</Text>;
@@ -59,6 +62,24 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 describe("ActivityProvider", () => {
+  it("keeps the app icon's number equal to the unread notifications", async () => {
+    function ReadAll() {
+      const { setNotificationsUnread } = useActivity();
+      return <Text onPress={() => setNotificationsUnread(0)}>Read all</Text>;
+    }
+    await act(async () => {
+      render(<ActivityProvider><ReadAll /></ActivityProvider>);
+    });
+    expect(Notifications.setBadgeCountAsync).toHaveBeenLastCalledWith(4);
+    await act(async () => fireEvent.press(screen.getByText("Read all")));
+    expect(Notifications.setBadgeCountAsync).toHaveBeenLastCalledWith(0);
+    // A push raised the icon's number while the app was away; nothing is unread.
+    mockNotifications.unreadCount.mockResolvedValue({ unread: 0 });
+    (Notifications.setBadgeCountAsync as jest.Mock).mockClear();
+    await act(async () => appStateListener?.("active"));
+    expect(Notifications.setBadgeCountAsync).toHaveBeenLastCalledWith(0);
+  });
+
   it("loads badges and heartbeats presence while foregrounded", async () => {
     await act(async () => {
       render(<ActivityProvider><Badges /></ActivityProvider>);

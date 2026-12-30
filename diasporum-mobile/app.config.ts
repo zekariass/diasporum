@@ -9,6 +9,9 @@
  * - The EAS project id the Expo push token is issued for, from
  *   EXPO_PUBLIC_EAS_PROJECT_ID when set (else extra.eas.projectId in app.json,
  *   which `eas init` asks you to add).
+ * - Sentry's build plugin, which uploads source maps in release builds. Only
+ *   with SENTRY_AUTH_TOKEN, SENTRY_ORG and SENTRY_PROJECT set: without them the
+ *   upload step fails the whole build. Crash reports work without the plugin.
  */
 import type { ConfigContext, ExpoConfig } from "expo/config";
 
@@ -26,8 +29,15 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const projectId =
     (process.env.EXPO_PUBLIC_EAS_PROJECT_ID ?? "").trim() || config.extra?.eas?.projectId;
 
+  const uploadsSourceMaps = [
+    process.env.SENTRY_AUTH_TOKEN,
+    process.env.SENTRY_ORG,
+    process.env.SENTRY_PROJECT,
+  ].every((value) => (value ?? "").trim() !== "");
+
   return {
     ...config,
+    plugins: [...(config.plugins ?? []), ...(uploadsSourceMaps ? ["@sentry/react-native"] : [])],
     name: config.name ?? "diasporum-mobile",
     slug: config.slug ?? "diasporum-mobile",
     ios: {

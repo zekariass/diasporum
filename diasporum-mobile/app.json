@@ -78,8 +78,7 @@
           "color": "#7C3AED",
           "defaultChannel": "default"
         }
-      ],
-      "@sentry/react-native"
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
