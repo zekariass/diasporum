@@ -31,6 +31,10 @@ import { FeedFilterChips } from "../components/feed-controls";
 import { HappeningNow } from "../components/happening-now";
 import { FeedSkeleton, FeedEmpty, FeedError } from "../components/feed-states";
 import { useFeed } from "../hooks/use-feed";
+import { useFeedCatchUp } from "../hooks/use-feed-catch-up";
+import { CaughtUpDivider, NewPostsPill } from "../components/feed-catch-up";
+import { caughtUpIndex } from "../utils/feed-last-visit";
+import { FEATURE_FLAGS } from "@/core/config/feature-flags";
 import { useHappeningNow } from "../hooks/use-happening-now";
 import { useViewingAll } from "../hooks/use-viewing-all";
 import { createFeedApi } from "../services/feed-api";
@@ -55,7 +59,10 @@ import { ReportSheet } from "@/shared/components/report-sheet";
 import { REPORT_REASON_LABELS } from "../strings";
 import { t } from "@/core/i18n";
 
-type FeedRow = SponsoredRow<FeedItem> | { kind: "pulse"; key: string };
+type FeedRow =
+  | SponsoredRow<FeedItem>
+  | { kind: "pulse"; key: string }
+  | { kind: "caughtUp"; key: string };
 
 /** Sponsored slots requested per feed load (backend clamps to 1..5). */
 const FEED_AD_SLOTS = 3;
@@ -115,6 +122,21 @@ export default function HomeFeedScreen() {
   const viewingAll = useViewingAll();
   const feedApi = React.useMemo(() => createFeedApi(apiClient), [apiClient]);
 
+  // Catch-up aids, only in the time-ordered feeds (Latest, Following): the
+  // "↑ N new posts" pill and the "You're all caught up" divider.
+  const catchUp = useFeedCatchUp({
+    enabled:
+      FEATURE_FLAGS.feedCatchUp &&
+      (feed.mode === "LATEST" || feed.mode === "FOLLOWING") &&
+      feed.postType == null,
+    userId: session?.me.id ?? null,
+    feedKey:
+      feed.mode === "FOLLOWING"
+        ? "FOLLOWING"
+        : `${feed.mode}:${viewingAll ? "*" : (session?.activeCommunityId ?? "")}`,
+    hasItems: feed.items.length > 0,
+    peekNewer: feed.peekNewer,
+  });
 
   const updatePoll = useCallback(
     (item: FeedItem, poll: Poll) => {
@@ -203,10 +225,16 @@ export default function HomeFeedScreen() {
     enabled: feed.postType == null && feed.categoryId == null,
   });
   const { reportImpression, open: openAd } = ads;
+  const { clearNewer } = catchUp;
   const onRefresh = useCallback(() => {
     setAdsReloadKey((k) => k + 1);
+    clearNewer();
     feed.refresh();
-  }, [feed]);
+  }, [feed, clearNewer]);
+  const showNewer = useCallback(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    onRefresh();
+  }, [onRefresh]);
 
   // ── Community pulse ───────────────────────────────────────────────────────
   const showPulse = feed.postType == null;
@@ -233,15 +261,28 @@ export default function HomeFeedScreen() {
       feed.postType == null ? ads.slots : [],
       (i) => i.itemId,
     ) as FeedRow[];
-    if (!showPulse || feed.items.length === 0 || pulse == null || viewingAll) {
-      return base;
-    }
-    // A small community still gets its pulse, after its last post.
-    return insertAfterContent(base, Math.min(PULSE_AFTER, feed.items.length), {
-      kind: "pulse",
-      key: "pulse",
-    });
-  }, [feed.items, feed.postType, ads.slots, showPulse, pulse, viewingAll]);
+    const withPulse =
+      !showPulse || feed.items.length === 0 || pulse == null || viewingAll
+        ? base
+        : // A small community still gets its pulse, after its last post.
+          insertAfterContent(base, Math.min(PULSE_AFTER, feed.items.length), {
+            kind: "pulse",
+            key: "pulse",
+          });
+    // The caught-up divider goes above the first post that was already here
+    // on the last visit.
+    const first = caughtUpIndex(feed.items, catchUp.since);
+    if (first < 0) return withPulse;
+    const at = withPulse.findIndex(
+      (r) => r.kind === "content" && r.item.itemId === feed.items[first].itemId,
+    );
+    if (at < 0) return withPulse;
+    const next = [...withPulse];
+    next.splice(at, 0, { kind: "caughtUp", key: "caught-up" });
+    return next;
+  }, [feed.items, feed.postType, ads.slots, showPulse, pulse, viewingAll, catchUp.since]);
+
+  const hasCaughtUpDivider = rows.some((r) => r.kind === "caughtUp");
 
   // Rows currently ≥50% visible — drives muted video autoplay in PostItem.
   const [viewableIds, setViewableIds] = useState<ReadonlySet<string>>(
@@ -345,6 +386,7 @@ export default function HomeFeedScreen() {
           />
         );
       }
+      if (row.kind === "caughtUp") return <CaughtUpDivider />;
       if (row.kind !== "content") return null;
       const source = viewingAll ? row.item.payload.viaCommunity?.name : undefined;
       if (!source) return renderPost(row.item);
@@ -543,7 +585,8 @@ export default function HomeFeedScreen() {
                   <ThemedText
                     style={[styles.footerText, { color: theme.textSecondary }]}
                   >
-                    {t("feed.caughtUp")}
+                    {/* The caught-up divider already says it higher up. */}
+                    {hasCaughtUpDivider ? t("feed.endOfFeed") : t("feed.caughtUp")}
                   </ThemedText>
                 ) : (
                   <View style={styles.footer} />
@@ -552,6 +595,7 @@ export default function HomeFeedScreen() {
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
             />
+          <NewPostsPill posts={catchUp.newer} onPress={showNewer} />
         </View>
       </SafeAreaView>
       <ReportSheet

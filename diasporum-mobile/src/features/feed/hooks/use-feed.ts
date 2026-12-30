@@ -70,13 +70,40 @@ export function useFeed() {
   const requestRef = useRef(false);
   const queuedFetch = useRef<(() => void) | null>(null);
   const communityId = session?.activeCommunityId ?? "";
+  const meId = session?.me?.id ?? null;
   const viewingAll = useViewingAll();
   /** What the timeline lists; a change of it starts the feed over. */
   const scope = viewingAll ? "*" : communityId;
 
+  /** One page of the feed for a query; shared by loading and peeking. */
+  const loadPage = useCallback(
+    (query: FeedQuery, cursor: string | null) => {
+      const { mode, categoryId, postType } = query;
+      // Following spans every community the viewer can read, so it has no
+      // community or category filter. The Help / Polls filter always reads
+      // the community feed (server-side post-type filter).
+      return mode === "FOLLOWING" && !postType
+        ? feedApi.followingFeed(cursor ?? undefined)
+        : viewingAll && !postType
+          ? feedApi.allCommunitiesFeed(
+              mode === "FOLLOWING" ? "FOR_YOU" : mode,
+              cursor ?? undefined,
+            )
+          : feedApi.communityFeed(
+              communityId,
+              mode === "FOLLOWING" ? "FOR_YOU" : mode,
+              postType ? undefined : (categoryId ?? undefined),
+              cursor ?? undefined,
+              20,
+              undefined,
+              postType ?? undefined,
+            );
+    },
+    [communityId, viewingAll, feedApi],
+  );
+
   const fetch = useCallback(
     async (query: FeedQuery, cursor: string | null, append: boolean) => {
-      const { mode, categoryId, postType } = query;
       if (requestRef.current) {
         // A request is in flight — queue non-append calls so refreshes and
         // category/mode switches aren't swallowed (which would leave the
@@ -97,26 +124,7 @@ export function useFeed() {
         error: null,
       }));
       try {
-        // Following spans every community the viewer can read, so it has no
-        // community or category filter. The Help / Polls filter always reads
-        // the community feed (server-side post-type filter).
-        const page =
-          mode === "FOLLOWING" && !postType
-            ? await feedApi.followingFeed(cursor ?? undefined)
-            : viewingAll && !postType
-              ? await feedApi.allCommunitiesFeed(
-                  mode === "FOLLOWING" ? "FOR_YOU" : mode,
-                  cursor ?? undefined,
-                )
-              : await feedApi.communityFeed(
-                communityId,
-                mode === "FOLLOWING" ? "FOR_YOU" : mode,
-                postType ? undefined : (categoryId ?? undefined),
-                cursor ?? undefined,
-                20,
-                undefined,
-                postType ?? undefined,
-              );
+        const page = await loadPage(query, cursor);
         setState((s) => ({
           ...s,
           items: append
@@ -150,7 +158,7 @@ export function useFeed() {
         queued?.();
       }
     },
-    [communityId, viewingAll, feedApi],
+    [loadPage],
   );
 
   const loadMore = useCallback(() => {
@@ -161,6 +169,35 @@ export function useFeed() {
         true,
       );
   }, [state, fetch]);
+
+  /**
+   * Posts published since the newest one on screen, read from the first page
+   * without touching what is shown (the "↑ N new posts" pill). Empty when the
+   * feed hasn't loaded or the check fails.
+   */
+  const peekNewer = useCallback(async (): Promise<FeedItem[]> => {
+    const newest = state.items.reduce(
+      (max, i) => Math.max(max, Date.parse(i.publishedAt) || 0),
+      0,
+    );
+    if (newest === 0) return [];
+    try {
+      const page = await loadPage(
+        { mode: state.mode, categoryId: state.categoryId, postType: state.postType },
+        null,
+      );
+      const known = new Set(state.items.map((i) => i.sourceId));
+      // The viewer's own posts are already shown when they post them.
+      return page.items.filter(
+        (i) =>
+          !known.has(i.sourceId) &&
+          Date.parse(i.publishedAt) > newest &&
+          (meId == null || i.author?.id !== meId),
+      );
+    } catch {
+      return [];
+    }
+  }, [state.items, state.mode, state.categoryId, state.postType, loadPage, meId]);
 
   const refresh = useCallback(() => {
     setState((s) => ({ ...s, refreshing: true, cursor: null, hasMore: true }));
@@ -381,6 +418,7 @@ export function useFeed() {
   return {
     ...state,
     refresh,
+    peekNewer,
     loadMore,
     setMode,
     setCategory,
