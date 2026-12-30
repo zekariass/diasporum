@@ -5,5 +5,6 @@ public record PrivacySettingsResponse(boolean profileDiscoverable,
         boolean showProfileToCommunity, boolean showCity,
         boolean showOnlineStatus, boolean allowFollowers,
         boolean allowMessageRequests, String dmPermission,
-        boolean allowPeopleSuggestions, boolean allowMatchmakingDiscovery) {
+        boolean allowPeopleSuggestions, boolean allowMatchmakingDiscovery,
+        boolean showPremiumBadge) {
 }

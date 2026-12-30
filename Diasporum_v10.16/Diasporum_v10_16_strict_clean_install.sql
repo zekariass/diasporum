@@ -794,6 +794,24 @@ $$;
 
 
 --
+-- Name: ad_feed_post_boosted_to(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.ad_feed_post_boosted_to(p_post uuid, p_user uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT EXISTS(SELECT 1 FROM ad_creative_sources s
+        JOIN ad_creatives cr ON cr.id=s.creative_id AND cr.status='APPROVED'
+        JOIN ad_campaigns c ON c.id=cr.campaign_id AND c.status='ACTIVE'
+            AND c.starts_at<=now() AND c.ends_at>now()
+        JOIN community_memberships m ON m.user_id=p_user AND m.status='ACTIVE'
+        JOIN communities co ON co.id=m.community_id AND co.is_active
+        WHERE s.source_type='FEED_POST' AND s.source_id=p_post
+          AND ad_campaign_targets_viewer(c.id,co.id,co.origin_country_id,co.destination_country_id,'{}'::uuid[]))
+$$;
+
+
+--
 -- Name: ad_promoted_source_visible(text, uuid, uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -836,9 +854,7 @@ CREATE FUNCTION public.ad_promoted_source_visible(p_type text, p_id uuid, p_view
             AND COALESCE(x.travel_date_end, x.travel_date) >= CURRENT_DATE
             AND (x.from_country_id = p_viewer_country OR x.to_country_id = p_viewer_country))
         WHEN 'FEED_POST' THEN EXISTS(SELECT 1 FROM feed_posts x WHERE x.id = p_id
-            AND x.status = 'PUBLISHED' AND x.deleted_at IS NULL
-            AND ((x.visibility_scope = 'COUNTRY' AND x.country_id = p_viewer_country)
-                OR (x.visibility_scope = 'COMMUNITY' AND x.community_id = p_community)))
+            AND x.status = 'PUBLISHED' AND x.deleted_at IS NULL AND NOT x.is_sponsored)
         ELSE false
     END
 $$;
@@ -1397,6 +1413,24 @@ $$;
 
 
 --
+-- Name: feed_post_views(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.feed_post_views(p_post uuid) RETURNS TABLE(community_id uuid, feed_views bigint, boost_views bigint)
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT v.community_id, sum(v.feed)::bigint, sum(v.boost)::bigint FROM (
+        SELECT f.community_id, f.impressions_count AS feed, 0::bigint AS boost
+        FROM feed_post_community_stats f WHERE f.post_id=p_post
+        UNION ALL
+        SELECT m.community_id, 0::bigint, m.impressions_count
+        FROM ad_campaign_metrics m JOIN ad_creative_sources s ON s.creative_id=m.creative_id
+        WHERE s.source_type='FEED_POST' AND s.source_id=p_post
+    ) v GROUP BY v.community_id
+$$;
+
+
+--
 -- Name: guard_community_help_parent_post(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1608,6 +1642,8 @@ BEGIN
     DELETE FROM matchmaking_photo_reveals r USING matchmaking_matches m
      WHERE m.id=r.match_id AND (m.user_a_id=p_user_id OR m.user_b_id=p_user_id);
     DELETE FROM matchmaking_profile_photos WHERE user_id=p_user_id;
+    DELETE FROM matchmaking_profile_boosts WHERE user_id=p_user_id;
+    DELETE FROM matchmaking_extra_filters WHERE user_id=p_user_id;
     DELETE FROM matchmaking_preferences WHERE user_id=p_user_id; -- cascades religion/language prefs
     -- Minimal tombstone: special-category and identifying attributes removed.
     -- A MODERATION suspension survives deletion (no delete-and-recreate
@@ -5158,6 +5194,8 @@ CREATE TABLE public.ad_campaigns (
     billable_units bigint DEFAULT 0 NOT NULL,
     reviewed_at timestamp with time zone,
     reviewed_by_user_id uuid,
+    benefit_feature_key text,
+    benefit_usage_id uuid,
     CONSTRAINT ad_campaigns_budget_limit_minor_check CHECK (((budget_limit_minor IS NULL) OR (budget_limit_minor > 0))),
     CONSTRAINT ad_campaigns_campaign_kind_check CHECK (((campaign_kind)::text = ANY ((ARRAY['STANDARD'::character varying, 'COMMUNITY_SPONSORSHIP'::character varying, 'MARKETPLACE_AD'::character varying])::text[]))),
     CONSTRAINT ad_campaigns_check CHECK ((ends_at > starts_at)),
@@ -5213,6 +5251,13 @@ COMMENT ON COLUMN public.ad_campaigns.bid_amount_minor IS 'CPM: minor units per 
 --
 
 COMMENT ON COLUMN public.ad_campaigns.billable_units IS 'Cumulative billable deliveries (impressions for CPM, billable clicks for CPC). total_spend_minor = floor(billable_units * bid / (CPM ? 1000 : 1)), so fractional per-impression costs never round to zero.';
+
+
+--
+-- Name: COLUMN ad_campaigns.benefit_feature_key; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.ad_campaigns.benefit_feature_key IS 'Plan feature that pays for the campaign: POST_BOOST_FREE (all of it) or BUSINESS_AD_CREDIT (as much as was left).';
 
 
 --
@@ -5853,6 +5898,13 @@ CREATE TABLE public.billing_plan_prices (
 
 
 --
+-- Name: COLUMN billing_plan_prices.provider_price_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.billing_plan_prices.provider_price_id IS 'Store product id sold at this price (RevenueCat / App Store / Google Play).';
+
+
+--
 -- Name: billing_plans; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5867,9 +5919,17 @@ CREATE TABLE public.billing_plans (
     sort_order integer DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    is_purchasable boolean DEFAULT true NOT NULL,
     CONSTRAINT billing_plans_account_type_check CHECK ((account_type = ANY (ARRAY['PERSONAL'::text, 'BUSINESS'::text]))),
     CONSTRAINT billing_plans_plan_key_check CHECK (((plan_key = upper(TRIM(BOTH FROM plan_key))) AND (plan_key ~ '^[A-Z0-9_]+$'::text)))
 );
+
+
+--
+-- Name: COLUMN billing_plans.is_purchasable; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.billing_plans.is_purchasable IS 'Whether new subscriptions can be bought. Existing subscribers keep the plan and can renew it.';
 
 
 --
@@ -8768,6 +8828,26 @@ COMMENT ON TABLE public.matchmaking_deferrals IS 'Dating candidates a viewer put
 
 
 --
+-- Name: matchmaking_extra_filters; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.matchmaking_extra_filters (
+    user_id uuid NOT NULL,
+    relationship_intentions text[] DEFAULT '{}'::text[] NOT NULL,
+    marriage_timelines text[] DEFAULT '{}'::text[] NOT NULL,
+    education_levels text[] DEFAULT '{}'::text[] NOT NULL,
+    smoking text[] DEFAULT '{}'::text[] NOT NULL,
+    drinking text[] DEFAULT '{}'::text[] NOT NULL,
+    min_height_cm smallint,
+    max_height_cm smallint,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT matchmaking_extra_filters_check CHECK (((min_height_cm IS NULL) OR (max_height_cm IS NULL) OR (min_height_cm <= max_height_cm))),
+    CONSTRAINT matchmaking_extra_filters_max_height_cm_check CHECK (((max_height_cm >= 80) AND (max_height_cm <= 250))),
+    CONSTRAINT matchmaking_extra_filters_min_height_cm_check CHECK (((min_height_cm >= 80) AND (min_height_cm <= 250)))
+);
+
+
+--
 -- Name: matchmaking_genders; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -8900,6 +8980,19 @@ CREATE TABLE public.matchmaking_preferences (
     CONSTRAINT matchmaking_preferences_max_distance_km_check CHECK (((max_distance_km IS NULL) OR ((max_distance_km >= 1) AND (max_distance_km <= 20000)))),
     CONSTRAINT matchmaking_preferences_min_age_check CHECK (((min_age >= 18) AND (min_age <= 110))),
     CONSTRAINT matchmaking_preferences_wants_children_preference_check CHECK ((wants_children_preference = ANY (ARRAY['ANY'::text, 'YES'::text, 'NO'::text, 'UNSURE'::text])))
+);
+
+
+--
+-- Name: matchmaking_profile_boosts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.matchmaking_profile_boosts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid NOT NULL,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    ends_at timestamp with time zone NOT NULL,
+    CONSTRAINT matchmaking_profile_boosts_check CHECK ((ends_at > started_at))
 );
 
 
@@ -12732,6 +12825,7 @@ CREATE TABLE public.user_privacy_settings (
     allow_people_suggestions boolean DEFAULT true NOT NULL,
     allow_matchmaking_discovery boolean DEFAULT false NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    show_premium_badge boolean DEFAULT true NOT NULL,
     CONSTRAINT user_privacy_settings_dm_permission_check CHECK ((dm_permission = ANY (ARRAY['NONE'::text, 'MUTUAL_FOLLOWERS'::text, 'COMMUNITY_MEMBERS'::text, 'INTERACTED_USERS'::text, 'EVERYONE'::text])))
 );
 
@@ -13392,15 +13486,15 @@ INSERT INTO public.ad_call_to_action_types VALUES
 --
 
 INSERT INTO public.ad_placement_types VALUES
-	('056f847a-9a1d-4402-aaa1-c4e3d8a7cd79', 'FEED_NATIVE', 'Feed Native Ad', 'FEED', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('183492b3-238b-4f59-8451-671a00620c42', 'FEED_BANNER', 'Feed Banner', 'FEED', 'BANNER', NULL, true, false, false, true, 0, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('b84f47fa-a698-4563-8bb1-9c8ec3cac11e', 'MARKETPLACE_NATIVE', 'Marketplace Ad', 'MARKETPLACE', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('3b6b7a93-ea13-41b8-acc1-61ab29f179a4', 'EVENTS_NATIVE', 'Events Ad', 'EVENTS', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('54954bab-bca1-49cd-8c1b-02755c32dab2', 'JOBS_NATIVE', 'Jobs Ad', 'JOBS', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('251d990c-b359-4a98-b7c0-59d9d30a4597', 'PROPERTY_NATIVE', 'Property Ad', 'PROPERTY', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('ab3e4c04-5460-4380-b8f6-efccdbb698b7', 'VEHICLE_NATIVE', 'Vehicle Ad', 'VEHICLE', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('3f95b915-84e8-4ccd-b6c4-318323890523', 'SPARE_BAG_NATIVE', 'Spare Bag Ad', 'SPARE_BAG', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('be8379b9-9732-4fb5-85d6-84c220ae7498', 'SERVICE_NATIVE', 'Service Ad', 'SERVICE', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00');
+	('1fd71a8f-0f61-406b-8e73-54cb4a3dee13', 'FEED_NATIVE', 'Feed Native Ad', 'FEED', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('3b330a16-a617-4138-9ce6-8feebe56a6af', 'FEED_BANNER', 'Feed Banner', 'FEED', 'BANNER', NULL, true, false, false, true, 0, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('14c073e4-6cc8-4259-be9d-434a33e69f0d', 'MARKETPLACE_NATIVE', 'Marketplace Ad', 'MARKETPLACE', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('796022f8-7b57-4a86-9e0f-55e2622d3d79', 'EVENTS_NATIVE', 'Events Ad', 'EVENTS', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('db3f37a7-62dd-4ec5-b23f-0cba605f541f', 'JOBS_NATIVE', 'Jobs Ad', 'JOBS', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('a1bd6adb-6825-4d73-95b2-0fd9eda90266', 'PROPERTY_NATIVE', 'Property Ad', 'PROPERTY', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('fb12a701-dc96-4dff-8920-2636409d1c44', 'VEHICLE_NATIVE', 'Vehicle Ad', 'VEHICLE', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('8832f5a9-4d1d-4957-b655-a71541eafb1d', 'SPARE_BAG_NATIVE', 'Spare Bag Ad', 'SPARE_BAG', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('355c50e3-a8e8-4154-aa98-9f002e53c0f1', 'SERVICE_NATIVE', 'Service Ad', 'SERVICE', 'NATIVE_CARD', NULL, true, false, false, true, 0, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00');
 
 
 --
@@ -13408,9 +13502,9 @@ INSERT INTO public.ad_placement_types VALUES
 --
 
 INSERT INTO public.ad_rate_cards VALUES
-	('c6ea32ca-929f-4124-82fb-f810142d2f97', NULL, 'FLAT', 1000, 'USD', true, '2026-12-30 17:34:15.373745+00', '2026-12-30 17:34:15.373745+00'),
-	('375950d0-5dbd-403c-8639-d6074e0ca534', NULL, 'CPM', 500, 'USD', true, '2026-12-30 17:34:15.373745+00', '2026-12-30 17:34:15.373745+00'),
-	('da49ced5-7e81-443b-83db-f168710029d3', NULL, 'CPC', 50, 'USD', true, '2026-12-30 17:34:15.373745+00', '2026-12-30 17:34:15.373745+00');
+	('593c8bc6-3085-4c69-b412-a741f3ccfc20', NULL, 'FLAT', 1000, 'USD', true, '2026-12-30 20:17:52.587087+00', '2026-12-30 20:17:52.587087+00'),
+	('b3dd6ee9-0abc-4da5-a1d4-d99efb849cdf', NULL, 'CPM', 500, 'USD', true, '2026-12-30 20:17:52.587087+00', '2026-12-30 20:17:52.587087+00'),
+	('8c6eacca-2ed0-4d5c-8452-b974730748dd', NULL, 'CPC', 50, 'USD', true, '2026-12-30 20:17:52.587087+00', '2026-12-30 20:17:52.587087+00');
 
 
 --
@@ -13442,13 +13536,13 @@ INSERT INTO public.ad_rate_cards VALUES
 --
 
 INSERT INTO public.airports VALUES
-	('3c4441de-f582-4911-9069-400ff62060a0', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'ADD', 'HAAB', 'Addis Ababa Bole International Airport', 'Addis Ababa', NULL, NULL, NULL, NULL, NULL, true, '2026-12-30 17:34:06.957261+00', '2026-12-30 17:34:06.957261+00'),
-	('ef265df2-f32e-48e7-96b4-b34176b51422', '3005b85e-519c-427c-aace-2eb12632d058', 'LHR', 'EGLL', 'London Heathrow Airport', 'London', NULL, NULL, NULL, NULL, NULL, true, '2026-12-30 17:34:06.957261+00', '2026-12-30 17:34:06.957261+00'),
-	('f79bc6d8-ba5e-4f7f-b304-c29f6f6658a0', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'IAD', 'KIAD', 'Washington Dulles International Airport', 'Dulles', NULL, NULL, NULL, NULL, NULL, true, '2026-12-30 17:34:06.957261+00', '2026-12-30 17:34:06.957261+00'),
-	('f21739b7-2a08-4d0c-8eee-3816d724c036', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'FRA', 'EDDF', 'Frankfurt Airport', 'Frankfurt', NULL, NULL, NULL, NULL, NULL, true, '2026-12-30 17:34:06.957261+00', '2026-12-30 17:34:06.957261+00'),
-	('4b28f1cc-847f-4d31-b942-9912066ea829', '63aed3f1-8709-4932-a65c-de98290b6a73', 'YYZ', 'CYYZ', 'Toronto Pearson International Airport', 'Toronto', NULL, NULL, NULL, NULL, NULL, true, '2026-12-30 17:34:06.957261+00', '2026-12-30 17:34:06.957261+00'),
-	('5126f137-ec5f-44e4-ad2e-2695a0dec690', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'SYD', 'YSSY', 'Sydney Kingsford Smith Airport', 'Sydney', NULL, NULL, NULL, NULL, NULL, true, '2026-12-30 17:34:06.957261+00', '2026-12-30 17:34:06.957261+00'),
-	('d22999c4-020f-4088-bd38-248dc89fe020', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'ARN', 'ESSA', 'Stockholm Arlanda Airport', 'Stockholm', NULL, NULL, NULL, NULL, NULL, true, '2026-12-30 17:34:06.957261+00', '2026-12-30 17:34:06.957261+00');
+	('e5ddc82b-760a-4e3c-b770-bff83c4539ce', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'ADD', 'HAAB', 'Addis Ababa Bole International Airport', 'Addis Ababa', NULL, NULL, NULL, NULL, NULL, true, '2026-12-30 20:17:50.921545+00', '2026-12-30 20:17:50.921545+00'),
+	('3fab6f9d-8ebb-405c-831f-f3d893e1c42b', '912cda3d-7ead-40ce-af34-a551956a26d3', 'LHR', 'EGLL', 'London Heathrow Airport', 'London', NULL, NULL, NULL, NULL, NULL, true, '2026-12-30 20:17:50.921545+00', '2026-12-30 20:17:50.921545+00'),
+	('64f296ad-e76d-4c7a-9022-eb3713adc2d5', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'IAD', 'KIAD', 'Washington Dulles International Airport', 'Dulles', NULL, NULL, NULL, NULL, NULL, true, '2026-12-30 20:17:50.921545+00', '2026-12-30 20:17:50.921545+00'),
+	('8d149a9f-38e6-4f1c-9f07-bed784d3583b', '159ef7fb-48bc-444b-b429-194b33758a67', 'FRA', 'EDDF', 'Frankfurt Airport', 'Frankfurt', NULL, NULL, NULL, NULL, NULL, true, '2026-12-30 20:17:50.921545+00', '2026-12-30 20:17:50.921545+00'),
+	('bc60a699-f55a-4297-93b5-ef70d9835beb', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'YYZ', 'CYYZ', 'Toronto Pearson International Airport', 'Toronto', NULL, NULL, NULL, NULL, NULL, true, '2026-12-30 20:17:50.921545+00', '2026-12-30 20:17:50.921545+00'),
+	('be9afac2-2f21-4dc2-ad10-c048ca347c90', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'SYD', 'YSSY', 'Sydney Kingsford Smith Airport', 'Sydney', NULL, NULL, NULL, NULL, NULL, true, '2026-12-30 20:17:50.921545+00', '2026-12-30 20:17:50.921545+00'),
+	('a6b14445-4820-44a9-9b32-e862fd13aa23', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'ARN', 'ESSA', 'Stockholm Arlanda Airport', 'Stockholm', NULL, NULL, NULL, NULL, NULL, true, '2026-12-30 20:17:50.921545+00', '2026-12-30 20:17:50.921545+00');
 
 
 --
@@ -13474,11 +13568,11 @@ INSERT INTO public.airports VALUES
 --
 
 INSERT INTO public.billing_addon_packages VALUES
-	('ea1c8f18-cbd6-4edc-a6ec-a61b81c56f97', 'EXTRA_PROPERTY_30', '30 Extra Property Listings', 'Additional property listing quota', 'PROPERTY_LISTING_PUBLISH', 30, 365, true, 0, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('d426c925-b0ac-4684-99a0-1878f25f4c09', 'EXTRA_PROPERTY_50', '50 Extra Property Listings', 'Additional property listing quota', 'PROPERTY_LISTING_PUBLISH', 50, 365, true, 0, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('2f6ba2fb-a456-4b8f-bbc2-2ffb65766bda', 'EXTRA_VEHICLE_30', '30 Extra Vehicle Listings', 'Additional vehicle listing quota', 'VEHICLE_LISTING_PUBLISH', 30, 365, true, 0, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('8d918658-702f-40ae-9bce-4f2628a6126e', 'EXTRA_JOB_30', '30 Extra Job Listings', 'Additional job listing quota', 'JOB_LISTING_PUBLISH', 30, 365, true, 0, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('f3dd44d7-d5b1-4424-b35d-7aeabd684cdc', 'EXTRA_JOB_50', '50 Extra Job Listings', 'Additional job listing quota', 'JOB_LISTING_PUBLISH', 50, 365, true, 0, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00');
+	('2ef3ddbd-eaed-4e27-812b-28a930c9baa2', 'EXTRA_PROPERTY_30', '30 Extra Property Listings', 'Additional property listing quota', 'PROPERTY_LISTING_PUBLISH', 30, 365, true, 0, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('99267aa5-8b6f-4c34-b615-bb436d4e5d5b', 'EXTRA_PROPERTY_50', '50 Extra Property Listings', 'Additional property listing quota', 'PROPERTY_LISTING_PUBLISH', 50, 365, true, 0, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('1110389d-7213-4eb4-a529-69d39441d71e', 'EXTRA_VEHICLE_30', '30 Extra Vehicle Listings', 'Additional vehicle listing quota', 'VEHICLE_LISTING_PUBLISH', 30, 365, true, 0, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('428888b7-a7e0-46f0-8d6f-d6d8d41fd3ce', 'EXTRA_JOB_30', '30 Extra Job Listings', 'Additional job listing quota', 'JOB_LISTING_PUBLISH', 30, 365, true, 0, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('e9f09180-0ba8-4f62-ad2b-8aed35fab887', 'EXTRA_JOB_50', '50 Extra Job Listings', 'Additional job listing quota', 'JOB_LISTING_PUBLISH', 50, 365, true, 0, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00');
 
 
 --
@@ -13504,48 +13598,55 @@ INSERT INTO public.billing_addon_packages VALUES
 --
 
 INSERT INTO public.billing_features VALUES
-	('9fd2a0fd-84b1-4459-b254-ff27e4e00a03', 'POST_CREATE', 'Create posts', 'Publish feed posts', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('c71b8108-2856-414b-bf44-7e2fa289f994', 'COMMENT_CREATE', 'Create comments', 'Comment and reply', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('c5e8ecac-a4e3-496b-a8ab-08631183f8fa', 'MATCHMAKING_INTERACT', 'Matchmaking interaction', 'Like/pass and other permitted matchmaking actions', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('906e577b-30ca-44f7-b525-088fcb79b6ba', 'VOICE_ROOM_JOIN', 'Join voice rooms', 'Join eligible public voice rooms', 'LIMIT', 'DAY', 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('43658e1b-68cb-4ae9-a7d5-d63dfb8906de', 'VOICE_ROOM_HOST', 'Host voice rooms', 'Create/host persistent voice rooms', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('16122950-3111-41ff-8c0a-08df6486bc08', 'EVENT_CREATE', 'Create events', 'Publish eligible events', 'QUOTA', 'YEAR', 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('72631cea-a1ca-48d8-bd50-a7ab05f623d3', 'PROPERTY_LISTING_PUBLISH', 'Publish property', 'Publish one eligible property listing', 'QUOTA', 'YEAR', 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('93dd1600-6b36-489e-856c-de7d3e475bd0', 'VEHICLE_LISTING_PUBLISH', 'Publish vehicle', 'Publish one eligible vehicle listing', 'QUOTA', 'YEAR', 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('6c2b4eca-79ea-4452-9d58-ce41c2575cf4', 'JOB_LISTING_PUBLISH', 'Publish job', 'Publish one eligible job listing', 'QUOTA', 'YEAR', 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('f1e2e347-4476-49fc-afa2-89b140565a5d', 'BUSINESS_PROFILE_CREATE', 'Business profile limit', 'Maximum number of active public business profiles owned by a Business Account', 'LIMIT', 'NEVER', 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('73e11c54-a533-4eaa-9da4-b5db6faef7cb', 'BUSINESS_LOCATION_CREATE', 'Business location limit', 'Maximum number of active business locations owned by a Business Account', 'LIMIT', 'NEVER', 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('ec213a44-983d-41d8-ab60-b1a6f48053c1', 'LISTING_PROMOTE', 'Promote listing', 'Buy/activate featured placement', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('79343d0f-b257-42ef-a16a-0f3a689432fc', 'BUSINESS_ANALYTICS', 'Business analytics', 'Access business analytics', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('ca6b2239-c2c8-4a39-b1d0-57ca76efa592', 'BUSINESS_TEAM_SEATS', 'Business team seats', 'Maximum number of active members in a Business Account allowed by its plan. Enforce when invitations are accepted or members are activated/changed.', 'LIMIT', 'NEVER', 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('150f2042-8bff-4e70-b959-f6fae7453f01', 'SPARE_BAG_LISTING_PUBLISH', 'Publish Spare Bag listing', 'Allowance for publishing eligible Spare Bag sender requests or passenger offers. Configure the reset period and quota per plan before enabling.', 'QUOTA', NULL, 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('9881797d-75a7-4033-8ad4-f2614f91326b', 'SERVICE_JOB_POST', 'Post service job', 'Controls the customer price and usage limit for publishing service requests. Set the actual plan entitlement and price in admin configuration.', 'QUOTA', NULL, 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('7622a98a-9123-42af-81f6-c53186d80c66', 'SERVICE_LEAD_ACCESS', 'Access service lead', 'Controls usage/price for a provider to unlock contact details or start chat for a service request. One access grant per provider/request; later unlock modes do not charge again.', 'QUOTA', NULL, 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('63f7e0d2-3477-496e-ae01-fa56fddfb362', 'SERVICE_QUOTE_SEND', 'Send service quote', 'Optional configurable future-compatible control for sending separate quotes. Disabled until launch policy is configured.', 'QUOTA', NULL, 'ACCOUNT', true, '2026-12-30 17:34:01.298374+00'),
-	('4438f5e6-17ea-4c2c-a8f8-046529c416f1', 'DIRECT_MESSAGE_SEND', 'Send direct messages', 'Counts each successfully accepted outgoing direct message to a recipient. The sender-recipient pair is the quota scope. Configure quantity_limit and reset_period on each billing_plan_entitlements row; NULL quantity_limit means unlimited when enabled.', 'QUOTA', NULL, 'PER_RECIPIENT', true, '2026-12-30 17:34:01.298374+00'),
-	('f16096f0-22c5-48b9-8660-aee2be1f8871', 'EXTENDED_FEED_POST_PUBLISH', 'Extended feed publication', 'Successful GENERAL feed publication in an Extended Community. Quantity and reset period are configured per plan entitlement.', 'QUOTA', 'MONTH', 'PER_TARGET', true, '2026-12-30 17:34:10.112789+00'),
-	('e04281e7-1f3a-4c37-b523-461e1cb92b51', 'EXTENDED_REEL_PUBLISH', 'Extended reel publication', 'Successful REEL publication in an Extended Community after media validation.', 'QUOTA', 'MONTH', 'PER_TARGET', true, '2026-12-30 17:34:10.112789+00'),
-	('9d6244ac-7fdf-4a16-ac11-94b81ac35158', 'EXTENDED_MATCHMAKING_LIKE', 'Extended dating LIKE', 'Successful outgoing LIKE in an Extended Community. PASS, received LIKEs and match creation are not charged by this feature.', 'QUOTA', 'MONTH', 'PER_TARGET', true, '2026-12-30 17:34:10.112789+00'),
-	('bd1aec0f-d25b-4e3d-b6c2-9ec5a6de8263', 'EXTENDED_COMMUNITY_HELP_REQUEST_PUBLISH', 'Extended help request publication', 'Successful Community Help REQUEST publication in an Extended Community.', 'QUOTA', 'MONTH', 'PER_TARGET', true, '2026-12-30 17:34:10.112789+00'),
-	('a4701a1e-8b29-434f-850d-c3596dc74b66', 'JOIN_SAME_ORIGIN_COMMUNITY', 'Join same-origin community', 'Allows users to join additional communities associated with the same country of origin as their own', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('37e40f04-b9e9-4ef7-90a0-086b74ed0033', 'VIEW_SAME_ORIGIN_COMMUNITY_CONTENT', 'View same-origin content', 'Allows users to view posts and other content in same-origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('540a990d-0a6c-4b64-9155-52ed576e3490', 'LIKE_ON_SAME_ORIGIN_COMMUNITY', 'Like in same-origin community', 'Allows users to like posts in same-origin communities', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('62c39c32-b321-4819-adbf-415da56fb80a', 'COMMENT_ON_SAME_ORIGIN_COMMUNITY', 'Comment in same-origin community', 'Allows users to comment on posts in same-origin communities', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('f26ad5ca-16e7-4e01-9c5a-239e7b99bfaf', 'SAVE_ON_SAME_ORIGIN_COMMUNITY', 'Save from same-origin community', 'Allows users to save posts from same-origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('4f27db9c-6896-43d3-8252-e9847d6ab827', 'SHARE_FROM_SAME_ORIGIN_COMMUNITY', 'Share from same-origin community', 'Allows users to share posts originating from same-origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('09feb53f-d928-4c6f-9d01-92b6514ba149', 'POST_IN_SAME_ORIGIN_COMMUNITY', 'Post in same-origin community', 'Allows users to post in the feed of communities that have same origin', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('bb522ef9-da77-4ba8-9e3b-0a3128f4465f', 'TARGET_ALL_SAME_ORIGIN_COMMUNITIES', 'Target all same-origin communities', 'Allows user to create posts for all same origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('1a0b3213-7bfe-4a51-8192-7a3d9f82bdc1', 'VIEW_ALL_SAME_ORIGIN_COMMUNITIES_CONTENT', 'View all same-origin feeds', 'Allows users to view feeds from all same origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('1fa8b721-4d27-4556-847e-fd5a5e125128', 'JOIN_DIFF_ORIGIN_COMMUNITY', 'Join different-origin community', 'Allows users to join communities associated with a different country of origin from their own', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('8f7fbbcd-ce47-4f74-8046-4e59167eef59', 'VIEW_DIFF_ORIGIN_COMMUNITY_CONTENT', 'View different-origin content', 'Allows users to view posts and other content in different-origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('45bd78b0-ff12-41ef-a7ed-0ec9c342672e', 'LIKE_ON_DIFF_ORIGIN_COMMUNITY', 'Like in different-origin community', 'Allows users to like posts in different-origin communities', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('bee4a699-23f2-49c4-a20d-e2388c8fa8a7', 'COMMENT_ON_DIFF_ORIGIN_COMMUNITY', 'Comment in different-origin community', 'Allows users to comment on posts in different-origin communities', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('5d3f8aa4-db19-4a31-b10e-76fc1ace946d', 'SAVE_ON_DIFF_ORIGIN_COMMUNITY', 'Save from different-origin community', 'Allows users to save posts from different-origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('f7179ce8-5614-49c3-bdd6-67ebb23de90d', 'SHARE_FROM_DIFF_ORIGIN_COMMUNITY', 'Share from different-origin community', 'Allows users to share posts originating from different-origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('d11573c9-0fd1-4e5f-9dd4-e1813c661653', 'POST_IN_DIFF_ORIGIN_COMMUNITY', 'Post in different-origin community', 'Allows users to post in the feed of communities that have different origin', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('94c6e5b6-ef0d-4513-84b4-e8e3e527e788', 'TARGET_ALL_DIFF_ORIGIN_COMMUNITIES', 'Target all different-origin communities', 'Allows user to create posts for all different origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('d6cc3554-7997-4a18-993a-0b1c5844ae98', 'AD_CAMPAIGN_CREATE', 'Create ad campaign', 'Allows users or businesses to create advertising campaigns', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 17:34:14.120599+00'),
-	('471de0fc-2d6b-43bc-a34a-3b4eafbf3ac7', 'TARGET_ALL_SAME_CURRENT_COUNTRY_COMMUNITIES', 'Target all same-current-country communities', 'Allows user to create posts broadcast to all communities sharing their current (destination) country', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 17:34:14.322291+00');
+	('36297190-7179-4ff0-81b5-aef735af7f0f', 'POST_CREATE', 'Create posts', 'Publish feed posts', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('6ea9c23e-a93b-4409-908d-7e3f3ad300a3', 'COMMENT_CREATE', 'Create comments', 'Comment and reply', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('07bebf16-c646-47f6-a385-20b213740483', 'MATCHMAKING_INTERACT', 'Matchmaking interaction', 'Like/pass and other permitted matchmaking actions', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('5ccabf36-a71c-46be-9037-ab0b73e5a285', 'VOICE_ROOM_JOIN', 'Join voice rooms', 'Join eligible public voice rooms', 'LIMIT', 'DAY', 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('763ff184-01b9-49f0-b028-d47d29cb903e', 'VOICE_ROOM_HOST', 'Host voice rooms', 'Create/host persistent voice rooms', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('970f3be9-1850-457e-831a-099d86e0dc72', 'EVENT_CREATE', 'Create events', 'Publish eligible events', 'QUOTA', 'YEAR', 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('c7dca95d-1f8d-4b46-955e-b87259666877', 'PROPERTY_LISTING_PUBLISH', 'Publish property', 'Publish one eligible property listing', 'QUOTA', 'YEAR', 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('6ed2e974-c78e-4001-bf4e-cc8ef0f6c608', 'VEHICLE_LISTING_PUBLISH', 'Publish vehicle', 'Publish one eligible vehicle listing', 'QUOTA', 'YEAR', 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('8470619e-6709-4fb3-b6e9-e14773a2e884', 'JOB_LISTING_PUBLISH', 'Publish job', 'Publish one eligible job listing', 'QUOTA', 'YEAR', 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('40675764-51dd-4cf8-8f5d-e077a6c616e3', 'BUSINESS_PROFILE_CREATE', 'Business profile limit', 'Maximum number of active public business profiles owned by a Business Account', 'LIMIT', 'NEVER', 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('83c7880c-e88d-4708-ad88-172e0955bdb1', 'BUSINESS_LOCATION_CREATE', 'Business location limit', 'Maximum number of active business locations owned by a Business Account', 'LIMIT', 'NEVER', 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('cfa20787-992d-4114-8995-a1f432e88126', 'LISTING_PROMOTE', 'Promote listing', 'Buy/activate featured placement', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('a1ffe68c-7a8d-49ef-ac63-7b109f952303', 'BUSINESS_ANALYTICS', 'Business analytics', 'Access business analytics', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('2170d1e3-e2d1-404e-930b-0e33b93ac36f', 'BUSINESS_TEAM_SEATS', 'Business team seats', 'Maximum number of active members in a Business Account allowed by its plan. Enforce when invitations are accepted or members are activated/changed.', 'LIMIT', 'NEVER', 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('5475bd96-40af-4d8c-9392-7fa3ccbb82a6', 'SPARE_BAG_LISTING_PUBLISH', 'Publish Spare Bag listing', 'Allowance for publishing eligible Spare Bag sender requests or passenger offers. Configure the reset period and quota per plan before enabling.', 'QUOTA', NULL, 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('b071fa14-b724-46f0-b33d-44dca2098571', 'SERVICE_JOB_POST', 'Post service job', 'Controls the customer price and usage limit for publishing service requests. Set the actual plan entitlement and price in admin configuration.', 'QUOTA', NULL, 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('c2a3fccb-219c-4489-9f0c-ff90b6bef5fd', 'SERVICE_LEAD_ACCESS', 'Access service lead', 'Controls usage/price for a provider to unlock contact details or start chat for a service request. One access grant per provider/request; later unlock modes do not charge again.', 'QUOTA', NULL, 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('6d017645-2ef5-421c-8a1f-1bcddefc7297', 'SERVICE_QUOTE_SEND', 'Send service quote', 'Optional configurable future-compatible control for sending separate quotes. Disabled until launch policy is configured.', 'QUOTA', NULL, 'ACCOUNT', true, '2026-12-30 20:17:49.330062+00'),
+	('014b5218-0947-4cc2-881f-56043ab79e6c', 'DIRECT_MESSAGE_SEND', 'Send direct messages', 'Counts each successfully accepted outgoing direct message to a recipient. The sender-recipient pair is the quota scope. Configure quantity_limit and reset_period on each billing_plan_entitlements row; NULL quantity_limit means unlimited when enabled.', 'QUOTA', NULL, 'PER_RECIPIENT', true, '2026-12-30 20:17:49.330062+00'),
+	('58852ee2-43e0-4b4b-b651-cc4110d2043e', 'EXTENDED_FEED_POST_PUBLISH', 'Extended feed publication', 'Successful GENERAL feed publication in an Extended Community. Quantity and reset period are configured per plan entitlement.', 'QUOTA', 'MONTH', 'PER_TARGET', true, '2026-12-30 20:17:51.141131+00'),
+	('bfc87f79-3bde-4667-a0e4-3a448aaf9e60', 'EXTENDED_REEL_PUBLISH', 'Extended reel publication', 'Successful REEL publication in an Extended Community after media validation.', 'QUOTA', 'MONTH', 'PER_TARGET', true, '2026-12-30 20:17:51.141131+00'),
+	('6b0f26d6-ab38-4aa4-b15a-9680880b506e', 'EXTENDED_MATCHMAKING_LIKE', 'Extended dating LIKE', 'Successful outgoing LIKE in an Extended Community. PASS, received LIKEs and match creation are not charged by this feature.', 'QUOTA', 'MONTH', 'PER_TARGET', true, '2026-12-30 20:17:51.141131+00'),
+	('bbaf3607-63ca-4361-b63a-b0f5dbfe62f1', 'EXTENDED_COMMUNITY_HELP_REQUEST_PUBLISH', 'Extended help request publication', 'Successful Community Help REQUEST publication in an Extended Community.', 'QUOTA', 'MONTH', 'PER_TARGET', true, '2026-12-30 20:17:51.141131+00'),
+	('eb6c7045-d8d9-47b4-b287-039c55c5f80e', 'JOIN_SAME_ORIGIN_COMMUNITY', 'Join same-origin community', 'Allows users to join additional communities associated with the same country of origin as their own', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('43a1b0c4-f73f-43a2-9bf8-5e1f1d2cc580', 'VIEW_SAME_ORIGIN_COMMUNITY_CONTENT', 'View same-origin content', 'Allows users to view posts and other content in same-origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('cbe225fa-35a8-46ca-809d-9b830ddfa299', 'LIKE_ON_SAME_ORIGIN_COMMUNITY', 'Like in same-origin community', 'Allows users to like posts in same-origin communities', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('5f0c15d6-0018-443d-ac3b-4d7cc297ff4b', 'COMMENT_ON_SAME_ORIGIN_COMMUNITY', 'Comment in same-origin community', 'Allows users to comment on posts in same-origin communities', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('5a56d645-2da4-4e05-9a98-1cd7593c9b27', 'SAVE_ON_SAME_ORIGIN_COMMUNITY', 'Save from same-origin community', 'Allows users to save posts from same-origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('52ee9ff9-f9b9-42b1-813d-4aa443c752de', 'SHARE_FROM_SAME_ORIGIN_COMMUNITY', 'Share from same-origin community', 'Allows users to share posts originating from same-origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('2dd8c304-7c54-46c0-9188-91ff504bf697', 'POST_IN_SAME_ORIGIN_COMMUNITY', 'Post in same-origin community', 'Allows users to post in the feed of communities that have same origin', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('b9991703-b9c8-43e7-895b-4737e576ca39', 'TARGET_ALL_SAME_ORIGIN_COMMUNITIES', 'Target all same-origin communities', 'Allows user to create posts for all same origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('122c7c77-f7c0-4381-8337-70b85e96f1c0', 'VIEW_ALL_SAME_ORIGIN_COMMUNITIES_CONTENT', 'View all same-origin feeds', 'Allows users to view feeds from all same origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('2edf7455-6b6a-4027-8f54-0ac2c934acea', 'JOIN_DIFF_ORIGIN_COMMUNITY', 'Join different-origin community', 'Allows users to join communities associated with a different country of origin from their own', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('ea08873c-1785-4309-b0b3-c25be41b40ef', 'VIEW_DIFF_ORIGIN_COMMUNITY_CONTENT', 'View different-origin content', 'Allows users to view posts and other content in different-origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('f0ae9f60-bdab-4737-be0c-a877ee6a1bbc', 'LIKE_ON_DIFF_ORIGIN_COMMUNITY', 'Like in different-origin community', 'Allows users to like posts in different-origin communities', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('bceff3ec-0f3b-4681-abbc-51408a73da50', 'COMMENT_ON_DIFF_ORIGIN_COMMUNITY', 'Comment in different-origin community', 'Allows users to comment on posts in different-origin communities', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('c3e2f3b3-927a-4021-9725-05caa913b44d', 'SAVE_ON_DIFF_ORIGIN_COMMUNITY', 'Save from different-origin community', 'Allows users to save posts from different-origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('6d844b9f-7b9b-497b-a31b-d2ea140773d8', 'SHARE_FROM_DIFF_ORIGIN_COMMUNITY', 'Share from different-origin community', 'Allows users to share posts originating from different-origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('ce2fdf3c-c4b4-4799-b7a5-c174acdaf7a9', 'POST_IN_DIFF_ORIGIN_COMMUNITY', 'Post in different-origin community', 'Allows users to post in the feed of communities that have different origin', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('9c00a5d5-9086-4754-b0e9-8ea2dd4a637d', 'TARGET_ALL_DIFF_ORIGIN_COMMUNITIES', 'Target all different-origin communities', 'Allows user to create posts for all different origin communities', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('aa0fc0a6-c481-4606-b2b6-80dd85a949d2', 'AD_CAMPAIGN_CREATE', 'Create ad campaign', 'Allows users or businesses to create advertising campaigns', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:51.780011+00'),
+	('68d69943-8fb5-4920-92b3-3aad26a9ad86', 'TARGET_ALL_SAME_CURRENT_COUNTRY_COMMUNITIES', 'Target all same-current-country communities', 'Allows user to create posts broadcast to all communities sharing their current (destination) country', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:51.879813+00'),
+	('9b976f79-55bf-4dcf-97f0-c226c6c04b21', 'POST_BOOST_FREE', 'Free post boosts', 'Boosts of the member''s own posts that need no payment', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:52.97979+00'),
+	('370f6163-a921-4e52-940a-daed485cc130', 'POST_STATS_BREAKDOWN', 'Detailed post stats', 'Which communities and countries saw a post', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:52.97979+00'),
+	('a8d7c0fb-073c-405d-9a10-394381b6bc99', 'PREMIUM_BADGE', 'Premium badge', 'Badge next to the member''s name; the member can hide it', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:52.97979+00'),
+	('b546cad5-5a01-4876-84b2-4a637d9bd7f3', 'MATCHMAKING_SECOND_LOOK', 'Second look', 'See and bring back people the member passed on', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:52.97979+00'),
+	('58174b99-9c55-4cb8-8ae7-38c5193d6b77', 'MATCHMAKING_EXTRA_FILTERS', 'More dating filters', 'Filter by intention, education, habits and height', 'BOOLEAN', NULL, 'ACCOUNT', true, '2026-12-30 20:17:52.97979+00'),
+	('6660624f-1def-4a6f-af6a-79badbce0ab6', 'MATCHMAKING_PROFILE_BOOST', 'Dating profile boosts', 'Shows the member''s dating profile earlier for a while', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:52.97979+00'),
+	('0577bda3-75a7-4baa-90b7-90a643dbe385', 'BUSINESS_AD_CREDIT', 'Ad credit (views)', 'Ad views paid for by the plan', 'QUOTA', 'MONTH', 'ACCOUNT', true, '2026-12-30 20:17:52.97979+00');
 
 
 --
@@ -13577,157 +13678,178 @@ INSERT INTO public.billing_features VALUES
 --
 
 INSERT INTO public.billing_plan_entitlements VALUES
-	('995ada4b-0c41-4899-8aab-546abff8ac81', 'f1e2e347-4476-49fc-afa2-89b140565a5d', true, 1, 'NEVER', '{"note": "Configure and test the active-count limit before changing plan entitlements.", "requires_admin_configuration": false}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '73e11c54-a533-4eaa-9da4-b5db6faef7cb', false, NULL, 'NEVER', '{"note": "Configure and test the active-count limit before changing plan entitlements.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', 'f1e2e347-4476-49fc-afa2-89b140565a5d', false, NULL, 'NEVER', '{"note": "Configure and test the active-count limit before changing plan entitlements.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '73e11c54-a533-4eaa-9da4-b5db6faef7cb', false, NULL, 'NEVER', '{"note": "Configure and test the active-count limit before changing plan entitlements.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', 'f1e2e347-4476-49fc-afa2-89b140565a5d', false, NULL, 'NEVER', '{"note": "Configure and test the active-count limit before changing plan entitlements.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '73e11c54-a533-4eaa-9da4-b5db6faef7cb', false, NULL, 'NEVER', '{"note": "Configure and test the active-count limit before changing plan entitlements.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', 'ca6b2239-c2c8-4a39-b1d0-57ca76efa592', false, NULL, 'NEVER', '{"note": "Set a numeric active-member cap before enabling BUSINESS_TEAM_SEATS.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', 'ca6b2239-c2c8-4a39-b1d0-57ca76efa592', false, NULL, 'NEVER', '{"note": "Set a numeric active-member cap before enabling BUSINESS_TEAM_SEATS.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', 'ca6b2239-c2c8-4a39-b1d0-57ca76efa592', false, NULL, 'NEVER', '{"note": "Set a numeric active-member cap before enabling BUSINESS_TEAM_SEATS.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '150f2042-8bff-4e70-b959-f6fae7453f01', false, NULL, NULL, '{"note": "Set quantity_limit and reset_period for this plan before enabling Spare Bag publication.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '150f2042-8bff-4e70-b959-f6fae7453f01', false, NULL, NULL, '{"note": "Set quantity_limit and reset_period for this plan before enabling Spare Bag publication.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '9881797d-75a7-4033-8ad4-f2614f91326b', false, NULL, NULL, '{"note": "Configure the customer publication price, quantity_limit and reset_period before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '7622a98a-9123-42af-81f6-c53186d80c66', false, NULL, NULL, '{"note": "Configure provider lead-access price, quantity_limit and reset_period before enabling; access is idempotent per provider/job.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '63f7e0d2-3477-496e-ae01-fa56fddfb362', false, NULL, NULL, '{"note": "Optional quote control; leave disabled until launch policy and pricing are approved.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '9881797d-75a7-4033-8ad4-f2614f91326b', false, NULL, NULL, '{"note": "Configure the customer publication price, quantity_limit and reset_period before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '7622a98a-9123-42af-81f6-c53186d80c66', false, NULL, NULL, '{"note": "Configure provider lead-access price, quantity_limit and reset_period before enabling; access is idempotent per provider/job.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '63f7e0d2-3477-496e-ae01-fa56fddfb362', false, NULL, NULL, '{"note": "Optional quote control; leave disabled until launch policy and pricing are approved.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '9881797d-75a7-4033-8ad4-f2614f91326b', false, NULL, NULL, '{"note": "Configure the customer publication price, quantity_limit and reset_period before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '7622a98a-9123-42af-81f6-c53186d80c66', false, NULL, NULL, '{"note": "Configure provider lead-access price, quantity_limit and reset_period before enabling; access is idempotent per provider/job.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '63f7e0d2-3477-496e-ae01-fa56fddfb362', false, NULL, NULL, '{"note": "Optional quote control; leave disabled until launch policy and pricing are approved.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '9881797d-75a7-4033-8ad4-f2614f91326b', false, NULL, NULL, '{"note": "Configure the customer publication price, quantity_limit and reset_period before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '7622a98a-9123-42af-81f6-c53186d80c66', false, NULL, NULL, '{"note": "Configure provider lead-access price, quantity_limit and reset_period before enabling; access is idempotent per provider/job.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '63f7e0d2-3477-496e-ae01-fa56fddfb362', false, NULL, NULL, '{"note": "Optional quote control; leave disabled until launch policy and pricing are approved.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '9881797d-75a7-4033-8ad4-f2614f91326b', false, NULL, NULL, '{"note": "Configure the customer publication price, quantity_limit and reset_period before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '7622a98a-9123-42af-81f6-c53186d80c66', false, NULL, NULL, '{"note": "Configure provider lead-access price, quantity_limit and reset_period before enabling; access is idempotent per provider/job.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '63f7e0d2-3477-496e-ae01-fa56fddfb362', false, NULL, NULL, '{"note": "Optional quote control; leave disabled until launch policy and pricing are approved.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '9881797d-75a7-4033-8ad4-f2614f91326b', false, NULL, NULL, '{"note": "Configure the customer publication price, quantity_limit and reset_period before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '7622a98a-9123-42af-81f6-c53186d80c66', false, NULL, NULL, '{"note": "Configure provider lead-access price, quantity_limit and reset_period before enabling; access is idempotent per provider/job.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '63f7e0d2-3477-496e-ae01-fa56fddfb362', false, NULL, NULL, '{"note": "Optional quote control; leave disabled until launch policy and pricing are approved.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '150f2042-8bff-4e70-b959-f6fae7453f01', true, 10, 'MONTH', '{"note": "FREE plan launch default: 10 Spare Bag publications per calendar month."}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', 'a4701a1e-8b29-434f-850d-c3596dc74b66', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '37e40f04-b9e9-4ef7-90a0-086b74ed0033', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '540a990d-0a6c-4b64-9155-52ed576e3490', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '62c39c32-b321-4819-adbf-415da56fb80a', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', 'f26ad5ca-16e7-4e01-9c5a-239e7b99bfaf', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '4f27db9c-6896-43d3-8252-e9847d6ab827', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '09feb53f-d928-4c6f-9d01-92b6514ba149', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', 'bb522ef9-da77-4ba8-9e3b-0a3128f4465f', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '1a0b3213-7bfe-4a51-8192-7a3d9f82bdc1', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '1fa8b721-4d27-4556-847e-fd5a5e125128', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '8f7fbbcd-ce47-4f74-8046-4e59167eef59', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '45bd78b0-ff12-41ef-a7ed-0ec9c342672e', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', 'bee4a699-23f2-49c4-a20d-e2388c8fa8a7', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '5d3f8aa4-db19-4a31-b10e-76fc1ace946d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', 'f7179ce8-5614-49c3-bdd6-67ebb23de90d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', 'd11573c9-0fd1-4e5f-9dd4-e1813c661653', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '94c6e5b6-ef0d-4513-84b4-e8e3e527e788', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', 'a4701a1e-8b29-434f-850d-c3596dc74b66', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '37e40f04-b9e9-4ef7-90a0-086b74ed0033', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '540a990d-0a6c-4b64-9155-52ed576e3490', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '62c39c32-b321-4819-adbf-415da56fb80a', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', 'f26ad5ca-16e7-4e01-9c5a-239e7b99bfaf', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '4f27db9c-6896-43d3-8252-e9847d6ab827', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '09feb53f-d928-4c6f-9d01-92b6514ba149', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', 'bb522ef9-da77-4ba8-9e3b-0a3128f4465f', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '1a0b3213-7bfe-4a51-8192-7a3d9f82bdc1', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '1fa8b721-4d27-4556-847e-fd5a5e125128', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '8f7fbbcd-ce47-4f74-8046-4e59167eef59', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '45bd78b0-ff12-41ef-a7ed-0ec9c342672e', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', 'bee4a699-23f2-49c4-a20d-e2388c8fa8a7', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '5d3f8aa4-db19-4a31-b10e-76fc1ace946d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', 'f7179ce8-5614-49c3-bdd6-67ebb23de90d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', 'd11573c9-0fd1-4e5f-9dd4-e1813c661653', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '94c6e5b6-ef0d-4513-84b4-e8e3e527e788', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', 'a4701a1e-8b29-434f-850d-c3596dc74b66', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '37e40f04-b9e9-4ef7-90a0-086b74ed0033', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '540a990d-0a6c-4b64-9155-52ed576e3490', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '62c39c32-b321-4819-adbf-415da56fb80a', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', 'f26ad5ca-16e7-4e01-9c5a-239e7b99bfaf', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '4f27db9c-6896-43d3-8252-e9847d6ab827', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '09feb53f-d928-4c6f-9d01-92b6514ba149', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', 'bb522ef9-da77-4ba8-9e3b-0a3128f4465f', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '1a0b3213-7bfe-4a51-8192-7a3d9f82bdc1', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '1fa8b721-4d27-4556-847e-fd5a5e125128', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '8f7fbbcd-ce47-4f74-8046-4e59167eef59', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '45bd78b0-ff12-41ef-a7ed-0ec9c342672e', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', 'bee4a699-23f2-49c4-a20d-e2388c8fa8a7', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '5d3f8aa4-db19-4a31-b10e-76fc1ace946d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', 'f7179ce8-5614-49c3-bdd6-67ebb23de90d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', 'd11573c9-0fd1-4e5f-9dd4-e1813c661653', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '94c6e5b6-ef0d-4513-84b4-e8e3e527e788', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', 'a4701a1e-8b29-434f-850d-c3596dc74b66', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '37e40f04-b9e9-4ef7-90a0-086b74ed0033', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '540a990d-0a6c-4b64-9155-52ed576e3490', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '62c39c32-b321-4819-adbf-415da56fb80a', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', 'f26ad5ca-16e7-4e01-9c5a-239e7b99bfaf', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '4f27db9c-6896-43d3-8252-e9847d6ab827', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '09feb53f-d928-4c6f-9d01-92b6514ba149', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', 'bb522ef9-da77-4ba8-9e3b-0a3128f4465f', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '1a0b3213-7bfe-4a51-8192-7a3d9f82bdc1', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '1fa8b721-4d27-4556-847e-fd5a5e125128', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '8f7fbbcd-ce47-4f74-8046-4e59167eef59', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '45bd78b0-ff12-41ef-a7ed-0ec9c342672e', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', 'bee4a699-23f2-49c4-a20d-e2388c8fa8a7', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '5d3f8aa4-db19-4a31-b10e-76fc1ace946d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', 'f7179ce8-5614-49c3-bdd6-67ebb23de90d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', 'd11573c9-0fd1-4e5f-9dd4-e1813c661653', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '94c6e5b6-ef0d-4513-84b4-e8e3e527e788', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', 'a4701a1e-8b29-434f-850d-c3596dc74b66', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '37e40f04-b9e9-4ef7-90a0-086b74ed0033', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '540a990d-0a6c-4b64-9155-52ed576e3490', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '62c39c32-b321-4819-adbf-415da56fb80a', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', 'f26ad5ca-16e7-4e01-9c5a-239e7b99bfaf', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '4f27db9c-6896-43d3-8252-e9847d6ab827', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '09feb53f-d928-4c6f-9d01-92b6514ba149', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', 'bb522ef9-da77-4ba8-9e3b-0a3128f4465f', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '1a0b3213-7bfe-4a51-8192-7a3d9f82bdc1', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '1fa8b721-4d27-4556-847e-fd5a5e125128', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '8f7fbbcd-ce47-4f74-8046-4e59167eef59', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '45bd78b0-ff12-41ef-a7ed-0ec9c342672e', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', 'bee4a699-23f2-49c4-a20d-e2388c8fa8a7', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '5d3f8aa4-db19-4a31-b10e-76fc1ace946d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', 'f7179ce8-5614-49c3-bdd6-67ebb23de90d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', 'd11573c9-0fd1-4e5f-9dd4-e1813c661653', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '94c6e5b6-ef0d-4513-84b4-e8e3e527e788', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', 'a4701a1e-8b29-434f-850d-c3596dc74b66', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '37e40f04-b9e9-4ef7-90a0-086b74ed0033', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '540a990d-0a6c-4b64-9155-52ed576e3490', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '62c39c32-b321-4819-adbf-415da56fb80a', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', 'f26ad5ca-16e7-4e01-9c5a-239e7b99bfaf', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '4f27db9c-6896-43d3-8252-e9847d6ab827', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '09feb53f-d928-4c6f-9d01-92b6514ba149', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', 'bb522ef9-da77-4ba8-9e3b-0a3128f4465f', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '1a0b3213-7bfe-4a51-8192-7a3d9f82bdc1', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '1fa8b721-4d27-4556-847e-fd5a5e125128', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '8f7fbbcd-ce47-4f74-8046-4e59167eef59', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '45bd78b0-ff12-41ef-a7ed-0ec9c342672e', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', 'bee4a699-23f2-49c4-a20d-e2388c8fa8a7', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '5d3f8aa4-db19-4a31-b10e-76fc1ace946d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', 'f7179ce8-5614-49c3-bdd6-67ebb23de90d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', 'd11573c9-0fd1-4e5f-9dd4-e1813c661653', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '94c6e5b6-ef0d-4513-84b4-e8e3e527e788', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', 'd6cc3554-7997-4a18-993a-0b1c5844ae98', false, NULL, NULL, '{"note": "Configure ad campaign creation limits before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', 'd6cc3554-7997-4a18-993a-0b1c5844ae98', false, NULL, NULL, '{"note": "Configure ad campaign creation limits before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', 'd6cc3554-7997-4a18-993a-0b1c5844ae98', false, NULL, NULL, '{"note": "Configure ad campaign creation limits before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', 'd6cc3554-7997-4a18-993a-0b1c5844ae98', false, NULL, NULL, '{"note": "Configure ad campaign creation limits before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', 'd6cc3554-7997-4a18-993a-0b1c5844ae98', false, NULL, NULL, '{"note": "Configure ad campaign creation limits before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', 'd6cc3554-7997-4a18-993a-0b1c5844ae98', false, NULL, NULL, '{"note": "Configure ad campaign creation limits before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', '471de0fc-2d6b-43bc-a34a-3b4eafbf3ac7', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', '471de0fc-2d6b-43bc-a34a-3b4eafbf3ac7', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', '471de0fc-2d6b-43bc-a34a-3b4eafbf3ac7', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', '471de0fc-2d6b-43bc-a34a-3b4eafbf3ac7', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('36673654-babe-4781-bc16-9db18b5d5047', '471de0fc-2d6b-43bc-a34a-3b4eafbf3ac7', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', '471de0fc-2d6b-43bc-a34a-3b4eafbf3ac7', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
-	('a9f95fed-b4cd-406b-8884-3279b880931b', 'c5e8ecac-a4e3-496b-a8ab-08631183f8fa', true, NULL, 'MONTH', '{"note": "Launch default: matchmaking interactions are unlimited on personal plans; set quantity_limit to introduce a quota."}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', 'c5e8ecac-a4e3-496b-a8ab-08631183f8fa', true, NULL, 'MONTH', '{"note": "Launch default: matchmaking interactions are unlimited on personal plans; set quantity_limit to introduce a quota."}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', 'c5e8ecac-a4e3-496b-a8ab-08631183f8fa', true, NULL, 'MONTH', '{"note": "Launch default: matchmaking interactions are unlimited on personal plans; set quantity_limit to introduce a quota."}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', 'e04281e7-1f3a-4c37-b523-461e1cb92b51', true, 10, 'MONTH', '{}'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', 'f16096f0-22c5-48b9-8660-aee2be1f8871', true, 30, 'MONTH', '{}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', 'e04281e7-1f3a-4c37-b523-461e1cb92b51', true, 30, 'MONTH', '{}'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', 'f16096f0-22c5-48b9-8660-aee2be1f8871', true, 100, 'MONTH', '{}');
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '40675764-51dd-4cf8-8f5d-e077a6c616e3', true, 1, 'NEVER', '{"note": "Configure and test the active-count limit before changing plan entitlements.", "requires_admin_configuration": false}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '5475bd96-40af-4d8c-9392-7fa3ccbb82a6', false, NULL, NULL, '{"note": "Set quantity_limit and reset_period for this plan before enabling Spare Bag publication.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '5475bd96-40af-4d8c-9392-7fa3ccbb82a6', false, NULL, NULL, '{"note": "Set quantity_limit and reset_period for this plan before enabling Spare Bag publication.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'b071fa14-b724-46f0-b33d-44dca2098571', false, NULL, NULL, '{"note": "Configure the customer publication price, quantity_limit and reset_period before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'c2a3fccb-219c-4489-9f0c-ff90b6bef5fd', false, NULL, NULL, '{"note": "Configure provider lead-access price, quantity_limit and reset_period before enabling; access is idempotent per provider/job.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '6d017645-2ef5-421c-8a1f-1bcddefc7297', false, NULL, NULL, '{"note": "Optional quote control; leave disabled until launch policy and pricing are approved.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'b071fa14-b724-46f0-b33d-44dca2098571', false, NULL, NULL, '{"note": "Configure the customer publication price, quantity_limit and reset_period before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'c2a3fccb-219c-4489-9f0c-ff90b6bef5fd', false, NULL, NULL, '{"note": "Configure provider lead-access price, quantity_limit and reset_period before enabling; access is idempotent per provider/job.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '6d017645-2ef5-421c-8a1f-1bcddefc7297', false, NULL, NULL, '{"note": "Optional quote control; leave disabled until launch policy and pricing are approved.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'b071fa14-b724-46f0-b33d-44dca2098571', false, NULL, NULL, '{"note": "Configure the customer publication price, quantity_limit and reset_period before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'c2a3fccb-219c-4489-9f0c-ff90b6bef5fd', false, NULL, NULL, '{"note": "Configure provider lead-access price, quantity_limit and reset_period before enabling; access is idempotent per provider/job.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '6d017645-2ef5-421c-8a1f-1bcddefc7297', false, NULL, NULL, '{"note": "Optional quote control; leave disabled until launch policy and pricing are approved.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', 'b071fa14-b724-46f0-b33d-44dca2098571', false, NULL, NULL, '{"note": "Configure the customer publication price, quantity_limit and reset_period before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', 'c2a3fccb-219c-4489-9f0c-ff90b6bef5fd', false, NULL, NULL, '{"note": "Configure provider lead-access price, quantity_limit and reset_period before enabling; access is idempotent per provider/job.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '6d017645-2ef5-421c-8a1f-1bcddefc7297', false, NULL, NULL, '{"note": "Optional quote control; leave disabled until launch policy and pricing are approved.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', 'b071fa14-b724-46f0-b33d-44dca2098571', false, NULL, NULL, '{"note": "Configure the customer publication price, quantity_limit and reset_period before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', 'c2a3fccb-219c-4489-9f0c-ff90b6bef5fd', false, NULL, NULL, '{"note": "Configure provider lead-access price, quantity_limit and reset_period before enabling; access is idempotent per provider/job.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '6d017645-2ef5-421c-8a1f-1bcddefc7297', false, NULL, NULL, '{"note": "Optional quote control; leave disabled until launch policy and pricing are approved.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', 'b071fa14-b724-46f0-b33d-44dca2098571', false, NULL, NULL, '{"note": "Configure the customer publication price, quantity_limit and reset_period before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', 'c2a3fccb-219c-4489-9f0c-ff90b6bef5fd', false, NULL, NULL, '{"note": "Configure provider lead-access price, quantity_limit and reset_period before enabling; access is idempotent per provider/job.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '6d017645-2ef5-421c-8a1f-1bcddefc7297', false, NULL, NULL, '{"note": "Optional quote control; leave disabled until launch policy and pricing are approved.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '5475bd96-40af-4d8c-9392-7fa3ccbb82a6', true, 10, 'MONTH', '{"note": "FREE plan launch default: 10 Spare Bag publications per calendar month."}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'eb6c7045-d8d9-47b4-b287-039c55c5f80e', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '43a1b0c4-f73f-43a2-9bf8-5e1f1d2cc580', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'cbe225fa-35a8-46ca-809d-9b830ddfa299', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '5f0c15d6-0018-443d-ac3b-4d7cc297ff4b', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '5a56d645-2da4-4e05-9a98-1cd7593c9b27', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '52ee9ff9-f9b9-42b1-813d-4aa443c752de', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '2dd8c304-7c54-46c0-9188-91ff504bf697', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'b9991703-b9c8-43e7-895b-4737e576ca39', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '122c7c77-f7c0-4381-8337-70b85e96f1c0', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '83c7880c-e88d-4708-ad88-172e0955bdb1', true, 3, 'NEVER', '{}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '2170d1e3-e2d1-404e-930b-0e33b93ac36f', true, 3, 'NEVER', '{}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '2edf7455-6b6a-4027-8f54-0ac2c934acea', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'ea08873c-1785-4309-b0b3-c25be41b40ef', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'f0ae9f60-bdab-4737-be0c-a877ee6a1bbc', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'bceff3ec-0f3b-4681-abbc-51408a73da50', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'c3e2f3b3-927a-4021-9725-05caa913b44d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '6d844b9f-7b9b-497b-a31b-d2ea140773d8', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'ce2fdf3c-c4b4-4799-b7a5-c174acdaf7a9', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '9c00a5d5-9086-4754-b0e9-8ea2dd4a637d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'eb6c7045-d8d9-47b4-b287-039c55c5f80e', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '43a1b0c4-f73f-43a2-9bf8-5e1f1d2cc580', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'cbe225fa-35a8-46ca-809d-9b830ddfa299', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '5f0c15d6-0018-443d-ac3b-4d7cc297ff4b', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '5a56d645-2da4-4e05-9a98-1cd7593c9b27', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '52ee9ff9-f9b9-42b1-813d-4aa443c752de', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '2dd8c304-7c54-46c0-9188-91ff504bf697', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'b9991703-b9c8-43e7-895b-4737e576ca39', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '122c7c77-f7c0-4381-8337-70b85e96f1c0', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '2edf7455-6b6a-4027-8f54-0ac2c934acea', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'ea08873c-1785-4309-b0b3-c25be41b40ef', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'f0ae9f60-bdab-4737-be0c-a877ee6a1bbc', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'bceff3ec-0f3b-4681-abbc-51408a73da50', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'c3e2f3b3-927a-4021-9725-05caa913b44d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '6d844b9f-7b9b-497b-a31b-d2ea140773d8', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'ce2fdf3c-c4b4-4799-b7a5-c174acdaf7a9', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '9c00a5d5-9086-4754-b0e9-8ea2dd4a637d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'eb6c7045-d8d9-47b4-b287-039c55c5f80e', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '43a1b0c4-f73f-43a2-9bf8-5e1f1d2cc580', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'cbe225fa-35a8-46ca-809d-9b830ddfa299', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '5f0c15d6-0018-443d-ac3b-4d7cc297ff4b', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '5a56d645-2da4-4e05-9a98-1cd7593c9b27', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '52ee9ff9-f9b9-42b1-813d-4aa443c752de', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '2dd8c304-7c54-46c0-9188-91ff504bf697', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'b9991703-b9c8-43e7-895b-4737e576ca39', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '122c7c77-f7c0-4381-8337-70b85e96f1c0', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '2edf7455-6b6a-4027-8f54-0ac2c934acea', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'ea08873c-1785-4309-b0b3-c25be41b40ef', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'f0ae9f60-bdab-4737-be0c-a877ee6a1bbc', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'bceff3ec-0f3b-4681-abbc-51408a73da50', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'c3e2f3b3-927a-4021-9725-05caa913b44d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '6d844b9f-7b9b-497b-a31b-d2ea140773d8', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'ce2fdf3c-c4b4-4799-b7a5-c174acdaf7a9', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '9c00a5d5-9086-4754-b0e9-8ea2dd4a637d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', 'eb6c7045-d8d9-47b4-b287-039c55c5f80e', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '43a1b0c4-f73f-43a2-9bf8-5e1f1d2cc580', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', 'cbe225fa-35a8-46ca-809d-9b830ddfa299', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '5f0c15d6-0018-443d-ac3b-4d7cc297ff4b', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '5a56d645-2da4-4e05-9a98-1cd7593c9b27', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '52ee9ff9-f9b9-42b1-813d-4aa443c752de', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '2dd8c304-7c54-46c0-9188-91ff504bf697', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', 'b9991703-b9c8-43e7-895b-4737e576ca39', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '122c7c77-f7c0-4381-8337-70b85e96f1c0', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '2edf7455-6b6a-4027-8f54-0ac2c934acea', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', 'ea08873c-1785-4309-b0b3-c25be41b40ef', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', 'f0ae9f60-bdab-4737-be0c-a877ee6a1bbc', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', 'bceff3ec-0f3b-4681-abbc-51408a73da50', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', 'c3e2f3b3-927a-4021-9725-05caa913b44d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '6d844b9f-7b9b-497b-a31b-d2ea140773d8', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', 'ce2fdf3c-c4b4-4799-b7a5-c174acdaf7a9', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '9c00a5d5-9086-4754-b0e9-8ea2dd4a637d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', 'eb6c7045-d8d9-47b4-b287-039c55c5f80e', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '43a1b0c4-f73f-43a2-9bf8-5e1f1d2cc580', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', 'cbe225fa-35a8-46ca-809d-9b830ddfa299', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '5f0c15d6-0018-443d-ac3b-4d7cc297ff4b', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '5a56d645-2da4-4e05-9a98-1cd7593c9b27', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '52ee9ff9-f9b9-42b1-813d-4aa443c752de', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '2dd8c304-7c54-46c0-9188-91ff504bf697', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', 'b9991703-b9c8-43e7-895b-4737e576ca39', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '122c7c77-f7c0-4381-8337-70b85e96f1c0', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '2edf7455-6b6a-4027-8f54-0ac2c934acea', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', 'ea08873c-1785-4309-b0b3-c25be41b40ef', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', 'f0ae9f60-bdab-4737-be0c-a877ee6a1bbc', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', 'bceff3ec-0f3b-4681-abbc-51408a73da50', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', 'c3e2f3b3-927a-4021-9725-05caa913b44d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '6d844b9f-7b9b-497b-a31b-d2ea140773d8', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', 'ce2fdf3c-c4b4-4799-b7a5-c174acdaf7a9', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '9c00a5d5-9086-4754-b0e9-8ea2dd4a637d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', 'eb6c7045-d8d9-47b4-b287-039c55c5f80e', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '43a1b0c4-f73f-43a2-9bf8-5e1f1d2cc580', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', 'cbe225fa-35a8-46ca-809d-9b830ddfa299', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '5f0c15d6-0018-443d-ac3b-4d7cc297ff4b', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '5a56d645-2da4-4e05-9a98-1cd7593c9b27', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '52ee9ff9-f9b9-42b1-813d-4aa443c752de', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '2dd8c304-7c54-46c0-9188-91ff504bf697', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', 'b9991703-b9c8-43e7-895b-4737e576ca39', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '122c7c77-f7c0-4381-8337-70b85e96f1c0', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '2edf7455-6b6a-4027-8f54-0ac2c934acea', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', 'ea08873c-1785-4309-b0b3-c25be41b40ef', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', 'f0ae9f60-bdab-4737-be0c-a877ee6a1bbc', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', 'bceff3ec-0f3b-4681-abbc-51408a73da50', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', 'c3e2f3b3-927a-4021-9725-05caa913b44d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '6d844b9f-7b9b-497b-a31b-d2ea140773d8', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', 'ce2fdf3c-c4b4-4799-b7a5-c174acdaf7a9', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '9c00a5d5-9086-4754-b0e9-8ea2dd4a637d', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'aa0fc0a6-c481-4606-b2b6-80dd85a949d2', false, NULL, NULL, '{"note": "Configure ad campaign creation limits before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'aa0fc0a6-c481-4606-b2b6-80dd85a949d2', false, NULL, NULL, '{"note": "Configure ad campaign creation limits before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'aa0fc0a6-c481-4606-b2b6-80dd85a949d2', false, NULL, NULL, '{"note": "Configure ad campaign creation limits before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', 'aa0fc0a6-c481-4606-b2b6-80dd85a949d2', false, NULL, NULL, '{"note": "Configure ad campaign creation limits before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '68d69943-8fb5-4920-92b3-3aad26a9ad86', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '68d69943-8fb5-4920-92b3-3aad26a9ad86', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '68d69943-8fb5-4920-92b3-3aad26a9ad86', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '68d69943-8fb5-4920-92b3-3aad26a9ad86', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '68d69943-8fb5-4920-92b3-3aad26a9ad86', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '68d69943-8fb5-4920-92b3-3aad26a9ad86', false, NULL, NULL, '{"note": "Configure cross-community entitlements before enabling.", "requires_admin_configuration": true}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '07bebf16-c646-47f6-a385-20b213740483', true, NULL, 'MONTH', '{"note": "Launch default: matchmaking interactions are unlimited on personal plans; set quantity_limit to introduce a quota."}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '07bebf16-c646-47f6-a385-20b213740483', true, NULL, 'MONTH', '{"note": "Launch default: matchmaking interactions are unlimited on personal plans; set quantity_limit to introduce a quota."}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '07bebf16-c646-47f6-a385-20b213740483', true, NULL, 'MONTH', '{"note": "Launch default: matchmaking interactions are unlimited on personal plans; set quantity_limit to introduce a quota."}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'bfc87f79-3bde-4667-a0e4-3a448aaf9e60', true, 10, 'MONTH', '{}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '58852ee2-43e0-4b4b-b651-cc4110d2043e', true, 30, 'MONTH', '{}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'bfc87f79-3bde-4667-a0e4-3a448aaf9e60', true, 30, 'MONTH', '{}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '58852ee2-43e0-4b4b-b651-cc4110d2043e', true, 100, 'MONTH', '{}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '6660624f-1def-4a6f-af6a-79badbce0ab6', false, NULL, 'MONTH', '{"hours": 24}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '58174b99-9c55-4cb8-8ae7-38c5193d6b77', false, NULL, NULL, '{}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'b546cad5-5a01-4876-84b2-4a637d9bd7f3', false, NULL, NULL, '{}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'a8d7c0fb-073c-405d-9a10-394381b6bc99', false, NULL, NULL, '{}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '370f6163-a921-4e52-940a-daed485cc130', false, NULL, NULL, '{}'),
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', '9b976f79-55bf-4dcf-97f0-c226c6c04b21', false, NULL, 'MONTH', '{"days": 3, "views": 2000}'),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', '0577bda3-75a7-4baa-90b7-90a643dbe385', false, NULL, 'MONTH', '{}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '0577bda3-75a7-4baa-90b7-90a643dbe385', true, 5000, 'MONTH', '{}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '0577bda3-75a7-4baa-90b7-90a643dbe385', true, 20000, 'MONTH', '{}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '6660624f-1def-4a6f-af6a-79badbce0ab6', true, 1, 'MONTH', '{"hours": 24}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '58174b99-9c55-4cb8-8ae7-38c5193d6b77', true, NULL, NULL, '{}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'b546cad5-5a01-4876-84b2-4a637d9bd7f3', true, NULL, NULL, '{}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'a8d7c0fb-073c-405d-9a10-394381b6bc99', true, NULL, NULL, '{}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '370f6163-a921-4e52-940a-daed485cc130', true, NULL, NULL, '{}'),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', '9b976f79-55bf-4dcf-97f0-c226c6c04b21', true, 1, 'MONTH', '{"days": 3, "views": 2000}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '6660624f-1def-4a6f-af6a-79badbce0ab6', true, 2, 'MONTH', '{"hours": 24}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '58174b99-9c55-4cb8-8ae7-38c5193d6b77', true, NULL, NULL, '{}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'b546cad5-5a01-4876-84b2-4a637d9bd7f3', true, NULL, NULL, '{}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'a8d7c0fb-073c-405d-9a10-394381b6bc99', true, NULL, NULL, '{}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '370f6163-a921-4e52-940a-daed485cc130', true, NULL, NULL, '{}'),
+	('a9503fda-387f-4df0-a94a-71d1435de770', '9b976f79-55bf-4dcf-97f0-c226c6c04b21', true, 2, 'MONTH', '{"days": 3, "views": 2000}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', 'aa0fc0a6-c481-4606-b2b6-80dd85a949d2', true, 30, 'MONTH', '{}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '83c7880c-e88d-4708-ad88-172e0955bdb1', true, 10, 'NEVER', '{}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '40675764-51dd-4cf8-8f5d-e077a6c616e3', true, 3, 'NEVER', '{}'),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', '2170d1e3-e2d1-404e-930b-0e33b93ac36f', true, 10, 'NEVER', '{}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', 'aa0fc0a6-c481-4606-b2b6-80dd85a949d2', true, 100, 'MONTH', '{}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '83c7880c-e88d-4708-ad88-172e0955bdb1', true, 50, 'NEVER', '{}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '40675764-51dd-4cf8-8f5d-e077a6c616e3', true, 10, 'NEVER', '{}'),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', '2170d1e3-e2d1-404e-930b-0e33b93ac36f', true, 30, 'NEVER', '{}');
 
 
 --
@@ -13735,8 +13857,8 @@ INSERT INTO public.billing_plan_entitlements VALUES
 --
 
 INSERT INTO public.billing_plan_prices VALUES
-	('0b3aa496-9445-432f-b792-5c55ca4048d9', 'a9f95fed-b4cd-406b-8884-3279b880931b', 'GBP', 0.00, 'NONE', NULL, NULL, true, '2026-12-30 17:34:01.298374+00', NULL, NULL, 1, 'RECURRING'),
-	('d400d2b7-0ff3-48e7-ae9d-102d16ccdcee', '995ada4b-0c41-4899-8aab-546abff8ac81', 'GBP', 0.00, 'NONE', NULL, NULL, true, '2026-12-30 17:34:01.298374+00', NULL, NULL, 1, 'RECURRING');
+	('c252bdaf-a347-40bc-a63a-c27a4daef5be', '16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'GBP', 0.00, 'NONE', NULL, NULL, true, '2026-12-30 20:17:49.330062+00', NULL, NULL, 1, 'RECURRING'),
+	('404b251b-1532-44bc-8dbd-01dd3a6469f8', 'a18eee34-48bd-483a-9f12-6b8d9fa20733', 'GBP', 0.00, 'NONE', NULL, NULL, true, '2026-12-30 20:17:49.330062+00', NULL, NULL, 1, 'RECURRING');
 
 
 --
@@ -13744,12 +13866,12 @@ INSERT INTO public.billing_plan_prices VALUES
 --
 
 INSERT INTO public.billing_plans VALUES
-	('a9f95fed-b4cd-406b-8884-3279b880931b', 'FREE', 'Free', 'PERSONAL', 'Free personal access with configurable usage limits', true, true, 10, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('a4aa9691-8474-4b1a-97d7-a876b76a7b96', 'SILVER', 'Silver', 'PERSONAL', 'Paid personal community membership', false, true, 20, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('5245b1f0-c8d2-43c2-832d-f3531a3e4a4f', 'GOLD', 'Gold', 'PERSONAL', 'Higher personal feature allowances', false, true, 30, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('995ada4b-0c41-4899-8aab-546abff8ac81', 'BUSINESS_FREE', 'Business Free', 'BUSINESS', 'Basic business workspace and one public profile', true, true, 10, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('36673654-babe-4781-bc16-9db18b5d5047', 'BUSINESS_SILVER', 'Business Silver', 'BUSINESS', 'Business workspace with enhanced limits', false, true, 20, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('59a0ae0b-a996-4561-a6a3-87134651cf7b', 'BUSINESS_GOLD', 'Business Gold', 'BUSINESS', 'Business workspace with higher profile and team limits', false, true, 30, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00');
+	('16d5d38f-65e7-431c-be01-5da2bdfa8d97', 'FREE', 'Free', 'PERSONAL', 'Free personal access with configurable usage limits', true, true, 10, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00', true),
+	('a18eee34-48bd-483a-9f12-6b8d9fa20733', 'BUSINESS_FREE', 'Business Free', 'BUSINESS', 'Basic business workspace and one public profile', true, true, 10, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00', true),
+	('56ef5e97-7131-4a7c-9f2b-2c80062b6a2b', 'BUSINESS_SILVER', 'Business Silver', 'BUSINESS', 'Business workspace with enhanced limits', false, true, 20, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00', true),
+	('874ee3bc-b83b-41b0-adf6-52d0de6cf702', 'BUSINESS_GOLD', 'Business Gold', 'BUSINESS', 'Business workspace with higher profile and team limits', false, true, 30, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00', true),
+	('c10ca4ad-270e-43ab-94c0-76e980099c23', 'SILVER', 'Premium', 'PERSONAL', 'Post in more communities, get more from dating and reach more people', false, true, 20, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00', true),
+	('a9503fda-387f-4df0-a94a-71d1435de770', 'GOLD', 'Gold', 'PERSONAL', 'Higher personal feature allowances', false, true, 30, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00', false);
 
 
 --
@@ -13913,61 +14035,61 @@ INSERT INTO public.billing_plans VALUES
 --
 
 INSERT INTO public.communities VALUES
-	('69b2c920-afbd-421e-9ac7-b5aa702df82b', 'Ethiopians in UK', 'et-diaspora-in-gb', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', '3005b85e-519c-427c-aace-2eb12632d058', 'Ethiopians living and working in the United Kingdom', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('0ae99cd6-49bd-4910-bede-4a174ae921a3', 'Ethiopians in US', 'et-diaspora-in-us', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Ethiopians living and working in the United States', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('db498d89-9daf-4329-a04e-540d9737f04f', 'Ethiopians in Germany', 'et-diaspora-in-de', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'Ethiopians living and working in Germany', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('d778c385-c4ca-4e03-a2f1-c3e25df36971', 'Ethiopians in Canada', 'et-diaspora-in-ca', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Ethiopians living and working in Canada', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('ebd48062-0939-4f20-98e4-044c3a2c9acb', 'Ethiopians in Australia', 'et-diaspora-in-au', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'Ethiopians living and working in Australia', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('2485035f-9493-4b46-a5a9-dc29c0670d77', 'Ethiopians in Sweden', 'et-diaspora-in-se', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'Ethiopians living and working in Sweden', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('58c9f6f6-9595-499a-9ff5-03cd42716128', 'Nigerians in UK', 'ng-diaspora-in-gb', '9ae1cb83-dcd3-4229-9fc6-25c7b94f3beb', '3005b85e-519c-427c-aace-2eb12632d058', 'Nigerians living and working in the United Kingdom', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('b3fb7697-4f19-4a1b-a97e-d6ff347b14d4', 'Nigerians in US', 'ng-diaspora-in-us', '9ae1cb83-dcd3-4229-9fc6-25c7b94f3beb', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Nigerians living and working in the United States', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('105dcbac-b3eb-4cb6-9c6a-1c33ed3bf8d9', 'Nigerians in Canada', 'ng-diaspora-in-ca', '9ae1cb83-dcd3-4229-9fc6-25c7b94f3beb', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Nigerians living and working in Canada', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('f4e1a53d-a471-4ff5-b454-79738547770c', 'Nigerians in Germany', 'ng-diaspora-in-de', '9ae1cb83-dcd3-4229-9fc6-25c7b94f3beb', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'Nigerians living and working in Germany', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('2e3620ff-42fb-4530-af14-a70dddb80763', 'Nigerians in Ireland', 'ng-diaspora-in-ie', '9ae1cb83-dcd3-4229-9fc6-25c7b94f3beb', '6eeb0e37-66da-48ae-a116-d0e0f5ce1b20', 'Nigerians living and working in Ireland', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('1fdf2771-3c37-49a1-b4c2-ff46ff692282', 'Indians in UK', 'in-diaspora-in-gb', 'd7ccec1f-3697-47d6-a701-ab663b2fe0df', '3005b85e-519c-427c-aace-2eb12632d058', 'Indians living and working in the United Kingdom', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('3c54d837-5ab3-4d5a-8b68-7076949a8405', 'Indians in US', 'in-diaspora-in-us', 'd7ccec1f-3697-47d6-a701-ab663b2fe0df', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Indians living and working in the United States', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('4446739b-5cef-443d-b70a-0900b4c52ea0', 'Indians in Canada', 'in-diaspora-in-ca', 'd7ccec1f-3697-47d6-a701-ab663b2fe0df', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Indians living and working in Canada', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('fdbc8434-7a0b-48ca-879f-080e2e78ff27', 'Indians in Australia', 'in-diaspora-in-au', 'd7ccec1f-3697-47d6-a701-ab663b2fe0df', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'Indians living and working in Australia', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('ee23e47e-f92e-4c5a-b016-7725832710b9', 'Indians in UAE', 'in-diaspora-in-ae', 'd7ccec1f-3697-47d6-a701-ab663b2fe0df', '7eeb84b2-3ba3-4dcd-9ede-228d82e91c99', 'Indians living and working in the United Arab Emirates', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('6445392a-2299-42ac-8b22-30eddbff7a56', 'Somalis in UK', 'so-diaspora-in-gb', '52a427b2-2056-4544-9c64-098bbc19ef55', '3005b85e-519c-427c-aace-2eb12632d058', 'Somalis living and working in the United Kingdom', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('ad903163-5dca-4703-8fe4-ed304ef442d9', 'Somalis in US', 'so-diaspora-in-us', '52a427b2-2056-4544-9c64-098bbc19ef55', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Somalis living and working in the United States', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('c24e8dee-f66c-47e3-a53e-d7e76c0339a6', 'Somalis in Norway', 'so-diaspora-in-no', '52a427b2-2056-4544-9c64-098bbc19ef55', 'ba748753-85d3-4e57-bcbd-7003179ca2aa', 'Somalis living and working in Norway', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('a28c2ca7-41be-437b-85b1-4b7b214a68fe', 'Somalis in Sweden', 'so-diaspora-in-se', '52a427b2-2056-4544-9c64-098bbc19ef55', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'Somalis living and working in Sweden', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('3dae37d9-26c2-431c-885d-5cdbb62393c8', 'Somalis in Canada', 'so-diaspora-in-ca', '52a427b2-2056-4544-9c64-098bbc19ef55', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Somalis living and working in Canada', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('c7e262d8-baa2-4678-b1e7-2955d4bc7eea', 'Eritreans in UK', 'er-diaspora-in-gb', 'df98dd12-d378-46bb-a4f7-23d8288a09cc', '3005b85e-519c-427c-aace-2eb12632d058', 'Eritreans living and working in the United Kingdom', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('f95ea2ef-7cdb-498a-8350-1ccf0313e504', 'Eritreans in US', 'er-diaspora-in-us', 'df98dd12-d378-46bb-a4f7-23d8288a09cc', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Eritreans living and working in the United States', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('fdaafbdc-aa2c-479d-8f23-8fd046c52cac', 'Eritreans in Germany', 'er-diaspora-in-de', 'df98dd12-d378-46bb-a4f7-23d8288a09cc', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'Eritreans living and working in Germany', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('3faa1ca5-1621-4777-9019-f25345307460', 'Eritreans in Sweden', 'er-diaspora-in-se', 'df98dd12-d378-46bb-a4f7-23d8288a09cc', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'Eritreans living and working in Sweden', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('f7e2efb8-1e1f-4bb9-9058-1991ab3c5b1e', 'Ghanaians in UK', 'gh-diaspora-in-gb', 'e695f198-66ce-4efc-af2b-18734e026ea4', '3005b85e-519c-427c-aace-2eb12632d058', 'Ghanaians living and working in the United Kingdom', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('2bb7c982-3d6f-4326-8d15-aa1fd38371c7', 'Ghanaians in US', 'gh-diaspora-in-us', 'e695f198-66ce-4efc-af2b-18734e026ea4', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Ghanaians living and working in the United States', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('bc7bf004-e270-4346-9075-1f7cd4f465f1', 'Ghanaians in Germany', 'gh-diaspora-in-de', 'e695f198-66ce-4efc-af2b-18734e026ea4', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'Ghanaians living and working in Germany', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('03b12581-703d-4c9a-884b-9020208126af', 'Ghanaians in Italy', 'gh-diaspora-in-it', 'e695f198-66ce-4efc-af2b-18734e026ea4', '6d2dc090-9010-4e6c-a0b5-31d06ba3c6ae', 'Ghanaians living and working in Italy', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('ca91a09e-cd4b-40cd-9cc6-b56ca4c57c50', 'Kenyans in UK', 'ke-diaspora-in-gb', '274d692f-f73c-47bd-9ab5-ad122be5dc1c', '3005b85e-519c-427c-aace-2eb12632d058', 'Kenyans living and working in the United Kingdom', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('de540196-08f0-4d7d-9464-5017da75870f', 'Kenyans in US', 'ke-diaspora-in-us', '274d692f-f73c-47bd-9ab5-ad122be5dc1c', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Kenyans living and working in the United States', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('55110283-dfd6-4b4a-a572-3fe200ad37c2', 'Kenyans in Canada', 'ke-diaspora-in-ca', '274d692f-f73c-47bd-9ab5-ad122be5dc1c', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Kenyans living and working in Canada', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('60c7b3c0-dd83-498b-a919-e3a40ee1fa84', 'Kenyans in Australia', 'ke-diaspora-in-au', '274d692f-f73c-47bd-9ab5-ad122be5dc1c', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'Kenyans living and working in Australia', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('d42d1000-1773-4dec-ad51-698e75edc8f0', 'Pakistanis in UK', 'pk-diaspora-in-gb', '89a12f26-76ec-4804-814d-06ffd796a620', '3005b85e-519c-427c-aace-2eb12632d058', 'Pakistanis living and working in the United Kingdom', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('9cf447c9-b511-4f40-9a30-4a869a6519f2', 'Pakistanis in US', 'pk-diaspora-in-us', '89a12f26-76ec-4804-814d-06ffd796a620', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Pakistanis living and working in the United States', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('bac34867-d942-478e-bcab-dca51bf089ac', 'Pakistanis in UAE', 'pk-diaspora-in-ae', '89a12f26-76ec-4804-814d-06ffd796a620', '7eeb84b2-3ba3-4dcd-9ede-228d82e91c99', 'Pakistanis living and working in the United Arab Emirates', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('970b077b-cde6-428c-bde6-9d198039fac8', 'Pakistanis in Canada', 'pk-diaspora-in-ca', '89a12f26-76ec-4804-814d-06ffd796a620', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Pakistanis living and working in Canada', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('a7506950-cede-40dc-8bac-ed53cbab7abd', 'Filipinos in US', 'ph-diaspora-in-us', '997d1ad1-c44e-434f-a742-a5c32b8609ec', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Filipinos living and working in the United States', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('3b0ecc0c-5197-42ba-97d9-8b915d218e2e', 'Filipinos in UAE', 'ph-diaspora-in-ae', '997d1ad1-c44e-434f-a742-a5c32b8609ec', '7eeb84b2-3ba3-4dcd-9ede-228d82e91c99', 'Filipinos living and working in the United Arab Emirates', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('85560649-0188-4faa-88d5-e1ceb96484fb', 'Filipinos in UK', 'ph-diaspora-in-gb', '997d1ad1-c44e-434f-a742-a5c32b8609ec', '3005b85e-519c-427c-aace-2eb12632d058', 'Filipinos living and working in the United Kingdom', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('84a69b23-649f-4024-ad51-52e46ca530a0', 'Filipinos in Canada', 'ph-diaspora-in-ca', '997d1ad1-c44e-434f-a742-a5c32b8609ec', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Filipinos living and working in Canada', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('b09da0e3-185f-4773-8ed6-cddb605b6fb6', 'Filipinos in Australia', 'ph-diaspora-in-au', '997d1ad1-c44e-434f-a742-a5c32b8609ec', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'Filipinos living and working in Australia', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('6358f644-9043-4255-b239-e2acfd4a3be4', 'Mexicans in US', 'mx-diaspora-in-us', '6e872846-8a3e-43aa-b31c-0b7c87e5e3ac', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Mexicans living and working in the United States', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('0c4d9ca3-c73c-43ca-8b3c-709efc3390b0', 'Mexicans in Canada', 'mx-diaspora-in-ca', '6e872846-8a3e-43aa-b31c-0b7c87e5e3ac', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Mexicans living and working in Canada', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('a6e4b08d-7210-4489-8811-ae86c1b1fa6e', 'Brazilians in US', 'br-diaspora-in-us', '766cd114-fe15-47e7-b03f-eff3987d707f', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Brazilians living and working in the United States', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('b9e75ce0-6497-40f8-9069-c618dfb565b2', 'Brazilians in Portugal', 'br-diaspora-in-pt', '766cd114-fe15-47e7-b03f-eff3987d707f', 'a71da0d8-8f6a-4a3c-a160-77ec3b9d0bcc', 'Brazilians living and working in Portugal', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('3db59a82-5f95-4036-9ab4-d8ceca7be0b5', 'Brazilians in UK', 'br-diaspora-in-gb', '766cd114-fe15-47e7-b03f-eff3987d707f', '3005b85e-519c-427c-aace-2eb12632d058', 'Brazilians living and working in the United Kingdom', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('202f4ee9-eec9-4c1b-b57c-da93ebb9f2a0', 'Syrians in Germany', 'sy-diaspora-in-de', '4d5bab1f-b96f-48af-84e5-e1203e103491', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'Syrians living and working in Germany', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('0db0a7b7-24dc-4a52-af30-dabc10035efc', 'Syrians in Turkey', 'sy-diaspora-in-tr', '4d5bab1f-b96f-48af-84e5-e1203e103491', 'fb30396b-3da9-4520-ad8c-2b6d8ca4a5be', 'Syrians living and working in Turkey', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('3c8cbda8-638c-424c-986c-bb596d1e0a7e', 'Syrians in Sweden', 'sy-diaspora-in-se', '4d5bab1f-b96f-48af-84e5-e1203e103491', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'Syrians living and working in Sweden', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('2db91103-62e4-44a0-91b6-fae4a92a30a3', 'Syrians in UK', 'sy-diaspora-in-gb', '4d5bab1f-b96f-48af-84e5-e1203e103491', '3005b85e-519c-427c-aace-2eb12632d058', 'Syrians living and working in the United Kingdom', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('22c40c1c-61f4-491a-ab50-f11b6cc40923', 'Chinese in US', 'cn-diaspora-in-us', '568fb18c-b7b7-4a77-9eb6-9dc00eeb2a29', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Chinese living and working in the United States', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('1a106112-d4b9-4c03-a046-7f653cccc5db', 'Chinese in Australia', 'cn-diaspora-in-au', '568fb18c-b7b7-4a77-9eb6-9dc00eeb2a29', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'Chinese living and working in Australia', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('462df3ca-b1df-4e41-ae21-6a6997c023d6', 'Chinese in Canada', 'cn-diaspora-in-ca', '568fb18c-b7b7-4a77-9eb6-9dc00eeb2a29', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Chinese living and working in Canada', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00'),
-	('53cf0eca-eef9-4206-b341-f3f21328587e', 'Chinese in UK', 'cn-diaspora-in-gb', '568fb18c-b7b7-4a77-9eb6-9dc00eeb2a29', '3005b85e-519c-427c-aace-2eb12632d058', 'Chinese living and working in the United Kingdom', true, '{}', '2026-12-30 17:34:39.513305+00', '2026-12-30 17:34:39.513305+00');
+	('c961db45-6de3-43a6-9f6a-2fce14f8f644', 'Ethiopians in UK', 'et-diaspora-in-gb', '4682aaa1-82ec-488d-8747-dc380528c9b6', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Ethiopians living and working in the United Kingdom', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('9ab147ae-5e27-4646-9f91-3e2ebf5fbb7d', 'Ethiopians in US', 'et-diaspora-in-us', '4682aaa1-82ec-488d-8747-dc380528c9b6', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Ethiopians living and working in the United States', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('a23d481b-64f0-43d1-beac-e5c1991f9b8a', 'Ethiopians in Germany', 'et-diaspora-in-de', '4682aaa1-82ec-488d-8747-dc380528c9b6', '159ef7fb-48bc-444b-b429-194b33758a67', 'Ethiopians living and working in Germany', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('d598df59-937f-44f3-9c62-6d08eef333e4', 'Ethiopians in Canada', 'et-diaspora-in-ca', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Ethiopians living and working in Canada', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('b605c0d9-1da1-4fd5-9ea2-1dd1b4ff57d4', 'Ethiopians in Australia', 'et-diaspora-in-au', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'Ethiopians living and working in Australia', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('3ba82e7f-23e4-49c1-a386-a1a8d2705474', 'Ethiopians in Sweden', 'et-diaspora-in-se', '4682aaa1-82ec-488d-8747-dc380528c9b6', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'Ethiopians living and working in Sweden', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('5c7cbd1b-9c87-4f56-9138-d8ec50028dc3', 'Nigerians in UK', 'ng-diaspora-in-gb', '71950e80-c748-46a5-91b2-0b56138a3cb4', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Nigerians living and working in the United Kingdom', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('e21db0b1-102b-4cd0-817c-aad68911a4a3', 'Nigerians in US', 'ng-diaspora-in-us', '71950e80-c748-46a5-91b2-0b56138a3cb4', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Nigerians living and working in the United States', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('22636642-f4e7-4b3e-a9a1-3e9308c7d7a8', 'Nigerians in Canada', 'ng-diaspora-in-ca', '71950e80-c748-46a5-91b2-0b56138a3cb4', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Nigerians living and working in Canada', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('8fcecb57-f90f-459d-b002-ca291c85caba', 'Nigerians in Germany', 'ng-diaspora-in-de', '71950e80-c748-46a5-91b2-0b56138a3cb4', '159ef7fb-48bc-444b-b429-194b33758a67', 'Nigerians living and working in Germany', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('d87e322e-d338-434b-86ed-08039e9ef337', 'Nigerians in Ireland', 'ng-diaspora-in-ie', '71950e80-c748-46a5-91b2-0b56138a3cb4', '7c571115-1a9b-4aae-b255-e73b45c2bfb0', 'Nigerians living and working in Ireland', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('8bb79ed2-37f6-4afa-96f2-01d132a14c43', 'Indians in UK', 'in-diaspora-in-gb', '0545dc1d-a55b-469b-bf65-f50125f3da43', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Indians living and working in the United Kingdom', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('e1d16df7-6c74-4f7e-a800-d1a477915229', 'Indians in US', 'in-diaspora-in-us', '0545dc1d-a55b-469b-bf65-f50125f3da43', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Indians living and working in the United States', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('bb80a92d-ef4c-4c98-b8ab-1f27380c5b7b', 'Indians in Canada', 'in-diaspora-in-ca', '0545dc1d-a55b-469b-bf65-f50125f3da43', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Indians living and working in Canada', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('8a0820fb-9dca-4594-8864-a3a77b9b1cb1', 'Indians in Australia', 'in-diaspora-in-au', '0545dc1d-a55b-469b-bf65-f50125f3da43', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'Indians living and working in Australia', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('c4159935-7192-4274-99fe-b5276ffa06fd', 'Indians in UAE', 'in-diaspora-in-ae', '0545dc1d-a55b-469b-bf65-f50125f3da43', 'ed9417eb-4385-45a1-a80a-8753bc3d7be0', 'Indians living and working in the United Arab Emirates', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('10b63bd6-2187-4a05-a6dd-3ad6153a9160', 'Somalis in UK', 'so-diaspora-in-gb', '235bd29f-60a3-4dd3-9a19-1ace6139c1c8', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Somalis living and working in the United Kingdom', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('6fca158c-90fe-4c43-be3a-3d2000e4a04b', 'Somalis in US', 'so-diaspora-in-us', '235bd29f-60a3-4dd3-9a19-1ace6139c1c8', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Somalis living and working in the United States', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('bbdaadec-88c1-4824-84da-d5945098f344', 'Somalis in Norway', 'so-diaspora-in-no', '235bd29f-60a3-4dd3-9a19-1ace6139c1c8', 'f613260d-5850-475a-9cd3-2d57d5f5a22e', 'Somalis living and working in Norway', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('fdeb6c2d-a660-4d19-9f41-779a60bfbcc4', 'Somalis in Sweden', 'so-diaspora-in-se', '235bd29f-60a3-4dd3-9a19-1ace6139c1c8', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'Somalis living and working in Sweden', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('6cbafdbb-ed55-4a17-97a3-80d4b4d33abb', 'Somalis in Canada', 'so-diaspora-in-ca', '235bd29f-60a3-4dd3-9a19-1ace6139c1c8', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Somalis living and working in Canada', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('20ef4f7a-d518-4ddc-9ff7-afb4a7557b93', 'Eritreans in UK', 'er-diaspora-in-gb', '9a7ecb20-8f39-48c2-a28c-e0e0ec31072a', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Eritreans living and working in the United Kingdom', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('9804d857-d9e6-4258-9978-43d5df7c51dc', 'Eritreans in US', 'er-diaspora-in-us', '9a7ecb20-8f39-48c2-a28c-e0e0ec31072a', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Eritreans living and working in the United States', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('d5c26763-cc84-4008-ab5f-b5f18088b22b', 'Eritreans in Germany', 'er-diaspora-in-de', '9a7ecb20-8f39-48c2-a28c-e0e0ec31072a', '159ef7fb-48bc-444b-b429-194b33758a67', 'Eritreans living and working in Germany', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('2a734351-157a-479a-aa85-c760ee795698', 'Eritreans in Sweden', 'er-diaspora-in-se', '9a7ecb20-8f39-48c2-a28c-e0e0ec31072a', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'Eritreans living and working in Sweden', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('29aae99b-15bf-4b1c-b8fb-bb4fb212cf0d', 'Ghanaians in UK', 'gh-diaspora-in-gb', '36053879-6896-4c7b-aad2-6cf4283816ad', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Ghanaians living and working in the United Kingdom', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('fa11382e-494b-4bf7-9583-b9d70b3184ed', 'Ghanaians in US', 'gh-diaspora-in-us', '36053879-6896-4c7b-aad2-6cf4283816ad', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Ghanaians living and working in the United States', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('5920f93b-25d2-496e-8b77-afc362956442', 'Ghanaians in Germany', 'gh-diaspora-in-de', '36053879-6896-4c7b-aad2-6cf4283816ad', '159ef7fb-48bc-444b-b429-194b33758a67', 'Ghanaians living and working in Germany', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('4ff323b1-5f62-415c-b10a-f934f5eabc2c', 'Ghanaians in Italy', 'gh-diaspora-in-it', '36053879-6896-4c7b-aad2-6cf4283816ad', 'cd160b5b-92c5-47e6-9fe3-8e6f75b98d2d', 'Ghanaians living and working in Italy', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('2bb8f452-e784-409c-bf36-e564df509e87', 'Kenyans in UK', 'ke-diaspora-in-gb', '0c80355a-4729-4ac2-8989-394d025de1ed', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Kenyans living and working in the United Kingdom', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('2635bf19-ba7b-4c28-b747-b81c0ca38ada', 'Kenyans in US', 'ke-diaspora-in-us', '0c80355a-4729-4ac2-8989-394d025de1ed', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Kenyans living and working in the United States', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('9b40c9c5-4a6b-474d-a535-460417269000', 'Kenyans in Canada', 'ke-diaspora-in-ca', '0c80355a-4729-4ac2-8989-394d025de1ed', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Kenyans living and working in Canada', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('1edebacc-0f61-4d9f-994f-2bda1f977f4a', 'Kenyans in Australia', 'ke-diaspora-in-au', '0c80355a-4729-4ac2-8989-394d025de1ed', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'Kenyans living and working in Australia', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('d86c270d-dc3d-45d6-a23d-62a3a68643ec', 'Pakistanis in UK', 'pk-diaspora-in-gb', '5c43f9c0-c1ec-4685-ab06-338c3b5948f7', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Pakistanis living and working in the United Kingdom', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('08b0a6d7-557a-4404-af79-089740b11f6e', 'Pakistanis in US', 'pk-diaspora-in-us', '5c43f9c0-c1ec-4685-ab06-338c3b5948f7', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Pakistanis living and working in the United States', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('aa2ba117-9f3d-437b-aba9-a79cfa81d4d2', 'Pakistanis in UAE', 'pk-diaspora-in-ae', '5c43f9c0-c1ec-4685-ab06-338c3b5948f7', 'ed9417eb-4385-45a1-a80a-8753bc3d7be0', 'Pakistanis living and working in the United Arab Emirates', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('4eab98c7-55fc-432a-bc04-3a31f72856c5', 'Pakistanis in Canada', 'pk-diaspora-in-ca', '5c43f9c0-c1ec-4685-ab06-338c3b5948f7', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Pakistanis living and working in Canada', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('b6a525c0-3514-4bab-bdf1-99b34b6d8ce7', 'Filipinos in US', 'ph-diaspora-in-us', '51ac046c-ffc0-41c1-aa84-e2165fda8983', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Filipinos living and working in the United States', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('51573133-571d-484a-b7c3-456852b59645', 'Filipinos in UAE', 'ph-diaspora-in-ae', '51ac046c-ffc0-41c1-aa84-e2165fda8983', 'ed9417eb-4385-45a1-a80a-8753bc3d7be0', 'Filipinos living and working in the United Arab Emirates', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('f8c0ef1b-770a-4045-83ad-a7dd145ddd85', 'Filipinos in UK', 'ph-diaspora-in-gb', '51ac046c-ffc0-41c1-aa84-e2165fda8983', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Filipinos living and working in the United Kingdom', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('c87696c8-5edd-4df4-9e53-078135977d55', 'Filipinos in Canada', 'ph-diaspora-in-ca', '51ac046c-ffc0-41c1-aa84-e2165fda8983', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Filipinos living and working in Canada', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('f8769903-6c58-4b56-83d9-45d632d4e125', 'Filipinos in Australia', 'ph-diaspora-in-au', '51ac046c-ffc0-41c1-aa84-e2165fda8983', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'Filipinos living and working in Australia', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('653379f4-5653-4288-b76d-1bd7dc00ea8c', 'Mexicans in US', 'mx-diaspora-in-us', '809e1645-23bd-4bee-9c79-5e6109c997cd', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Mexicans living and working in the United States', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('be5f354b-ec98-48b4-82c9-dc06830e03f5', 'Mexicans in Canada', 'mx-diaspora-in-ca', '809e1645-23bd-4bee-9c79-5e6109c997cd', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Mexicans living and working in Canada', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('94ee0806-9cde-4189-96b3-d3d92a33f644', 'Brazilians in US', 'br-diaspora-in-us', '98f01b67-22f9-4c9b-a3b5-4175c285f2b5', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Brazilians living and working in the United States', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('74485e15-6f1c-4db7-bdf3-e0b66b772249', 'Brazilians in Portugal', 'br-diaspora-in-pt', '98f01b67-22f9-4c9b-a3b5-4175c285f2b5', '01a41846-841d-4f04-9578-795f3740a0eb', 'Brazilians living and working in Portugal', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('bb692728-f9c4-4728-aaac-f195ed09288f', 'Brazilians in UK', 'br-diaspora-in-gb', '98f01b67-22f9-4c9b-a3b5-4175c285f2b5', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Brazilians living and working in the United Kingdom', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('46c8750b-00e2-41f9-abf1-6e012de7f942', 'Syrians in Germany', 'sy-diaspora-in-de', '6e390c56-f0b6-44b8-9573-f832aef2b07c', '159ef7fb-48bc-444b-b429-194b33758a67', 'Syrians living and working in Germany', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('83c67bae-479a-4f84-8792-7f99439f2abc', 'Syrians in Turkey', 'sy-diaspora-in-tr', '6e390c56-f0b6-44b8-9573-f832aef2b07c', 'cefc29dd-3de1-4580-98bf-2ad1fc476b84', 'Syrians living and working in Turkey', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('554e539b-8944-40ec-986b-ed93066a9c38', 'Syrians in Sweden', 'sy-diaspora-in-se', '6e390c56-f0b6-44b8-9573-f832aef2b07c', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'Syrians living and working in Sweden', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('4d5e5098-2549-4346-9569-717921b54778', 'Syrians in UK', 'sy-diaspora-in-gb', '6e390c56-f0b6-44b8-9573-f832aef2b07c', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Syrians living and working in the United Kingdom', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('acd36b67-54cb-4157-88da-8b8a32cb9aa5', 'Chinese in US', 'cn-diaspora-in-us', '908d968b-e1d7-470d-bce2-5ec1510475bc', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Chinese living and working in the United States', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('075c9198-ab80-416f-b354-7ed90d8d7af7', 'Chinese in Australia', 'cn-diaspora-in-au', '908d968b-e1d7-470d-bce2-5ec1510475bc', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'Chinese living and working in Australia', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('539b3a29-3d8d-41d8-a3bc-43797720ed68', 'Chinese in Canada', 'cn-diaspora-in-ca', '908d968b-e1d7-470d-bce2-5ec1510475bc', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Chinese living and working in Canada', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00'),
+	('6caa1310-765c-4584-a014-58e729b1b9ca', 'Chinese in UK', 'cn-diaspora-in-gb', '908d968b-e1d7-470d-bce2-5ec1510475bc', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Chinese living and working in the United Kingdom', true, '{}', '2026-12-30 20:17:55.826066+00', '2026-12-30 20:17:55.826066+00');
 
 
 --
@@ -14005,201 +14127,201 @@ INSERT INTO public.communities VALUES
 --
 
 INSERT INTO public.countries VALUES
-	('235c862d-3aa2-49ad-af49-d0d2fa8b58cb', 'Afghanistan', 'AF', 'AFG', 'Afghan', '🇦🇫', true, '2026-12-30 17:34:37.867+00'),
-	('bc964831-302f-46da-b86e-389f90f08590', 'Albania', 'AL', 'ALB', 'Albanian', '🇦🇱', true, '2026-12-30 17:34:37.867+00'),
-	('0574ee8f-cbf4-4b63-a66f-8f44576d0d31', 'Algeria', 'DZ', 'DZA', 'Algerian', '🇩🇿', true, '2026-12-30 17:34:37.867+00'),
-	('26f8e9e1-352a-45a4-b761-0b093f181783', 'Andorra', 'AD', 'AND', 'Andorran', '🇦🇩', true, '2026-12-30 17:34:37.867+00'),
-	('585c48a4-7285-41b7-b0a6-b58102685e62', 'Angola', 'AO', 'AGO', 'Angolan', '🇦🇴', true, '2026-12-30 17:34:37.867+00'),
-	('06940170-10c9-4704-aa58-87e677b08942', 'Antigua and Barbuda', 'AG', 'ATG', 'Antiguan', '🇦🇬', true, '2026-12-30 17:34:37.867+00'),
-	('9c8dbd05-c9ab-4f7a-aa38-1686e711c91e', 'Argentina', 'AR', 'ARG', 'Argentine', '🇦🇷', true, '2026-12-30 17:34:37.867+00'),
-	('e4ea019e-2afa-47b9-b851-7e28698f28a3', 'Armenia', 'AM', 'ARM', 'Armenian', '🇦🇲', true, '2026-12-30 17:34:37.867+00'),
-	('29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'Australia', 'AU', 'AUS', 'Australian', '🇦🇺', true, '2026-12-30 17:34:06.957261+00'),
-	('31bf8e2a-019a-4da4-aa1e-4bdf54aecee2', 'Austria', 'AT', 'AUT', 'Austrian', '🇦🇹', true, '2026-12-30 17:34:37.867+00'),
-	('14072edb-0ac6-45a7-937f-654ab51a9e53', 'Azerbaijan', 'AZ', 'AZE', 'Azerbaijani', '🇦🇿', true, '2026-12-30 17:34:37.867+00'),
-	('eefb9b63-d04d-41e8-a5dc-051d2225b3dd', 'Bahamas', 'BS', 'BHS', 'Bahamian', '🇧🇸', true, '2026-12-30 17:34:37.867+00'),
-	('e45b9325-73c0-40bc-a280-2f6ff9ef6227', 'Bahrain', 'BH', 'BHR', 'Bahraini', '🇧🇭', true, '2026-12-30 17:34:37.867+00'),
-	('2212b756-380d-42e6-81a0-0a41399df26e', 'Bangladesh', 'BD', 'BGD', 'Bangladeshi', '🇧🇩', true, '2026-12-30 17:34:37.867+00'),
-	('21a86fcf-dbdb-4ec0-a09d-bb06374da1c3', 'Barbados', 'BB', 'BRB', 'Barbadian', '🇧🇧', true, '2026-12-30 17:34:37.867+00'),
-	('55a1b31f-99f8-490e-80b6-1a52674237de', 'Belarus', 'BY', 'BLR', 'Belarusian', '🇧🇾', true, '2026-12-30 17:34:37.867+00'),
-	('74046620-232a-40c9-aa2f-271c08c531dd', 'Belgium', 'BE', 'BEL', 'Belgian', '🇧🇪', true, '2026-12-30 17:34:37.867+00'),
-	('2722d8cd-da5a-4243-a7df-3bf355389f15', 'Belize', 'BZ', 'BLZ', 'Belizean', '🇧🇿', true, '2026-12-30 17:34:37.867+00'),
-	('ee8a3329-6926-4749-bf5f-0f68bbe76209', 'Benin', 'BJ', 'BEN', 'Beninese', '🇧🇯', true, '2026-12-30 17:34:37.867+00'),
-	('10567620-5575-449f-a399-ca9e2f228cd3', 'Bhutan', 'BT', 'BTN', 'Bhutanese', '🇧🇹', true, '2026-12-30 17:34:37.867+00'),
-	('da22b2ec-59fa-4f50-9433-ec6ed38355af', 'Bolivia', 'BO', 'BOL', 'Bolivian', '🇧🇴', true, '2026-12-30 17:34:37.867+00'),
-	('564ec7c2-afbc-4975-b8cd-7cbb8028f063', 'Bosnia and Herzegovina', 'BA', 'BIH', 'Bosnian', '🇧🇦', true, '2026-12-30 17:34:37.867+00'),
-	('73cba3eb-beca-438f-9516-f42118ae6931', 'Botswana', 'BW', 'BWA', 'Motswana', '🇧🇼', true, '2026-12-30 17:34:37.867+00'),
-	('766cd114-fe15-47e7-b03f-eff3987d707f', 'Brazil', 'BR', 'BRA', 'Brazilian', '🇧🇷', true, '2026-12-30 17:34:37.867+00'),
-	('6f115318-83bd-4f98-a27b-8718ddc51d96', 'Brunei', 'BN', 'BRN', 'Bruneian', '🇧🇳', true, '2026-12-30 17:34:37.867+00'),
-	('315a4434-9372-41ef-a658-3fc73f81b2cc', 'Bulgaria', 'BG', 'BGR', 'Bulgarian', '🇧🇬', true, '2026-12-30 17:34:37.867+00'),
-	('1dc7a140-f21e-45f6-b395-7e1df14b96be', 'Burkina Faso', 'BF', 'BFA', 'Burkinabé', '🇧🇫', true, '2026-12-30 17:34:37.867+00'),
-	('a7d60d38-8e71-4441-8ba6-bcce893e1c53', 'Burundi', 'BI', 'BDI', 'Burundian', '🇧🇮', true, '2026-12-30 17:34:37.867+00'),
-	('3b5e63ab-2f33-4396-a168-57e21b55c7d6', 'Cabo Verde', 'CV', 'CPV', 'Cape Verdean', '🇨🇻', true, '2026-12-30 17:34:37.867+00'),
-	('cec00acf-de10-47f0-b681-d236586df3e7', 'Cambodia', 'KH', 'KHM', 'Cambodian', '🇰🇭', true, '2026-12-30 17:34:37.867+00'),
-	('e427c517-de88-4517-a46d-6444e39b401f', 'Cameroon', 'CM', 'CMR', 'Cameroonian', '🇨🇲', true, '2026-12-30 17:34:37.867+00'),
-	('63aed3f1-8709-4932-a65c-de98290b6a73', 'Canada', 'CA', 'CAN', 'Canadian', '🇨🇦', true, '2026-12-30 17:34:06.957261+00'),
-	('8039b5f7-1624-45aa-9334-3b61b0aad091', 'Central African Republic', 'CF', 'CAF', 'Central African', '🇨🇫', true, '2026-12-30 17:34:37.867+00'),
-	('dcad617e-5cd4-47ed-83e2-07f75318fb3c', 'Chad', 'TD', 'TCD', 'Chadian', '🇹🇩', true, '2026-12-30 17:34:37.867+00'),
-	('5209f363-6eb3-4c8e-96d3-a466f78a28e5', 'Chile', 'CL', 'CHL', 'Chilean', '🇨🇱', true, '2026-12-30 17:34:37.867+00'),
-	('568fb18c-b7b7-4a77-9eb6-9dc00eeb2a29', 'China', 'CN', 'CHN', 'Chinese', '🇨🇳', true, '2026-12-30 17:34:37.867+00'),
-	('15e0d14b-2bca-46d0-95c9-4dfe8e9769b6', 'Colombia', 'CO', 'COL', 'Colombian', '🇨🇴', true, '2026-12-30 17:34:37.867+00'),
-	('c00715b8-be32-4ec1-8f1b-34a36232f974', 'Comoros', 'KM', 'COM', 'Comorian', '🇰🇲', true, '2026-12-30 17:34:37.867+00'),
-	('9b93b841-84a4-4662-8277-b0b14af56f0e', 'Congo (DRC)', 'CD', 'COD', 'Congolese', '🇨🇩', true, '2026-12-30 17:34:37.867+00'),
-	('0a51eaf7-bf46-4454-bae5-f615b81587b6', 'Congo (Republic)', 'CG', 'COG', 'Congolese', '🇨🇬', true, '2026-12-30 17:34:37.867+00'),
-	('58f0d5f8-ff68-4c36-b16c-d217bb26b347', 'Costa Rica', 'CR', 'CRI', 'Costa Rican', '🇨🇷', true, '2026-12-30 17:34:37.867+00'),
-	('dcfc3287-e798-4dc3-99f4-d8a0827ad921', 'Ivory Coast', 'CI', 'CIV', 'Ivorian', '🇨🇮', true, '2026-12-30 17:34:37.867+00'),
-	('e3183dc9-cb83-4318-8502-cfc92169c865', 'Croatia', 'HR', 'HRV', 'Croatian', '🇭🇷', true, '2026-12-30 17:34:37.867+00'),
-	('3fc8b30f-4059-4bb2-aef3-e0dcde8a754a', 'Cuba', 'CU', 'CUB', 'Cuban', '🇨🇺', true, '2026-12-30 17:34:37.867+00'),
-	('7ded97b1-b961-4830-aa30-ca4eda5a10b9', 'Cyprus', 'CY', 'CYP', 'Cypriot', '🇨🇾', true, '2026-12-30 17:34:37.867+00'),
-	('220a4424-06a2-4a51-a7a4-81b034afa03d', 'Czech Republic', 'CZ', 'CZE', 'Czech', '🇨🇿', true, '2026-12-30 17:34:37.867+00'),
-	('dddf21d7-10ef-4ed2-ac0a-3add5e0a2ab3', 'Denmark', 'DK', 'DNK', 'Danish', '🇩🇰', true, '2026-12-30 17:34:37.867+00'),
-	('59adbf16-3a23-4728-b987-524d562cb5e6', 'Djibouti', 'DJ', 'DJI', 'Djiboutian', '🇩🇯', true, '2026-12-30 17:34:37.867+00'),
-	('5aa43249-cca2-4b8a-a593-467b4d8d8676', 'Dominica', 'DM', 'DMA', 'Dominican', '🇩🇲', true, '2026-12-30 17:34:37.867+00'),
-	('fadeedd1-2dd0-4d8c-b7b4-caa3fa6a3a59', 'Dominican Republic', 'DO', 'DOM', 'Dominican', '🇩🇴', true, '2026-12-30 17:34:37.867+00'),
-	('03ca904b-a775-4e4d-a140-e8177ea7fbbf', 'Ecuador', 'EC', 'ECU', 'Ecuadorian', '🇪🇨', true, '2026-12-30 17:34:37.867+00'),
-	('d5a61d18-406f-4a3c-993d-11c100072031', 'Egypt', 'EG', 'EGY', 'Egyptian', '🇪🇬', true, '2026-12-30 17:34:37.867+00'),
-	('811fbdc1-0ff6-4fc9-bb2d-4603f92ee5f9', 'El Salvador', 'SV', 'SLV', 'Salvadoran', '🇸🇻', true, '2026-12-30 17:34:37.867+00'),
-	('22e22b96-bab8-46a1-9129-6288f4469841', 'Equatorial Guinea', 'GQ', 'GNQ', 'Equatorial Guinean', '🇬🇶', true, '2026-12-30 17:34:37.867+00'),
-	('df98dd12-d378-46bb-a4f7-23d8288a09cc', 'Eritrea', 'ER', 'ERI', 'Eritrean', '🇪🇷', true, '2026-12-30 17:34:37.867+00'),
-	('a1eeda7c-db0f-4dda-8d53-1eeb76838b0c', 'Estonia', 'EE', 'EST', 'Estonian', '🇪🇪', true, '2026-12-30 17:34:37.867+00'),
-	('57fd14ac-6fa1-49aa-a066-987a8d13e812', 'Eswatini', 'SZ', 'SWZ', 'Swazi', '🇸🇿', true, '2026-12-30 17:34:37.867+00'),
-	('da2b1739-8ea5-4b92-8a2b-2296f17439df', 'Ethiopia', 'ET', 'ETH', 'Ethiopian', '🇪🇹', true, '2026-12-30 17:34:06.957261+00'),
-	('b816f7f5-4504-4d1c-943c-d8072c7a67f3', 'Fiji', 'FJ', 'FJI', 'Fijian', '🇫🇯', true, '2026-12-30 17:34:37.867+00'),
-	('35504522-26c6-46f2-b335-66f5d73f7deb', 'Finland', 'FI', 'FIN', 'Finnish', '🇫🇮', true, '2026-12-30 17:34:37.867+00'),
-	('4fa14661-c057-4a2c-9c74-f909c7d108c0', 'France', 'FR', 'FRA', 'French', '🇫🇷', true, '2026-12-30 17:34:37.867+00'),
-	('f74ae745-aaae-4dbe-ba3c-d7da0a4ab40d', 'Gabon', 'GA', 'GAB', 'Gabonese', '🇬🇦', true, '2026-12-30 17:34:37.867+00'),
-	('09e64be1-0a06-479f-9343-24480f21f070', 'Gambia', 'GM', 'GMB', 'Gambian', '🇬🇲', true, '2026-12-30 17:34:37.867+00'),
-	('eb05a45a-e122-40a6-a05b-f7a2d3e750ad', 'Georgia', 'GE', 'GEO', 'Georgian', '🇬🇪', true, '2026-12-30 17:34:37.867+00'),
-	('c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'Germany', 'DE', 'DEU', 'German', '🇩🇪', true, '2026-12-30 17:34:06.957261+00'),
-	('e695f198-66ce-4efc-af2b-18734e026ea4', 'Ghana', 'GH', 'GHA', 'Ghanaian', '🇬🇭', true, '2026-12-30 17:34:37.867+00'),
-	('992ca4e7-3f1b-4e3a-8589-e3372e5ce226', 'Greece', 'GR', 'GRC', 'Greek', '🇬🇷', true, '2026-12-30 17:34:37.867+00'),
-	('18be6d40-44ec-46d1-8685-0e3505e63d6a', 'Grenada', 'GD', 'GRD', 'Grenadian', '🇬🇩', true, '2026-12-30 17:34:37.867+00'),
-	('0243725e-85d3-4319-9eb7-5cb90341fa50', 'Guatemala', 'GT', 'GTM', 'Guatemalan', '🇬🇹', true, '2026-12-30 17:34:37.867+00'),
-	('de538503-7fc1-4383-9fe0-0533c08d48a5', 'Guinea', 'GN', 'GIN', 'Guinean', '🇬🇳', true, '2026-12-30 17:34:37.867+00'),
-	('aabbfa80-dbf1-44cf-a5f3-9e9e75648b38', 'Guinea-Bissau', 'GW', 'GNB', 'Bissau-Guinean', '🇬🇼', true, '2026-12-30 17:34:37.867+00'),
-	('fdda8087-f556-4b2d-8d8d-45869b288aaa', 'Guyana', 'GY', 'GUY', 'Guyanese', '🇬🇾', true, '2026-12-30 17:34:37.867+00'),
-	('f2fe9c53-4dee-4a49-bc79-639077f0408f', 'Haiti', 'HT', 'HTI', 'Haitian', '🇭🇹', true, '2026-12-30 17:34:37.867+00'),
-	('1169919d-1fbb-4c32-8beb-b6f4e2024be1', 'Honduras', 'HN', 'HND', 'Honduran', '🇭🇳', true, '2026-12-30 17:34:37.867+00'),
-	('7c7bb0f2-509e-453c-99fc-96da6a54c3ac', 'Hungary', 'HU', 'HUN', 'Hungarian', '🇭🇺', true, '2026-12-30 17:34:37.867+00'),
-	('175b6fa0-d1b6-4d22-8ac1-ed659c376d73', 'Iceland', 'IS', 'ISL', 'Icelandic', '🇮🇸', true, '2026-12-30 17:34:37.867+00'),
-	('d7ccec1f-3697-47d6-a701-ab663b2fe0df', 'India', 'IN', 'IND', 'Indian', '🇮🇳', true, '2026-12-30 17:34:37.867+00'),
-	('55e8db25-f244-4163-bf70-d96a89317b83', 'Indonesia', 'ID', 'IDN', 'Indonesian', '🇮🇩', true, '2026-12-30 17:34:37.867+00'),
-	('cbb142f6-aba8-45b7-aed6-6303c088378f', 'Iran', 'IR', 'IRN', 'Iranian', '🇮🇷', true, '2026-12-30 17:34:37.867+00'),
-	('7f0d9d3f-ebf2-40d5-a323-67e553b226c4', 'Iraq', 'IQ', 'IRQ', 'Iraqi', '🇮🇶', true, '2026-12-30 17:34:37.867+00'),
-	('6eeb0e37-66da-48ae-a116-d0e0f5ce1b20', 'Ireland', 'IE', 'IRL', 'Irish', '🇮🇪', true, '2026-12-30 17:34:37.867+00'),
-	('dd44d480-b2e0-40ba-8d3a-3773a2899cd7', 'Israel', 'IL', 'ISR', 'Israeli', '🇮🇱', true, '2026-12-30 17:34:37.867+00'),
-	('6d2dc090-9010-4e6c-a0b5-31d06ba3c6ae', 'Italy', 'IT', 'ITA', 'Italian', '🇮🇹', true, '2026-12-30 17:34:37.867+00'),
-	('88d3af1c-a41b-428c-bd55-e6a7ea94e406', 'Jamaica', 'JM', 'JAM', 'Jamaican', '🇯🇲', true, '2026-12-30 17:34:37.867+00'),
-	('33216dff-2703-4b88-a3bb-adc249b2d71d', 'Japan', 'JP', 'JPN', 'Japanese', '🇯🇵', true, '2026-12-30 17:34:37.867+00'),
-	('6ef608b6-f24d-4833-92c4-2d606ae32876', 'Jordan', 'JO', 'JOR', 'Jordanian', '🇯🇴', true, '2026-12-30 17:34:37.867+00'),
-	('0216caae-93e7-4c44-a54b-861186ee8e96', 'Kazakhstan', 'KZ', 'KAZ', 'Kazakhstani', '🇰🇿', true, '2026-12-30 17:34:37.867+00'),
-	('274d692f-f73c-47bd-9ab5-ad122be5dc1c', 'Kenya', 'KE', 'KEN', 'Kenyan', '🇰🇪', true, '2026-12-30 17:34:37.867+00'),
-	('cf697d13-5307-4bed-a33f-322afac9c468', 'Kiribati', 'KI', 'KIR', 'I-Kiribati', '🇰🇮', true, '2026-12-30 17:34:37.867+00'),
-	('536dbdc6-f51f-4a6d-ac28-130db0814ebf', 'Kuwait', 'KW', 'KWT', 'Kuwaiti', '🇰🇼', true, '2026-12-30 17:34:37.867+00'),
-	('400e4dfd-8918-42f4-9c6e-127312b84fab', 'Kyrgyzstan', 'KG', 'KGZ', 'Kyrgyz', '🇰🇬', true, '2026-12-30 17:34:37.867+00'),
-	('2b28a667-4638-4664-86cf-98aa046b8bee', 'Laos', 'LA', 'LAO', 'Laotian', '🇱🇦', true, '2026-12-30 17:34:37.867+00'),
-	('70e836e1-3b17-4268-9975-ae732a3fa76f', 'Latvia', 'LV', 'LVA', 'Latvian', '🇱🇻', true, '2026-12-30 17:34:37.867+00'),
-	('b28c0762-22f1-41e7-9e32-f5148c70a3e9', 'Lebanon', 'LB', 'LBN', 'Lebanese', '🇱🇧', true, '2026-12-30 17:34:37.867+00'),
-	('52517d06-3994-4d55-8254-415ae60b0c5c', 'Lesotho', 'LS', 'LSO', 'Basotho', '🇱🇸', true, '2026-12-30 17:34:37.867+00'),
-	('c220bf0b-8228-4569-81f5-c876fae8e2bb', 'Liberia', 'LR', 'LBR', 'Liberian', '🇱🇷', true, '2026-12-30 17:34:37.867+00'),
-	('7d6b2e99-38e4-45ae-aaed-d5253f943fdf', 'Libya', 'LY', 'LBY', 'Libyan', '🇱🇾', true, '2026-12-30 17:34:37.867+00'),
-	('1f058073-0482-4001-a749-1c58906752fd', 'Liechtenstein', 'LI', 'LIE', 'Liechtensteiner', '🇱🇮', true, '2026-12-30 17:34:37.867+00'),
-	('b89837ef-bda9-43ea-bf97-c93b2614eee0', 'Lithuania', 'LT', 'LTU', 'Lithuanian', '🇱🇹', true, '2026-12-30 17:34:37.867+00'),
-	('59eaaa88-eb9c-48bb-9d76-d4d6caa35e5f', 'Luxembourg', 'LU', 'LUX', 'Luxembourgish', '🇱🇺', true, '2026-12-30 17:34:37.867+00'),
-	('3815cf7e-eb7f-4c45-a3ea-350b1c9864b6', 'Madagascar', 'MG', 'MDG', 'Malagasy', '🇲🇬', true, '2026-12-30 17:34:37.867+00'),
-	('f1e9dde9-d995-43ac-85b2-cd52789db99a', 'Malawi', 'MW', 'MWI', 'Malawian', '🇲🇼', true, '2026-12-30 17:34:37.867+00'),
-	('a4b885fe-33ff-4167-b8ed-760cdcdb8b85', 'Malaysia', 'MY', 'MYS', 'Malaysian', '🇲🇾', true, '2026-12-30 17:34:37.867+00'),
-	('fb2b3da4-92c5-4605-8eb1-3234a587509e', 'Maldives', 'MV', 'MDV', 'Maldivian', '🇲🇻', true, '2026-12-30 17:34:37.867+00'),
-	('4ab22880-0f0b-4088-8e40-a4e1e43ea624', 'Mali', 'ML', 'MLI', 'Malian', '🇲🇱', true, '2026-12-30 17:34:37.867+00'),
-	('9ffddd5a-fbea-4330-a002-a3a6d009c056', 'Malta', 'MT', 'MLT', 'Maltese', '🇲🇹', true, '2026-12-30 17:34:37.867+00'),
-	('098e7eb9-4608-4bf3-899e-2db860e6ab6a', 'Marshall Islands', 'MH', 'MHL', 'Marshallese', '🇲🇭', true, '2026-12-30 17:34:37.867+00'),
-	('e27ef1f0-94b8-4513-9e8c-1c7ee8a67534', 'Mauritania', 'MR', 'MRT', 'Mauritanian', '🇲🇷', true, '2026-12-30 17:34:37.867+00'),
-	('ac25989b-fe72-4da3-a690-811f5df308f3', 'Mauritius', 'MU', 'MUS', 'Mauritian', '🇲🇺', true, '2026-12-30 17:34:37.867+00'),
-	('6e872846-8a3e-43aa-b31c-0b7c87e5e3ac', 'Mexico', 'MX', 'MEX', 'Mexican', '🇲🇽', true, '2026-12-30 17:34:37.867+00'),
-	('d26083ed-d950-4dcb-a101-72718c9e019f', 'Micronesia', 'FM', 'FSM', 'Micronesian', '🇫🇲', true, '2026-12-30 17:34:37.867+00'),
-	('ee1b48aa-28ea-49ed-a9b3-f28e95fd036a', 'Moldova', 'MD', 'MDA', 'Moldovan', '🇲🇩', true, '2026-12-30 17:34:37.867+00'),
-	('d851a263-eb3a-456b-b82b-99ec8bdf897d', 'Monaco', 'MC', 'MCO', 'Monégasque', '🇲🇨', true, '2026-12-30 17:34:37.867+00'),
-	('e7b958f0-73c4-4aa6-ad7b-7061ccf70243', 'Mongolia', 'MN', 'MNG', 'Mongolian', '🇲🇳', true, '2026-12-30 17:34:37.867+00'),
-	('f80e2446-6cd8-40cd-a884-5b2e12c4e69f', 'Montenegro', 'ME', 'MNE', 'Montenegrin', '🇲🇪', true, '2026-12-30 17:34:37.867+00'),
-	('423ea16c-765e-4c06-a919-4cd1838db82b', 'Morocco', 'MA', 'MAR', 'Moroccan', '🇲🇦', true, '2026-12-30 17:34:37.867+00'),
-	('a589600e-e3d6-48ac-a439-f8337e483e75', 'Mozambique', 'MZ', 'MOZ', 'Mozambican', '🇲🇿', true, '2026-12-30 17:34:37.867+00'),
-	('6fca650d-0765-4cc9-a541-4abc88e196f1', 'Myanmar', 'MM', 'MMR', 'Burmese', '🇲🇲', true, '2026-12-30 17:34:37.867+00'),
-	('b9ede966-14f8-4148-aa57-6ceec0933d99', 'Namibia', 'NA', 'NAM', 'Namibian', '🇳🇦', true, '2026-12-30 17:34:37.867+00'),
-	('09d38ec5-a47a-49a9-a0ce-3290819e4034', 'Nauru', 'NR', 'NRU', 'Nauruan', '🇳🇷', true, '2026-12-30 17:34:37.867+00'),
-	('c0d47f93-8527-44a2-8340-b4c5bd00c693', 'Nepal', 'NP', 'NPL', 'Nepali', '🇳🇵', true, '2026-12-30 17:34:37.867+00'),
-	('c1a798d8-7a27-4fa8-80e2-862472d7fc27', 'Netherlands', 'NL', 'NLD', 'Dutch', '🇳🇱', true, '2026-12-30 17:34:37.867+00'),
-	('51e3ca83-4925-4480-bf4d-7e36076a6bfe', 'New Zealand', 'NZ', 'NZL', 'New Zealander', '🇳🇿', true, '2026-12-30 17:34:37.867+00'),
-	('dfe2c03b-48dd-432f-b5fa-d7d67c502afb', 'Nicaragua', 'NI', 'NIC', 'Nicaraguan', '🇳🇮', true, '2026-12-30 17:34:37.867+00'),
-	('d670f917-cba1-4f52-9093-618d428c7a19', 'Niger', 'NE', 'NER', 'Nigerien', '🇳🇪', true, '2026-12-30 17:34:37.867+00'),
-	('9ae1cb83-dcd3-4229-9fc6-25c7b94f3beb', 'Nigeria', 'NG', 'NGA', 'Nigerian', '🇳🇬', true, '2026-12-30 17:34:37.867+00'),
-	('8a189252-8f3f-4470-84f8-f4c67ff268b0', 'North Korea', 'KP', 'PRK', 'North Korean', '🇰🇵', true, '2026-12-30 17:34:37.867+00'),
-	('94cce0a8-5ebc-48a0-ac42-7dc38d002dfd', 'North Macedonia', 'MK', 'MKD', 'Macedonian', '🇲🇰', true, '2026-12-30 17:34:37.867+00'),
-	('ba748753-85d3-4e57-bcbd-7003179ca2aa', 'Norway', 'NO', 'NOR', 'Norwegian', '🇳🇴', true, '2026-12-30 17:34:37.867+00'),
-	('ecfbea77-a10e-4766-98bd-bc473d8c785c', 'Oman', 'OM', 'OMN', 'Omani', '🇴🇲', true, '2026-12-30 17:34:37.867+00'),
-	('89a12f26-76ec-4804-814d-06ffd796a620', 'Pakistan', 'PK', 'PAK', 'Pakistani', '🇵🇰', true, '2026-12-30 17:34:37.867+00'),
-	('183b5496-950e-48fd-80d8-252fec1a8132', 'Palau', 'PW', 'PLW', 'Palauan', '🇵🇼', true, '2026-12-30 17:34:37.867+00'),
-	('4678a6a8-4ff3-4544-94b6-fefbb76ffc72', 'Palestine', 'PS', 'PSE', 'Palestinian', '🇵🇸', true, '2026-12-30 17:34:37.867+00'),
-	('e8549e3c-9932-4308-b6e2-0ec5a0ff5125', 'Panama', 'PA', 'PAN', 'Panamanian', '🇵🇦', true, '2026-12-30 17:34:37.867+00'),
-	('5568526e-fa92-4ce1-b3c9-2474e9e7afbe', 'Papua New Guinea', 'PG', 'PNG', 'Papua New Guinean', '🇵🇬', true, '2026-12-30 17:34:37.867+00'),
-	('f4d5b1d4-d8ae-489c-a413-ab4a00e62a09', 'Paraguay', 'PY', 'PRY', 'Paraguayan', '🇵🇾', true, '2026-12-30 17:34:37.867+00'),
-	('4c780325-7f7a-4592-a87d-5aa863aeb82c', 'Peru', 'PE', 'PER', 'Peruvian', '🇵🇪', true, '2026-12-30 17:34:37.867+00'),
-	('997d1ad1-c44e-434f-a742-a5c32b8609ec', 'Philippines', 'PH', 'PHL', 'Filipino', '🇵🇭', true, '2026-12-30 17:34:37.867+00'),
-	('713bcc26-fbec-4995-917a-76f9f69d8d10', 'Poland', 'PL', 'POL', 'Polish', '🇵🇱', true, '2026-12-30 17:34:37.867+00'),
-	('a71da0d8-8f6a-4a3c-a160-77ec3b9d0bcc', 'Portugal', 'PT', 'PRT', 'Portuguese', '🇵🇹', true, '2026-12-30 17:34:37.867+00'),
-	('e560068f-2d23-4ee4-979f-8fe96bf5dca4', 'Qatar', 'QA', 'QAT', 'Qatari', '🇶🇦', true, '2026-12-30 17:34:37.867+00'),
-	('94e631ce-2cd5-4688-8b43-ca6e53966e0b', 'Romania', 'RO', 'ROU', 'Romanian', '🇷🇴', true, '2026-12-30 17:34:37.867+00'),
-	('ff338746-8705-4eef-8682-b6c32156799e', 'Russia', 'RU', 'RUS', 'Russian', '🇷🇺', true, '2026-12-30 17:34:37.867+00'),
-	('0166467c-cd2f-4954-8717-93f7e9bf3c90', 'Rwanda', 'RW', 'RWA', 'Rwandan', '🇷🇼', true, '2026-12-30 17:34:37.867+00'),
-	('ce77f247-88d6-4ce4-9229-522e51d38e02', 'Saint Kitts and Nevis', 'KN', 'KNA', 'Kittitian', '🇰🇳', true, '2026-12-30 17:34:37.867+00'),
-	('b3fec80a-05a5-45d4-afac-362ae499e307', 'Saint Lucia', 'LC', 'LCA', 'Saint Lucian', '🇱🇨', true, '2026-12-30 17:34:37.867+00'),
-	('8e087b81-842a-4c89-9073-da77a80880ec', 'Saint Vincent and the Grenadines', 'VC', 'VCT', 'Vincentian', '🇻🇨', true, '2026-12-30 17:34:37.867+00'),
-	('8ef5e960-8113-4af8-abf7-9adb7976be4f', 'Samoa', 'WS', 'WSM', 'Samoan', '🇼🇸', true, '2026-12-30 17:34:37.867+00'),
-	('22dfc0c1-2094-4743-a936-0e968ec56ee5', 'San Marino', 'SM', 'SMR', 'Sammarinese', '🇸🇲', true, '2026-12-30 17:34:37.867+00'),
-	('9522d54a-9cab-4bf7-b131-4fd135c99049', 'São Tomé and Príncipe', 'ST', 'STP', 'São Toméan', '🇸🇹', true, '2026-12-30 17:34:37.867+00'),
-	('307df67b-440f-457f-a198-c2bdf3cdba91', 'Saudi Arabia', 'SA', 'SAU', 'Saudi', '🇸🇦', true, '2026-12-30 17:34:37.867+00'),
-	('6c22e63a-0ad3-4042-90c8-cdd499057620', 'Senegal', 'SN', 'SEN', 'Senegalese', '🇸🇳', true, '2026-12-30 17:34:37.867+00'),
-	('526c8871-fef3-401b-b04e-756fe9bc0dca', 'Serbia', 'RS', 'SRB', 'Serbian', '🇷🇸', true, '2026-12-30 17:34:37.867+00'),
-	('3f1cab6d-4678-4789-ac76-b785fd89272e', 'Seychelles', 'SC', 'SYC', 'Seychellois', '🇸🇨', true, '2026-12-30 17:34:37.867+00'),
-	('75cea8a6-dfea-4654-b210-6ac9ab7e69d7', 'Sierra Leone', 'SL', 'SLE', 'Sierra Leonean', '🇸🇱', true, '2026-12-30 17:34:37.867+00'),
-	('2c33bd2d-d453-4075-b3fc-5aa3d5aad197', 'Singapore', 'SG', 'SGP', 'Singaporean', '🇸🇬', true, '2026-12-30 17:34:37.867+00'),
-	('5e645e4f-23b7-4ea0-afeb-fbf0a84032d5', 'Slovakia', 'SK', 'SVK', 'Slovak', '🇸🇰', true, '2026-12-30 17:34:37.867+00'),
-	('dd551a42-d3b7-41ef-b0c6-182fdc34ab20', 'Slovenia', 'SI', 'SVN', 'Slovenian', '🇸🇮', true, '2026-12-30 17:34:37.867+00'),
-	('e0e18eab-a16f-48be-a4c7-3a2d71f7257a', 'Solomon Islands', 'SB', 'SLB', 'Solomon Islander', '🇸🇧', true, '2026-12-30 17:34:37.867+00'),
-	('52a427b2-2056-4544-9c64-098bbc19ef55', 'Somalia', 'SO', 'SOM', 'Somali', '🇸🇴', true, '2026-12-30 17:34:37.867+00'),
-	('1e720ce9-49d4-4878-820f-9e4645a3d3e2', 'South Africa', 'ZA', 'ZAF', 'South African', '🇿🇦', true, '2026-12-30 17:34:37.867+00'),
-	('33762a34-cebb-48fe-838a-9bf9a678ac6d', 'South Korea', 'KR', 'KOR', 'South Korean', '🇰🇷', true, '2026-12-30 17:34:37.867+00'),
-	('38855e86-6862-4bb1-bf8c-a8cc76381368', 'South Sudan', 'SS', 'SSD', 'South Sudanese', '🇸🇸', true, '2026-12-30 17:34:37.867+00'),
-	('4b3c9c2b-11b7-49ba-b555-44d927253dcd', 'Spain', 'ES', 'ESP', 'Spanish', '🇪🇸', true, '2026-12-30 17:34:37.867+00'),
-	('0111cc3e-87e0-4088-ba03-8ea8112d7e7a', 'Sri Lanka', 'LK', 'LKA', 'Sri Lankan', '🇱🇰', true, '2026-12-30 17:34:37.867+00'),
-	('282d423a-9b49-4087-90ce-617e07dcddfc', 'Sudan', 'SD', 'SDN', 'Sudanese', '🇸🇩', true, '2026-12-30 17:34:37.867+00'),
-	('0202f5db-3d2e-40ea-986f-15aab2f232aa', 'Suriname', 'SR', 'SUR', 'Surinamese', '🇸🇷', true, '2026-12-30 17:34:37.867+00'),
-	('93c1ef83-0787-4386-9b30-4258c57ef3c1', 'Sweden', 'SE', 'SWE', 'Swedish', '🇸🇪', true, '2026-12-30 17:34:06.957261+00'),
-	('388ce22b-f2aa-49fb-80d0-d0ed6b9866a4', 'Switzerland', 'CH', 'CHE', 'Swiss', '🇨🇭', true, '2026-12-30 17:34:37.867+00'),
-	('4d5bab1f-b96f-48af-84e5-e1203e103491', 'Syria', 'SY', 'SYR', 'Syrian', '🇸🇾', true, '2026-12-30 17:34:37.867+00'),
-	('7d420e71-b7cc-458d-ac44-f879247164d6', 'Taiwan', 'TW', 'TWN', 'Taiwanese', '🇹🇼', true, '2026-12-30 17:34:37.867+00'),
-	('ab4fca20-b52b-432f-b3f9-0f8370dd5009', 'Tajikistan', 'TJ', 'TJK', 'Tajik', '🇹🇯', true, '2026-12-30 17:34:37.867+00'),
-	('a1a6f12e-3b72-4f87-a5f3-474c291ac3fc', 'Tanzania', 'TZ', 'TZA', 'Tanzanian', '🇹🇿', true, '2026-12-30 17:34:37.867+00'),
-	('0f9c4820-a251-4993-bef6-08e20c743293', 'Thailand', 'TH', 'THA', 'Thai', '🇹🇭', true, '2026-12-30 17:34:37.867+00'),
-	('9f3d6a60-3cfc-404a-92ba-f1e643944e31', 'Timor-Leste', 'TL', 'TLS', 'East Timorese', '🇹🇱', true, '2026-12-30 17:34:37.867+00'),
-	('658112c2-538e-4eb5-83db-44b189532c34', 'Togo', 'TG', 'TGO', 'Togolese', '🇹🇬', true, '2026-12-30 17:34:37.867+00'),
-	('b26dc9e2-56ea-4551-aa49-b5efb852e081', 'Tonga', 'TO', 'TON', 'Tongan', '🇹🇴', true, '2026-12-30 17:34:37.867+00'),
-	('d709a217-6f31-42c1-9420-ca610b5b0e0f', 'Trinidad and Tobago', 'TT', 'TTO', 'Trinidadian', '🇹🇹', true, '2026-12-30 17:34:37.867+00'),
-	('f45b672b-bd0c-4030-9312-551f85ba3468', 'Tunisia', 'TN', 'TUN', 'Tunisian', '🇹🇳', true, '2026-12-30 17:34:37.867+00'),
-	('fb30396b-3da9-4520-ad8c-2b6d8ca4a5be', 'Turkey', 'TR', 'TUR', 'Turkish', '🇹🇷', true, '2026-12-30 17:34:37.867+00'),
-	('94b6a739-936d-49b2-837e-c80f297a59c5', 'Turkmenistan', 'TM', 'TKM', 'Turkmen', '🇹🇲', true, '2026-12-30 17:34:37.867+00'),
-	('ffc15eb9-fe4a-4a33-baf2-c0ab1295b346', 'Tuvalu', 'TV', 'TUV', 'Tuvaluan', '🇹🇻', true, '2026-12-30 17:34:37.867+00'),
-	('b2d7bc4e-1954-41c6-acb2-591d8208c1a6', 'Uganda', 'UG', 'UGA', 'Ugandan', '🇺🇬', true, '2026-12-30 17:34:37.867+00'),
-	('60eff9d5-b74f-47dc-88f2-d1786e1fc9a7', 'Ukraine', 'UA', 'UKR', 'Ukrainian', '🇺🇦', true, '2026-12-30 17:34:37.867+00'),
-	('7eeb84b2-3ba3-4dcd-9ede-228d82e91c99', 'United Arab Emirates', 'AE', 'ARE', 'Emirati', '🇦🇪', true, '2026-12-30 17:34:37.867+00'),
-	('3005b85e-519c-427c-aace-2eb12632d058', 'United Kingdom', 'GB', 'GBR', 'British', '🇬🇧', true, '2026-12-30 17:34:06.957261+00'),
-	('de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'United States', 'US', 'USA', 'American', '🇺🇸', true, '2026-12-30 17:34:06.957261+00'),
-	('0b1af1d1-3028-4564-b403-331f129c3cb7', 'Uruguay', 'UY', 'URY', 'Uruguayan', '🇺🇾', true, '2026-12-30 17:34:37.867+00'),
-	('f44593b3-4185-45aa-8534-dc2d344549fa', 'Uzbekistan', 'UZ', 'UZB', 'Uzbekistani', '🇺🇿', true, '2026-12-30 17:34:37.867+00'),
-	('0d801498-440f-4161-8312-740d42afa567', 'Vanuatu', 'VU', 'VUT', 'Ni-Vanuatu', '🇻🇺', true, '2026-12-30 17:34:37.867+00'),
-	('016bfe82-2a3a-4c30-abf3-f20b56ff18cc', 'Venezuela', 'VE', 'VEN', 'Venezuelan', '🇻🇪', true, '2026-12-30 17:34:37.867+00'),
-	('e95ba721-45f8-4eab-8c5a-6ce5303fc9b6', 'Vietnam', 'VN', 'VNM', 'Vietnamese', '🇻🇳', true, '2026-12-30 17:34:37.867+00'),
-	('21d5a2b7-6b2d-4d37-bdfa-a96b37589f3b', 'Yemen', 'YE', 'YEM', 'Yemeni', '🇾🇪', true, '2026-12-30 17:34:37.867+00'),
-	('bcfcaa8c-8f36-4ac8-8361-5f769954cac4', 'Zambia', 'ZM', 'ZMB', 'Zambian', '🇿🇲', true, '2026-12-30 17:34:37.867+00'),
-	('719432be-d08a-43f1-8157-38b7cb1a7519', 'Zimbabwe', 'ZW', 'ZWE', 'Zimbabwean', '🇿🇼', true, '2026-12-30 17:34:37.867+00');
+	('67160231-3ce4-4c20-880c-9bb77ee7fd21', 'Afghanistan', 'AF', 'AFG', 'Afghan', '🇦🇫', true, '2026-12-30 20:17:55.697761+00'),
+	('99d50e08-74a9-4848-81cd-be814ca15cc4', 'Albania', 'AL', 'ALB', 'Albanian', '🇦🇱', true, '2026-12-30 20:17:55.697761+00'),
+	('066d559d-9b0a-4873-b06a-18b93e04d288', 'Algeria', 'DZ', 'DZA', 'Algerian', '🇩🇿', true, '2026-12-30 20:17:55.697761+00'),
+	('5149b024-5ec6-4f44-bf52-763ca1baf4af', 'Andorra', 'AD', 'AND', 'Andorran', '🇦🇩', true, '2026-12-30 20:17:55.697761+00'),
+	('f2069c44-85bc-4043-937f-e8bc54c04830', 'Angola', 'AO', 'AGO', 'Angolan', '🇦🇴', true, '2026-12-30 20:17:55.697761+00'),
+	('e08a8394-c7b1-4c13-abcd-b58f1f0e89a1', 'Antigua and Barbuda', 'AG', 'ATG', 'Antiguan', '🇦🇬', true, '2026-12-30 20:17:55.697761+00'),
+	('f98fc4a5-abf0-42ad-b5a4-82849aadcf93', 'Argentina', 'AR', 'ARG', 'Argentine', '🇦🇷', true, '2026-12-30 20:17:55.697761+00'),
+	('272b93c1-f757-45d5-88ef-80a5c7097591', 'Armenia', 'AM', 'ARM', 'Armenian', '🇦🇲', true, '2026-12-30 20:17:55.697761+00'),
+	('beaa33ea-79f4-4534-a003-f379e68bbace', 'Australia', 'AU', 'AUS', 'Australian', '🇦🇺', true, '2026-12-30 20:17:50.921545+00'),
+	('f9a605f1-6bf6-4d83-aa64-372548535dde', 'Austria', 'AT', 'AUT', 'Austrian', '🇦🇹', true, '2026-12-30 20:17:55.697761+00'),
+	('cbc2483d-dd27-492b-8e6e-bcc2b704ec2a', 'Azerbaijan', 'AZ', 'AZE', 'Azerbaijani', '🇦🇿', true, '2026-12-30 20:17:55.697761+00'),
+	('be2b4867-a196-4862-a53f-12ce6b750d11', 'Bahamas', 'BS', 'BHS', 'Bahamian', '🇧🇸', true, '2026-12-30 20:17:55.697761+00'),
+	('56569452-66a4-402c-a0d9-171382f84a02', 'Bahrain', 'BH', 'BHR', 'Bahraini', '🇧🇭', true, '2026-12-30 20:17:55.697761+00'),
+	('6439971b-c133-4d7f-8256-fec92e1bf18c', 'Bangladesh', 'BD', 'BGD', 'Bangladeshi', '🇧🇩', true, '2026-12-30 20:17:55.697761+00'),
+	('0a7f85e8-c5bf-42f8-a844-c3139d0fb09b', 'Barbados', 'BB', 'BRB', 'Barbadian', '🇧🇧', true, '2026-12-30 20:17:55.697761+00'),
+	('3bf54b47-84bf-4a2c-83ce-fd5aa29c6a9f', 'Belarus', 'BY', 'BLR', 'Belarusian', '🇧🇾', true, '2026-12-30 20:17:55.697761+00'),
+	('2915a699-c61d-4212-bdd6-84e6b02f7fa2', 'Belgium', 'BE', 'BEL', 'Belgian', '🇧🇪', true, '2026-12-30 20:17:55.697761+00'),
+	('2a8434d3-5cc4-41c2-a58f-70adae93d283', 'Belize', 'BZ', 'BLZ', 'Belizean', '🇧🇿', true, '2026-12-30 20:17:55.697761+00'),
+	('c1f8dde5-b3f4-450e-a256-769c817dc486', 'Benin', 'BJ', 'BEN', 'Beninese', '🇧🇯', true, '2026-12-30 20:17:55.697761+00'),
+	('1b54721d-93ff-4e06-8d5f-9b319ab3cef4', 'Bhutan', 'BT', 'BTN', 'Bhutanese', '🇧🇹', true, '2026-12-30 20:17:55.697761+00'),
+	('0964ff10-26ea-4a5f-9627-6661f7fb5a96', 'Bolivia', 'BO', 'BOL', 'Bolivian', '🇧🇴', true, '2026-12-30 20:17:55.697761+00'),
+	('bf9ef24d-dad6-487e-8af8-29c7edadc5e0', 'Bosnia and Herzegovina', 'BA', 'BIH', 'Bosnian', '🇧🇦', true, '2026-12-30 20:17:55.697761+00'),
+	('f00eb61a-ec77-46e1-aff4-2bb74e62268b', 'Botswana', 'BW', 'BWA', 'Motswana', '🇧🇼', true, '2026-12-30 20:17:55.697761+00'),
+	('98f01b67-22f9-4c9b-a3b5-4175c285f2b5', 'Brazil', 'BR', 'BRA', 'Brazilian', '🇧🇷', true, '2026-12-30 20:17:55.697761+00'),
+	('7481be0e-1392-418a-a698-42af6b554e11', 'Brunei', 'BN', 'BRN', 'Bruneian', '🇧🇳', true, '2026-12-30 20:17:55.697761+00'),
+	('3e41d0fd-3b5d-4896-beb5-3f0d6b6096eb', 'Bulgaria', 'BG', 'BGR', 'Bulgarian', '🇧🇬', true, '2026-12-30 20:17:55.697761+00'),
+	('5e62e38a-ef54-4910-8854-80c9b27c0e65', 'Burkina Faso', 'BF', 'BFA', 'Burkinabé', '🇧🇫', true, '2026-12-30 20:17:55.697761+00'),
+	('a024ebec-e86d-4416-b386-479e1d09ba6d', 'Burundi', 'BI', 'BDI', 'Burundian', '🇧🇮', true, '2026-12-30 20:17:55.697761+00'),
+	('c8ea1bde-7fab-4f98-88eb-9fa7c5c041af', 'Cabo Verde', 'CV', 'CPV', 'Cape Verdean', '🇨🇻', true, '2026-12-30 20:17:55.697761+00'),
+	('6a844cc6-b1b8-4597-a0bc-3c25524afb3e', 'Cambodia', 'KH', 'KHM', 'Cambodian', '🇰🇭', true, '2026-12-30 20:17:55.697761+00'),
+	('e16a6cf6-55d5-414f-ae8e-93b79aec2588', 'Cameroon', 'CM', 'CMR', 'Cameroonian', '🇨🇲', true, '2026-12-30 20:17:55.697761+00'),
+	('e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Canada', 'CA', 'CAN', 'Canadian', '🇨🇦', true, '2026-12-30 20:17:50.921545+00'),
+	('6bee1092-9f20-4417-9022-ed75c9c55cdd', 'Central African Republic', 'CF', 'CAF', 'Central African', '🇨🇫', true, '2026-12-30 20:17:55.697761+00'),
+	('98e2b71c-6cb3-4a67-bc3d-518507fe9884', 'Chad', 'TD', 'TCD', 'Chadian', '🇹🇩', true, '2026-12-30 20:17:55.697761+00'),
+	('0323963e-e3c6-4314-9f76-2bc15ce38dd2', 'Chile', 'CL', 'CHL', 'Chilean', '🇨🇱', true, '2026-12-30 20:17:55.697761+00'),
+	('908d968b-e1d7-470d-bce2-5ec1510475bc', 'China', 'CN', 'CHN', 'Chinese', '🇨🇳', true, '2026-12-30 20:17:55.697761+00'),
+	('29de9561-491e-4629-95e6-04f8dfc6699c', 'Colombia', 'CO', 'COL', 'Colombian', '🇨🇴', true, '2026-12-30 20:17:55.697761+00'),
+	('d17bba67-93ef-418e-8135-0461d8dc24f9', 'Comoros', 'KM', 'COM', 'Comorian', '🇰🇲', true, '2026-12-30 20:17:55.697761+00'),
+	('d5805264-3cca-48d5-9688-b7f9e02670d5', 'Congo (DRC)', 'CD', 'COD', 'Congolese', '🇨🇩', true, '2026-12-30 20:17:55.697761+00'),
+	('4ec73787-c264-4ad7-b0de-be927e3547a4', 'Congo (Republic)', 'CG', 'COG', 'Congolese', '🇨🇬', true, '2026-12-30 20:17:55.697761+00'),
+	('4173e0aa-ccd4-4125-bedd-e11d38a15a10', 'Costa Rica', 'CR', 'CRI', 'Costa Rican', '🇨🇷', true, '2026-12-30 20:17:55.697761+00'),
+	('d06ba86a-e4f7-4dfc-95f7-5e65ca55b4e5', 'Ivory Coast', 'CI', 'CIV', 'Ivorian', '🇨🇮', true, '2026-12-30 20:17:55.697761+00'),
+	('7ce98879-3473-407b-b74a-232c20dd7d94', 'Croatia', 'HR', 'HRV', 'Croatian', '🇭🇷', true, '2026-12-30 20:17:55.697761+00'),
+	('2f650647-1475-41c7-ba97-45236a2b7284', 'Cuba', 'CU', 'CUB', 'Cuban', '🇨🇺', true, '2026-12-30 20:17:55.697761+00'),
+	('2b0c8fb2-8971-4958-af8e-bb9b89877b69', 'Cyprus', 'CY', 'CYP', 'Cypriot', '🇨🇾', true, '2026-12-30 20:17:55.697761+00'),
+	('2bddcbd6-21c3-42b6-8fee-71365814e1cf', 'Czech Republic', 'CZ', 'CZE', 'Czech', '🇨🇿', true, '2026-12-30 20:17:55.697761+00'),
+	('6c859262-98c3-42e4-b6bf-9bf4b730fae8', 'Denmark', 'DK', 'DNK', 'Danish', '🇩🇰', true, '2026-12-30 20:17:55.697761+00'),
+	('8184f3f0-2051-4d92-9e09-e8a837c7dc13', 'Djibouti', 'DJ', 'DJI', 'Djiboutian', '🇩🇯', true, '2026-12-30 20:17:55.697761+00'),
+	('269a1b57-a41b-4c4c-abd4-521975ae50a7', 'Dominica', 'DM', 'DMA', 'Dominican', '🇩🇲', true, '2026-12-30 20:17:55.697761+00'),
+	('f71a5e35-9f85-4a13-8260-9058bef84df0', 'Dominican Republic', 'DO', 'DOM', 'Dominican', '🇩🇴', true, '2026-12-30 20:17:55.697761+00'),
+	('8d3dbed5-879c-48dc-ab32-af16379ba0b7', 'Ecuador', 'EC', 'ECU', 'Ecuadorian', '🇪🇨', true, '2026-12-30 20:17:55.697761+00'),
+	('e0325b0f-893c-4669-b662-2cd9c3c99231', 'Egypt', 'EG', 'EGY', 'Egyptian', '🇪🇬', true, '2026-12-30 20:17:55.697761+00'),
+	('410e6263-df7b-43e0-8bac-ae2addb29ecc', 'El Salvador', 'SV', 'SLV', 'Salvadoran', '🇸🇻', true, '2026-12-30 20:17:55.697761+00'),
+	('3ed32465-8e69-4dd1-8e6d-c955ddf90659', 'Equatorial Guinea', 'GQ', 'GNQ', 'Equatorial Guinean', '🇬🇶', true, '2026-12-30 20:17:55.697761+00'),
+	('9a7ecb20-8f39-48c2-a28c-e0e0ec31072a', 'Eritrea', 'ER', 'ERI', 'Eritrean', '🇪🇷', true, '2026-12-30 20:17:55.697761+00'),
+	('b1d3dcc1-4579-4b98-b80b-39af1d91ed41', 'Estonia', 'EE', 'EST', 'Estonian', '🇪🇪', true, '2026-12-30 20:17:55.697761+00'),
+	('976c84b3-453d-49a9-b6ff-b15ffaa8919b', 'Eswatini', 'SZ', 'SWZ', 'Swazi', '🇸🇿', true, '2026-12-30 20:17:55.697761+00'),
+	('4682aaa1-82ec-488d-8747-dc380528c9b6', 'Ethiopia', 'ET', 'ETH', 'Ethiopian', '🇪🇹', true, '2026-12-30 20:17:50.921545+00'),
+	('1dafae3d-fb44-471d-8082-b2fd9e5e39f9', 'Fiji', 'FJ', 'FJI', 'Fijian', '🇫🇯', true, '2026-12-30 20:17:55.697761+00'),
+	('2a39b8d3-27a5-42f7-b3bb-bf18eb88530a', 'Finland', 'FI', 'FIN', 'Finnish', '🇫🇮', true, '2026-12-30 20:17:55.697761+00'),
+	('02eafd11-62a3-4842-a7c1-245bb25f357f', 'France', 'FR', 'FRA', 'French', '🇫🇷', true, '2026-12-30 20:17:55.697761+00'),
+	('f6eccac2-1d17-454c-bcbb-6c5c8dafffb0', 'Gabon', 'GA', 'GAB', 'Gabonese', '🇬🇦', true, '2026-12-30 20:17:55.697761+00'),
+	('91e9274a-26d0-4543-ac57-d548ca118a00', 'Gambia', 'GM', 'GMB', 'Gambian', '🇬🇲', true, '2026-12-30 20:17:55.697761+00'),
+	('2d372e49-6762-45a1-9a37-4b9fab390c00', 'Georgia', 'GE', 'GEO', 'Georgian', '🇬🇪', true, '2026-12-30 20:17:55.697761+00'),
+	('159ef7fb-48bc-444b-b429-194b33758a67', 'Germany', 'DE', 'DEU', 'German', '🇩🇪', true, '2026-12-30 20:17:50.921545+00'),
+	('36053879-6896-4c7b-aad2-6cf4283816ad', 'Ghana', 'GH', 'GHA', 'Ghanaian', '🇬🇭', true, '2026-12-30 20:17:55.697761+00'),
+	('3cf7a588-0e36-42c5-a33e-d660eafb6436', 'Greece', 'GR', 'GRC', 'Greek', '🇬🇷', true, '2026-12-30 20:17:55.697761+00'),
+	('593fd577-002a-4fb3-9d34-1c35c8099b8a', 'Grenada', 'GD', 'GRD', 'Grenadian', '🇬🇩', true, '2026-12-30 20:17:55.697761+00'),
+	('18040e51-5c76-4be2-a2c2-20fa30f34169', 'Guatemala', 'GT', 'GTM', 'Guatemalan', '🇬🇹', true, '2026-12-30 20:17:55.697761+00'),
+	('af3bb96a-9340-49dd-bab0-7e6f5e9ac0fb', 'Guinea', 'GN', 'GIN', 'Guinean', '🇬🇳', true, '2026-12-30 20:17:55.697761+00'),
+	('a51b1f41-4fa5-4e33-bd41-61e0a76e0e81', 'Guinea-Bissau', 'GW', 'GNB', 'Bissau-Guinean', '🇬🇼', true, '2026-12-30 20:17:55.697761+00'),
+	('b04f48ff-899f-46ce-9b34-a5527673e11e', 'Guyana', 'GY', 'GUY', 'Guyanese', '🇬🇾', true, '2026-12-30 20:17:55.697761+00'),
+	('aec33bef-4614-4c03-bd71-450151cdcd5b', 'Haiti', 'HT', 'HTI', 'Haitian', '🇭🇹', true, '2026-12-30 20:17:55.697761+00'),
+	('fc52f0c2-f6be-4859-98d4-ea0469a08c3d', 'Honduras', 'HN', 'HND', 'Honduran', '🇭🇳', true, '2026-12-30 20:17:55.697761+00'),
+	('fcbdf97d-47e2-499c-8c9f-66474b651cb7', 'Hungary', 'HU', 'HUN', 'Hungarian', '🇭🇺', true, '2026-12-30 20:17:55.697761+00'),
+	('6b8d7d83-9892-465d-8fd3-7f46aac6cf54', 'Iceland', 'IS', 'ISL', 'Icelandic', '🇮🇸', true, '2026-12-30 20:17:55.697761+00'),
+	('0545dc1d-a55b-469b-bf65-f50125f3da43', 'India', 'IN', 'IND', 'Indian', '🇮🇳', true, '2026-12-30 20:17:55.697761+00'),
+	('e84a3598-4e8a-4950-b5b6-9418b99d638d', 'Indonesia', 'ID', 'IDN', 'Indonesian', '🇮🇩', true, '2026-12-30 20:17:55.697761+00'),
+	('78ffb9ae-89ad-45c2-b099-92f9a9b97dcc', 'Iran', 'IR', 'IRN', 'Iranian', '🇮🇷', true, '2026-12-30 20:17:55.697761+00'),
+	('65284533-9fb2-478a-88f5-d368e6e12d7b', 'Iraq', 'IQ', 'IRQ', 'Iraqi', '🇮🇶', true, '2026-12-30 20:17:55.697761+00'),
+	('7c571115-1a9b-4aae-b255-e73b45c2bfb0', 'Ireland', 'IE', 'IRL', 'Irish', '🇮🇪', true, '2026-12-30 20:17:55.697761+00'),
+	('cf406adc-9a55-426f-bdfe-6716f771b0fa', 'Israel', 'IL', 'ISR', 'Israeli', '🇮🇱', true, '2026-12-30 20:17:55.697761+00'),
+	('cd160b5b-92c5-47e6-9fe3-8e6f75b98d2d', 'Italy', 'IT', 'ITA', 'Italian', '🇮🇹', true, '2026-12-30 20:17:55.697761+00'),
+	('49654a18-6a8b-47c1-8ea3-2285024fa17d', 'Jamaica', 'JM', 'JAM', 'Jamaican', '🇯🇲', true, '2026-12-30 20:17:55.697761+00'),
+	('0abecec1-33a3-4536-995d-9f38518548d3', 'Japan', 'JP', 'JPN', 'Japanese', '🇯🇵', true, '2026-12-30 20:17:55.697761+00'),
+	('21af0016-47d4-4ac1-9a53-d1c6f95c685b', 'Jordan', 'JO', 'JOR', 'Jordanian', '🇯🇴', true, '2026-12-30 20:17:55.697761+00'),
+	('07c9a880-343d-4411-b10b-79c6f7ae2bd7', 'Kazakhstan', 'KZ', 'KAZ', 'Kazakhstani', '🇰🇿', true, '2026-12-30 20:17:55.697761+00'),
+	('0c80355a-4729-4ac2-8989-394d025de1ed', 'Kenya', 'KE', 'KEN', 'Kenyan', '🇰🇪', true, '2026-12-30 20:17:55.697761+00'),
+	('07ce50b4-42c3-44b2-9c64-49ac623d2ea4', 'Kiribati', 'KI', 'KIR', 'I-Kiribati', '🇰🇮', true, '2026-12-30 20:17:55.697761+00'),
+	('a3d93585-ad03-492b-b6f8-5287ad453d25', 'Kuwait', 'KW', 'KWT', 'Kuwaiti', '🇰🇼', true, '2026-12-30 20:17:55.697761+00'),
+	('6e8c3888-6927-4ba2-8634-ba6aae32e3c6', 'Kyrgyzstan', 'KG', 'KGZ', 'Kyrgyz', '🇰🇬', true, '2026-12-30 20:17:55.697761+00'),
+	('7bb0f547-7654-43cf-b950-80804e1d3af8', 'Laos', 'LA', 'LAO', 'Laotian', '🇱🇦', true, '2026-12-30 20:17:55.697761+00'),
+	('b8196f2c-1c1f-4178-9593-944735a907fc', 'Latvia', 'LV', 'LVA', 'Latvian', '🇱🇻', true, '2026-12-30 20:17:55.697761+00'),
+	('fbba25d7-8188-424c-a309-dc3592e8169c', 'Lebanon', 'LB', 'LBN', 'Lebanese', '🇱🇧', true, '2026-12-30 20:17:55.697761+00'),
+	('c52df6b9-2551-4fa3-8f63-6575d6add78b', 'Lesotho', 'LS', 'LSO', 'Basotho', '🇱🇸', true, '2026-12-30 20:17:55.697761+00'),
+	('724dc36e-fba1-4e39-a5a2-c2a221cbae9f', 'Liberia', 'LR', 'LBR', 'Liberian', '🇱🇷', true, '2026-12-30 20:17:55.697761+00'),
+	('98130f05-b4de-496c-8bf7-e20536d4f67b', 'Libya', 'LY', 'LBY', 'Libyan', '🇱🇾', true, '2026-12-30 20:17:55.697761+00'),
+	('831046ee-281b-471a-9cea-8f743c48e4a1', 'Liechtenstein', 'LI', 'LIE', 'Liechtensteiner', '🇱🇮', true, '2026-12-30 20:17:55.697761+00'),
+	('ffb2aa52-14c8-43c9-96eb-99df6bab417b', 'Lithuania', 'LT', 'LTU', 'Lithuanian', '🇱🇹', true, '2026-12-30 20:17:55.697761+00'),
+	('7c894117-64e6-407b-8965-bb3a4dedb314', 'Luxembourg', 'LU', 'LUX', 'Luxembourgish', '🇱🇺', true, '2026-12-30 20:17:55.697761+00'),
+	('1967edd4-0f52-4bf1-93a0-6370daf6e25d', 'Madagascar', 'MG', 'MDG', 'Malagasy', '🇲🇬', true, '2026-12-30 20:17:55.697761+00'),
+	('1313353d-fac8-4ddd-a6ef-2b4d9065252d', 'Malawi', 'MW', 'MWI', 'Malawian', '🇲🇼', true, '2026-12-30 20:17:55.697761+00'),
+	('5a70a42b-69e3-4850-be69-e4cef4436235', 'Malaysia', 'MY', 'MYS', 'Malaysian', '🇲🇾', true, '2026-12-30 20:17:55.697761+00'),
+	('12a4787e-e916-4713-b4b6-05182df9c77d', 'Maldives', 'MV', 'MDV', 'Maldivian', '🇲🇻', true, '2026-12-30 20:17:55.697761+00'),
+	('d413f5aa-673b-4168-8a3f-d4d07cb8d8a6', 'Mali', 'ML', 'MLI', 'Malian', '🇲🇱', true, '2026-12-30 20:17:55.697761+00'),
+	('e1f09a69-af81-4a62-9050-90d4cae970fa', 'Malta', 'MT', 'MLT', 'Maltese', '🇲🇹', true, '2026-12-30 20:17:55.697761+00'),
+	('9c582ebf-420b-41a5-91fc-328d4657461d', 'Marshall Islands', 'MH', 'MHL', 'Marshallese', '🇲🇭', true, '2026-12-30 20:17:55.697761+00'),
+	('6dfa7e3a-2031-4fba-9544-0a8cd705228c', 'Mauritania', 'MR', 'MRT', 'Mauritanian', '🇲🇷', true, '2026-12-30 20:17:55.697761+00'),
+	('c4a176f8-3071-4612-ab8c-44db3cafc6b6', 'Mauritius', 'MU', 'MUS', 'Mauritian', '🇲🇺', true, '2026-12-30 20:17:55.697761+00'),
+	('809e1645-23bd-4bee-9c79-5e6109c997cd', 'Mexico', 'MX', 'MEX', 'Mexican', '🇲🇽', true, '2026-12-30 20:17:55.697761+00'),
+	('cc318f0f-dd91-4d7a-b08e-a0ee1e4f4a04', 'Micronesia', 'FM', 'FSM', 'Micronesian', '🇫🇲', true, '2026-12-30 20:17:55.697761+00'),
+	('6b5c4279-0713-4215-beab-ebbfcd2e0d61', 'Moldova', 'MD', 'MDA', 'Moldovan', '🇲🇩', true, '2026-12-30 20:17:55.697761+00'),
+	('9b417b3e-19d5-42b9-8c9c-c4f4336effb6', 'Monaco', 'MC', 'MCO', 'Monégasque', '🇲🇨', true, '2026-12-30 20:17:55.697761+00'),
+	('ffa7ac88-8bc4-45f0-927b-570ca72890b3', 'Mongolia', 'MN', 'MNG', 'Mongolian', '🇲🇳', true, '2026-12-30 20:17:55.697761+00'),
+	('730d31fd-a789-4376-a494-3570a3205880', 'Montenegro', 'ME', 'MNE', 'Montenegrin', '🇲🇪', true, '2026-12-30 20:17:55.697761+00'),
+	('3c08634e-2343-4741-9ec2-37f6b45bec8f', 'Morocco', 'MA', 'MAR', 'Moroccan', '🇲🇦', true, '2026-12-30 20:17:55.697761+00'),
+	('b46ec606-c708-4571-aa06-026da538b8ef', 'Mozambique', 'MZ', 'MOZ', 'Mozambican', '🇲🇿', true, '2026-12-30 20:17:55.697761+00'),
+	('cefe4022-8755-441a-b3b3-e7d79a362c0b', 'Myanmar', 'MM', 'MMR', 'Burmese', '🇲🇲', true, '2026-12-30 20:17:55.697761+00'),
+	('60a0f97d-f70c-42d7-9c73-4cc390f26aae', 'Namibia', 'NA', 'NAM', 'Namibian', '🇳🇦', true, '2026-12-30 20:17:55.697761+00'),
+	('f37af32e-dc08-4a28-9741-5c1bb8c1a3ab', 'Nauru', 'NR', 'NRU', 'Nauruan', '🇳🇷', true, '2026-12-30 20:17:55.697761+00'),
+	('b51523e1-e3cb-46f7-806f-f7a233a44110', 'Nepal', 'NP', 'NPL', 'Nepali', '🇳🇵', true, '2026-12-30 20:17:55.697761+00'),
+	('d1d80e22-d1df-4f66-a954-6b431b199bcb', 'Netherlands', 'NL', 'NLD', 'Dutch', '🇳🇱', true, '2026-12-30 20:17:55.697761+00'),
+	('956a203a-308c-4376-a88d-8d6ff3191523', 'New Zealand', 'NZ', 'NZL', 'New Zealander', '🇳🇿', true, '2026-12-30 20:17:55.697761+00'),
+	('24138321-c0e5-4297-abe0-1063064c04c8', 'Nicaragua', 'NI', 'NIC', 'Nicaraguan', '🇳🇮', true, '2026-12-30 20:17:55.697761+00'),
+	('09766d49-8465-4bce-aaa9-022b81834295', 'Niger', 'NE', 'NER', 'Nigerien', '🇳🇪', true, '2026-12-30 20:17:55.697761+00'),
+	('71950e80-c748-46a5-91b2-0b56138a3cb4', 'Nigeria', 'NG', 'NGA', 'Nigerian', '🇳🇬', true, '2026-12-30 20:17:55.697761+00'),
+	('a139fcca-06c4-45e2-8034-8ab934392118', 'North Korea', 'KP', 'PRK', 'North Korean', '🇰🇵', true, '2026-12-30 20:17:55.697761+00'),
+	('ef3bcb57-9461-4d8b-a831-6627bb9d3dc4', 'North Macedonia', 'MK', 'MKD', 'Macedonian', '🇲🇰', true, '2026-12-30 20:17:55.697761+00'),
+	('f613260d-5850-475a-9cd3-2d57d5f5a22e', 'Norway', 'NO', 'NOR', 'Norwegian', '🇳🇴', true, '2026-12-30 20:17:55.697761+00'),
+	('2432cf44-3a0a-4480-b40f-72df006dc073', 'Oman', 'OM', 'OMN', 'Omani', '🇴🇲', true, '2026-12-30 20:17:55.697761+00'),
+	('5c43f9c0-c1ec-4685-ab06-338c3b5948f7', 'Pakistan', 'PK', 'PAK', 'Pakistani', '🇵🇰', true, '2026-12-30 20:17:55.697761+00'),
+	('80f1654a-94c5-4d34-9d7d-44842d6cd444', 'Palau', 'PW', 'PLW', 'Palauan', '🇵🇼', true, '2026-12-30 20:17:55.697761+00'),
+	('3dc5e87f-4280-4f6e-877c-ae1e275beed6', 'Palestine', 'PS', 'PSE', 'Palestinian', '🇵🇸', true, '2026-12-30 20:17:55.697761+00'),
+	('2d4575ef-9b25-45ae-8351-75cd4cd5ab31', 'Panama', 'PA', 'PAN', 'Panamanian', '🇵🇦', true, '2026-12-30 20:17:55.697761+00'),
+	('c10bfd0b-117f-4b1c-b57f-932a7a33522d', 'Papua New Guinea', 'PG', 'PNG', 'Papua New Guinean', '🇵🇬', true, '2026-12-30 20:17:55.697761+00'),
+	('d3835443-5411-402c-95a8-490bfd1f0946', 'Paraguay', 'PY', 'PRY', 'Paraguayan', '🇵🇾', true, '2026-12-30 20:17:55.697761+00'),
+	('2e293efd-128c-409d-9192-fe38d801bb20', 'Peru', 'PE', 'PER', 'Peruvian', '🇵🇪', true, '2026-12-30 20:17:55.697761+00'),
+	('51ac046c-ffc0-41c1-aa84-e2165fda8983', 'Philippines', 'PH', 'PHL', 'Filipino', '🇵🇭', true, '2026-12-30 20:17:55.697761+00'),
+	('624504df-9386-473f-8cd9-63a63eca087b', 'Poland', 'PL', 'POL', 'Polish', '🇵🇱', true, '2026-12-30 20:17:55.697761+00'),
+	('01a41846-841d-4f04-9578-795f3740a0eb', 'Portugal', 'PT', 'PRT', 'Portuguese', '🇵🇹', true, '2026-12-30 20:17:55.697761+00'),
+	('dd42dcad-acda-42d0-9ffa-05e8b224aa62', 'Qatar', 'QA', 'QAT', 'Qatari', '🇶🇦', true, '2026-12-30 20:17:55.697761+00'),
+	('6ed3b09f-6d6c-4883-9e6d-1b82ffe720f3', 'Romania', 'RO', 'ROU', 'Romanian', '🇷🇴', true, '2026-12-30 20:17:55.697761+00'),
+	('23c857ca-33c5-4e96-9d54-8e9fb50cf39f', 'Russia', 'RU', 'RUS', 'Russian', '🇷🇺', true, '2026-12-30 20:17:55.697761+00'),
+	('d025b1fa-e8b3-4e64-ac99-9d6ae58cdab3', 'Rwanda', 'RW', 'RWA', 'Rwandan', '🇷🇼', true, '2026-12-30 20:17:55.697761+00'),
+	('e3270823-ecfe-49cc-808b-22292ad7b076', 'Saint Kitts and Nevis', 'KN', 'KNA', 'Kittitian', '🇰🇳', true, '2026-12-30 20:17:55.697761+00'),
+	('fea55f7f-61e8-4ce9-b556-b7bae3a52cf4', 'Saint Lucia', 'LC', 'LCA', 'Saint Lucian', '🇱🇨', true, '2026-12-30 20:17:55.697761+00'),
+	('9e43d208-3ccc-4faa-9b1b-2d490b3a9cf1', 'Saint Vincent and the Grenadines', 'VC', 'VCT', 'Vincentian', '🇻🇨', true, '2026-12-30 20:17:55.697761+00'),
+	('cf9893aa-5c75-44f9-96b5-8520ecbecd6e', 'Samoa', 'WS', 'WSM', 'Samoan', '🇼🇸', true, '2026-12-30 20:17:55.697761+00'),
+	('7d79fad5-6486-4b92-a3d0-87fc27f8673e', 'San Marino', 'SM', 'SMR', 'Sammarinese', '🇸🇲', true, '2026-12-30 20:17:55.697761+00'),
+	('469db723-123b-49d4-9161-e5af75fe0fb8', 'São Tomé and Príncipe', 'ST', 'STP', 'São Toméan', '🇸🇹', true, '2026-12-30 20:17:55.697761+00'),
+	('39dda1d7-f390-4dce-b7ce-9271256e33ff', 'Saudi Arabia', 'SA', 'SAU', 'Saudi', '🇸🇦', true, '2026-12-30 20:17:55.697761+00'),
+	('37b1ea11-ea76-4412-ba9e-46e2140b6faf', 'Senegal', 'SN', 'SEN', 'Senegalese', '🇸🇳', true, '2026-12-30 20:17:55.697761+00'),
+	('5dfb2435-1cc7-40b4-8efa-f8293afc8986', 'Serbia', 'RS', 'SRB', 'Serbian', '🇷🇸', true, '2026-12-30 20:17:55.697761+00'),
+	('f49681ca-9010-4e5e-a612-88317f5feb27', 'Seychelles', 'SC', 'SYC', 'Seychellois', '🇸🇨', true, '2026-12-30 20:17:55.697761+00'),
+	('9c94c4ac-1a95-4fd6-8939-7b429b8ec820', 'Sierra Leone', 'SL', 'SLE', 'Sierra Leonean', '🇸🇱', true, '2026-12-30 20:17:55.697761+00'),
+	('e6395dcc-9480-4427-8109-1189e8ba7b7e', 'Singapore', 'SG', 'SGP', 'Singaporean', '🇸🇬', true, '2026-12-30 20:17:55.697761+00'),
+	('111c71bc-77a3-4877-b4a9-e57c58285f52', 'Slovakia', 'SK', 'SVK', 'Slovak', '🇸🇰', true, '2026-12-30 20:17:55.697761+00'),
+	('abbfa8aa-f26c-41c0-8146-a912f69eb917', 'Slovenia', 'SI', 'SVN', 'Slovenian', '🇸🇮', true, '2026-12-30 20:17:55.697761+00'),
+	('4edfd7a0-89fe-48b9-95a0-24aa7b3cca7a', 'Solomon Islands', 'SB', 'SLB', 'Solomon Islander', '🇸🇧', true, '2026-12-30 20:17:55.697761+00'),
+	('235bd29f-60a3-4dd3-9a19-1ace6139c1c8', 'Somalia', 'SO', 'SOM', 'Somali', '🇸🇴', true, '2026-12-30 20:17:55.697761+00'),
+	('7ce8d463-60e3-4d24-90b0-685e3849eb25', 'South Africa', 'ZA', 'ZAF', 'South African', '🇿🇦', true, '2026-12-30 20:17:55.697761+00'),
+	('b319ef8d-095b-4f2c-86da-27a0ce918dff', 'South Korea', 'KR', 'KOR', 'South Korean', '🇰🇷', true, '2026-12-30 20:17:55.697761+00'),
+	('5694419a-5203-40e2-99b2-5e6c7c90064c', 'South Sudan', 'SS', 'SSD', 'South Sudanese', '🇸🇸', true, '2026-12-30 20:17:55.697761+00'),
+	('29f665f7-fe4b-4958-a36a-df084f2e74c1', 'Spain', 'ES', 'ESP', 'Spanish', '🇪🇸', true, '2026-12-30 20:17:55.697761+00'),
+	('77bc2da0-63f8-4065-b0dc-81d624834ed7', 'Sri Lanka', 'LK', 'LKA', 'Sri Lankan', '🇱🇰', true, '2026-12-30 20:17:55.697761+00'),
+	('361e1092-686e-4ebe-94e2-82555fc5a851', 'Sudan', 'SD', 'SDN', 'Sudanese', '🇸🇩', true, '2026-12-30 20:17:55.697761+00'),
+	('7dbee148-453d-4c68-b0c5-c0121204111b', 'Suriname', 'SR', 'SUR', 'Surinamese', '🇸🇷', true, '2026-12-30 20:17:55.697761+00'),
+	('22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'Sweden', 'SE', 'SWE', 'Swedish', '🇸🇪', true, '2026-12-30 20:17:50.921545+00'),
+	('674fa5e5-93b0-4eeb-b34d-196ef60fcfbe', 'Switzerland', 'CH', 'CHE', 'Swiss', '🇨🇭', true, '2026-12-30 20:17:55.697761+00'),
+	('6e390c56-f0b6-44b8-9573-f832aef2b07c', 'Syria', 'SY', 'SYR', 'Syrian', '🇸🇾', true, '2026-12-30 20:17:55.697761+00'),
+	('8f890645-c88a-45e4-b138-74f62c96bfdd', 'Taiwan', 'TW', 'TWN', 'Taiwanese', '🇹🇼', true, '2026-12-30 20:17:55.697761+00'),
+	('e9e9ab06-22e4-49a5-a70f-dfedb09cfb8e', 'Tajikistan', 'TJ', 'TJK', 'Tajik', '🇹🇯', true, '2026-12-30 20:17:55.697761+00'),
+	('36329fe7-99aa-4e50-b731-8906ae101390', 'Tanzania', 'TZ', 'TZA', 'Tanzanian', '🇹🇿', true, '2026-12-30 20:17:55.697761+00'),
+	('eedd42f0-614f-40e6-a24b-39e501d42f66', 'Thailand', 'TH', 'THA', 'Thai', '🇹🇭', true, '2026-12-30 20:17:55.697761+00'),
+	('547b0fec-676c-4cda-9182-0cabef9ccc2b', 'Timor-Leste', 'TL', 'TLS', 'East Timorese', '🇹🇱', true, '2026-12-30 20:17:55.697761+00'),
+	('04eef44c-d154-40e6-9713-d9b0fe057871', 'Togo', 'TG', 'TGO', 'Togolese', '🇹🇬', true, '2026-12-30 20:17:55.697761+00'),
+	('70b8b05c-cb9a-48b2-92c0-3d8606453beb', 'Tonga', 'TO', 'TON', 'Tongan', '🇹🇴', true, '2026-12-30 20:17:55.697761+00'),
+	('de6ee1d2-47f8-4a66-be9e-56a4fc89f271', 'Trinidad and Tobago', 'TT', 'TTO', 'Trinidadian', '🇹🇹', true, '2026-12-30 20:17:55.697761+00'),
+	('26324f2c-73b9-4fe0-9fd5-01820d10fbb4', 'Tunisia', 'TN', 'TUN', 'Tunisian', '🇹🇳', true, '2026-12-30 20:17:55.697761+00'),
+	('cefc29dd-3de1-4580-98bf-2ad1fc476b84', 'Turkey', 'TR', 'TUR', 'Turkish', '🇹🇷', true, '2026-12-30 20:17:55.697761+00'),
+	('c8d5feeb-e3d2-4aff-bd87-adc8f2d0b6cd', 'Turkmenistan', 'TM', 'TKM', 'Turkmen', '🇹🇲', true, '2026-12-30 20:17:55.697761+00'),
+	('7f139570-4bc8-46d8-b0d9-f42fdedb1719', 'Tuvalu', 'TV', 'TUV', 'Tuvaluan', '🇹🇻', true, '2026-12-30 20:17:55.697761+00'),
+	('c8ba5dca-83ba-4254-ac17-2c97b854c0b5', 'Uganda', 'UG', 'UGA', 'Ugandan', '🇺🇬', true, '2026-12-30 20:17:55.697761+00'),
+	('cda76acd-86aa-45f4-8baf-6d0d875a6c65', 'Ukraine', 'UA', 'UKR', 'Ukrainian', '🇺🇦', true, '2026-12-30 20:17:55.697761+00'),
+	('ed9417eb-4385-45a1-a80a-8753bc3d7be0', 'United Arab Emirates', 'AE', 'ARE', 'Emirati', '🇦🇪', true, '2026-12-30 20:17:55.697761+00'),
+	('912cda3d-7ead-40ce-af34-a551956a26d3', 'United Kingdom', 'GB', 'GBR', 'British', '🇬🇧', true, '2026-12-30 20:17:50.921545+00'),
+	('424e7110-4bed-4f0a-a661-af6f3580cef1', 'United States', 'US', 'USA', 'American', '🇺🇸', true, '2026-12-30 20:17:50.921545+00'),
+	('4542da4f-d61c-4488-b5f2-1788bc66394f', 'Uruguay', 'UY', 'URY', 'Uruguayan', '🇺🇾', true, '2026-12-30 20:17:55.697761+00'),
+	('4ad89ca2-013d-4990-959b-9fc05d21a52f', 'Uzbekistan', 'UZ', 'UZB', 'Uzbekistani', '🇺🇿', true, '2026-12-30 20:17:55.697761+00'),
+	('fe4a3a6c-a28e-41fd-9f5d-0059a62df7e9', 'Vanuatu', 'VU', 'VUT', 'Ni-Vanuatu', '🇻🇺', true, '2026-12-30 20:17:55.697761+00'),
+	('93a747b1-32df-4585-a991-c418a7b55bf5', 'Venezuela', 'VE', 'VEN', 'Venezuelan', '🇻🇪', true, '2026-12-30 20:17:55.697761+00'),
+	('f898ec33-1957-416e-b8f2-692d32fde482', 'Vietnam', 'VN', 'VNM', 'Vietnamese', '🇻🇳', true, '2026-12-30 20:17:55.697761+00'),
+	('d978450e-dddb-43e9-abb5-81763cdb4f7b', 'Yemen', 'YE', 'YEM', 'Yemeni', '🇾🇪', true, '2026-12-30 20:17:55.697761+00'),
+	('5086d60f-6f9e-425a-b406-7da662d9d57d', 'Zambia', 'ZM', 'ZMB', 'Zambian', '🇿🇲', true, '2026-12-30 20:17:55.697761+00'),
+	('05c7a306-93a2-4a27-b53b-274a973eba6f', 'Zimbabwe', 'ZW', 'ZWE', 'Zimbabwean', '🇿🇼', true, '2026-12-30 20:17:55.697761+00');
 
 
 --
@@ -14207,9 +14329,9 @@ INSERT INTO public.countries VALUES
 --
 
 INSERT INTO public.country_billing_settings VALUES
-	('3005b85e-519c-427c-aace-2eb12632d058', true, true, 'GBP', '{GBP}', true, false, true, true, 'Recurring card billing plus the mobile stores. Prepaid terms remain available.', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00'),
-	('de61a119-fc4f-4b5d-b092-bbe7feffe1ed', true, true, 'USD', '{USD}', true, false, true, true, 'Recurring card billing plus the mobile stores. Prepaid terms remain available.', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00'),
-	('da2b1739-8ea5-4b92-8a2b-2296f17439df', true, true, 'ETB', '{ETB}', false, true, true, true, 'Prepaid fixed-term subscriptions only. Payments are made by mobile money or bank transfer and confirmed by staff verifying a payment proof.', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00');
+	('912cda3d-7ead-40ce-af34-a551956a26d3', true, true, 'GBP', '{GBP}', true, false, true, true, 'Recurring card billing plus the mobile stores. Prepaid terms remain available.', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00'),
+	('424e7110-4bed-4f0a-a661-af6f3580cef1', true, true, 'USD', '{USD}', true, false, true, true, 'Recurring card billing plus the mobile stores. Prepaid terms remain available.', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00'),
+	('4682aaa1-82ec-488d-8747-dc380528c9b6', true, true, 'ETB', '{ETB}', false, true, true, true, 'Prepaid fixed-term subscriptions only. Payments are made by mobile money or bank transfer and confirmed by staff verifying a payment proof.', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00');
 
 
 --
@@ -14217,69 +14339,69 @@ INSERT INTO public.country_billing_settings VALUES
 --
 
 INSERT INTO public.country_categories VALUES
-	('2212ab49-a739-40dc-9348-c019aa74f461', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'General', 'general', 'Community discussions and information', 'slate', 'chatbubbles-outline', 1, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'GENERAL'),
-	('1d379925-70f8-4aee-a09c-a802f2b89afa', '3005b85e-519c-427c-aace-2eb12632d058', 'General', 'general', 'Community discussions and information', 'slate', 'chatbubbles-outline', 1, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'GENERAL'),
-	('55b9c3ce-fcb3-42eb-a8e7-d0fe4f37766e', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'General', 'general', 'Community discussions and information', 'slate', 'chatbubbles-outline', 1, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'GENERAL'),
-	('f139f88d-83eb-4c01-8cb1-fa77caad25f6', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'General', 'general', 'Community discussions and information', 'slate', 'chatbubbles-outline', 1, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'GENERAL'),
-	('62dcc46a-93ef-4851-bcf6-58cf4ef8da4c', '63aed3f1-8709-4932-a65c-de98290b6a73', 'General', 'general', 'Community discussions and information', 'slate', 'chatbubbles-outline', 1, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'GENERAL'),
-	('125cfb48-21c5-42b7-85a5-4e8b81e16e01', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'General', 'general', 'Community discussions and information', 'slate', 'chatbubbles-outline', 1, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'GENERAL'),
-	('a6488bca-23d0-4dd4-8c5e-3c0f6edc2b7e', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'General', 'general', 'Community discussions and information', 'slate', 'chatbubbles-outline', 1, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'GENERAL'),
-	('6eb4409f-3615-47cf-986f-2aca93b724e9', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'Questions', 'questions', 'Asking questions and requesting information', 'blue', 'help-circle-outline', 2, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'QUESTIONS'),
-	('9bf5925b-edac-411e-8262-de1b5965773a', '3005b85e-519c-427c-aace-2eb12632d058', 'Questions', 'questions', 'Asking questions and requesting information', 'blue', 'help-circle-outline', 2, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'QUESTIONS'),
-	('e2b120f7-9ac5-42ff-abdc-41bcf002c50c', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Questions', 'questions', 'Asking questions and requesting information', 'blue', 'help-circle-outline', 2, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'QUESTIONS'),
-	('b2c77cc9-58bc-4be7-9392-090df1a169d8', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'Questions', 'questions', 'Asking questions and requesting information', 'blue', 'help-circle-outline', 2, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'QUESTIONS'),
-	('971ca4c9-ae96-4777-8da0-22fb8a5929a0', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Questions', 'questions', 'Asking questions and requesting information', 'blue', 'help-circle-outline', 2, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'QUESTIONS'),
-	('174a83b8-4b99-4eea-8c11-718b27c9a186', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'Questions', 'questions', 'Asking questions and requesting information', 'blue', 'help-circle-outline', 2, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'QUESTIONS'),
-	('1e101726-021e-422f-9575-087aa3d1ff8f', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'Questions', 'questions', 'Asking questions and requesting information', 'blue', 'help-circle-outline', 2, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'QUESTIONS'),
-	('c88c15b1-cd9f-48e2-a9e6-23b1c029e956', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'Help', 'help', 'Requesting assistance or support from the community', 'teal', 'hand-left-outline', 3, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'HELP'),
-	('79890808-a99c-454c-ae70-c44c070588e1', '3005b85e-519c-427c-aace-2eb12632d058', 'Help', 'help', 'Requesting assistance or support from the community', 'teal', 'hand-left-outline', 3, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'HELP'),
-	('3900cfbc-4f89-43a8-ad98-35920360cc12', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Help', 'help', 'Requesting assistance or support from the community', 'teal', 'hand-left-outline', 3, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'HELP'),
-	('ca68c709-5f0e-4ba6-9950-676f3c9adcc9', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'Help', 'help', 'Requesting assistance or support from the community', 'teal', 'hand-left-outline', 3, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'HELP'),
-	('c17c966b-1f65-4bcf-8cda-71100c28d3a7', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Help', 'help', 'Requesting assistance or support from the community', 'teal', 'hand-left-outline', 3, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'HELP'),
-	('59da6459-e6d1-43e5-bce2-037df172c01d', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'Help', 'help', 'Requesting assistance or support from the community', 'teal', 'hand-left-outline', 3, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'HELP'),
-	('c473a97f-d877-4690-b86e-503f26306b14', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'Help', 'help', 'Requesting assistance or support from the community', 'teal', 'hand-left-outline', 3, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'HELP'),
-	('8a753eca-06fe-4b0f-8f1b-1354f1e38007', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'Poll', 'poll', 'Community polls and votes', 'amber', 'stats-chart-outline', 4, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'POLL'),
-	('465226fb-4704-40f9-85d1-d408c34c609e', '3005b85e-519c-427c-aace-2eb12632d058', 'Poll', 'poll', 'Community polls and votes', 'amber', 'stats-chart-outline', 4, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'POLL'),
-	('2e9e491d-4b04-47ad-8144-b1b3055a7f47', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Poll', 'poll', 'Community polls and votes', 'amber', 'stats-chart-outline', 4, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'POLL'),
-	('611540f6-d787-4d20-a1a6-a8c19bb90669', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'Poll', 'poll', 'Community polls and votes', 'amber', 'stats-chart-outline', 4, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'POLL'),
-	('3e1eb2c9-6ef2-4647-9f3d-0b6dd2ae2235', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Poll', 'poll', 'Community polls and votes', 'amber', 'stats-chart-outline', 4, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'POLL'),
-	('005ae9cc-2ef6-4dec-b344-842ab5dd79b4', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'Poll', 'poll', 'Community polls and votes', 'amber', 'stats-chart-outline', 4, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'POLL'),
-	('546ede4b-6b8c-46f0-a7fc-f6dffdadf458', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'Poll', 'poll', 'Community polls and votes', 'amber', 'stats-chart-outline', 4, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'POLL'),
-	('dceef600-b315-48f7-bf30-cc0bd432da46', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'Jobs', 'job', 'Employment opportunities and job-related information', 'indigo', 'briefcase-outline', 5, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'JOB'),
-	('40d72d14-c7c1-41bf-8516-d34a9d596217', '3005b85e-519c-427c-aace-2eb12632d058', 'Jobs', 'job', 'Employment opportunities and job-related information', 'indigo', 'briefcase-outline', 5, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'JOB'),
-	('872a9e1a-b6fe-4dac-a32d-53dd799196c4', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Jobs', 'job', 'Employment opportunities and job-related information', 'indigo', 'briefcase-outline', 5, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'JOB'),
-	('72cfbef9-7ef9-4565-b228-9f709a01ad15', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'Jobs', 'job', 'Employment opportunities and job-related information', 'indigo', 'briefcase-outline', 5, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'JOB'),
-	('217f3fe0-d9ae-4bd2-9d58-b03d0d73e11a', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Jobs', 'job', 'Employment opportunities and job-related information', 'indigo', 'briefcase-outline', 5, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'JOB'),
-	('811684d4-94f5-4808-874b-eda9cebed4d4', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'Jobs', 'job', 'Employment opportunities and job-related information', 'indigo', 'briefcase-outline', 5, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'JOB'),
-	('97886e20-a80f-4b6f-8d7c-1c7944689992', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'Jobs', 'job', 'Employment opportunities and job-related information', 'indigo', 'briefcase-outline', 5, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'JOB'),
-	('41dc9dc4-8239-4d48-b210-ed4411a1c1c1', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'Property', 'property', 'Accommodation and property information', 'violet', 'home-outline', 6, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'PROPERTY'),
-	('a75822c1-9373-4894-ab54-cc913ef94e92', '3005b85e-519c-427c-aace-2eb12632d058', 'Property', 'property', 'Accommodation and property information', 'violet', 'home-outline', 6, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'PROPERTY'),
-	('c94c5f66-4e4e-4578-8653-4e389a008b2b', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Property', 'property', 'Accommodation and property information', 'violet', 'home-outline', 6, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'PROPERTY'),
-	('1c473f18-0860-400a-823b-36c26eb9cb95', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'Property', 'property', 'Accommodation and property information', 'violet', 'home-outline', 6, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'PROPERTY'),
-	('ee4d3d22-4d9a-4f91-9c97-f9396dfa42b9', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Property', 'property', 'Accommodation and property information', 'violet', 'home-outline', 6, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'PROPERTY'),
-	('c2adf612-b663-43c4-9842-fb891bbc1944', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'Property', 'property', 'Accommodation and property information', 'violet', 'home-outline', 6, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'PROPERTY'),
-	('8c0eb102-1266-4760-8059-d9ba956042ee', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'Property', 'property', 'Accommodation and property information', 'violet', 'home-outline', 6, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'PROPERTY'),
-	('4935fd60-5178-4b71-acfd-477e35811099', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'Vehicles', 'vehicle', 'Vehicle information and opportunities', 'cyan', 'car-outline', 7, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'VEHICLE'),
-	('4e815380-0c63-4235-94b1-0905b7e6e026', '3005b85e-519c-427c-aace-2eb12632d058', 'Vehicles', 'vehicle', 'Vehicle information and opportunities', 'cyan', 'car-outline', 7, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'VEHICLE'),
-	('cd1c1c08-16e6-41e5-a5a6-e856043afd5d', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Vehicles', 'vehicle', 'Vehicle information and opportunities', 'cyan', 'car-outline', 7, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'VEHICLE'),
-	('9bf0d8e2-22fb-40d0-a16b-0addca905223', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'Vehicles', 'vehicle', 'Vehicle information and opportunities', 'cyan', 'car-outline', 7, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'VEHICLE'),
-	('bb0a5f3f-b733-4525-aca5-8a9ff764795a', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Vehicles', 'vehicle', 'Vehicle information and opportunities', 'cyan', 'car-outline', 7, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'VEHICLE'),
-	('e88c673c-8208-4cd0-a704-175fafcd04ea', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'Vehicles', 'vehicle', 'Vehicle information and opportunities', 'cyan', 'car-outline', 7, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'VEHICLE'),
-	('9a10fbb9-bf19-4640-a442-9bda9378866c', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'Vehicles', 'vehicle', 'Vehicle information and opportunities', 'cyan', 'car-outline', 7, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'VEHICLE'),
-	('c8f925b6-0a00-44dd-b85a-31b5f867bc43', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'Spare Bag', 'spare-bag', 'Travel logistics and baggage assistance', 'orange', 'bag-handle-outline', 8, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'SPARE_BAG'),
-	('c6c02cce-74d2-4c2f-955e-345991bfc2c9', '3005b85e-519c-427c-aace-2eb12632d058', 'Spare Bag', 'spare-bag', 'Travel logistics and baggage assistance', 'orange', 'bag-handle-outline', 8, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'SPARE_BAG'),
-	('a697e1f4-0826-45c7-98f2-4e0c4bfef7e6', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Spare Bag', 'spare-bag', 'Travel logistics and baggage assistance', 'orange', 'bag-handle-outline', 8, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'SPARE_BAG'),
-	('41084110-e597-4f5f-bcf2-f853fcb35fb7', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'Spare Bag', 'spare-bag', 'Travel logistics and baggage assistance', 'orange', 'bag-handle-outline', 8, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'SPARE_BAG'),
-	('84fe6a05-ee2e-4ee7-b3ac-ab274f35f744', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Spare Bag', 'spare-bag', 'Travel logistics and baggage assistance', 'orange', 'bag-handle-outline', 8, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'SPARE_BAG'),
-	('837e5237-95df-401c-bf73-175a3b25b124', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'Spare Bag', 'spare-bag', 'Travel logistics and baggage assistance', 'orange', 'bag-handle-outline', 8, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'SPARE_BAG'),
-	('9d3d76b1-6897-472a-a91d-8d2c2fd97127', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'Spare Bag', 'spare-bag', 'Travel logistics and baggage assistance', 'orange', 'bag-handle-outline', 8, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'SPARE_BAG'),
-	('bd064b63-fddd-47c2-9291-b76acc6b17e9', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'Services', 'service', 'Offering, requesting or recommending services', 'green', 'construct-outline', 9, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'SERVICE'),
-	('2f5d369a-56a4-4096-a582-24773b46133f', '3005b85e-519c-427c-aace-2eb12632d058', 'Services', 'service', 'Offering, requesting or recommending services', 'green', 'construct-outline', 9, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'SERVICE'),
-	('5535ce80-722b-4e6b-827b-70223111f7f0', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'Services', 'service', 'Offering, requesting or recommending services', 'green', 'construct-outline', 9, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'SERVICE'),
-	('03ec7bc4-c909-445c-941a-2ebe4371adbb', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'Services', 'service', 'Offering, requesting or recommending services', 'green', 'construct-outline', 9, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'SERVICE'),
-	('ab7d46cd-3d26-419a-86a7-5c3bb78f6e01', '63aed3f1-8709-4932-a65c-de98290b6a73', 'Services', 'service', 'Offering, requesting or recommending services', 'green', 'construct-outline', 9, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'SERVICE'),
-	('9a11c52c-54a8-4d2c-8e44-bb5e94bf9029', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'Services', 'service', 'Offering, requesting or recommending services', 'green', 'construct-outline', 9, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'SERVICE'),
-	('3397c0a1-bc50-44ff-a76e-5da7c9c2987b', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'Services', 'service', 'Offering, requesting or recommending services', 'green', 'construct-outline', 9, true, NULL, '2026-12-30 17:34:15.317998+00', '2026-12-30 17:34:15.317998+00', 'SERVICE');
+	('7244220f-ee48-474c-951b-1498ad65a62d', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'General', 'general', 'Community discussions and information', 'slate', 'chatbubbles-outline', 1, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'GENERAL'),
+	('a942c041-c174-4e2f-bbac-517f57e0b764', '912cda3d-7ead-40ce-af34-a551956a26d3', 'General', 'general', 'Community discussions and information', 'slate', 'chatbubbles-outline', 1, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'GENERAL'),
+	('81da407f-6179-41d3-b325-808bfd0164dd', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'General', 'general', 'Community discussions and information', 'slate', 'chatbubbles-outline', 1, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'GENERAL'),
+	('66b8c2a4-6142-44c6-8a2a-5c728b97ce57', '159ef7fb-48bc-444b-b429-194b33758a67', 'General', 'general', 'Community discussions and information', 'slate', 'chatbubbles-outline', 1, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'GENERAL'),
+	('90e0b463-dae5-4193-95f3-5a1dc1009649', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'General', 'general', 'Community discussions and information', 'slate', 'chatbubbles-outline', 1, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'GENERAL'),
+	('8a1b3669-dc8c-4ca9-b21c-caa18401e5eb', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'General', 'general', 'Community discussions and information', 'slate', 'chatbubbles-outline', 1, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'GENERAL'),
+	('1845fdbf-d179-4774-9a81-f616b7833dd9', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'General', 'general', 'Community discussions and information', 'slate', 'chatbubbles-outline', 1, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'GENERAL'),
+	('5117874a-a1a2-448a-8844-0772b6a421c9', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'Questions', 'questions', 'Asking questions and requesting information', 'blue', 'help-circle-outline', 2, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'QUESTIONS'),
+	('f3a952f1-a608-4113-8db5-5f35dd69b3b3', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Questions', 'questions', 'Asking questions and requesting information', 'blue', 'help-circle-outline', 2, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'QUESTIONS'),
+	('327660cb-3326-4909-836a-a465a3822cb4', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Questions', 'questions', 'Asking questions and requesting information', 'blue', 'help-circle-outline', 2, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'QUESTIONS'),
+	('d51b6eaf-7319-439c-822b-07f0a77e6668', '159ef7fb-48bc-444b-b429-194b33758a67', 'Questions', 'questions', 'Asking questions and requesting information', 'blue', 'help-circle-outline', 2, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'QUESTIONS'),
+	('cc73eef3-204f-4040-ba46-8ca12d241b78', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Questions', 'questions', 'Asking questions and requesting information', 'blue', 'help-circle-outline', 2, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'QUESTIONS'),
+	('783d9f00-2664-43aa-9ba1-a4477244da42', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'Questions', 'questions', 'Asking questions and requesting information', 'blue', 'help-circle-outline', 2, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'QUESTIONS'),
+	('a36319d0-e52f-49e4-972f-1a9c50a16c9e', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'Questions', 'questions', 'Asking questions and requesting information', 'blue', 'help-circle-outline', 2, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'QUESTIONS'),
+	('64b8b543-45dd-4a09-b61a-4a6e6936336a', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'Help', 'help', 'Requesting assistance or support from the community', 'teal', 'hand-left-outline', 3, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'HELP'),
+	('dacb4d74-ae70-46bd-b394-cf6092d53112', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Help', 'help', 'Requesting assistance or support from the community', 'teal', 'hand-left-outline', 3, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'HELP'),
+	('d1bd19df-23d4-4ab2-98f6-a9d446c3c861', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Help', 'help', 'Requesting assistance or support from the community', 'teal', 'hand-left-outline', 3, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'HELP'),
+	('70d3d53f-add4-40a6-8605-d4a4729e6820', '159ef7fb-48bc-444b-b429-194b33758a67', 'Help', 'help', 'Requesting assistance or support from the community', 'teal', 'hand-left-outline', 3, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'HELP'),
+	('c6977f53-fdef-45e3-9b4f-12cc8e86994b', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Help', 'help', 'Requesting assistance or support from the community', 'teal', 'hand-left-outline', 3, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'HELP'),
+	('38a26b5c-3f05-46f9-967d-9d417b88a938', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'Help', 'help', 'Requesting assistance or support from the community', 'teal', 'hand-left-outline', 3, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'HELP'),
+	('315ceb17-2594-4470-ba73-fae8010b3477', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'Help', 'help', 'Requesting assistance or support from the community', 'teal', 'hand-left-outline', 3, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'HELP'),
+	('48ed31c1-eebe-4c5b-8887-0e9e668d0b75', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'Poll', 'poll', 'Community polls and votes', 'amber', 'stats-chart-outline', 4, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'POLL'),
+	('d045196b-9221-4754-935a-daa5a39c54ca', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Poll', 'poll', 'Community polls and votes', 'amber', 'stats-chart-outline', 4, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'POLL'),
+	('bc64969f-e084-425e-ba90-64567c8938e7', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Poll', 'poll', 'Community polls and votes', 'amber', 'stats-chart-outline', 4, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'POLL'),
+	('8338fe53-927b-43ed-8156-f587b56bc28a', '159ef7fb-48bc-444b-b429-194b33758a67', 'Poll', 'poll', 'Community polls and votes', 'amber', 'stats-chart-outline', 4, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'POLL'),
+	('e7252d5e-15c4-4dde-b2fa-844387e1a962', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Poll', 'poll', 'Community polls and votes', 'amber', 'stats-chart-outline', 4, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'POLL'),
+	('e6689a6d-1266-45c1-9d28-d3505f0c60c5', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'Poll', 'poll', 'Community polls and votes', 'amber', 'stats-chart-outline', 4, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'POLL'),
+	('ce530f77-2e17-4a17-82ab-6598478fed58', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'Poll', 'poll', 'Community polls and votes', 'amber', 'stats-chart-outline', 4, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'POLL'),
+	('576e8644-e0f5-42ef-a9a3-332eeabd996a', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'Jobs', 'job', 'Employment opportunities and job-related information', 'indigo', 'briefcase-outline', 5, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'JOB'),
+	('526948e4-c0f3-4e83-9f90-2b03c67544d2', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Jobs', 'job', 'Employment opportunities and job-related information', 'indigo', 'briefcase-outline', 5, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'JOB'),
+	('b40abcee-75d3-458e-9181-79b62f94a089', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Jobs', 'job', 'Employment opportunities and job-related information', 'indigo', 'briefcase-outline', 5, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'JOB'),
+	('4edaabd6-79a0-47ee-8d3d-f2a28c1e6941', '159ef7fb-48bc-444b-b429-194b33758a67', 'Jobs', 'job', 'Employment opportunities and job-related information', 'indigo', 'briefcase-outline', 5, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'JOB'),
+	('7d996bbe-47b7-4b3a-a621-6805788eae20', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Jobs', 'job', 'Employment opportunities and job-related information', 'indigo', 'briefcase-outline', 5, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'JOB'),
+	('9ef39307-a8bd-4804-8eef-4b4566ebb3b8', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'Jobs', 'job', 'Employment opportunities and job-related information', 'indigo', 'briefcase-outline', 5, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'JOB'),
+	('15d97477-4e99-4b87-b700-8db6468a4a98', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'Jobs', 'job', 'Employment opportunities and job-related information', 'indigo', 'briefcase-outline', 5, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'JOB'),
+	('a647a706-3d9f-4428-8120-6cf4a999ad43', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'Property', 'property', 'Accommodation and property information', 'violet', 'home-outline', 6, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'PROPERTY'),
+	('bf387454-740e-4127-a229-c30d3ef037b0', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Property', 'property', 'Accommodation and property information', 'violet', 'home-outline', 6, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'PROPERTY'),
+	('d267b4f0-878a-4dc6-9b65-d94bacbb6c72', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Property', 'property', 'Accommodation and property information', 'violet', 'home-outline', 6, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'PROPERTY'),
+	('f302df37-2a8a-4112-a6e3-67ce2ff7f520', '159ef7fb-48bc-444b-b429-194b33758a67', 'Property', 'property', 'Accommodation and property information', 'violet', 'home-outline', 6, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'PROPERTY'),
+	('6093a0db-a2be-4648-9eec-1b4f4b74d9c1', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Property', 'property', 'Accommodation and property information', 'violet', 'home-outline', 6, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'PROPERTY'),
+	('3b4d5d5c-87ea-484b-9d31-5a99c8b62668', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'Property', 'property', 'Accommodation and property information', 'violet', 'home-outline', 6, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'PROPERTY'),
+	('0162adbd-a655-4b0b-ba32-3b767d07b32e', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'Property', 'property', 'Accommodation and property information', 'violet', 'home-outline', 6, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'PROPERTY'),
+	('ba5081a9-fcd4-4088-9843-23498b9bb5ae', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'Vehicles', 'vehicle', 'Vehicle information and opportunities', 'cyan', 'car-outline', 7, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'VEHICLE'),
+	('bf9bf33a-5d4c-49be-957e-712c440f21a1', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Vehicles', 'vehicle', 'Vehicle information and opportunities', 'cyan', 'car-outline', 7, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'VEHICLE'),
+	('220ea5da-2d10-4527-958a-6419cc09264e', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Vehicles', 'vehicle', 'Vehicle information and opportunities', 'cyan', 'car-outline', 7, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'VEHICLE'),
+	('c44ba7e3-c450-4e5b-ae60-d47e4659bb35', '159ef7fb-48bc-444b-b429-194b33758a67', 'Vehicles', 'vehicle', 'Vehicle information and opportunities', 'cyan', 'car-outline', 7, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'VEHICLE'),
+	('6a1f3781-e17b-4019-9a48-84f1d2b08571', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Vehicles', 'vehicle', 'Vehicle information and opportunities', 'cyan', 'car-outline', 7, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'VEHICLE'),
+	('c8fd0420-8a98-4073-bbac-1c6d4b842740', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'Vehicles', 'vehicle', 'Vehicle information and opportunities', 'cyan', 'car-outline', 7, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'VEHICLE'),
+	('99c5f9f3-4d52-4b59-9a71-9006cc3b9b0b', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'Vehicles', 'vehicle', 'Vehicle information and opportunities', 'cyan', 'car-outline', 7, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'VEHICLE'),
+	('8c7cca06-055e-47ba-aeac-65a9ffd16f56', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'Spare Bag', 'spare-bag', 'Travel logistics and baggage assistance', 'orange', 'bag-handle-outline', 8, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'SPARE_BAG'),
+	('fc3a72ee-f979-4b63-9ef7-0b2e78950f74', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Spare Bag', 'spare-bag', 'Travel logistics and baggage assistance', 'orange', 'bag-handle-outline', 8, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'SPARE_BAG'),
+	('fa457d5f-a25c-4cf1-b393-787c18183f38', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Spare Bag', 'spare-bag', 'Travel logistics and baggage assistance', 'orange', 'bag-handle-outline', 8, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'SPARE_BAG'),
+	('03f105fb-1dea-4e25-b93d-ca09d4acef44', '159ef7fb-48bc-444b-b429-194b33758a67', 'Spare Bag', 'spare-bag', 'Travel logistics and baggage assistance', 'orange', 'bag-handle-outline', 8, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'SPARE_BAG'),
+	('83a8f55b-dbf1-4dfd-8563-7fef6f72f8aa', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Spare Bag', 'spare-bag', 'Travel logistics and baggage assistance', 'orange', 'bag-handle-outline', 8, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'SPARE_BAG'),
+	('1c037feb-b3f1-40f7-8cf3-13ee452e0204', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'Spare Bag', 'spare-bag', 'Travel logistics and baggage assistance', 'orange', 'bag-handle-outline', 8, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'SPARE_BAG'),
+	('906bd53f-db4f-41ee-92c9-d411a421ab4f', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'Spare Bag', 'spare-bag', 'Travel logistics and baggage assistance', 'orange', 'bag-handle-outline', 8, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'SPARE_BAG'),
+	('d984de69-5836-42a2-82fa-c11349ecc52a', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'Services', 'service', 'Offering, requesting or recommending services', 'green', 'construct-outline', 9, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'SERVICE'),
+	('8506c824-eb66-400d-938d-361b1e9afaed', '912cda3d-7ead-40ce-af34-a551956a26d3', 'Services', 'service', 'Offering, requesting or recommending services', 'green', 'construct-outline', 9, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'SERVICE'),
+	('549f7acc-af86-4fcf-abc4-2876e80cbb90', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'Services', 'service', 'Offering, requesting or recommending services', 'green', 'construct-outline', 9, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'SERVICE'),
+	('d1b36888-5e83-4831-a9f4-09f21ffbfe9f', '159ef7fb-48bc-444b-b429-194b33758a67', 'Services', 'service', 'Offering, requesting or recommending services', 'green', 'construct-outline', 9, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'SERVICE'),
+	('1a95d7e9-e286-4ebd-8377-f45e0410e03b', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'Services', 'service', 'Offering, requesting or recommending services', 'green', 'construct-outline', 9, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'SERVICE'),
+	('dab0693e-d8bf-49fe-ba02-c2fbf029f5aa', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'Services', 'service', 'Offering, requesting or recommending services', 'green', 'construct-outline', 9, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'SERVICE'),
+	('6631ac5f-1925-478e-840c-79f403e7ff4e', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'Services', 'service', 'Offering, requesting or recommending services', 'green', 'construct-outline', 9, true, NULL, '2026-12-30 20:17:52.560287+00', '2026-12-30 20:17:52.560287+00', 'SERVICE');
 
 
 --
@@ -14287,69 +14409,69 @@ INSERT INTO public.country_categories VALUES
 --
 
 INSERT INTO public.country_category_modules VALUES
-	('2212ab49-a739-40dc-9348-c019aa74f461', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('1d379925-70f8-4aee-a09c-a802f2b89afa', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('55b9c3ce-fcb3-42eb-a8e7-d0fe4f37766e', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('f139f88d-83eb-4c01-8cb1-fa77caad25f6', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('62dcc46a-93ef-4851-bcf6-58cf4ef8da4c', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('125cfb48-21c5-42b7-85a5-4e8b81e16e01', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('a6488bca-23d0-4dd4-8c5e-3c0f6edc2b7e', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('6eb4409f-3615-47cf-986f-2aca93b724e9', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('9bf5925b-edac-411e-8262-de1b5965773a', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('e2b120f7-9ac5-42ff-abdc-41bcf002c50c', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('b2c77cc9-58bc-4be7-9392-090df1a169d8', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('971ca4c9-ae96-4777-8da0-22fb8a5929a0', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('174a83b8-4b99-4eea-8c11-718b27c9a186', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('1e101726-021e-422f-9575-087aa3d1ff8f', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('c88c15b1-cd9f-48e2-a9e6-23b1c029e956', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('79890808-a99c-454c-ae70-c44c070588e1', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('3900cfbc-4f89-43a8-ad98-35920360cc12', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('ca68c709-5f0e-4ba6-9950-676f3c9adcc9', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('c17c966b-1f65-4bcf-8cda-71100c28d3a7', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('59da6459-e6d1-43e5-bce2-037df172c01d', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('c473a97f-d877-4690-b86e-503f26306b14', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('8a753eca-06fe-4b0f-8f1b-1354f1e38007', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('465226fb-4704-40f9-85d1-d408c34c609e', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('2e9e491d-4b04-47ad-8144-b1b3055a7f47', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('611540f6-d787-4d20-a1a6-a8c19bb90669', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('3e1eb2c9-6ef2-4647-9f3d-0b6dd2ae2235', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('005ae9cc-2ef6-4dec-b344-842ab5dd79b4', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('546ede4b-6b8c-46f0-a7fc-f6dffdadf458', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('dceef600-b315-48f7-bf30-cc0bd432da46', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('40d72d14-c7c1-41bf-8516-d34a9d596217', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('872a9e1a-b6fe-4dac-a32d-53dd799196c4', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('72cfbef9-7ef9-4565-b228-9f709a01ad15', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('217f3fe0-d9ae-4bd2-9d58-b03d0d73e11a', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('811684d4-94f5-4808-874b-eda9cebed4d4', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('97886e20-a80f-4b6f-8d7c-1c7944689992', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('41dc9dc4-8239-4d48-b210-ed4411a1c1c1', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('a75822c1-9373-4894-ab54-cc913ef94e92', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('c94c5f66-4e4e-4578-8653-4e389a008b2b', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('1c473f18-0860-400a-823b-36c26eb9cb95', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('ee4d3d22-4d9a-4f91-9c97-f9396dfa42b9', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('c2adf612-b663-43c4-9842-fb891bbc1944', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('8c0eb102-1266-4760-8059-d9ba956042ee', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('4935fd60-5178-4b71-acfd-477e35811099', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('4e815380-0c63-4235-94b1-0905b7e6e026', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('cd1c1c08-16e6-41e5-a5a6-e856043afd5d', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('9bf0d8e2-22fb-40d0-a16b-0addca905223', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('bb0a5f3f-b733-4525-aca5-8a9ff764795a', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('e88c673c-8208-4cd0-a704-175fafcd04ea', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('9a10fbb9-bf19-4640-a442-9bda9378866c', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('c8f925b6-0a00-44dd-b85a-31b5f867bc43', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('c6c02cce-74d2-4c2f-955e-345991bfc2c9', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('a697e1f4-0826-45c7-98f2-4e0c4bfef7e6', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('41084110-e597-4f5f-bcf2-f853fcb35fb7', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('84fe6a05-ee2e-4ee7-b3ac-ab274f35f744', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('837e5237-95df-401c-bf73-175a3b25b124', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('9d3d76b1-6897-472a-a91d-8d2c2fd97127', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('bd064b63-fddd-47c2-9291-b76acc6b17e9', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('2f5d369a-56a4-4096-a582-24773b46133f', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('5535ce80-722b-4e6b-827b-70223111f7f0', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('03ec7bc4-c909-445c-941a-2ebe4371adbb', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('ab7d46cd-3d26-419a-86a7-5c3bb78f6e01', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('9a11c52c-54a8-4d2c-8e44-bb5e94bf9029', 'FEED', '2026-12-30 17:34:15.317998+00'),
-	('3397c0a1-bc50-44ff-a76e-5da7c9c2987b', 'FEED', '2026-12-30 17:34:15.317998+00');
+	('7244220f-ee48-474c-951b-1498ad65a62d', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('a942c041-c174-4e2f-bbac-517f57e0b764', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('81da407f-6179-41d3-b325-808bfd0164dd', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('66b8c2a4-6142-44c6-8a2a-5c728b97ce57', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('90e0b463-dae5-4193-95f3-5a1dc1009649', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('8a1b3669-dc8c-4ca9-b21c-caa18401e5eb', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('1845fdbf-d179-4774-9a81-f616b7833dd9', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('5117874a-a1a2-448a-8844-0772b6a421c9', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('f3a952f1-a608-4113-8db5-5f35dd69b3b3', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('327660cb-3326-4909-836a-a465a3822cb4', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('d51b6eaf-7319-439c-822b-07f0a77e6668', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('cc73eef3-204f-4040-ba46-8ca12d241b78', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('783d9f00-2664-43aa-9ba1-a4477244da42', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('a36319d0-e52f-49e4-972f-1a9c50a16c9e', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('64b8b543-45dd-4a09-b61a-4a6e6936336a', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('dacb4d74-ae70-46bd-b394-cf6092d53112', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('d1bd19df-23d4-4ab2-98f6-a9d446c3c861', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('70d3d53f-add4-40a6-8605-d4a4729e6820', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('c6977f53-fdef-45e3-9b4f-12cc8e86994b', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('38a26b5c-3f05-46f9-967d-9d417b88a938', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('315ceb17-2594-4470-ba73-fae8010b3477', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('48ed31c1-eebe-4c5b-8887-0e9e668d0b75', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('d045196b-9221-4754-935a-daa5a39c54ca', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('bc64969f-e084-425e-ba90-64567c8938e7', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('8338fe53-927b-43ed-8156-f587b56bc28a', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('e7252d5e-15c4-4dde-b2fa-844387e1a962', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('e6689a6d-1266-45c1-9d28-d3505f0c60c5', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('ce530f77-2e17-4a17-82ab-6598478fed58', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('576e8644-e0f5-42ef-a9a3-332eeabd996a', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('526948e4-c0f3-4e83-9f90-2b03c67544d2', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('b40abcee-75d3-458e-9181-79b62f94a089', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('4edaabd6-79a0-47ee-8d3d-f2a28c1e6941', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('7d996bbe-47b7-4b3a-a621-6805788eae20', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('9ef39307-a8bd-4804-8eef-4b4566ebb3b8', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('15d97477-4e99-4b87-b700-8db6468a4a98', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('a647a706-3d9f-4428-8120-6cf4a999ad43', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('bf387454-740e-4127-a229-c30d3ef037b0', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('d267b4f0-878a-4dc6-9b65-d94bacbb6c72', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('f302df37-2a8a-4112-a6e3-67ce2ff7f520', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('6093a0db-a2be-4648-9eec-1b4f4b74d9c1', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('3b4d5d5c-87ea-484b-9d31-5a99c8b62668', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('0162adbd-a655-4b0b-ba32-3b767d07b32e', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('ba5081a9-fcd4-4088-9843-23498b9bb5ae', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('bf9bf33a-5d4c-49be-957e-712c440f21a1', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('220ea5da-2d10-4527-958a-6419cc09264e', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('c44ba7e3-c450-4e5b-ae60-d47e4659bb35', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('6a1f3781-e17b-4019-9a48-84f1d2b08571', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('c8fd0420-8a98-4073-bbac-1c6d4b842740', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('99c5f9f3-4d52-4b59-9a71-9006cc3b9b0b', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('8c7cca06-055e-47ba-aeac-65a9ffd16f56', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('fc3a72ee-f979-4b63-9ef7-0b2e78950f74', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('fa457d5f-a25c-4cf1-b393-787c18183f38', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('03f105fb-1dea-4e25-b93d-ca09d4acef44', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('83a8f55b-dbf1-4dfd-8563-7fef6f72f8aa', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('1c037feb-b3f1-40f7-8cf3-13ee452e0204', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('906bd53f-db4f-41ee-92c9-d411a421ab4f', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('d984de69-5836-42a2-82fa-c11349ecc52a', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('8506c824-eb66-400d-938d-361b1e9afaed', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('549f7acc-af86-4fcf-abc4-2876e80cbb90', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('d1b36888-5e83-4831-a9f4-09f21ffbfe9f', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('1a95d7e9-e286-4ebd-8377-f45e0410e03b', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('dab0693e-d8bf-49fe-ba02-c2fbf029f5aa', 'FEED', '2026-12-30 20:17:52.560287+00'),
+	('6631ac5f-1925-478e-840c-79f403e7ff4e', 'FEED', '2026-12-30 20:17:52.560287+00');
 
 
 --
@@ -14375,47 +14497,47 @@ INSERT INTO public.country_category_modules VALUES
 --
 
 INSERT INTO public.currencies VALUES
-	('GBP', 'Pound sterling', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('USD', 'US dollar', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('EUR', 'Euro', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('CAD', 'Canadian dollar', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('AUD', 'Australian dollar', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('CHF', 'Swiss franc', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('SEK', 'Swedish krona', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('NOK', 'Norwegian krone', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('DKK', 'Danish krone', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('PLN', 'Polish zloty', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('CZK', 'Czech koruna', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('HUF', 'Hungarian forint', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('RON', 'Romanian leu', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('AED', 'UAE dirham', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('SAR', 'Saudi riyal', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('QAR', 'Qatari riyal', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('KWD', 'Kuwaiti dinar', 3, true, '2026-12-30 17:34:14.805491+00'),
-	('BHD', 'Bahraini dinar', 3, true, '2026-12-30 17:34:14.805491+00'),
-	('OMR', 'Omani rial', 3, true, '2026-12-30 17:34:14.805491+00'),
-	('ILS', 'Israeli new shekel', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('TRY', 'Turkish lira', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('INR', 'Indian rupee', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('JPY', 'Japanese yen', 0, true, '2026-12-30 17:34:14.805491+00'),
-	('CNY', 'Chinese yuan', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('ETB', 'Ethiopian birr', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('KES', 'Kenyan shilling', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('NGN', 'Nigerian naira', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('GHS', 'Ghanaian cedi', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('UGX', 'Ugandan shilling', 0, true, '2026-12-30 17:34:14.805491+00'),
-	('TZS', 'Tanzanian shilling', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('RWF', 'Rwandan franc', 0, true, '2026-12-30 17:34:14.805491+00'),
-	('ZAR', 'South African rand', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('XOF', 'West African CFA franc', 0, true, '2026-12-30 17:34:14.805491+00'),
-	('XAF', 'Central African CFA franc', 0, true, '2026-12-30 17:34:14.805491+00'),
-	('EGP', 'Egyptian pound', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('MAD', 'Moroccan dirham', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('SOS', 'Somali shilling', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('ERN', 'Eritrean nakfa', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('SDG', 'Sudanese pound', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('MXN', 'Mexican peso', 2, true, '2026-12-30 17:34:14.805491+00'),
-	('BRL', 'Brazilian real', 2, true, '2026-12-30 17:34:14.805491+00');
+	('GBP', 'Pound sterling', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('USD', 'US dollar', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('EUR', 'Euro', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('CAD', 'Canadian dollar', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('AUD', 'Australian dollar', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('CHF', 'Swiss franc', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('SEK', 'Swedish krona', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('NOK', 'Norwegian krone', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('DKK', 'Danish krone', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('PLN', 'Polish zloty', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('CZK', 'Czech koruna', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('HUF', 'Hungarian forint', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('RON', 'Romanian leu', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('AED', 'UAE dirham', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('SAR', 'Saudi riyal', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('QAR', 'Qatari riyal', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('KWD', 'Kuwaiti dinar', 3, true, '2026-12-30 20:17:52.103328+00'),
+	('BHD', 'Bahraini dinar', 3, true, '2026-12-30 20:17:52.103328+00'),
+	('OMR', 'Omani rial', 3, true, '2026-12-30 20:17:52.103328+00'),
+	('ILS', 'Israeli new shekel', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('TRY', 'Turkish lira', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('INR', 'Indian rupee', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('JPY', 'Japanese yen', 0, true, '2026-12-30 20:17:52.103328+00'),
+	('CNY', 'Chinese yuan', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('ETB', 'Ethiopian birr', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('KES', 'Kenyan shilling', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('NGN', 'Nigerian naira', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('GHS', 'Ghanaian cedi', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('UGX', 'Ugandan shilling', 0, true, '2026-12-30 20:17:52.103328+00'),
+	('TZS', 'Tanzanian shilling', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('RWF', 'Rwandan franc', 0, true, '2026-12-30 20:17:52.103328+00'),
+	('ZAR', 'South African rand', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('XOF', 'West African CFA franc', 0, true, '2026-12-30 20:17:52.103328+00'),
+	('XAF', 'Central African CFA franc', 0, true, '2026-12-30 20:17:52.103328+00'),
+	('EGP', 'Egyptian pound', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('MAD', 'Moroccan dirham', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('SOS', 'Somali shilling', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('ERN', 'Eritrean nakfa', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('SDG', 'Sudanese pound', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('MXN', 'Mexican peso', 2, true, '2026-12-30 20:17:52.103328+00'),
+	('BRL', 'Brazilian real', 2, true, '2026-12-30 20:17:52.103328+00');
 
 
 --
@@ -14471,14 +14593,14 @@ INSERT INTO public.currencies VALUES
 --
 
 INSERT INTO public.event_categories VALUES
-	('e6304537-0c9d-4cbb-9405-013267785dca', NULL, 'WORKSHOP', 'Workshop', NULL, 10, true),
-	('13ee8c80-c9b9-465b-8aba-329c1ed70148', NULL, 'CULTURAL', 'Cultural event', NULL, 20, true),
-	('582e1000-a05a-4e08-95aa-4ba23a08f911', NULL, 'SOCIAL_GATHERING', 'Social gathering', NULL, 30, true),
-	('3fd3c35e-a6ab-4d1c-aa86-0cf473132ae2', NULL, 'NETWORKING', 'Networking', NULL, 40, true),
-	('43392768-e042-49dd-9876-c1bbe75a51c4', NULL, 'EDUCATION', 'Education', NULL, 50, true),
-	('ae49939e-ae79-4187-bf29-7578401470f6', NULL, 'FAMILY', 'Family', NULL, 60, true),
-	('275c4020-044b-467f-97f5-b670eb2ab5e1', NULL, 'SPORTS', 'Sports', NULL, 70, true),
-	('7fdda528-5133-4129-a0b0-a0fe73b976b4', NULL, 'OTHER', 'Other', NULL, 90, true);
+	('8f07d286-a3e2-436d-8bc6-3129caa27f35', NULL, 'WORKSHOP', 'Workshop', NULL, 10, true),
+	('7b78d104-895e-41b2-b44c-c44fff821359', NULL, 'CULTURAL', 'Cultural event', NULL, 20, true),
+	('4904a2c8-1cbc-4b18-b713-24b1ce8d91d0', NULL, 'SOCIAL_GATHERING', 'Social gathering', NULL, 30, true),
+	('b49b598d-6629-41d1-a9ce-88730cfedd71', NULL, 'NETWORKING', 'Networking', NULL, 40, true),
+	('e70e2256-9752-41c2-bef9-8af5c2d55ffd', NULL, 'EDUCATION', 'Education', NULL, 50, true),
+	('c0a0480e-553e-4749-933e-ed753101b846', NULL, 'FAMILY', 'Family', NULL, 60, true),
+	('f0ac8003-8984-4176-9930-9bcf751caf45', NULL, 'SPORTS', 'Sports', NULL, 70, true),
+	('0ec05c0a-85a1-4ed0-9c0e-cdacfb3aa9b2', NULL, 'OTHER', 'Other', NULL, 90, true);
 
 
 --
@@ -14546,11 +14668,11 @@ INSERT INTO public.event_categories VALUES
 --
 
 INSERT INTO public.feature_access_rules VALUES
-	('29a9c60c-102d-4bd3-8ecb-3d4d928923d7', 'EXTENDED_MATCHMAKING_LIKE', 'FREE', NULL, NULL, NULL, true, NULL, NULL, '{"unconfiguredFree": true}', NULL, '2026-12-30 17:34:10.112789+00', '2026-12-30 17:34:10.112789+00'),
-	('a18b1176-741a-4d18-98a2-e253e99f713f', 'VIEW_SAME_ORIGIN_COMMUNITY_CONTENT', 'FREE', NULL, NULL, NULL, true, NULL, NULL, '{"unconfiguredFree": true}', NULL, '2026-12-30 17:34:14.194975+00', '2026-12-30 17:34:14.194975+00'),
-	('55d943cc-7aa8-440c-b1e9-3911523c29c1', 'EXTENDED_FEED_POST_PUBLISH', 'PREMIUM', NULL, NULL, NULL, true, NULL, NULL, '{}', NULL, '2026-12-30 17:34:10.112789+00', '2026-12-30 17:34:15.402616+00'),
-	('de9283c7-b829-4ee1-a4e7-05ada30633d1', 'EXTENDED_REEL_PUBLISH', 'PREMIUM', NULL, NULL, NULL, true, NULL, NULL, '{}', NULL, '2026-12-30 17:34:10.112789+00', '2026-12-30 17:34:15.402616+00'),
-	('d4fc04c8-d1e0-42f2-82ca-deb0d2163191', 'EXTENDED_COMMUNITY_HELP_REQUEST_PUBLISH', 'PREMIUM', NULL, NULL, NULL, true, NULL, NULL, '{}', NULL, '2026-12-30 17:34:10.112789+00', '2026-12-30 17:34:15.402616+00');
+	('0c2273f9-1c88-4344-8241-7dca881a239a', 'EXTENDED_MATCHMAKING_LIKE', 'FREE', NULL, NULL, NULL, true, NULL, NULL, '{"unconfiguredFree": true}', NULL, '2026-12-30 20:17:51.141131+00', '2026-12-30 20:17:51.141131+00'),
+	('f05de3f0-a91b-407a-9135-fedd3488ccf9', 'VIEW_SAME_ORIGIN_COMMUNITY_CONTENT', 'FREE', NULL, NULL, NULL, true, NULL, NULL, '{"unconfiguredFree": true}', NULL, '2026-12-30 20:17:51.81937+00', '2026-12-30 20:17:51.81937+00'),
+	('c87ca4be-cba7-4f9f-ab69-fbf28229098d', 'EXTENDED_FEED_POST_PUBLISH', 'PREMIUM', NULL, NULL, NULL, true, NULL, NULL, '{}', NULL, '2026-12-30 20:17:51.141131+00', '2026-12-30 20:17:52.598443+00'),
+	('969d3405-f6e2-4409-a337-c6a111597721', 'EXTENDED_REEL_PUBLISH', 'PREMIUM', NULL, NULL, NULL, true, NULL, NULL, '{}', NULL, '2026-12-30 20:17:51.141131+00', '2026-12-30 20:17:52.598443+00'),
+	('7cfc259b-0f5e-44eb-84db-4753440076ca', 'EXTENDED_COMMUNITY_HELP_REQUEST_PUBLISH', 'PREMIUM', NULL, NULL, NULL, true, NULL, NULL, '{}', NULL, '2026-12-30 20:17:51.141131+00', '2026-12-30 20:17:52.598443+00');
 
 
 --
@@ -14582,21 +14704,21 @@ INSERT INTO public.feature_access_rules VALUES
 --
 
 INSERT INTO public.featured_placement_rules VALUES
-	('FEED_POST', 'MAIN_FEED', true, '{}', '2026-12-30 17:34:01.298374+00'),
-	('EVENT', 'MAIN_FEED', true, '{}', '2026-12-30 17:34:01.298374+00'),
-	('EVENT', 'EVENTS', true, '{}', '2026-12-30 17:34:01.298374+00'),
-	('JOB', 'MAIN_FEED', true, '{}', '2026-12-30 17:34:01.298374+00'),
-	('JOB', 'JOBS', true, '{}', '2026-12-30 17:34:01.298374+00'),
-	('PROPERTY', 'MAIN_FEED', true, '{}', '2026-12-30 17:34:01.298374+00'),
-	('PROPERTY', 'PROPERTY_LISTINGS', true, '{}', '2026-12-30 17:34:01.298374+00'),
-	('VEHICLE', 'MAIN_FEED', true, '{}', '2026-12-30 17:34:01.298374+00'),
-	('VEHICLE', 'VEHICLE_LISTINGS', true, '{}', '2026-12-30 17:34:01.298374+00'),
-	('BUSINESS', 'MAIN_FEED', true, '{}', '2026-12-30 17:34:01.298374+00'),
-	('BUSINESS', 'BUSINESS_DIRECTORY', true, '{}', '2026-12-30 17:34:01.298374+00'),
-	('SPARE_BAG_LISTING', 'MAIN_FEED', true, '{}', '2026-12-30 17:34:01.298374+00'),
-	('SPARE_BAG_LISTING', 'SPARE_BAG', true, '{}', '2026-12-30 17:34:01.298374+00'),
-	('SERVICE', 'MAIN_FEED', true, '{}', '2026-12-30 17:34:14.180179+00'),
-	('SERVICE', 'SERVICE_MARKETPLACE', true, '{}', '2026-12-30 17:34:14.180179+00');
+	('FEED_POST', 'MAIN_FEED', true, '{}', '2026-12-30 20:17:49.330062+00'),
+	('EVENT', 'MAIN_FEED', true, '{}', '2026-12-30 20:17:49.330062+00'),
+	('EVENT', 'EVENTS', true, '{}', '2026-12-30 20:17:49.330062+00'),
+	('JOB', 'MAIN_FEED', true, '{}', '2026-12-30 20:17:49.330062+00'),
+	('JOB', 'JOBS', true, '{}', '2026-12-30 20:17:49.330062+00'),
+	('PROPERTY', 'MAIN_FEED', true, '{}', '2026-12-30 20:17:49.330062+00'),
+	('PROPERTY', 'PROPERTY_LISTINGS', true, '{}', '2026-12-30 20:17:49.330062+00'),
+	('VEHICLE', 'MAIN_FEED', true, '{}', '2026-12-30 20:17:49.330062+00'),
+	('VEHICLE', 'VEHICLE_LISTINGS', true, '{}', '2026-12-30 20:17:49.330062+00'),
+	('BUSINESS', 'MAIN_FEED', true, '{}', '2026-12-30 20:17:49.330062+00'),
+	('BUSINESS', 'BUSINESS_DIRECTORY', true, '{}', '2026-12-30 20:17:49.330062+00'),
+	('SPARE_BAG_LISTING', 'MAIN_FEED', true, '{}', '2026-12-30 20:17:49.330062+00'),
+	('SPARE_BAG_LISTING', 'SPARE_BAG', true, '{}', '2026-12-30 20:17:49.330062+00'),
+	('SERVICE', 'MAIN_FEED', true, '{}', '2026-12-30 20:17:51.812084+00'),
+	('SERVICE', 'SERVICE_MARKETPLACE', true, '{}', '2026-12-30 20:17:51.812084+00');
 
 
 --
@@ -14730,32 +14852,32 @@ INSERT INTO public.featured_placement_rules VALUES
 --
 
 INSERT INTO public.job_categories VALUES
-	('4324ceef-854f-4155-838b-a82518efd0d9', NULL, NULL, 'WAREHOUSING_LOGISTICS', 'INDUSTRY', 'Warehousing and logistics', NULL, 10, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('d8a544ff-260c-4195-bdda-cad35ffec35f', NULL, NULL, 'CONSTRUCTION', 'INDUSTRY', 'Construction', NULL, 20, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('4440a1cd-6fa0-44aa-9f5e-27b6b29e2418', NULL, NULL, 'HEALTHCARE', 'INDUSTRY', 'Healthcare', NULL, 30, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('6817f6a9-cd80-4140-96a3-0170b7d9b3b3', NULL, NULL, 'SOCIAL_CARE', 'INDUSTRY', 'Social care', NULL, 40, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('84636406-aea9-4133-9cf9-8706d2b1cf80', NULL, NULL, 'INFORMATION_TECHNOLOGY', 'INDUSTRY', 'Information technology', NULL, 50, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('7ad04cfe-feb9-4f25-9319-0156a035d236', NULL, NULL, 'HOSPITALITY', 'INDUSTRY', 'Hospitality', NULL, 60, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('0a9613ff-1049-45e7-91b3-1c5325988207', NULL, NULL, 'RETAIL', 'INDUSTRY', 'Retail', NULL, 70, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('85a3b5b7-ecf2-4e2d-8d50-0ac52bfe2ab3', NULL, NULL, 'DRIVING_DELIVERY', 'INDUSTRY', 'Driving and delivery', NULL, 80, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('ae4311a8-9db5-48f6-a4c1-f86b5a1acd4d', NULL, NULL, 'EDUCATION', 'INDUSTRY', 'Education', NULL, 90, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('abbdfbf4-b4da-4a6c-99c3-3616cde00dc7', NULL, NULL, 'CLEANING_FACILITIES', 'INDUSTRY', 'Cleaning and facilities', NULL, 100, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('65a2b146-51a1-48b4-955f-239d29982de5', NULL, NULL, 'MANUFACTURING', 'INDUSTRY', 'Manufacturing', NULL, 110, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('8095de0a-694e-48b8-9095-1a72f6722fd9', NULL, NULL, 'AGRICULTURE', 'INDUSTRY', 'Agriculture', NULL, 120, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('7183870d-8c40-4326-8c38-b13309347eb5', NULL, NULL, 'ADMIN_OFFICE', 'INDUSTRY', 'Administration and office', NULL, 130, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('695284c7-ad55-47a8-abda-8d460c876eb4', NULL, NULL, 'COMMUNITY_VOLUNTEERING', 'INDUSTRY', 'Community and volunteering', NULL, 140, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('2330d22b-d9da-4343-a884-bee07a21aa8a', NULL, NULL, 'OTHER_INDUSTRY', 'INDUSTRY', 'Other industry', NULL, 900, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('b30454c9-ef2f-42af-8c24-1e2a967168bc', NULL, NULL, 'WAREHOUSE_OPERATIVE', 'OCCUPATION', 'Warehouse operative', NULL, 10, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('487c4964-ae72-4e10-892c-0a60b6fa8f6e', NULL, NULL, 'LABOURER', 'OCCUPATION', 'Labourer', NULL, 20, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('0d2afaca-8569-406f-b292-e708e3e38095', NULL, NULL, 'DELIVERY_DRIVER', 'OCCUPATION', 'Delivery driver', NULL, 30, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('439c00c7-0397-49b0-b5e9-71aa39b3fa45', NULL, NULL, 'CLEANER', 'OCCUPATION', 'Cleaner', NULL, 40, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('8133837d-29e5-4cd2-a96d-00da0f24adfa', NULL, NULL, 'CARE_ASSISTANT', 'OCCUPATION', 'Care assistant', NULL, 50, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('1422dd7d-a066-4c8e-b30a-90a3779389a1', NULL, NULL, 'SOFTWARE_DEVELOPER', 'OCCUPATION', 'Software developer', NULL, 60, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('a690f05a-e3c6-48d0-b83e-34cfaf092edc', NULL, NULL, 'RETAIL_ASSISTANT', 'OCCUPATION', 'Retail assistant', NULL, 70, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('82f370f3-48cb-4dda-bf74-ee698373c7b0', NULL, NULL, 'KITCHEN_ASSISTANT', 'OCCUPATION', 'Kitchen assistant', NULL, 80, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('cc8a6d90-ae59-4498-984d-87c714e0ca12', NULL, NULL, 'TEACHING_ASSISTANT', 'OCCUPATION', 'Teaching assistant', NULL, 90, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('959e01f7-37cf-445a-8477-882997e3be59', NULL, NULL, 'COMMUNITY_WORKER', 'OCCUPATION', 'Community worker', NULL, 100, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00'),
-	('bbd97ecd-752e-4330-8c2e-d451ea4f91f8', NULL, NULL, 'OTHER_OCCUPATION', 'OCCUPATION', 'Other occupation', NULL, 900, true, '2026-12-30 17:34:01.298374+00', '2026-12-30 17:34:01.298374+00');
+	('867de25d-c821-487c-a435-e8e1f478007e', NULL, NULL, 'WAREHOUSING_LOGISTICS', 'INDUSTRY', 'Warehousing and logistics', NULL, 10, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('6591f318-786e-4d71-9826-2a148a4625b2', NULL, NULL, 'CONSTRUCTION', 'INDUSTRY', 'Construction', NULL, 20, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('c36bcb47-9cec-4d94-b662-81315ada0809', NULL, NULL, 'HEALTHCARE', 'INDUSTRY', 'Healthcare', NULL, 30, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('6033cca5-5f02-4fe2-a94b-e20a1a89a7d6', NULL, NULL, 'SOCIAL_CARE', 'INDUSTRY', 'Social care', NULL, 40, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('cce73ec4-ea6f-4f76-a0ec-e4f757a7de3b', NULL, NULL, 'INFORMATION_TECHNOLOGY', 'INDUSTRY', 'Information technology', NULL, 50, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('a86c7c9e-440e-4a20-b0c4-65bf24439787', NULL, NULL, 'HOSPITALITY', 'INDUSTRY', 'Hospitality', NULL, 60, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('e060515e-d5d5-49f6-b6b5-8098d4896281', NULL, NULL, 'RETAIL', 'INDUSTRY', 'Retail', NULL, 70, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('fb375faf-6b83-476d-b72f-a9f54c7ce3eb', NULL, NULL, 'DRIVING_DELIVERY', 'INDUSTRY', 'Driving and delivery', NULL, 80, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('fa3a9ea2-9250-4acc-9653-09d4a2d65699', NULL, NULL, 'EDUCATION', 'INDUSTRY', 'Education', NULL, 90, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('c3741511-8709-4bac-88cc-fefbc6c9f6e8', NULL, NULL, 'CLEANING_FACILITIES', 'INDUSTRY', 'Cleaning and facilities', NULL, 100, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('7ed4453a-b75a-46e9-88e6-f55cea0a3c98', NULL, NULL, 'MANUFACTURING', 'INDUSTRY', 'Manufacturing', NULL, 110, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('01ea507a-ea50-4780-83de-9c2e721df32c', NULL, NULL, 'AGRICULTURE', 'INDUSTRY', 'Agriculture', NULL, 120, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('7efb7fec-8f20-465f-b7da-f3d72ba12f6c', NULL, NULL, 'ADMIN_OFFICE', 'INDUSTRY', 'Administration and office', NULL, 130, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('40436595-eaed-43fc-ad62-8825b942a617', NULL, NULL, 'COMMUNITY_VOLUNTEERING', 'INDUSTRY', 'Community and volunteering', NULL, 140, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('8a6fca81-aa00-44e7-94ef-bcbfa6e0e004', NULL, NULL, 'OTHER_INDUSTRY', 'INDUSTRY', 'Other industry', NULL, 900, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('d2ab8082-4cdd-4cf4-b8a5-77e850aa088b', NULL, NULL, 'WAREHOUSE_OPERATIVE', 'OCCUPATION', 'Warehouse operative', NULL, 10, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('e32e7127-8cb1-432e-8a28-524497a537b8', NULL, NULL, 'LABOURER', 'OCCUPATION', 'Labourer', NULL, 20, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('8944176c-55d6-43e1-9417-69dba2291d13', NULL, NULL, 'DELIVERY_DRIVER', 'OCCUPATION', 'Delivery driver', NULL, 30, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('f9fdc25e-675b-4be8-bd7b-a129b7328517', NULL, NULL, 'CLEANER', 'OCCUPATION', 'Cleaner', NULL, 40, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('72e4728e-22f4-4ae8-a4b7-41000a75d9e8', NULL, NULL, 'CARE_ASSISTANT', 'OCCUPATION', 'Care assistant', NULL, 50, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('6a57040a-1fa1-491c-9a76-93bd0b924923', NULL, NULL, 'SOFTWARE_DEVELOPER', 'OCCUPATION', 'Software developer', NULL, 60, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('f50bed22-cb5c-490b-a8b9-3cdcb29fe30e', NULL, NULL, 'RETAIL_ASSISTANT', 'OCCUPATION', 'Retail assistant', NULL, 70, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('27a9a911-162f-4145-a87a-ca92fd10bfaa', NULL, NULL, 'KITCHEN_ASSISTANT', 'OCCUPATION', 'Kitchen assistant', NULL, 80, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('7c514382-2a8d-49fa-a7c6-bbbde90686dd', NULL, NULL, 'TEACHING_ASSISTANT', 'OCCUPATION', 'Teaching assistant', NULL, 90, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('85e16ef0-cde6-43ac-aeea-1d463906d80b', NULL, NULL, 'COMMUNITY_WORKER', 'OCCUPATION', 'Community worker', NULL, 100, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00'),
+	('80ad6342-297d-44b9-ab43-bacde71c65bb', NULL, NULL, 'OTHER_OCCUPATION', 'OCCUPATION', 'Other occupation', NULL, 900, true, '2026-12-30 20:17:49.330062+00', '2026-12-30 20:17:49.330062+00');
 
 
 --
@@ -14793,36 +14915,36 @@ INSERT INTO public.job_categories VALUES
 --
 
 INSERT INTO public.languages VALUES
-	('81302256-93ed-46ce-99d9-a3935bf67281', 'en', 'English', true, 1, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('4b3eb789-cd50-488a-9bb2-437272a3ea98', 'fr', 'French', true, 2, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('15002c71-297a-4911-a0e6-424832b26a58', 'es', 'Spanish', true, 3, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('7bba627d-cc56-463e-a11f-84c36e612687', 'ar', 'Arabic', true, 4, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('52f60ffe-55e6-411b-a1e6-ab5baad1c306', 'pt', 'Portuguese', true, 5, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('9c470238-ae97-4694-9b01-533cdc49d312', 'zh', 'Chinese (Mandarin)', true, 6, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('6457221c-1911-40f6-a9df-4a856827a401', 'hi', 'Hindi', true, 7, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('11a3561d-ccf5-4a69-b493-bd49208be5cb', 'de', 'German', true, 8, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('8671e8ee-d8de-40b7-99f2-1ceae66c1b97', 'ru', 'Russian', true, 9, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('de4ace01-3c36-405c-91fe-be248781c98f', 'ja', 'Japanese', true, 10, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('f4b2f959-ce5b-4c0c-beb7-680b1214c01b', 'ko', 'Korean', true, 11, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('3eb00383-1d0e-43e4-bea8-4fa77cd012a8', 'it', 'Italian', true, 12, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('154aa800-bf0e-4c81-9ca3-bc79891b0b89', 'tr', 'Turkish', true, 13, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('10e4c0ab-3928-4949-84b5-2857403d8eb0', 'pl', 'Polish', true, 14, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('43afa6e4-9070-4fc0-b2a8-01e3f7e78439', 'nl', 'Dutch', true, 15, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('b7505229-c10f-4773-ae32-b527d51514a2', 'sv', 'Swedish', true, 16, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('f0da198e-e3e4-4387-9eaf-7cf6944ea6ec', 'fa', 'Persian (Farsi)', true, 17, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('41c699c0-2dc4-42ae-a4f6-41d89be5bb39', 'uk', 'Ukrainian', true, 18, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('1d96bdaa-7023-45c2-ad10-2c9feb972216', 'ro', 'Romanian', true, 19, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('d2c6f579-cfa3-485d-9696-fb636834eaab', 'vi', 'Vietnamese', true, 20, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('ef4cc42d-73dd-4f68-9c79-7d290a08e33f', 'am', 'Amharic', true, 21, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('c6f9ad1e-2cd3-4361-909c-5eddf80dd0e2', 'sw', 'Swahili', true, 22, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('79e61101-cae9-48a9-ac42-2ad02c545b87', 'so', 'Somali', true, 23, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('3827843d-d59d-444c-9d59-66f05c811bb7', 'ha', 'Hausa', true, 24, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('f0cfc625-a463-4cbb-a232-380f87ed640d', 'yo', 'Yoruba', true, 25, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('12e8d95b-5680-4d75-8451-369724dd1084', 'ig', 'Igbo', true, 26, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('4be94ffb-9493-44d3-bdb7-f0f35752ccc5', 'bn', 'Bengali', true, 27, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('5e34ae47-07a9-41bb-9259-e4b19c453b0d', 'ur', 'Urdu', true, 28, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('54c40035-d732-411b-91ab-927c07d533b4', 'tl', 'Filipino (Tagalog)', true, 29, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00'),
-	('8a3530b7-ee0d-40ec-a0de-167add9c959c', 'ti', 'Tigrinya', true, 30, '2026-12-30 17:34:39.187671+00', '2026-12-30 17:34:39.187671+00');
+	('c07c2453-2a74-47e5-9f49-42176c9e754b', 'en', 'English', true, 1, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('ffc93f3f-3bf6-40a6-971b-42fdd4402a90', 'fr', 'French', true, 2, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('a64864ce-dee4-4c6f-a1fc-59c43214b7ee', 'es', 'Spanish', true, 3, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('248a834a-ea3a-4e64-b442-0eb7d280d8e2', 'ar', 'Arabic', true, 4, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('0903d7fd-86fe-4e92-ac4a-7996dbd69e2a', 'pt', 'Portuguese', true, 5, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('daad4c2c-f8e2-450f-b22b-e144ead829f7', 'zh', 'Chinese (Mandarin)', true, 6, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('e2bf3fb8-902e-4c8f-bbd7-70b3bf062d2e', 'hi', 'Hindi', true, 7, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('664b9df0-116a-423c-aed8-ce10c9ca8f54', 'de', 'German', true, 8, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('188a7723-11e0-4487-a233-bf013797e57a', 'ru', 'Russian', true, 9, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('b3aa7727-581f-4e01-80a2-65d02facbc1f', 'ja', 'Japanese', true, 10, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('096d4b55-6716-4efd-b0de-9ac2a31647d6', 'ko', 'Korean', true, 11, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('33b60e23-b1b3-411e-993b-6e7919d05fdb', 'it', 'Italian', true, 12, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('7745121c-baff-40e8-b0bf-fce66c762da7', 'tr', 'Turkish', true, 13, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('7e6b5242-4247-4899-8b65-cd056be01e39', 'pl', 'Polish', true, 14, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('568b7914-12a1-4e74-9c39-872fa328bfac', 'nl', 'Dutch', true, 15, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('33f4f4bf-e663-41fb-8013-8a56a4333cec', 'sv', 'Swedish', true, 16, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('4426c644-8bca-4d28-992b-a2001142ec90', 'fa', 'Persian (Farsi)', true, 17, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('dea08c18-fa1f-4ad6-a387-6e6915de98cb', 'uk', 'Ukrainian', true, 18, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('a30939bd-e44d-4cd3-b068-bd323ac990d6', 'ro', 'Romanian', true, 19, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('a2997abc-6d51-46f9-90be-1262681ab014', 'vi', 'Vietnamese', true, 20, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('30ff03a8-4c6f-4662-978f-b53a06e471eb', 'am', 'Amharic', true, 21, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('c3ec75d8-c41d-42a4-90b1-90dbfef6a7ff', 'sw', 'Swahili', true, 22, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('6bc817a9-31db-4c9b-8c0a-540f77b6455d', 'so', 'Somali', true, 23, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('44b03715-c8d7-49de-b177-214aaf3c5f84', 'ha', 'Hausa', true, 24, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('9f5a8e28-e661-4ff0-a582-64b244c03662', 'yo', 'Yoruba', true, 25, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('a0777397-c197-4af7-970b-3b6f5eaeeb4b', 'ig', 'Igbo', true, 26, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('5618ac73-b2af-4ad2-8118-290560c7684c', 'bn', 'Bengali', true, 27, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('9721cf50-e199-4e9d-b7e0-e76a8861c925', 'ur', 'Urdu', true, 28, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('65ccabe2-d173-43d7-b30e-1436c5b21596', 'tl', 'Filipino (Tagalog)', true, 29, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00'),
+	('8d3186bc-a155-4fae-8b22-e59e32f98820', 'ti', 'Tigrinya', true, 30, '2026-12-30 20:17:55.790976+00', '2026-12-30 20:17:55.790976+00');
 
 
 --
@@ -14959,34 +15081,40 @@ INSERT INTO public.marketplace_ledger_accounts VALUES
 --
 
 INSERT INTO public.matchmaking_avatars VALUES
-	('shawl', 'White shawl', 'FEMALE', 1, true, '2026-12-30 17:34:16.922744+00'),
-	('afro', 'Afro and hoops', 'FEMALE', 2, true, '2026-12-30 17:34:16.922744+00'),
-	('hijab-teal', 'Teal hijab', 'FEMALE', 3, true, '2026-12-30 17:34:16.922744+00'),
-	('braids', 'Beaded braids', 'FEMALE', 4, true, '2026-12-30 17:34:16.922744+00'),
-	('long-hair', 'Long dark hair', 'FEMALE', 5, true, '2026-12-30 17:34:16.922744+00'),
-	('headwrap', 'Orange headwrap', 'FEMALE', 6, true, '2026-12-30 17:34:16.922744+00'),
-	('bob-glasses', 'Bob and glasses', 'FEMALE', 7, true, '2026-12-30 17:34:16.922744+00'),
-	('curls', 'Auburn curls', 'FEMALE', 8, true, '2026-12-30 17:34:16.922744+00'),
-	('bun', 'Cornrows and bun', 'FEMALE', 9, true, '2026-12-30 17:34:16.922744+00'),
-	('hijab-rose', 'Rose hijab', 'FEMALE', 10, true, '2026-12-30 17:34:16.922744+00'),
-	('curls-glasses', 'Curls and glasses', 'FEMALE', 11, true, '2026-12-30 17:34:16.922744+00'),
-	('straight-hair', 'Light brown hair', 'FEMALE', 12, true, '2026-12-30 17:34:16.922744+00'),
-	('fade', 'Short fade', 'MALE', 13, true, '2026-12-30 17:34:16.922744+00'),
-	('twists', 'Short twists', 'MALE', 14, true, '2026-12-30 17:34:16.922744+00'),
-	('beard', 'Dark beard', 'MALE', 15, true, '2026-12-30 17:34:16.922744+00'),
-	('cap-woven', 'Woven cap and beard', 'MALE', 16, true, '2026-12-30 17:34:16.922744+00'),
-	('locs', 'Locs', 'MALE', 17, true, '2026-12-30 17:34:16.922744+00'),
-	('turban', 'Orange turban', 'MALE', 18, true, '2026-12-30 17:34:16.922744+00'),
-	('fade-glasses', 'Fade and glasses', 'MALE', 19, true, '2026-12-30 17:34:16.922744+00'),
-	('side-part', 'Brown side part', 'MALE', 20, true, '2026-12-30 17:34:16.922744+00'),
-	('bald-beard', 'Bald with beard', 'MALE', 21, true, '2026-12-30 17:34:16.922744+00'),
-	('short-curls', 'Short curls', 'MALE', 22, true, '2026-12-30 17:34:16.922744+00'),
-	('cap-red', 'Red cap', 'MALE', 23, true, '2026-12-30 17:34:16.922744+00'),
-	('silver', 'Silver hair and glasses', 'MALE', 24, true, '2026-12-30 17:34:16.922744+00');
+	('shawl', 'White shawl', 'FEMALE', 1, true, '2026-12-30 20:17:52.918254+00'),
+	('afro', 'Afro and hoops', 'FEMALE', 2, true, '2026-12-30 20:17:52.918254+00'),
+	('hijab-teal', 'Teal hijab', 'FEMALE', 3, true, '2026-12-30 20:17:52.918254+00'),
+	('braids', 'Beaded braids', 'FEMALE', 4, true, '2026-12-30 20:17:52.918254+00'),
+	('long-hair', 'Long dark hair', 'FEMALE', 5, true, '2026-12-30 20:17:52.918254+00'),
+	('headwrap', 'Orange headwrap', 'FEMALE', 6, true, '2026-12-30 20:17:52.918254+00'),
+	('bob-glasses', 'Bob and glasses', 'FEMALE', 7, true, '2026-12-30 20:17:52.918254+00'),
+	('curls', 'Auburn curls', 'FEMALE', 8, true, '2026-12-30 20:17:52.918254+00'),
+	('bun', 'Cornrows and bun', 'FEMALE', 9, true, '2026-12-30 20:17:52.918254+00'),
+	('hijab-rose', 'Rose hijab', 'FEMALE', 10, true, '2026-12-30 20:17:52.918254+00'),
+	('curls-glasses', 'Curls and glasses', 'FEMALE', 11, true, '2026-12-30 20:17:52.918254+00'),
+	('straight-hair', 'Light brown hair', 'FEMALE', 12, true, '2026-12-30 20:17:52.918254+00'),
+	('fade', 'Short fade', 'MALE', 13, true, '2026-12-30 20:17:52.918254+00'),
+	('twists', 'Short twists', 'MALE', 14, true, '2026-12-30 20:17:52.918254+00'),
+	('beard', 'Dark beard', 'MALE', 15, true, '2026-12-30 20:17:52.918254+00'),
+	('cap-woven', 'Woven cap and beard', 'MALE', 16, true, '2026-12-30 20:17:52.918254+00'),
+	('locs', 'Locs', 'MALE', 17, true, '2026-12-30 20:17:52.918254+00'),
+	('turban', 'Orange turban', 'MALE', 18, true, '2026-12-30 20:17:52.918254+00'),
+	('fade-glasses', 'Fade and glasses', 'MALE', 19, true, '2026-12-30 20:17:52.918254+00'),
+	('side-part', 'Brown side part', 'MALE', 20, true, '2026-12-30 20:17:52.918254+00'),
+	('bald-beard', 'Bald with beard', 'MALE', 21, true, '2026-12-30 20:17:52.918254+00'),
+	('short-curls', 'Short curls', 'MALE', 22, true, '2026-12-30 20:17:52.918254+00'),
+	('cap-red', 'Red cap', 'MALE', 23, true, '2026-12-30 20:17:52.918254+00'),
+	('silver', 'Silver hair and glasses', 'MALE', 24, true, '2026-12-30 20:17:52.918254+00');
 
 
 --
 -- Data for Name: matchmaking_deferrals; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+
+
+--
+-- Data for Name: matchmaking_extra_filters; Type: TABLE DATA; Schema: public; Owner: -
 --
 
 
@@ -15040,6 +15168,12 @@ INSERT INTO public.matchmaking_genders VALUES
 
 
 --
+-- Data for Name: matchmaking_profile_boosts; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+
+
+--
 -- Data for Name: matchmaking_profile_communities; Type: TABLE DATA; Schema: public; Owner: -
 --
 
@@ -15062,15 +15196,15 @@ INSERT INTO public.matchmaking_genders VALUES
 --
 
 INSERT INTO public.matchmaking_religions VALUES
-	('e8fb6c41-a132-4866-a685-473589447926', 'CHRISTIAN', 'Christian', true, 10),
-	('65ef8a08-bfe0-457d-a8f7-828e263dad5e', 'MUSLIM', 'Muslim', true, 20),
-	('d80a7a89-7bd5-408f-be21-317ba349bdaa', 'JEWISH', 'Jewish', true, 30),
-	('9f21b943-0628-4a65-8ec5-187ba945193f', 'HINDU', 'Hindu', true, 40),
-	('d9cf8332-70d3-4001-b0e7-d90885313961', 'BUDDHIST', 'Buddhist', true, 50),
-	('4efa368e-8408-4e66-8ff0-c83f8ca9fa95', 'SIKH', 'Sikh', true, 60),
-	('d516fd5b-cc08-4447-8234-5b94a7f8669c', 'NONE', 'No religion', true, 80),
-	('5eef5541-148b-4226-92d0-b56f9f5e62b3', 'OTHER', 'Other', true, 90),
-	('b037ffdb-2866-4f5b-a457-04f12b624db9', 'PREFER_NOT_TO_SAY', 'Prefer not to say', true, 100);
+	('40a2bbbf-b2ea-40d5-b97a-df50d3ca40b9', 'CHRISTIAN', 'Christian', true, 10),
+	('0e09e42d-d47b-4407-a922-d90d7b147918', 'MUSLIM', 'Muslim', true, 20),
+	('0bc824ed-8dab-4df2-9538-ccd3bfb73d3e', 'JEWISH', 'Jewish', true, 30),
+	('70a99d8a-4b60-4323-bf18-08e076f02480', 'HINDU', 'Hindu', true, 40),
+	('151ffcb5-b457-4da0-a5f4-1d3dd2ec3556', 'BUDDHIST', 'Buddhist', true, 50),
+	('18f93ac5-37aa-4852-8fb8-485c8f4ce35a', 'SIKH', 'Sikh', true, 60),
+	('20ca0eec-00ec-441c-baa7-ded60453d676', 'NONE', 'No religion', true, 80),
+	('46190c3e-f0b9-4daa-a765-2d938a38ce1c', 'OTHER', 'Other', true, 90),
+	('ecb6305a-dbfb-4e28-9431-a0d1ea6dfc93', 'PREFER_NOT_TO_SAY', 'Prefer not to say', true, 100);
 
 
 --
@@ -15126,21 +15260,21 @@ INSERT INTO public.matchmaking_religions VALUES
 --
 
 INSERT INTO public.moderation_policy_rules VALUES
-	('d749fb97-7076-4f0c-9a25-0d406505bae4', 'FEED_POST_MODERATION', 'FEED_POST', 0.2000, 0.8500, false, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('4dc19b89-792c-4e15-950f-ae482f01e0ce', 'COMMENT_MODERATION', 'COMMENT', 0.2000, 0.8500, false, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('eae39d52-c8a4-4136-8ff4-6bd8d6842d84', 'POLL_MODERATION', 'POLL', 0.2000, 0.8500, false, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('e91e3f12-7335-46fc-b111-d8fdb62349a6', 'PROFILE_MODERATION', 'PROFILE', 0.3000, 0.9000, false, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('a3c79966-e0d8-49df-b766-5b270c98180d', 'PROFILE_PICTURE_MODERATION', 'PROFILE_PICTURE', 0.2000, 0.8000, false, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('8b45fc27-11f2-4a8c-990c-9c1a4acae2c9', 'BUSINESS_PROFILE_MODERATION', 'BUSINESS_PROFILE', 0.3000, 0.8500, true, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('442ddae0-52b5-4e35-86db-14eb8db4d71e', 'PROPERTY_LISTING_MODERATION', 'PROPERTY_LISTING', 0.3000, 0.8500, true, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('8828aa27-019a-4075-b568-38c2716f98e4', 'VEHICLE_LISTING_MODERATION', 'VEHICLE_LISTING', 0.3000, 0.8500, true, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('fd2fc912-c5fa-42f3-bab6-e3467200edbd', 'JOB_LISTING_MODERATION', 'JOB_LISTING', 0.3000, 0.8500, true, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('eb8ea51d-d822-43c0-b30d-c022c518b743', 'SHOP_PRODUCT_MODERATION', 'SHOP_PRODUCT', 0.3000, 0.8500, false, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('a979eee7-1e91-4075-80e6-2e75fe0398c4', 'AD_CAMPAIGN_MODERATION', 'AD_CAMPAIGN', 0.1500, 0.7000, true, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('11dc01b4-854f-4f2a-a594-a172af3ff49e', 'AD_CREATIVE_MODERATION', 'AD_CREATIVE', 0.1500, 0.7000, true, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('744577e1-548b-4798-8f8a-af20aeef46b2', 'EVENT_MODERATION', 'EVENT', 0.3000, 0.8500, false, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('544d7b93-7abc-4ed5-8fab-56280f322604', 'SERVICE_LISTING_MODERATION', 'SERVICE_LISTING', 0.3000, 0.8500, false, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('a696cb2c-84a1-4be9-81ab-94e8a5adef95', 'MATCHMAKING_PROFILE_MODERATION', 'MATCHMAKING_PROFILE', 0.3000, 0.8500, false, true, '{}', '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00');
+	('6c2c45a4-97cb-4a33-8615-b6e439cae865', 'FEED_POST_MODERATION', 'FEED_POST', 0.2000, 0.8500, false, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('4f63c0a5-e7f1-44e5-a94b-ef0931173e48', 'COMMENT_MODERATION', 'COMMENT', 0.2000, 0.8500, false, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('89a8ea0a-5b62-4593-9785-1750c4f77222', 'POLL_MODERATION', 'POLL', 0.2000, 0.8500, false, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('e7076f8c-d4cc-4607-861b-4b9283c798e1', 'PROFILE_MODERATION', 'PROFILE', 0.3000, 0.9000, false, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('68342742-9e63-4c09-af90-94fef8b1fa2b', 'PROFILE_PICTURE_MODERATION', 'PROFILE_PICTURE', 0.2000, 0.8000, false, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('a94024b0-8b87-4263-8fff-36a0150ccb14', 'BUSINESS_PROFILE_MODERATION', 'BUSINESS_PROFILE', 0.3000, 0.8500, true, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('dbee0113-f455-460c-8a91-b24bc887c34b', 'PROPERTY_LISTING_MODERATION', 'PROPERTY_LISTING', 0.3000, 0.8500, true, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('8e20ed74-a3e8-46fb-9d14-87b55b95c8c0', 'VEHICLE_LISTING_MODERATION', 'VEHICLE_LISTING', 0.3000, 0.8500, true, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('ef0090fd-c9a0-44c0-9480-3925b7f37b0c', 'JOB_LISTING_MODERATION', 'JOB_LISTING', 0.3000, 0.8500, true, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('10ccf36d-7eb4-478c-86b7-db338bcb9bfc', 'SHOP_PRODUCT_MODERATION', 'SHOP_PRODUCT', 0.3000, 0.8500, false, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('0478f755-6d2c-4acc-9fb8-5033bf9b1420', 'AD_CAMPAIGN_MODERATION', 'AD_CAMPAIGN', 0.1500, 0.7000, true, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('f53cc71d-5300-4b7a-ad42-a82a29c711a0', 'AD_CREATIVE_MODERATION', 'AD_CREATIVE', 0.1500, 0.7000, true, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('0c930e0b-9680-44c2-9ed6-44d8b4bb3f92', 'EVENT_MODERATION', 'EVENT', 0.3000, 0.8500, false, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('cd1cfb68-580e-40c8-b5af-c8e4806ad996', 'SERVICE_LISTING_MODERATION', 'SERVICE_LISTING', 0.3000, 0.8500, false, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('4a4b1d8c-f8c4-47e2-9e14-8e22ad68b166', 'MATCHMAKING_PROFILE_MODERATION', 'MATCHMAKING_PROFILE', 0.3000, 0.8500, false, true, '{}', '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00');
 
 
 --
@@ -15232,24 +15366,24 @@ INSERT INTO public.moderation_policy_rules VALUES
 --
 
 INSERT INTO public.payment_provider_capabilities VALUES
-	('22397dae-992c-455d-b312-189b909a2cd0', 'STRIPE', 'COLLECT_PAYMENT', '3005b85e-519c-427c-aace-2eb12632d058', '3005b85e-519c-427c-aace-2eb12632d058', 'GBP', 'CARD', 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'Cards via hosted Checkout.', NULL, NULL, true, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('d452b41c-e43e-4f0a-bf40-3ac945eb66ca', 'STRIPE', 'COLLECT_PAYMENT', '3005b85e-519c-427c-aace-2eb12632d058', '3005b85e-519c-427c-aace-2eb12632d058', 'GBP', 'APPLE_PAY', 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'Wallet; "most currencies".', NULL, NULL, true, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('5790d0da-845a-4c34-a986-0c46eb0fbc9f', 'STRIPE', 'COLLECT_PAYMENT', '3005b85e-519c-427c-aace-2eb12632d058', '3005b85e-519c-427c-aace-2eb12632d058', 'GBP', 'GOOGLE_PAY', 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'Wallet; "most currencies".', NULL, NULL, true, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('533652a0-0b5c-4749-9bbb-17d29a61131d', 'STRIPE', 'COLLECT_PAYMENT', '3005b85e-519c-427c-aace-2eb12632d058', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'USD', 'CARD', 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'US buyers paying a GB platform by card.', NULL, NULL, true, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('38347d52-ea8a-4b75-a559-63929b624b49', 'STRIPE', 'CONNECTED_ACCOUNT_ONBOARDING', '3005b85e-519c-427c-aace-2eb12632d058', '3005b85e-519c-427c-aace-2eb12632d058', 'GBP', NULL, 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'GB in the separate-charges-and-transfers region list.', NULL, NULL, true, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('16cdd9ac-5072-4b9c-b7a2-c3a395d0ae27', 'STRIPE', 'CREATE_TRANSFER', '3005b85e-519c-427c-aace-2eb12632d058', '3005b85e-519c-427c-aace-2eb12632d058', 'GBP', NULL, 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Platform → GB connected account transfer.', NULL, NULL, true, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('0571f75f-cfaf-40cc-9c52-d1e1711a8ae5', 'STRIPE', 'CONNECTED_ACCOUNT_ONBOARDING', '3005b85e-519c-427c-aace-2eb12632d058', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'USD', NULL, 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/connect/cross-border-payouts', '2026-11-17', 'Self-serve cross-border GB→US. Only separate charges and transfers or destination charges without on_behalf_of; not for the recipient service agreement.', NULL, NULL, true, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('ea25a036-d192-48ff-9e28-6cb5381f0a16', 'STRIPE', 'CREATE_TRANSFER', '3005b85e-519c-427c-aace-2eb12632d058', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'USD', NULL, 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/connect/cross-border-payouts', '2026-11-17', 'Cross-border transfer GB platform → US connected account.', NULL, NULL, true, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('6cd25afd-be59-4f47-916f-c12f2e127915', 'STRIPE', 'REFUND', '3005b85e-519c-427c-aace-2eb12632d058', '3005b85e-519c-427c-aace-2eb12632d058', 'GBP', NULL, 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Platform balance bears refunds; recover via transfer reversal.', NULL, NULL, true, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('7a6fe174-fbb5-4b59-9bf9-cdb8ef0fc4b8', 'STRIPE', 'REFUND', '3005b85e-519c-427c-aace-2eb12632d058', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'USD', NULL, 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Platform balance bears refunds; recover via transfer reversal.', NULL, NULL, true, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('08effbf1-d311-4b02-9a43-8083a54f6edf', 'STRIPE', 'DISPUTE_HANDLING', '3005b85e-519c-427c-aace-2eb12632d058', '3005b85e-519c-427c-aace-2eb12632d058', 'GBP', NULL, 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Chargebacks debit the platform balance.', NULL, NULL, true, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('9ce8c1b5-1bd0-4a35-9450-e91e12575929', 'STRIPE', 'CONNECTED_ACCOUNT_ONBOARDING', '3005b85e-519c-427c-aace-2eb12632d058', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'ETB', NULL, 'NOT_SUPPORTED', 'https://docs.stripe.com/connect/cross-border-payouts', '2026-11-17', 'ET is outside the Connect regions and the cross-border list.', NULL, NULL, false, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('246ea5a0-bbbb-4a76-96e7-a560bb4d08ad', 'STRIPE', 'PAYOUT_TO_BANK', '3005b85e-519c-427c-aace-2eb12632d058', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'ETB', 'GLOBAL_PAYOUTS', 'REQUIRES_PROVIDER_CONFIRMATION', 'https://docs.stripe.com/global-payouts/recipient-requirements', '2026-11-17', 'Rail exists (GB sender → ETB wire, min 1 ETB) but needs Treasury; Stripe positions it for businesses holding money-transmission licences. Marketplace use unconfirmed.', NULL, NULL, false, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('18df1faa-fc1d-471f-8ab6-ab7811855cd0', 'FLUTTERWAVE', 'PAYOUT_TO_BANK', '3005b85e-519c-427c-aace-2eb12632d058', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'ETB', NULL, 'REQUIRES_PROVIDER_CONFIRMATION', 'https://developer.flutterwave.com/docs/payout-outflow/introduction', '2026-11-17', 'ET absent from documented coverage tables.', NULL, NULL, false, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('ff735696-a3c2-4560-a518-9afbbe3acedd', 'FLUTTERWAVE', 'COLLECT_PAYMENT', '3005b85e-519c-427c-aace-2eb12632d058', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'ETB', NULL, 'NOT_SUPPORTED', 'https://developer.flutterwave.com/docs/collections-inflow/payment-methods', '2026-11-17', 'ET absent from payment-methods-by-region.', NULL, NULL, false, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('ff4bec3b-4423-4b87-9f1b-28ab168ffb35', 'CHAPA', 'PAYOUT_TO_BANK', '3005b85e-519c-427c-aace-2eb12632d058', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'ETB', NULL, 'REQUIRES_PROVIDER_CONFIRMATION', 'https://developer.chapa.co/transfer/transfers', '2026-11-17', 'ETB bank transfers documented for Chapa merchants; GB entity eligibility undocumented.', NULL, NULL, false, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('0f1a6275-70d7-44fa-bfda-c771b714a1a9', 'CHAPA', 'PAYOUT_TO_MOBILE_MONEY', '3005b85e-519c-427c-aace-2eb12632d058', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'ETB', 'TELEBIRR', 'REQUIRES_PROVIDER_CONFIRMATION', 'https://developer.chapa.co/payment-methods', '2026-11-17', 'Payout limits published (1–75,000 ETB); API addressing of wallets not shown.', 100, 7500000, false, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00'),
-	('fe5ee9f2-0ef0-440b-be5d-3b2d8b27c8cd', 'CHAPA', 'COLLECT_PAYMENT', '3005b85e-519c-427c-aace-2eb12632d058', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'ETB', NULL, 'REQUIRES_PROVIDER_CONFIRMATION', 'https://developer.chapa.co/payment-methods', '2026-11-17', 'Local methods documented for Ethiopian merchants.', NULL, NULL, false, NULL, '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00');
+	('6148c65d-9b5a-412d-b868-659b2346036f', 'STRIPE', 'COLLECT_PAYMENT', '912cda3d-7ead-40ce-af34-a551956a26d3', '912cda3d-7ead-40ce-af34-a551956a26d3', 'GBP', 'CARD', 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'Cards via hosted Checkout.', NULL, NULL, true, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('0a0cd7cd-bd89-4dfa-9a2a-5381d79e8e15', 'STRIPE', 'COLLECT_PAYMENT', '912cda3d-7ead-40ce-af34-a551956a26d3', '912cda3d-7ead-40ce-af34-a551956a26d3', 'GBP', 'APPLE_PAY', 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'Wallet; "most currencies".', NULL, NULL, true, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('6a006dda-7fab-4cc5-9bb1-d00442daca25', 'STRIPE', 'COLLECT_PAYMENT', '912cda3d-7ead-40ce-af34-a551956a26d3', '912cda3d-7ead-40ce-af34-a551956a26d3', 'GBP', 'GOOGLE_PAY', 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'Wallet; "most currencies".', NULL, NULL, true, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('8d7860df-5d35-4e64-9fe9-ff63b4564027', 'STRIPE', 'COLLECT_PAYMENT', '912cda3d-7ead-40ce-af34-a551956a26d3', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'USD', 'CARD', 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'US buyers paying a GB platform by card.', NULL, NULL, true, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('c82c4656-2f6f-40a3-98f5-301f6a8caabb', 'STRIPE', 'CONNECTED_ACCOUNT_ONBOARDING', '912cda3d-7ead-40ce-af34-a551956a26d3', '912cda3d-7ead-40ce-af34-a551956a26d3', 'GBP', NULL, 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'GB in the separate-charges-and-transfers region list.', NULL, NULL, true, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('6dd357ce-632f-4b06-9197-58de945c1219', 'STRIPE', 'CREATE_TRANSFER', '912cda3d-7ead-40ce-af34-a551956a26d3', '912cda3d-7ead-40ce-af34-a551956a26d3', 'GBP', NULL, 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Platform → GB connected account transfer.', NULL, NULL, true, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('eb4b86b7-5d8e-4049-b16f-d715ae0b9009', 'STRIPE', 'CONNECTED_ACCOUNT_ONBOARDING', '912cda3d-7ead-40ce-af34-a551956a26d3', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'USD', NULL, 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/connect/cross-border-payouts', '2026-11-17', 'Self-serve cross-border GB→US. Only separate charges and transfers or destination charges without on_behalf_of; not for the recipient service agreement.', NULL, NULL, true, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('63a53b2c-e02c-447a-9b4a-f5a24a27921d', 'STRIPE', 'CREATE_TRANSFER', '912cda3d-7ead-40ce-af34-a551956a26d3', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'USD', NULL, 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/connect/cross-border-payouts', '2026-11-17', 'Cross-border transfer GB platform → US connected account.', NULL, NULL, true, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('ef26604e-cc23-43ac-8462-a35ef79aaae0', 'STRIPE', 'REFUND', '912cda3d-7ead-40ce-af34-a551956a26d3', '912cda3d-7ead-40ce-af34-a551956a26d3', 'GBP', NULL, 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Platform balance bears refunds; recover via transfer reversal.', NULL, NULL, true, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('d79a2fed-a9af-42c0-9dcc-e0732e802b3d', 'STRIPE', 'REFUND', '912cda3d-7ead-40ce-af34-a551956a26d3', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'USD', NULL, 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Platform balance bears refunds; recover via transfer reversal.', NULL, NULL, true, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('9b66b10e-612f-42c1-aaf8-e6fe0c6bce7c', 'STRIPE', 'DISPUTE_HANDLING', '912cda3d-7ead-40ce-af34-a551956a26d3', '912cda3d-7ead-40ce-af34-a551956a26d3', 'GBP', NULL, 'VERIFIED_SUPPORTED', 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Chargebacks debit the platform balance.', NULL, NULL, true, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('dbca8706-0b88-422e-a8f5-6948437f08fb', 'STRIPE', 'CONNECTED_ACCOUNT_ONBOARDING', '912cda3d-7ead-40ce-af34-a551956a26d3', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'ETB', NULL, 'NOT_SUPPORTED', 'https://docs.stripe.com/connect/cross-border-payouts', '2026-11-17', 'ET is outside the Connect regions and the cross-border list.', NULL, NULL, false, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('73b3a813-72fe-4af1-b607-6459483fd481', 'STRIPE', 'PAYOUT_TO_BANK', '912cda3d-7ead-40ce-af34-a551956a26d3', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'ETB', 'GLOBAL_PAYOUTS', 'REQUIRES_PROVIDER_CONFIRMATION', 'https://docs.stripe.com/global-payouts/recipient-requirements', '2026-11-17', 'Rail exists (GB sender → ETB wire, min 1 ETB) but needs Treasury; Stripe positions it for businesses holding money-transmission licences. Marketplace use unconfirmed.', NULL, NULL, false, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('89a7944d-c772-4082-b8d5-525582891ab5', 'FLUTTERWAVE', 'PAYOUT_TO_BANK', '912cda3d-7ead-40ce-af34-a551956a26d3', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'ETB', NULL, 'REQUIRES_PROVIDER_CONFIRMATION', 'https://developer.flutterwave.com/docs/payout-outflow/introduction', '2026-11-17', 'ET absent from documented coverage tables.', NULL, NULL, false, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('8f7c99b3-ade4-4c1b-9e2f-9f84dc1d0cf6', 'FLUTTERWAVE', 'COLLECT_PAYMENT', '912cda3d-7ead-40ce-af34-a551956a26d3', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'ETB', NULL, 'NOT_SUPPORTED', 'https://developer.flutterwave.com/docs/collections-inflow/payment-methods', '2026-11-17', 'ET absent from payment-methods-by-region.', NULL, NULL, false, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('f80b245d-3f9e-4315-a54e-209a2cdda777', 'CHAPA', 'PAYOUT_TO_BANK', '912cda3d-7ead-40ce-af34-a551956a26d3', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'ETB', NULL, 'REQUIRES_PROVIDER_CONFIRMATION', 'https://developer.chapa.co/transfer/transfers', '2026-11-17', 'ETB bank transfers documented for Chapa merchants; GB entity eligibility undocumented.', NULL, NULL, false, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('54d4f281-ff9d-444a-8e1e-55201bda2aab', 'CHAPA', 'PAYOUT_TO_MOBILE_MONEY', '912cda3d-7ead-40ce-af34-a551956a26d3', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'ETB', 'TELEBIRR', 'REQUIRES_PROVIDER_CONFIRMATION', 'https://developer.chapa.co/payment-methods', '2026-11-17', 'Payout limits published (1–75,000 ETB); API addressing of wallets not shown.', 100, 7500000, false, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00'),
+	('4dc256b3-889f-478e-af5b-017c9eb3ef29', 'CHAPA', 'COLLECT_PAYMENT', '912cda3d-7ead-40ce-af34-a551956a26d3', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'ETB', NULL, 'REQUIRES_PROVIDER_CONFIRMATION', 'https://developer.chapa.co/payment-methods', '2026-11-17', 'Local methods documented for Ethiopian merchants.', NULL, NULL, false, NULL, '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00');
 
 
 --
@@ -15257,24 +15391,24 @@ INSERT INTO public.payment_provider_capabilities VALUES
 --
 
 INSERT INTO public.payment_provider_capability_history VALUES
-	('87462130-7f7f-4d2d-ad6d-e6336e718281', '22397dae-992c-455d-b312-189b909a2cd0', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'Cards via hosted Checkout.'),
-	('8061da44-ef05-4a2f-9d3d-4a4876841bd4', 'd452b41c-e43e-4f0a-bf40-3ac945eb66ca', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'Wallet; "most currencies".'),
-	('28e4ec99-f0ae-4319-b55b-a4a23c914c32', '5790d0da-845a-4c34-a986-0c46eb0fbc9f', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'Wallet; "most currencies".'),
-	('3e1ee667-bab3-4574-ab28-5ad9bd1cb952', '533652a0-0b5c-4749-9bbb-17d29a61131d', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'US buyers paying a GB platform by card.'),
-	('de0959b5-e050-418f-9443-24032ed8cb16', '38347d52-ea8a-4b75-a559-63929b624b49', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'GB in the separate-charges-and-transfers region list.'),
-	('d9baacd5-0c96-464d-b09b-bdfaf1004240', '16cdd9ac-5072-4b9c-b7a2-c3a395d0ae27', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Platform → GB connected account transfer.'),
-	('a9fe10d5-df7f-4ec5-8266-7b20455a24be', '0571f75f-cfaf-40cc-9c52-d1e1711a8ae5', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/connect/cross-border-payouts', '2026-11-17', 'Self-serve cross-border GB→US. Only separate charges and transfers or destination charges without on_behalf_of; not for the recipient service agreement.'),
-	('49fd8cf5-dcd6-44c0-8e29-d66c92c5cdfe', 'ea25a036-d192-48ff-9e28-6cb5381f0a16', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/connect/cross-border-payouts', '2026-11-17', 'Cross-border transfer GB platform → US connected account.'),
-	('bf8b7f2c-8096-43b8-a2ff-ff93b2fcd92b', '6cd25afd-be59-4f47-916f-c12f2e127915', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Platform balance bears refunds; recover via transfer reversal.'),
-	('5ef8e7da-3a34-4f50-9ead-2ff9ea6c023d', '7a6fe174-fbb5-4b59-9bf9-cdb8ef0fc4b8', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Platform balance bears refunds; recover via transfer reversal.'),
-	('bfe7c160-453d-4539-9632-67530ea5cefe', '08effbf1-d311-4b02-9a43-8083a54f6edf', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Chargebacks debit the platform balance.'),
-	('cecf4184-de8d-490c-b69f-adb0d32f3c0b', '9ce8c1b5-1bd0-4a35-9450-e91e12575929', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'NOT_SUPPORTED', NULL, false, 'https://docs.stripe.com/connect/cross-border-payouts', '2026-11-17', 'ET is outside the Connect regions and the cross-border list.'),
-	('9835a2dc-8386-4634-8e3e-165b4b72bb19', '246ea5a0-bbbb-4a76-96e7-a560bb4d08ad', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'REQUIRES_PROVIDER_CONFIRMATION', NULL, false, 'https://docs.stripe.com/global-payouts/recipient-requirements', '2026-11-17', 'Rail exists (GB sender → ETB wire, min 1 ETB) but needs Treasury; Stripe positions it for businesses holding money-transmission licences. Marketplace use unconfirmed.'),
-	('e651f5e0-213f-40ff-a46c-1ffdadddeb0a', '18df1faa-fc1d-471f-8ab6-ab7811855cd0', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'REQUIRES_PROVIDER_CONFIRMATION', NULL, false, 'https://developer.flutterwave.com/docs/payout-outflow/introduction', '2026-11-17', 'ET absent from documented coverage tables.'),
-	('b7fd06dc-08f8-4fdf-8324-b07ea3b47af1', 'ff735696-a3c2-4560-a518-9afbbe3acedd', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'NOT_SUPPORTED', NULL, false, 'https://developer.flutterwave.com/docs/collections-inflow/payment-methods', '2026-11-17', 'ET absent from payment-methods-by-region.'),
-	('df484a9a-54e0-4428-ae76-a0243f3879dd', 'ff4bec3b-4423-4b87-9f1b-28ab168ffb35', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'REQUIRES_PROVIDER_CONFIRMATION', NULL, false, 'https://developer.chapa.co/transfer/transfers', '2026-11-17', 'ETB bank transfers documented for Chapa merchants; GB entity eligibility undocumented.'),
-	('854fafdd-c05e-4cb4-9ba8-22464c369aa3', '0f1a6275-70d7-44fa-bfda-c771b714a1a9', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'REQUIRES_PROVIDER_CONFIRMATION', NULL, false, 'https://developer.chapa.co/payment-methods', '2026-11-17', 'Payout limits published (1–75,000 ETB); API addressing of wallets not shown.'),
-	('639612d4-38a8-49ed-89b8-365f86b000e9', 'fe5ee9f2-0ef0-440b-be5d-3b2d8b27c8cd', '2026-12-30 17:34:14.805491+00', NULL, NULL, 'REQUIRES_PROVIDER_CONFIRMATION', NULL, false, 'https://developer.chapa.co/payment-methods', '2026-11-17', 'Local methods documented for Ethiopian merchants.');
+	('0963a151-7f20-46b0-9a4a-fd47994fab6a', '6148c65d-9b5a-412d-b868-659b2346036f', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'Cards via hosted Checkout.'),
+	('8c327863-e43b-4889-8d27-a320453845f5', '0a0cd7cd-bd89-4dfa-9a2a-5381d79e8e15', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'Wallet; "most currencies".'),
+	('bb8029c5-e136-4f80-b79a-ff5c84f9e43e', '6a006dda-7fab-4cc5-9bb1-d00442daca25', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'Wallet; "most currencies".'),
+	('56bf0adf-c681-4f6f-8c3f-d6706ed8f4d4', '8d7860df-5d35-4e64-9fe9-ff63b4564027', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/payments/payment-methods/payment-method-support', '2026-11-17', 'US buyers paying a GB platform by card.'),
+	('e98802cc-6f44-44a7-97b3-6d1a16a0c6ad', 'c82c4656-2f6f-40a3-98f5-301f6a8caabb', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'GB in the separate-charges-and-transfers region list.'),
+	('ef43d6d5-2867-407d-b6da-1ead0be64945', '6dd357ce-632f-4b06-9197-58de945c1219', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Platform → GB connected account transfer.'),
+	('ddce09ac-5f4b-4be3-acda-7ae115f8eaf3', 'eb4b86b7-5d8e-4049-b16f-d715ae0b9009', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/connect/cross-border-payouts', '2026-11-17', 'Self-serve cross-border GB→US. Only separate charges and transfers or destination charges without on_behalf_of; not for the recipient service agreement.'),
+	('f07c7d15-a40d-43ea-94d0-a2168666fcc5', '63a53b2c-e02c-447a-9b4a-f5a24a27921d', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/connect/cross-border-payouts', '2026-11-17', 'Cross-border transfer GB platform → US connected account.'),
+	('616f57dd-3e1e-4539-9533-863dde4e0c38', 'ef26604e-cc23-43ac-8462-a35ef79aaae0', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Platform balance bears refunds; recover via transfer reversal.'),
+	('90462519-6fa0-40b0-b3c6-3e27f2bdce7e', 'd79a2fed-a9af-42c0-9dcc-e0732e802b3d', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Platform balance bears refunds; recover via transfer reversal.'),
+	('0612d97c-a197-4646-b725-2982a8cfd55e', '9b66b10e-612f-42c1-aaf8-e6fe0c6bce7c', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'VERIFIED_SUPPORTED', NULL, true, 'https://docs.stripe.com/connect/separate-charges-and-transfers', '2026-11-17', 'Chargebacks debit the platform balance.'),
+	('a219474c-f54e-40ed-9dd6-3901397b1a39', 'dbca8706-0b88-422e-a8f5-6948437f08fb', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'NOT_SUPPORTED', NULL, false, 'https://docs.stripe.com/connect/cross-border-payouts', '2026-11-17', 'ET is outside the Connect regions and the cross-border list.'),
+	('900e1cf7-d9ba-4643-8438-161cd8e09eb0', '73b3a813-72fe-4af1-b607-6459483fd481', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'REQUIRES_PROVIDER_CONFIRMATION', NULL, false, 'https://docs.stripe.com/global-payouts/recipient-requirements', '2026-11-17', 'Rail exists (GB sender → ETB wire, min 1 ETB) but needs Treasury; Stripe positions it for businesses holding money-transmission licences. Marketplace use unconfirmed.'),
+	('250f1f6f-6467-427b-ad90-354755fd3903', '89a7944d-c772-4082-b8d5-525582891ab5', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'REQUIRES_PROVIDER_CONFIRMATION', NULL, false, 'https://developer.flutterwave.com/docs/payout-outflow/introduction', '2026-11-17', 'ET absent from documented coverage tables.'),
+	('0009d9ff-edd2-421b-8e1b-b4c696100436', '8f7c99b3-ade4-4c1b-9e2f-9f84dc1d0cf6', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'NOT_SUPPORTED', NULL, false, 'https://developer.flutterwave.com/docs/collections-inflow/payment-methods', '2026-11-17', 'ET absent from payment-methods-by-region.'),
+	('848841d8-dc33-4a18-92ec-0c4a950ac2f2', 'f80b245d-3f9e-4315-a54e-209a2cdda777', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'REQUIRES_PROVIDER_CONFIRMATION', NULL, false, 'https://developer.chapa.co/transfer/transfers', '2026-11-17', 'ETB bank transfers documented for Chapa merchants; GB entity eligibility undocumented.'),
+	('8a28fa0b-83f4-4bbe-b067-1b6dc54ccbf8', '54d4f281-ff9d-444a-8e1e-55201bda2aab', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'REQUIRES_PROVIDER_CONFIRMATION', NULL, false, 'https://developer.chapa.co/payment-methods', '2026-11-17', 'Payout limits published (1–75,000 ETB); API addressing of wallets not shown.'),
+	('b5fea5f5-91bb-4dc5-80c1-b0d62f1b1d5e', '4dc256b3-889f-478e-af5b-017c9eb3ef29', '2026-12-30 20:17:52.103328+00', NULL, NULL, 'REQUIRES_PROVIDER_CONFIRMATION', NULL, false, 'https://developer.chapa.co/payment-methods', '2026-11-17', 'Local methods documented for Ethiopian merchants.');
 
 
 --
@@ -15282,17 +15416,17 @@ INSERT INTO public.payment_provider_capability_history VALUES
 --
 
 INSERT INTO public.payment_provider_country_capabilities VALUES
-	('STRIPE', '3005b85e-519c-427c-aace-2eb12632d058', true, true, true, true, false, '{GBP}', '{CARD}', 'Configuration only — the Stripe adapter is not implemented, so payment_providers.is_active is false.', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00'),
-	('APPLE_IAP', '3005b85e-519c-427c-aace-2eb12632d058', true, true, true, false, false, '{GBP}', '{APPLE_IAP}', 'Configuration only — no receipt-validation adapter is implemented. Refunds are issued by Apple, not by the platform.', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00'),
-	('GOOGLE_PLAY', '3005b85e-519c-427c-aace-2eb12632d058', true, true, true, false, false, '{GBP}', '{GOOGLE_PLAY}', 'Configuration only — no purchase-token-validation adapter is implemented. Refunds are issued by Google, not by the platform.', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00'),
-	('STRIPE', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', true, true, true, true, false, '{USD}', '{CARD}', 'Configuration only — the Stripe adapter is not implemented, so payment_providers.is_active is false.', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00'),
-	('BANK_TRANSFER', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', true, true, false, false, true, '{ETB}', '{BANK_TRANSFER}', 'Customer transfers to a platform account and submits the reference; staff verify the proof. Refunds are handled out of band.', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00'),
-	('TELEBIRR', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', true, true, false, false, true, '{ETB}', '{MOBILE_MONEY}', 'Configuration only — no Telebirr API adapter is implemented, so payment_providers.is_active is false. Interim operation is manual verification of the transaction code.', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00'),
-	('CHAPA', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', true, true, false, false, true, '{ETB}', '{MOBILE_MONEY,CARD}', 'Configuration only — no Chapa API adapter is implemented, so payment_providers.is_active is false. Interim operation is manual verification of the transaction reference.', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00'),
-	('ARIFPAY', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', true, true, false, false, false, '{ETB}', '{MOBILE_MONEY,CARD,BANK_TRANSFER}', 'Hosted checkout (telebirr, CBE Birr, cards and banks as enabled on the merchant account). One-time prepaid terms only; refunds are processed manually.', '2026-12-30 17:34:15.616018+00', '2026-12-30 17:34:15.616018+00'),
-	('REVENUECAT', '3005b85e-519c-427c-aace-2eb12632d058', true, false, true, false, false, '{GBP}', '{APPLE_IAP,GOOGLE_PLAY}', 'RevenueCat in-app purchase via Apple or Google', '2026-12-30 17:34:18.250605+00', '2026-12-30 17:34:18.250605+00'),
-	('REVENUECAT', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', true, false, true, false, false, '{USD}', '{APPLE_IAP,GOOGLE_PLAY}', 'RevenueCat in-app purchase via Apple or Google', '2026-12-30 17:34:18.250605+00', '2026-12-30 17:34:18.250605+00'),
-	('REVENUECAT', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', true, false, true, false, false, '{ETB}', '{APPLE_IAP,GOOGLE_PLAY}', 'RevenueCat in-app purchase via Apple or Google', '2026-12-30 17:34:18.250605+00', '2026-12-30 17:34:18.250605+00');
+	('STRIPE', '912cda3d-7ead-40ce-af34-a551956a26d3', true, true, true, true, false, '{GBP}', '{CARD}', 'Configuration only — the Stripe adapter is not implemented, so payment_providers.is_active is false.', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00'),
+	('APPLE_IAP', '912cda3d-7ead-40ce-af34-a551956a26d3', true, true, true, false, false, '{GBP}', '{APPLE_IAP}', 'Configuration only — no receipt-validation adapter is implemented. Refunds are issued by Apple, not by the platform.', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00'),
+	('GOOGLE_PLAY', '912cda3d-7ead-40ce-af34-a551956a26d3', true, true, true, false, false, '{GBP}', '{GOOGLE_PLAY}', 'Configuration only — no purchase-token-validation adapter is implemented. Refunds are issued by Google, not by the platform.', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00'),
+	('STRIPE', '424e7110-4bed-4f0a-a661-af6f3580cef1', true, true, true, true, false, '{USD}', '{CARD}', 'Configuration only — the Stripe adapter is not implemented, so payment_providers.is_active is false.', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00'),
+	('BANK_TRANSFER', '4682aaa1-82ec-488d-8747-dc380528c9b6', true, true, false, false, true, '{ETB}', '{BANK_TRANSFER}', 'Customer transfers to a platform account and submits the reference; staff verify the proof. Refunds are handled out of band.', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00'),
+	('TELEBIRR', '4682aaa1-82ec-488d-8747-dc380528c9b6', true, true, false, false, true, '{ETB}', '{MOBILE_MONEY}', 'Configuration only — no Telebirr API adapter is implemented, so payment_providers.is_active is false. Interim operation is manual verification of the transaction code.', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00'),
+	('CHAPA', '4682aaa1-82ec-488d-8747-dc380528c9b6', true, true, false, false, true, '{ETB}', '{MOBILE_MONEY,CARD}', 'Configuration only — no Chapa API adapter is implemented, so payment_providers.is_active is false. Interim operation is manual verification of the transaction reference.', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00'),
+	('ARIFPAY', '4682aaa1-82ec-488d-8747-dc380528c9b6', true, true, false, false, false, '{ETB}', '{MOBILE_MONEY,CARD,BANK_TRANSFER}', 'Hosted checkout (telebirr, CBE Birr, cards and banks as enabled on the merchant account). One-time prepaid terms only; refunds are processed manually.', '2026-12-30 20:17:52.682752+00', '2026-12-30 20:17:52.682752+00'),
+	('REVENUECAT', '912cda3d-7ead-40ce-af34-a551956a26d3', true, false, true, false, false, '{GBP}', '{APPLE_IAP,GOOGLE_PLAY}', 'RevenueCat in-app purchase via Apple or Google', '2026-12-30 20:17:52.953578+00', '2026-12-30 20:17:52.953578+00'),
+	('REVENUECAT', '424e7110-4bed-4f0a-a661-af6f3580cef1', true, false, true, false, false, '{USD}', '{APPLE_IAP,GOOGLE_PLAY}', 'RevenueCat in-app purchase via Apple or Google', '2026-12-30 20:17:52.953578+00', '2026-12-30 20:17:52.953578+00'),
+	('REVENUECAT', '4682aaa1-82ec-488d-8747-dc380528c9b6', true, false, true, false, false, '{ETB}', '{APPLE_IAP,GOOGLE_PLAY}', 'RevenueCat in-app purchase via Apple or Google', '2026-12-30 20:17:52.953578+00', '2026-12-30 20:17:52.953578+00');
 
 
 --
@@ -15300,19 +15434,19 @@ INSERT INTO public.payment_provider_country_capabilities VALUES
 --
 
 INSERT INTO public.payment_providers VALUES
-	('APPLE_IAP', 'Apple In-App Purchase', 'SDK_RECEIPT', false, '{"note": "No adapter implemented. Receipt validation required. Store country is provider data and is not the billing country.", "adapter": null}', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, NULL),
-	('GOOGLE_PLAY', 'Google Play Billing', 'SDK_RECEIPT', false, '{"note": "No adapter implemented. Purchase-token validation required. Store country is provider data and is not the billing country.", "adapter": null}', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, NULL),
-	('TELEBIRR', 'Telebirr', 'API', false, '{"note": "No adapter implemented. Until one exists, Ethiopian Telebirr payments are confirmed by staff verifying the customer transaction code.", "adapter": null}', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, NULL),
-	('FLUTTERWAVE', 'Flutterwave', 'API', false, '{}', '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, 'https://developer.flutterwave.com/docs'),
-	('PAYSTACK', 'Paystack', 'API', false, '{}', '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, 'https://paystack.com/docs/api/'),
-	('PESAPAL', 'Pesapal', 'API', false, '{}', '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, 'https://developer.pesapal.com/'),
-	('MPESA_DARAJA', 'M-Pesa (Safaricom Daraja)', 'API', false, '{}', '2026-12-30 17:34:14.805491+00', '2026-12-30 17:34:14.805491+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, 'https://developer.safaricom.co.ke/'),
-	('CHAPA', 'Chapa', 'API', false, '{"note": "No adapter implemented. Until one exists, Chapa payments are confirmed by staff verifying the customer transaction reference.", "adapter": null}', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, 'https://developer.chapa.co/'),
-	('STRIPE', 'Stripe', 'API', false, '{"note": "No adapter implemented. Enable once API credentials and the webhook endpoint exist.", "adapter": null}', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00', 'PARTIAL', 'OPERATIONAL', 'Marketplace: hosted checkout, Connect onboarding, transfers, refunds, reversals. Billing: no adapter.', 'https://docs.stripe.com/connect'),
-	('BANK_TRANSFER', 'Bank Transfer', 'MANUAL', true, '{"adapter": "ManualPaymentProvider", "accounts": {}, "instructions": "Configure bank account details per country in config.accounts before use."}', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:14.291274+00', 'IMPLEMENTED', 'OPERATIONAL', 'Billing subscriptions only: manual bank transfer with staff-verified proof.', NULL),
-	('MANUAL_PAYOUT', 'Manual payout', 'MANUAL', false, '{}', '2026-12-30 17:34:15.934558+00', '2026-12-30 17:34:15.934558+00', 'IMPLEMENTED', 'OPERATIONAL', 'Marketplace seller payouts paid by finance staff outside Diasporum (bank or mobile money); each payout is marked paid or failed in the finance console.', NULL),
-	('ARIFPAY', 'ArifPay', 'API', false, '{"note": "Hosted checkout with server-side verification. Credentials come from diasporum.billing.arifpay.*. Refunds are manual (no documented refund API).", "adapter": "ArifPayPaymentProvider"}', '2026-12-30 17:34:14.291274+00', '2026-12-30 17:34:16.143571+00', 'PARTIAL', 'OPERATIONAL', 'Ethiopia (ETB): billing, event tickets and shop hosted checkout. Payments are confirmed with the ArifPay API only; refunds are sent by hand (no refund API); no chargebacks.', 'https://developer.arifpay.net/docs/checkout/overview'),
-	('REVENUECAT', 'RevenueCat (Apple / Google)', 'SDK_RECEIPT', true, '{}', '2026-12-30 17:34:18.250605+00', '2026-12-30 17:34:18.250605+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, NULL);
+	('APPLE_IAP', 'Apple In-App Purchase', 'SDK_RECEIPT', false, '{"note": "No adapter implemented. Receipt validation required. Store country is provider data and is not the billing country.", "adapter": null}', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, NULL),
+	('GOOGLE_PLAY', 'Google Play Billing', 'SDK_RECEIPT', false, '{"note": "No adapter implemented. Purchase-token validation required. Store country is provider data and is not the billing country.", "adapter": null}', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, NULL),
+	('TELEBIRR', 'Telebirr', 'API', false, '{"note": "No adapter implemented. Until one exists, Ethiopian Telebirr payments are confirmed by staff verifying the customer transaction code.", "adapter": null}', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, NULL),
+	('FLUTTERWAVE', 'Flutterwave', 'API', false, '{}', '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, 'https://developer.flutterwave.com/docs'),
+	('PAYSTACK', 'Paystack', 'API', false, '{}', '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, 'https://paystack.com/docs/api/'),
+	('PESAPAL', 'Pesapal', 'API', false, '{}', '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, 'https://developer.pesapal.com/'),
+	('MPESA_DARAJA', 'M-Pesa (Safaricom Daraja)', 'API', false, '{}', '2026-12-30 20:17:52.103328+00', '2026-12-30 20:17:52.103328+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, 'https://developer.safaricom.co.ke/'),
+	('CHAPA', 'Chapa', 'API', false, '{"note": "No adapter implemented. Until one exists, Chapa payments are confirmed by staff verifying the customer transaction reference.", "adapter": null}', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, 'https://developer.chapa.co/'),
+	('STRIPE', 'Stripe', 'API', false, '{"note": "No adapter implemented. Enable once API credentials and the webhook endpoint exist.", "adapter": null}', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00', 'PARTIAL', 'OPERATIONAL', 'Marketplace: hosted checkout, Connect onboarding, transfers, refunds, reversals. Billing: no adapter.', 'https://docs.stripe.com/connect'),
+	('BANK_TRANSFER', 'Bank Transfer', 'MANUAL', true, '{"adapter": "ManualPaymentProvider", "accounts": {}, "instructions": "Configure bank account details per country in config.accounts before use."}', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:51.865614+00', 'IMPLEMENTED', 'OPERATIONAL', 'Billing subscriptions only: manual bank transfer with staff-verified proof.', NULL),
+	('MANUAL_PAYOUT', 'Manual payout', 'MANUAL', false, '{}', '2026-12-30 20:17:52.831712+00', '2026-12-30 20:17:52.831712+00', 'IMPLEMENTED', 'OPERATIONAL', 'Marketplace seller payouts paid by finance staff outside Diasporum (bank or mobile money); each payout is marked paid or failed in the finance console.', NULL),
+	('ARIFPAY', 'ArifPay', 'API', false, '{"note": "Hosted checkout with server-side verification. Credentials come from diasporum.billing.arifpay.*. Refunds are manual (no documented refund API).", "adapter": "ArifPayPaymentProvider"}', '2026-12-30 20:17:51.865614+00', '2026-12-30 20:17:52.879906+00', 'PARTIAL', 'OPERATIONAL', 'Ethiopia (ETB): billing, event tickets and shop hosted checkout. Payments are confirmed with the ArifPay API only; refunds are sent by hand (no refund API); no chargebacks.', 'https://developer.arifpay.net/docs/checkout/overview'),
+	('REVENUECAT', 'RevenueCat (Apple / Google)', 'SDK_RECEIPT', true, '{}', '2026-12-30 20:17:52.953578+00', '2026-12-30 20:17:52.953578+00', 'NOT_IMPLEMENTED', 'OPERATIONAL', NULL, NULL);
 
 
 --
@@ -15332,14 +15466,14 @@ INSERT INTO public.payment_providers VALUES
 --
 
 INSERT INTO public.payout_account_field_requirements VALUES
-	('944a390c-134a-4a8e-ad30-cced0dc1824f', '3005b85e-519c-427c-aace-2eb12632d058', 'BANK_ACCOUNT', '{sort_code,account_number}', '{iban,swift_code,branch_name}', '{"iban": "IBAN", "sort_code": "Sort Code", "swift_code": "SWIFT/BIC", "branch_name": "Branch", "account_number": "Account Number"}', '{"sort_code": "^[0-9]{6}$", "account_number": "^[0-9]{8}$"}', true, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('6ae03b5d-8d31-4a29-8c74-467c9b1524e8', 'de61a119-fc4f-4b5d-b092-bbe7feffe1ed', 'BANK_ACCOUNT', '{routing_number,account_number}', '{swift_code,bank_name}', '{"bank_name": "Bank Name", "swift_code": "SWIFT/BIC", "account_number": "Account Number", "routing_number": "ABA Routing Number"}', '{"account_number": "^[0-9]{4,17}$", "routing_number": "^[0-9]{9}$"}', true, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('c7831f60-85f2-4769-afd9-60ce6c96c522', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'BANK_ACCOUNT', '{account_number,bank_name}', '{branch_name,swift_code}', '{"bank_name": "Bank Name", "swift_code": "SWIFT", "branch_name": "Branch", "account_number": "Account Number"}', '{"account_number": "^[0-9]{6,20}$"}', true, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('d6b85130-9e65-4dcb-a173-61528b07039a', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'MOBILE_MONEY', '{mobile_money_provider,mobile_money_phone}', '{}', '{"mobile_money_phone": "Phone Number", "mobile_money_provider": "Provider (e.g. Telebirr, M-Pesa)"}', '{"mobile_money_phone": "^(\\+251|0)?[79][0-9]{8}$"}', true, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('e2fa1833-62ff-4855-bd98-61ca9ec37485', '63aed3f1-8709-4932-a65c-de98290b6a73', 'BANK_ACCOUNT', '{transit_number,institution_number,account_number}', '{swift_code}', '{"swift_code": "SWIFT", "account_number": "Account Number", "transit_number": "Transit Number", "institution_number": "Institution Number"}', '{"account_number": "^[0-9]{7,12}$", "transit_number": "^[0-9]{5}$", "institution_number": "^[0-9]{3}$"}', true, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('233822ac-ef89-4c3a-aed3-0a79d7d18f24', '29f58ceb-c29d-41a1-8d3c-bd37b1674b1f', 'BANK_ACCOUNT', '{bsb,account_number}', '{swift_code}', '{"bsb": "BSB", "swift_code": "SWIFT", "account_number": "Account Number"}', '{"bsb": "^[0-9]{6}$", "account_number": "^[0-9]{6,9}$"}', true, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('4ffd50c0-3873-4a75-b27d-b54e48b3e084', 'c8bab7a3-6e58-4c7a-880d-f5d8c1ab0e21', 'BANK_ACCOUNT', '{iban}', '{swift_code,bank_name}', '{"iban": "IBAN", "bank_name": "Bank Name", "swift_code": "BIC/SWIFT"}', '{"iban": "^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$"}', true, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00'),
-	('bfa7e044-2c56-460d-8efe-82e377b14e84', '93c1ef83-0787-4386-9b30-4258c57ef3c1', 'BANK_ACCOUNT', '{iban}', '{swift_code,bank_name}', '{"iban": "IBAN", "bank_name": "Bank Name", "swift_code": "BIC/SWIFT"}', '{"iban": "^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$"}', true, '2026-12-30 17:34:14.120599+00', '2026-12-30 17:34:14.120599+00');
+	('2bc83980-b375-47d9-812e-41042a592a1b', '912cda3d-7ead-40ce-af34-a551956a26d3', 'BANK_ACCOUNT', '{sort_code,account_number}', '{iban,swift_code,branch_name}', '{"iban": "IBAN", "sort_code": "Sort Code", "swift_code": "SWIFT/BIC", "branch_name": "Branch", "account_number": "Account Number"}', '{"sort_code": "^[0-9]{6}$", "account_number": "^[0-9]{8}$"}', true, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('51f2e465-2f3e-44a4-a845-5235191bd471', '424e7110-4bed-4f0a-a661-af6f3580cef1', 'BANK_ACCOUNT', '{routing_number,account_number}', '{swift_code,bank_name}', '{"bank_name": "Bank Name", "swift_code": "SWIFT/BIC", "account_number": "Account Number", "routing_number": "ABA Routing Number"}', '{"account_number": "^[0-9]{4,17}$", "routing_number": "^[0-9]{9}$"}', true, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('f9f8c651-b619-46d5-a430-c274956d0ce8', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'BANK_ACCOUNT', '{account_number,bank_name}', '{branch_name,swift_code}', '{"bank_name": "Bank Name", "swift_code": "SWIFT", "branch_name": "Branch", "account_number": "Account Number"}', '{"account_number": "^[0-9]{6,20}$"}', true, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('6cdf2565-3075-47bd-8f85-df1a213c7efa', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'MOBILE_MONEY', '{mobile_money_provider,mobile_money_phone}', '{}', '{"mobile_money_phone": "Phone Number", "mobile_money_provider": "Provider (e.g. Telebirr, M-Pesa)"}', '{"mobile_money_phone": "^(\\+251|0)?[79][0-9]{8}$"}', true, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('718ccc3c-f702-4652-a48e-f78c8ae3dc6d', 'e04d426e-e2f8-4bf7-a7a3-c5c73ef8da98', 'BANK_ACCOUNT', '{transit_number,institution_number,account_number}', '{swift_code}', '{"swift_code": "SWIFT", "account_number": "Account Number", "transit_number": "Transit Number", "institution_number": "Institution Number"}', '{"account_number": "^[0-9]{7,12}$", "transit_number": "^[0-9]{5}$", "institution_number": "^[0-9]{3}$"}', true, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('fb72c7b4-64e4-494c-8b11-03dcc716f1c2', 'beaa33ea-79f4-4534-a003-f379e68bbace', 'BANK_ACCOUNT', '{bsb,account_number}', '{swift_code}', '{"bsb": "BSB", "swift_code": "SWIFT", "account_number": "Account Number"}', '{"bsb": "^[0-9]{6}$", "account_number": "^[0-9]{6,9}$"}', true, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('c2e60908-de61-456e-8868-8d7efef05749', '159ef7fb-48bc-444b-b429-194b33758a67', 'BANK_ACCOUNT', '{iban}', '{swift_code,bank_name}', '{"iban": "IBAN", "bank_name": "Bank Name", "swift_code": "BIC/SWIFT"}', '{"iban": "^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$"}', true, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00'),
+	('c36dd708-e91f-42f1-b329-60954abd6f22', '22ee11ed-e0c5-457e-893f-d2cf47774c0b', 'BANK_ACCOUNT', '{iban}', '{swift_code,bank_name}', '{"iban": "IBAN", "bank_name": "Bank Name", "swift_code": "BIC/SWIFT"}', '{"iban": "^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$"}', true, '2026-12-30 20:17:51.780011+00', '2026-12-30 20:17:51.780011+00');
 
 
 --
@@ -15485,18 +15619,18 @@ INSERT INTO public.payout_account_field_requirements VALUES
 --
 
 INSERT INTO public.property_amenities VALUES
-	('b4c44afd-3339-46be-98c2-28d600b3d09f', 'PARKING', 'Parking', true, 10),
-	('79d9b324-13b6-4221-8005-b8cd2b4f3beb', 'GARDEN', 'Garden', true, 20),
-	('4abd8ee9-c0e1-4f75-9de7-c641b6802df0', 'BALCONY', 'Balcony', true, 30),
-	('108461e3-c74a-4174-b09e-8665122b0c8d', 'ELEVATOR', 'Elevator', true, 40),
-	('2d3559bc-6b42-47bb-a204-43f5f5e717e7', 'AIR_CONDITIONING', 'Air conditioning', true, 50),
-	('21052a3c-2c8c-4042-8d77-f1d94422bdc9', 'HEATING', 'Heating', true, 60),
-	('e87b3796-0333-4ad2-83e5-c54956eadbba', 'INTERNET', 'Internet', true, 70),
-	('0b786021-ada1-4017-980e-843ca3ea5333', 'LAUNDRY', 'Laundry', true, 80),
-	('29182901-6edf-4e79-ba1c-9032f77c52dc', 'STORAGE', 'Storage', true, 90),
-	('a4b2e11b-70a1-4ff4-a458-09aeab0b5e21', 'ACCESSIBLE', 'Wheelchair accessible', true, 100),
-	('2dd92460-ad59-4677-9bb8-1175525882a5', 'PETS_ALLOWED', 'Pets allowed', true, 110),
-	('45e472b0-e793-4a69-847e-74effc172038', 'SECURITY', 'Security', true, 120);
+	('e17c2992-4956-4000-b994-aab538beafb2', 'PARKING', 'Parking', true, 10),
+	('e153190c-db68-4c15-ad42-5a122ad2a628', 'GARDEN', 'Garden', true, 20),
+	('bc96037c-f8f4-48eb-81c8-ace5f0825975', 'BALCONY', 'Balcony', true, 30),
+	('ee14f887-ac0b-4463-ba62-169326fc5173', 'ELEVATOR', 'Elevator', true, 40),
+	('6313397b-72b9-4b95-ab83-306399c31205', 'AIR_CONDITIONING', 'Air conditioning', true, 50),
+	('51ccb206-a003-4c2c-b7f0-e4165a8448c2', 'HEATING', 'Heating', true, 60),
+	('e313dda7-b697-40de-9c97-d878cffb54e6', 'INTERNET', 'Internet', true, 70),
+	('7e82b5c8-f018-41fd-a2b1-5e5ca3560688', 'LAUNDRY', 'Laundry', true, 80),
+	('e8295b51-1659-4216-8acc-efbb99f0e47d', 'STORAGE', 'Storage', true, 90),
+	('8a91fe34-891b-4f06-9699-8e55e06fe53e', 'ACCESSIBLE', 'Wheelchair accessible', true, 100),
+	('f917f776-9e2a-4cc4-857a-03a2aced8145', 'PETS_ALLOWED', 'Pets allowed', true, 110),
+	('047f7c49-0033-45c4-b5a5-9c59738aedb8', 'SECURITY', 'Security', true, 120);
 
 
 --
@@ -15540,15 +15674,15 @@ INSERT INTO public.property_amenities VALUES
 --
 
 INSERT INTO public.property_types VALUES
-	('b79445b9-239b-41d7-9926-ec42f74eee13', 'APARTMENT', 'Apartment', NULL, true, 10, '2026-12-30 17:34:06.79556+00', '2026-12-30 17:34:06.79556+00'),
-	('c7372dd0-b5b6-4d12-b813-926f550bade2', 'HOUSE', 'House', NULL, true, 20, '2026-12-30 17:34:06.79556+00', '2026-12-30 17:34:06.79556+00'),
-	('f5d015ba-4f92-4eb4-aee9-b0cc71326f84', 'TOWNHOUSE', 'Townhouse', NULL, true, 30, '2026-12-30 17:34:06.79556+00', '2026-12-30 17:34:06.79556+00'),
-	('dc0de8d7-a33b-4e18-8dbc-ec2d05b15df7', 'VILLA', 'Villa', NULL, true, 40, '2026-12-30 17:34:06.79556+00', '2026-12-30 17:34:06.79556+00'),
-	('ef15898f-f35f-45a3-a9e9-34801728dcaa', 'STUDIO', 'Studio', NULL, true, 50, '2026-12-30 17:34:06.79556+00', '2026-12-30 17:34:06.79556+00'),
-	('437d8a81-9024-43f4-a49e-56db814045b0', 'ROOM', 'Room', NULL, true, 60, '2026-12-30 17:34:06.79556+00', '2026-12-30 17:34:06.79556+00'),
-	('7658fc08-b8c4-4d7b-9776-a96b6f3735e2', 'LAND', 'Land', NULL, true, 70, '2026-12-30 17:34:06.79556+00', '2026-12-30 17:34:06.79556+00'),
-	('07abb4e7-1174-48c1-b5f5-cffe9fcc8b07', 'COMMERCIAL', 'Commercial property', NULL, true, 80, '2026-12-30 17:34:06.79556+00', '2026-12-30 17:34:06.79556+00'),
-	('1c6957b9-a7f0-467e-8819-787a719ac5b5', 'OTHER', 'Other property', NULL, true, 90, '2026-12-30 17:34:06.79556+00', '2026-12-30 17:34:06.79556+00');
+	('dd0788f0-e174-44f9-a486-9bb63fb89f63', 'APARTMENT', 'Apartment', NULL, true, 10, '2026-12-30 20:17:50.905262+00', '2026-12-30 20:17:50.905262+00'),
+	('9d933d69-188a-4c8d-8064-d17129ac588a', 'HOUSE', 'House', NULL, true, 20, '2026-12-30 20:17:50.905262+00', '2026-12-30 20:17:50.905262+00'),
+	('64e2ae20-7b28-434d-981f-416f81034b72', 'TOWNHOUSE', 'Townhouse', NULL, true, 30, '2026-12-30 20:17:50.905262+00', '2026-12-30 20:17:50.905262+00'),
+	('6aab4cd4-ef36-4ec0-b912-7e491556216e', 'VILLA', 'Villa', NULL, true, 40, '2026-12-30 20:17:50.905262+00', '2026-12-30 20:17:50.905262+00'),
+	('b5584afa-1932-4ac2-b65b-7805f561e363', 'STUDIO', 'Studio', NULL, true, 50, '2026-12-30 20:17:50.905262+00', '2026-12-30 20:17:50.905262+00'),
+	('206bd999-b101-40fe-ae05-28fcd848cf3e', 'ROOM', 'Room', NULL, true, 60, '2026-12-30 20:17:50.905262+00', '2026-12-30 20:17:50.905262+00'),
+	('016b7a8d-cd15-4ab6-8c71-67fd1b69c3e8', 'LAND', 'Land', NULL, true, 70, '2026-12-30 20:17:50.905262+00', '2026-12-30 20:17:50.905262+00'),
+	('b9c79a88-6f4d-4b65-b0d7-ee24fa43f1ee', 'COMMERCIAL', 'Commercial property', NULL, true, 80, '2026-12-30 20:17:50.905262+00', '2026-12-30 20:17:50.905262+00'),
+	('9802c54e-5875-46d6-90d0-6015cdbc8bed', 'OTHER', 'Other property', NULL, true, 90, '2026-12-30 20:17:50.905262+00', '2026-12-30 20:17:50.905262+00');
 
 
 --
@@ -16064,8 +16198,8 @@ INSERT INTO public.spare_bag_measurement_units VALUES
 --
 
 INSERT INTO public.ticket_payment_routes VALUES
-	('a95954bb-e35f-4282-bd1f-5c1e736ddd54', NULL, 'STRIPE', 100, true, 'Global default: Stripe PaymentIntents on the platform account.', '2026-12-30 17:34:15.668477+00', '2026-12-30 17:34:15.668477+00'),
-	('68917a62-7bbf-43b8-890a-c4235b5dde6c', 'da2b1739-8ea5-4b92-8a2b-2296f17439df', 'ARIFPAY', 10, true, 'Ethiopia: ArifPay hosted checkout (telebirr, CBE Birr, cards), ETB only.', '2026-12-30 17:34:15.708423+00', '2026-12-30 17:34:15.708423+00');
+	('c3cb4ecc-bee0-4c82-9d8d-bef0977fc84b', NULL, 'STRIPE', 100, true, 'Global default: Stripe PaymentIntents on the platform account.', '2026-12-30 20:17:52.707175+00', '2026-12-30 20:17:52.707175+00'),
+	('f8fe4a41-df63-4d61-884a-913487dae08d', '4682aaa1-82ec-488d-8747-dc380528c9b6', 'ARIFPAY', 10, true, 'Ethiopia: ArifPay hosted checkout (telebirr, CBE Birr, cards), ETB only.', '2026-12-30 20:17:52.727218+00', '2026-12-30 20:17:52.727218+00');
 
 
 --
@@ -16163,14 +16297,14 @@ INSERT INTO public.ticket_payment_routes VALUES
 --
 
 INSERT INTO public.vehicle_categories VALUES
-	('3e199aae-4ac6-48df-beb2-990a257752d3', 'CAR', 'Car', true, 10),
-	('2b87cb37-90e0-4ff4-bc36-5b7527bac22f', 'MOTORCYCLE', 'Motorcycle', true, 20),
-	('2eaf2039-9bec-4ebe-83db-2898a85dd3ca', 'VAN', 'Van', true, 30),
-	('c406e2e8-153a-47f0-b4ef-bbe90cff9fba', 'PICKUP', 'Pickup truck', true, 40),
-	('14bfdc17-a76c-487a-92da-ea70b3bfdec3', 'TRUCK', 'Truck', true, 50),
-	('49727775-6039-4153-8cd1-c224398de311', 'BUS', 'Bus', true, 60),
-	('fbe20204-1c80-405a-bf2e-93ca91564427', 'MOTORHOME', 'Motorhome', true, 70),
-	('4051a469-ff0a-4a21-91d1-b5c6943d387c', 'OTHER', 'Other', true, 90);
+	('eb688fa1-d481-460d-8fff-f1e34d0be423', 'CAR', 'Car', true, 10),
+	('7e6ff583-6441-4a6e-afa4-763bf6a903ab', 'MOTORCYCLE', 'Motorcycle', true, 20),
+	('09690624-e69d-43f5-842a-957af722d647', 'VAN', 'Van', true, 30),
+	('cb7e2e3d-18cb-4532-bac1-d56f54773e25', 'PICKUP', 'Pickup truck', true, 40),
+	('7dffb1d3-e9b8-4e95-be59-9bf4995e81d2', 'TRUCK', 'Truck', true, 50),
+	('04bece40-541f-49f1-b6f3-3a5924034538', 'BUS', 'Bus', true, 60),
+	('2464ced5-bed7-462d-8a60-8c23a50c1d32', 'MOTORHOME', 'Motorhome', true, 70),
+	('9fa809e6-1195-4161-bee6-b6e338fe2b1d', 'OTHER', 'Other', true, 90);
 
 
 --
@@ -16178,21 +16312,21 @@ INSERT INTO public.vehicle_categories VALUES
 --
 
 INSERT INTO public.vehicle_features VALUES
-	('852ad45d-1d3a-44ee-bbe5-1c43bf6c0438', 'AIR_CONDITIONING', 'Air conditioning', true, 10),
-	('cf0db702-e97f-4ed6-b6a3-64854fb0191f', 'CLIMATE_CONTROL', 'Climate control', true, 20),
-	('2982394d-23e7-482b-99d6-afa646c1f12a', 'BLUETOOTH', 'Bluetooth', true, 30),
-	('be7626ba-55fc-4e25-b681-cd5fc257161c', 'BACKUP_CAMERA', 'Backup camera', true, 40),
-	('e42b14b0-b468-4b6e-b7db-0f10afa579a9', 'NAVIGATION_SYSTEM', 'Navigation system', true, 50),
-	('52b84ac4-ad57-4425-90d3-643121376623', 'CRUISE_CONTROL', 'Cruise control', true, 60),
-	('4541133b-1095-4f50-a3c8-e1314650328c', 'PARKING_SENSORS', 'Parking sensors', true, 70),
-	('d6fa0771-e860-4287-9bdd-91a8c5138187', 'HEATED_SEATS', 'Heated seats', true, 80),
-	('8e96e202-3ae1-426e-b1b4-ff735378d5d2', 'SUNROOF', 'Sunroof', true, 90),
-	('bf362ba9-3eb4-4bb3-865d-a91e40b8dc80', 'ALLOY_WHEELS', 'Alloy wheels', true, 100),
-	('b3963d97-3d23-4e70-8119-f1719e155fd5', 'ABS', 'ABS', true, 110),
-	('c9f795c8-07b6-403c-b8ba-7b1f2b5fb162', 'APPLE_CARPLAY', 'Apple CarPlay', true, 120),
-	('3759cb54-1af2-4401-9d7f-96a2c8180ea6', 'ANDROID_AUTO', 'Android Auto', true, 130),
-	('923ad92a-91bf-4db2-8129-ff88df3a6a73', 'THIRD_ROW_SEATS', 'Third-row seats', true, 140),
-	('39d83320-8b83-433e-a678-7c1227ec49e8', 'TOW_PACKAGE', 'Tow package', true, 150);
+	('04cde2e4-558e-498f-911e-e993155e72fe', 'AIR_CONDITIONING', 'Air conditioning', true, 10),
+	('43c2b77a-cf85-493f-b5bb-4b7435851ed5', 'CLIMATE_CONTROL', 'Climate control', true, 20),
+	('c3e66645-b15f-4947-b2a4-b0327a5767e3', 'BLUETOOTH', 'Bluetooth', true, 30),
+	('51b894a2-d165-4c56-b0c9-be4770d5eb92', 'BACKUP_CAMERA', 'Backup camera', true, 40),
+	('c1a30c71-f2e6-4178-9f9e-396b6f4f5a3b', 'NAVIGATION_SYSTEM', 'Navigation system', true, 50),
+	('0c8be677-941d-4220-9936-73b6db50539f', 'CRUISE_CONTROL', 'Cruise control', true, 60),
+	('646c3cc8-25fc-45eb-a0b0-7dee2341b833', 'PARKING_SENSORS', 'Parking sensors', true, 70),
+	('165c9b4c-25f0-4f39-b1f8-2316ac12410b', 'HEATED_SEATS', 'Heated seats', true, 80),
+	('9f2580a9-20fb-48ed-88ba-ec4289b4f7f7', 'SUNROOF', 'Sunroof', true, 90),
+	('f6ee41ae-000c-4bc5-a5da-16cf14be59a7', 'ALLOY_WHEELS', 'Alloy wheels', true, 100),
+	('704e54ef-b580-440d-ab75-3898f24c537f', 'ABS', 'ABS', true, 110),
+	('12b72068-49cc-497b-a4bd-841184074247', 'APPLE_CARPLAY', 'Apple CarPlay', true, 120),
+	('6e974758-6807-47b2-a717-c810966a9958', 'ANDROID_AUTO', 'Android Auto', true, 130),
+	('95a88ad6-f3f2-46fb-b703-e1f301adbde2', 'THIRD_ROW_SEATS', 'Third-row seats', true, 140),
+	('0ee4e206-ecca-4228-997e-dfb50fd56846', 'TOW_PACKAGE', 'Tow package', true, 150);
 
 
 --
@@ -16236,32 +16370,32 @@ INSERT INTO public.vehicle_features VALUES
 --
 
 INSERT INTO public.vehicle_makes VALUES
-	('3255751c-a507-497b-88e9-5ff7ad9bcfe8', 'TOYOTA', 'Toyota', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('42e00354-569b-40d1-bbaa-ab9b31c5f7b8', 'VOLKSWAGEN', 'Volkswagen', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('db9c6ec2-8e33-425d-8c96-b055c717a101', 'MERCEDES_BENZ', 'Mercedes-Benz', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('734e5566-37d1-4d50-965f-b2c3c0a0c14a', 'BMW', 'BMW', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('d783997f-b37e-4969-a3bc-4455ffdff81f', 'AUDI', 'Audi', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('1a31d225-2c9c-465d-98d0-3ae1d5c40f35', 'FORD', 'Ford', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('4dde87e6-0e31-4925-acfd-581eca52f3a5', 'NISSAN', 'Nissan', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('281fd34e-4558-4a19-931b-cd3f80a85437', 'HONDA', 'Honda', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('3cebf135-aec6-44de-b28e-163ff0291db6', 'HYUNDAI', 'Hyundai', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('7cb020b4-ed9d-4d32-a85d-2a0d006206c8', 'KIA', 'Kia', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('ccf8b282-5c00-414b-ac9e-cd0014bf6a42', 'PEUGEOT', 'Peugeot', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('268ee0a5-4b14-459c-a578-b8dd54b00ea3', 'RENAULT', 'Renault', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('4187031a-377a-4410-8155-0872c3fce304', 'VOLVO', 'Volvo', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('e3633420-ee32-4171-bb48-b4cec812066f', 'LAND_ROVER', 'Land Rover', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('6e1176cf-c659-408a-b1a9-8138e56d5298', 'SUZUKI', 'Suzuki', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('04e2d354-6ca6-4cae-bf5a-ba8e695c866b', 'MAZDA', 'Mazda', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('106cdb19-b6df-4b2a-aafa-f47165fdea4e', 'MITSUBISHI', 'Mitsubishi', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('b7580500-d394-4255-ae12-3b767a366770', 'ISUZU', 'Isuzu', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('04683ad7-ef5a-4a6b-b8cf-49328561832d', 'CHEVROLET', 'Chevrolet', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('42bc7ab2-1bc8-4e01-bbe9-7aed26251225', 'JEEP', 'Jeep', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('7250cf4d-4baf-409d-941f-46ce931f3323', 'TESLA', 'Tesla', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('f4fa1316-f418-4833-a57a-f4278ebfaccb', 'FIAT', 'Fiat', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('d5a518d7-6be1-4495-b755-2722f65a684d', 'SKODA', 'Skoda', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('231da7db-30f6-48e4-b489-b1194f8f2636', 'OPEL', 'Opel', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('d23fbffc-4f6c-45c7-8051-584a6eb8daa7', 'SEAT', 'Seat', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00'),
-	('5411bc12-6985-48a0-85f7-b0326a3f1f07', 'LEXUS', 'Lexus', true, '2026-12-30 17:34:07.471107+00', '2026-12-30 17:34:07.471107+00');
+	('6c45c3d8-6fe2-4f3f-bfcd-7e949733344e', 'TOYOTA', 'Toyota', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('53f98616-0f4d-4279-a03a-0adc2a0bcc76', 'VOLKSWAGEN', 'Volkswagen', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('8db96495-360f-4efd-935d-b61621aa8cc8', 'MERCEDES_BENZ', 'Mercedes-Benz', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('f163482f-16e9-406c-b8d1-01b7091d2f51', 'BMW', 'BMW', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('7216ce96-972d-4a07-8b4e-2154c207ee22', 'AUDI', 'Audi', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('6ce61239-c876-4e6f-a243-ff51cbbba2e7', 'FORD', 'Ford', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('f2c7e27b-3cb8-4012-89ff-7c587b007484', 'NISSAN', 'Nissan', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('271a325f-9398-4e33-b82e-d91865c70b85', 'HONDA', 'Honda', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('3d78e837-7fe8-43ca-b00a-c02f1442d2de', 'HYUNDAI', 'Hyundai', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('6f575ae1-8147-4c3d-b5a3-2af83ef84d91', 'KIA', 'Kia', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('66e91beb-5421-481b-a3c6-6157ae851d70', 'PEUGEOT', 'Peugeot', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('735a0f71-a5ff-4539-9b7f-1d8c599df9e8', 'RENAULT', 'Renault', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('e2f6b713-162f-469c-a69e-9a89058dc571', 'VOLVO', 'Volvo', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('16ebae0d-3b79-4cc6-afea-7bb3bb477278', 'LAND_ROVER', 'Land Rover', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('f024492a-86ba-4e4c-bc13-ffbd60f9442c', 'SUZUKI', 'Suzuki', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('0a5f6480-04af-4d4d-9d14-dc9a3752909c', 'MAZDA', 'Mazda', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('a0166d1f-e2cf-441e-93cb-dc743ffe12bb', 'MITSUBISHI', 'Mitsubishi', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('0f4831cc-95c5-40c6-8a15-23088c0cf8b0', 'ISUZU', 'Isuzu', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('48e1302c-8348-4304-ba91-ea66649e410a', 'CHEVROLET', 'Chevrolet', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('db791a59-7296-4bfe-b692-a1137c4a4fd8', 'JEEP', 'Jeep', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('753a1b57-02a8-40dd-ba62-0e5540492e3d', 'TESLA', 'Tesla', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('c34a2361-2f77-4b22-9518-fa7b9f1c2cf4', 'FIAT', 'Fiat', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('637d4af8-5b74-44a3-a12c-0b3c0e44fbc2', 'SKODA', 'Skoda', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('7d971ffc-2801-484b-b0f1-7ea8ad583255', 'OPEL', 'Opel', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('7bf17e44-aa4f-4a27-9bf6-6bc937260657', 'SEAT', 'Seat', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00'),
+	('9ee8bc4c-606f-44cd-966e-f3b397fd49e2', 'LEXUS', 'Lexus', true, '2026-12-30 20:17:50.957327+00', '2026-12-30 20:17:50.957327+00');
 
 
 --
@@ -16269,111 +16403,111 @@ INSERT INTO public.vehicle_makes VALUES
 --
 
 INSERT INTO public.vehicle_models VALUES
-	('26dc7abf-763c-4d50-9f71-eb15f0ce0cad', '3255751c-a507-497b-88e9-5ff7ad9bcfe8', 'HIACE', 'Hiace', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('2b1701b8-95c4-4dbc-afa2-04a9f8a9875c', '3255751c-a507-497b-88e9-5ff7ad9bcfe8', 'YARIS', 'Yaris', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('a6b31a97-2ba9-41c7-a2af-7ef290d0f55b', '3255751c-a507-497b-88e9-5ff7ad9bcfe8', 'HILUX', 'Hilux', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('25b65692-60a5-4e1a-ac18-d189532063a8', '3255751c-a507-497b-88e9-5ff7ad9bcfe8', 'LAND_CRUISER', 'Land Cruiser', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('6aa46f65-4f6a-4f74-9424-24b98ee435df', '3255751c-a507-497b-88e9-5ff7ad9bcfe8', 'RAV4', 'RAV4', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('d1180375-58ca-4cc7-bf86-78494eec3c9d', '3255751c-a507-497b-88e9-5ff7ad9bcfe8', 'CAMRY', 'Camry', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('bec60779-42fe-49eb-af05-a675433f3bd9', '3255751c-a507-497b-88e9-5ff7ad9bcfe8', 'COROLLA', 'Corolla', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('91c9c821-a8ea-4324-90e5-0e05af3ea9fb', '42e00354-569b-40d1-bbaa-ab9b31c5f7b8', 'TRANSPORTER', 'Transporter', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('b815e01e-f6ce-45e7-baa4-3e79429451de', '42e00354-569b-40d1-bbaa-ab9b31c5f7b8', 'TIGUAN', 'Tiguan', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('596fc74b-a955-4ae6-ba06-32b9ec17b0c1', '42e00354-569b-40d1-bbaa-ab9b31c5f7b8', 'PASSAT', 'Passat', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('83574580-aa2e-4d9e-8d39-704f0cfbcd62', '42e00354-569b-40d1-bbaa-ab9b31c5f7b8', 'POLO', 'Polo', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('6fce07aa-29df-4d67-8204-0d119495f8f0', '42e00354-569b-40d1-bbaa-ab9b31c5f7b8', 'GOLF', 'Golf', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('a8c507a7-f633-47b9-9fa0-350f184f03ac', 'db9c6ec2-8e33-425d-8c96-b055c717a101', 'G_CLASS', 'G-Class', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('a8347253-a4b6-40de-a84d-f4e42b746d82', 'db9c6ec2-8e33-425d-8c96-b055c717a101', 'VITO', 'Vito', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('c8435f28-da90-4132-b038-7192a3afa5a3', 'db9c6ec2-8e33-425d-8c96-b055c717a101', 'SPRINTER', 'Sprinter', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('388ae08e-4d7c-4ae5-8a50-a9ebafa8d0d5', 'db9c6ec2-8e33-425d-8c96-b055c717a101', 'E_CLASS', 'E-Class', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('b80205f6-1dbd-49ce-a286-821ce3a36ef6', 'db9c6ec2-8e33-425d-8c96-b055c717a101', 'C_CLASS', 'C-Class', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('f6af928f-95db-45c3-89c2-8027bd9b2661', '734e5566-37d1-4d50-965f-b2c3c0a0c14a', 'X5', 'X5', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('ed227da5-dadd-4393-8762-32883b5f95a7', '734e5566-37d1-4d50-965f-b2c3c0a0c14a', 'X3', 'X3', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('5d93c9e2-943d-452a-a622-2f79eef53036', '734e5566-37d1-4d50-965f-b2c3c0a0c14a', 'SERIES_5', '5 Series', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('f439656c-6f50-4328-a0a5-014a955c5319', '734e5566-37d1-4d50-965f-b2c3c0a0c14a', 'SERIES_3', '3 Series', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('db41adc0-2f31-4f73-abb6-a2fb17c16c0c', 'd783997f-b37e-4969-a3bc-4455ffdff81f', 'Q5', 'Q5', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('b7779105-e0cd-4a1f-b15d-f078fc7bae9d', 'd783997f-b37e-4969-a3bc-4455ffdff81f', 'A4', 'A4', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('502943cc-3d6b-4f0f-99ad-15235daae336', 'd783997f-b37e-4969-a3bc-4455ffdff81f', 'A3', 'A3', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('86102e10-129b-4def-bfc8-aeb4a8e2bf93', '1a31d225-2c9c-465d-98d0-3ae1d5c40f35', 'FIESTA', 'Fiesta', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('a4d701e0-1cbb-4222-a393-e740d2aedcf4', '1a31d225-2c9c-465d-98d0-3ae1d5c40f35', 'FOCUS', 'Focus', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('945025d7-495a-45a0-8af4-c6b73dcb2c17', '1a31d225-2c9c-465d-98d0-3ae1d5c40f35', 'RANGER', 'Ranger', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('f59e3503-1159-4297-9da6-e46aa4416aa8', '1a31d225-2c9c-465d-98d0-3ae1d5c40f35', 'TRANSIT', 'Transit', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('cf4b7a1a-89c7-45cf-ae01-1351873f90e5', '4dde87e6-0e31-4925-acfd-581eca52f3a5', 'SUNNY', 'Sunny', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('268e9c8d-aa86-4543-8a2d-083151b5ac44', '4dde87e6-0e31-4925-acfd-581eca52f3a5', 'QASHQAI', 'Qashqai', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('658bfe6b-abf5-4a46-993b-f553450b8d93', '4dde87e6-0e31-4925-acfd-581eca52f3a5', 'NAVARA', 'Navara', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('d55afc45-c6fe-44eb-b16e-a702813b5bf0', '4dde87e6-0e31-4925-acfd-581eca52f3a5', 'PATROL', 'Patrol', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('ae352a6a-b9c0-42af-81fb-a900e34114b4', '281fd34e-4558-4a19-931b-cd3f80a85437', 'ACCORD', 'Accord', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('6d231f62-e4ae-4eb1-bd6a-f981b5048225', '281fd34e-4558-4a19-931b-cd3f80a85437', 'CR_V', 'CR-V', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('1faca324-35ee-48f9-974a-c1512b778e3b', '281fd34e-4558-4a19-931b-cd3f80a85437', 'CIVIC', 'Civic', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('4016b338-3846-40da-9d14-666156c128c5', '3cebf135-aec6-44de-b28e-163ff0291db6', 'H1', 'H-1', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('cb4b8352-4517-48cb-a183-7e86b5779f79', '3cebf135-aec6-44de-b28e-163ff0291db6', 'ELANTRA', 'Elantra', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('f6ce603a-72fc-452a-83ba-6a470e4e21e0', '3cebf135-aec6-44de-b28e-163ff0291db6', 'SANTA_FE', 'Santa Fe', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('337e796e-5ee7-4132-9dcf-0fd39f502531', '3cebf135-aec6-44de-b28e-163ff0291db6', 'TUCSON', 'Tucson', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('bddf6b23-0c84-4217-8141-925397907e67', '7cb020b4-ed9d-4d32-a85d-2a0d006206c8', 'RIO', 'Rio', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('f5662c53-d304-4b01-a637-b0dcc8ce7f42', '7cb020b4-ed9d-4d32-a85d-2a0d006206c8', 'SORENTO', 'Sorento', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('dd38ab2e-aaca-46bc-881e-90872aa592c2', '7cb020b4-ed9d-4d32-a85d-2a0d006206c8', 'SPORTAGE', 'Sportage', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('2de86e2e-98e5-4d8a-9a04-f2dca3ef64da', 'ccf8b282-5c00-414b-ac9e-cd0014bf6a42', 'PARTNER', 'Partner', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('ddf666df-b67a-46cc-a020-f86d139c46f3', 'ccf8b282-5c00-414b-ac9e-cd0014bf6a42', 'P3008', '3008', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('f70e0efa-e863-4205-939d-3cf2cda416a9', 'ccf8b282-5c00-414b-ac9e-cd0014bf6a42', 'P208', '208', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('552f429c-9025-4cac-9438-87740e7d0a8e', '268ee0a5-4b14-459c-a578-b8dd54b00ea3', 'KANGOO', 'Kangoo', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('41aaac8e-784d-4c7b-9ee1-ee724b735d15', '268ee0a5-4b14-459c-a578-b8dd54b00ea3', 'MEGANE', 'Megane', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('cbfaec71-33aa-421b-afa1-1575aa7f198c', '268ee0a5-4b14-459c-a578-b8dd54b00ea3', 'CLIO', 'Clio', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('2c568fa8-7c51-4eeb-8e9e-b120f8279512', '4187031a-377a-4410-8155-0872c3fce304', 'XC90', 'XC90', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('178942ae-9b92-4f0b-a6b9-b0ca0d94ed32', '4187031a-377a-4410-8155-0872c3fce304', 'XC60', 'XC60', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('0c37601a-e017-4170-9245-0b15ebdbe22e', 'e3633420-ee32-4171-bb48-b4cec812066f', 'RANGE_ROVER', 'Range Rover', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('a38df548-2485-4b2c-ab2a-89c17d8fcc1f', 'e3633420-ee32-4171-bb48-b4cec812066f', 'DISCOVERY', 'Discovery', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('19b05305-428b-4f7b-b105-c6578a3938a2', 'e3633420-ee32-4171-bb48-b4cec812066f', 'DEFENDER', 'Defender', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('4f711ef2-f4e0-4f02-bf50-55a42018f616', '6e1176cf-c659-408a-b1a9-8138e56d5298', 'SWIFT', 'Swift', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('d87846cb-b039-4ea8-8696-d5ff43e5eb61', '6e1176cf-c659-408a-b1a9-8138e56d5298', 'JIMNY', 'Jimny', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('811d5097-8cce-46ef-b01f-3bca7d5f3b36', '6e1176cf-c659-408a-b1a9-8138e56d5298', 'VITARA', 'Vitara', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('a9fab4b4-ffa8-4958-8571-acac6f23b777', '04e2d354-6ca6-4cae-bf5a-ba8e695c866b', 'MAZDA3', 'Mazda3', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('035e8cef-d2d3-4736-9a7f-4ff24df38249', '04e2d354-6ca6-4cae-bf5a-ba8e695c866b', 'CX_5', 'CX-5', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('5ccef466-012c-43fe-b4be-980dff21f163', '106cdb19-b6df-4b2a-aafa-f47165fdea4e', 'L200', 'L200', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('352f937c-ebb0-4091-9ac1-1c62ebe3062d', '106cdb19-b6df-4b2a-aafa-f47165fdea4e', 'PAJERO', 'Pajero', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('1c7bf3af-002e-47cb-bde7-b6b28edbbe11', 'b7580500-d394-4255-ae12-3b767a366770', 'N_SERIES', 'N-Series', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('07102fd4-1dd0-429f-a327-668f11bfea70', 'b7580500-d394-4255-ae12-3b767a366770', 'D_MAX', 'D-Max', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('183b5007-16f6-430e-a5db-75de1d081e5a', '04683ad7-ef5a-4a6b-b8cf-49328561832d', 'TRAILBLAZER', 'Trailblazer', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('3c020016-4d48-463a-9446-c35a9c2c8f01', '04683ad7-ef5a-4a6b-b8cf-49328561832d', 'SPARK', 'Spark', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('f1b8bd87-6d43-480e-aefd-07d0c800e2ee', '42bc7ab2-1bc8-4e01-bbe9-7aed26251225', 'GRAND_CHEROKEE', 'Grand Cherokee', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('3e460b76-9cd1-4a07-97d9-34d52125ddee', '42bc7ab2-1bc8-4e01-bbe9-7aed26251225', 'WRANGLER', 'Wrangler', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('462d6a4d-9e4e-4a3b-be5c-dacb62b9f7bf', '7250cf4d-4baf-409d-941f-46ce931f3323', 'MODEL_Y', 'Model Y', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('44ccee3c-8051-4b48-9e65-8e22e9dbd444', '7250cf4d-4baf-409d-941f-46ce931f3323', 'MODEL_3', 'Model 3', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('bc81f66b-ca3e-4afe-b782-634a7c826fcb', 'f4fa1316-f418-4833-a57a-f4278ebfaccb', 'FIAT_500', '500', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('4a660d53-cc57-49c3-a387-ca807193e380', 'f4fa1316-f418-4833-a57a-f4278ebfaccb', 'DUCATO', 'Ducato', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('83ef8da1-9449-44b3-aa07-3b96e8d18fe6', 'd5a518d7-6be1-4495-b755-2722f65a684d', 'SUPERB', 'Superb', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('4ca59477-fb07-4d17-899f-9f3229a6ce26', 'd5a518d7-6be1-4495-b755-2722f65a684d', 'OCTAVIA', 'Octavia', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('fe194ae7-2e7c-4192-99d8-3cf90c5d8f53', '231da7db-30f6-48e4-b489-b1194f8f2636', 'ASTRA', 'Astra', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('334bb4de-28f5-407c-a4ae-d954e9835831', '231da7db-30f6-48e4-b489-b1194f8f2636', 'CORSA', 'Corsa', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('5767f40c-dd09-4c00-8913-bc5f473f43c8', 'd23fbffc-4f6c-45c7-8051-584a6eb8daa7', 'LEON', 'Leon', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('63e232f2-fd30-4b14-abfe-5aaf24ed3b64', 'd23fbffc-4f6c-45c7-8051-584a6eb8daa7', 'IBIZA', 'Ibiza', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('fb3cb126-ae87-49ac-ad1f-539cb199d2bc', '5411bc12-6985-48a0-85f7-b0326a3f1f07', 'GX', 'GX', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('3cd71338-1049-4808-8d35-f8b360cff00f', '5411bc12-6985-48a0-85f7-b0326a3f1f07', 'RX', 'RX', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('a01a1cb5-6a9e-43f8-94ae-c6814d101e27', '5411bc12-6985-48a0-85f7-b0326a3f1f07', 'LX', 'LX', true, '2026-12-30 17:34:07.514072+00', '2026-12-30 17:34:07.514072+00'),
-	('dc2c439b-aa47-4846-a8b6-0da2a55df4fd', '3255751c-a507-497b-88e9-5ff7ad9bcfe8', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('a955709b-c755-4d2c-9b78-a930f2bc62d0', '42e00354-569b-40d1-bbaa-ab9b31c5f7b8', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('eac6e33f-f73f-4721-ab4c-7c05b6f0b596', 'db9c6ec2-8e33-425d-8c96-b055c717a101', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('23544389-667d-4640-ba09-989ec43de937', '734e5566-37d1-4d50-965f-b2c3c0a0c14a', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('79c619c4-fd1b-4dc7-a4aa-9ef6608ca638', 'd783997f-b37e-4969-a3bc-4455ffdff81f', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('1ba7fbde-9e77-47bb-a120-d63d8680e934', '1a31d225-2c9c-465d-98d0-3ae1d5c40f35', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('26f80ffd-0389-425d-9388-bdebc24e7053', '4dde87e6-0e31-4925-acfd-581eca52f3a5', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('b0a03cfb-311e-4f41-aeed-9da1dcf8bc17', '281fd34e-4558-4a19-931b-cd3f80a85437', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('5b08ca6d-79fb-4851-a800-2637be124835', '3cebf135-aec6-44de-b28e-163ff0291db6', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('dbea13e8-b372-45b7-a584-7709d42b3c59', '7cb020b4-ed9d-4d32-a85d-2a0d006206c8', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('d9217321-9b83-4d62-8760-16ea164cb7a5', 'ccf8b282-5c00-414b-ac9e-cd0014bf6a42', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('df2d5439-66ef-470e-ab70-5c9508e8b2d8', '268ee0a5-4b14-459c-a578-b8dd54b00ea3', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('1bf2530e-836c-4ad9-8a61-3cb54b8e1653', '4187031a-377a-4410-8155-0872c3fce304', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('662b42c3-ab8e-462b-8202-bfe1c0b4e1e8', 'e3633420-ee32-4171-bb48-b4cec812066f', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('285bd9cc-2993-4259-b301-26487e7f8237', '6e1176cf-c659-408a-b1a9-8138e56d5298', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('0b8f8710-cff2-469a-98e6-6ecaf4ac820d', '04e2d354-6ca6-4cae-bf5a-ba8e695c866b', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('3148cffc-2395-4677-af01-2924a555f851', '106cdb19-b6df-4b2a-aafa-f47165fdea4e', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('1a9359ee-7dad-4ae9-834c-820eda01bd51', 'b7580500-d394-4255-ae12-3b767a366770', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('0a396718-d435-413a-879b-1685c7933eaf', '04683ad7-ef5a-4a6b-b8cf-49328561832d', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('58b1ec25-ae8a-4f6d-a824-ba6660bfbcd8', '42bc7ab2-1bc8-4e01-bbe9-7aed26251225', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('2005761e-ab8d-4e11-8d70-3c7f09d5c39b', '7250cf4d-4baf-409d-941f-46ce931f3323', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('e5d64a0e-ec5f-4f9b-b1b5-a13e3ef2c881', 'f4fa1316-f418-4833-a57a-f4278ebfaccb', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('e6fead27-7fda-4439-a214-efb8ba924c7e', 'd5a518d7-6be1-4495-b755-2722f65a684d', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('83179c38-42c0-4c2f-a0da-f7d5c1ca2a3b', '231da7db-30f6-48e4-b489-b1194f8f2636', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('e4b339a6-6425-43d1-a778-189725850e3f', 'd23fbffc-4f6c-45c7-8051-584a6eb8daa7', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00'),
-	('0989b3e7-dda7-448f-85d4-4fc5ab3dc6eb', '5411bc12-6985-48a0-85f7-b0326a3f1f07', 'OTHER', 'Other', true, '2026-12-30 17:34:07.582765+00', '2026-12-30 17:34:07.582765+00');
+	('c59f36ef-ef2b-41fe-8815-d08ee9c400c1', '6c45c3d8-6fe2-4f3f-bfcd-7e949733344e', 'HIACE', 'Hiace', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('85c4efa9-04aa-4977-8eae-a7c83aec5e47', '6c45c3d8-6fe2-4f3f-bfcd-7e949733344e', 'YARIS', 'Yaris', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('6597b360-4984-4c59-94ff-41c8f3126622', '6c45c3d8-6fe2-4f3f-bfcd-7e949733344e', 'HILUX', 'Hilux', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('474a2603-77e0-4338-9ade-7ee80f18f321', '6c45c3d8-6fe2-4f3f-bfcd-7e949733344e', 'LAND_CRUISER', 'Land Cruiser', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('a2c32d37-159a-461d-8c4d-4baf5ebdd806', '6c45c3d8-6fe2-4f3f-bfcd-7e949733344e', 'RAV4', 'RAV4', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('38a0aac3-b666-4034-824f-cf6fd74c7a19', '6c45c3d8-6fe2-4f3f-bfcd-7e949733344e', 'CAMRY', 'Camry', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('040ae402-a82b-4768-8c60-44d07f51e7da', '6c45c3d8-6fe2-4f3f-bfcd-7e949733344e', 'COROLLA', 'Corolla', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('6c831f50-c1a6-4400-8a3c-463b900cd783', '53f98616-0f4d-4279-a03a-0adc2a0bcc76', 'TRANSPORTER', 'Transporter', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('49dcda25-e0ff-491b-9593-b14dc510cdca', '53f98616-0f4d-4279-a03a-0adc2a0bcc76', 'TIGUAN', 'Tiguan', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('c6224af9-154c-4ca5-ab4e-9ffaec64d78d', '53f98616-0f4d-4279-a03a-0adc2a0bcc76', 'PASSAT', 'Passat', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('8e2c657d-b86f-4150-b5c4-6bd0d0195106', '53f98616-0f4d-4279-a03a-0adc2a0bcc76', 'POLO', 'Polo', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('29091572-3d29-4656-ab67-07b6c9968390', '53f98616-0f4d-4279-a03a-0adc2a0bcc76', 'GOLF', 'Golf', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('fd14182d-4b0c-45bd-8b44-be964d4f9714', '8db96495-360f-4efd-935d-b61621aa8cc8', 'G_CLASS', 'G-Class', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('06b0320a-ef16-4ab2-9f52-d8ecf52d3da5', '8db96495-360f-4efd-935d-b61621aa8cc8', 'VITO', 'Vito', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('3027c20d-b6cd-420c-b943-15f08a889a27', '8db96495-360f-4efd-935d-b61621aa8cc8', 'SPRINTER', 'Sprinter', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('c40277b6-a95d-4dd0-a370-0e643bc2c9b9', '8db96495-360f-4efd-935d-b61621aa8cc8', 'E_CLASS', 'E-Class', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('dd8560a5-64b5-4f5b-9b63-7d9b26d360f5', '8db96495-360f-4efd-935d-b61621aa8cc8', 'C_CLASS', 'C-Class', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('2ea07355-70f2-4116-8287-6529dc1b68ce', 'f163482f-16e9-406c-b8d1-01b7091d2f51', 'X5', 'X5', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('eb5cab3c-8ec0-4803-be79-fa2c2158caba', 'f163482f-16e9-406c-b8d1-01b7091d2f51', 'X3', 'X3', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('fcbccc71-97c5-4953-b7b6-9b60706a1106', 'f163482f-16e9-406c-b8d1-01b7091d2f51', 'SERIES_5', '5 Series', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('2695980f-90f4-41cf-93c3-f6d96b42cce4', 'f163482f-16e9-406c-b8d1-01b7091d2f51', 'SERIES_3', '3 Series', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('2ea438c7-9097-48ef-8c6b-6ba694603d9e', '7216ce96-972d-4a07-8b4e-2154c207ee22', 'Q5', 'Q5', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('3bcb60b8-a309-4fb9-a2d9-5e9ea4c7fa8f', '7216ce96-972d-4a07-8b4e-2154c207ee22', 'A4', 'A4', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('c881cb9d-fe5d-4192-a33a-8066a0569e43', '7216ce96-972d-4a07-8b4e-2154c207ee22', 'A3', 'A3', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('05724177-214e-4043-9cc5-117f7a2c6ee1', '6ce61239-c876-4e6f-a243-ff51cbbba2e7', 'FIESTA', 'Fiesta', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('606d933a-e470-49e1-aa29-84f73a579153', '6ce61239-c876-4e6f-a243-ff51cbbba2e7', 'FOCUS', 'Focus', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('4cb281ec-7cc5-4a4a-a453-c21565394ee4', '6ce61239-c876-4e6f-a243-ff51cbbba2e7', 'RANGER', 'Ranger', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('7850d432-0bef-43d6-99b4-0796a5b8d45a', '6ce61239-c876-4e6f-a243-ff51cbbba2e7', 'TRANSIT', 'Transit', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('3de2a0f6-4146-4a08-a15b-adfd72259a6c', 'f2c7e27b-3cb8-4012-89ff-7c587b007484', 'SUNNY', 'Sunny', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('52b93bbf-789a-439a-82c0-5a755930013b', 'f2c7e27b-3cb8-4012-89ff-7c587b007484', 'QASHQAI', 'Qashqai', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('ef297f33-8351-4e42-96d8-69c39f076b90', 'f2c7e27b-3cb8-4012-89ff-7c587b007484', 'NAVARA', 'Navara', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('6a53f051-948d-463c-9cda-f37bdd3a99a3', 'f2c7e27b-3cb8-4012-89ff-7c587b007484', 'PATROL', 'Patrol', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('8bcde445-8f14-4fdd-8a19-f46f0b9644ec', '271a325f-9398-4e33-b82e-d91865c70b85', 'ACCORD', 'Accord', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('a73c118e-d9bb-46ff-8097-a896da398185', '271a325f-9398-4e33-b82e-d91865c70b85', 'CR_V', 'CR-V', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('29c2b241-f7b5-474f-ac3e-24dd9cdccd35', '271a325f-9398-4e33-b82e-d91865c70b85', 'CIVIC', 'Civic', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('fc18c4c8-bc17-4e68-bd90-fc9170d9ad3f', '3d78e837-7fe8-43ca-b00a-c02f1442d2de', 'H1', 'H-1', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('9aef8b5f-857c-4411-a1b2-cd45b70cb214', '3d78e837-7fe8-43ca-b00a-c02f1442d2de', 'ELANTRA', 'Elantra', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('b3965875-8d54-41fe-b766-e2f264c8b06c', '3d78e837-7fe8-43ca-b00a-c02f1442d2de', 'SANTA_FE', 'Santa Fe', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('fc216ca2-ebbb-44f3-bba4-c32e76935805', '3d78e837-7fe8-43ca-b00a-c02f1442d2de', 'TUCSON', 'Tucson', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('dd840ca4-367b-421d-8028-f86bf2b5818a', '6f575ae1-8147-4c3d-b5a3-2af83ef84d91', 'RIO', 'Rio', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('e67e7d01-a00e-40e0-a981-3c723ccc6857', '6f575ae1-8147-4c3d-b5a3-2af83ef84d91', 'SORENTO', 'Sorento', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('f9a96fc5-01f7-4979-9d66-feb76baf13a1', '6f575ae1-8147-4c3d-b5a3-2af83ef84d91', 'SPORTAGE', 'Sportage', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('6ae228ac-a686-4906-a993-7839079c6aef', '66e91beb-5421-481b-a3c6-6157ae851d70', 'PARTNER', 'Partner', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('3a6c3e88-07ed-41c3-973e-3bec5d1b2253', '66e91beb-5421-481b-a3c6-6157ae851d70', 'P3008', '3008', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('d35e43d4-f5b4-4938-8f67-8a8444e40e3d', '66e91beb-5421-481b-a3c6-6157ae851d70', 'P208', '208', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('f52879ca-c86f-4e99-a437-43f7cb3fc7ea', '735a0f71-a5ff-4539-9b7f-1d8c599df9e8', 'KANGOO', 'Kangoo', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('75f0255a-4033-4396-970e-8a196ec8e191', '735a0f71-a5ff-4539-9b7f-1d8c599df9e8', 'MEGANE', 'Megane', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('49bc245f-e6fb-4602-b11d-f739b3192613', '735a0f71-a5ff-4539-9b7f-1d8c599df9e8', 'CLIO', 'Clio', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('8d20b3b0-d5ec-4609-a04f-316994b9e670', 'e2f6b713-162f-469c-a69e-9a89058dc571', 'XC90', 'XC90', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('8765381e-f016-49b4-aa6f-20988c5def2f', 'e2f6b713-162f-469c-a69e-9a89058dc571', 'XC60', 'XC60', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('0df8b006-2a07-4ed1-b43f-294785e798e3', '16ebae0d-3b79-4cc6-afea-7bb3bb477278', 'RANGE_ROVER', 'Range Rover', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('c15082dc-7447-4188-b214-5f5d11427a20', '16ebae0d-3b79-4cc6-afea-7bb3bb477278', 'DISCOVERY', 'Discovery', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('2af6021f-fd8e-4576-a8db-ecb9d4ea8256', '16ebae0d-3b79-4cc6-afea-7bb3bb477278', 'DEFENDER', 'Defender', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('9b0bfd92-9e39-48b6-bc67-dba0a5015e4a', 'f024492a-86ba-4e4c-bc13-ffbd60f9442c', 'SWIFT', 'Swift', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('54bd2987-d6e5-4e30-b47e-756ee8f4a99f', 'f024492a-86ba-4e4c-bc13-ffbd60f9442c', 'JIMNY', 'Jimny', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('2ad7fab7-2d62-4bad-bee9-f52d4eb4352c', 'f024492a-86ba-4e4c-bc13-ffbd60f9442c', 'VITARA', 'Vitara', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('5136d5ed-e752-438a-9f9d-f8c552753a7b', '0a5f6480-04af-4d4d-9d14-dc9a3752909c', 'MAZDA3', 'Mazda3', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('5b24bf2e-06c0-4328-98b9-4f48bdc84f21', '0a5f6480-04af-4d4d-9d14-dc9a3752909c', 'CX_5', 'CX-5', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('d6795302-fa9a-4ac6-95e1-0286923333d3', 'a0166d1f-e2cf-441e-93cb-dc743ffe12bb', 'L200', 'L200', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('0f2ef142-bba3-46ba-82be-f8336cbcf13d', 'a0166d1f-e2cf-441e-93cb-dc743ffe12bb', 'PAJERO', 'Pajero', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('e18d2745-cc8b-4644-890a-c7ed92af3fba', '0f4831cc-95c5-40c6-8a15-23088c0cf8b0', 'N_SERIES', 'N-Series', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('a0c022d3-13d4-4662-8cd6-68b8953b4080', '0f4831cc-95c5-40c6-8a15-23088c0cf8b0', 'D_MAX', 'D-Max', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('301631f7-2c8c-464c-a49f-d4bedcd9d9b2', '48e1302c-8348-4304-ba91-ea66649e410a', 'TRAILBLAZER', 'Trailblazer', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('72f465a1-eea2-442f-9aef-9d2fe15da205', '48e1302c-8348-4304-ba91-ea66649e410a', 'SPARK', 'Spark', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('f005943b-28a1-49a9-ab43-72a2c4f8691a', 'db791a59-7296-4bfe-b692-a1137c4a4fd8', 'GRAND_CHEROKEE', 'Grand Cherokee', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('80199ad5-cf59-4d6f-99c3-425ec6f1eef1', 'db791a59-7296-4bfe-b692-a1137c4a4fd8', 'WRANGLER', 'Wrangler', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('347dddf2-5adf-489f-82f0-1b08b1e6b800', '753a1b57-02a8-40dd-ba62-0e5540492e3d', 'MODEL_Y', 'Model Y', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('8f2d8d64-5ea6-4bed-890c-e45b3e711c33', '753a1b57-02a8-40dd-ba62-0e5540492e3d', 'MODEL_3', 'Model 3', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('3fc93a33-12f9-48e3-8867-0b87331a5bfe', 'c34a2361-2f77-4b22-9518-fa7b9f1c2cf4', 'FIAT_500', '500', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('6993aa82-d26b-4e0b-b765-a84546954778', 'c34a2361-2f77-4b22-9518-fa7b9f1c2cf4', 'DUCATO', 'Ducato', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('757ffd98-9938-4c8d-bade-6184baf52e3b', '637d4af8-5b74-44a3-a12c-0b3c0e44fbc2', 'SUPERB', 'Superb', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('17e878cf-fa96-4dc5-a66d-456ff5b9c59c', '637d4af8-5b74-44a3-a12c-0b3c0e44fbc2', 'OCTAVIA', 'Octavia', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('6aaea33d-ee6a-4772-80af-736e68780b3f', '7d971ffc-2801-484b-b0f1-7ea8ad583255', 'ASTRA', 'Astra', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('53e54b40-b0f6-4246-868d-b79fae03a30c', '7d971ffc-2801-484b-b0f1-7ea8ad583255', 'CORSA', 'Corsa', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('87a886cc-fc81-4afd-afcd-ac9e314e7498', '7bf17e44-aa4f-4a27-9bf6-6bc937260657', 'LEON', 'Leon', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('96c28923-8a72-493a-8c26-6ff89b12f0f1', '7bf17e44-aa4f-4a27-9bf6-6bc937260657', 'IBIZA', 'Ibiza', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('653b67e4-175d-4a74-95a6-2b010d4a77bd', '9ee8bc4c-606f-44cd-966e-f3b397fd49e2', 'GX', 'GX', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('6f9f02fe-bcc0-4e95-b04a-09dfd0eb4d02', '9ee8bc4c-606f-44cd-966e-f3b397fd49e2', 'RX', 'RX', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('a564f088-9a8f-4246-abba-7b678fb8a803', '9ee8bc4c-606f-44cd-966e-f3b397fd49e2', 'LX', 'LX', true, '2026-12-30 20:17:50.958363+00', '2026-12-30 20:17:50.958363+00'),
+	('d4d21d05-005b-4783-b762-723e605a2226', '6c45c3d8-6fe2-4f3f-bfcd-7e949733344e', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('766f0239-7251-4a60-9410-a912bf274601', '53f98616-0f4d-4279-a03a-0adc2a0bcc76', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('e78d2411-2218-4615-9c45-89941adbfaf2', '8db96495-360f-4efd-935d-b61621aa8cc8', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('9351fd23-64be-42f1-a21d-1255d4837032', 'f163482f-16e9-406c-b8d1-01b7091d2f51', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('a18535ed-377a-463f-b978-d0692803553a', '7216ce96-972d-4a07-8b4e-2154c207ee22', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('c9061068-aab9-4692-8ef8-c1f658fcbe90', '6ce61239-c876-4e6f-a243-ff51cbbba2e7', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('80ca2452-91e7-4fa0-beb4-9dad3080a059', 'f2c7e27b-3cb8-4012-89ff-7c587b007484', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('0e439111-add8-4bb2-b742-6de5e3e10803', '271a325f-9398-4e33-b82e-d91865c70b85', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('15b5cc31-968e-4eae-9eb9-43c4d5514a48', '3d78e837-7fe8-43ca-b00a-c02f1442d2de', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('a56bbfeb-9135-4271-b051-a9e0244d94a4', '6f575ae1-8147-4c3d-b5a3-2af83ef84d91', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('9b6c971f-69e6-4d13-8c9c-92d632f33976', '66e91beb-5421-481b-a3c6-6157ae851d70', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('07a7992f-49f3-4443-8cbf-85d4635d5320', '735a0f71-a5ff-4539-9b7f-1d8c599df9e8', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('9f151590-bd41-41a4-a5be-59780a372049', 'e2f6b713-162f-469c-a69e-9a89058dc571', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('29e63bbb-ee5d-4d3e-88ed-8663ab3b9016', '16ebae0d-3b79-4cc6-afea-7bb3bb477278', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('2c733c5c-6532-4681-ad21-61c5d1f346cf', 'f024492a-86ba-4e4c-bc13-ffbd60f9442c', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('9983c837-a6e9-4dc7-b0e8-565eb66a46dd', '0a5f6480-04af-4d4d-9d14-dc9a3752909c', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('ad4e175f-290d-4bee-8c85-ac476867ddf8', 'a0166d1f-e2cf-441e-93cb-dc743ffe12bb', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('600e39cd-f1ea-42c6-949a-c74d5a43562e', '0f4831cc-95c5-40c6-8a15-23088c0cf8b0', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('d7720f7b-2b7f-41a2-92cb-af9e6dde35f9', '48e1302c-8348-4304-ba91-ea66649e410a', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('221d2baa-fd9d-43c6-bb5a-31c75a923d46', 'db791a59-7296-4bfe-b692-a1137c4a4fd8', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('4bc726c6-1b0d-4349-aa00-cd0a2504ac80', '753a1b57-02a8-40dd-ba62-0e5540492e3d', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('77d588fe-8430-4deb-8704-5cea11c7e193', 'c34a2361-2f77-4b22-9518-fa7b9f1c2cf4', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('da555a15-cea2-467f-bdf6-86122abe2819', '637d4af8-5b74-44a3-a12c-0b3c0e44fbc2', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('60edfb6b-bf5a-4c25-91ae-8d2344140607', '7d971ffc-2801-484b-b0f1-7ea8ad583255', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('d6803383-53b0-4f11-95bd-fa5c0a020607', '7bf17e44-aa4f-4a27-9bf6-6bc937260657', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00'),
+	('8aef345a-1b4f-42d1-8584-55eedba412cd', '9ee8bc4c-606f-44cd-966e-f3b397fd49e2', 'OTHER', 'Other', true, '2026-12-30 20:17:50.963183+00', '2026-12-30 20:17:50.963183+00');
 
 
 --
@@ -18306,6 +18440,14 @@ ALTER TABLE ONLY public.matchmaking_deferrals
 
 
 --
+-- Name: matchmaking_extra_filters matchmaking_extra_filters_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_extra_filters
+    ADD CONSTRAINT matchmaking_extra_filters_pkey PRIMARY KEY (user_id);
+
+
+--
 -- Name: matchmaking_genders matchmaking_genders_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -18367,6 +18509,14 @@ ALTER TABLE ONLY public.matchmaking_preference_religions
 
 ALTER TABLE ONLY public.matchmaking_preferences
     ADD CONSTRAINT matchmaking_preferences_pkey PRIMARY KEY (user_id);
+
+
+--
+-- Name: matchmaking_profile_boosts matchmaking_profile_boosts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_profile_boosts
+    ADD CONSTRAINT matchmaking_profile_boosts_pkey PRIMARY KEY (id);
 
 
 --
@@ -22461,6 +22611,13 @@ CREATE INDEX ix_matchmaking_pref_languages ON public.matchmaking_preference_lang
 --
 
 CREATE INDEX ix_matchmaking_pref_religions ON public.matchmaking_preference_religions USING btree (religion_id, user_id);
+
+
+--
+-- Name: ix_matchmaking_profile_boosts_user_end; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_matchmaking_profile_boosts_user_end ON public.matchmaking_profile_boosts USING btree (user_id, ends_at DESC);
 
 
 --
@@ -26959,6 +27116,14 @@ ALTER TABLE ONLY public.ad_campaign_targets
 
 
 --
+-- Name: ad_campaigns ad_campaigns_benefit_usage_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_campaigns
+    ADD CONSTRAINT ad_campaigns_benefit_usage_id_fkey FOREIGN KEY (benefit_usage_id) REFERENCES public.billing_usage_records(id) ON DELETE SET NULL;
+
+
+--
 -- Name: ad_campaigns ad_campaigns_billing_order_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -29799,6 +29964,14 @@ ALTER TABLE ONLY public.matchmaking_deferrals
 
 
 --
+-- Name: matchmaking_extra_filters matchmaking_extra_filters_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_extra_filters
+    ADD CONSTRAINT matchmaking_extra_filters_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.profiles(id) ON DELETE CASCADE;
+
+
+--
 -- Name: matchmaking_matches matchmaking_matches_closed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -29908,6 +30081,14 @@ ALTER TABLE ONLY public.matchmaking_preference_religions
 
 ALTER TABLE ONLY public.matchmaking_preferences
     ADD CONSTRAINT matchmaking_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.matchmaking_profiles(user_id) ON DELETE CASCADE;
+
+
+--
+-- Name: matchmaking_profile_boosts matchmaking_profile_boosts_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_profile_boosts
+    ADD CONSTRAINT matchmaking_profile_boosts_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.profiles(id) ON DELETE CASCADE;
 
 
 --

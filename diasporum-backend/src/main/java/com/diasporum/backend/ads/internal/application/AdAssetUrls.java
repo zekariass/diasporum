@@ -60,7 +60,7 @@ public class AdAssetUrls {
                 v.frequencyCapWindowHours(), v.status(), v.rejectionReason(), v.totalImpressions(),
                 v.totalClicks(), v.totalSpendMinor(), v.fundedMinor(), v.availableMinor(), v.createdAt(),
                 v.updatedAt(), v.placements(), v.targets(),
-                v.creatives().stream().map(c -> withUrls(c, urls)).toList());
+                v.creatives().stream().map(c -> withUrls(c, urls)).toList(), v.benefitFeatureKey());
     }
 
     public CreativeView withUrls(CreativeView c) {

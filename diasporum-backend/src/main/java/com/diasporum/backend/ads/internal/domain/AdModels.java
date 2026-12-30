@@ -8,6 +8,8 @@ import java.util.UUID;
 
 /** Ads module request and view models. Money is in minor units of the campaign currency. */
 public final class AdModels {
+    public static final String FREE_BOOST = "POST_BOOST_FREE";
+
     private AdModels() {
     }
 
@@ -49,7 +51,7 @@ public final class AdModels {
             String status, String rejectionReason, long totalImpressions, long totalClicks,
             long totalSpendMinor, long fundedMinor, long availableMinor, Instant createdAt,
             Instant updatedAt, List<String> placements, List<TargetView> targets,
-            List<CreativeView> creatives) {
+            List<CreativeView> creatives, String benefitFeatureKey) {
     }
 
     public record TargetView(UUID id, String dimension, String mode, UUID communityId,
@@ -86,11 +88,36 @@ public final class AdModels {
             String pricingModel, String chargeModel, Long bidAmountMinor, String currencyCode,
             Long fixedFeeAmountMinor, Long budgetLimitMinor, Instant startsAt, Instant endsAt,
             String timezone, Integer frequencyCapCount, Integer frequencyCapWindowHours,
-            long totalImpressions, long totalClicks, long billableUnits, long totalSpendMinor) {
+            long totalImpressions, long totalClicks, long billableUnits, long totalSpendMinor,
+            String benefitFeatureKey, UUID benefitUsageId) {
+
+        /** A plan benefit pays for all of it, so what was granted cannot be changed afterwards. */
+        public boolean freeBoost() {
+            return FREE_BOOST.equals(benefitFeatureKey);
+        }
     }
 
     public record CreativeRow(UUID id, UUID campaignId, String creativeType, String format,
             String status, String headline, UUID feedPostId) {
+    }
+
+    // ------------------------------------------------------------------ boosts
+
+    /** {@code audience} is COMMUNITY, ORIGIN or COUNTRY, seen from the post's own community. */
+    public record BoostInput(UUID postId, String audience, boolean free, Long budgetMinor, Integer days) {
+    }
+
+    /** {@code communities} counts the active communities the audience covers. */
+    public record BoostAudience(String key, String name, long communities, long members) {
+    }
+
+    /** A member's free boosts; {@code remaining} is null when unlimited. */
+    public record FreeBoostView(boolean included, Long remaining, Long limit, int views, int days) {
+    }
+
+    public record BoostOptions(UUID postId, String communityName, List<BoostAudience> audiences,
+            Long rateMinor, String currencyCode, boolean paidAvailable, FreeBoostView free,
+            UUID runningCampaignId) {
     }
 
     // ------------------------------------------------------------------ rate cards

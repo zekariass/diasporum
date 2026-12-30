@@ -1,7 +1,10 @@
 package com.diasporum.backend.ads.internal.api.rest;
 
+import com.diasporum.backend.ads.internal.application.AdBoostService;
 import com.diasporum.backend.ads.internal.application.AdCampaignService;
 import com.diasporum.backend.ads.internal.application.AdRateCardService;
+import com.diasporum.backend.ads.internal.domain.AdModels.BoostInput;
+import com.diasporum.backend.ads.internal.domain.AdModels.BoostOptions;
 import com.diasporum.backend.ads.internal.domain.AdModels.CallToActionView;
 import com.diasporum.backend.ads.internal.domain.AdModels.CampaignInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.CampaignView;
@@ -36,10 +39,26 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdvertiserAdsController {
     private final AdCampaignService campaigns;
     private final AdRateCardService rateCards;
+    private final AdBoostService boosts;
 
-    public AdvertiserAdsController(AdCampaignService campaigns, AdRateCardService rateCards) {
+    public AdvertiserAdsController(AdCampaignService campaigns, AdRateCardService rateCards,
+            AdBoostService boosts) {
         this.campaigns = campaigns;
         this.rateCards = rateCards;
+        this.boosts = boosts;
+    }
+
+    /** Audiences, price and the free allowance for boosting one of the caller's posts. */
+    @GetMapping("/boosts/options")
+    public BoostOptions boostOptions(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @RequestParam UUID postId) {
+        return boosts.options(p.userId(), postId);
+    }
+
+    @PostMapping("/boosts")
+    public ResponseEntity<CampaignView> boost(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @RequestBody BoostInput body) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(boosts.boost(p.userId(), body));
     }
 
     @GetMapping("/placements")

@@ -109,8 +109,12 @@ public class BillingCheckoutService {
         var prices = preferCountrySpecific(config.purchasableOptions(countryId,
                 CountryBillingRepository.arrayLiteral(settings.supportedCurrencies())));
 
+        UUID currentPlan = purchases.liveSubscription(userId).map(SubscriptionView::planId).orElse(null);
         var options = new ArrayList<BillingOption>();
         for (PriceOption price : prices) {
+            if (!price.planOnSale() && !price.planId().equals(currentPlan)) {
+                continue;
+            }
             if (!settings.supportsArrangement(price.billingArrangement())
                     || !settings.supportsCurrency(price.currencyCode())
                     || !measurableTerm(price)) {
@@ -126,7 +130,7 @@ public class BillingCheckoutService {
                         price.billingInterval(), price.intervalCount(),
                         price.billingArrangement(), capability.providerKey(),
                         capability.displayName(), capability.supportedMethods(),
-                        capability.requiresManualVerification()));
+                        capability.requiresManualVerification(), price.storeProductId()));
             }
         }
         return new BillingOptionsView(countryId, iso2, settings.defaultCurrency(),
@@ -161,6 +165,9 @@ public class BillingCheckoutService {
         }
 
         var live = purchases.liveSubscription(userId);
+        if (!price.planOnSale() && live.filter(s -> s.planId().equals(price.planId())).isEmpty()) {
+            throw error(HttpStatus.CONFLICT, "BILLING_PLAN_NOT_ON_SALE");
+        }
         UUID subscriptionId = resolveTargetSubscription(userId, countryId, price, capability,
                 live);
         UUID orderId = purchases.insertOrder(userId, countryId, price.currencyCode(),

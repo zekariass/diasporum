@@ -52,8 +52,8 @@ public class SettingsService {
             return jdbc.queryForObject(
                     "SELECT profile_discoverable, show_profile_to_community, show_city,"
                             + " show_online_status, allow_followers, allow_message_requests,"
-                            + " dm_permission, allow_people_suggestions, allow_matchmaking_discovery"
-                            + " FROM user_privacy_settings WHERE user_id=?",
+                            + " dm_permission, allow_people_suggestions, allow_matchmaking_discovery,"
+                            + " show_premium_badge FROM user_privacy_settings WHERE user_id=?",
                     (rs, i) -> new PrivacySettingsResponse(
                             rs.getBoolean("profile_discoverable"),
                             rs.getBoolean("show_profile_to_community"),
@@ -63,7 +63,8 @@ public class SettingsService {
                             rs.getBoolean("allow_message_requests"),
                             rs.getString("dm_permission"),
                             rs.getBoolean("allow_people_suggestions"),
-                            rs.getBoolean("allow_matchmaking_discovery")),
+                            rs.getBoolean("allow_matchmaking_discovery"),
+                            rs.getBoolean("show_premium_badge")),
                     profileId);
         } catch (EmptyResultDataAccessException e) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "PRIVACY_SETTINGS_NOT_FOUND");
@@ -99,6 +100,7 @@ public class SettingsService {
         apply(profileId, "allow_message_requests", r.allowMessageRequests());
         apply(profileId, "allow_people_suggestions", r.allowPeopleSuggestions());
         apply(profileId, "allow_matchmaking_discovery", r.allowMatchmakingDiscovery());
+        apply(profileId, "show_premium_badge", r.showPremiumBadge());
         if (r.dmPermission() != null) {
             jdbc.update("UPDATE user_privacy_settings SET dm_permission=?,"
                     + " updated_at=now() WHERE user_id=?", r.dmPermission(), profileId);

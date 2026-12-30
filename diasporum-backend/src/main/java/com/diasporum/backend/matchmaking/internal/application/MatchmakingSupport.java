@@ -39,12 +39,14 @@ final class MatchmakingSupport {
     /**
      * Discovery cursor. The first phase keeps the plain id cursor (so cursors
      * issued before deferrals existed still resume); the deferred phase adds the
-     * deferral time: {@code D|<instant>|<id>}.
+     * deferral time: {@code D|<instant>|<id>}. Boosted profiles, which come first,
+     * use {@code B|<id>}.
      */
-    static String discoveryCursor(Instant deferredAt, UUID id) {
-        if (deferredAt == null) return cursor(id);
+    static String discoveryCursor(Instant deferredAt, boolean boosted, UUID id) {
+        if (deferredAt == null && !boosted) return cursor(id);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(
-                ("D|" + deferredAt + "|" + id).getBytes(StandardCharsets.UTF_8));
+                (deferredAt == null ? "B|" + id : "D|" + deferredAt + "|" + id)
+                        .getBytes(StandardCharsets.UTF_8));
     }
 
     static DiscoveryCursor discoveryCursor(String cursor) {
@@ -52,12 +54,15 @@ final class MatchmakingSupport {
         try {
             String value = new String(Base64.getUrlDecoder().decode(cursor),
                     StandardCharsets.UTF_8);
+            if (value.startsWith("B|")) {
+                return new DiscoveryCursor(null, true, UUID.fromString(value.substring(2)));
+            }
             if (!value.startsWith("D|")) {
-                return new DiscoveryCursor(null, UUID.fromString(value));
+                return new DiscoveryCursor(null, false, UUID.fromString(value));
             }
             String[] parts = value.split("\\|");
             if (parts.length != 3) throw new IllegalArgumentException();
-            return new DiscoveryCursor(Instant.parse(parts[1]), UUID.fromString(parts[2]));
+            return new DiscoveryCursor(Instant.parse(parts[1]), false, UUID.fromString(parts[2]));
         } catch (RuntimeException ex) {
             throw bad("INVALID_CURSOR");
         }
@@ -100,6 +105,6 @@ final class MatchmakingSupport {
     }
 
     /** {@code id} is whatever the cursor was issued with (a candidate handle). */
-    record DiscoveryCursor(Instant deferredAt, UUID id) {
+    record DiscoveryCursor(Instant deferredAt, boolean boosted, UUID id) {
     }
 }

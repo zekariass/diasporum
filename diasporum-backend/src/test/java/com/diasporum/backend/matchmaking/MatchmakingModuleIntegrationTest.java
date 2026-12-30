@@ -124,6 +124,7 @@ class MatchmakingModuleIntegrationTest {
     @Autowired CancelLikeService cancelLikes;
     @Autowired RewindSwipeService rewinds;
     @Autowired com.diasporum.backend.matchmaking.internal.application.DeferCandidateService deferrals;
+    @Autowired com.diasporum.backend.matchmaking.internal.application.PremiumDatingService premium;
     @Autowired MatchService matches;
     @Autowired PhotoRevealService reveals;
     @Autowired com.diasporum.backend.matchmaking.internal.application.CandidateHandles handles;
@@ -1525,5 +1526,95 @@ class MatchmakingModuleIntegrationTest {
         jdbc.update("UPDATE users SET account_status='ACTIVE' WHERE id=?", u2);
         assertEquals("PAUSED", scalar("SELECT status::text FROM matchmaking_profiles WHERE user_id=?", u2));
         assertEquals("BLOCKED", scalar("SELECT status::text FROM matchmaking_matches WHERE id=?", matchId));
+    }
+
+    // ---------------- plan extras ----------------
+
+    private void subscribe(UUID userId) {
+        jdbc.update("INSERT INTO billing_subscriptions(plan_id,user_id,status,current_period_start,"
+                + "current_period_end) SELECT id,?,'ACTIVE',now(),now()+interval '30 days' FROM billing_plans"
+                + " WHERE plan_key='SILVER'", userId);
+    }
+
+    @Test
+    void secondLookListsPassesAndBringsOneBack() {
+        var c = fourCandidates();
+        swipes.record(u1, c.get(0), "PASS");
+        swipes.record(u1, c.get(1), "PASS");
+        swipes.record(u1, c.get(2), "LIKE");
+        assertCode("PREMIUM_REQUIRED", () -> discovery.passes(u1, null, 20));
+        assertCode("PREMIUM_REQUIRED", () -> premium.bringBack(u1, c.get(0)));
+
+        subscribe(u1);
+        var page = discovery.passes(u1, null, 1);
+        assertEquals(List.of(c.get(0)), page.items().stream().map(p -> p.userId()).toList());
+        assertEquals(List.of(c.get(1)), discovery.passes(u1, page.nextCursor(), 1).items().stream()
+                .map(p -> p.userId()).toList());
+
+        // Not only the last decision: the first pass comes back, the second stays.
+        premium.bringBack(u1, c.get(0));
+        assertEquals(List.of(c.get(0), c.get(3)), walkDiscovery(20));
+        assertCode("MATCHMAKING_PASS_NOT_ACTIVE", () -> premium.bringBack(u1, c.get(0)));
+        assertCode("MATCHMAKING_PASS_NOT_ACTIVE", () -> premium.bringBack(u1, c.get(2)));
+        matches.block(c.get(1), u1);
+        assertEquals(List.of(), discovery.passes(u1, null, 20).items());
+    }
+
+    @Test
+    void extraFiltersNarrowDiscoveryOnlyWhileThePlanIncludesThem() {
+        var c = fourCandidates();
+        jdbc.update("UPDATE matchmaking_profiles SET relationship_intention='MARRIAGE',height_cm=185"
+                + " WHERE user_id=?", c.get(1));
+        jdbc.update("UPDATE matchmaking_profiles SET relationship_intention='MARRIAGE',height_cm=160"
+                + " WHERE user_id=?", c.get(2));
+        var tall = new com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ExtraFilters(
+                List.of("MARRIAGE"), null, null, List.of("NO"), null, 180, null);
+        assertCode("PREMIUM_REQUIRED", () -> premium.saveFilters(u1, tall));
+
+        subscribe(u1);
+        assertEquals(4, walkDiscovery(20).size());
+        var saved = premium.saveFilters(u1, tall);
+        assertTrue(saved.included());
+        assertEquals(180, saved.filters().minHeightCm());
+        assertEquals(List.of(c.get(1)), walkDiscovery(1));
+        // One way only: the filtered-out person still sees the member.
+        assertEquals(List.of(u1), discovery.discover(c.get(2), null, null, null, 20).items().stream()
+                .map(p -> p.userId()).toList());
+        assertCode("INVALID_MATCHMAKING_FILTERS", () -> premium.saveFilters(u1,
+                new com.diasporum.backend.matchmaking.internal.domain.MatchmakingModels.ExtraFilters(
+                        List.of("RICH"), null, null, null, null, null, null)));
+
+        jdbc.update("UPDATE billing_subscriptions SET current_period_start=now()-interval '31 days',"
+                + "current_period_end=now()-interval '1 day' WHERE user_id=?", u1);
+        assertEquals(4, walkDiscovery(20).size(), "kept, but not applied without the plan");
+        assertEquals(List.of("MARRIAGE"), premium.filters(u1).filters().intentions());
+        assertFalse(premium.filters(u1).included());
+    }
+
+    @Test
+    void aProfileBoostShowsTheMemberFirstButNeverMovesSomeoneSetAside() {
+        var c = fourCandidates();
+        assertCode("PREMIUM_REQUIRED", () -> premium.startBoost(c.get(3)));
+        subscribe(c.get(3));
+        assertEquals(1L, premium.boost(c.get(3)).remaining());
+        var running = premium.startBoost(c.get(3));
+        assertEquals(0L, running.remaining());
+        assertTrue(running.activeUntil().isAfter(java.time.Instant.now().plusSeconds(23 * 3600)));
+        assertCode("MATCHMAKING_BOOST_ACTIVE", () -> premium.startBoost(c.get(3)));
+
+        var expected = List.of(c.get(3), c.get(0), c.get(1), c.get(2));
+        assertEquals(expected, walkDiscovery(20));
+        assertEquals(expected, walkDiscovery(1));
+        deferrals.defer(u1, c.get(0));
+        deferrals.defer(u1, c.get(3));
+        assertEquals(List.of(c.get(1), c.get(2), c.get(0), c.get(3)), walkDiscovery(1));
+
+        jdbc.update("DELETE FROM matchmaking_deferrals");
+        jdbc.update("UPDATE matchmaking_profile_boosts SET started_at=now()-interval '25 hours',"
+                + "ends_at=now()-interval '1 hour'");
+        assertEquals(c, walkDiscovery(2));
+        assertNull(premium.boost(c.get(3)).activeUntil());
+        profiles.delete(c.get(3));
+        assertEquals(0, count("matchmaking_profile_boosts"));
     }
 }

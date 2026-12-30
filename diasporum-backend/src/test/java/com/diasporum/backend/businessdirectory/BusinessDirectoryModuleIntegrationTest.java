@@ -285,6 +285,7 @@ class BusinessDirectoryModuleIntegrationTest {
     @Test
     void accountRolesRevocationAndMultipleProfilesAreLive() {
         var workspace = accounts.create(owner, "Habesha Group");
+        onBusinessPlan(workspace.id(), "BUSINESS_SILVER");
         jdbc.update("INSERT INTO business_account_members(business_account_id,user_id,role_key,"
                         + "invited_by_user_id,updated_by_user_id,accepted_at)"
                         + " VALUES(?,?,'EDITOR',?,?,now())", workspace.id(), reviewer, owner, owner);
@@ -754,6 +755,37 @@ class BusinessDirectoryModuleIntegrationTest {
         assertEquals(4, after.stream().map(m -> m.sortOrder()).distinct().count());
         assertEquals("COVER", after.stream().filter(m -> m.mediaId().equals(replacement))
                 .findFirst().orElseThrow().role());
+    }
+
+    @Test
+    void theBusinessPlanLimitsProfilesAndLocationsButNotPersonalListings() {
+        UUID account = accounts.create(owner, "Limits Ltd").id();
+        var first = accountProfile(owner, account, "Limits Kitchen");
+        assertEquals("BUSINESS_PROFILE_LIMIT", assertThrows(ResponseStatusException.class,
+                () -> accountProfile(owner, account, "Limits Bakery")).getReason());
+        for (int i = 0; i < 3; i++) {
+            branches.create(owner, first.id(), branch("Spot " + i, 52.5, 13.4 + i / 100.0, false));
+        }
+        assertEquals("BUSINESS_LOCATION_LIMIT", assertThrows(ResponseStatusException.class,
+                () -> branches.create(owner, first.id(), branch("Spot 4", 52.5, 13.5, false))).getReason());
+
+        onBusinessPlan(account, "BUSINESS_SILVER");
+        accountProfile(owner, account, "Limits Bakery");
+        branches.create(owner, first.id(), branch("Spot 4", 52.5, 13.5, false));
+
+        // Back on the free plan everything stays; only adding is refused.
+        jdbc.update("DELETE FROM billing_subscriptions WHERE business_account_id=?", account);
+        assertEquals(4, branches.list(owner, first.id()).size());
+        assertEquals("BUSINESS_LOCATION_LIMIT", assertThrows(ResponseStatusException.class,
+                () -> branches.create(owner, first.id(), branch("Spot 5", 52.5, 13.6, false))).getReason());
+
+        published(owner, "Personal One");
+        published(owner, "Personal Two");
+    }
+
+    private void onBusinessPlan(UUID accountId, String planKey) {
+        jdbc.update("INSERT INTO billing_subscriptions(plan_id,business_account_id,status) SELECT id,?,'ACTIVE'"
+                + " FROM billing_plans WHERE plan_key=?", accountId, planKey);
     }
 
     private UUID businessImage(UUID ownerId, String key) {

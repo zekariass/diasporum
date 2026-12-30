@@ -1,5 +1,8 @@
 package com.diasporum.backend.billing;
 
+import java.util.Collection;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /** Public provider-neutral entitlement and idempotent usage operations. */
@@ -58,8 +61,31 @@ public interface BillingApi {
      */
     boolean hasActivePremium(UUID userId);
 
+    /**
+     * Whether the user's current plan includes a feature, with its limit and settings. A paid
+     * plan counts only while in good standing (see {@link #hasActivePremium}); otherwise the
+     * FREE plan answers. Never consumes and never throws: unknown features are not included.
+     */
+    FeatureAccess personalAccess(UUID userId, String featureKey);
+
+    /** {@link #personalAccess} for a business account; without a paid plan BUSINESS_FREE answers. */
+    FeatureAccess businessAccess(UUID businessAccountId, String featureKey);
+
+    /** Of these users, the ones whose Premium badge others may see (included in the plan, not hidden). */
+    Set<UUID> premiumBadgeHolders(Collection<UUID> userIds);
+
     /** Marks successful usage reversed and restores any associated finite grant. */
     void reverseUsage(UUID usageRecordId, UUID actorUserId, String reason);
+
+    /** @param limit null means no limit; meaningless while not {@code included} */
+    record FeatureAccess(boolean included, Long limit, Map<String, Object> config) {
+
+        public static final FeatureAccess NONE = new FeatureAccess(false, null, Map.of());
+
+        public int setting(String name, int fallback) {
+            return config.get(name) instanceof Number n && n.intValue() > 0 ? n.intValue() : fallback;
+        }
+    }
 
     record ActionEligibility(boolean allowed, boolean chargeRequired,
             boolean consumptionRequired, long quantity, Long remainingFreeQuota,

@@ -30,12 +30,15 @@ public class AdReviewService {
     private final AdAccess access;
     private final AdAssetUrls urls;
     private final FeedApi feed;
+    private final AdPlanFunding planFunding;
 
-    public AdReviewService(AdsRepository repository, AdAccess access, AdAssetUrls urls, FeedApi feed) {
+    public AdReviewService(AdsRepository repository, AdAccess access, AdAssetUrls urls, FeedApi feed,
+            AdPlanFunding planFunding) {
         this.repository = repository;
         this.access = access;
         this.urls = urls;
         this.feed = feed;
+        this.planFunding = planFunding;
     }
 
     public List<CampaignView> reviewQueue(UUID admin) {
@@ -63,7 +66,7 @@ public class AdReviewService {
         repository.markReviewed(id, admin, null);
         repository.reviewPendingCreatives(id, "APPROVED", admin, null);
         repository.approvedCreativeFeedPostIds(id).forEach(feed::publishSponsoredPost);
-        String status = access.activateOrAwaitPayment(row);
+        String status = access.activateOrAwaitPayment(planFunding.fund(admin, row));
         access.audit(admin, "AD_CAMPAIGN_APPROVED", id, Map.of("status", status));
         return urls.withUrls(repository.campaignView(id).orElseThrow());
     }
@@ -78,6 +81,7 @@ public class AdReviewService {
         repository.markReviewed(id, admin, why);
         repository.setStatus(id, "REJECTED");
         repository.reviewPendingCreatives(id, "REJECTED", admin, why);
+        planFunding.release(admin, row);
         access.audit(admin, "AD_CAMPAIGN_REJECTED", id, Map.of("reason", why));
         return urls.withUrls(repository.campaignView(id).orElseThrow());
     }

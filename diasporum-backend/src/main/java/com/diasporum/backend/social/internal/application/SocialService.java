@@ -1,5 +1,6 @@
 package com.diasporum.backend.social.internal.application;
 
+import com.diasporum.backend.billing.BillingApi;
 import com.diasporum.backend.identity.IdentityApi;
 import com.diasporum.backend.media.MediaApi;
 import com.diasporum.backend.notifications.NotificationsApi;
@@ -21,9 +22,11 @@ public class SocialService {
     private final IdentityApi identity;
     private final MediaApi media;
     private final NotificationsApi notifications;
+    private final BillingApi billing;
 
     public SocialService(JdbcTemplate jdbc, IdentityApi identity, MediaApi media,
-            NotificationsApi notifications) {
+            NotificationsApi notifications, BillingApi billing) {
+        this.billing = billing;
         this.jdbc = jdbc;
         this.identity = identity;
         this.media = media;
@@ -315,7 +318,7 @@ public class SocialService {
 
     /** Another member's public profile card as the viewer may see it. */
     public record ProfileView(IdentityApi.ProfileSummary profile, int followerCount,
-            int followingCount, RelationshipView relationship) {
+            int followingCount, RelationshipView relationship, boolean premiumBadge) {
     }
 
     /**
@@ -336,7 +339,7 @@ public class SocialService {
                 ? new RelationshipView(false, false, false, false, false)
                 : relationship(viewer, target);
         return new ProfileView(profile, followerCount(target), followingCount(target),
-                relationship);
+                relationship, billing.premiumBadgeHolders(List.of(target)).contains(target));
     }
 
     /** A suggested person: shared connections and whether they already follow the viewer. */

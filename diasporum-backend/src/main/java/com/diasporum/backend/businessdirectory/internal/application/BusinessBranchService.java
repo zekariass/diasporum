@@ -124,7 +124,7 @@ public class BusinessBranchService extends DirectorySupport {
         // Serializes concurrent creates (branch cap, single primary) for this business.
         directory.lockListing(businessId);
         if (command.active() == null || command.active()) {
-            requireBranchCapacity(businessId);
+            requireBranchCapacity(business);
         }
         UUID id = UUID.randomUUID();
         UUID addressId = UUID.randomUUID();
@@ -165,7 +165,7 @@ public class BusinessBranchService extends DirectorySupport {
         boolean active = command.active() == null ? current.active() : command.active();
         boolean primary = command.primary() == null ? current.primary() : command.primary();
         if (active && !current.active()) {
-            requireBranchCapacity(businessId);
+            requireBranchCapacity(directory.requireManaged(actor, businessId));
         }
         if (!active) {
             primary = false;
@@ -322,11 +322,17 @@ public class BusinessBranchService extends DirectorySupport {
         }
     }
 
-    private void requireBranchCapacity(UUID businessId) {
+    private void requireBranchCapacity(BusinessDirectoryService.ListingRow business) {
         Integer active = jdbc.queryForObject("SELECT count(*) FROM business_locations"
-                + " WHERE business_id=? AND is_active", Integer.class, businessId);
+                + " WHERE business_id=? AND is_active", Integer.class, business.id());
         if (active != null && active >= MAX_ACTIVE_BRANCHES) {
             throw conflict("BRANCH_LIMIT_REACHED");
+        }
+        if (business.businessAccountId() != null) {
+            directory.requirePlanRoom(business.businessAccountId(), "BUSINESS_LOCATION_CREATE",
+                    "SELECT count(*) FROM business_locations bl JOIN business_listings b ON b.id=bl.business_id"
+                            + " WHERE b.business_account_id=? AND bl.is_active AND b.deleted_at IS NULL",
+                    "BUSINESS_LOCATION_LIMIT");
         }
     }
 

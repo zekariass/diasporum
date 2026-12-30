@@ -790,6 +790,24 @@ $$;
 
 
 --
+-- Name: ad_feed_post_boosted_to(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.ad_feed_post_boosted_to(p_post uuid, p_user uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT EXISTS(SELECT 1 FROM ad_creative_sources s
+        JOIN ad_creatives cr ON cr.id=s.creative_id AND cr.status='APPROVED'
+        JOIN ad_campaigns c ON c.id=cr.campaign_id AND c.status='ACTIVE'
+            AND c.starts_at<=now() AND c.ends_at>now()
+        JOIN community_memberships m ON m.user_id=p_user AND m.status='ACTIVE'
+        JOIN communities co ON co.id=m.community_id AND co.is_active
+        WHERE s.source_type='FEED_POST' AND s.source_id=p_post
+          AND ad_campaign_targets_viewer(c.id,co.id,co.origin_country_id,co.destination_country_id,'{}'::uuid[]))
+$$;
+
+
+--
 -- Name: ad_promoted_source_visible(text, uuid, uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -832,9 +850,7 @@ CREATE FUNCTION public.ad_promoted_source_visible(p_type text, p_id uuid, p_view
             AND COALESCE(x.travel_date_end, x.travel_date) >= CURRENT_DATE
             AND (x.from_country_id = p_viewer_country OR x.to_country_id = p_viewer_country))
         WHEN 'FEED_POST' THEN EXISTS(SELECT 1 FROM feed_posts x WHERE x.id = p_id
-            AND x.status = 'PUBLISHED' AND x.deleted_at IS NULL
-            AND ((x.visibility_scope = 'COUNTRY' AND x.country_id = p_viewer_country)
-                OR (x.visibility_scope = 'COMMUNITY' AND x.community_id = p_community)))
+            AND x.status = 'PUBLISHED' AND x.deleted_at IS NULL AND NOT x.is_sponsored)
         ELSE false
     END
 $$;
@@ -1393,6 +1409,24 @@ $$;
 
 
 --
+-- Name: feed_post_views(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.feed_post_views(p_post uuid) RETURNS TABLE(community_id uuid, feed_views bigint, boost_views bigint)
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT v.community_id, sum(v.feed)::bigint, sum(v.boost)::bigint FROM (
+        SELECT f.community_id, f.impressions_count AS feed, 0::bigint AS boost
+        FROM feed_post_community_stats f WHERE f.post_id=p_post
+        UNION ALL
+        SELECT m.community_id, 0::bigint, m.impressions_count
+        FROM ad_campaign_metrics m JOIN ad_creative_sources s ON s.creative_id=m.creative_id
+        WHERE s.source_type='FEED_POST' AND s.source_id=p_post
+    ) v GROUP BY v.community_id
+$$;
+
+
+--
 -- Name: guard_community_help_parent_post(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1604,6 +1638,8 @@ BEGIN
     DELETE FROM matchmaking_photo_reveals r USING matchmaking_matches m
      WHERE m.id=r.match_id AND (m.user_a_id=p_user_id OR m.user_b_id=p_user_id);
     DELETE FROM matchmaking_profile_photos WHERE user_id=p_user_id;
+    DELETE FROM matchmaking_profile_boosts WHERE user_id=p_user_id;
+    DELETE FROM matchmaking_extra_filters WHERE user_id=p_user_id;
     DELETE FROM matchmaking_preferences WHERE user_id=p_user_id; -- cascades religion/language prefs
     -- Minimal tombstone: special-category and identifying attributes removed.
     -- A MODERATION suspension survives deletion (no delete-and-recreate
@@ -5154,6 +5190,8 @@ CREATE TABLE public.ad_campaigns (
     billable_units bigint DEFAULT 0 NOT NULL,
     reviewed_at timestamp with time zone,
     reviewed_by_user_id uuid,
+    benefit_feature_key text,
+    benefit_usage_id uuid,
     CONSTRAINT ad_campaigns_budget_limit_minor_check CHECK (((budget_limit_minor IS NULL) OR (budget_limit_minor > 0))),
     CONSTRAINT ad_campaigns_campaign_kind_check CHECK (((campaign_kind)::text = ANY ((ARRAY['STANDARD'::character varying, 'COMMUNITY_SPONSORSHIP'::character varying, 'MARKETPLACE_AD'::character varying])::text[]))),
     CONSTRAINT ad_campaigns_check CHECK ((ends_at > starts_at)),
@@ -5209,6 +5247,13 @@ COMMENT ON COLUMN public.ad_campaigns.bid_amount_minor IS 'CPM: minor units per 
 --
 
 COMMENT ON COLUMN public.ad_campaigns.billable_units IS 'Cumulative billable deliveries (impressions for CPM, billable clicks for CPC). total_spend_minor = floor(billable_units * bid / (CPM ? 1000 : 1)), so fractional per-impression costs never round to zero.';
+
+
+--
+-- Name: COLUMN ad_campaigns.benefit_feature_key; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.ad_campaigns.benefit_feature_key IS 'Plan feature that pays for the campaign: POST_BOOST_FREE (all of it) or BUSINESS_AD_CREDIT (as much as was left).';
 
 
 --
@@ -5849,6 +5894,13 @@ CREATE TABLE public.billing_plan_prices (
 
 
 --
+-- Name: COLUMN billing_plan_prices.provider_price_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.billing_plan_prices.provider_price_id IS 'Store product id sold at this price (RevenueCat / App Store / Google Play).';
+
+
+--
 -- Name: billing_plans; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5863,9 +5915,17 @@ CREATE TABLE public.billing_plans (
     sort_order integer DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    is_purchasable boolean DEFAULT true NOT NULL,
     CONSTRAINT billing_plans_account_type_check CHECK ((account_type = ANY (ARRAY['PERSONAL'::text, 'BUSINESS'::text]))),
     CONSTRAINT billing_plans_plan_key_check CHECK (((plan_key = upper(TRIM(BOTH FROM plan_key))) AND (plan_key ~ '^[A-Z0-9_]+$'::text)))
 );
+
+
+--
+-- Name: COLUMN billing_plans.is_purchasable; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.billing_plans.is_purchasable IS 'Whether new subscriptions can be bought. Existing subscribers keep the plan and can renew it.';
 
 
 --
@@ -8764,6 +8824,26 @@ COMMENT ON TABLE public.matchmaking_deferrals IS 'Dating candidates a viewer put
 
 
 --
+-- Name: matchmaking_extra_filters; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.matchmaking_extra_filters (
+    user_id uuid NOT NULL,
+    relationship_intentions text[] DEFAULT '{}'::text[] NOT NULL,
+    marriage_timelines text[] DEFAULT '{}'::text[] NOT NULL,
+    education_levels text[] DEFAULT '{}'::text[] NOT NULL,
+    smoking text[] DEFAULT '{}'::text[] NOT NULL,
+    drinking text[] DEFAULT '{}'::text[] NOT NULL,
+    min_height_cm smallint,
+    max_height_cm smallint,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT matchmaking_extra_filters_check CHECK (((min_height_cm IS NULL) OR (max_height_cm IS NULL) OR (min_height_cm <= max_height_cm))),
+    CONSTRAINT matchmaking_extra_filters_max_height_cm_check CHECK (((max_height_cm >= 80) AND (max_height_cm <= 250))),
+    CONSTRAINT matchmaking_extra_filters_min_height_cm_check CHECK (((min_height_cm >= 80) AND (min_height_cm <= 250)))
+);
+
+
+--
 -- Name: matchmaking_genders; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -8896,6 +8976,19 @@ CREATE TABLE public.matchmaking_preferences (
     CONSTRAINT matchmaking_preferences_max_distance_km_check CHECK (((max_distance_km IS NULL) OR ((max_distance_km >= 1) AND (max_distance_km <= 20000)))),
     CONSTRAINT matchmaking_preferences_min_age_check CHECK (((min_age >= 18) AND (min_age <= 110))),
     CONSTRAINT matchmaking_preferences_wants_children_preference_check CHECK ((wants_children_preference = ANY (ARRAY['ANY'::text, 'YES'::text, 'NO'::text, 'UNSURE'::text])))
+);
+
+
+--
+-- Name: matchmaking_profile_boosts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.matchmaking_profile_boosts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid NOT NULL,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    ends_at timestamp with time zone NOT NULL,
+    CONSTRAINT matchmaking_profile_boosts_check CHECK ((ends_at > started_at))
 );
 
 
@@ -12728,6 +12821,7 @@ CREATE TABLE public.user_privacy_settings (
     allow_people_suggestions boolean DEFAULT true NOT NULL,
     allow_matchmaking_discovery boolean DEFAULT false NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    show_premium_badge boolean DEFAULT true NOT NULL,
     CONSTRAINT user_privacy_settings_dm_permission_check CHECK ((dm_permission = ANY (ARRAY['NONE'::text, 'MUTUAL_FOLLOWERS'::text, 'COMMUNITY_MEMBERS'::text, 'INTERACTED_USERS'::text, 'EVERYONE'::text])))
 );
 
@@ -15094,6 +15188,14 @@ ALTER TABLE ONLY public.matchmaking_deferrals
 
 
 --
+-- Name: matchmaking_extra_filters matchmaking_extra_filters_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_extra_filters
+    ADD CONSTRAINT matchmaking_extra_filters_pkey PRIMARY KEY (user_id);
+
+
+--
 -- Name: matchmaking_genders matchmaking_genders_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -15155,6 +15257,14 @@ ALTER TABLE ONLY public.matchmaking_preference_religions
 
 ALTER TABLE ONLY public.matchmaking_preferences
     ADD CONSTRAINT matchmaking_preferences_pkey PRIMARY KEY (user_id);
+
+
+--
+-- Name: matchmaking_profile_boosts matchmaking_profile_boosts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_profile_boosts
+    ADD CONSTRAINT matchmaking_profile_boosts_pkey PRIMARY KEY (id);
 
 
 --
@@ -19249,6 +19359,13 @@ CREATE INDEX ix_matchmaking_pref_languages ON public.matchmaking_preference_lang
 --
 
 CREATE INDEX ix_matchmaking_pref_religions ON public.matchmaking_preference_religions USING btree (religion_id, user_id);
+
+
+--
+-- Name: ix_matchmaking_profile_boosts_user_end; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_matchmaking_profile_boosts_user_end ON public.matchmaking_profile_boosts USING btree (user_id, ends_at DESC);
 
 
 --
@@ -23747,6 +23864,14 @@ ALTER TABLE ONLY public.ad_campaign_targets
 
 
 --
+-- Name: ad_campaigns ad_campaigns_benefit_usage_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_campaigns
+    ADD CONSTRAINT ad_campaigns_benefit_usage_id_fkey FOREIGN KEY (benefit_usage_id) REFERENCES public.billing_usage_records(id) ON DELETE SET NULL;
+
+
+--
 -- Name: ad_campaigns ad_campaigns_billing_order_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -26587,6 +26712,14 @@ ALTER TABLE ONLY public.matchmaking_deferrals
 
 
 --
+-- Name: matchmaking_extra_filters matchmaking_extra_filters_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_extra_filters
+    ADD CONSTRAINT matchmaking_extra_filters_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.profiles(id) ON DELETE CASCADE;
+
+
+--
 -- Name: matchmaking_matches matchmaking_matches_closed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -26696,6 +26829,14 @@ ALTER TABLE ONLY public.matchmaking_preference_religions
 
 ALTER TABLE ONLY public.matchmaking_preferences
     ADD CONSTRAINT matchmaking_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.matchmaking_profiles(user_id) ON DELETE CASCADE;
+
+
+--
+-- Name: matchmaking_profile_boosts matchmaking_profile_boosts_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.matchmaking_profile_boosts
+    ADD CONSTRAINT matchmaking_profile_boosts_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.profiles(id) ON DELETE CASCADE;
 
 
 --

@@ -8,6 +8,7 @@ import com.diasporum.backend.feed.internal.api.rest.PollResponses.PollResponse;
 import com.diasporum.backend.feed.internal.api.rest.PollResponses.ResultsVisibility;
 import com.diasporum.backend.feed.internal.domain.PollRules;
 import com.diasporum.backend.identity.IdentityApi;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.diasporum.backend.media.MediaApi;
 import com.diasporum.backend.moderation.ModerationApi;
 import com.diasporum.backend.notifications.NotificationsApi;
@@ -872,7 +873,7 @@ public class FeedService {
                         + postPh + ")",
                 UUID.class, concat(viewer, postIds)));
         var authors = new java.util.HashMap<UUID, Object>();
-        identity.profileSummaries(authorIds).forEach(a -> authors.put(a.id(), a));
+        authors(authorIds).forEach(a -> authors.put(a.profile().id(), a));
         // Batch-resolve category names — one query per page, not per post.
         var catIds = posts.stream().map(PostRow::categoryId)
                 .filter(java.util.Objects::nonNull).distinct().toList();
@@ -1272,7 +1273,11 @@ public class FeedService {
                 }
             }
         }
-        items.stream().filter(it -> "feed".equals(it.sourceModule()))
+        // Seeing your own post in the feed is not a view.
+        var ownPosts = pagePosts.stream().filter(p -> viewer.equals(p.authorId()))
+                .map(PostRow::id).collect(java.util.stream.Collectors.toSet());
+        items.stream().filter(it -> "feed".equals(it.sourceModule())
+                        && !ownPosts.contains(it.sourceId()))
                 .collect(java.util.stream.Collectors.groupingBy(
                         it -> reachedThrough.get(it.sourceId()).id()))
                 .forEach((id, group) -> recordImpressions(id,
@@ -1913,11 +1918,65 @@ public class FeedService {
                 // Not readable via the home community: a targeted post is still
                 // visible through any community in its audience — exactly the
                 // audience communityFeed lists it in.
-                if (!inAudience(new ReadGate(viewer), p, null)) {
+                if (!inAudience(new ReadGate(viewer), p, null) && !boostedTo(viewer, p.id())) {
                     throw denied;
                 }
             }
         }
+    }
+
+    /** People who are shown a running boost can open and answer the post like any other. */
+    private boolean boostedTo(UUID viewer, UUID postId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT ad_feed_post_boosted_to(?,?)",
+                Boolean.class, postId, viewer));
+    }
+
+    /** A post or comment author as others see them. */
+    public record AuthorView(@JsonUnwrapped IdentityApi.ProfileSummary profile, boolean premiumBadge) {
+    }
+
+    public List<AuthorView> authors(java.util.Collection<UUID> ids) {
+        var badges = billing.premiumBadgeHolders(ids);
+        return identity.profileSummaries(ids).stream()
+                .map(p -> new AuthorView(p, badges.contains(p.id()))).toList();
+    }
+
+    /** {@code breakdownIncluded} false means the rows are withheld, not that there are none. */
+    public record PostStats(UUID postId, long views, long boostViews, int reactions, int comments,
+            int shares, boolean breakdownIncluded, List<ViewsIn> communities, List<ViewsIn> countries) {
+    }
+
+    public record ViewsIn(UUID id, String name, long views) {
+    }
+
+    /** How far the author's own post reached; where it was seen needs POST_STATS_BREAKDOWN. */
+    public PostStats stats(UUID author, UUID postId) {
+        var p = requirePost(postId);
+        if (!p.authorId().equals(author)) {
+            throw forbidden("NOT_POST_AUTHOR");
+        }
+        record Row(ViewsIn community, UUID countryId, String country, long boosted) {
+        }
+        var rows = jdbc.query("SELECT v.community_id,c.name,v.feed_views+v.boost_views AS views,v.boost_views,"
+                        + "co.id AS country_id,co.name AS country"
+                        + " FROM feed_post_views(?) v LEFT JOIN communities c ON c.id=v.community_id"
+                        + " LEFT JOIN countries co ON co.id=c.destination_country_id ORDER BY 3 DESC,2",
+                (rs, i) -> new Row(new ViewsIn(rs.getObject("community_id", UUID.class),
+                        rs.getString("name"), rs.getLong("views")), rs.getObject("country_id", UUID.class),
+                        rs.getString("country"), rs.getLong("boost_views")), postId);
+        boolean breakdown = billing.personalAccess(author, "POST_STATS_BREAKDOWN").included();
+        var countries = new LinkedHashMap<UUID, ViewsIn>();
+        rows.stream().filter(r -> r.countryId() != null).forEach(r -> countries.merge(r.countryId(),
+                new ViewsIn(r.countryId(), r.country(), r.community().views()),
+                (a, b) -> new ViewsIn(a.id(), a.name(), a.views() + b.views())));
+        return new PostStats(postId, rows.stream().mapToLong(r -> r.community().views()).sum(),
+                rows.stream().mapToLong(Row::boosted).sum(), p.reactionCount(), p.commentCount(),
+                p.shareCount(), breakdown,
+                breakdown ? rows.stream().map(Row::community).filter(c -> c.id() != null && c.views() > 0)
+                        .toList() : List.of(),
+                breakdown ? countries.values().stream().filter(c -> c.views() > 0)
+                        .sorted(java.util.Comparator.comparingLong(ViewsIn::views).reversed()).toList()
+                        : List.of());
     }
 
     private static String moduleFor(PostRow p) {

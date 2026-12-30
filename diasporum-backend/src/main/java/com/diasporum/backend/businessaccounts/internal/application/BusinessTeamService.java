@@ -1,5 +1,6 @@
 package com.diasporum.backend.businessaccounts.internal.application;
 
+import com.diasporum.backend.billing.BillingApi;
 import com.diasporum.backend.businessaccounts.internal.application.BusinessAccountAuthorization.Capabilities;
 import com.diasporum.backend.identity.IdentityApi;
 import java.time.Instant;
@@ -29,12 +30,14 @@ public class BusinessTeamService {
     private final JdbcTemplate jdbc;
     private final Membership membership;
     private final IdentityApi identity;
+    private final BillingApi billing;
 
     public BusinessTeamService(JdbcTemplate jdbc, Membership membership,
-            IdentityApi identity) {
+            IdentityApi identity, BillingApi billing) {
         this.jdbc = jdbc;
         this.membership = membership;
         this.identity = identity;
+        this.billing = billing;
     }
 
     // ---------------------------------------------------------------- reads
@@ -303,23 +306,10 @@ public class BusinessTeamService {
         }
     }
 
-    /**
-     * Seat cap from the account's active subscription plan, when the plan
-     * enables BUSINESS_TEAM_SEATS with a numeric limit. No subscription or a
-     * disabled/unconfigured entitlement means uncapped — plan configuration
-     * stays an administrator decision, not a code assumption.
-     */
+    /** Seat cap of the account's plan; people already on the team keep their place. */
     private void enforceSeatLimit(UUID accountId) {
-        Long limit = jdbc.query("SELECT e.quantity_limit"
-                        + " FROM billing_subscriptions s"
-                        + " JOIN billing_plan_entitlements e ON e.plan_id=s.plan_id"
-                        + " JOIN billing_features f ON f.id=e.feature_id"
-                        + " WHERE s.business_account_id=? AND e.enabled"
-                        + " AND f.feature_key='BUSINESS_TEAM_SEATS'"
-                        + " AND s.status IN ('TRIALING','ACTIVE','PAST_DUE','PAUSED')"
-                        + " ORDER BY s.created_at DESC LIMIT 1",
-                (rs, i) -> rs.getObject(1, Long.class), accountId)
-                .stream().findFirst().orElse(null);
+        var seats = billing.businessAccess(accountId, "BUSINESS_TEAM_SEATS");
+        Long limit = seats.included() ? seats.limit() : null;
         if (limit == null) {
             return;
         }

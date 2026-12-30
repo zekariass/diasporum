@@ -1,5 +1,6 @@
 package com.diasporum.backend.businessdirectory.internal.application;
 
+import com.diasporum.backend.billing.BillingApi;
 import com.diasporum.backend.businessaccounts.BusinessAccountsApi;
 import com.diasporum.backend.businessaccounts.BusinessAccountsApi.AccountMembershipView;
 import com.diasporum.backend.businessdirectory.internal.domain.DirectoryTypes.BusinessView;
@@ -102,6 +103,7 @@ public class BusinessDirectoryService extends DirectorySupport {
     public static final int MAX_MEDIA = 30;
 
     private final BusinessAccountsApi businessAccounts;
+    private final BillingApi billing;
     private final CommunityApi community;
     private final IdentityApi identity;
     private final TaxonomyApi taxonomy;
@@ -111,7 +113,7 @@ public class BusinessDirectoryService extends DirectorySupport {
     public BusinessDirectoryService(JdbcTemplate jdbc,
             BusinessAccountsApi businessAccounts, CommunityApi community,
             IdentityApi identity, TaxonomyApi taxonomy, MediaApi media,
-            MessagingApi messaging) {
+            MessagingApi messaging, BillingApi billing) {
         super(jdbc);
         this.businessAccounts = businessAccounts;
         this.community = community;
@@ -119,6 +121,7 @@ public class BusinessDirectoryService extends DirectorySupport {
         this.taxonomy = taxonomy;
         this.media = media;
         this.messaging = messaging;
+        this.billing = billing;
     }
 
     public record CreateCommand(UUID countryId, UUID businessAccountId,
@@ -334,6 +337,23 @@ public class BusinessDirectoryService extends DirectorySupport {
         return b;
     }
 
+    /**
+     * Refuses one more when the business plan's limit is reached. What an account already has
+     * stays, also after it moves to a smaller plan.
+     */
+    void requirePlanRoom(UUID accountId, String featureKey, String countSql, String code) {
+        var plan = billing.businessAccess(accountId, featureKey);
+        if (!plan.included() || plan.limit() == null) {
+            return;
+        }
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", rs -> null,
+                featureKey + ":" + accountId);
+        Long used = jdbc.queryForObject(countSql, Long.class, accountId);
+        if (used != null && used >= plan.limit()) {
+            throw conflict(code);
+        }
+    }
+
     private Set<UUID> manageableAccounts(UUID actor) {
         Set<UUID> ids = new HashSet<>();
         businessAccounts.membershipsOf(actor).stream()
@@ -362,6 +382,9 @@ public class BusinessDirectoryService extends DirectorySupport {
             if (!DirectoryAuthorization.isActiveManager(membership)) {
                 throw forbidden("BUSINESS_ROLE_REQUIRED");
             }
+            requirePlanRoom(command.businessAccountId(), "BUSINESS_PROFILE_CREATE",
+                    "SELECT count(*) FROM business_listings WHERE business_account_id=?"
+                            + " AND deleted_at IS NULL AND status<>'DELETED'", "BUSINESS_PROFILE_LIMIT");
         }
         String visibility = command.visibilityScope() == null ? "COUNTRY"
                 : command.visibilityScope();
