@@ -1,7 +1,8 @@
 /**
  * Authenticated route group layout.
  * Guards: must be authenticated AND fully onboarded.
- * Unauthenticated → login. Onboarding incomplete → onboarding flow.
+ * Unauthenticated → login. Onboarding incomplete → onboarding flow. A shared
+ * link stopped by either is remembered and opened once they are in.
  *
  * Hosts the app drawers (left = global feature navigation, right = the
  * current feature's registered drawer, community = community switching) and
@@ -30,6 +31,7 @@ import {
 } from "@/core/session/community-capabilities";
 import { NavigationDrawerProvider } from "@/core/navigation/drawer-context";
 import { AppDrawers } from "@/core/navigation/app-drawers";
+import { useOpenPendingLink, useRememberBlockedLink } from "@/core/linking/pending-link";
 import { buildNavigationTheme } from "@/core/navigation/navigation-theme";
 import { useThemePreference } from "@/shared/theme/theme-provider";
 import { ActivityProvider } from "@/features/notifications/hooks/use-activity";
@@ -50,7 +52,12 @@ export default function AppLayout() {
   const requiredModule = communityModuleForPath(pathname, mode);
   const clipsPath = /(?:^|\/)reels(?:\/|$)/.test(pathname.split("?")[0]);
 
-  if (authState.status === "loading" || isLoading) {
+  const settling = authState.status === "loading" || isLoading;
+  const blocked =
+    authState.status === "unauthenticated" || (session != null && onboardingStep !== "main-app");
+  useRememberBlockedLink(settling ? "pending" : blocked ? "blocked" : session ? "open" : "pending");
+
+  if (settling) {
     return <LoadingScreen />;
   }
 
@@ -88,6 +95,7 @@ export default function AppLayout() {
   return (
     <RevenueCatProvider userId={session?.me.id}>
       <PushNotifications />
+      <PendingLink />
       <ActivityProvider>
         <ToastProvider>
           <NavigationDrawerProvider>
@@ -107,5 +115,11 @@ export default function AppLayout() {
 /** Registers for push and opens tapped notifications; renders nothing. */
 function PushNotifications() {
   usePushNotifications();
+  return null;
+}
+
+/** Opens the shared link that brought someone here before they signed in. */
+function PendingLink() {
+  useOpenPendingLink();
   return null;
 }

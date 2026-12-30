@@ -411,7 +411,7 @@ export default function PostDetailScreen({
             <StateView
               icon="eye-off-outline"
               title="This post isn't available"
-              body="It may have been deleted, or you no longer have access to it."
+              body="It may have been deleted, or it was shared in a community you're not part of."
               secondaryLabel={commentsOnly ? undefined : "Go back"}
               onSecondary={commentsOnly ? undefined : () => safeBack()}
             />
