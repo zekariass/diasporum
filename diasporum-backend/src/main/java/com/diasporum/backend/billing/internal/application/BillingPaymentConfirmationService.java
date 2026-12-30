@@ -34,8 +34,11 @@ public class BillingPaymentConfirmationService {
     private static final Logger log = LoggerFactory.getLogger(BillingPaymentConfirmationService.class);
     private static final Pattern UUID_PREFIX = Pattern.compile(
             "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})");
-    /** Providers whose payments are settled by asking the provider (unsigned callbacks). */
-    static final String[] PULL_PROVIDERS = {"ARIFPAY", "REVENUECAT"};
+    /**
+     * Providers whose pending payments the reconcile job re-checks with the provider: those with
+     * unsigned callbacks, and Stripe, whose signed webhook can still be lost or delayed.
+     */
+    static final String[] PULL_PROVIDERS = {"ARIFPAY", "REVENUECAT", "STRIPE"};
 
     private final BillingPurchaseRepository purchases;
     /** Provider configuration is owned by the payments module (DB-A-2). */
@@ -106,13 +109,20 @@ public class BillingPaymentConfirmationService {
     private void settle(BillingPaymentView payment, PaymentConfirmation answer) {
         switch (answer.status()) {
             case "SUCCEEDED" -> {
-                if (answer.amount() != null && answer.amount().compareTo(payment.amount()) != 0) {
+                boolean amountDiffers = answer.amount() != null && answer.amount().compareTo(payment.amount()) != 0;
+                boolean currencyDiffers = answer.currencyCode() != null
+                        && !answer.currencyCode().equalsIgnoreCase(payment.currencyCode());
+                if (amountDiffers || currencyDiffers) {
                     // Money moved but not the amount we asked for: never activate on it; staff decide.
-                    log.error("Payment {} collected {} but {} was due; left PENDING for review",
-                            payment.id(), answer.amount(), payment.amount());
+                    log.error("Payment {} collected {} {} but {} {} was due; left PENDING for review",
+                            payment.id(), answer.amount(), answer.currencyCode(), payment.amount(),
+                            payment.currencyCode());
                     purchases.audit(null, "BILLING_PAYMENT_AMOUNT_MISMATCH", "BILLING_PAYMENT", payment.id(),
-                            BillingSubscriptionService.json("collected", answer.amount().toPlainString(),
-                                    "due", payment.amount().toPlainString()));
+                            BillingSubscriptionService.json("collected",
+                                    answer.amount() == null ? "unknown" : answer.amount().toPlainString(),
+                                    "collectedCurrency", String.valueOf(answer.currencyCode()),
+                                    "due", payment.amount().toPlainString(),
+                                    "dueCurrency", payment.currencyCode()));
                     return;
                 }
                 if (purchases.markPaymentSucceeded(payment.id(), null) == 0) {

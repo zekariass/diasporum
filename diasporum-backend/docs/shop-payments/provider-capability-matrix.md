@@ -11,7 +11,7 @@
 >
 > | Provider | Adapter in Diasporum | What the adapter does | Status |
 > |---|---|---|---|
-> | Stripe / Stripe Connect | `shopmarketplace/.../stripe/StripePaymentProvider` | Hosted Checkout, Connect Express onboarding, transfers (`source_transaction`), refunds, transfer reversals, webhooks | Implemented for GB/US routes; **not tested against Stripe test mode in this change** |
+> | Stripe / Stripe Connect | `shopmarketplace/.../stripe/StripePaymentProvider` (+ `StripeStatementAdapter`) | Hosted Checkout, Connect Express onboarding, transfers (`source_transaction`), refunds, transfer reversals, webhooks; balance transactions for statement reconciliation | Implemented for GB/US routes; **not tested against Stripe test mode in this change** |
 > | Stripe Global Payouts | none | — | `NOT_IMPLEMENTED`; `REQUIRES_PROVIDER_CONFIRMATION` (Treasury + licensing) |
 > | Flutterwave | none | — | `NOT_IMPLEMENTED`; GB-entity eligibility `REQUIRES_PROVIDER_CONFIRMATION` |
 > | Chapa | none (`payment_providers` row only) | — | `NOT_IMPLEMENTED`; GB-entity eligibility `REQUIRES_PROVIDER_CONFIRMATION` |
@@ -19,6 +19,7 @@
 > | Pesapal | none | — | `NOT_SUPPORTED` for seller payouts (no split/payout API) |
 > | M-Pesa (Daraja / Safaricom ET) | none | — | `REQUIRES_PROVIDER_CONFIRMATION` (docs could not be retrieved) |
 > | Manual bank transfer | `billing/.../ManualPaymentProvider` | Subscription billing only (staff-verified proof) | Not used by the marketplace |
+> | Stripe (subscriptions) | `billing/.../StripeBillingPaymentProvider` | Prepaid Premium terms by card through hosted Checkout Sessions; signed, deduplicated webhook at `/api/v1/billing/webhooks/stripe`; settled by re-fetching the session | Implemented (V110); unavailable until `STRIPE_SECRET_KEY`, `STRIPE_BILLING_WEBHOOK_SECRET` and `DIASPORUM_BILLING_STRIPE_RETURN_URL` are set and `STRIPE` is active; no auto-renewing Stripe subscriptions; **not tested against Stripe test mode** |
 > | ArifPay (ET) | `shopmarketplace/.../arifpay/ArifPayShopPaymentProvider` | Hosted checkout in ETB confirmed by API re-query; refunds sent by hand; sellers paid on the manual rail (see `arifpay.md`) | Implemented; **not tested against an ArifPay sandbox** |
 >
 > To activate a route: verify the capability (admin `PUT /api/v1/admin/payments/capabilities`

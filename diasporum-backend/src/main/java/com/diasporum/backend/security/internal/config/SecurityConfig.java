@@ -80,6 +80,8 @@ public class SecurityConfig {
                 // ArifPay notify (unsigned: only names a payment, confirmed via ArifPay's API)
                 // and the hosted-checkout return page (settles nothing).
                 .requestMatchers(HttpMethod.POST, "/api/v1/billing/webhooks/arifpay").permitAll()
+                // Stripe subscription-checkout events: authenticated by the Stripe-Signature HMAC.
+                .requestMatchers(HttpMethod.POST, "/api/v1/billing/webhooks/stripe").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/billing/checkout/return").permitAll()
                 .anyRequest().authenticated())
             .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)

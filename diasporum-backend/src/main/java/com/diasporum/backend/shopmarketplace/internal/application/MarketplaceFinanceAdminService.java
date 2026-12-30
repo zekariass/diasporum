@@ -13,24 +13,32 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Platform-admin money operations for the marketplace: fund-release policy per market, failure
- * inspection, transfer re-queue, early release, audited manual adjustments and internal
- * ledger-vs-records reconciliation. Restricted to GLOBAL PLATFORM_ADMIN (moderators cannot move
- * money). Every action writes audit_logs; ledger adjustments additionally carry actor + reason.
+ * inspection, transfer re-queue, early release, audited manual adjustments, internal
+ * ledger-vs-records reconciliation and provider-statement reconciliation. Restricted to GLOBAL
+ * PLATFORM_ADMIN (moderators cannot move money). Every action writes audit_logs; ledger
+ * adjustments additionally carry actor + reason.
  */
 @Service
 public class MarketplaceFinanceAdminService {
     private final JdbcTemplate jdbc;
     private final OrderLifecycleService lifecycle;
     private final LedgerService ledger;
+    private final ProviderStatementReconciliationService statements;
+    private final TransactionTemplate tx;
 
-    public MarketplaceFinanceAdminService(ShopSupport support, OrderLifecycleService lifecycle, LedgerService ledger) {
+    public MarketplaceFinanceAdminService(ShopSupport support, OrderLifecycleService lifecycle, LedgerService ledger,
+            ProviderStatementReconciliationService statements, PlatformTransactionManager transactionManager) {
         this.jdbc = support.jdbc();
         this.lifecycle = lifecycle;
         this.ledger = ledger;
+        this.statements = statements;
+        this.tx = new TransactionTemplate(transactionManager);
     }
 
     private void requireAdmin(UUID actor) {
@@ -188,17 +196,35 @@ public class MarketplaceFinanceAdminService {
 
     // ------------------------------------------------------------------ reconciliation
 
+    /** {@link #reconcile(UUID, Instant, Instant, boolean)} including provider statements. */
+    public Map<String, Object> reconcile(UUID actor, Instant from, Instant to) {
+        return reconcile(actor, from, to, true);
+    }
+
     /**
      * Internal reconciliation: every settled payment, refund and transfer in the window must have
-     * its ledger posting for the same amount. Provider-statement reconciliation (balance
-     * transactions / settlement reports) needs per-provider report adapters and is not implemented.
+     * its ledger posting for the same amount. The response keeps its original keys (items, matched,
+     * exceptions, runId: the internal run).
+     *
+     * <p>With {@code providerStatements}, each provider's own statement is then compared with the
+     * records as well ({@link ProviderStatementReconciliationService}): {@code providerStatements}
+     * lists one entry per provider, with its own run and counts, or STATEMENT_NOT_SUPPORTED /
+     * PROVIDER_NOT_CONFIGURED / FAILED. The internal run is committed first and the provider is
+     * called outside any transaction, so a provider outage never loses the internal result.
      */
-    @Transactional
-    public Map<String, Object> reconcile(UUID actor, Instant from, Instant to) {
+    public Map<String, Object> reconcile(UUID actor, Instant from, Instant to, boolean providerStatements) {
         requireAdmin(actor);
         if (from == null || to == null || !to.isAfter(from)) {
             throw badRequest("RECONCILIATION_WINDOW_INVALID");
         }
+        Map<String, Object> out = tx.execute(s -> internalReconciliation(actor, from, to));
+        if (providerStatements) {
+            out.put("providerStatements", statements.reconcile(actor, from, to));
+        }
+        return out;
+    }
+
+    private Map<String, Object> internalReconciliation(UUID actor, Instant from, Instant to) {
         UUID runId = jdbc.queryForObject("INSERT INTO payment_reconciliation_runs(scope,period_start,period_end,"
                 + "started_by_user_id) VALUES('INTERNAL_LEDGER',?,?,?) RETURNING id", UUID.class, Timestamp.from(from),
                 Timestamp.from(to), actor);
@@ -268,7 +294,8 @@ public class MarketplaceFinanceAdminService {
 
     public List<Map<String, Object>> reconciliationItems(UUID actor, UUID runId, boolean exceptionsOnly) {
         requireAdmin(actor);
-        return jdbc.queryForList("SELECT id,item_type,reference_id,provider_reference,currency_code::text AS currency,"
+        return jdbc.queryForList("SELECT id,item_type,reference_id,provider_reference,provider_transaction_id,"
+                + "currency_code::text AS currency,"
                 + "expected_amount_minor,actual_amount_minor,status,resolved_at,resolution_note "
                 + "FROM payment_reconciliation_items WHERE run_id=? AND (? = false OR status<>'MATCHED') ORDER BY item_type,"
                 + "created_at", runId, exceptionsOnly);

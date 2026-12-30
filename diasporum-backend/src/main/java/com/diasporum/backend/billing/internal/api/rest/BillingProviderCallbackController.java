@@ -1,6 +1,7 @@
 package com.diasporum.backend.billing.internal.api.rest;
 
 import com.diasporum.backend.billing.internal.application.BillingPaymentConfirmationService;
+import com.diasporum.backend.billing.internal.application.BillingStripeWebhookService;
 import com.diasporum.backend.billing.internal.infrastructure.integration.RevenueCatProperties;
 import java.util.Map;
 import java.util.UUID;
@@ -18,24 +19,37 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.HtmlUtils;
 
 /**
- * Public endpoints of provider-hosted subscription checkouts (ArifPay). Neither one trusts what
- * it receives: the notify callback only names a payment, which is then confirmed with the
- * provider's API; the return page settles nothing and just hands the customer back to the app
- * (the in-app WebView closes when it reaches this URL and asks the API to confirm).
+ * Public endpoints of provider-hosted subscription checkouts (ArifPay, Stripe). None of them
+ * trusts what it receives: the ArifPay notify callback only names a payment, which is then
+ * confirmed with the provider's API; the Stripe webhook is signature-verified and the session it
+ * names is re-fetched from Stripe; the return page settles nothing and just hands the customer
+ * back to the app (the in-app WebView closes when it reaches this URL and asks the API to confirm).
  */
 @RestController
 @RequestMapping("/api/v1/billing")
 public class BillingProviderCallbackController {
     private final BillingPaymentConfirmationService confirmations;
     private final RevenueCatProperties revenueCatProperties;
+    private final BillingStripeWebhookService stripeWebhooks;
     private final String appReturnUrl;
 
     public BillingProviderCallbackController(BillingPaymentConfirmationService confirmations,
-            RevenueCatProperties revenueCatProperties,
+            RevenueCatProperties revenueCatProperties, BillingStripeWebhookService stripeWebhooks,
             @Value("${diasporum.billing.app-return-url:diasporummobile://billing}") String appReturnUrl) {
         this.confirmations = confirmations;
         this.revenueCatProperties = revenueCatProperties;
+        this.stripeWebhooks = stripeWebhooks;
         this.appReturnUrl = appReturnUrl;
+    }
+
+    /**
+     * Stripe events for subscription checkouts. The body is taken as an untouched String because
+     * the signature is an HMAC over the raw bytes; an invalid signature is a 400 and stores nothing.
+     */
+    @PostMapping("/webhooks/stripe")
+    public Map<String, Object> stripeWebhook(@RequestBody String payload,
+            @RequestHeader(name = "Stripe-Signature", required = false) String signature) {
+        return Map.of("status", stripeWebhooks.handle(payload, signature));
     }
 
     /** ArifPay notifyUrl. Unsigned, so it is only a hint to go and ask ArifPay. */

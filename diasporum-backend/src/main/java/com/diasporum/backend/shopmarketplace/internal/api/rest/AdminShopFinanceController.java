@@ -76,7 +76,8 @@ public class AdminShopFinanceController {
     public record ReasonBody(String reason) {
     }
 
-    public record WindowBody(Instant from, Instant to) {
+    /** {@code providerStatements}: also compare provider statements (default true when omitted). */
+    public record WindowBody(Instant from, Instant to, Boolean providerStatements) {
     }
 
     @PutMapping("/markets/{countryId}/payout-policy")
@@ -111,7 +112,8 @@ public class AdminShopFinanceController {
 
     @PostMapping("/reconciliation/runs")
     public Map<String, Object> reconcile(@AuthenticationPrincipal DiasporumUserPrincipal p, @RequestBody WindowBody body) {
-        return finance.reconcile(p.userId(), body.from(), body.to());
+        return finance.reconcile(p.userId(), body.from(), body.to(),
+                body.providerStatements() == null || body.providerStatements());
     }
 
     @GetMapping("/reconciliation/runs")
