@@ -269,8 +269,10 @@ paths:
     post:
       tags: [auth-session]
       summary: Revoke all sessions and refresh tokens for the account
+      description: Also deactivates every registered push device of the account
+        (invalidation reason SIGNED_OUT_ALL), so no install keeps receiving pushes.
       responses:
-        "204": { description: All sessions revoked }
+        "204": { description: All sessions revoked and push devices deactivated }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/v1/auth/change-password:

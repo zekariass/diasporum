@@ -8,7 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.diasporum.backend.identity.IdentityTestSupport;
 import com.diasporum.backend.notifications.internal.application.NotificationInboxService;
+import com.diasporum.backend.notifications.internal.application.DeviceTokenService;
 import com.diasporum.backend.notifications.internal.application.NotificationRetentionJob;
+import com.diasporum.backend.notifications.internal.application.PushDispatcher;
+import com.diasporum.backend.notifications.internal.application.PushReceiptChecker;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.UUID;
@@ -43,6 +46,9 @@ class NotificationInboxIntegrationTest {
     @Autowired NotificationsApi notifications;
     @Autowired NotificationInboxService inbox;
     @Autowired NotificationRetentionJob retention;
+    @Autowired DeviceTokenService devices;
+    @Autowired PushDispatcher push;
+    @Autowired PushReceiptChecker receipts;
     @Autowired ApplicationContext ctx;
     @Autowired JdbcTemplate jdbc;
 
@@ -50,7 +56,8 @@ class NotificationInboxIntegrationTest {
 
     @BeforeEach
     void clean() {
-        for (String t : new String[]{"notifications", "outbox_events", "user_blocks",
+        for (String t : new String[]{"notification_deliveries", "device_tokens",
+                "notifications", "outbox_events", "user_blocks",
                 "external_identities", "profiles"}) {
             jdbc.update("DELETE FROM " + t);
         }
@@ -167,5 +174,23 @@ class NotificationInboxIntegrationTest {
         assertNull(jdbc.queryForObject("SELECT max(dedupe_key) FILTER (WHERE dedupe_key='x')"
                 + " FROM notifications", String.class));
         assertTrue(retention.purgeExpired() == 0);
+    }
+
+    @Test
+    void pushDisabledByDefaultStillRegistersTokensButCreatesNoDeliveries() {
+        devices.register(me, "ExponentPushToken[disabledModeToken01]", "IOS", null, null);
+        system(me, "quiet");
+        assertEquals(0, push.fanOut());
+        assertEquals(0, push.send());
+        assertEquals(0, receipts.checkReceipts());
+        push.dispatch();
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM device_tokens WHERE is_active",
+                Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM notification_deliveries",
+                Integer.class));
+        // The trigger-enqueued PUSH work just waits (bounded by retention).
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM outbox_events"
+                + " WHERE destination='PUSH' AND published_at IS NULL", Integer.class));
+        assertFalse(ctx.containsBean("pushScheduler"));
     }
 }

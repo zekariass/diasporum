@@ -178,6 +178,28 @@ diasporum:
     api-key: ${ABLY_API_KEY:}
     # Lifetime of issued tokens; clients renew automatically via authCallback.
     token-ttl: ${ABLY_TOKEN_TTL:PT1H}
+  # Expo push notifications — DISABLED by default so local dev and tests never
+  # call Expo. Device tokens (PUT /api/v1/notifications/devices) are accepted
+  # either way; while disabled no delivery rows are created and no dispatcher
+  # runs. When enabled, PUSH outbox work enqueued by the notifications insert
+  # trigger is fanned out to notification_deliveries and sent in batches of
+  # 100; receipts are read ~15 minutes later.
+  push:
+    expo:
+      enabled: ${DIASPORUM_PUSH_ENABLED:false}
+      base-url: ${DIASPORUM_EXPO_PUSH_BASE_URL:https://exp.host}
+      # Optional: only needed when "enhanced push security" is on for the Expo project.
+      access-token: ${EXPO_ACCESS_TOKEN:}
+      scheduling-enabled: ${DIASPORUM_PUSH_SCHEDULING_ENABLED:true}
+      dispatch-interval: ${DIASPORUM_PUSH_DISPATCH_INTERVAL:PT5S}
+      receipt-interval: ${DIASPORUM_PUSH_RECEIPT_INTERVAL:PT5M}
+      receipt-delay: ${DIASPORUM_PUSH_RECEIPT_DELAY:PT15M}
+      # Attempts per device before giving up; retries back off exponentially.
+      max-attempts: ${DIASPORUM_PUSH_MAX_ATTEMPTS:5}
+      retry-backoff: ${DIASPORUM_PUSH_RETRY_BACKOFF:PT30S}
+      # Notifications older than this are never pushed (cancelled instead).
+      max-age: ${DIASPORUM_PUSH_MAX_AGE:PT24H}
+      lock-timeout: ${DIASPORUM_PUSH_LOCK_TIMEOUT:PT2M}
   # Cloudflare R2 media storage — DISABLED by default. The storageClient bean is
   # only created when enabled=true AND endpoint/credentials/bucket are non-blank,
   # so empty placeholders can never activate it. Values via env (see .env.example).
