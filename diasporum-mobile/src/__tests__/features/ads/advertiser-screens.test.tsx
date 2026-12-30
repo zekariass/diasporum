@@ -243,11 +243,14 @@ describe("CampaignEditorScreen", () => {
     expect(mockApiClient.post).not.toHaveBeenCalled();
   });
 
-  it("keeps the first step short: a goal chip explains itself and notes stay hidden until asked for", async () => {
+  it("starts simple; Advanced adds goals that explain themselves, with notes hidden until asked for", async () => {
     routeGets(campaign());
     await mount(<CampaignEditorScreen />);
 
-    await fireEvent.press(await screen.findByLabelText("Traffic"));
+    expect(await screen.findByText(/We’ll set the goal and type automatically/)).toBeTruthy();
+    expect(screen.queryByLabelText("Traffic")).toBeNull();
+    await fireEvent.press(screen.getByText("Advanced"));
+    await fireEvent.press(screen.getByLabelText("Traffic"));
     expect(screen.getByText("Encourage people to visit a destination.")).toBeTruthy();
     expect(screen.queryByLabelText(/Private notes/)).toBeNull();
     await fireEvent.press(screen.getByLabelText("Add private notes"));

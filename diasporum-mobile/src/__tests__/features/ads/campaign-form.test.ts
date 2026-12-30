@@ -95,11 +95,13 @@ describe("validateCampaignForm", () => {
   });
 
   it("requires both frequency-cap fields within 168 hours", () => {
-    expect(validateCampaignForm(valid({ frequencyCapCount: "3" }), NOW).frequencyCapWindowHours).toBeDefined();
-    expect(
-      validateCampaignForm(valid({ frequencyCapCount: "3", frequencyCapWindowHours: "200" }), NOW).frequencyCapWindowHours,
-    ).toBeDefined();
-    expect(validateCampaignForm(valid({ frequencyCapCount: "3", frequencyCapWindowHours: "24" }), NOW)).toEqual({});
+    const cap = (frequencyCapCount: string, frequencyCapWindowHours: string) =>
+      validateCampaignForm(valid({ frequencyCapCount, frequencyCapWindowHours }), NOW);
+    expect(cap("3", "").frequencyCapWindowHours).toBeDefined();
+    expect(cap("", "24").frequencyCapCount).toBeDefined();
+    expect(cap("", "")).toEqual({});
+    expect(cap("3", "200").frequencyCapWindowHours).toBeDefined();
+    expect(cap("3", "24")).toEqual({});
   });
 });
 
@@ -112,13 +114,19 @@ describe("toCampaignInput", () => {
       budgetLimitMinor: null,
       dailyBudgetLimitMinor: null,
       campaignKind: "STANDARD",
-      frequencyCapCount: null,
+      frequencyCapCount: 4,
+      frequencyCapWindowHours: 24,
     });
     expect(input).not.toHaveProperty("bidAmountMinor");
     expect(input).not.toHaveProperty("fixedFeeAmountMinor");
     expect(input).not.toHaveProperty("currencyCode");
     expect(input.startsAt).toBe("2026-11-17T11:00:00.000Z");
     expect(input.endsAt).toBe("2026-11-23T18:30:00.000Z");
+  });
+
+  it("sends no viewer limit when both fields are cleared", () => {
+    const input = toCampaignInput(valid({ frequencyCapCount: "", frequencyCapWindowHours: "" }), "GBP");
+    expect(input).toMatchObject({ frequencyCapCount: null, frequencyCapWindowHours: null });
   });
 
   it("maps prepaid budgets in minor units of the market currency", () => {
