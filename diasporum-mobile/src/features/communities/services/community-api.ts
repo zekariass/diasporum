@@ -91,8 +91,8 @@ export function createCommunityApi(client: ApiClient) {
     },
 
     /** Aggregated "pulse" for the feed card — member stats, next event, open
-     *  help, suggested members. `exclude` asks the server for a different
-     *  suggestion draw than the ids the card is already showing. */
+     *  help, suggested members. `exclude` lists the ids the card is
+     *  already showing, so the server suggests other members first. */
     pulse(communityId: string, exclude?: string[]) {
       const q = exclude?.length
         ? `?exclude=${exclude.map(encodeURIComponent).join(",")}`

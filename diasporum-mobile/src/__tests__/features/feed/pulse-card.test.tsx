@@ -1,6 +1,6 @@
 /**
  * PulseCard — the "Community Pulse" member-discovery card: header with a
- * refresh button, up to three suggested members with follow actions, and a
+ * refresh button, up to ten suggested members with follow actions, and a
  * "Discover more people" footer.
  */
 
@@ -137,6 +137,21 @@ describe("PulseCard", () => {
     );
     expect(screen.getByText("Following")).toBeTruthy();
     expect(screen.getByText("Follow back")).toBeTruthy();
+  });
+
+  it("shows all ten suggested members in a row that scrolls sideways", async () => {
+    const suggestedMembers = Array.from({ length: 10 }, (_, i) => ({
+      profile: {
+        id: `m${i}`,
+        username: `member${i}`,
+        displayName: `Member ${i}`,
+        avatarMediaId: null,
+      },
+      followsYou: false,
+    }));
+    await render(<PulseCard pulse={pulse({ suggestedMembers })} />);
+    expect(screen.getAllByTestId(/^pulse-suggestion-/)).toHaveLength(10);
+    expect(screen.getByTestId("pulse-members").props.horizontal).toBe(true);
   });
 
   it("refresh button triggers a new draw", async () => {

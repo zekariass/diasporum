@@ -1,7 +1,7 @@
 /**
  * PulseCard — "Community Pulse" member-discovery section in the home feed.
  * A post-style header (icon + name + refresh), a horizontally scrollable
- * rail of suggested-member chips (Threads "Suggested for you" style:
+ * rail of up to ten suggested-member chips (Threads "Suggested for you" style:
  * avatar, name, @username, linked origin→current country flags, and a
  * full-width Follow action), and a footer link to the people-discovery
  * screen. Renders nothing when the server has nobody to suggest.
@@ -211,9 +211,12 @@ export function PulseCard({
       </View>
 
       <ScrollView
+        // A new selection starts from its first member again.
+        key={pulse.suggestedMembers.map((m) => m.profile.id).join()}
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.chips}
+        testID="pulse-members"
       >
         {pulse.suggestedMembers.map((m) => (
           <MemberChip

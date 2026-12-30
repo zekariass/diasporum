@@ -206,8 +206,8 @@ public class CommunityController {
     }
 
     /** Aggregated feed "pulse" card — members only (same gate as members()).
-     *  {@code exclude} lets the client ask for a different suggestion draw than
-     *  the ids it is already showing (refresh button on the card). */
+     *  {@code exclude} lists the ids the card is already showing, so a refresh
+     *  suggests other members first. */
     @GetMapping("/communities/{communityId}/pulse")
     public CommunityPulse pulse(@AuthenticationPrincipal DiasporumUserPrincipal principal,
             @PathVariable UUID communityId,
