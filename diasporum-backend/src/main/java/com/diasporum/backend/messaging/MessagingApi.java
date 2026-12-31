@@ -66,6 +66,25 @@ public interface MessagingApi {
             java.time.Instant since);
 
     /**
+     * Whether personal user {@code actorUserId} could reach personal user
+     * {@code targetUserId} by direct message today, under the target's DM privacy
+     * ({@code dm_permission} / {@code allow_message_requests}): straight into a thread
+     * ({@code directAllowed}) or as a message request ({@code requestAllowed}). Privacy
+     * only: blocks, account status and moderation restrictions are the caller's checks.
+     */
+    DmReach dmReach(UUID actorUserId, UUID targetUserId);
+
+    /**
+     * Personal users {@code userId} has an accepted personal conversation with, most
+     * recent activity first, at most {@code limit}. Dating chats and business sides are
+     * left out, and so is anyone blocked with {@code userId} in either direction.
+     */
+    java.util.List<UUID> recentConversationPartnerIds(UUID userId, int limit);
+
+    record DmReach(boolean directAllowed, boolean requestAllowed) {
+    }
+
+    /**
      * Domain event: a direct message was sent (published once per new message, synchronously
      * inside the sending transaction; dating chats are never published). The sender is
      * {@code senderUserId} personally, or the acting staff member of

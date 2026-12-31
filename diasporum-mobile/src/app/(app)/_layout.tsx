@@ -51,6 +51,7 @@ export default function AppLayout() {
   const mode = Array.isArray(params.mode) ? params.mode[0] : params.mode;
   const requiredModule = communityModuleForPath(pathname, mode);
   const clipsPath = /(?:^|\/)reels(?:\/|$)/.test(pathname.split("?")[0]);
+  const groupsPath = /(?:^|\/)groups(?:\/|$)/.test(pathname.split("?")[0]);
 
   const settling = authState.status === "loading" || isLoading;
   const blocked =
@@ -74,6 +75,10 @@ export default function AppLayout() {
   }
 
   if (!FEATURE_FLAGS.clips && clipsPath) {
+    return <Redirect href="/(app)/(tabs)" />;
+  }
+
+  if (!FEATURE_FLAGS.groupChats && groupsPath) {
     return <Redirect href="/(app)/(tabs)" />;
   }
 

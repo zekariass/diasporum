@@ -1,10 +1,18 @@
 /**
  * Thread composer (concept style): a round "+" that opens the attachment
  * tray (photo / document), a pill text field and a round send button.
+ * Without attachment handlers (group chats, stage 1) there is no "+".
  */
 
 import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+  type TextInputSelectionChangeEvent,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { ThemedText } from '@/components/themed-text';
@@ -41,7 +49,7 @@ function TrayButton({ icon, label, accessibilityLabel, onPress }: {
 }
 
 export function ThreadComposer({ value, onChangeText, placeholder, onSend, canSubmit, busy,
-    onAddImage, onAddDocument }: {
+    onAddImage, onAddDocument, onSelectionChange }: {
   value: string;
   onChangeText: (text: string) => void;
   placeholder: string;
@@ -49,31 +57,41 @@ export function ThreadComposer({ value, onChangeText, placeholder, onSend, canSu
   canSubmit: boolean;
   /** Sending or uploading — the send button shows a spinner. */
   busy: boolean;
-  onAddImage: () => void;
-  onAddDocument: () => void;
+  /** Attachment handlers; omit both for a text-only composer. */
+  onAddImage?: () => void;
+  onAddDocument?: () => void;
+  /** The caret / selection, e.g. for @mention suggestions. */
+  onSelectionChange?: (selection: { start: number; end: number }) => void;
 }) {
   const theme = useTheme();
   const [trayOpen, setTrayOpen] = useState(false);
+  const attachments = !!onAddImage || !!onAddDocument;
   const pick = (add: () => void) => {
     setTrayOpen(false);
     add();
   };
   return (
     <View style={[styles.root, { borderTopColor: theme.borderSubtle }]}>
-      {trayOpen ? (
+      {trayOpen && attachments ? (
         <View style={styles.tray}>
-          <TrayButton icon="image-outline" label="Photo" accessibilityLabel="Add image"
-            onPress={() => pick(onAddImage)} />
-          <TrayButton icon="document-outline" label="Document" accessibilityLabel="Add document"
-            onPress={() => pick(onAddDocument)} />
+          {onAddImage ? (
+            <TrayButton icon="image-outline" label="Photo" accessibilityLabel="Add image"
+              onPress={() => pick(onAddImage)} />
+          ) : null}
+          {onAddDocument ? (
+            <TrayButton icon="document-outline" label="Document" accessibilityLabel="Add document"
+              onPress={() => pick(onAddDocument)} />
+          ) : null}
         </View>
       ) : null}
       <View style={styles.row}>
-        <RoundIconButton
-          icon={trayOpen ? 'close' : 'add'}
-          label={trayOpen ? 'Close attachments' : 'Add attachment'}
-          onPress={() => setTrayOpen((open) => !open)}
-        />
+        {attachments ? (
+          <RoundIconButton
+            icon={trayOpen ? 'close' : 'add'}
+            label={trayOpen ? 'Close attachments' : 'Add attachment'}
+            onPress={() => setTrayOpen((open) => !open)}
+          />
+        ) : null}
         <TextInput
           style={[styles.input, { backgroundColor: theme.surface, color: theme.textPrimary }]}
           placeholder={placeholder}
@@ -83,6 +101,9 @@ export function ThreadComposer({ value, onChangeText, placeholder, onSend, canSu
           multiline
           maxLength={10000}
           accessibilityLabel="Message input"
+          onSelectionChange={onSelectionChange
+            ? (e: TextInputSelectionChangeEvent) => onSelectionChange(e.nativeEvent.selection)
+            : undefined}
         />
         <Pressable
           style={[styles.send, { backgroundColor: theme.brand, opacity: canSubmit ? 1 : 0.4 }]}

@@ -53,13 +53,24 @@ export type MessagingEventType =
   | 'MATCHMAKING_MATCHED'
   | 'MATCHMAKING_UNMATCHED'
   | 'MATCHMAKING_REVEAL_UPDATED'
-  | 'NOTIFICATION_CREATED';
+  | 'NOTIFICATION_CREATED'
+  // Group chats (docs/design/group-chats.md §5).
+  | 'GROUP_MESSAGE_CREATED'
+  | 'GROUP_MESSAGE_DELETED'
+  | 'GROUP_READ'
+  | 'GROUP_UPDATED'
+  | 'GROUP_MEMBERSHIP_CHANGED'
+  | 'GROUP_INVITE_CREATED'
+  | 'GROUP_TYPING_STARTED'
+  | 'GROUP_TYPING_STOPPED';
 
 export interface MessagingEvent {
   type: MessagingEventType;
   eventId?: string;
   matchId?: string;
   conversationId?: string;
+  /** GROUP_* events: the group (chat room) the event is about. */
+  groupId?: string;
   messageId?: string;
   sequenceNo?: number;
   senderId?: string;
@@ -67,6 +78,7 @@ export interface MessagingEvent {
   createdAt?: string;
   readerId?: string;
   lastReadSeq?: number;
+  /** GROUP_MEMBERSHIP_CHANGED: ACTIVE, LEFT or REMOVED. */
   status?: string;
   userId?: string;
   online?: boolean;
