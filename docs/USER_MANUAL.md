@@ -395,11 +395,11 @@ Dating is a separate, opt-in space for members aged 18 or over. Your dating prof
 
 ### Use the deck
 
-Each card shows one person. Use the buttons at the bottom:
+Each card shows one person. Swipe the card or use the buttons at the bottom:
 
-- **Like**: shows interest; you confirm before it is sent.
-- **Not interested**: hides the person.
-- **Not for now**: skips them for now. Swiping the card up does the same. There is no left or right swipe.
+- **Like** (swipe right): shows interest. If it uses credits or an allowance, you confirm before it is sent.
+- **Not interested** (swipe left): passes on the person and hides them.
+- **Not for now** (swipe up): skips them for now. This is not a pass; they come back after everyone you have not seen yet.
 
 Tap **Show skipped profiles** to bring back people you skipped, or **Show everyone** to widen past your preferences. The card menu has **Block** and **Report**.
 
