@@ -62,12 +62,19 @@ describe("billing api", () => {
     await api.submitProof("pay/1", {
       proofReference: "  REF  ",
       mediaObjectId: null,
-      notes: "   ",
+      bank: "CBE",
+      payerDetail: "   ",
     });
     expect(client.post).toHaveBeenCalledWith(
       "/api/v1/me/billing/payments/pay%2F1/proofs",
-      { proofReference: "REF", mediaObjectId: undefined, notes: undefined },
-      auth,
+      { proofReference: "REF", mediaObjectId: undefined, bank: "CBE", payerDetail: undefined },
+      // Longer than usual: the bank is asked while the member waits.
+      { authenticated: true, timeoutMs: 45_000 },
     );
+  });
+
+  it("asks where a manual transfer stands", async () => {
+    await api.transfer("pay/1");
+    expect(client.get).toHaveBeenCalledWith("/api/v1/me/billing/payments/pay%2F1/transfer", auth);
   });
 });

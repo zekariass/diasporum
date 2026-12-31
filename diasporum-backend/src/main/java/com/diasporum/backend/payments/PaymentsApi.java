@@ -51,6 +51,13 @@ public interface PaymentsApi {
      */
     java.util.Optional<String> providerConfig(String providerKey);
 
+    /**
+     * Replaces the receiving accounts ({@code config.accounts.<ISO2>}, a JSON array) a provider
+     * shows payers of one country. Audited without the account numbers. The caller checks that
+     * {@code actor} may do this.
+     */
+    void setProviderAccounts(UUID actor, String providerKey, String countryIso2, String accountsJson);
+
     // ------------------------------------------------------------------ collection
 
     /**

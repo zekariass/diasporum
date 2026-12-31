@@ -2,12 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { createRateCard, deleteRateCard, updateRateCard } from "@/lib/ads/api";
+import { createRateCard, deleteBoostPack, deleteRateCard, saveBoostPack, updateRateCard } from "@/lib/ads/api";
+import { boostPackError, checkPack } from "@/lib/ads/boost-packs";
 import { parseMinor } from "@/lib/ads/format";
 import type { ChargeModel } from "@/lib/ads/types";
 import { isApiError, type ApiError } from "@/lib/api/types";
 import { consoleLoginPath } from "@/lib/console/access";
 import { consolePath } from "@/lib/console/config";
+import type { FinanceState } from "@/lib/shop-finance/state";
 
 export interface RateCardState {
   error?: string;
@@ -123,4 +125,37 @@ function rateCardError(e: ApiError): RateCardState {
       return { error: "Your account no longer has platform-admin access." };
   }
   return { error: `${e.message} (${e.code})` };
+}
+
+export async function savePack(_prev: FinanceState, formData: FormData): Promise<FinanceState> {
+  const id = String(formData.get("id") ?? "") || null;
+  if (id !== null && !UUID.test(id)) return { error: "Invalid pack." };
+  const pack = checkPack({
+    views: String(formData.get("views") ?? ""),
+    days: String(formData.get("days") ?? ""),
+    storeProductId: String(formData.get("storeProductId") ?? ""),
+    active: formData.get("active") === "on",
+  });
+  if (!pack.ok) return { error: pack.error };
+  return runPack(() => saveBoostPack(id, pack.value), "Saved.");
+}
+
+export async function removePack(_prev: FinanceState, formData: FormData): Promise<FinanceState> {
+  const id = String(formData.get("id") ?? "");
+  if (!UUID.test(id)) return { error: "Invalid pack." };
+  return runPack(() => deleteBoostPack(id), "Deleted.");
+}
+
+async function runPack(call: () => Promise<unknown>, done: string): Promise<FinanceState> {
+  let failure: ApiError | null = null;
+  try {
+    await call();
+  } catch (e) {
+    if (!isApiError(e)) throw e;
+    failure = e;
+  }
+  if (failure?.status === 401) redirect(consoleLoginPath("expired"));
+  if (failure) return { error: boostPackError(failure.code, failure.message) };
+  revalidatePath(consolePath("/ad-pricing"));
+  return { done };
 }

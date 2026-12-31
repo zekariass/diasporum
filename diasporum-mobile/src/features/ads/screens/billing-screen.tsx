@@ -4,7 +4,7 @@
  */
 
 import React, { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Platform, StyleSheet, View } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
@@ -16,7 +16,7 @@ import { TextStyles } from "@/shared/theme/text-styles";
 import { AdsShell, EmptyCard, InfoRow, ListRow, Section } from "../components/ads-ui";
 import { useAdvertiserApi } from "../hooks/use-advertiser-api";
 import type { CampaignView, DepositView, LedgerEntryView } from "../types/advertiser-types";
-import { depositAction, depositStatusLabel, inAppFundingEnabled, openDeposits } from "../utils/ad-funding";
+import { depositAction, depositStatusLabel, openDeposits } from "../utils/ad-funding";
 import { formatMinor } from "../utils/ad-money";
 import { friendlyAdsMessage } from "../utils/ads-errors";
 
@@ -36,7 +36,6 @@ export default function AdsBillingScreen() {
   const api = useAdvertiserApi();
   const theme = useTheme();
   const router = useRouter();
-  const funding = inAppFundingEnabled(Platform.OS);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [deposits, setDeposits] = useState<DepositView[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +48,7 @@ export default function AdsBillingScreen() {
       const [campaigns, depositList] = await Promise.all([
         api.campaigns().then((r) => r.items),
         // In-app payments are an addition: the ledger still shows if they fail to load.
-        funding ? api.deposits().then((r) => r.items).catch(() => [] as DepositView[]) : Promise.resolve([] as DepositView[]),
+        api.deposits().then((r) => r.items).catch(() => [] as DepositView[]),
       ]);
       setDeposits(openDeposits(depositList));
       const settled = await Promise.allSettled(campaigns.map(async (campaign) => {
@@ -68,7 +67,7 @@ export default function AdsBillingScreen() {
     } catch (e) {
       setError(friendlyAdsMessage(e, "We couldn't load billing information."));
     }
-  }, [api, funding]);
+  }, [api]);
   useFocusEffect(useCallback(() => void load(), [load]));
 
   const totals = useMemo(() => {
@@ -82,11 +81,9 @@ export default function AdsBillingScreen() {
       {error ? <ErrorState message={error} onRetry={load} /> : rows === null ? <ActivityIndicator style={styles.loading} accessibilityLabel="Loading billing" color={theme.brand} /> : (
         <>
           <View style={[styles.notice, { backgroundColor: theme.brandSubtle }]}>
-            <ThemedText style={[TextStyles.caption, { color: theme.textOnBrandSubtle }]}>{funding ? t("adFunds.ledgerNotice") : t("adFunds.ledgerNoticeUnavailable")}</ThemedText>
+            <ThemedText style={[TextStyles.caption, { color: theme.textOnBrandSubtle }]}>{t("adFunds.ledgerNotice")}</ThemedText>
           </View>
-          {funding ? (
-            <ListRow icon="card-outline" title={t("adFunds.entry")} subtitle={t("adFunds.entryHint")} onPress={() => router.push("/(app)/ads/funds" as never)} chevron />
-          ) : null}
+          <ListRow icon="card-outline" title={t("adFunds.entry")} subtitle={t("adFunds.entryHint")} onPress={() => router.push("/(app)/ads/funds" as never)} chevron />
           {deposits.length > 0 ? (
             <Section title={t("adFunds.depositsTitle")} subtitle={t("adFunds.depositsSubtitle")} icon="time-outline">
               {deposits.map((deposit) => {

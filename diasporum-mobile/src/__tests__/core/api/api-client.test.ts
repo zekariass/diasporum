@@ -76,6 +76,13 @@ describe('api-client Bearer token injection', () => {
     );
   });
 
+  it('says which platform it runs on, so the server can choose the payment methods', async () => {
+    (globalThis.fetch as jest.Mock).mockResolvedValue({ ok: true, status: 200, json: async () => ({}), text: async () => '{}', headers: { get: () => null } });
+    await createApiClient({ authContext: makeAuthContext() }).get('/x');
+    const [, options] = (globalThis.fetch as jest.Mock).mock.calls[0];
+    expect((options.headers as Record<string, string>)['X-Client-Platform']).toBe('ios');
+  });
+
   it('does NOT attach Authorization header when authenticated=false', async () => {
     (globalThis.fetch as jest.Mock).mockResolvedValue({
       ok: true,

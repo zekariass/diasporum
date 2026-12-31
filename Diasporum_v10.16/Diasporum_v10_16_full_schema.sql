@@ -5020,6 +5020,24 @@ SET default_tablespace = '';
 SET default_table_access_method = heap;
 
 --
+-- Name: ad_boost_packs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.ad_boost_packs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    views integer NOT NULL,
+    days integer NOT NULL,
+    store_product_id text NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ad_boost_packs_days_check CHECK (((days >= 1) AND (days <= 30))),
+    CONSTRAINT ad_boost_packs_store_product_id_check CHECK (((length(store_product_id) >= 1) AND (length(store_product_id) <= 200))),
+    CONSTRAINT ad_boost_packs_views_check CHECK (((views >= 100) AND (views <= 10000000)))
+);
+
+
+--
 -- Name: ad_call_to_action_types; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5192,6 +5210,7 @@ CREATE TABLE public.ad_campaigns (
     reviewed_by_user_id uuid,
     benefit_feature_key text,
     benefit_usage_id uuid,
+    is_boost boolean DEFAULT false NOT NULL,
     CONSTRAINT ad_campaigns_budget_limit_minor_check CHECK (((budget_limit_minor IS NULL) OR (budget_limit_minor > 0))),
     CONSTRAINT ad_campaigns_campaign_kind_check CHECK (((campaign_kind)::text = ANY ((ARRAY['STANDARD'::character varying, 'COMMUNITY_SPONSORSHIP'::character varying, 'MARKETPLACE_AD'::character varying])::text[]))),
     CONSTRAINT ad_campaigns_check CHECK ((ends_at > starts_at)),
@@ -5803,6 +5822,7 @@ CREATE TABLE public.billing_orders (
     purpose text DEFAULT 'SUBSCRIPTION'::text NOT NULL,
     purpose_reference_id uuid,
     description text,
+    store_product_id text,
     CONSTRAINT billing_orders_check CHECK (((((user_id IS NOT NULL))::integer + ((business_account_id IS NOT NULL))::integer) = 1)),
     CONSTRAINT billing_orders_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT billing_orders_status_check CHECK ((status = ANY (ARRAY['PENDING'::text, 'REQUIRES_ACTION'::text, 'PAID'::text, 'FAILED'::text, 'CANCELED'::text, 'PARTIALLY_REFUNDED'::text, 'REFUNDED'::text]))),
@@ -5830,6 +5850,13 @@ COMMENT ON COLUMN public.billing_orders.purpose_reference_id IS 'The purchased t
 
 
 --
+-- Name: COLUMN billing_orders.store_product_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.billing_orders.store_product_id IS 'One-time purchase through an app store: the App Store / Google Play product. The amount is what it is worth to the campaign; the store sets and collects the price.';
+
+
+--
 -- Name: billing_payment_proofs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5845,9 +5872,17 @@ CREATE TABLE public.billing_payment_proofs (
     verified_at timestamp with time zone,
     rejection_reason text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    bank text,
+    payer_detail text,
+    check_status text,
+    check_detail text,
+    check_attempts integer DEFAULT 0 NOT NULL,
+    checked_at timestamp with time zone,
+    verified_automatically boolean DEFAULT false NOT NULL,
+    settled_reference text,
     CONSTRAINT billing_payment_proofs_check CHECK (((status <> 'VERIFIED'::text) OR (verified_at IS NOT NULL))),
-    CONSTRAINT billing_payment_proofs_check1 CHECK (((status <> 'VERIFIED'::text) OR (verified_by_user_id IS NOT NULL))),
-    CONSTRAINT billing_payment_proofs_status_check CHECK ((status = ANY (ARRAY['PENDING'::text, 'VERIFIED'::text, 'REJECTED'::text])))
+    CONSTRAINT billing_payment_proofs_status_check CHECK ((status = ANY (ARRAY['PENDING'::text, 'VERIFIED'::text, 'REJECTED'::text]))),
+    CONSTRAINT ck_billing_payment_proofs_verified_by CHECK (((status <> 'VERIFIED'::text) OR (verified_by_user_id IS NOT NULL) OR verified_automatically))
 );
 
 
@@ -6710,9 +6745,18 @@ CREATE TABLE public.country_billing_settings (
     notes text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    local_payment_platforms text[] DEFAULT '{}'::text[] NOT NULL,
+    CONSTRAINT ck_country_billing_local_payment_platforms CHECK ((local_payment_platforms <@ ARRAY['IOS'::text, 'ANDROID'::text])),
     CONSTRAINT country_billing_settings_check CHECK (((default_currency)::text = ANY (supported_currencies))),
     CONSTRAINT country_billing_settings_default_currency_check CHECK ((default_currency ~ '^[A-Z]{3}$'::text))
 );
+
+
+--
+-- Name: COLUMN country_billing_settings.local_payment_platforms; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.country_billing_settings.local_payment_platforms IS 'App platforms (IOS, ANDROID) where the country''s own payment methods are used for Premium and ad funds instead of the app store.';
 
 
 --
@@ -13438,6 +13482,14 @@ CREATE TABLE public.wishlists (
 
 
 --
+-- Name: ad_boost_packs ad_boost_packs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_boost_packs
+    ADD CONSTRAINT ad_boost_packs_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: ad_call_to_action_types ad_call_to_action_types_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -17957,6 +18009,13 @@ CREATE INDEX ix_billing_payment_proofs_queue ON public.billing_payment_proofs US
 
 
 --
+-- Name: ix_billing_payment_proofs_recheck; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_billing_payment_proofs_recheck ON public.billing_payment_proofs USING btree (checked_at) WHERE ((status = 'PENDING'::text) AND (bank IS NOT NULL));
+
+
+--
 -- Name: ix_billing_payment_proofs_submitted_by; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -21681,6 +21740,20 @@ CREATE UNIQUE INDEX ux_active_voice_participant ON public.voice_room_participant
 
 
 --
+-- Name: ux_ad_boost_packs_store_product; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ux_ad_boost_packs_store_product ON public.ad_boost_packs USING btree (store_product_id);
+
+
+--
+-- Name: ux_ad_boost_packs_views; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ux_ad_boost_packs_views ON public.ad_boost_packs USING btree (views);
+
+
+--
 -- Name: ux_ad_campaign_metrics_daily; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -21720,6 +21793,13 @@ CREATE UNIQUE INDEX ux_billing_active_business_subscription ON public.billing_su
 --
 
 CREATE UNIQUE INDEX ux_billing_active_user_subscription ON public.billing_subscriptions USING btree (user_id) WHERE ((user_id IS NOT NULL) AND (status = ANY (ARRAY['TRIALING'::text, 'ACTIVE'::text, 'PAST_DUE'::text, 'PAUSED'::text])));
+
+
+--
+-- Name: ux_billing_payment_proofs_settled_reference; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ux_billing_payment_proofs_settled_reference ON public.billing_payment_proofs USING btree (settled_reference) WHERE (settled_reference IS NOT NULL);
 
 
 --

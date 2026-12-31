@@ -4,6 +4,9 @@ import com.diasporum.backend.billing.internal.domain.BillingModels.BillingPaymen
 import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProvider;
 import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProvider.PaymentConfirmation;
 import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProviderRegistry;
+import com.diasporum.backend.billing.internal.infrastructure.integration.RevenueCatPaymentProvider;
+import com.diasporum.backend.billing.internal.infrastructure.persistence.BillingOneTimeOrderRepository;
+import com.diasporum.backend.billing.internal.infrastructure.persistence.BillingOneTimeOrderRepository.PurposeOrder;
 import com.diasporum.backend.billing.internal.infrastructure.persistence.BillingPurchaseRepository;
 import com.diasporum.backend.payments.PaymentsApi;
 import java.util.Map;
@@ -42,6 +45,7 @@ public class BillingPaymentConfirmationService {
     static final String[] PULL_PROVIDERS = {"ARIFPAY", "REVENUECAT", "STRIPE"};
 
     private final BillingPurchaseRepository purchases;
+    private final BillingOneTimeOrderRepository orders;
     /** Provider configuration is owned by the payments module (DB-A-2). */
     private final PaymentsApi payments;
     private final PaymentProviderRegistry registry;
@@ -50,9 +54,10 @@ public class BillingPaymentConfirmationService {
     private final TransactionTemplate tx;
 
     public BillingPaymentConfirmationService(BillingPurchaseRepository purchases,
-            PaymentsApi payments, PaymentProviderRegistry registry,
+            BillingOneTimeOrderRepository orders, PaymentsApi payments, PaymentProviderRegistry registry,
             BillingOrderFulfilment fulfilment, ObjectMapper mapper, TransactionTemplate tx) {
         this.purchases = purchases;
+        this.orders = orders;
         this.payments = payments;
         this.registry = registry;
         this.fulfilment = fulfilment;
@@ -93,7 +98,7 @@ public class BillingPaymentConfirmationService {
             }
             Optional<PaymentConfirmation> answer;
             try {
-                answer = provider.get().retrieve(payment, providerConfig(payment.providerKey()));
+                answer = ask(provider.get(), payment);
             } catch (ResponseStatusException e) {
                 log.warn("Could not confirm payment {} with {}: {}", paymentId, payment.providerKey(),
                         e.getReason());
@@ -105,6 +110,17 @@ public class BillingPaymentConfirmationService {
             settle(payment, answer.get());
             return state(purchases.payment(paymentId).orElseThrow());
         });
+    }
+
+    private Optional<PaymentConfirmation> ask(PaymentProvider provider, BillingPaymentView payment) {
+        Map<String, Object> config = providerConfig(payment.providerKey());
+        PurposeOrder order = payment.orderId() == null ? null : orders.order(payment.orderId()).orElse(null);
+        if (order == null || "SUBSCRIPTION".equals(order.purpose())) {
+            return provider.retrieve(payment, config);
+        }
+        return provider.retrieveOneTime(payment, new PaymentProvider.OneTimePurchase(order.userId(),
+                order.storeProductId(),
+                id -> purchases.paymentByProviderPaymentId(payment.providerKey(), id).isPresent()), config);
     }
 
     private void settle(BillingPaymentView payment, PaymentConfirmation answer) {
@@ -126,13 +142,19 @@ public class BillingPaymentConfirmationService {
                                     "dueCurrency", payment.currencyCode()));
                     return;
                 }
-                if (purchases.markPaymentSucceeded(payment.id(), null) == 0) {
+                // Only a store transaction replaces the id the payment was started with.
+                String settledBy = RevenueCatPaymentProvider.isTransaction(answer.providerPaymentId())
+                        ? answer.providerPaymentId() : null;
+                if (purchases.markPaymentSucceeded(payment.id(), settledBy) == 0) {
                     return;
                 }
                 if (payment.orderId() != null) {
                     purchases.markOrderPaid(payment.orderId());
                     // A subscription term, or a one-time purchase (e.g. an ad deposit).
                     fulfilment.fulfil(payment.orderId(), payment.id());
+                }
+                if (RevenueCatPaymentProvider.PROVIDER_KEY.equals(payment.providerKey()) && settledBy == null) {
+                    purchases.closeOtherSubscriptionAttempts(payment.id(), payment.providerKey());
                 }
                 purchases.audit(null, "BILLING_PAYMENT_CONFIRMED", "BILLING_PAYMENT", payment.id(),
                         BillingSubscriptionService.json("providerKey", payment.providerKey(),
@@ -157,11 +179,6 @@ public class BillingPaymentConfirmationService {
      * id the nonce starts with); the outcome comes from {@link #confirm}.
      */
     public void onProviderCallback(String providerKey, Map<String, Object> payload) {
-        // RevenueCat sends { event: { id, type, app_user_id, ... } }
-        if ("REVENUECAT".equals(providerKey)) {
-            handleRevenueCatCallback(payload);
-            return;
-        }
         Object data = payload.get("data") instanceof Map<?, ?> m ? m : payload;
         Map<?, ?> fields = (Map<?, ?>) data;
         String sessionId = firstString(fields, "sessionId", "SessionId", "uuid");
@@ -188,35 +205,6 @@ public class BillingPaymentConfirmationService {
         PaymentState state = confirm(paymentId.get());
         purchases.markWebhookEvent(providerKey, eventId, "PENDING".equals(state.status()) ? "RECEIVED"
                 : "PROCESSED", null);
-    }
-
-    @SuppressWarnings("unchecked")
-    private void handleRevenueCatCallback(Map<String, Object> payload) {
-        Map<String, Object> evt = payload.get("event") instanceof Map<?, ?> m
-                ? (Map<String, Object>) m : payload;
-        String rcEventId = str(evt, "id");
-        String appUserId = str(evt, "app_user_id");
-
-        String eventId = rcEventId != null ? rcEventId
-                : String.valueOf(appUserId) + ":" + Integer.toHexString(payload.hashCode());
-        if (!purchases.recordWebhookEvent("REVENUECAT", eventId, "notify", toJson(payload))) {
-            return;
-        }
-        // Match by app_user_id which is stored as providerPaymentId on the payment row
-        Optional<UUID> paymentId = appUserId == null ? Optional.empty()
-                : purchases.paymentByProviderPaymentId("REVENUECAT", appUserId);
-        if (paymentId.isEmpty()) {
-            purchases.markWebhookEvent("REVENUECAT", eventId, "IGNORED", "No matching payment");
-            return;
-        }
-        PaymentState state = confirm(paymentId.get());
-        purchases.markWebhookEvent("REVENUECAT", eventId,
-                "PENDING".equals(state.status()) ? "RECEIVED" : "PROCESSED", null);
-    }
-
-    private static String str(Map<String, Object> map, String key) {
-        Object v = map.get(key);
-        return v != null ? String.valueOf(v) : null;
     }
 
     /** Catches payments whose customer never came back to the app and whose callback was lost. */

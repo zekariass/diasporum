@@ -115,12 +115,51 @@ export interface PurchasedPrice {
 export interface ProofRequest {
   proofReference?: string | null;
   mediaObjectId?: string | null;
-  notes?: string | null;
+  /** The account paid into: a bank key, or the bank's name when it has none. */
+  bank?: string | null;
+  /** Last digits of the payer's account, or their phone number, where the bank needs it. */
+  payerDetail?: string | null;
 }
+
+/** What the automatic check made of a transfer; null when nobody could check it yet. */
+export type TransferCheck =
+  | "VERIFIED"
+  | "NOT_FOUND"
+  | "MISMATCH"
+  | "UNCLEAR"
+  | "REFERENCE_USED"
+  | "UNAVAILABLE"
+  | string;
 
 export interface ProofResult {
   id: string;
+  /** VERIFIED: the payment is settled. PENDING: it is not yet. */
   status: string;
+  check?: TransferCheck | null;
+}
+
+export interface TransferAccount {
+  bank?: string | null;
+  bankName?: string | null;
+  accountName?: string | null;
+  accountNumber: string;
+}
+
+/** GET /payments/{id}/transfer: where to pay, and where the transfer stands. */
+export interface TransferView {
+  paymentId: string;
+  status: string;
+  amount: number;
+  currencyCode: string;
+  paymentReference: string;
+  accounts: TransferAccount[];
+  proof: {
+    status: string;
+    check: TransferCheck | null;
+    bank: string | null;
+    reference: string | null;
+    rejectionReason: string | null;
+  } | null;
 }
 
 /** POST /store-purchases/restore: what the backend made of the store purchase. */

@@ -6,6 +6,9 @@ import com.diasporum.backend.billing.internal.infrastructure.integration.Revenue
 import com.diasporum.backend.billing.internal.infrastructure.integration.RevenueCatClient.Entitlement;
 import com.diasporum.backend.billing.internal.infrastructure.integration.RevenueCatPaymentProvider;
 import com.diasporum.backend.billing.internal.infrastructure.persistence.BillingPurchaseRepository;
+import com.diasporum.backend.billing.internal.infrastructure.persistence.CountryBillingRepository;
+import com.diasporum.backend.identity.IdentityApi;
+import com.diasporum.backend.identity.IdentityApi.ProfileSummary;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -43,16 +46,21 @@ public class StorePurchaseRestoreService {
 
     private final RevenueCatClient revenueCat;
     private final BillingPurchaseRepository purchases;
+    private final CountryBillingRepository config;
+    private final IdentityApi identity;
     private final BillingCheckoutService checkout;
     private final BillingPaymentConfirmationService confirmations;
     private final BillingSubscriptionService subscriptions;
 
     public StorePurchaseRestoreService(RevenueCatClient revenueCat,
-            BillingPurchaseRepository purchases, BillingCheckoutService checkout,
+            BillingPurchaseRepository purchases, CountryBillingRepository config,
+            IdentityApi identity, BillingCheckoutService checkout,
             BillingPaymentConfirmationService confirmations,
             BillingSubscriptionService subscriptions) {
         this.revenueCat = revenueCat;
         this.purchases = purchases;
+        this.config = config;
+        this.identity = identity;
         this.checkout = checkout;
         this.confirmations = confirmations;
         this.subscriptions = subscriptions;
@@ -91,7 +99,7 @@ public class StorePurchaseRestoreService {
         // 2. Nothing on the account (bought on another account or device, or an early failed
         //    confirmation): record the purchase for the product's price and confirm it.
         Entitlement ent = entitlement.get();
-        UUID priceId = priceIdOf(ent.productIdentifier()).orElseThrow(() -> {
+        UUID priceId = priceIdOf(userId, ent.productIdentifier()).orElseThrow(() -> {
             log.warn("Restore for {}: store product {} matches no price", userId,
                     ent.productIdentifier());
             return new ResponseStatusException(HttpStatus.CONFLICT,
@@ -135,17 +143,26 @@ public class StorePurchaseRestoreService {
     }
 
     /**
-     * Store product ids are the price ids the app sells (see the app's checkout). Google Play
-     * may report {@code productId:basePlanId}; the part before the colon is the product.
+     * A store product is named on its price, or is the price id itself (see the app's checkout).
+     * Google Play may report {@code productId:basePlanId}; the part before the colon is the product.
      */
-    static Optional<UUID> priceIdOf(String productIdentifier) {
+    private Optional<UUID> priceIdOf(UUID userId, String productIdentifier) {
         if (productIdentifier == null || productIdentifier.isBlank()) {
             return Optional.empty();
         }
         String product = productIdentifier.trim();
+        UUID countryId = identity.profileSummary(userId).map(ProfileSummary::currentCountryId).orElse(null);
+        Optional<UUID> named = config.priceIdByStoreProduct(product, countryId);
+        if (named.isPresent()) {
+            return named;
+        }
         int colon = product.indexOf(':');
         if (colon >= 0) {
             product = product.substring(0, colon);
+            named = config.priceIdByStoreProduct(product, countryId);
+            if (named.isPresent()) {
+                return named;
+            }
         }
         try {
             return Optional.of(UUID.fromString(product));

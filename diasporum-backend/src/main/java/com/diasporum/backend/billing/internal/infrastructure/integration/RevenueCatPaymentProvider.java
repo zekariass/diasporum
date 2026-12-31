@@ -6,14 +6,15 @@ import com.diasporum.backend.billing.internal.domain.BillingModels.SubscriptionV
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Component;
 
 /**
- * RevenueCat payment provider — wraps Apple IAP and Google Play subscriptions through the
- * RevenueCat SDK. Purchases happen on-device; the backend receives webhook events for
+ * RevenueCat payment provider — wraps Apple IAP and Google Play subscriptions and one-time
+ * purchases (boosts) through the RevenueCat SDK. Purchases happen on-device; the backend receives webhook events for
  * lifecycle changes and can poll the subscriber API for confirmation.
  *
  * <p>The {@code initiate()} method does not start a server-side checkout because the native
@@ -25,6 +26,8 @@ public class RevenueCatPaymentProvider implements PaymentProvider {
 
     public static final String PROVIDER_KEY = RevenueCatClient.PROVIDER_KEY;
     public static final String ENTITLEMENT_ID = "premium";
+    /** Marks a payment id as the store transaction that settled a one-time purchase. */
+    static final String TRANSACTION_PREFIX = "txn:";
 
     private static final Set<String> SUCCEEDED_EVENTS = Set.of(
             "INITIAL_PURCHASE", "RENEWAL", "PRODUCT_CHANGE", "UNCANCELLATION",
@@ -33,6 +36,10 @@ public class RevenueCatPaymentProvider implements PaymentProvider {
             "CANCELLATION", "SUBSCRIPTION_PAUSED");
     private static final Set<String> PENDING_EVENTS = Set.of(
             "BILLING_ISSUE", "SUBSCRIPTION_EXTENDED", "TRANSFER");
+
+    public static boolean isTransaction(String providerPaymentId) {
+        return providerPaymentId != null && providerPaymentId.startsWith(TRANSACTION_PREFIX);
+    }
 
     private final RevenueCatClient client;
 
@@ -55,7 +62,8 @@ public class RevenueCatPaymentProvider implements PaymentProvider {
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("nativePurchase", true);
         details.put("providerKey", PROVIDER_KEY);
-        details.put(PROVIDER_PAYMENT_ID, command.userId().toString());
+        // Unique per payment: a member who cancelled in the store must be able to try again.
+        details.put(PROVIDER_PAYMENT_ID, command.userId() + ":" + command.paymentId());
         return new PaymentInitiation(PROVIDER_KEY, "REQUIRES_ACTION",
                 "Complete the purchase through your device's app store.", details);
     }
@@ -117,6 +125,23 @@ public class RevenueCatPaymentProvider implements PaymentProvider {
         }
         return Optional.of(new PaymentConfirmation(PROVIDER_KEY, appUserId, "FAILED",
                 null, null, "EXPIRED", "No active premium entitlement"));
+    }
+
+    /**
+     * A one-time purchase settles on a store transaction for its product that has not paid for
+     * anything yet, so one purchase buys one thing and a purchase the app lost track of is
+     * honoured by the next attempt. The amount is the store's own, so none is reported.
+     */
+    @Override
+    public Optional<PaymentConfirmation> retrieveOneTime(BillingPaymentView payment,
+            OneTimePurchase purchase, Map<String, Object> providerConfig) {
+        if (purchase.userId() == null || purchase.storeProductId() == null) return Optional.empty();
+        return client.getSubscriber(purchase.userId().toString())
+                .flatMap(r -> r.subscriber().oneTimePurchases()
+                        .getOrDefault(purchase.storeProductId(), List.of()).stream()
+                        .map(t -> TRANSACTION_PREFIX + t.id())
+                        .filter(id -> !purchase.alreadyUsed().test(id)).findFirst())
+                .map(id -> new PaymentConfirmation(PROVIDER_KEY, id, "SUCCEEDED", null, null, null, null));
     }
 
     @Override

@@ -31,10 +31,10 @@ export function budgetPresets(options: BoostOptions): BudgetPreset[] {
   });
 }
 
-/** The ways this member can pay for this boost, best first. `canPayHere`: this app may take payment for ads. */
-export function boostPayments(options: BoostOptions, canPayHere: boolean): BoostPayment[] {
+/** The ways this member can pay for this boost, best first. */
+export function boostPayments(options: BoostOptions): BoostPayment[] {
   const free = options.free.included && options.free.remaining !== 0 && options.rateMinor != null;
-  return [...(free ? (["FREE"] as const) : []), ...(canPayHere && options.paidAvailable ? (["PAID"] as const) : [])];
+  return [...(free ? (["FREE"] as const) : []), ...(options.paidAvailable ? (["PAID"] as const) : [])];
 }
 
 /** Wider audiences only show when they really are wider than the post's own community. */

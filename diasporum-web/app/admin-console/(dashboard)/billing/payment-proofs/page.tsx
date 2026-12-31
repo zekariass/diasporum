@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "Payment proofs" };
 
 const TITLE = "Payment proofs";
 const DESCRIPTION =
-  "Members' evidence of manual bank transfers, for Premium subscriptions and ad campaign funds. Verify a transfer only once it shows on the bank statement: verifying settles the payment and fulfils the purchase.";
+  "Manual transfers for Premium and ad campaign funds that veritas.et couldn't confirm by itself. Verify one only once it shows on the bank statement: verifying settles the payment and fulfils the purchase.";
 
 export default function PaymentProofsPage({ searchParams }: PageProps<"/admin-console/billing/payment-proofs">) {
   return (
@@ -62,8 +62,8 @@ async function Queue({ searchParams }: Pick<PageProps<"/admin-console/billing/pa
         </nav>
         {status === "PENDING" ? (
           <Notice tone="info">
-            Ad campaign funds reach the campaign&apos;s budget ledger only when you verify the transfer here; a rejected
-            proof leaves the payment open so the member can send a new one.
+            A receipt the bank doesn&apos;t have yet is looked up again for a few hours, so it may still confirm
+            itself. A rejected proof leaves the payment open so the member can send a new one.
           </Notice>
         ) : null}
         {!result.ok ? (

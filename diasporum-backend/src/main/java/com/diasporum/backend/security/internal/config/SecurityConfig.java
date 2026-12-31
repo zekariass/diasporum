@@ -109,7 +109,7 @@ public class SecurityConfig {
         }
         c.setAllowedMethods(List.of("GET","POST","PUT","PATCH","DELETE","OPTIONS"));
         c.setAllowedHeaders(List.of("Authorization","Content-Type","X-Device-Id",
-                "X-Device-Name"));
+                "X-Device-Name","X-Client-Platform"));
         c.setAllowCredentials(false);
         var s = new UrlBasedCorsConfigurationSource();
         s.registerCorsConfiguration("/**", c);

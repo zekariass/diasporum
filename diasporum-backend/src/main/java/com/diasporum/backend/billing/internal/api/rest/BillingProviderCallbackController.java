@@ -2,6 +2,7 @@ package com.diasporum.backend.billing.internal.api.rest;
 
 import com.diasporum.backend.billing.internal.application.BillingPaymentConfirmationService;
 import com.diasporum.backend.billing.internal.application.BillingStripeWebhookService;
+import com.diasporum.backend.billing.internal.application.StoreEventService;
 import com.diasporum.backend.billing.internal.infrastructure.integration.RevenueCatProperties;
 import java.util.Map;
 import java.util.UUID;
@@ -31,12 +32,15 @@ public class BillingProviderCallbackController {
     private final BillingPaymentConfirmationService confirmations;
     private final RevenueCatProperties revenueCatProperties;
     private final BillingStripeWebhookService stripeWebhooks;
+    private final StoreEventService storeEvents;
     private final String appReturnUrl;
 
     public BillingProviderCallbackController(BillingPaymentConfirmationService confirmations,
+            StoreEventService storeEvents,
             RevenueCatProperties revenueCatProperties, BillingStripeWebhookService stripeWebhooks,
             @Value("${diasporum.billing.app-return-url:diasporummobile://billing}") String appReturnUrl) {
         this.confirmations = confirmations;
+        this.storeEvents = storeEvents;
         this.revenueCatProperties = revenueCatProperties;
         this.stripeWebhooks = stripeWebhooks;
         this.appReturnUrl = appReturnUrl;
@@ -66,7 +70,7 @@ public class BillingProviderCallbackController {
         if (!revenueCatProperties.webhookAuthorizationMatches(authorization)) {
             return Map.of("received", false, "error", "unauthorized");
         }
-        confirmations.onProviderCallback("REVENUECAT", body == null ? Map.of() : body);
+        storeEvents.handle(body == null ? Map.of() : body);
         return Map.of("received", true);
     }
 

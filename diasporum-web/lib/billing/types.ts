@@ -77,7 +77,7 @@ export type ProofStatus = (typeof PROOF_STATUSES)[number];
 
 /**
  * `BillingModels.PaymentProofView` — `GET /admin/billing/payment-proofs?status=`. A proof is a
- * member's evidence of a manual bank transfer. `purpose` says what the payment buys:
+ * member's evidence of a manual transfer. `purpose` says what the payment buys:
  * SUBSCRIPTION (Premium) or AD_DEPOSIT (ad campaign funds, `purposeReferenceId` = campaign).
  */
 export interface PaymentProofView {
@@ -98,4 +98,41 @@ export interface PaymentProofView {
   amount: number | null;
   currencyCode: string | null;
   providerKey: string | null;
+  /** The account paid into: a checked bank's key, or the bank's name. */
+  bank: string | null;
+  /** Last digits of the payer's account, or their phone number. */
+  payerDetail: string | null;
+  /** What the automatic check (veritas.et) made of it; null = not checked. */
+  checkStatus: string | null;
+  checkDetail: string | null;
+  verifiedAutomatically: boolean;
+}
+
+export type LocalPlatform = "IOS" | "ANDROID";
+
+export interface TransferAccount {
+  /** Key of a bank whose receipts are checked automatically; null = any other bank. */
+  bank: string | null;
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+}
+
+export interface CountryPaymentMethods {
+  countryId: string;
+  iso2: string;
+  name: string;
+  /** Where the country's own methods replace the app store. */
+  localPaymentPlatforms: LocalPlatform[];
+  /** `ready`: switched on and set up, so members are offered it. */
+  methods: { providerKey: string; displayName: string; active: boolean; ready: boolean }[];
+  accounts: TransferAccount[];
+}
+
+/** `PaymentMethodsAdminService.View` — `GET /admin/billing/payment-methods`. */
+export interface PaymentMethodsView {
+  storeReady: boolean;
+  transferCheckReady: boolean;
+  checkedBanks: { key: string; name: string }[];
+  countries: CountryPaymentMethods[];
 }

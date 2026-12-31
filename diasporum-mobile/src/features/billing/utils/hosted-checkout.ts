@@ -4,7 +4,7 @@
  * app then asks the backend to confirm the payment with the provider. The return URL and its
  * `result` parameter are only a cue to ask; they never decide whether the payment succeeded.
  */
-import type { BillingOption, CheckoutResult, PaymentState } from "../types/billing-types";
+import type { CheckoutResult, PaymentState } from "../types/billing-types";
 
 /** Providers whose subscription checkout is a hosted page (not an app-store purchase). */
 export const HOSTED_CHECKOUT_PROVIDERS = ["ARIFPAY"] as const;
@@ -12,33 +12,8 @@ export const HOSTED_CHECKOUT_PROVIDERS = ["ARIFPAY"] as const;
 /** Path of the backend's hosted-checkout return page (GET /api/v1/billing/checkout/return). */
 export const RETURN_PATH = "/api/v1/billing/checkout/return";
 
-/**
- * App-store rules restrict selling digital subscriptions outside in-app purchase. This switch
- * lets a build hide hosted checkout per platform without a backend change:
- * EXPO_PUBLIC_EXTERNAL_SUBSCRIPTION_CHECKOUT_PLATFORMS="android,ios" (default), "android", or "".
- */
-export function externalCheckoutPlatforms(
-  raw: string | undefined = process.env.EXPO_PUBLIC_EXTERNAL_SUBSCRIPTION_CHECKOUT_PLATFORMS,
-): string[] {
-  if (raw === undefined) return ["android", "ios"];
-  return raw
-    .split(",")
-    .map((p) => p.trim().toLowerCase())
-    .filter(Boolean);
-}
-
 export function isHostedCheckoutProvider(providerKey: string): boolean {
   return (HOSTED_CHECKOUT_PROVIDERS as readonly string[]).includes(providerKey);
-}
-
-/** Drops hosted-checkout options on platforms where this build may not offer them. */
-export function visibleOptions(
-  options: BillingOption[],
-  platform: string,
-  allowed: string[] = externalCheckoutPlatforms(),
-): BillingOption[] {
-  if (allowed.includes(platform)) return options;
-  return options.filter((o) => !isHostedCheckoutProvider(o.providerKey));
 }
 
 /** The hosted page to open for a checkout result, when the provider asked for one. */
