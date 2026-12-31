@@ -694,9 +694,9 @@ Members can pay for boosts and ads with their own money only when **Create ad ca
 - **Methods**: switch ArifPay or manual transfer on or off. **Ready** means members are really offered it.
 - **Accounts for manual transfer**: the accounts members pay into. Write the holder’s name exactly as the bank prints it on receipts. Use each bank once.
 
-Manual transfers are checked with veritas.et. A transfer is confirmed by itself only when the reference, amount, receiving account, name and date all match and the receipt was never used before. Everything else waits in **Payment proofs**, with what the check found.
+Manual transfers are checked with veritas.et. A transfer is confirmed by itself only when the reference, amount, receiving account, name and date all match and the receipt was never used before. Everything else waits in **Payment proofs**, with what the check found. If a member sends a link that doesn’t show the bank’s reference, reject it and ask for the reference on the receipt (for CBE, the FT number); otherwise the same transfer could be used twice.
 
-**Boost packs** are on the **Ad pricing** page. Each pack is a number of views over some days, sold as one product in the App Store and Google Play. Create the product (consumable) in both stores with the same ID and set the price there. Until there is a pack, boosts can’t be bought through the stores. For Ethiopia, also add a price per 1,000 views in birr (ETB) on the same page.
+**Boost packs** are on the **Ad pricing** page. Each pack is a number of views over some days, sold as one product in the App Store and Google Play. Create the product (consumable) in both stores with the same ID and set the price there. Until there is a pack, boosts can’t be bought through the stores. If you change a pack or switch it off, members who already chose it still pay for what they agreed; a pack with unpaid boosts can’t be deleted. If a store refunds a pack, its budget is taken back and the boost stops. For Ethiopia, also add a price per 1,000 views in birr (ETB) on the same page.
 
 ### Admin tasks with no screen yet
 
@@ -761,7 +761,8 @@ Secrets are marked. Durations use ISO format, for example `PT15M` (15 minutes) o
 | `DIASPORUM_SHOP_MODERATION_MODE` |  | MANUAL | New sellers, shops and products wait for review |
 | `DIASPORUM_ARIFPAY_*` | API key | none | ArifPay checkout in Ethiopia (ETB), for subscriptions, the shop and tickets |
 | `DIASPORUM_VERITAS_API_KEY`, `DIASPORUM_VERITAS_BASE_URL` | API key | none, the address in the veritas.et docs | Checks manual transfers automatically. Without the key, each one waits for an admin. |
-| `DIASPORUM_REVENUECAT_API_KEY`, `_WEBHOOK_AUTH` | Yes | none | Premium and boost packs bought through the App Store and Google Play |
+| `DIASPORUM_REVENUECAT_API_KEY`, `_WEBHOOK_AUTH` | Yes | none | Premium and boost packs bought through the App Store and Google Play. The second is any long random text that you also enter as the webhook’s Authorization header in RevenueCat; without it, store refunds of boosts are ignored |
+| `DIASPORUM_REVENUECAT_SANDBOX_PURCHASES` |  | false | Lets free test purchases pay for boosts. Set it to true on test servers and while Apple or Google reviews the app, then back to false |
 | `DIASPORUM_ADS_MODERATION_MODE`, `DIASPORUM_ADS_FUNDING_MODE` |  | MANUAL, MANUAL | Ads wait for admin review and a recorded deposit |
 
 The Google ads switch is not a setting: it is the `ADS_NETWORK_FILL` flag, changed in the admin console.

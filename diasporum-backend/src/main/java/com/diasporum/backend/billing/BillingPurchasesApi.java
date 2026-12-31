@@ -91,4 +91,13 @@ public interface BillingPurchasesApi {
     record OneTimePurchasePaidEvent(UUID orderId, UUID paymentId, UUID userId, String purpose,
             UUID referenceId, BigDecimal amount, String currencyCode, String providerKey) {
     }
+
+    /**
+     * The app store gave a member their money back for a paid one-time purchase. Published inside
+     * the transaction that records it, once per order, so the owning module can take back what
+     * was bought.
+     */
+    record OneTimePurchaseRefundedEvent(UUID orderId, UUID paymentId, UUID userId, String purpose,
+            UUID referenceId, BigDecimal amount, String currencyCode, String providerKey) {
+    }
 }

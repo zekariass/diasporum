@@ -594,6 +594,7 @@ export const en = {
     statusAwaitingVerification: "Being verified",
     statusProofRejected: "Proof rejected",
     statusFailed: "Failed",
+    statusRefunded: "Refunded",
     sendProof: "Send proof",
     checkPayment: "Check payment",
     ledgerNotice: "Funds you add appear here once the payment is confirmed. The Diasporum team handles refunds.",

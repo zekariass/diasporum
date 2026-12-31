@@ -20,6 +20,7 @@ import {
   depositNextStep,
   friendlyFundingMessage,
   fundableCampaigns,
+  depositStatusLabel,
   openDeposits,
   pollDepositPayment,
 } from "@/features/ads/utils/ad-funding";
@@ -179,6 +180,9 @@ describe("funding helpers", () => {
     expect(depositAction(deposit({ requiresManualVerification: false }))).toBe("confirm");
     expect(depositAction(deposit({ status: "PROOF_REJECTED" }))).toBe("proof");
     expect(depositAction(deposit({ status: "AWAITING_VERIFICATION" }))).toBeNull();
+    expect(depositAction(deposit({ status: "REFUNDED" }))).toBeNull();
+    expect(openDeposits([deposit({ status: "REFUNDED" })])).toEqual([]);
+    expect(depositStatusLabel("REFUNDED")).toBe("Refunded");
     expect(openDeposits([deposit({ status: "PAID" }), deposit({ depositId: "o2" }), deposit({ status: "FAILED" }), deposit({ depositId: "o3", providerKey: "REVENUECAT" })]).map((d) => d.depositId)).toEqual(["o2"]);
   });
 
