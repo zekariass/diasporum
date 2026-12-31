@@ -68,6 +68,39 @@ public class BillingOneTimeOrderRepository {
                 storeProductId, amount, currencyCode).stream().findFirst();
     }
 
+    /**
+     * The open payment a store purchase was made for: of the member's attempts to buy the product,
+     * the last one started before it. A purchase older than all of them goes to the first.
+     */
+    public Optional<UUID> attemptOfStorePurchase(UUID userId, String providerKey, String storeProductId,
+            Instant purchasedAt) {
+        // The store's clock may be a little behind ours.
+        Timestamp at = Timestamp.from(purchasedAt.plusSeconds(5));
+        return jdbc.query("SELECT p.id FROM billing_payments p JOIN billing_orders o ON o.id=p.order_id"
+                        + " WHERE o.user_id=? AND p.provider_key=? AND o.store_product_id=? AND p.status='PENDING'"
+                        + " ORDER BY (p.last_attempt_at<=?) DESC,"
+                        + " CASE WHEN p.last_attempt_at<=? THEN p.last_attempt_at END DESC NULLS LAST,"
+                        + " p.last_attempt_at LIMIT 1",
+                (rs, i) -> rs.getObject("id", UUID.class), userId, providerKey, storeProductId, at, at)
+                .stream().findFirst();
+    }
+
+    /** The settled payment of a store purchase, by the store's transaction or by when it was made. */
+    public Optional<UUID> settledStorePurchase(UUID userId, String providerKey, String storeProductId,
+            String transactionId, Instant purchasedAt) {
+        return jdbc.query("SELECT p.id FROM billing_payments p JOIN billing_orders o ON o.id=p.order_id"
+                        + " WHERE o.user_id=? AND p.provider_key=? AND o.store_product_id=? AND p.status='SUCCEEDED'"
+                        + " AND (p.store_transaction_id=? OR p.store_purchased_at BETWEEN ?::timestamptz-interval '2 seconds'"
+                        + " AND ?::timestamptz+interval '2 seconds')"
+                        + " ORDER BY (p.store_transaction_id IS NOT DISTINCT FROM ?) DESC LIMIT 1",
+                (rs, i) -> rs.getObject("id", UUID.class), userId, providerKey, storeProductId, transactionId,
+                timestamp(purchasedAt), timestamp(purchasedAt), transactionId).stream().findFirst();
+    }
+
+    private static Timestamp timestamp(Instant value) {
+        return value == null ? null : Timestamp.from(value);
+    }
+
     public Optional<PurposeOrder> order(UUID orderId) {
         return jdbc.query("SELECT id,user_id,status,purpose,purpose_reference_id,total_amount,"
                         + "currency_code,provider_key,store_product_id FROM billing_orders WHERE id=?",

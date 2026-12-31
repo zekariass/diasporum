@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.HtmlUtils;
 
 /**
@@ -70,7 +72,10 @@ public class BillingProviderCallbackController {
         if (!revenueCatProperties.webhookAuthorizationMatches(authorization)) {
             return Map.of("received", false, "error", "unauthorized");
         }
-        storeEvents.handle(body == null ? Map.of() : body);
+        if (!storeEvents.handle(body == null ? Map.of() : body)) {
+            // Anything but a 200 makes RevenueCat send the event again.
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "STORE_EVENT_NOT_PROCESSED");
+        }
         return Map.of("received", true);
     }
 

@@ -26,6 +26,7 @@ export function packWorth(pack: Pick<BoostPackView, "views">, cards: readonly Ra
 const MESSAGES: Record<string, string> = {
   AD_BOOST_PACK_INVALID: "Check the views, the days and the product ID.",
   AD_BOOST_PACK_DUPLICATE: "Another pack already has this number of views or this product ID.",
+  AD_BOOST_PACK_IN_USE: "Members still have to pay for boosts made with this pack. Switch it off instead, and delete it later.",
   AD_BOOST_PACK_NOT_FOUND: "That pack no longer exists. Reload the page.",
   PLATFORM_ADMIN_REQUIRED: "Your account no longer has platform-admin access.",
 };

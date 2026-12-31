@@ -18,7 +18,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -118,7 +117,8 @@ public class ManualTransferService {
         var order = purchases.payment(proof.paymentId()).map(p -> p.orderId()).flatMap(purchases::order);
         Optional<TransferAccount> account = order.flatMap(o -> account(o.countryId(), bank.get()));
         if (account.isEmpty()) {
-            purchases.recordProofCheck(proofId, TransferCheck.UNAVAILABLE, "No receiving account is set for this bank.");
+            purchases.recordProofCheck(proofId, TransferCheck.UNAVAILABLE, "No receiving account is set for this bank.",
+                    null);
             return purchases.proof(proofId).orElseThrow();
         }
         Receipt receipt = null;
@@ -134,9 +134,10 @@ public class ManualTransferService {
             verdict = new Verdict(TransferCheck.UNAVAILABLE, "The checking service did not answer.");
         }
         if (verdict.verified()) {
-            verdict = settle(proof, bank.get() + ":" + receipt.reference().toUpperCase(Locale.ROOT));
+            verdict = settle(proof, settledReference(bank.get(), receipt.reference()));
         }
-        purchases.recordProofCheck(proofId, verdict.status(), verdict.detail());
+        purchases.recordProofCheck(proofId, verdict.status(), verdict.detail(),
+                receipt == null ? null : receipt.reference());
         return purchases.proof(proofId).orElseThrow();
     }
 
@@ -222,6 +223,11 @@ public class ManualTransferService {
         } catch (JacksonException e) {
             return List.of();
         }
+    }
+
+    /** Names a transfer the same way however its reference was entered, so it can only pay once. */
+    static String settledReference(TransferBank bank, String reference) {
+        return bank + ":" + bank.receiptReference(reference);
     }
 
     /** Members paste what their app shows them: spaces, or the receipt's link. */

@@ -24,6 +24,7 @@ import com.diasporum.backend.billing.BillingApi;
 import com.diasporum.backend.feed.FeedApi;
 import com.diasporum.backend.media.MediaApi;
 import java.time.DateTimeException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -136,6 +137,12 @@ public class AdCampaignService {
             throw bad("AD_ADVERTISER_IMMUTABLE");
         }
         reopenIfRejected(actor, row);
+        // Forms send whole minutes, so only a real change of dates counts.
+        if (moved(row.startsAt(), c.startsAt()) || moved(row.endsAt(), c.endsAt())) repository.keepSchedule(id);
+        if (!Objects.equals(row.budgetLimitMinor(), c.budgetLimitMinor())
+                || !Objects.equals(row.chargeModel(), c.chargeModel())) {
+            repository.forgetPack(id);
+        }
         repository.updateCampaign(id, c);
         repository.replacePlacements(id, placementIds(c.placements()));
         repository.replaceTargets(id, c.targets());
@@ -394,6 +401,10 @@ public class AdCampaignService {
      * currency are ignored: the rate snapshot and currency always come from the card,
      * and the fixed fee is the FLAT daily rate times the billable schedule days.
      */
+    private static boolean moved(Instant before, Instant after) {
+        return Duration.between(before, after).abs().compareTo(Duration.ofMinutes(1)) >= 0;
+    }
+
     private CampaignInput normalize(UUID actor, CampaignInput c) {
         if (c == null) throw bad("AD_CAMPAIGN_REQUIRED");
         String name = text(c.name(), 200, true, "AD_CAMPAIGN_NAME_INVALID");

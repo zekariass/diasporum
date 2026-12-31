@@ -122,6 +122,8 @@ export function depositStatusLabel(status: string): string {
       return t("adFunds.statusProofRejected");
     case "FAILED":
       return t("adFunds.statusFailed");
+    case "REFUNDED":
+      return t("adFunds.statusRefunded");
     default:
       return t("adFunds.statusAwaitingPayment");
   }
@@ -137,7 +139,7 @@ export function depositAction(deposit: DepositView): "proof" | "confirm" | null 
 /** Deposits that still need the advertiser or the team, newest first. */
 export function openDeposits(deposits: DepositView[]): DepositView[] {
   return deposits
-    .filter((d) => d.status !== "PAID" && d.status !== "FAILED")
+    .filter((d) => !["PAID", "FAILED", "REFUNDED"].includes(d.status))
     // An app-store sheet that was closed leaves nothing to finish; a purchase made in it is credited by itself.
     .filter((d) => d.providerKey !== STORE_PROVIDER_KEY)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));

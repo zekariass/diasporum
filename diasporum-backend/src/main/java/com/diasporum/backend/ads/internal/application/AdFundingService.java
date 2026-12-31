@@ -13,6 +13,7 @@ import com.diasporum.backend.ads.internal.domain.AdModels.FundingView;
 import com.diasporum.backend.ads.internal.infrastructure.persistence.AdsRepository;
 import com.diasporum.backend.billing.BillingPurchasesApi;
 import com.diasporum.backend.billing.BillingPurchasesApi.OneTimePurchasePaidEvent;
+import com.diasporum.backend.billing.BillingPurchasesApi.OneTimePurchaseRefundedEvent;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Currency;
@@ -79,7 +80,10 @@ public class AdFundingService {
         String payWith = null;
         if (reason == null) {
             var pay = boostPacks.payWith(actor, row.currencyCode(), platform);
-            packs = pay.packs().stream().filter(p -> fits(row, p, due)).toList();
+            packs = AdBoostPackService.STORE.equals(pay.route())
+                    ? boostPacks.agreed(row, due).map(List::of).orElseGet(
+                            () -> pay.packs().stream().filter(p -> fits(row, p, due)).toList())
+                    : List.of();
             payWith = AdBoostPackService.STORE.equals(pay.route()) && packs.isEmpty() ? null : pay.route();
             methods = payWith == null ? List.of() : pay.options().stream()
                     .map(o -> new FundingMethodView(o.providerKey(), o.displayName(), o.methods(),
@@ -115,9 +119,11 @@ public class AdFundingService {
         long due = amountDue(row, repository.credits(campaignId));
         String reason = notFundableReason(row, due);
         if (reason != null) throw conflict(reason);
-        BoostPackView pack = request.packId() == null ? null : boostPacks.require(request.packId());
-        if (pack != null && !fits(row, pack, due)) throw bad("AD_DEPOSIT_AMOUNT_INVALID");
-        long amount = pack != null ? AdBoostPackService.worthMinor(pack, row.bidAmountMinor())
+        BoostPackView agreed = boostPacks.agreed(row, due).filter(p -> p.id().equals(request.packId())).orElse(null);
+        BoostPackView pack = agreed != null || request.packId() == null ? agreed
+                : boostPacks.require(request.packId());
+        if (agreed == null && pack != null && !fits(row, pack, due)) throw bad("AD_DEPOSIT_AMOUNT_INVALID");
+        long amount = agreed != null ? due : pack != null ? AdBoostPackService.worthMinor(pack, row.bidAmountMinor())
                 : request.amountMinor() == null ? 0 : request.amountMinor();
         boolean flat = "FLAT".equals(row.chargeModel());
         if (amount <= 0 || amount > due || (flat && amount != due)) throw bad("AD_DEPOSIT_AMOUNT_INVALID");
@@ -186,6 +192,25 @@ public class AdFundingService {
         log.info("ads: in-app deposit of {} {} credited to campaign {}", amount, row.currencyCode(), row.id());
     }
 
+    /** The store gave the money back: the budget goes, and a running campaign stops until it is paid again. */
+    @EventListener
+    public void onRefunded(OneTimePurchaseRefundedEvent event) {
+        if (!BillingPurchasesApi.PURPOSE_AD_DEPOSIT.equals(event.purpose())) return;
+        CampaignRow row = repository.campaign(event.referenceId(), true).orElseThrow(
+                () -> new IllegalStateException("ad refund for unknown campaign " + event.referenceId()));
+        long amount = toMinor(event.amount(), event.currencyCode());
+        if (!repository.reverseDeposit(row.id(), amount, row.currencyCode(), event.userId(), event.orderId(),
+                event.paymentId())) {
+            return;
+        }
+        access.audit(event.userId(), "AD_CAMPAIGN_DEPOSIT_REFUNDED", row.id(), Map.of("amountMinor", amount,
+                "currency", row.currencyCode(), "billingOrderId", event.orderId()));
+        if (Set.of("ACTIVE", "PAUSED").contains(row.status()) && !access.funded(row)) {
+            repository.context(null, "SYSTEM", "DEPOSIT_REFUNDED");
+            repository.setStatus(row.id(), "BUDGET_EXHAUSTED");
+        }
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /** FLAT: the unpaid part of the fee. Prepaid: what the budget limit still needs. */
@@ -205,6 +230,7 @@ public class AdFundingService {
     }
 
     private static String depositStatus(BillingPurchasesApi.PurchaseView p) {
+        if ("REFUNDED".equals(p.paymentStatus())) return "REFUNDED";
         if ("PAID".equals(p.orderStatus()) || "SUCCEEDED".equals(p.paymentStatus())) return "PAID";
         if ("FAILED".equals(p.paymentStatus()) || "CANCELED".equals(p.paymentStatus())) return "FAILED";
         if ("PENDING".equals(p.proofStatus())) return "AWAITING_VERIFICATION";

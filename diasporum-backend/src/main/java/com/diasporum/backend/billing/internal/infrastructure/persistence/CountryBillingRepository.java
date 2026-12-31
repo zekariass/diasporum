@@ -205,14 +205,15 @@ public class CountryBillingRepository {
 
     /**
      * What the app store may sell in a country: its own prices and the worldwide ones, in any
-     * currency, because the store shows and charges its own local price.
+     * currency, because the store shows and charges its own local price. A price that names no
+     * store product cannot be bought there, so one that does goes first.
      */
     public List<PriceOption> storeOptions(UUID countryId) {
         return jdbc.query(PRICE_SELECT + " WHERE pl.account_type='PERSONAL' AND NOT pl.is_free"
                         + " AND (pr.country_id=? OR pr.country_id IS NULL)"
                         + " AND pr.billing_arrangement='RECURRING' AND pr.amount>0" + PRICE_EFFECTIVE
-                        + " ORDER BY pl.sort_order,pl.plan_key,pr.interval_count,pr.country_id NULLS LAST,"
-                        + "(pr.provider_price_id IS NULL),(pr.currency_code<>'USD'),pr.effective_from DESC",
+                        + " ORDER BY pl.sort_order,pl.plan_key,pr.interval_count,(pr.provider_price_id IS NULL),"
+                        + "pr.country_id NULLS LAST,(pr.currency_code<>'USD'),pr.effective_from DESC",
                 CountryBillingRepository::priceRow, countryId);
     }
 

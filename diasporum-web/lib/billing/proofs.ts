@@ -53,6 +53,7 @@ const MESSAGES: Record<string, string> = {
   BILLING_PROOF_REJECTION_REASON_REQUIRED: "Give the member a reason for the rejection.",
   BILLING_PAYMENT_NOT_FOUND: "The payment behind this proof no longer exists.",
   BILLING_PROOF_REFERENCE_USED: "This receipt already paid for something else. Reject the proof and ask for a new transfer.",
+  BILLING_PROOF_REFERENCE_UNREADABLE: "This link doesn't show the bank's reference, so the same transfer could be used twice. Reject the proof and ask the member for the FT number on the receipt.",
   BILLING_PAYMENT_NOT_PENDING: "This payment is no longer waiting for verification.",
   PLATFORM_ADMIN_REQUIRED: "Your account no longer has platform-admin access.",
 };

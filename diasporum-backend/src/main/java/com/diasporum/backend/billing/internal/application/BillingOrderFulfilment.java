@@ -1,6 +1,7 @@
 package com.diasporum.backend.billing.internal.application;
 
 import com.diasporum.backend.billing.BillingPurchasesApi.OneTimePurchasePaidEvent;
+import com.diasporum.backend.billing.BillingPurchasesApi.OneTimePurchaseRefundedEvent;
 import com.diasporum.backend.billing.internal.infrastructure.persistence.BillingOneTimeOrderRepository;
 import com.diasporum.backend.billing.internal.infrastructure.persistence.BillingOneTimeOrderRepository.PurposeOrder;
 import com.diasporum.backend.billing.internal.infrastructure.persistence.BillingPurchaseRepository;
@@ -8,6 +9,7 @@ import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
@@ -45,6 +47,21 @@ public class BillingOrderFulfilment {
         }
         purchases.markOrderPaid(payment.orderId());
         fulfil(payment.orderId(), paymentId);
+    }
+
+    /** Takes back a one-time purchase the store refunded; nothing happens when it already was. */
+    @Transactional
+    public void refund(UUID paymentId) {
+        var payment = purchases.paymentForUpdate(paymentId).orElseThrow();
+        PurposeOrder order = payment.orderId() == null ? null : orders.order(payment.orderId()).orElse(null);
+        if (order == null || "SUBSCRIPTION".equals(order.purpose()) || purchases.markRefunded(paymentId) == 0) {
+            return;
+        }
+        events.publishEvent(new OneTimePurchaseRefundedEvent(order.id(), paymentId, order.userId(),
+                order.purpose(), order.referenceId(), order.totalAmount(), order.currencyCode(),
+                order.providerKey()));
+        purchases.audit(null, "BILLING_STORE_PURCHASE_REFUNDED", "BILLING_PAYMENT", paymentId,
+                BillingSubscriptionService.json("providerKey", order.providerKey()));
     }
 
     public void fulfil(UUID orderId, UUID paymentId) {

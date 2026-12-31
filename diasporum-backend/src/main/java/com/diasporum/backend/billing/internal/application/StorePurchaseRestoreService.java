@@ -117,12 +117,11 @@ public class StorePurchaseRestoreService {
 
     /** Newest first; stops once one of them made the account live. */
     private void settlePendingStorePayments(UUID userId) {
-        var pending = purchases.pendingPaymentsOfUser(userId, PROVIDER_KEY);
-        for (int i = pending.size() - 1; i >= 0; i--) {
+        for (UUID paymentId : purchases.pendingPaymentsOfUser(userId, PROVIDER_KEY)) {
             try {
-                confirmations.confirm(pending.get(i));
+                confirmations.confirm(paymentId);
             } catch (ResponseStatusException e) {
-                log.warn("Restore for {}: payment {} not settled: {}", userId, pending.get(i),
+                log.warn("Restore for {}: payment {} not settled: {}", userId, paymentId,
                         e.getReason());
             }
             if (subscriptions.currentSubscription(userId).isPresent()) {

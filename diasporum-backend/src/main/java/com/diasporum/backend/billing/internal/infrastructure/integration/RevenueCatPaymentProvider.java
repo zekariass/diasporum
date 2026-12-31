@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
@@ -37,14 +39,18 @@ public class RevenueCatPaymentProvider implements PaymentProvider {
     private static final Set<String> PENDING_EVENTS = Set.of(
             "BILLING_ISSUE", "SUBSCRIPTION_EXTENDED", "TRANSFER");
 
+    private static final Logger log = LoggerFactory.getLogger(RevenueCatPaymentProvider.class);
+
     public static boolean isTransaction(String providerPaymentId) {
         return providerPaymentId != null && providerPaymentId.startsWith(TRANSACTION_PREFIX);
     }
 
     private final RevenueCatClient client;
+    private final RevenueCatProperties properties;
 
-    public RevenueCatPaymentProvider(RevenueCatClient client) {
+    public RevenueCatPaymentProvider(RevenueCatClient client, RevenueCatProperties properties) {
         this.client = client;
+        this.properties = properties;
     }
 
     @Override
@@ -111,6 +117,13 @@ public class RevenueCatPaymentProvider implements PaymentProvider {
     @Override
     public Optional<PaymentConfirmation> retrieve(BillingPaymentView payment,
             Map<String, Object> providerConfig) {
+        return retrieveSubscription(payment, null, providerConfig);
+    }
+
+    /** Settles on the entitlement only when it comes from the product this payment is for. */
+    @Override
+    public Optional<PaymentConfirmation> retrieveSubscription(BillingPaymentView payment,
+            String storeProductId, Map<String, Object> providerConfig) {
         String appUserId = payment.providerPaymentId();
         if (appUserId == null || appUserId.isBlank()) return Optional.empty();
         // The providerPaymentId might be "eventId" from webhook or "userId:productId"
@@ -118,8 +131,19 @@ public class RevenueCatPaymentProvider implements PaymentProvider {
         String userId = appUserId.contains(":") ? appUserId.substring(0, appUserId.indexOf(':'))
                 : appUserId;
 
-        boolean active = client.hasActiveEntitlement(userId, ENTITLEMENT_ID);
-        if (active) {
+        Optional<RevenueCatClient.Entitlement> active;
+        try {
+            active = client.lookupSubscriber(userId)
+                    .flatMap(r -> RevenueCatClient.activeEntitlement(r, ENTITLEMENT_ID));
+        } catch (RevenueCatClient.UnavailableException e) {
+            log.warn("Payment {} not checked with RevenueCat: {}", payment.id(), e.getMessage());
+            return Optional.empty();
+        }
+        if (active.isPresent()) {
+            if (storeProductId != null
+                    && !RevenueCatClient.sameProduct(active.get().productIdentifier(), storeProductId)) {
+                return Optional.empty();
+            }
             return Optional.of(new PaymentConfirmation(PROVIDER_KEY, appUserId, "SUCCEEDED",
                     payment.amount(), payment.currencyCode(), null, null));
         }
@@ -129,8 +153,8 @@ public class RevenueCatPaymentProvider implements PaymentProvider {
 
     /**
      * A one-time purchase settles on a store transaction for its product that has not paid for
-     * anything yet, so one purchase buys one thing and a purchase the app lost track of is
-     * honoured by the next attempt. The amount is the store's own, so none is reported.
+     * anything yet and was not made in another attempt, so one purchase buys one thing, and the
+     * thing it was made for. The amount is the store's own, so none is reported.
      */
     @Override
     public Optional<PaymentConfirmation> retrieveOneTime(BillingPaymentView payment,
@@ -139,9 +163,19 @@ public class RevenueCatPaymentProvider implements PaymentProvider {
         return client.getSubscriber(purchase.userId().toString())
                 .flatMap(r -> r.subscriber().oneTimePurchases()
                         .getOrDefault(purchase.storeProductId(), List.of()).stream()
-                        .map(t -> TRANSACTION_PREFIX + t.id())
-                        .filter(id -> !purchase.alreadyUsed().test(id)).findFirst())
-                .map(id -> new PaymentConfirmation(PROVIDER_KEY, id, "SUCCEEDED", null, null, null, null));
+                        .filter(t -> !t.isSandbox() || properties.sandboxPurchases())
+                        .filter(t -> !purchase.alreadyUsed().test(TRANSACTION_PREFIX + t.id()))
+                        .filter(t -> purchase.madeForThisPayment().test(purchasedAt(t))).findFirst())
+                .map(t -> new PaymentConfirmation(PROVIDER_KEY, TRANSACTION_PREFIX + t.id(), "SUCCEEDED",
+                        null, null, null, null, new StorePurchase(t.storeTransactionId(), purchasedAt(t))));
+    }
+
+    private static Instant purchasedAt(RevenueCatClient.OneTimeTransaction transaction) {
+        try {
+            return transaction.purchaseDate() == null ? Instant.now() : Instant.parse(transaction.purchaseDate());
+        } catch (java.time.format.DateTimeParseException e) {
+            return Instant.now();
+        }
     }
 
     @Override
