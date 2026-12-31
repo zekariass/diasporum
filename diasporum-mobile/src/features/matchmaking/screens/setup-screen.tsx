@@ -1,14 +1,13 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
-import { ThemedView } from "@/components/themed-view";
-import { ErrorState } from "@/shared/components/error-state";
 import { useSession } from "@/core/session/session-provider";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
 import { SetupWizard } from "../components/setup-wizard";
-import { EmptyState, ScreenHeader } from "../components/matchmaking-ui";
+import { DatingHeader } from "../components/dating-header";
+import { DatingError, DatingScreen } from "../components/dating-kit";
+import { EmptyState } from "../components/matchmaking-ui";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import {
   isMissingResource,
@@ -68,9 +67,8 @@ export default function SetupScreen() {
       // instead of resurrecting answers the member chose to delete.
       const deleted = ownProfile?.status === "DELETED";
       if (deleted) await clearWizardDraft(userId);
-      const saved = ownProfile?.status === "DRAFT"
-        ? await loadWizardDraft(userId)
-        : null;
+      const saved =
+        ownProfile?.status === "DRAFT" ? await loadWizardDraft(userId) : null;
       setProfile(deleted ? null : ownProfile);
       setReferences(referenceData);
       // Fresh creations default discovery ON — activation requires it anyway.
@@ -160,67 +158,61 @@ export default function SetupScreen() {
   }
 
   return (
-    <ThemedView style={styles.root}>
-      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
-        {loading ? (
-          <>
-            <ScreenHeader
-              title="Dating setup"
-              subtitle="Private by default, visible only on your terms"
-            />
-            <ActivityIndicator style={styles.loader} color={theme.brand} />
-          </>
-        ) : error && !references ? (
-          <>
-            <ScreenHeader
-              title="Dating setup"
-              subtitle="Private by default, visible only on your terms"
-            />
-            <ErrorState message={error} onRetry={() => void load()} />
-          </>
-        ) : eligibility && !eligibility.adult ? (
-          <>
-            <ScreenHeader
-              title="Dating setup"
-              subtitle="Private by default, visible only on your terms"
-            />
-            <ScrollView
-              contentContainerStyle={styles.content}
-              keyboardShouldPersistTaps="handled"
-            >
-              <EmptyState
-                title="Matchmaking is for adults (18+)"
-                icon="shield-checkmark-outline"
-                body="Matchmaking is available only to members aged 18 or older."
-              />
-            </ScrollView>
-          </>
-        ) : references && phase === "preferences" ? (
-          <PreferencesScreen
-            onboarding
-            onBack={() => setPhase("profile")}
+    <DatingScreen>
+      {loading ? (
+        <>
+          <DatingHeader
+            title="Dating setup"
+            subtitle="Private by default, visible only on your terms"
           />
-        ) : references ? (
-          <SetupWizard
-            profile={profile}
-            references={references}
-            optIn={optIn}
-            optInSaving={savingPrivacy}
-            onOptInChange={(value) => void changeOptIn(value)}
-            saving={saving}
-            submitError={error}
-            onSubmit={save}
-            onSaveDraft={saveDraft}
-            userId={userId}
+          <ActivityIndicator style={styles.loader} color={theme.brand} />
+        </>
+      ) : error && !references ? (
+        <>
+          <DatingHeader
+            title="Dating setup"
+            subtitle="Private by default, visible only on your terms"
           />
-        ) : null}
-      </SafeAreaView>
-    </ThemedView>
+          <DatingError message={error} onRetry={() => void load()} />
+        </>
+      ) : eligibility && !eligibility.adult ? (
+        <>
+          <DatingHeader
+            title="Dating setup"
+            subtitle="Private by default, visible only on your terms"
+          />
+          <ScrollView
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="handled"
+          >
+            <EmptyState
+              title="Matchmaking is for adults (18+)"
+              icon="shield-checkmark-outline"
+              body="Matchmaking is available only to members aged 18 or older."
+            />
+          </ScrollView>
+        </>
+      ) : references && phase === "preferences" ? (
+        <PreferencesScreen onboarding onBack={() => setPhase("profile")} />
+      ) : references ? (
+        <SetupWizard
+          profile={profile}
+          references={references}
+          optIn={optIn}
+          optInSaving={savingPrivacy}
+          onOptInChange={(value) => void changeOptIn(value)}
+          saving={saving}
+          submitError={error}
+          onSubmit={save}
+          onSaveDraft={saveDraft}
+          userId={userId}
+        />
+      ) : null}
+    </DatingScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
   loader: { marginTop: Spacing.six },
   content: {
     padding: Spacing.four,

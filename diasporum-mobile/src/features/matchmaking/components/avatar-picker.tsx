@@ -6,12 +6,10 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/themed-text";
 import { useTheme } from "@/hooks/use-theme";
-import { Spacing } from "@/shared/theme/spacing";
+import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
 import type { AvatarOption } from "../types/matchmaking-types";
 import { avatarUrl } from "./dating-avatar";
-
-const SIZE = 68;
 
 export function AvatarPicker({
   avatars,
@@ -30,7 +28,11 @@ export function AvatarPicker({
   const theme = useTheme();
   const ordered = useMemo(() => {
     const other = (avatar: AvatarOption) =>
-      Number(Boolean(avatar.genderKey && genderKey && avatar.genderKey !== genderKey));
+      Number(
+        Boolean(
+          avatar.genderKey && genderKey && avatar.genderKey !== genderKey,
+        ),
+      );
     return [...avatars].sort((a, b) => other(a) - other(b));
   }, [avatars, genderKey]);
   if (!avatars.length) {
@@ -57,27 +59,37 @@ export function AvatarPicker({
             accessibilityRole="radio"
             accessibilityLabel={`Avatar: ${avatar.label}`}
             accessibilityState={{ checked: selected, selected, disabled }}
-            style={({ pressed }) => [
-              styles.option,
-              { borderColor: selected ? theme.brand : "transparent" },
-              pressed && styles.pressed,
-            ]}
+            style={({ pressed }) => [styles.cell, pressed && styles.pressed]}
           >
-            <Image
-              source={{ uri: avatarUrl(avatar.key) }}
-              style={[styles.image, { backgroundColor: theme.brandSubtle }]}
-              contentFit="cover"
-              cachePolicy="memory-disk"
-              transition={120}
-            />
+            <View
+              style={[
+                styles.ring,
+                { borderColor: selected ? theme.brand : "transparent" },
+              ]}
+            >
+              <Image
+                source={{ uri: avatarUrl(avatar.key) }}
+                style={[styles.image, { backgroundColor: theme.brandSubtle }]}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                transition={120}
+              />
+            </View>
             {selected ? (
               <View
                 style={[
                   styles.check,
-                  { backgroundColor: theme.brand, borderColor: theme.background },
+                  {
+                    backgroundColor: theme.brand,
+                    borderColor: theme.surfaceRaised,
+                  },
                 ]}
               >
-                <Ionicons name="checkmark" size={13} color={theme.textOnBrand} />
+                <Ionicons
+                  name="checkmark"
+                  size={13}
+                  color={theme.textOnBrand}
+                />
               </View>
             ) : null}
           </Pressable>
@@ -88,22 +100,26 @@ export function AvatarPicker({
 }
 
 const styles = StyleSheet.create({
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "center",
-    gap: Spacing.two,
+  grid: { flexDirection: "row", flexWrap: "wrap", rowGap: Spacing.two },
+  // Four across at any width.
+  cell: { width: "25%", alignItems: "center" },
+  ring: {
+    width: "94%",
+    maxWidth: 92,
+    aspectRatio: 1,
+    padding: 3,
+    borderWidth: 3,
+    borderRadius: BorderRadius.full,
   },
-  option: { padding: 3, borderWidth: 2.5, borderRadius: (SIZE + 12) / 2 },
-  image: { width: SIZE, height: SIZE, borderRadius: SIZE / 2 },
+  image: { flex: 1, borderRadius: BorderRadius.full },
   pressed: { opacity: 0.7 },
   check: {
     position: "absolute",
-    right: 0,
-    bottom: 0,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    right: 2,
+    bottom: 2,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     borderWidth: 2,
     alignItems: "center",
     justifyContent: "center",

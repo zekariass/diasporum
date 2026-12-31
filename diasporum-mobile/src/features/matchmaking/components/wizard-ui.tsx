@@ -1,18 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Animated, Pressable, StyleSheet, Switch, View,
+  Animated, Pressable, StyleSheet, View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemedText } from '@/components/themed-text';
 import { useTheme } from '@/hooks/use-theme';
+import { RoundIconButton } from '@/shared/components/concept-kit';
 import { BorderRadius, Spacing } from '@/shared/theme/spacing';
+import { TextStyles } from '@/shared/theme/text-styles';
 import {
   needsOptionSheet,
   OptionSheet,
 } from '@/shared/components/option-sheet';
 import type { Choice } from '../types/matchmaking-options';
 import type { ReferenceOption } from '../types/matchmaking-types';
-import { StaticColors } from '@/constants/theme';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -24,90 +25,44 @@ export interface WizardOption {
   hint?: string;
 }
 
-/**
- * Dating onboarding chrome. The five large segments represent product stages;
- * an optional dot track represents questions inside the current stage.
- */
-export function WizardHeader({
-  step,
-  total,
-  title,
-  icon,
-  onBack,
-  subStep,
-  subTotal,
-  showBrand = false,
-}: {
+/** Setup top bar: back, one segment per stage, and "n of 5". */
+export function WizardHeader({ step, total, onBack }: {
   step: number;
   total: number;
-  title: string;
-  icon: IconName;
   onBack: () => void;
-  subStep?: number;
-  subTotal?: number;
-  showBrand?: boolean;
 }) {
   const theme = useTheme();
   return (
     <View style={styles.header}>
-      <View style={styles.headerRow}>
-        <View style={styles.headerSide}>
-          {showBrand ? (
-            <View style={styles.brand} accessibilityLabel="Diasporum Dating">
-              <Ionicons name="heart" size={18} color={theme.brand} />
-              <ThemedText style={styles.brandLabel}>Dating</ThemedText>
-            </View>
-          ) : (
-            <Pressable onPress={onBack} hitSlop={8}
-              accessibilityRole="button" accessibilityLabel="Back"
-              style={({ pressed }) => [
-                styles.backButton, { backgroundColor: theme.backgroundElement },
-                pressed && styles.pressed,
-              ]}>
-              <Ionicons name="chevron-back" size={20} color={theme.text} />
-            </Pressable>
-          )}
-        </View>
-        <View style={styles.stageHeading}>
-          <Ionicons name={icon} size={17} color={theme.brand} />
-          <ThemedText style={styles.stageTitle} numberOfLines={1}>{title}</ThemedText>
-        </View>
-        <ThemedText type="small" themeColor="textSecondary" style={styles.counter}>
-          {step + 1} of {total}
-        </ThemedText>
-      </View>
-      <View style={styles.segments} accessibilityRole="progressbar"
+      <RoundIconButton variant="raised" icon="chevron-back" label="Back" onPress={onBack} />
+      <View style={styles.segments} accessible accessibilityRole="progressbar"
         accessibilityLabel={`Step ${step + 1} of ${total}`}
         accessibilityValue={{ min: 0, max: total, now: step + 1 }}>
         {Array.from({ length: total }, (_, index) => (
           <View key={index} style={[
             styles.segment,
-            index === step && styles.segmentCurrent,
-            { backgroundColor: index <= step ? theme.brand : theme.backgroundElement },
+            { backgroundColor: index <= step ? theme.brand : theme.borderDefault },
           ]} />
         ))}
       </View>
-      {subStep != null && subTotal != null ? (
-        <View style={styles.subProgress} accessibilityRole="progressbar"
-          accessibilityLabel={`Profile question ${subStep + 1} of ${subTotal}`}
-          accessibilityValue={{ min: 0, max: subTotal, now: subStep + 1 }}>
-          {Array.from({ length: subTotal }, (_, index) => (
-            <View key={index} style={[styles.subSegment, {
-              backgroundColor: index <= subStep ? theme.brand : theme.backgroundElement,
-            }]} />
-          ))}
-        </View>
-      ) : null}
+      <ThemedText style={TextStyles.labelSmall} themeColor="textSecondary"
+        accessibilityElementsHidden importantForAccessibility="no">
+        {step + 1} of {total}
+      </ThemedText>
     </View>
   );
 }
 
 /**
- * Question block at the top of every step: accent icon chip, large readable
- * question text and a short helpful description.
+ * Question block at the top of every step: round icon, the stage (and the
+ * question's place in it), large question text and a short description.
  */
-export function StepQuestion({ icon, title, description }: {
+export function StepQuestion({ icon, stage, question, title, description }: {
   icon: IconName;
+  /** Stage name, e.g. "Basic profile". */
+  stage: string;
+  /** Place of this question inside a stage that has several. */
+  question?: { number: number; total: number };
   title: string;
   description?: string;
 }) {
@@ -116,11 +71,17 @@ export function StepQuestion({ icon, title, description }: {
     <View style={styles.question}>
       <View style={[styles.questionIcon, { backgroundColor: theme.brandSubtle }]}
         accessibilityElementsHidden importantForAccessibility="no">
-        <Ionicons name={icon} size={24} color={theme.brand} />
+        <Ionicons name={icon} size={28} color={theme.brand} />
       </View>
-      <ThemedText style={styles.questionTitle}>{title}</ThemedText>
+      <ThemedText style={[TextStyles.overline, styles.stage]} themeColor="textBrand"
+        accessibilityLabel={question
+          ? `Profile question ${question.number} of ${question.total}`
+          : stage}>
+        {question ? `${stage} · Question ${question.number} of ${question.total}` : stage}
+      </ThemedText>
+      <ThemedText style={TextStyles.largeTitle} accessibilityRole="header">{title}</ThemedText>
       {description ? (
-        <ThemedText style={styles.questionDescription} themeColor="textSecondary">
+        <ThemedText style={TextStyles.body} themeColor="textSecondary">
           {description}
         </ThemedText>
       ) : null}
@@ -131,7 +92,7 @@ export function StepQuestion({ icon, title, description }: {
 /** Small label heading used above each question inside a two-question step. */
 export function FieldLabel({ label, required = false }: { label: string; required?: boolean }) {
   return (
-    <ThemedText style={styles.fieldLabel}>
+    <ThemedText style={TextStyles.name}>
       {label}{required ? ' *' : ''}
     </ThemedText>
   );
@@ -139,8 +100,8 @@ export function FieldLabel({ label, required = false }: { label: string; require
 
 /**
  * Large visual selection card — used for gender and relationship intention.
- * The whole card is the touch target; selection shows a filled accent,
- * stronger border and a check badge.
+ * The whole card is the touch target; selection shows a tinted fill, a violet
+ * border and a check badge.
  */
 export function OptionCard({ icon, label, hint, selected, onPress, accessibilityLabel }: {
   icon: IconName;
@@ -158,30 +119,29 @@ export function OptionCard({ icon, label, hint, selected, onPress, accessibility
       style={({ pressed }) => [
         styles.card,
         {
-          backgroundColor: selected ? theme.brandSubtle : theme.backgroundElement,
-          borderColor: selected ? theme.brand : theme.border,
+          backgroundColor: selected ? theme.brandSubtle : theme.surfaceRaised,
+          borderColor: selected ? theme.brand : theme.borderDefault,
         },
         pressed && styles.pressed,
       ]}>
-      <View style={[styles.cardIcon, {
-        backgroundColor: selected ? theme.brand : theme.background,
-      }]}>
-        <Ionicons name={icon} size={26}
-          color={selected ? StaticColors.white : theme.brand} />
-      </View>
-      <ThemedText style={[styles.cardLabel, selected && { color: theme.brand }]}>
-        {label}
-      </ThemedText>
-      {hint ? (
-        <ThemedText type="small" themeColor="textSecondary" style={styles.cardHint}>
-          {hint}
-        </ThemedText>
-      ) : null}
-      {selected ? (
-        <View style={[styles.cardCheck, { backgroundColor: theme.brand }]}>
-          <Ionicons name="checkmark" size={12} color={StaticColors.white} />
+      <View style={styles.cardTop}>
+        <View style={[styles.cardIcon, {
+          backgroundColor: selected ? theme.surfaceRaised : theme.brandSubtle,
+        }]}>
+          <Ionicons name={icon} size={20} color={theme.brand} />
         </View>
-      ) : null}
+        {selected ? (
+          <View style={[styles.cardCheck, { backgroundColor: theme.brand }]}>
+            <Ionicons name="checkmark" size={15} color={theme.textOnBrand} />
+          </View>
+        ) : null}
+      </View>
+      <View style={styles.cardCopy}>
+        <ThemedText style={TextStyles.name}>{label}</ThemedText>
+        {hint ? (
+          <ThemedText style={TextStyles.caption} themeColor="textSecondary">{hint}</ThemedText>
+        ) : null}
+      </View>
     </Pressable>
   );
 }
@@ -288,8 +248,8 @@ function SheetTrigger({
       style={({ pressed }) => [
         styles.sheetTrigger,
         {
-          backgroundColor: theme.backgroundElement,
-          borderColor: theme.border,
+          backgroundColor: theme.surfaceRaised,
+          borderColor: theme.borderDefault,
         },
         pressed && styles.pressed,
       ]}>
@@ -367,21 +327,20 @@ export function OptionRows({ label, options, value, onChange, required = false }
               style={({ pressed }) => [
                 styles.row,
                 {
-                  backgroundColor: active ? theme.brandSubtle : theme.backgroundElement,
-                  borderColor: active ? theme.brand : theme.border,
+                  backgroundColor: active ? theme.brandSubtle : theme.surfaceRaised,
+                  borderColor: active ? theme.brand : theme.borderDefault,
                 },
                 pressed && styles.pressed,
               ]}>
               {option.icon ? (
                 <View style={[styles.rowIcon, {
-                  backgroundColor: active ? theme.brand : theme.background,
+                  backgroundColor: active ? theme.surfaceRaised : theme.brandSubtle,
                 }]}>
-                  <Ionicons name={option.icon} size={18}
-                    color={active ? StaticColors.white : theme.brand} />
+                  <Ionicons name={option.icon} size={18} color={theme.brand} />
                 </View>
               ) : null}
               <View style={styles.rowCopy}>
-                <ThemedText style={[styles.rowLabel, active && { color: theme.brand }]}>
+                <ThemedText style={TextStyles.name}>
                   {option.label}
                 </ThemedText>
                 {option.hint ? (
@@ -463,16 +422,16 @@ export function OptionChips({ label, options, value, onChange, required = false 
               style={({ pressed }) => [
                 styles.chip,
                 {
-                  backgroundColor: active ? theme.brand : theme.backgroundElement,
-                  borderColor: active ? theme.brand : theme.border,
+                  backgroundColor: active ? theme.inverseBackground : theme.surfaceRaised,
+                  borderColor: active ? theme.inverseBackground : theme.borderDefault,
                 },
                 pressed && styles.pressed,
               ]}>
               {option.icon ? (
                 <Ionicons name={option.icon} size={15}
-                  color={active ? StaticColors.white : theme.brand} />
+                  color={active ? theme.inverseText : theme.brand} />
               ) : null}
-              <ThemedText style={[styles.chipText, active && styles.chipTextActive]}>
+              <ThemedText style={TextStyles.labelSmall} themeColor={active ? 'inverseText' : 'textSecondary'}>
                 {option.label}
               </ThemedText>
             </Pressable>
@@ -483,45 +442,16 @@ export function OptionChips({ label, options, value, onChange, required = false 
   );
 }
 
-/** Card-wrapped toggle for yes/no switches (distance, relocation, opt-in). */
-export function ToggleCard({ icon, label, hint, value, onChange, disabled = false }: {
-  icon: IconName;
-  label: string;
-  hint?: string;
-  value: boolean;
-  onChange: (value: boolean) => void;
-  disabled?: boolean;
+/** Tinted note under a question, with a lock unless another icon fits better. */
+export function PrivacyNote({ children, icon = 'lock-closed-outline' }: {
+  children: React.ReactNode;
+  icon?: IconName;
 }) {
   const theme = useTheme();
   return (
-    <View style={[styles.toggleCard, {
-      backgroundColor: theme.backgroundElement, borderColor: theme.border,
-    }]}>
-      <View style={[styles.toggleIcon, { backgroundColor: theme.brandSubtle }]}
-        accessibilityElementsHidden importantForAccessibility="no">
-        <Ionicons name={icon} size={18} color={theme.brand} />
-      </View>
-      <View style={styles.toggleCopy}>
-        <ThemedText style={styles.toggleLabel}>{label}</ThemedText>
-        {hint ? (
-          <ThemedText type="small" themeColor="textSecondary">{hint}</ThemedText>
-        ) : null}
-      </View>
-      <Switch value={value} onValueChange={onChange} disabled={disabled}
-        trackColor={{ false: theme.border, true: theme.brand }}
-        thumbColor={theme.staticWhite}
-        accessibilityLabel={label} />
-    </View>
-  );
-}
-
-/** Privacy microcopy with a lock icon, used below sensitive questions. */
-export function PrivacyNote({ children }: { children: React.ReactNode }) {
-  const theme = useTheme();
-  return (
-    <View style={styles.note}>
-      <Ionicons name="lock-closed-outline" size={14} color={theme.textSecondary} />
-      <ThemedText type="small" themeColor="textSecondary" style={styles.noteText}>
+    <View style={[styles.note, { backgroundColor: theme.brandSubtle }]}>
+      <Ionicons name={icon} size={20} color={theme.textOnBrandSubtle} />
+      <ThemedText style={[TextStyles.caption, styles.noteText]} themeColor="textOnBrandSubtle">
         {children}
       </ThemedText>
     </View>
@@ -566,99 +496,67 @@ export function StepTransition({ step, direction, children }: {
 
 const styles = StyleSheet.create({
   header: {
-    gap: Spacing.three, paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.three, paddingBottom: Spacing.two,
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    paddingHorizontal: Spacing.three, paddingTop: Spacing.two, paddingBottom: 12,
   },
-  headerRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  headerSide: { width: 76, alignItems: 'flex-start' },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
-  brandLabel: { fontSize: 15, fontWeight: '700' },
-  backButton: {
-    width: 38, height: 38, borderRadius: 19,
-    alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-  },
-  stageHeading: { flex: 1, flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'center', gap: Spacing.one },
-  stageTitle: { fontSize: 14, fontWeight: '700', flexShrink: 1 },
-  segments: { flexDirection: 'row', gap: Spacing.one },
-  segment: { flex: 1, height: 4, borderRadius: BorderRadius.full },
-  segmentCurrent: { height: 6, marginTop: -1 },
-  subProgress: { flexDirection: 'row', justifyContent: 'center', gap: 5,
-    minHeight: 6, alignItems: 'center' },
-  subSegment: { width: 6, height: 6, borderRadius: 3 },
-  counter: { fontWeight: '600', width: 76, textAlign: 'right', flexShrink: 0 },
-  question: { gap: Spacing.two, marginBottom: Spacing.four },
+  segments: { flex: 1, flexDirection: 'row', gap: 6 },
+  segment: { flex: 1, height: 6, borderRadius: BorderRadius.full },
+  question: { gap: Spacing.two },
   questionIcon: {
-    width: 52, height: 52, borderRadius: BorderRadius.lg,
-    alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.one,
+    width: 64, height: 64, borderRadius: 32,
+    alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.two,
   },
-  questionTitle: { fontSize: 26, lineHeight: 32, fontWeight: '700', letterSpacing: -0.3 },
-  questionDescription: { fontSize: 15, lineHeight: 22 },
+  stage: { textTransform: 'uppercase' },
   field: { gap: Spacing.two },
-  fieldLabel: { fontSize: 15, fontWeight: '600' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.three },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   gridItem: { flexBasis: '46%', flexGrow: 1 },
   gridItemWide: { flexBasis: '100%' },
+  // One border width in both states, so choosing a card never moves its content.
   card: {
-    borderWidth: 1.5, borderRadius: BorderRadius.lg,
-    paddingVertical: Spacing.four, paddingHorizontal: Spacing.three,
-    alignItems: 'center', gap: Spacing.two, minHeight: 118,
-    justifyContent: 'center',
+    flexGrow: 1, minHeight: 128, borderWidth: 2, borderRadius: 20,
+    padding: Spacing.three, gap: Spacing.three, justifyContent: 'space-between',
   },
+  cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cardIcon: {
-    width: 52, height: 52, borderRadius: 26,
+    width: 36, height: 36, borderRadius: BorderRadius.md,
     alignItems: 'center', justifyContent: 'center',
   },
-  cardLabel: { fontSize: 16, fontWeight: '700', textAlign: 'center' },
-  cardHint: { textAlign: 'center' },
+  cardCopy: { gap: 2 },
   cardCheck: {
-    position: 'absolute', top: 8, right: 8,
-    width: 22, height: 22, borderRadius: 11,
+    width: 24, height: 24, borderRadius: 12,
     alignItems: 'center', justifyContent: 'center',
   },
   rows: { gap: Spacing.two },
   row: {
-    flexDirection: 'row', alignItems: 'center', gap: Spacing.three,
-    borderWidth: 1.5, borderRadius: BorderRadius.lg,
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    borderWidth: 1, borderRadius: BorderRadius.lg,
     paddingHorizontal: Spacing.three, paddingVertical: Spacing.three,
     minHeight: 56,
   },
   rowIcon: {
-    width: 36, height: 36, borderRadius: 18,
+    width: 36, height: 36, borderRadius: BorderRadius.md,
     alignItems: 'center', justifyContent: 'center',
   },
   rowCopy: { flex: 1, gap: 2 },
-  rowLabel: { fontSize: 15, fontWeight: '600' },
   rowCircle: {
     width: 20, height: 20, borderRadius: 10, borderWidth: 1.5,
   },
   sheetTrigger: {
-    flexDirection: 'row', alignItems: 'center', gap: Spacing.three,
-    borderWidth: 1.5, borderRadius: BorderRadius.lg,
-    paddingHorizontal: Spacing.three, paddingVertical: Spacing.three,
-    minHeight: 56,
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    borderWidth: 1, borderRadius: BorderRadius.md,
+    paddingHorizontal: Spacing.three, minHeight: 52,
   },
-  sheetTriggerText: { flex: 1, fontSize: 15, fontWeight: '600' },
+  sheetTriggerText: { flex: 1, fontSize: 15 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
   chip: {
-    flexDirection: 'row', alignItems: 'center', gap: Spacing.one,
-    borderWidth: 1.5, borderRadius: BorderRadius.full,
-    paddingHorizontal: Spacing.three, paddingVertical: 10,
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    borderWidth: 1, borderRadius: BorderRadius.full,
+    paddingHorizontal: Spacing.three, minHeight: 40,
   },
-  chipText: { fontSize: 14, fontWeight: '600' },
-  chipTextActive: { color: StaticColors.white },
-  toggleCard: {
-    flexDirection: 'row', alignItems: 'center', gap: Spacing.three,
-    borderWidth: 1, borderRadius: BorderRadius.lg,
-    paddingHorizontal: Spacing.three, paddingVertical: Spacing.three,
+  note: {
+    flexDirection: 'row', gap: 12, alignItems: 'flex-start',
+    padding: Spacing.three, borderRadius: BorderRadius.lg,
   },
-  toggleIcon: {
-    width: 38, height: 38, borderRadius: 19,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  toggleCopy: { flex: 1, gap: 2 },
-  toggleLabel: { fontSize: 15, fontWeight: '600' },
-  note: { flexDirection: 'row', gap: Spacing.two, alignItems: 'flex-start' },
   noteText: { flex: 1 },
   pressed: { opacity: 0.75, transform: [{ scale: 0.98 }] },
 });

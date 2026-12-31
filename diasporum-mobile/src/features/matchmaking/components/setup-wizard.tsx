@@ -1,17 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  ScrollView,
-  StyleSheet,
-  View,
-} from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router, usePreventRemove } from "expo-router";
 import { ThemedText } from "@/components/themed-text";
-import { FormInput } from "@/shared/components/form-input";
 import { KeyboardAvoiding } from "@/shared/components/keyboard-aware-scroll-view";
 import { OptionSheetField } from "@/shared/components/option-sheet";
 import { PrimaryButton } from "@/shared/components/primary-button";
+import { Toggle } from "@/shared/components/toggle";
+import { safeBackOrHome } from "@/core/navigation/safe-back";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
 import { profileChoices } from "../types/matchmaking-options";
@@ -24,6 +20,7 @@ import { matchmakingError } from "../services/matchmaking-errors";
 import { useProfileGallery } from "../hooks/use-profile-gallery";
 import { AvatarPicker } from "./avatar-picker";
 import { DatingBioField } from "./dating-bio-field";
+import { DatingInput, DatingRow, RowCard } from "./dating-kit";
 import { PrivacyToggles } from "./privacy-toggles";
 import { MatchmakingPhotoManager } from "./photo-manager";
 import { loadWizardDraft, saveWizardDraft } from "../utils/wizard-progress";
@@ -38,7 +35,6 @@ import {
   PrivacyNote,
   StepQuestion,
   StepTransition,
-  ToggleCard,
   WizardHeader,
 } from "./wizard-ui";
 import {
@@ -50,132 +46,132 @@ import {
 type IconName = keyof typeof Ionicons.glyphMap;
 
 const GENDER_ICONS: Record<string, IconName> = {
-  FEMALE: "woman",
-  MALE: "man",
+  FEMALE: "woman-outline",
+  MALE: "man-outline",
 };
 
 const INTENTION_ICONS: Record<string, IconName> = {
-  MARRIAGE: "diamond",
-  SERIOUS_RELATIONSHIP: "heart",
-  LONG_TERM_DATING: "infinite",
-  NOT_SURE_YET: "sparkles",
+  MARRIAGE: "diamond-outline",
+  SERIOUS_RELATIONSHIP: "heart-outline",
+  LONG_TERM_DATING: "infinite-outline",
+  NOT_SURE_YET: "sparkles-outline",
 };
 
 const STEPS = [
   {
     key: "gender",
-    icon: "male-female",
+    icon: "male-female-outline",
     title: "Which gender do you identify with?",
     description: "This appears on your Dating profile.",
   },
   {
     key: "alias",
-    icon: "chatbubble-ellipses",
+    icon: "chatbubble-ellipses-outline",
     title: "Choose a nickname",
     description: "People in Dating see this name, not your real one.",
   },
   {
     key: "avatar",
-    icon: "happy",
+    icon: "person-outline",
     title: "Pick your avatar",
     description: "It stands in for your photo until you decide to show it.",
   },
   {
     key: "intention",
-    icon: "diamond",
+    icon: "heart-outline",
     title: "What are you looking for?",
     description: "Optional — let people know what you hope to find.",
   },
   {
     key: "marital",
-    icon: "people",
+    icon: "person-outline",
     title: "What is your marital status?",
     description: "Pick the option that describes you best.",
   },
   {
     key: "children",
-    icon: "happy",
+    icon: "people-outline",
     title: "A few questions about family",
     description: "Optional — share only what feels right.",
   },
   {
     key: "timeline",
-    icon: "calendar",
+    icon: "calendar-outline",
     title: "When do you hope to marry?",
     description: "Helps set expectations with candidates who share your goal.",
   },
   {
     key: "distance",
-    icon: "airplane",
+    icon: "airplane-outline",
     title: "Open to love across distance?",
     description: "Tell us how flexible you are about where you end up.",
   },
   {
     key: "origin",
-    icon: "earth",
+    icon: "earth-outline",
     title: "Where are you from?",
     description: "Optional — share your nationality.",
   },
   {
     key: "faith",
-    icon: "sparkles",
+    icon: "sparkles-outline",
     title: "Your faith",
     description: "Optional — religion matters differently to everyone.",
   },
   {
     key: "work",
-    icon: "briefcase",
+    icon: "briefcase-outline",
     title: "Education and work",
     description: "A little about what you do and how far you studied.",
   },
   {
     key: "body",
-    icon: "fitness",
+    icon: "fitness-outline",
     title: "A little more about you",
     description: "Optional physical details candidates often ask about.",
   },
   {
     key: "habits",
-    icon: "leaf",
+    icon: "leaf-outline",
     title: "Your lifestyle",
     description: "Everyday habits — everything here is optional.",
   },
   {
     key: "about",
-    icon: "chatbubble",
+    icon: "chatbubble-outline",
     title: "Tell your story",
     description: "Optional — a few lines people read before they like you.",
   },
   {
     key: "compatibility",
-    icon: "heart-half",
+    icon: "heart-half-outline",
     title: "What brings you together?",
     description:
       "Optional — interests and languages help people get to know you.",
   },
   {
     key: "location",
-    icon: "location",
+    icon: "location-outline",
     title: "Where is home right now?",
     description:
       "Use your existing country and city. Your exact location stays private.",
   },
   {
     key: "photos",
-    icon: "camera",
+    icon: "camera-outline",
     title: "Add photos if you like",
     description:
       "Optional — they stay private until you show them or swap with a match.",
   },
   {
     key: "privacy",
-    icon: "shield-checkmark",
+    icon: "shield-checkmark-outline",
     title: "You stay in control",
     description: "Decide what everyone can see. You can change this any time.",
   },
   {
     key: "participation",
-    icon: "compass",
+    icon: "compass-outline",
     title: "Ready for your next chapter?",
     description:
       "Dating is optional. Next, choose your preferences and preview your profile before activation.",
@@ -183,10 +179,10 @@ const STEPS = [
 ] as const;
 
 const STAGES = [
-  { title: "Basic profile", icon: "person", start: 0, end: 14 },
-  { title: "Location", icon: "location", start: 15, end: 15 },
-  { title: "Photos", icon: "camera", start: 16, end: 16 },
-  { title: "Privacy", icon: "shield-checkmark", start: 17, end: 18 },
+  { title: "Basic profile", start: 0, end: 14 },
+  { title: "Location", start: 15, end: 15 },
+  { title: "Photos", start: 16, end: 16 },
+  { title: "Privacy", start: 17, end: 18 },
 ] as const;
 
 const stageAt = (step: number) =>
@@ -473,16 +469,17 @@ export function SetupWizard({
       goTo(step - 1);
       return;
     }
-    router.back();
+    safeBackOrHome();
   };
 
+  const raised = { backgroundColor: theme.surfaceRaised };
   const content: Record<string, React.ReactNode> = {
     gender: (
       <OptionCardGroup
         options={references.genders.map((gender) => ({
           value: gender.id,
           label: gender.label,
-          icon: GENDER_ICONS[gender.id] ?? "person",
+          icon: GENDER_ICONS[gender.id] ?? "person-outline",
         }))}
         value={form.genderKey}
         onChange={(genderKey) => set("genderKey", genderKey)}
@@ -491,7 +488,7 @@ export function SetupWizard({
     ),
     alias: (
       <>
-        <FormInput
+        <DatingInput
           label="Nickname"
           value={form.anonymousAlias}
           maxLength={80}
@@ -518,7 +515,7 @@ export function SetupWizard({
         options={profileChoices(references, "intentions").map((option) => ({
           value: option.value,
           label: option.label,
-          icon: INTENTION_ICONS[option.value] ?? "heart",
+          icon: INTENTION_ICONS[option.value] ?? "heart-outline",
         }))}
         value={form.relationshipIntention}
         onChange={(relationshipIntention) =>
@@ -543,7 +540,7 @@ export function SetupWizard({
           <OptionGrid>
             <GridItem>
               <OptionCard
-                icon="happy"
+                icon="checkmark"
                 label="Yes"
                 selected={form.hasChildren === true}
                 accessibilityLabel="Have children: Yes"
@@ -554,7 +551,7 @@ export function SetupWizard({
             </GridItem>
             <GridItem>
               <OptionCard
-                icon="close-circle"
+                icon="close"
                 label="No"
                 selected={form.hasChildren === false}
                 accessibilityLabel="Have children: No"
@@ -614,6 +611,7 @@ export function SetupWizard({
         onChange={single("nationalityCountryId")}
         searchable
         placeholder="Select nationality"
+        inputStyle={raised}
       />
     ),
     faith: (
@@ -625,6 +623,7 @@ export function SetupWizard({
           onChange={single("religionId")}
           searchable
           placeholder="Select religion"
+          inputStyle={raised}
         />
         <OptionChips
           label="How important is religion to you?"
@@ -642,7 +641,7 @@ export function SetupWizard({
           value={form.educationLevel}
           onChange={single("educationLevel")}
         />
-        <FormInput
+        <DatingInput
           label="Occupation"
           value={form.occupation ?? ""}
           maxLength={160}
@@ -653,7 +652,7 @@ export function SetupWizard({
     ),
     body: (
       <>
-        <FormInput
+        <DatingInput
           label="Height"
           value={height}
           keyboardType="number-pad"
@@ -695,10 +694,7 @@ export function SetupWizard({
     photos: (
       <>
         {galleryReady ? (
-          <MatchmakingPhotoManager
-            gallery={gallery}
-            onChange={setGallery}
-          />
+          <MatchmakingPhotoManager gallery={gallery} onChange={setGallery} />
         ) : (
           <View style={styles.loading}>
             <ActivityIndicator color={theme.brand} />
@@ -727,23 +723,28 @@ export function SetupWizard({
         group="location"
       />
     ),
-    privacy: (
-      <PrivacyToggles value={form} hasPhoto={hasPhoto} onChange={set} />
-    ),
+    privacy: <PrivacyToggles value={form} hasPhoto={hasPhoto} onChange={set} />,
     participation: (
       <>
-        <PrivacyNote>
+        <RowCard>
+          <DatingRow
+            icon="compass-outline"
+            title="Allow Matchmaking discovery"
+            subtitle="Required for activation. You can pause or delete your profile later."
+            trailing={
+              <Toggle
+                value={optIn}
+                disabled={optInSaving}
+                onValueChange={onOptInChange}
+                accessibilityLabel="Allow Matchmaking discovery"
+              />
+            }
+          />
+        </RowCard>
+        <PrivacyNote icon="shield-checkmark-outline">
           You can pause discovery at any time. Mutual likes open a conversation,
           and reporting and blocking are always available.
         </PrivacyNote>
-        <ToggleCard
-          icon="compass"
-          label="Allow Matchmaking discovery"
-          hint="Required for activation. You can pause or delete your profile later."
-          value={optIn}
-          disabled={optInSaving}
-          onChange={onOptInChange}
-        />
       </>
     ),
   };
@@ -757,17 +758,13 @@ export function SetupWizard({
   }
 
   const current = STEPS[step];
+  const stage = STAGES[stageAt(step)];
   const message = error ?? submitError ?? shared.error;
   return (
     <KeyboardAvoiding style={styles.root}>
       <WizardHeader
         step={stageAt(step)}
         total={5}
-        title={STAGES[stageAt(step)].title}
-        icon={STAGES[stageAt(step)].icon}
-        subStep={stageAt(step) === 0 ? step : undefined}
-        subTotal={stageAt(step) === 0 ? STAGES[0].end + 1 : undefined}
-        showBrand={step === 0}
         onBack={() => {
           if (!saving && !submitting && !shared.saving) back();
         }}
@@ -779,10 +776,19 @@ export function SetupWizard({
         >
           <StepQuestion
             icon={current.icon}
+            stage={stage.title}
+            question={
+              stage.start === 0
+                ? { number: step + 1, total: stage.end + 1 }
+                : undefined
+            }
             title={current.title}
             description={current.description}
           />
-          <View pointerEvents={submitting || saving ? "none" : "auto"}>
+          <View
+            style={styles.answers}
+            pointerEvents={submitting || saving ? "none" : "auto"}
+          >
             {content[current.key]}
           </View>
           {message ? (
@@ -796,11 +802,12 @@ export function SetupWizard({
           ) : null}
         </ScrollView>
       </StepTransition>
-      <View style={[styles.footer, { borderTopColor: theme.border }]}>
+      <View style={styles.footer}>
         {canSaveDraft && !last ? (
           <PrimaryButton
             label="Save & exit"
-            variant="ghost"
+            variant="outline"
+            style={styles.footerExit}
             disabled={blocked || !shared.catalog}
             onPress={() => void finish(true)}
           />
@@ -819,22 +826,29 @@ export function SetupWizard({
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  loading: { flex: 1, alignItems: "center", justifyContent: "center" },
+  loading: {
+    flex: 1,
+    minHeight: 128,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   content: {
     padding: Spacing.four,
+    paddingTop: 12,
     paddingBottom: Spacing.five,
     gap: Spacing.four,
     flexGrow: 1,
   },
+  answers: { gap: Spacing.four },
   fieldGroup: { gap: Spacing.two },
   error: { fontSize: 13 },
   footer: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.two,
+    gap: 12,
     paddingHorizontal: Spacing.four,
     paddingVertical: Spacing.three,
-    borderTopWidth: StyleSheet.hairlineWidth,
   },
-  footerContinue: { flex: 1 },
+  footerExit: { minWidth: 0, paddingHorizontal: Spacing.four },
+  footerContinue: { flex: 1, minWidth: 0, paddingHorizontal: Spacing.three },
 });

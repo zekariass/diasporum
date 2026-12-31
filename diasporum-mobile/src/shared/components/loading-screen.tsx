@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '@/hooks/use-theme';
@@ -8,9 +8,10 @@ import { t } from "@/core/i18n";
 
 interface LoadingScreenProps {
   message?: string;
+  style?: StyleProp<ViewStyle>;
 }
 
-export function LoadingScreen({ message }: LoadingScreenProps) {
+export function LoadingScreen({ message, style }: LoadingScreenProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
 
@@ -23,6 +24,7 @@ export function LoadingScreen({ message }: LoadingScreenProps) {
           paddingTop: insets.top,
           paddingBottom: insets.bottom,
         },
+        style,
       ]}
       accessibilityRole="progressbar"
       accessibilityLabel={message ?? t('common.loading')}>

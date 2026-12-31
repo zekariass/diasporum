@@ -1,22 +1,24 @@
 import React, { useCallback, useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
+import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
-import { ThemedView } from "@/components/themed-view";
-import { ErrorState } from "@/shared/components/error-state";
-import { EmptyState, ScreenHeader } from "../components/matchmaking-ui";
 import { useTheme } from "@/hooks/use-theme";
 import { Spacing } from "@/shared/theme/spacing";
+import { TextStyles } from "@/shared/theme/text-styles";
+import { twoInitials } from "@/shared/utils/identity-accent";
+import { DatingHeader } from "../components/dating-header";
+import {
+  DatingError,
+  DatingScreen,
+  PillButton,
+  RowCard,
+} from "../components/dating-kit";
+import { EmptyState } from "../components/matchmaking-ui";
 import type { BlockedUser } from "../types/matchmaking-types";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { matchmakingError } from "../services/matchmaking-errors";
+
+const ABOUT =
+  "Members you block disappear from discovery, Likes and matches. Unblocking does not restore a previous match.";
 
 /**
  * Blocked members management — blocks live in the shared social graph, so
@@ -63,106 +65,104 @@ export default function BlockedUsersScreen() {
   };
 
   return (
-    <ThemedView style={styles.root}>
-      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
-        <ScreenHeader title="Blocked members" />
+    <DatingScreen>
+      <DatingHeader title="Blocked members" />
       {users === null && !error ? (
         <ActivityIndicator style={styles.loader} color={theme.brand} />
       ) : error && users === null ? (
-        <ErrorState message={error} onRetry={() => void load()} />
+        <DatingError message={error} onRetry={() => void load()} />
       ) : !users?.length ? (
         <EmptyState
           title="No blocked members"
-          body="Members you block disappear from discovery, Likes and matches. Unblocking does not restore a previous match."
+          body={ABOUT}
           icon="ban-outline"
         />
       ) : (
         <ScrollView contentContainerStyle={styles.content}>
-          {users.map((user) => (
-            <View
-              key={user.id}
-              style={[
-                styles.row,
-                {
-                  borderColor: theme.border,
-                  backgroundColor: theme.backgroundElement,
-                },
-              ]}
-            >
-              <View
-                style={[styles.avatar, { backgroundColor: theme.brandSubtle }]}
-              >
-                <Ionicons name="person" size={20} color={theme.brand} />
-              </View>
-              <View style={styles.rowBody}>
-                <ThemedText type="subtitle">
-                  {user.displayName ?? "Diasporum member"}
-                </ThemedText>
-                {user.username ? (
-                  <ThemedText type="small" themeColor="textSecondary">
-                    @{user.username}
-                  </ThemedText>
-                ) : null}
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Unblock ${user.displayName ?? user.username ?? "member"}`}
-                disabled={busyId === user.id}
-                onPress={() => void unblock(user)}
-                style={({ pressed }) => [
-                  styles.unblock,
-                  { borderColor: theme.border },
-                  pressed && { opacity: 0.7 },
-                ]}
-              >
-                {busyId === user.id ? (
-                  <ActivityIndicator size="small" color={theme.brand} />
-                ) : (
-                  <ThemedText style={{ color: theme.brand, fontWeight: "700" }}>
-                    Unblock
-                  </ThemedText>
-                )}
-              </Pressable>
-            </View>
-          ))}
+          <ThemedText style={TextStyles.secondary} themeColor="textSecondary">
+            {ABOUT}
+          </ThemedText>
           {error ? (
-            <ThemedText themeColor="error" accessibilityRole="alert">
+            <ThemedText
+              style={TextStyles.caption}
+              themeColor="danger"
+              accessibilityRole="alert"
+            >
               {error}
             </ThemedText>
           ) : null}
+          <RowCard dividerInset={Spacing.three + AVATAR + 12}>
+            {users.map((user) => (
+              <View key={user.id} style={styles.row}>
+                <View
+                  style={[
+                    styles.avatar,
+                    { backgroundColor: theme.brandSubtle },
+                  ]}
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                >
+                  <ThemedText
+                    style={TextStyles.headline}
+                    themeColor="textOnBrandSubtle"
+                  >
+                    {twoInitials(user.displayName ?? user.username)}
+                  </ThemedText>
+                </View>
+                <View style={styles.copy}>
+                  <ThemedText style={TextStyles.name}>
+                    {user.displayName ?? "Diasporum member"}
+                  </ThemedText>
+                  {user.username ? (
+                    <ThemedText
+                      style={TextStyles.caption}
+                      themeColor="textSecondary"
+                    >
+                      @{user.username}
+                    </ThemedText>
+                  ) : null}
+                </View>
+                <PillButton
+                  label="Unblock"
+                  tone="outline"
+                  accessibilityLabel={`Unblock ${user.displayName ?? user.username ?? "member"}`}
+                  loading={busyId === user.id}
+                  onPress={() => void unblock(user)}
+                  style={styles.unblock}
+                />
+              </View>
+            ))}
+          </RowCard>
         </ScrollView>
       )}
-      </SafeAreaView>
-    </ThemedView>
+    </DatingScreen>
   );
 }
 
+const AVATAR = 52;
+
 const styles = StyleSheet.create({
-  root: { flex: 1 },
   loader: { flex: 1 },
-  content: { padding: Spacing.four, gap: Spacing.two },
+  content: {
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.five,
+    gap: Spacing.three,
+  },
   row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.three,
-    borderWidth: 1,
-    borderRadius: 14,
-    padding: Spacing.three,
+    gap: 12,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 12,
   },
   avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: AVATAR,
+    height: AVATAR,
+    borderRadius: AVATAR / 2,
     alignItems: "center",
     justifyContent: "center",
   },
-  rowBody: { flex: 1 },
-  unblock: {
-    borderWidth: 1,
-    borderRadius: 20,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    minWidth: 84,
-    alignItems: "center",
-  },
+  copy: { flex: 1, minWidth: 0, gap: 2 },
+  unblock: { minWidth: 86 },
 });

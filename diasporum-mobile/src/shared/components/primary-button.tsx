@@ -10,7 +10,7 @@ interface PrimaryButtonProps {
   onPress: () => void;
   loading?: boolean;
   disabled?: boolean;
-  variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+  variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'outline' | 'tonal';
   style?: ViewStyle;
   /** Extra screen-reader context when the label alone is not enough. */
   accessibilityHint?: string;
@@ -33,6 +33,8 @@ export function PrimaryButton({
     secondary: { bg: theme.brandSubtle, text: theme.textOnBrandSubtle, border: theme.brand },
     danger: { bg: theme.dangerSubtle, text: theme.danger },
     ghost: { bg: 'transparent', text: theme.brand },
+    tonal: { bg: theme.brandSubtle, text: theme.textOnBrandSubtle },
+    outline: { bg: theme.surfaceRaised, text: theme.textPrimary, border: theme.borderDefault },
   };
   const c = colors[variant];
 
@@ -47,7 +49,7 @@ export function PrimaryButton({
       style={({ pressed }) => [
         styles.button,
         { backgroundColor: c.bg, borderColor: c.border ?? c.bg },
-        variant === 'secondary' && { borderWidth: 1 },
+        !!c.border && { borderWidth: 1 },
         pressed && !isDisabled && styles.pressed,
         isDisabled && styles.disabled,
         style,

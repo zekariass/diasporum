@@ -1619,6 +1619,61 @@ describe("Own profile, editing and settings", () => {
     expect(screen.getByText("Relationship")).toBeTruthy();
   });
 
+  it("changes a detail in its sheet and saves it with the profile", async () => {
+    mockClient.put.mockResolvedValue(ownProfile);
+    await mount(<EditProfileScreen />);
+    await fireEvent.press(await screen.findByLabelText("Details tab"));
+
+    await fireEvent.press(await screen.findByLabelText("Religion, Not set"));
+    await fireEvent.press(await screen.findByText("Orthodox"));
+    expect(await screen.findByLabelText("Religion, Orthodox")).toBeTruthy();
+
+    // An impossible height can't be confirmed; a real one can.
+    await fireEvent.press(screen.getByLabelText("Height (cm), 170"));
+    const field = await screen.findByDisplayValue("170");
+    await fireEvent.changeText(field, "20");
+    expect(
+      screen.getByLabelText("Done").props.accessibilityState.disabled,
+    ).toBe(true);
+    await fireEvent.changeText(screen.getByDisplayValue("20"), "172");
+    await fireEvent.press(screen.getByLabelText("Done"));
+    expect(screen.getByLabelText("Height (cm), 172")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Save Changes"));
+    await waitFor(() =>
+      expect(mockClient.put).toHaveBeenCalledWith(
+        "/api/v1/matchmaking/profile",
+        expect.objectContaining({ religionId: "r1", heightCm: 172 }),
+        { authenticated: true },
+      ),
+    );
+  });
+
+  it("asks before deleting the dating profile", async () => {
+    mockClient.delete.mockResolvedValue(undefined);
+    await mount(<MatchmakingSettingsScreen />);
+
+    const row = await screen.findByLabelText("Delete dating profile");
+    await fireEvent.press(row);
+    await fireEvent.press(screen.getByLabelText("Cancel"));
+    expect(screen.queryByLabelText("Delete profile")).toBeNull();
+    expect(mockClient.delete).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByLabelText("Delete dating profile"));
+    await fireEvent.press(screen.getByLabelText("Delete profile"));
+    await waitFor(() =>
+      expect(mockClient.delete).toHaveBeenCalledWith(
+        "/api/v1/matchmaking/profile",
+        { authenticated: true },
+      ),
+    );
+    await waitFor(() =>
+      expect(jest.mocked(router.replace)).toHaveBeenCalledWith(
+        "/(app)/matchmaking",
+      ),
+    );
+  });
+
   it("groups settings by status and discovery and saves the discovery toggle", async () => {
     await mount(<MatchmakingSettingsScreen />);
 

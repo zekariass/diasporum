@@ -2,7 +2,9 @@
 import React from "react";
 
 import type { MatchmakingProfileRequest } from "../types/matchmaking-types";
-import { PrivacyNote, ToggleCard } from "./wizard-ui";
+import { Toggle } from "@/shared/components/toggle";
+import { DatingRow, RowCard } from "./dating-kit";
+import { PrivacyNote } from "./wizard-ui";
 
 export type PrivacyChoices = Pick<
   MatchmakingProfileRequest,
@@ -43,30 +45,50 @@ export function PrivacyToggles({
   hasPhoto: boolean;
   onChange: (field: keyof PrivacyChoices, next: boolean) => void;
 }) {
+  const row = (
+    field: keyof PrivacyChoices,
+    icon: React.ComponentProps<typeof DatingRow>["icon"],
+    subtitle: string,
+    on: boolean,
+    disabled = false,
+  ) => (
+    <DatingRow
+      icon={icon}
+      title={PRIVACY_COPY[field].label}
+      subtitle={subtitle}
+      trailing={
+        <Toggle
+          value={on}
+          disabled={disabled}
+          onValueChange={(next) => onChange(field, next)}
+          accessibilityLabel={PRIVACY_COPY[field].label}
+        />
+      }
+    />
+  );
   return (
     <>
-      <ToggleCard
-        icon="images"
-        label={PRIVACY_COPY.photosPublic.label}
-        hint={photosPublicHint(value.photosPublic, hasPhoto)}
-        value={value.photosPublic && hasPhoto}
-        disabled={!hasPhoto}
-        onChange={(next) => onChange("photosPublic", next)}
-      />
-      <ToggleCard
-        icon="person"
-        label={PRIVACY_COPY.showRealName.label}
-        hint={PRIVACY_COPY.showRealName[value.showRealName ? "on" : "off"]}
-        value={value.showRealName}
-        onChange={(next) => onChange("showRealName", next)}
-      />
-      <ToggleCard
-        icon="location"
-        label={PRIVACY_COPY.showCity.label}
-        hint={PRIVACY_COPY.showCity[value.showCity ? "on" : "off"]}
-        value={value.showCity}
-        onChange={(next) => onChange("showCity", next)}
-      />
+      <RowCard>
+        {row(
+          "photosPublic",
+          "images-outline",
+          photosPublicHint(value.photosPublic, hasPhoto),
+          value.photosPublic && hasPhoto,
+          !hasPhoto,
+        )}
+        {row(
+          "showRealName",
+          "person-outline",
+          PRIVACY_COPY.showRealName[value.showRealName ? "on" : "off"],
+          value.showRealName,
+        )}
+        {row(
+          "showCity",
+          "location-outline",
+          PRIVACY_COPY.showCity[value.showCity ? "on" : "off"],
+          value.showCity,
+        )}
+      </RowCard>
       <PrivacyNote>
         With private photos, a match can ask to swap. If you agree you both see
         each other’s photos, and only with that person.

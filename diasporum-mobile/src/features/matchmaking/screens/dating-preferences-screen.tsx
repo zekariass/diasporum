@@ -8,44 +8,43 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "reac
 import Slider from "@react-native-community/slider";
 import * as Location from "expo-location";
 import { Ionicons } from "@expo/vector-icons";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
-import { ThemedView } from "@/components/themed-view";
+import { t } from "@/core/i18n";
 import { safeBackOrHome } from "@/core/navigation/safe-back";
 import { useSession } from "@/core/session/session-provider";
 import { createProfileApi } from "@/features/profile/services/profile-api";
 import { useTheme } from "@/hooks/use-theme";
-import { ErrorState } from "@/shared/components/error-state";
+import { RoundIconButton } from "@/shared/components/concept-kit";
 import { OptionSheet } from "@/shared/components/option-sheet";
 import { PrimaryButton } from "@/shared/components/primary-button";
-import { ScreenBar, SettingsRow } from "@/shared/components/settings-row";
 import { Sheet } from "@/shared/components/sheet";
 import { Toggle } from "@/shared/components/toggle";
 import { ActionSheet } from "@/shared/components/social/action-sheet";
 import { BorderRadius, Spacing } from "@/shared/theme/spacing";
 import { TextStyles } from "@/shared/theme/text-styles";
+import { DatingHeader } from "../components/dating-header";
+import {
+  DatingError,
+  DatingGroup,
+  DatingRow,
+  DatingScreen,
+  RowCard,
+} from "../components/dating-kit";
 import { ExtraFiltersSection } from "../components/extra-filters-section";
 import { profileRequestFrom } from "../components/profile-form";
 import { photosPublicHint, PRIVACY_COPY, type PrivacyChoices } from "../components/privacy-toggles";
 import { useMatchmakingApi } from "../hooks/use-matchmaking-api";
 import { isMissingResource, matchmakingError } from "../services/matchmaking-errors";
-import {
-  CHILDREN_PREFERENCES,
-  WANTS_CHILDREN_PREFERENCES,
-} from "../types/matchmaking-options";
+import { CHILDREN_PREFERENCES, WANTS_CHILDREN_PREFERENCES } from "../types/matchmaking-options";
 import type {
   MatchmakingPreferences,
   MatchmakingPreferencesRequest,
   MatchmakingProfile,
   MatchmakingReferenceData,
 } from "../types/matchmaking-types";
-import {
-  effectiveSelection,
-  joinedCommunities,
-  preferencesRequest,
-} from "../utils/dating-communities";
+import { effectiveSelection, joinedCommunities, preferencesRequest } from "../utils/dating-communities";
 import { CommunityAvatar } from "@/features/communities/components/community-avatar";
 
 const MIN_AGE = 18;
@@ -110,7 +109,8 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
       setReferences(refs);
       setVisible(!!privacy.allowMatchmakingDiscovery);
       // Best effort: only the distance sheet needs it.
-      profileApi.compatibility()
+      profileApi
+        .compatibility()
         .then((r) => setHasLocation(r.hasDiscoveryLocation))
         .catch(() => {});
     } catch (cause) {
@@ -201,135 +201,302 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
 
   const hasPhoto = !!profile?.photos.some((item) => item.kind === "PHOTO");
   const goBack = () => (onBack ? onBack() : safeBackOrHome());
-  const seeing = profile?.genderKey === "MALE"
-    ? "You discover women, and women discover you."
-    : profile?.genderKey === "FEMALE"
-      ? "You discover men, and men discover you."
-      : "Set your gender on your profile to start discovering.";
+  const seeing =
+    profile?.genderKey === "MALE"
+      ? "You discover women, and women discover you."
+      : profile?.genderKey === "FEMALE"
+        ? "You discover men, and men discover you."
+        : "Set your gender on your profile to start discovering.";
   return (
-    <ThemedView style={styles.root}>
-      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
-        <ScreenBar title="Dating preferences" onBack={goBack} onMore={() => setMenuOpen(true)} />
+    <>
+      <DatingScreen>
+        <DatingHeader
+          title="Dating preferences"
+          onBack={goBack}
+          actions={
+            <RoundIconButton
+              variant="raised"
+              icon="ellipsis-horizontal"
+              label={t("common.moreOptions")}
+              onPress={() => setMenuOpen(true)}
+            />
+          }
+        />
 
         {loading ? (
           <ActivityIndicator style={styles.loader} color={theme.brand} />
         ) : loadError ? (
-          <ErrorState message={loadError} onRetry={() => void load()} />
+          <DatingError message={loadError} onRetry={() => void load()} />
         ) : !preferences ? (
           <View style={styles.empty}>
-            <ThemedText style={[TextStyles.body, styles.centred]}>Finish setting up Dating to choose preferences.</ThemedText>
+            <ThemedText style={[TextStyles.body, styles.centred]}>
+              Finish setting up Dating to choose preferences.
+            </ThemedText>
             <PrimaryButton label="Set up Dating" onPress={() => router.replace("/(app)/matchmaking" as never)} />
           </View>
         ) : (
           <ScrollView contentContainerStyle={styles.content}>
             {error ? (
-              <ThemedText accessibilityRole="alert" style={[TextStyles.caption, styles.pad, { color: theme.danger }]}>
+              <ThemedText accessibilityRole="alert" style={[TextStyles.caption, { color: theme.danger }]}>
                 {error}
               </ThemedText>
             ) : null}
 
-            <SettingsRow icon="eye-outline" title="Visible in dating"
-              subtitle="Explicit opt-in. Turn off any time to stop appearing to new people."
-              trailing={<Toggle value={visible} onValueChange={(v) => void setVisibility(v)} accessibilityLabel="Visible in dating" />} />
+            <RowCard>
+              <DatingRow
+                icon="eye-outline"
+                title="Visible in dating"
+                subtitle="Explicit opt-in. Turn off any time to stop appearing to new people."
+                trailing={
+                  <Toggle
+                    value={visible}
+                    onValueChange={(v) => void setVisibility(v)}
+                    accessibilityLabel="Visible in dating"
+                  />
+                }
+              />
+            </RowCard>
 
-            <View style={styles.section}>
-              <ThemedText style={TextStyles.overline} themeColor="textSecondary">COMMUNITIES YOU APPEAR IN</ThemedText>
+            <DatingGroup title="Communities you appear in">
               {communities.length === 0 ? (
-                <ThemedText style={TextStyles.caption} themeColor="textSecondary">Join a community to start dating.</ThemedText>
+                <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+                  Join a community to start dating.
+                </ThemedText>
               ) : (
-                <View style={[styles.list, { borderColor: theme.borderDefault }]}>
-                  {communities.map((c, index) => {
+                <RowCard dividerInset={Spacing.three}>
+                  {communities.map((c) => {
                     const on = selected.includes(c.id);
                     return (
-                      <Pressable key={c.id} onPress={() => toggleCommunity(c.id)}
-                        accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={c.name}
-                        style={[styles.community, index > 0 && { borderTopWidth: 1, borderTopColor: theme.borderSubtle }]}>
-                        <CommunityAvatar communityId={c.id} name={c.name} size={32} shape="rounded" />
+                      <Pressable
+                        key={c.id}
+                        onPress={() => toggleCommunity(c.id)}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: on }}
+                        accessibilityLabel={c.name}
+                        style={styles.community}
+                      >
+                        <CommunityAvatar communityId={c.id} name={c.name} size={40} shape="rounded" />
                         <View style={styles.flex}>
-                          <ThemedText style={TextStyles.name} numberOfLines={1}>{c.name}</ThemedText>
+                          <ThemedText style={TextStyles.name} numberOfLines={1}>
+                            {c.name}
+                          </ThemedText>
                           <ThemedText style={TextStyles.caption} themeColor="textSecondary">
                             {c.isDefault ? "Home community" : "Joined"}
                           </ThemedText>
                         </View>
-                        <View style={[styles.check, on
-                          ? { backgroundColor: theme.brand, borderColor: theme.brand }
-                          : { borderColor: theme.borderStrong }]}>
+                        <View
+                          style={[
+                            styles.check,
+                            on
+                              ? { backgroundColor: theme.brand, borderColor: theme.brand }
+                              : { borderColor: theme.borderStrong },
+                          ]}
+                        >
                           {on ? <Ionicons name="checkmark" size={16} color={theme.textOnBrand} /> : null}
                         </View>
                       </Pressable>
                     );
                   })}
-                </View>
+                </RowCard>
               )}
               <ThemedText style={TextStyles.caption} themeColor="textSecondary">
                 You only see — and are only seen by — members of communities you both chose. {seeing}
               </ThemedText>
-            </View>
+            </DatingGroup>
 
-            <ThemedText style={[TextStyles.overline, styles.heading]} themeColor="textSecondary">PRIVACY</ThemedText>
-            <SettingsRow icon="images-outline" title={PRIVACY_COPY.photosPublic.label}
-              subtitle={photosPublicHint(!!profile?.photosPublic, hasPhoto)}
-              trailing={<Toggle value={!!profile?.photosPublic} disabled={!profile || !hasPhoto}
-                onValueChange={(v) => void savePrivacy({ photosPublic: v })} accessibilityLabel={PRIVACY_COPY.photosPublic.label} />} />
-            <SettingsRow icon="person-outline" title={PRIVACY_COPY.showRealName.label}
-              subtitle={profile?.showRealName ? PRIVACY_COPY.showRealName.on : `You appear as “${profile?.anonymousAlias ?? "your nickname"}”.`}
-              trailing={<Toggle value={!!profile?.showRealName} disabled={!profile}
-                onValueChange={(v) => void savePrivacy({ showRealName: v })} accessibilityLabel={PRIVACY_COPY.showRealName.label} />} />
-            <SettingsRow icon="business-outline" title={PRIVACY_COPY.showCity.label}
-              subtitle={PRIVACY_COPY.showCity[profile?.showCity ? "on" : "off"]}
-              trailing={<Toggle value={!!profile?.showCity} disabled={!profile}
-                onValueChange={(v) => void savePrivacy({ showCity: v })} accessibilityLabel={PRIVACY_COPY.showCity.label} />} />
-            <SettingsRow icon="happy-outline" title="Avatar, nickname and bio"
-              onPress={() => router.push("/(app)/matchmaking/edit-profile?tab=identity" as never)} />
-            <ThemedText style={[TextStyles.overline, styles.heading]} themeColor="textSecondary">WHO YOU SEE</ThemedText>
-            <SettingsRow icon="location-outline" title="Maximum distance"
-              value={preferences.maxDistanceKm === null ? "Any" : `${preferences.maxDistanceKm} km`}
-              onPress={() => openPicker("distance")} />
-            <SettingsRow icon="options-outline" title="Age range" value={`${preferences.minAge}–${preferences.maxAge}`}
-              onPress={() => openPicker("age")} />
+            <DatingGroup title="Privacy">
+              <RowCard>
+                <DatingRow
+                  icon="images-outline"
+                  title={PRIVACY_COPY.photosPublic.label}
+                  subtitle={photosPublicHint(!!profile?.photosPublic, hasPhoto)}
+                  trailing={
+                    <Toggle
+                      value={!!profile?.photosPublic}
+                      disabled={!profile || !hasPhoto}
+                      onValueChange={(v) => void savePrivacy({ photosPublic: v })}
+                      accessibilityLabel={PRIVACY_COPY.photosPublic.label}
+                    />
+                  }
+                />
+                <DatingRow
+                  icon="person-outline"
+                  title={PRIVACY_COPY.showRealName.label}
+                  subtitle={
+                    profile?.showRealName
+                      ? PRIVACY_COPY.showRealName.on
+                      : `You appear as “${profile?.anonymousAlias ?? "your nickname"}”.`
+                  }
+                  trailing={
+                    <Toggle
+                      value={!!profile?.showRealName}
+                      disabled={!profile}
+                      onValueChange={(v) => void savePrivacy({ showRealName: v })}
+                      accessibilityLabel={PRIVACY_COPY.showRealName.label}
+                    />
+                  }
+                />
+                <DatingRow
+                  icon="business-outline"
+                  title={PRIVACY_COPY.showCity.label}
+                  subtitle={PRIVACY_COPY.showCity[profile?.showCity ? "on" : "off"]}
+                  trailing={
+                    <Toggle
+                      value={!!profile?.showCity}
+                      disabled={!profile}
+                      onValueChange={(v) => void savePrivacy({ showCity: v })}
+                      accessibilityLabel={PRIVACY_COPY.showCity.label}
+                    />
+                  }
+                />
+                <DatingRow
+                  icon="happy-outline"
+                  title="Avatar, nickname and bio"
+                  onPress={() => router.push("/(app)/matchmaking/edit-profile?tab=identity" as never)}
+                />
+              </RowCard>
+            </DatingGroup>
 
-            <ThemedText style={[TextStyles.overline, styles.heading]} themeColor="textSecondary">MORE FILTERS</ThemedText>
-            <SettingsRow icon="people-outline" title="Already has children"
-              value={labelOf(CHILDREN_PREFERENCES, preferences.hasChildrenPreference)} onPress={() => openPicker("children")} />
-            <SettingsRow icon="heart-outline" title="Wants children"
-              value={labelOf(WANTS_CHILDREN_PREFERENCES, preferences.wantsChildrenPreference)} onPress={() => openPicker("wants")} />
-            <SettingsRow icon="book-outline" title="Religion" value={countLabel(preferences.religionIds)} onPress={() => openPicker("religion")} />
-            <SettingsRow icon="language-outline" title="Languages" value={countLabel(preferences.languageIds)} onPress={() => openPicker("language")} />
+            <DatingGroup title="Who you see">
+              <RowCard>
+                <DatingRow
+                  icon="location-outline"
+                  title="Maximum distance"
+                  value={preferences.maxDistanceKm === null ? "Any" : `${preferences.maxDistanceKm} km`}
+                  onPress={() => openPicker("distance")}
+                />
+                <DatingRow
+                  icon="options-outline"
+                  title="Age range"
+                  value={`${preferences.minAge}–${preferences.maxAge}`}
+                  onPress={() => openPicker("age")}
+                />
+              </RowCard>
+            </DatingGroup>
+
+            <DatingGroup title="More filters">
+              <RowCard>
+                <DatingRow
+                  icon="people-outline"
+                  title="Already has children"
+                  value={labelOf(CHILDREN_PREFERENCES, preferences.hasChildrenPreference)}
+                  onPress={() => openPicker("children")}
+                />
+                <DatingRow
+                  icon="heart-outline"
+                  title="Wants children"
+                  value={labelOf(WANTS_CHILDREN_PREFERENCES, preferences.wantsChildrenPreference)}
+                  onPress={() => openPicker("wants")}
+                />
+                <DatingRow
+                  icon="book-outline"
+                  title="Religion"
+                  value={countLabel(preferences.religionIds)}
+                  onPress={() => openPicker("religion")}
+                />
+                <DatingRow
+                  icon="language-outline"
+                  title="Languages"
+                  value={countLabel(preferences.languageIds)}
+                  onPress={() => openPicker("language")}
+                />
+              </RowCard>
+            </DatingGroup>
 
             <ExtraFiltersSection references={references} />
           </ScrollView>
         )}
-      </SafeAreaView>
+      </DatingScreen>
 
-      <Sheet visible={picker === "age"} title="Age range" onClose={() => setPicker(null)}
-        footer={<PrimaryButton label="Save age range" onPress={() => { savePreferences({ minAge: draft.minAge, maxAge: draft.maxAge }); setPicker(null); }} />}>
-        <ThemedText style={[TextStyles.title, styles.centred]}>{draft.minAge}–{draft.maxAge}</ThemedText>
-        <ThemedText style={TextStyles.caption} themeColor="textSecondary">Minimum age</ThemedText>
-        <Slider value={draft.minAge} minimumValue={MIN_AGE} maximumValue={Math.max(MIN_AGE, draft.maxAge - 1)} step={1}
-          onValueChange={(v) => setDraft((d) => ({ ...d, minAge: v }))} minimumTrackTintColor={theme.brand}
-          maximumTrackTintColor={theme.textMuted} thumbTintColor={theme.brand} accessibilityLabel="Minimum age" />
-        <ThemedText style={TextStyles.caption} themeColor="textSecondary">Maximum age</ThemedText>
-        <Slider value={draft.maxAge} minimumValue={Math.min(MAX_AGE, draft.minAge + 1)} maximumValue={MAX_AGE} step={1}
-          onValueChange={(v) => setDraft((d) => ({ ...d, maxAge: v }))} minimumTrackTintColor={theme.brand}
-          maximumTrackTintColor={theme.textMuted} thumbTintColor={theme.brand} accessibilityLabel="Maximum age" />
+      <Sheet
+        visible={picker === "age"}
+        title="Age range"
+        onClose={() => setPicker(null)}
+        footer={
+          <PrimaryButton
+            label="Save age range"
+            onPress={() => {
+              savePreferences({ minAge: draft.minAge, maxAge: draft.maxAge });
+              setPicker(null);
+            }}
+          />
+        }
+      >
+        <ThemedText style={[TextStyles.title, styles.centred]}>
+          {draft.minAge}–{draft.maxAge}
+        </ThemedText>
+        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+          Minimum age
+        </ThemedText>
+        <Slider
+          value={draft.minAge}
+          minimumValue={MIN_AGE}
+          maximumValue={Math.max(MIN_AGE, draft.maxAge - 1)}
+          step={1}
+          onValueChange={(v) => setDraft((d) => ({ ...d, minAge: v }))}
+          minimumTrackTintColor={theme.brand}
+          maximumTrackTintColor={theme.textMuted}
+          thumbTintColor={theme.brand}
+          accessibilityLabel="Minimum age"
+        />
+        <ThemedText style={TextStyles.caption} themeColor="textSecondary">
+          Maximum age
+        </ThemedText>
+        <Slider
+          value={draft.maxAge}
+          minimumValue={Math.min(MAX_AGE, draft.minAge + 1)}
+          maximumValue={MAX_AGE}
+          step={1}
+          onValueChange={(v) => setDraft((d) => ({ ...d, maxAge: v }))}
+          minimumTrackTintColor={theme.brand}
+          maximumTrackTintColor={theme.textMuted}
+          thumbTintColor={theme.brand}
+          accessibilityLabel="Maximum age"
+        />
       </Sheet>
 
-      <Sheet visible={picker === "distance"} title="Maximum distance" onClose={() => setPicker(null)}
-        footer={<PrimaryButton label="Save distance" onPress={() => { savePreferences({ maxDistanceKm: draft.distance }); setPicker(null); }} />}>
+      <Sheet
+        visible={picker === "distance"}
+        title="Maximum distance"
+        onClose={() => setPicker(null)}
+        footer={
+          <PrimaryButton
+            label="Save distance"
+            onPress={() => {
+              savePreferences({ maxDistanceKm: draft.distance });
+              setPicker(null);
+            }}
+          />
+        }
+      >
         <View style={styles.sheetRow}>
           <ThemedText style={[TextStyles.name, styles.flex]}>Limit maximum distance</ThemedText>
-          <Toggle value={draft.distance !== null} accessibilityLabel="Limit maximum distance"
-            onValueChange={(on) => setDraft((d) => ({ ...d, distance: on ? 50 : null }))} />
+          <Toggle
+            value={draft.distance !== null}
+            accessibilityLabel="Limit maximum distance"
+            onValueChange={(on) => setDraft((d) => ({ ...d, distance: on ? 50 : null }))}
+          />
         </View>
         {draft.distance !== null ? (
           <>
             <ThemedText style={[TextStyles.title, styles.centred]}>{draft.distance} km</ThemedText>
-            <Slider value={Math.min(draft.distance, MAX_DISTANCE)} minimumValue={1} maximumValue={MAX_DISTANCE} step={5}
-              onValueChange={(v) => setDraft((d) => ({ ...d, distance: v }))} minimumTrackTintColor={theme.brand}
-              maximumTrackTintColor={theme.textMuted} thumbTintColor={theme.brand} accessibilityLabel="Maximum distance" />
-            <PrimaryButton variant="secondary" loading={locating}
+            <Slider
+              value={Math.min(draft.distance, MAX_DISTANCE)}
+              minimumValue={1}
+              maximumValue={MAX_DISTANCE}
+              step={5}
+              onValueChange={(v) => setDraft((d) => ({ ...d, distance: v }))}
+              minimumTrackTintColor={theme.brand}
+              maximumTrackTintColor={theme.textMuted}
+              thumbTintColor={theme.brand}
+              accessibilityLabel="Maximum distance"
+            />
+            <PrimaryButton
+              variant="secondary"
+              loading={locating}
               label={hasLocation ? "Update approximate location" : "Allow approximate location"}
-              onPress={() => void allowLocation()} />
+              onPress={() => void allowLocation()}
+            />
             <ThemedText style={TextStyles.caption} themeColor="textSecondary">
               Distance matching needs your approximate location.
             </ThemedText>
@@ -337,47 +504,112 @@ export default function DatingPreferencesScreen({ onBack }: { onBack?: () => voi
         ) : null}
       </Sheet>
 
-      <ActionSheet visible={picker === "children"} onClose={() => setPicker(null)} title="Already has children"
-        groups={[CHILDREN_PREFERENCES.map((o) => ({ key: o.value, label: o.label,
-          onPress: () => savePreferences({ hasChildrenPreference: o.value as MatchmakingPreferences["hasChildrenPreference"] }) }))]} />
-      <ActionSheet visible={picker === "wants"} onClose={() => setPicker(null)} title="Wants children"
-        groups={[WANTS_CHILDREN_PREFERENCES.map((o) => ({ key: o.value, label: o.label,
-          onPress: () => savePreferences({ wantsChildrenPreference: o.value as MatchmakingPreferences["wantsChildrenPreference"] }) }))]} />
-      <OptionSheet visible={picker === "religion"} title="Religion" multi onClose={() => setPicker(null)}
-        options={references?.religions ?? []} values={preferences?.religionIds ?? []}
-        onChange={(ids) => savePreferences({ religionIds: ids })} />
-      <OptionSheet visible={picker === "language"} title="Languages" multi searchable onClose={() => setPicker(null)}
-        options={references?.languages ?? []} values={preferences?.languageIds ?? []}
-        onChange={(ids) => savePreferences({ languageIds: ids })} />
+      <ActionSheet
+        visible={picker === "children"}
+        onClose={() => setPicker(null)}
+        title="Already has children"
+        groups={[
+          CHILDREN_PREFERENCES.map((o) => ({
+            key: o.value,
+            label: o.label,
+            onPress: () =>
+              savePreferences({ hasChildrenPreference: o.value as MatchmakingPreferences["hasChildrenPreference"] }),
+          })),
+        ]}
+      />
+      <ActionSheet
+        visible={picker === "wants"}
+        onClose={() => setPicker(null)}
+        title="Wants children"
+        groups={[
+          WANTS_CHILDREN_PREFERENCES.map((o) => ({
+            key: o.value,
+            label: o.label,
+            onPress: () =>
+              savePreferences({
+                wantsChildrenPreference: o.value as MatchmakingPreferences["wantsChildrenPreference"],
+              }),
+          })),
+        ]}
+      />
+      <OptionSheet
+        visible={picker === "religion"}
+        title="Religion"
+        multi
+        onClose={() => setPicker(null)}
+        options={references?.religions ?? []}
+        values={preferences?.religionIds ?? []}
+        onChange={(ids) => savePreferences({ religionIds: ids })}
+      />
+      <OptionSheet
+        visible={picker === "language"}
+        title="Languages"
+        multi
+        searchable
+        onClose={() => setPicker(null)}
+        options={references?.languages ?? []}
+        values={preferences?.languageIds ?? []}
+        onChange={(ids) => savePreferences({ languageIds: ids })}
+      />
 
-      <ActionSheet visible={menuOpen} onClose={() => setMenuOpen(false)}
+      <ActionSheet
+        visible={menuOpen}
+        onClose={() => setMenuOpen(false)}
         groups={[
           [
-            { key: "settings", label: "Dating settings", icon: "settings-outline",
-              onPress: () => router.push("/(app)/matchmaking/settings" as never) },
-            { key: "blocked", label: "Blocked members", icon: "ban-outline",
-              onPress: () => router.push("/(app)/matchmaking/blocked" as never) },
+            {
+              key: "settings",
+              label: "Dating settings",
+              icon: "settings-outline",
+              onPress: () => router.push("/(app)/matchmaking/settings" as never),
+            },
+            {
+              key: "blocked",
+              label: "Blocked members",
+              icon: "ban-outline",
+              onPress: () => router.push("/(app)/matchmaking/blocked" as never),
+            },
           ],
-          [{ key: "reset", label: "Reset to defaults", icon: "refresh-outline", destructive: true,
-            confirm: { message: "This restores the default discovery preferences.", confirmLabel: "Reset", confirmA11yLabel: "Confirm reset" },
-            onPress: () => savePreferences(DEFAULT_FILTERS) }],
-        ]} />
-    </ThemedView>
+          [
+            {
+              key: "reset",
+              label: "Reset to defaults",
+              icon: "refresh-outline",
+              destructive: true,
+              confirm: {
+                message: "This restores the default discovery preferences.",
+                confirmLabel: "Reset",
+                confirmA11yLabel: "Confirm reset",
+              },
+              onPress: () => savePreferences(DEFAULT_FILTERS),
+            },
+          ],
+        ]}
+      />
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
   flex: { flex: 1 },
   loader: { marginTop: Spacing.five },
   empty: { padding: Spacing.four, gap: Spacing.three },
   centred: { textAlign: "center" },
-  content: { paddingBottom: Spacing.five },
-  pad: { paddingHorizontal: Spacing.three },
-  section: { paddingHorizontal: Spacing.three, paddingTop: Spacing.three, gap: Spacing.two },
-  heading: { paddingHorizontal: Spacing.three, paddingTop: 20, paddingBottom: 4 },
-  list: { borderWidth: 1, borderRadius: BorderRadius.md, overflow: "hidden" },
-  community: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12 },
-  check: { width: 22, height: 22, borderRadius: 4, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
+  content: { padding: Spacing.three, paddingTop: Spacing.one, paddingBottom: Spacing.five, gap: 20 },
+  community: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 12,
+  },
+  check: {
+    width: 24,
+    height: 24,
+    borderRadius: BorderRadius.sm,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   sheetRow: { flexDirection: "row", alignItems: "center", gap: 12 },
 });

@@ -8,9 +8,9 @@ import { AppTabBar } from "@/core/navigation/app-tab-bar";
 import { useActivity } from "@/features/notifications/hooks/use-activity";
 import { useTheme } from "@/hooks/use-theme";
 import { RoundIconButton } from "@/shared/components/concept-kit";
-import { ErrorState } from "@/shared/components/error-state";
 import { PrimaryButton } from "@/shared/components/primary-button";
 import { Spacing } from "@/shared/theme/spacing";
+import { DatingError } from "../components/dating-kit";
 import { DatingHeader } from "../components/dating-header";
 import { LikesStrip, MatchList } from "../components/match-list";
 import { DatingSectionTabs, EmptyState } from "../components/matchmaking-ui";
@@ -95,7 +95,7 @@ export default function MatchesScreen() {
         {page.loading ? (
           <ActivityIndicator style={styles.loader} color={theme.brand} />
         ) : page.error && page.items.length === 0 ? (
-          <ErrorState message={page.error} onRetry={refreshAll} />
+          <DatingError message={page.error} onRetry={refreshAll} />
         ) : (
           <MatchList
             items={page.items}
