@@ -70,9 +70,9 @@ const isGone = (error: unknown) =>
 /**
  * Dating discovery: one person at a time in a deck, narrowed by country and
  * community (the header subtitle). Not interested, Like and Not for now sit
- * under the card; swiping up is Not for now. Someone put aside comes back
- * after everyone not yet seen (the server orders them last). Pass and like
- * can be undone from the toast.
+ * under the card; swiping right likes, left passes and up is Not for now.
+ * Someone put aside comes back after everyone not yet seen (the server orders
+ * them last). Pass and like can be undone from the toast.
  *
  * Received and sent likes keep the two-column grid of cards, where liking
  * keeps a person in place so a mistaken tap can be taken back.
