@@ -14,11 +14,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.diasporum.backend.ads.internal.application.AdBoostPackService;
 import com.diasporum.backend.ads.internal.application.AdBoostService;
+import com.diasporum.backend.ads.internal.application.AdCampaignService;
 import com.diasporum.backend.ads.internal.application.AdFundingService;
 import com.diasporum.backend.ads.internal.application.AdReviewService;
+import com.diasporum.backend.ads.internal.application.AdsJobs;
 import com.diasporum.backend.ads.internal.domain.AdModels.BoostInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.BoostPackInput;
+import com.diasporum.backend.ads.internal.domain.AdModels.CampaignInput;
+import com.diasporum.backend.ads.internal.domain.AdModels.CampaignView;
 import com.diasporum.backend.ads.internal.domain.AdModels.DepositRequest;
+import com.diasporum.backend.ads.internal.domain.AdModels.TargetInput;
 import com.diasporum.backend.billing.internal.application.BillingCheckoutService;
 import com.diasporum.backend.billing.internal.application.BillingCheckoutService.CheckoutRequest;
 import com.diasporum.backend.billing.internal.application.BillingCountryAdminService;
@@ -28,6 +33,7 @@ import com.diasporum.backend.billing.internal.application.ManualTransferService;
 import com.diasporum.backend.billing.internal.application.PaymentMethodsAdminService;
 import com.diasporum.backend.billing.internal.application.PaymentMethodsAdminService.AccountView;
 import com.diasporum.backend.billing.internal.application.StoreEventService;
+import com.diasporum.backend.billing.internal.application.StorePurchaseRestoreService;
 import com.diasporum.backend.community.internal.application.CommunityService;
 import com.diasporum.backend.identity.IdentityTestSupport;
 import com.diasporum.backend.payments.internal.application.PaymentsAdminService;
@@ -92,6 +98,8 @@ class PaymentsByCountryIntegrationTest {
     static volatile int veritasStatus = 200;
     static volatile String entitlements = "{}";
     static volatile String oneTime = "{}";
+    static volatile String storeSubscriptions = "{}";
+    static volatile int storeStatus = 200;
 
     static {
         try {
@@ -99,8 +107,8 @@ class PaymentsByCountryIntegrationTest {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
-        SERVER.createContext("/subscribers/", x -> answer(x, 200, "{\"subscriber\":{\"entitlements\":" + entitlements
-                + ",\"subscriptions\":{},\"non_subscriptions\":" + oneTime + "}}"));
+        SERVER.createContext("/subscribers/", x -> answer(x, storeStatus, "{\"subscriber\":{\"entitlements\":" + entitlements
+                + ",\"subscriptions\":" + storeSubscriptions + ",\"non_subscriptions\":" + oneTime + "}}"));
         SERVER.createContext("/verify-", x -> {
             String body = new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             LOOKUPS.add(x.getRequestURI().getPath() + " " + x.getRequestHeaders().getFirst("x-api-key") + " " + body);
@@ -129,6 +137,7 @@ class PaymentsByCountryIntegrationTest {
         String url = "http://127.0.0.1:" + SERVER.getAddress().getPort();
         registry.add("diasporum.billing.revenuecat.base-url", () -> url);
         registry.add("diasporum.billing.revenuecat.api-key", () -> "sk_test");
+        registry.add("diasporum.billing.revenuecat.webhook-authorization-header", () -> "rc_webhook_test");
         registry.add("diasporum.billing.veritas.base-url", () -> url);
         registry.add("diasporum.billing.veritas.api-key", () -> "vk_test");
     }
@@ -145,6 +154,9 @@ class PaymentsByCountryIntegrationTest {
     @Autowired AdBoostService boosts;
     @Autowired AdFundingService funding;
     @Autowired AdReviewService review;
+    @Autowired AdCampaignService campaigns;
+    @Autowired AdsJobs jobs;
+    @Autowired StorePurchaseRestoreService restores;
     @Autowired CommunityService communities;
     @Autowired ApplicationContext ctx;
     @Autowired JdbcTemplate jdbc;
@@ -174,6 +186,8 @@ class PaymentsByCountryIntegrationTest {
         veritasStatus = 200;
         entitlements = "{}";
         oneTime = "{}";
+        storeSubscriptions = "{}";
+        storeStatus = 200;
 
         et = country("Ethiopia", "ET", "ETH");
         gb = country("United Kingdom", "GB", "GBR");
@@ -419,11 +433,263 @@ class PaymentsByCountryIntegrationTest {
                 + "current_period_end=now()-interval '1 minute'"
                 + " WHERE user_id=? AND status='ACTIVE'", abroad);
         storeEvents.checkEndingSubscriptions();
+        assertTrue(subscriptions.currentSubscription(abroad).isPresent(), "a late renewal gets a moment to arrive");
+        jdbc.update("UPDATE billing_subscriptions SET current_period_end=now()-interval '2 hours'"
+                + " WHERE user_id=? AND status='ACTIVE'", abroad);
+        storeEvents.checkEndingSubscriptions();
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM billing_subscriptions WHERE user_id=?"
                 + " AND status='ACTIVE'", Integer.class, abroad));
     }
 
+    @Test
+    void aStorePurchasePaysForTheAttemptItWasMadeIn() {
+        var pack = packs.save(admin, null, new BoostPackInput(1000, 3, PRODUCT, true));
+        UUID first = approvedBoost(pack.id());
+        var closed = deposit(first, pack.id(), "d-1");
+        jdbc.update("UPDATE billing_payments SET last_attempt_at=now()-interval '1 day',"
+                + "created_at=now()-interval '1 day' WHERE id=?", closed);
+        UUID second = approvedBoost(pack.id());
+        var bought = deposit(second, pack.id(), "d-2");
+
+        oneTime = purchase("rc-free", Instant.now(), true);
+        assertEquals("PENDING", confirmations.confirm(bought).status(), "a free test purchase pays for nothing");
+
+        oneTime = purchase("rc-1", Instant.now(), false);
+        confirmations.reconcilePending();
+        assertEquals("PENDING_PAYMENT", stateOf(first));
+        assertEquals("SUCCEEDED", confirmations.confirm(bought).status());
+        assertEquals("ACTIVE", stateOf(second));
+
+        // Going back to the first one makes it the latest attempt.
+        assertEquals(closed, deposit(first, pack.id(), "d-3"));
+        oneTime = purchase("rc-2", Instant.now().plusSeconds(1), false);
+        assertEquals("SUCCEEDED", confirmations.confirm(closed).status());
+        assertEquals("ACTIVE", stateOf(first));
+    }
+
+    @Test
+    void aRefundInTheStoreTakesTheBoostBack() {
+        var pack = packs.save(admin, null, new BoostPackInput(1000, 3, PRODUCT, true));
+        UUID campaign = approvedBoost(pack.id());
+        UUID payment = deposit(campaign, pack.id(), "d-1");
+        Instant at = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        oneTime = purchase("rc-1", at, false);
+        confirmations.confirm(payment);
+        assertEquals("ACTIVE", stateOf(campaign));
+
+        var event = Map.<String, Object>of("id", "evt-r", "type", "CANCELLATION", "app_user_id", abroad.toString(),
+                "product_id", PRODUCT, "transaction_id", "2000000123", "purchased_at_ms", at.toEpochMilli() + 400);
+        storeEvents.handle(Map.of("event", event));
+        assertEquals("BUDGET_EXHAUSTED", stateOf(campaign));
+        assertEquals("REFUNDED", funding.deposits(abroad).getFirst().status());
+        assertEquals(0L, jdbc.queryForObject("SELECT SUM(amount_minor) FROM ad_campaign_budget_ledger"
+                + " WHERE campaign_id=?", Long.class, campaign));
+        var again = new java.util.HashMap<>(event);
+        again.put("id", "evt-r2");
+        storeEvents.handle(Map.of("event", again));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM ad_campaign_budget_ledger WHERE campaign_id=?",
+                Integer.class, campaign));
+        // The refunded purchase cannot pay again; a new one can.
+        UUID retry = deposit(campaign, pack.id(), "d-2");
+        assertEquals("PENDING", confirmations.confirm(retry).status());
+        oneTime = purchase("rc-2", Instant.now().plusSeconds(1), false);
+        assertEquals("SUCCEEDED", confirmations.confirm(retry).status());
+        assertEquals("ACTIVE", stateOf(campaign));
+    }
+
+    @Test
+    void aBoostStaysPayableWithThePackItWasMadeWith() {
+        var pack = packs.save(admin, null, new BoostPackInput(1000, 3, PRODUCT, true));
+        UUID campaign = approvedBoost(pack.id());
+        packs.save(admin, pack.id(), new BoostPackInput(1200, 3, PRODUCT, false));
+        assertEquals("AD_BOOST_PACK_IN_USE", code(() -> packs.delete(admin, pack.id())));
+
+        var offer = funding.funding(abroad, campaign, "ios");
+        assertEquals(1000, offer.packs().getFirst().views());
+        UUID payment = deposit(campaign, pack.id(), "d-1");
+        oneTime = purchase("rc-1", Instant.now(), false);
+        assertEquals("SUCCEEDED", confirmations.confirm(payment).status());
+        assertEquals("ACTIVE", stateOf(campaign));
+        packs.delete(admin, pack.id());
+    }
+
+    @Test
+    void aRescheduledBoostRunsOnTheDatesTheMemberChose() {
+        var pack = packs.save(admin, null, new BoostPackInput(1000, 3, PRODUCT, true));
+        var made = boosts.boost(abroad, new BoostInput(feedPost(abroad), "COMMUNITY", false, null, null, pack.id()));
+        campaigns.withdraw(abroad, made.id());
+        Instant start = Instant.now().plus(5, ChronoUnit.DAYS).truncatedTo(ChronoUnit.MINUTES);
+        campaigns.update(abroad, made.id(), edited(made, start, start.plus(3, ChronoUnit.DAYS),
+                made.budgetLimitMinor()));
+        campaigns.submit(abroad, made.id());
+        assertEquals(start, review.approve(admin, made.id()).startsAt());
+        assertEquals(List.of(pack.id()), funding.funding(abroad, made.id(), "ios").packs().stream()
+                .map(p -> p.id()).toList());
+
+        // A bigger budget is no longer what the pack was agreed to pay for.
+        var other = boosts.boost(abroad, new BoostInput(feedPost(abroad), "COMMUNITY", false, null, null, pack.id()));
+        campaigns.withdraw(abroad, other.id());
+        campaigns.update(abroad, other.id(), edited(other, other.startsAt(), other.endsAt(),
+                other.budgetLimitMinor() * 50));
+        campaigns.submit(abroad, other.id());
+        review.approve(admin, other.id());
+        UUID payment = deposit(other.id(), pack.id(), "d-1");
+        assertEquals(made.budgetLimitMinor(), funding.deposits(abroad).stream()
+                .filter(d -> d.paymentId().equals(payment)).findFirst().orElseThrow().amountMinor());
+    }
+
+    @Test
+    void aTransferCheckedAfterTheBoostsDaysStillRunsIt() {
+        jdbc.update("INSERT INTO ad_rate_cards(country_id,charge_model,rate_minor,currency_code)"
+                + " VALUES(?,'CPM',5000,'ETB')", et);
+        var boost = boosts.boost(local, new BoostInput(feedPost(local), "COMMUNITY", false, 5000L, 3, null));
+        review.approve(admin, boost.id());
+        var started = funding.startDeposit(local, boost.id(),
+                new DepositRequest(5000L, "BANK_TRANSFER", "BANK_TRANSFER", null, "d-1", null), "ios");
+        var proof = transfers.submit(local, started.paymentId(), "AW-1", null, null, "Awash Bank", null);
+        jdbc.update("UPDATE ad_campaigns SET starts_at=now()-interval '4 days',ends_at=now()-interval '1 day'"
+                + " WHERE id=?", boost.id());
+        jobs.endSchedules();
+        billingAdmin.verifyPaymentProof(admin, proof.id());
+        assertEquals("ACTIVE", stateOf(boost.id()));
+
+        var unpaid = boosts.boost(local, new BoostInput(feedPost(local), "COMMUNITY", false, 5000L, 3, null));
+        review.approve(admin, unpaid.id());
+        jdbc.update("UPDATE ad_campaigns SET starts_at=now()-interval '12 days',ends_at=now()-interval '9 days'"
+                + " WHERE id=?", unpaid.id());
+        jobs.endSchedules();
+        assertEquals("CANCELLED", stateOf(unpaid.id()));
+    }
+
+    @Test
+    void oneCbeReceiptPaysOnceHoweverItIsWritten() {
+        var first = transferCheckout(local, "ios", "k-1");
+        veritasStatus = 503;
+        var link = transfers.submit(local, first.paymentId(), "https://apps.cbe.com.et:100/?id=FT26365AB1CD87654321",
+                null, null, "CBE", null);
+        assertEquals("UNAVAILABLE", link.check());
+        billingAdmin.verifyPaymentProof(admin, link.id());
+
+        veritasStatus = 200;
+        RECEIPTS.put("FT26365AB1CD", cbe("FT26365AB1CD", "300", RECEIVER, "1****6789"));
+        var second = transferCheckout(local, "ios", "k-2");
+        assertEquals("REFERENCE_USED",
+                transfers.submit(local, second.paymentId(), "FT26365AB1CD", null, null, "CBE", null).check());
+
+        // A link that hides the reference is approved by the reference on the receipt, or not at all.
+        var third = transferCheckout(member("pay-local-3", et), "ios", "k-3");
+        UUID owner = jdbc.queryForObject("SELECT o.user_id FROM billing_orders o JOIN billing_payments p"
+                + " ON p.order_id=o.id WHERE p.id=?", UUID.class, third.paymentId());
+        String hidden = "https://cbe.example/r/abc";
+        var unread = transfers.submit(owner, third.paymentId(), hidden, null, null, "CBE", null);
+        assertEquals("BILLING_PROOF_REFERENCE_UNREADABLE",
+                code(() -> billingAdmin.verifyPaymentProof(admin, unread.id())));
+        RECEIPTS.put(hidden, cbe("FT26365AB1CD", "200", RECEIVER, "1****6789"));
+        assertEquals("MISMATCH", transfers.check(unread.id()).checkStatus());
+        assertEquals("BILLING_PROOF_REFERENCE_USED", code(() -> billingAdmin.verifyPaymentProof(admin, unread.id())));
+    }
+
+    @Test
+    void aStoreSubscriptionStartsThePlanThatWasBought() {
+        UUID monthly = storePrice(null, "USD", "MONTH", "premium_monthly");
+        UUID yearly = storePrice(null, "USD", "YEAR", "premium_yearly");
+        // A price for the country that names no store product does not hide the one that does.
+        billingAdmin.addPriceOption(admin, "SILVER", gb, "GBP", new BigDecimal("3.99"), "MONTH", 1, "RECURRING");
+        assertEquals("premium_monthly", checkout.options(abroad, null, "ios").options().stream()
+                .filter(o -> "MONTH".equals(o.billingInterval())).findFirst().orElseThrow().storeProductId());
+
+        var closed = subscribe(yearly, "sub-1");
+        var bought = subscribe(monthly, "sub-2");
+        storeStatus = 500;
+        assertEquals("PENDING", confirmations.confirmForUser(abroad, bought.paymentId()).status(),
+                "an outage settles nothing");
+        storeStatus = 200;
+        entitlements = premium(Instant.now().plus(30, ChronoUnit.DAYS));
+        assertEquals("PENDING", confirmations.confirmForUser(abroad, closed.paymentId()).status());
+        assertEquals("RESTORED", restores.restore(abroad).status());
+        assertTrue(subscriptions.currentSubscription(abroad).orElseThrow().currentPeriodEnd()
+                .isBefore(Instant.now().plus(40, ChronoUnit.DAYS)));
+        assertEquals("FAILED", confirmations.confirmForUser(abroad, closed.paymentId()).status());
+    }
+
+    @Test
+    void theStoresGracePeriodAndRefundsDecideWhenPremiumEnds() throws Exception {
+        var bought = subscribe(storePrice(null, "USD", "MONTH", "premium_monthly"), "sub-1");
+        entitlements = premium(Instant.now().plus(30, ChronoUnit.DAYS));
+        confirmations.confirmForUser(abroad, bought.paymentId());
+
+        // The card was declined and the store is still trying.
+        jdbc.update("UPDATE billing_subscriptions SET current_period_start=now()-interval '30 days',"
+                + "current_period_end=now()-interval '3 hours' WHERE user_id=? AND status='ACTIVE'", abroad);
+        Instant grace = Instant.now().plus(16, ChronoUnit.DAYS);
+        entitlements = premium(Instant.now().minus(3, ChronoUnit.HOURS)).replace("\"expires_date\"",
+                "\"grace_period_expires_date\":\"" + grace + "\",\"expires_date\"");
+        storeEvents.checkEndingSubscriptions();
+        assertTrue(subscriptions.currentSubscription(abroad).orElseThrow().currentPeriodEnd()
+                .isAfter(grace.minus(1, ChronoUnit.MINUTES)));
+
+        // Refunds of something else, or from before this subscription, do not end it.
+        entitlements = "{}";
+        storeSubscriptions = "{" + refunded("premium_yearly", Instant.now()) + ","
+                + refunded("premium_monthly", Instant.now().minus(200, ChronoUnit.DAYS)) + "}";
+        storeEvents.handle(event("evt-old"));
+        assertTrue(subscriptions.currentSubscription(abroad).isPresent());
+
+        // This one's refund does. The store could not be asked at first, so the event comes again.
+        storeSubscriptions = "{" + refunded("premium_monthly", Instant.now()) + "}";
+        storeStatus = 500;
+        String body = "{\"event\":{\"id\":\"evt-refund\",\"type\":\"CANCELLATION\",\"app_user_id\":\"" + abroad + "\"}}";
+        var delivery = post("/api/v1/billing/webhooks/revenuecat").header("Authorization", "rc_webhook_test")
+                .contentType(MediaType.APPLICATION_JSON).content(body);
+        mvc.perform(delivery).andExpect(status().isServiceUnavailable());
+        assertTrue(subscriptions.currentSubscription(abroad).isPresent());
+        storeStatus = 200;
+        mvc.perform(delivery).andExpect(status().isOk());
+        assertTrue(subscriptions.currentSubscription(abroad).isEmpty());
+    }
+
     // ------------------------------------------------------------------ fixtures
+
+    private UUID approvedBoost(UUID packId) {
+        var boost = boosts.boost(abroad, new BoostInput(feedPost(abroad), "COMMUNITY", false, null, null, packId));
+        assertEquals("PENDING_PAYMENT", review.approve(admin, boost.id()).status());
+        return boost.id();
+    }
+
+    private UUID deposit(UUID campaign, UUID packId, String key) {
+        return funding.startDeposit(abroad, campaign, new DepositRequest(null, "REVENUECAT", null, null, key, packId),
+                "ios").paymentId();
+    }
+
+    private static CampaignInput edited(CampaignView c, Instant start, Instant end, Long budget) {
+        return new CampaignInput(null, c.name(), null, c.campaignKind(), c.objective(), c.pricingModel(),
+                c.chargeModel(), null, null, null, budget, null, start, end, c.timezone(), c.frequencyCapCount(),
+                c.frequencyCapWindowHours(), List.of("FEED_NATIVE"), c.targets().stream().map(t -> new TargetInput(
+                        t.dimension(), t.mode(), t.communityId())).toList());
+    }
+
+    private static String purchase(String id, Instant at, boolean sandbox) {
+        return "{\"" + PRODUCT + "\":[{\"id\":\"" + id + "\",\"purchase_date\":\"" + at
+                + "\",\"store\":\"app_store\",\"is_sandbox\":" + sandbox + "}]}";
+    }
+
+    private static String refunded(String product, Instant at) {
+        return "\"" + product + "\":{\"refunded_at\":\"" + at + "\"}";
+    }
+
+    private Map<String, Object> event(String id) {
+        return Map.of("event", Map.of("id", id, "type", "EXPIRATION", "app_user_id", abroad.toString()));
+    }
+
+    private UUID storePrice(UUID country, String currency, String interval, String product) {
+        return billingAdmin.addPriceOption(admin, "SILVER", country, currency, new BigDecimal("4.99"), interval, 1,
+                "RECURRING", product);
+    }
+
+    private BillingCheckoutService.CheckoutResult subscribe(UUID price, String key) {
+        return checkout.checkout(abroad, new CheckoutRequest(null, null, price, "RECURRING", null, null, null,
+                "REVENUECAT", null, key, null, "ios"));
+    }
 
     private List<String> offered(UUID user, String platform) {
         return new ArrayList<>(checkout.options(user, null, platform).options().stream()

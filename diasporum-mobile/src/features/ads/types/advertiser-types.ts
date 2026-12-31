@@ -349,7 +349,8 @@ export type DepositStatus =
   | "AWAITING_PAYMENT"
   | "AWAITING_VERIFICATION"
   | "PROOF_REJECTED"
-  | "FAILED";
+  | "FAILED"
+  | "REFUNDED";
 
 /** GET /api/v1/ads/deposits. */
 export interface DepositView {

@@ -94,7 +94,7 @@ public final class AdModels {
             Long fixedFeeAmountMinor, Long budgetLimitMinor, Instant startsAt, Instant endsAt,
             String timezone, Integer frequencyCapCount, Integer frequencyCapWindowHours,
             long totalImpressions, long totalClicks, long billableUnits, long totalSpendMinor,
-            String benefitFeatureKey, UUID benefitUsageId) {
+            String benefitFeatureKey, UUID benefitUsageId, UUID boostPackId) {
 
         /** A plan benefit pays for all of it, so what was granted cannot be changed afterwards. */
         public boolean freeBoost() {

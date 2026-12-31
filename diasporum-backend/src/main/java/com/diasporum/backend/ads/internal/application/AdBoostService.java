@@ -71,7 +71,8 @@ public class AdBoostService {
         RateCardRow rate = rateOrNull(actor);
         var pay = rate == null ? null : boostPacks.payWith(actor, rate.currencyCode(), platform);
         // AUTO_FUND (local development) needs no payment, so any budget works.
-        String payWith = pay == null ? null : properties.autoFund() ? AdBoostPackService.LOCAL : pay.route();
+        String payWith = pay == null ? null : properties.autoFund() ? AdBoostPackService.LOCAL
+                : AdBoostPackService.STORE.equals(pay.route()) && pay.packs().isEmpty() ? null : pay.route();
         boolean paid = payWith != null && (properties.autoFund()
                 || billing.preview(actor, null, "AD_CAMPAIGN_CREATE", "AD_CAMPAIGN", null, 1).allowed());
         return new BoostOptions(postId, community.name(), List.of(
@@ -116,7 +117,7 @@ public class AdBoostService {
                 "AWARENESS", "PREPAID_BUDGET", "CPM", null, null, null, budget, null, now,
                 now.plus(Duration.ofDays(days)), "UTC", VIEWS_PER_PERSON, 24, List.of("FEED_NATIVE"),
                 List.of(target)));
-        repository.markBoost(campaign.id());
+        repository.markBoost(campaign.id(), input.free() ? null : input.packId());
         campaigns.addCreative(actor, campaign.id(), new CreativeInput("Boosted post", "PROMOTED_CONTENT",
                 "NATIVE_CARD", null, null, null, null, null, null, Map.of(), List.of(),
                 new SourceInput("FEED_POST", input.postId())));

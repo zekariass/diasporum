@@ -14,11 +14,14 @@ public class RevenueCatProperties {
     private final String apiKey;
     private final String webhookAuthorizationHeader;
     private final String baseUrl;
+    private final boolean sandboxPurchases;
 
     public RevenueCatProperties(
             @Value("${diasporum.billing.revenuecat.api-key:}") String apiKey,
             @Value("${diasporum.billing.revenuecat.webhook-authorization-header:}") String webhookAuthorizationHeader,
-            @Value("${diasporum.billing.revenuecat.base-url:https://api.revenuecat.com/v1}") String baseUrl) {
+            @Value("${diasporum.billing.revenuecat.base-url:https://api.revenuecat.com/v1}") String baseUrl,
+            @Value("${diasporum.billing.revenuecat.sandbox-purchases:false}") boolean sandboxPurchases) {
+        this.sandboxPurchases = sandboxPurchases;
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.webhookAuthorizationHeader = webhookAuthorizationHeader == null ? ""
                 : webhookAuthorizationHeader.trim();
@@ -35,6 +38,16 @@ public class RevenueCatProperties {
 
     public boolean configured() {
         return !apiKey.isEmpty();
+    }
+
+    /** Whether free test purchases may pay for ads: only while testing or during a store review. */
+    public boolean sandboxPurchases() {
+        return sandboxPurchases;
+    }
+
+    /** False when no webhook secret is set, so anyone could have sent the event. */
+    public boolean webhookAuthenticated() {
+        return !webhookAuthorizationHeader.isEmpty();
     }
 
     public boolean webhookAuthorizationMatches(String authorization) {

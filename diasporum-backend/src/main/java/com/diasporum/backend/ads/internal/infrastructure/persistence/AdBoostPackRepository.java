@@ -40,6 +40,12 @@ public class AdBoostPackRepository {
                 + " WHERE id=?", input.views(), input.days(), input.storeProductId(), input.active(), id) > 0;
     }
 
+    /** Whether a boost made with the pack still has to be paid. */
+    public boolean awaited(UUID id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM ad_campaigns WHERE boost_pack_id=?"
+                + " AND status IN ('PENDING_REVIEW','PENDING_PAYMENT'))", Boolean.class, id));
+    }
+
     public boolean delete(UUID id) {
         return jdbc.update("DELETE FROM ad_boost_packs WHERE id=?", id) > 0;
     }

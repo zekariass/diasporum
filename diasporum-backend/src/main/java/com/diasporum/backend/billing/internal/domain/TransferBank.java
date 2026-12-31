@@ -2,6 +2,7 @@ package com.diasporum.backend.billing.internal.domain;
 
 import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /** Banks and wallets whose receipts can be looked up automatically for a manual transfer. */
 public enum TransferBank {
@@ -11,6 +12,9 @@ public enum TransferBank {
     DASHEN("Dashen Bank", 0),
     ABYSSINIA("Bank of Abyssinia", 5),
     MPESA("M-Pesa", 0);
+
+    /** FT, the year and day, and five letters or digits. */
+    private static final Pattern CBE_REFERENCE = Pattern.compile("(?<![A-Z0-9])FT\\d{5}[A-Z0-9]{5}");
 
     private final String displayName;
     private final int accountDigits;
@@ -31,6 +35,19 @@ public enum TransferBank {
 
     public boolean needsPhone() {
         return this == CBE_BIRR;
+    }
+
+    /**
+     * The bank's own reference in what a member entered. CBE receipts are shared as a link with the
+     * payer's account digits behind the reference, so the same receipt can be written several ways.
+     */
+    public String receiptReference(String entered) {
+        String text = entered.trim().toUpperCase(Locale.ROOT);
+        if (this == CBE) {
+            var found = CBE_REFERENCE.matcher(text);
+            if (found.find()) return found.group();
+        }
+        return text;
     }
 
     /** Empty for a bank that is not on the list: an admin checks those transfers. */

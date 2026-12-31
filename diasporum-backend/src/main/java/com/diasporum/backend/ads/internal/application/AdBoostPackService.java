@@ -6,11 +6,13 @@ import static com.diasporum.backend.ads.internal.application.AdAccess.notFound;
 
 import com.diasporum.backend.ads.internal.domain.AdModels.BoostPackInput;
 import com.diasporum.backend.ads.internal.domain.AdModels.BoostPackView;
+import com.diasporum.backend.ads.internal.domain.AdModels.CampaignRow;
 import com.diasporum.backend.ads.internal.infrastructure.persistence.AdBoostPackRepository;
 import com.diasporum.backend.billing.BillingPurchasesApi;
 import com.diasporum.backend.billing.BillingPurchasesApi.PaymentOption;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -38,7 +40,8 @@ public class AdBoostPackService {
 
     /**
      * How a member pays for ads in the app they are using: {@code route} is STORE (buy one of
-     * {@code packs}), LOCAL (pay any amount with one of {@code options}) or null when they cannot.
+     * {@code packs}, which may be none), LOCAL (pay any amount with one of {@code options}) or null
+     * when they cannot.
      */
     public record PayWith(String route, List<PaymentOption> options, List<BoostPackView> packs) {
     }
@@ -48,8 +51,20 @@ public class AdBoostPackService {
         if (options.stream().noneMatch(PaymentOption::store)) {
             return new PayWith(options.isEmpty() ? null : LOCAL, options, List.of());
         }
-        List<BoostPackView> active = packs.all().stream().filter(BoostPackView::active).toList();
-        return active.isEmpty() ? new PayWith(null, List.of(), List.of()) : new PayWith(STORE, options, active);
+        return new PayWith(STORE, options, packs.all().stream().filter(BoostPackView::active).toList());
+    }
+
+    /**
+     * The pack an unpaid boost was made with, as it was agreed: it pays for exactly what is due,
+     * even when the pack has since been changed or switched off.
+     */
+    Optional<BoostPackView> agreed(CampaignRow row, long due) {
+        if (row.boostPackId() == null || row.budgetLimitMinor() == null || due != row.budgetLimitMinor()
+                || row.bidAmountMinor() == null) {
+            return Optional.empty();
+        }
+        return packs.pack(row.boostPackId()).map(p -> new BoostPackView(p.id(),
+                (int) (due * 1000 / row.bidAmountMinor()), p.days(), p.storeProductId(), true));
     }
 
     public BoostPackView require(UUID packId) {
@@ -92,6 +107,7 @@ public class AdBoostPackService {
     @Transactional
     public void delete(UUID admin, UUID id) {
         access.requireAdmin(admin);
+        if (packs.awaited(id)) throw conflict("AD_BOOST_PACK_IN_USE");
         if (!packs.delete(id)) throw notFound("AD_BOOST_PACK_NOT_FOUND");
         access.audit(admin, "AD_BOOST_PACK_DELETED", "AD_BOOST_PACK", id, Map.of());
     }
