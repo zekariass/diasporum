@@ -666,6 +666,7 @@ Diasporum is three apps in one repository: a Spring Boot server (`diasporum-back
 3. **Website.** In `diasporum-web`, copy `.env.example` to `.env.local` and run `npm run dev` (port 3000).
 4. **Mobile app.** In `diasporum-mobile`, copy `.env.example` to `.env`, set `EXPO_PUBLIC_APP_ENV=development` and `EXPO_PUBLIC_API_BASE_URL`, then run `npx expo start`. Use `http://10.0.2.2:8080` on the Android emulator, `http://localhost:8080` on the iOS simulator, and your computer’s network address on a real phone.
 5. **Sample data (optional).** Load `seed_reference_data.sql`, `seed_communities.sql` and `seed_categories.sql` with `psql`. The `local` profile also adds a demo shop with about 12 products.
+6. **Live updates (optional).** Set `CENTRIFUGO_ENABLED=true`, `CENTRIFUGO_API_KEY` and `CENTRIFUGO_TOKEN_HMAC_SECRET` in `diasporum-backend/.env`, then run `docker compose --env-file diasporum-backend/.env --profile realtime up -d centrifugo` and restart the server. On the Android emulator set `CENTRIFUGO_CLIENT_URL=ws://10.0.2.2:8000/connection/websocket`. Without it, chat and badges still work and refresh when you open a screen. Details: `centrifugo/README.md`.
 
 The `local` profile allows shortcuts: temporary sign-in keys, emails written to the log, automatic approval and funding of ads, and automatic approval of shop items. The server refuses to start with any of these outside `local`.
 
@@ -693,7 +694,8 @@ Secrets are marked. Durations use ISO format, for example `PT15M` (15 minutes) o
 | `DIASPORUM_RATE_LIMIT_ENABLED` |  | true | Limits requests per person and address |
 | `DIASPORUM_ACCOUNT_DELETION_GRACE_PERIOD` |  | 30 days | Time before a deleted account is erased; signing in cancels it |
 | `R2_ENABLED`, `CLOUDFLARE_R2_*` | Secret access key | off | Photo and video storage on Cloudflare R2; uploads up to 25 MB |
-| `ABLY_ENABLED`, `ABLY_API_KEY` | API key | off | Live updates for chat, typing and presence |
+| `CENTRIFUGO_ENABLED`, `CENTRIFUGO_API_KEY`, `CENTRIFUGO_TOKEN_HMAC_SECRET` | API key, token secret | off | Live updates for chat, typing, presence, matches and badges, through your own Centrifugo server. Both values must equal Centrifugo’s; make each with `openssl rand -hex 32`. |
+| `CENTRIFUGO_API_URL`, `CENTRIFUGO_CLIENT_URL`, `CENTRIFUGO_TOKEN_TTL` |  | `http://localhost:8000`, `ws://localhost:8000/connection/websocket`, 1 hour | Where the server reaches Centrifugo, the websocket address handed to the apps (`wss://…` in production), and how long a live-updates sign-in lasts |
 | `DIASPORUM_MSG_*` |  | 30 new chats an hour, 60 messages a minute | Messaging limits |
 | `DIASPORUM_PUSH_ENABLED`, `EXPO_ACCESS_TOKEN` | Access token | off | Sends push notifications through Expo |
 | `DIASPORUM_TRANSLATION_PROVIDER`, `OPENAI_API_KEY` or `GOOGLE_TRANSLATE_API_KEY` | Keys | `openai` | Post translation: `openai`, `google`, or empty to turn it off |
@@ -755,7 +757,7 @@ Feature switches in the app’s code (`src/core/config/feature-flags.ts`): `clip
    4. Set `ADMOB_PUBLISHER_ID` on the website.
    5. Turn the switch on in the admin console.
 5. **Payments.** Tickets: Stripe keys on the server and the publishable key in the app. Shop: Stripe or ArifPay, plus payment routes in the admin console (checkout offers nothing until a route exists). The step-by-step guide is `diasporum-backend/docs/shop-payments/deployment-and-migration.md`. Premium and boosts: RevenueCat on both sides, with a product in each store for every Premium price and boost pack, and the RevenueCat webhook pointing at the server. Ethiopia: the ArifPay key, a veritas.et key, and the receiving accounts under **Plans and billing → Payment methods**.
-6. **Email, storage, live chat and translation.** Set the mail provider, R2, Ably and the translation provider.
+6. **Email, storage, live chat and translation.** Set the mail provider, R2 and the translation provider, and run Centrifugo for live chat: TLS in front of it, the same API key and token secret as the server, and its API kept off the internet (see `centrifugo/README.md`).
 
 ### Release the mobile app
 

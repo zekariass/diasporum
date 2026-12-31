@@ -86,11 +86,6 @@
 			<artifactId>imageio-webp</artifactId>
 			<version>3.12.0</version>
 		</dependency>
-		<dependency>
-			<groupId>io.ably</groupId>
-			<artifactId>ably-java</artifactId>
-			<version>1.7.2</version>
-		</dependency>
 
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

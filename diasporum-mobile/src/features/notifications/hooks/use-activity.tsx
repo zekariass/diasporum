@@ -1,7 +1,7 @@
 /**
  * ActivityProvider — app-wide social activity for the signed-in user.
  *
- *  - Holds the shared Ably connection for the whole authenticated session
+ *  - Holds the shared Centrifugo connection for the whole authenticated session
  *    (refcounted, so messaging screens reuse it), which makes inbox/thread
  *    updates and badges live everywhere, not only while Messages is open.
  *  - Presence: heartbeats every 30 s while the app is foregrounded and an

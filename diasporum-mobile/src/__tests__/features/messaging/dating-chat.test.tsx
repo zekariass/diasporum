@@ -11,7 +11,7 @@ import { ConversationRow } from '@/features/messaging/components/conversation-ro
 import ConversationScreen from '@/features/messaging/screens/conversation-thread-screen';
 import { messagingRealtime } from '@/features/messaging/services/realtime-service';
 import type { ConversationView } from '@/features/messaging/types/messaging-types';
-import { __state as ablyState } from '../../../../__mocks__/ably';
+import { __live as liveClient, realtimeToken } from '../../../../__mocks__/centrifuge';
 
 const mockClient = { get: jest.fn(), post: jest.fn(), put: jest.fn(), patch: jest.fn(), delete: jest.fn() };
 
@@ -33,7 +33,7 @@ jest.mock('@/core/session/session-provider', () => {
     }),
   };
 });
-jest.mock('ably');
+jest.mock('centrifuge');
 
 let status: string;
 let photoUrl: string | null;
@@ -92,7 +92,8 @@ beforeEach(() => {
     if (path === '/api/v1/matchmaking/matches/match-1') return Promise.resolve(match());
     return Promise.reject(new Error('unexpected ' + path));
   });
-  mockClient.post.mockResolvedValue({});
+  mockClient.post.mockImplementation((path: string) => Promise.resolve(
+    path === '/api/v1/realtime/token' ? realtimeToken() : {}));
 });
 
 afterEach(() => messagingRealtime.disconnect());
@@ -123,8 +124,8 @@ describe('Dating chat', () => {
 
     revealState = 'REVEALED';
     photoUrl = 'https://img.test/moon.jpg';
-    await act(async () => ablyState.channels['user:u1']?.handlers.forEach(
-      (h) => h({ name: 'MATCHMAKING_REVEAL_UPDATED', data: JSON.stringify({ matchId: 'match-1' }) })));
+    await act(async () => liveClient()?.publish(
+      'user:u1', { type: 'MATCHMAKING_REVEAL_UPDATED', matchId: 'match-1' }));
 
     expect(await screen.findByLabelText('Moon profile photo')).toBeTruthy();
     await waitFor(() => expect(screen.queryByLabelText('Ask to swap photos')).toBeNull());

@@ -18,7 +18,8 @@ Monorepo with three applications and shared infrastructure:
 | `diasporum-web/` | Web frontend | Next.js 16, React 19, Tailwind CSS 4 |
 | `Diasporum_v10.16/` | Generated fresh-install + full-schema SQL | pg_dump of Flyway V1–latest (see Database) |
 | `keycloak/` | Realm config (deprecated) | Keycloak removed per v10.12 — first-party auth |
-| `compose.yaml` | Local dev infrastructure | PostGIS only (no other services) |
+| `compose.yaml` | Local dev infrastructure | PostGIS; Centrifugo realtime under the opt-in `realtime` profile |
+| `centrifugo/` | Self-hosted realtime server config | Centrifugo v6 `config.json` (no secrets) + README |
 | `seed_*.sql` | Reference data seeds | communities, categories |
 | `DIASPORUM_REVIEW_AND_REFACTOR_PLAN.md`, `docs/HISTORY_AND_DECISIONS.md` | Review plan; history and decisions | Old status reports were removed |
 | `screen-designs/` | UI design assets | |
@@ -43,7 +44,7 @@ com.diasporum.backend.{module}/
     domain/                   ← Java records (domain models, NOT JPA entities)
     infrastructure/
       persistence/            ← @Repository (JdbcTemplate, NOT JPA)
-      integration/            ← external service adapters (R2, Ably, etc.)
+      integration/            ← external service adapters (R2, Centrifugo, etc.)
       realtime/               ← WebSocket/realtime handlers
       config/                 ← module-scoped @Configuration
 ```
@@ -100,7 +101,7 @@ providers only, not session authorities.
 - `BillingApi.consume*()` enforces quota/entitlement — call `preview*()` for non-mutating eligibility checks
 - Content visibility is community-scoped; cross-community requires the appropriate entitlement
 - `ApplicationEventPublisher` for domain events (e.g., `CountriesChangedEvent` triggers community reconciliation)
-- Transactional outbox pattern for messaging events (Ably realtime via `outbox_events` table)
+- Transactional outbox pattern for messaging events (self-hosted Centrifugo realtime via the `outbox_events` table; transport only, REST is the source of truth; each user gets one personal `user:{id}` channel, subscribed server-side by the connection token)
 
 ## Environment config
 
@@ -108,7 +109,7 @@ providers only, not session authorities.
 - `application.yaml` — defaults + env var resolution
 - `application-local.yml` — local dev overrides (ephemeral JWT keys, log-only mail, AUTO_APPROVE shop moderation)
 - Media storage: Cloudflare R2 (S3-compatible) — disabled unless `R2_ENABLED=true`
-- Realtime: Ably — disabled unless `ABLY_ENABLED=true`
+- Realtime: self-hosted Centrifugo — disabled unless `CENTRIFUGO_ENABLED=true` (`CENTRIFUGO_API_URL`, `CENTRIFUGO_API_KEY`, `CENTRIFUGO_CLIENT_URL`, `CENTRIFUGO_TOKEN_HMAC_SECRET`, `CENTRIFUGO_TOKEN_TTL`); run it with `docker compose --env-file diasporum-backend/.env --profile realtime up -d centrifugo` — see `centrifugo/README.md`
 - Mail: `DIASPORUM_MAIL_PROVIDER=local` (log-only) or `smtp` — missing → startup fails
 
 ## Testing
