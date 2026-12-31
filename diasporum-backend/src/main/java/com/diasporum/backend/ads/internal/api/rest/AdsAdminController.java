@@ -1,8 +1,11 @@
 package com.diasporum.backend.ads.internal.api.rest;
 
+import com.diasporum.backend.ads.internal.application.AdBoostPackService;
 import com.diasporum.backend.ads.internal.application.AdNetworkFillService;
 import com.diasporum.backend.ads.internal.application.AdRateCardService;
 import com.diasporum.backend.ads.internal.application.AdReviewService;
+import com.diasporum.backend.ads.internal.domain.AdModels.BoostPackInput;
+import com.diasporum.backend.ads.internal.domain.AdModels.BoostPackView;
 import com.diasporum.backend.ads.internal.domain.AdModels.CampaignView;
 import com.diasporum.backend.ads.internal.domain.AdModels.LedgerEntryView;
 import com.diasporum.backend.ads.internal.domain.AdModels.RateCardInput;
@@ -31,12 +34,14 @@ public class AdsAdminController {
     private final AdReviewService review;
     private final AdRateCardService rateCards;
     private final AdNetworkFillService networkFill;
+    private final AdBoostPackService boostPacks;
 
     public AdsAdminController(AdReviewService review, AdRateCardService rateCards,
-            AdNetworkFillService networkFill) {
+            AdNetworkFillService networkFill, AdBoostPackService boostPacks) {
         this.review = review;
         this.rateCards = rateCards;
         this.networkFill = networkFill;
+        this.boostPacks = boostPacks;
     }
 
     public record NetworkFillRequest(boolean enabled) {
@@ -139,6 +144,32 @@ public class AdsAdminController {
     public ResponseEntity<Void> deleteRateCard(@AuthenticationPrincipal DiasporumUserPrincipal p,
             @PathVariable UUID id) {
         rateCards.delete(p.userId(), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    // ------------------------------------------------------------------ boost packs
+
+    @GetMapping("/boost-packs")
+    public Map<String, List<BoostPackView>> boostPacks(@AuthenticationPrincipal DiasporumUserPrincipal p) {
+        return Map.of("items", boostPacks.list(p.userId()));
+    }
+
+    @PostMapping("/boost-packs")
+    public ResponseEntity<BoostPackView> createBoostPack(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @RequestBody BoostPackInput body) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(boostPacks.save(p.userId(), null, body));
+    }
+
+    @PutMapping("/boost-packs/{id}")
+    public BoostPackView updateBoostPack(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID id, @RequestBody BoostPackInput body) {
+        return boostPacks.save(p.userId(), id, body);
+    }
+
+    @DeleteMapping("/boost-packs/{id}")
+    public ResponseEntity<Void> deleteBoostPack(@AuthenticationPrincipal DiasporumUserPrincipal p,
+            @PathVariable UUID id) {
+        boostPacks.delete(p.userId(), id);
         return ResponseEntity.noContent().build();
     }
 }

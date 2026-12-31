@@ -11,11 +11,12 @@ import java.util.UUID;
  * country-aware rails as the Premium subscription checkout. The caller's billing country is
  * the current country on their profile; the providers offered are the ones enabled for that
  * country that support one-time payments in the purchase currency (hosted checkout such as
- * ArifPay, or a manual bank transfer verified by a platform admin). App-store providers are
- * never offered here.
+ * ArifPay, or a manual transfer). On an app platform where the country does not use its own
+ * methods, the app store is offered instead: it sells products, so the purchase names a
+ * {@code storeProductId} and the amount is what it is worth to the buyer, not the store price.
  *
- * <p>Payments are settled only by the server: the provider's API (hosted checkout), or an
- * admin verifying a manual-transfer proof. When a purchase settles, billing publishes
+ * <p>Payments are settled only by the server: the provider's API (hosted checkout, RevenueCat),
+ * or a manual transfer found by the automatic check or verified by an admin. When a purchase settles, billing publishes
  * {@link OneTimePurchasePaidEvent} synchronously inside the settling transaction, exactly once
  * per order, so the owning module can fulfil it atomically with the payment.
  *
@@ -32,8 +33,10 @@ public interface BillingPurchasesApi {
      * Payment options for a one-time purchase in {@code currencyCode} in the caller's billing
      * country. Empty when the country has no billing, the currency is not supported there, or
      * no enabled provider can take a one-time payment in it. Never throws for configuration.
+     * {@code platform} is IOS, ANDROID or WEB as the client reports it; null offers every
+     * method except the app store.
      */
-    List<PaymentOption> oneTimePaymentOptions(UUID userId, String currencyCode);
+    List<PaymentOption> oneTimePaymentOptions(UUID userId, String currencyCode, String platform);
 
     /**
      * Creates (or, for a replayed idempotency key, re-hands) the order and payment and starts
@@ -45,17 +48,19 @@ public interface BillingPurchasesApi {
     /** The caller's one-time purchases for a purpose, newest first. */
     List<PurchaseView> oneTimePurchases(UUID userId, String purpose, int limit);
 
+    /** {@code store}: an app-store purchase of a product instead of a payment of an amount. */
     record PaymentOption(String providerKey, String displayName, List<String> methods,
-            boolean requiresManualVerification) {
+            boolean requiresManualVerification, boolean store) {
     }
 
     /**
      * {@code amount} is in major units with at most two decimals (the billing schema's
      * precision); {@code description} is shown on the provider's checkout page.
+     * {@code storeProductId} is given for, and only for, an app-store purchase.
      */
     record PurchaseCommand(UUID userId, String purpose, UUID referenceId, BigDecimal amount,
             String currencyCode, String description, String providerKey, String method,
-            String payerPhone, String idempotencyKey) {
+            String payerPhone, String idempotencyKey, String platform, String storeProductId) {
     }
 
     /**
@@ -79,7 +84,7 @@ public interface BillingPurchasesApi {
 
     /**
      * A one-time purchase was paid. Published inside the settling transaction (provider
-     * confirmation, reconcile job or admin proof verification), once per order: a listener
+     * confirmation, reconcile job or proof verification), once per order: a listener
      * that fails rolls the settlement back, so the payment is never recorded as settled
      * without its fulfilment.
      */

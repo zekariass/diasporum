@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AdminOnly } from "@/components/console/admin-only";
 import { ApiProblem, EmptyState, PageHeader, SkeletonRows } from "@/components/console/ui";
+import { BoostPackManager } from "@/components/console/boost-pack-manager";
 import { RateCardManager } from "@/components/console/rate-card-manager";
-import { getRateCards } from "@/lib/ads/api";
+import { getBoostPacks, getRateCards } from "@/lib/ads/api";
 import { adminLoad } from "@/lib/console/access";
 import { listActiveCountries } from "@/lib/taxonomy/api";
 
@@ -29,12 +30,18 @@ export default function AdPricingPage() {
 
 async function Rates() {
   const result = await adminLoad(async () => {
-    const [cards, countries] = await Promise.all([getRateCards(), listActiveCountries()]);
-    return { cards, countries };
+    const [cards, countries, packs] = await Promise.all([getRateCards(), listActiveCountries(), getBoostPacks()]);
+    return { cards, countries, packs };
   });
   if (!result.ok) return <ApiProblem error={result.error} />;
   if (result.data.countries.length === 0) {
     return <EmptyState title="No active countries" body="Activate countries in taxonomy before configuring ad rates." />;
   }
-  return <RateCardManager cards={result.data.cards} countries={result.data.countries} />;
+  const { cards, countries, packs } = result.data;
+  return (
+    <>
+      <RateCardManager cards={cards} countries={countries} />
+      <BoostPackManager packs={packs} cards={cards} />
+    </>
+  );
 }

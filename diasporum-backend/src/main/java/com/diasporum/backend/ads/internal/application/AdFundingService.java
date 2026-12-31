@@ -3,6 +3,7 @@ package com.diasporum.backend.ads.internal.application;
 import static com.diasporum.backend.ads.internal.application.AdAccess.bad;
 import static com.diasporum.backend.ads.internal.application.AdAccess.conflict;
 
+import com.diasporum.backend.ads.internal.domain.AdModels.BoostPackView;
 import com.diasporum.backend.ads.internal.domain.AdModels.CampaignRow;
 import com.diasporum.backend.ads.internal.domain.AdModels.DepositCheckoutView;
 import com.diasporum.backend.ads.internal.domain.AdModels.DepositRequest;
@@ -28,8 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Advertiser self-serve funding ("Add funds"). The advertiser picks an amount and one of the
- * payment methods the Premium checkout offers in their billing country; billing runs the
- * payment (hosted checkout or manual transfer verified by an admin) and, once the server has
+ * payment methods the Premium checkout offers in their billing country, or a pack of views from
+ * the app store; billing runs the payment (hosted checkout, manual transfer or store purchase) and, once the server has
  * confirmed it, publishes {@link OneTimePurchasePaidEvent}. {@link #onPaid} turns that into a
  * DEPOSIT on the campaign's append-only ledger in the same transaction, keyed by the billing
  * order so it lands exactly once, and activates the campaign when it is now funded.
@@ -44,29 +45,43 @@ public class AdFundingService {
 
     /** Campaigns that may receive funds: approved and not finished. */
     static final Set<String> FUNDABLE = Set.of("PENDING_PAYMENT", "ACTIVE", "PAUSED", "BUDGET_EXHAUSTED");
-    /** Shown on the provider's checkout page and the bank-transfer instructions. */
+    /** Shown on the provider's checkout page and the manual transfer instructions. */
     static final String DESCRIPTION = "Diasporum ad budget";
 
     private final AdsRepository repository;
     private final AdAccess access;
     private final BillingPurchasesApi purchases;
+    private final AdBoostPackService boostPacks;
 
-    public AdFundingService(AdsRepository repository, AdAccess access, BillingPurchasesApi purchases) {
+    public AdFundingService(AdsRepository repository, AdAccess access, BillingPurchasesApi purchases,
+            AdBoostPackService boostPacks) {
         this.repository = repository;
         this.access = access;
         this.purchases = purchases;
+        this.boostPacks = boostPacks;
     }
 
     /** What the caller can pay for this campaign now, and with which methods. */
     @Transactional(readOnly = true)
     public FundingView funding(UUID actor, UUID campaignId) {
+        return funding(actor, campaignId, null);
+    }
+
+    /** {@code platform}: IOS, ANDROID or WEB as the client reports it. */
+    @Transactional(readOnly = true)
+    public FundingView funding(UUID actor, UUID campaignId, String platform) {
         CampaignRow row = access.requireOwnCampaign(actor, campaignId, false);
         long funded = repository.credits(campaignId);
         long due = amountDue(row, funded);
         String reason = notFundableReason(row, due);
         List<FundingMethodView> methods = List.of();
+        List<BoostPackView> packs = List.of();
+        String payWith = null;
         if (reason == null) {
-            methods = purchases.oneTimePaymentOptions(actor, row.currencyCode()).stream()
+            var pay = boostPacks.payWith(actor, row.currencyCode(), platform);
+            packs = pay.packs().stream().filter(p -> fits(row, p, due)).toList();
+            payWith = AdBoostPackService.STORE.equals(pay.route()) && packs.isEmpty() ? null : pay.route();
+            methods = payWith == null ? List.of() : pay.options().stream()
                     .map(o -> new FundingMethodView(o.providerKey(), o.displayName(), o.methods(),
                             o.requiresManualVerification()))
                     .toList();
@@ -74,12 +89,23 @@ public class AdFundingService {
         }
         long min = "FLAT".equals(row.chargeModel()) ? due : Math.min(due, 1);
         return new FundingView(campaignId, row.status(), row.chargeModel(), row.currencyCode(), funded, due, min,
-                due, reason == null, reason, methods);
+                due, reason == null, reason, methods, payWith, packs);
+    }
+
+    /** Packs are views at the campaign's CPM, and never more than its budget still needs. */
+    private static boolean fits(CampaignRow row, BoostPackView pack, long due) {
+        return "CPM".equals(row.chargeModel()) && row.bidAmountMinor() != null
+                && AdBoostPackService.worthMinor(pack, row.bidAmountMinor()) <= due;
     }
 
     /** Starts a deposit: creates the billing order and hands back what the app must do next. */
     @Transactional
     public DepositCheckoutView startDeposit(UUID actor, UUID campaignId, DepositRequest request) {
+        return startDeposit(actor, campaignId, request, null);
+    }
+
+    @Transactional
+    public DepositCheckoutView startDeposit(UUID actor, UUID campaignId, DepositRequest request, String platform) {
         if (request == null) throw bad("AD_DEPOSIT_AMOUNT_INVALID");
         String key = request.idempotencyKey() == null ? null : request.idempotencyKey().trim();
         if (key == null || key.isEmpty() || key.length() > 120) throw bad("IDEMPOTENCY_KEY_REQUIRED");
@@ -89,14 +115,17 @@ public class AdFundingService {
         long due = amountDue(row, repository.credits(campaignId));
         String reason = notFundableReason(row, due);
         if (reason != null) throw conflict(reason);
-        long amount = request.amountMinor() == null ? 0 : request.amountMinor();
+        BoostPackView pack = request.packId() == null ? null : boostPacks.require(request.packId());
+        if (pack != null && !fits(row, pack, due)) throw bad("AD_DEPOSIT_AMOUNT_INVALID");
+        long amount = pack != null ? AdBoostPackService.worthMinor(pack, row.bidAmountMinor())
+                : request.amountMinor() == null ? 0 : request.amountMinor();
         boolean flat = "FLAT".equals(row.chargeModel());
         if (amount <= 0 || amount > due || (flat && amount != due)) throw bad("AD_DEPOSIT_AMOUNT_INVALID");
         BigDecimal major = toMajor(amount, row.currencyCode());
         var checkout = purchases.startOneTimePurchase(new BillingPurchasesApi.PurchaseCommand(actor,
                 BillingPurchasesApi.PURPOSE_AD_DEPOSIT, campaignId, major, row.currencyCode(), DESCRIPTION,
                 request.providerKey(), request.method(), request.payerPhone(),
-                "ad-deposit:" + campaignId + ":" + key));
+                "ad-deposit:" + campaignId + ":" + key, platform, pack == null ? null : pack.storeProductId()));
         access.audit(actor, "AD_CAMPAIGN_DEPOSIT_STARTED", campaignId, Map.of("amountMinor", amount,
                 "currency", row.currencyCode(), "providerKey", checkout.providerKey(),
                 "billingOrderId", checkout.orderId()));
@@ -146,6 +175,8 @@ public class AdFundingService {
         }
         access.audit(event.userId(), "AD_CAMPAIGN_DEPOSIT_PAID", row.id(), Map.of("amountMinor", amount,
                 "currency", row.currencyCode(), "billingOrderId", event.orderId()));
+        // A slow payment must not eat the days of a boost that has not started.
+        repository.restartUnseenBoost(row.id());
         CampaignRow fresh = repository.campaign(row.id(), false).orElseThrow();
         if (Set.of("PENDING_PAYMENT", "BUDGET_EXHAUSTED").contains(fresh.status()) && access.funded(fresh)
                 && fresh.endsAt().isAfter(Instant.now())) {

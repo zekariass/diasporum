@@ -29,11 +29,30 @@ export function formatMajor(amount: number | null | undefined, currencyCode: str
   }
 }
 
+/** What the automatic check found, for the admin deciding on the transfer. */
+export function checkSummary(status: string | null, detail: string | null): { tone: "neutral" | "success" | "warning" | "danger"; text: string } {
+  switch (status) {
+    case "VERIFIED":
+      return { tone: "success", text: "Matches the bank's receipt" };
+    case "NOT_FOUND":
+      return { tone: "warning", text: detail ?? "The bank has no receipt with this reference." };
+    case "MISMATCH":
+    case "REFERENCE_USED":
+      return { tone: "danger", text: detail ?? "The receipt doesn't match this payment." };
+    case "UNCLEAR":
+    case "UNAVAILABLE":
+      return { tone: "warning", text: detail ?? "The check gave no clear answer." };
+    default:
+      return { tone: "neutral", text: "Not checked automatically" };
+  }
+}
+
 const MESSAGES: Record<string, string> = {
   BILLING_PROOF_NOT_FOUND: "That proof no longer exists. Reload the queue.",
   BILLING_PROOF_NOT_PENDING: "Someone already reviewed this proof. Reload the queue.",
   BILLING_PROOF_REJECTION_REASON_REQUIRED: "Give the member a reason for the rejection.",
   BILLING_PAYMENT_NOT_FOUND: "The payment behind this proof no longer exists.",
+  BILLING_PROOF_REFERENCE_USED: "This receipt already paid for something else. Reject the proof and ask for a new transfer.",
   BILLING_PAYMENT_NOT_PENDING: "This payment is no longer waiting for verification.",
   PLATFORM_ADMIN_REQUIRED: "Your account no longer has platform-admin access.",
 };

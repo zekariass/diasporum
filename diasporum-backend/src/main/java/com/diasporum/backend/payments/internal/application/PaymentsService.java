@@ -100,6 +100,21 @@ public class PaymentsService implements PaymentsApi {
                 String.class, providerKey.trim().toUpperCase()).stream().findFirst();
     }
 
+    @Override
+    @Transactional
+    public void setProviderAccounts(UUID actor, String providerKey, String countryIso2, String accountsJson) {
+        int updated = jdbc.update("UPDATE payment_providers SET config=COALESCE(config,'{}'::jsonb)||"
+                + "jsonb_build_object('accounts',CASE WHEN jsonb_typeof(config->'accounts')='object'"
+                + " THEN config->'accounts' ELSE '{}'::jsonb END||jsonb_build_object(?::text,?::jsonb)),"
+                + "updated_at=now() WHERE provider_key=?", countryIso2, accountsJson, providerKey);
+        if (updated == 0) {
+            throw error(HttpStatus.NOT_FOUND, "PAYMENT_PROVIDER_NOT_FOUND");
+        }
+        jdbc.update("INSERT INTO audit_logs(actor_user_id,actor_type,action_key,target_type,metadata)"
+                + " VALUES(?,'ADMIN','PAYMENTS_RECEIVING_ACCOUNTS_UPDATED','PAYMENT_PROVIDER',"
+                + "jsonb_build_object('providerKey',?::text,'country',?::text))", actor, providerKey, countryIso2);
+    }
+
     // ------------------------------------------------------------------ collection
 
     @Override

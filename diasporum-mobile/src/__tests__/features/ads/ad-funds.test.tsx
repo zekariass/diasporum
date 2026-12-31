@@ -15,13 +15,11 @@ import DepositTransferScreen from "@/features/ads/screens/deposit-transfer-scree
 import { createAdvertiserApi } from "@/features/ads/services/advertiser-api";
 import type { CampaignView, DepositCheckoutView, DepositView, FundingView } from "@/features/ads/types/advertiser-types";
 import {
-  adFundingPlatforms,
   checkAmount,
   depositAction,
   depositNextStep,
   friendlyFundingMessage,
   fundableCampaigns,
-  inAppFundingEnabled,
   openDeposits,
   pollDepositPayment,
 } from "@/features/ads/utils/ad-funding";
@@ -42,6 +40,8 @@ jest.mock("expo-image-picker", () => ({
   requestMediaLibraryPermissionsAsync: jest.fn(async () => ({ granted: false })),
   launchImageLibraryAsync: jest.fn(),
 }));
+const mockStore = { products: {} as Record<string, unknown>, loading: false, purchase: jest.fn() };
+jest.mock("@/features/billing/hooks/use-store-products", () => ({ useStoreProducts: () => mockStore }));
 jest.mock("@/shared/services/media-upload", () => ({ uploadMedia: jest.fn() }));
 jest.mock("expo-router", () => {
   const { useEffect } = jest.requireActual("react");
@@ -83,9 +83,11 @@ function funding(over: Partial<FundingView> = {}): FundingView {
     fundable: true,
     reason: null,
     methods: [
-      { providerKey: "BANK_TRANSFER", displayName: "Bank transfer", methods: ["BANK_TRANSFER"], requiresManualVerification: true },
+      { providerKey: "BANK_TRANSFER", displayName: "Manual transfer", methods: ["BANK_TRANSFER"], requiresManualVerification: true },
       { providerKey: "ARIFPAY", displayName: "ArifPay", methods: ["CARD"], requiresManualVerification: false },
     ],
+    payWith: "LOCAL",
+    packs: [],
     ...over,
   };
 }
@@ -140,21 +142,11 @@ function campaign(over: Partial<CampaignView> = {}): CampaignView {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  process.env.EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS = "ios,android";
+  mockStore.products = {};
   mockParams = {};
 });
 
 describe("funding helpers", () => {
-  it("gates in-app funding per platform", () => {
-    expect(adFundingPlatforms()).toEqual(["ios", "android"]);
-    delete process.env.EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS;
-    expect(adFundingPlatforms()).toEqual([]);
-    expect(adFundingPlatforms(" Android ,")).toEqual(["android"]);
-    expect(adFundingPlatforms("")).toEqual([]);
-    expect(inAppFundingEnabled("ios", ["android"])).toBe(false);
-    expect(inAppFundingEnabled("android", ["android"])).toBe(true);
-  });
-
   it("offers only campaigns the backend can fund", () => {
     const ids = fundableCampaigns([
       campaign({ id: "a", status: "DRAFT" }),
@@ -187,7 +179,7 @@ describe("funding helpers", () => {
     expect(depositAction(deposit({ requiresManualVerification: false }))).toBe("confirm");
     expect(depositAction(deposit({ status: "PROOF_REJECTED" }))).toBe("proof");
     expect(depositAction(deposit({ status: "AWAITING_VERIFICATION" }))).toBeNull();
-    expect(openDeposits([deposit({ status: "PAID" }), deposit({ depositId: "o2" }), deposit({ status: "FAILED" })]).map((d) => d.depositId)).toEqual(["o2"]);
+    expect(openDeposits([deposit({ status: "PAID" }), deposit({ depositId: "o2" }), deposit({ status: "FAILED" }), deposit({ depositId: "o3", providerKey: "REVENUECAT" })]).map((d) => d.depositId)).toEqual(["o2"]);
   });
 
   it("maps funding error codes to friendly copy", () => {
@@ -236,17 +228,11 @@ describe("advertiser funding api", () => {
     expect(client.get).toHaveBeenLastCalledWith("/api/v1/ads/deposits", AUTH);
     await api.confirmDepositPayment("p1");
     expect(client.post).toHaveBeenLastCalledWith("/api/v1/me/billing/payments/p1/confirm", {}, AUTH);
-    await api.submitDepositProof("p1", { proofReference: " REF ", notes: "" });
-    expect(client.post).toHaveBeenLastCalledWith(
-      "/api/v1/me/billing/payments/p1/proofs",
-      { proofReference: "REF", mediaObjectId: undefined, notes: undefined },
-      AUTH,
-    );
   });
 });
 
 describe("AddFundsScreen", () => {
-  it("starts a bank transfer deposit and opens the transfer form", async () => {
+  it("starts a manual transfer and opens the transfer form", async () => {
     mockParams = { campaignId: "c1" };
     mockApiClient.get.mockResolvedValue(funding());
     mockApiClient.post.mockResolvedValue(checkout());
@@ -295,13 +281,6 @@ describe("AddFundsScreen", () => {
     );
   });
 
-  it("asks for no payment where the app may not take it", async () => {
-    delete process.env.EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS;
-    await mount(<AddFundsScreen />);
-    expect(await screen.findByText(/isn't available in this version of the app/)).toBeTruthy();
-    expect(mockApiClient.get).not.toHaveBeenCalled();
-  });
-
   it("explains why a campaign cannot be funded", async () => {
     mockParams = { campaignId: "c1" };
     mockApiClient.get.mockResolvedValue(funding({ fundable: false, reason: "AD_NO_PAYMENT_METHOD", methods: [] }));
@@ -327,27 +306,97 @@ describe("AddFundsScreen", () => {
   });
 });
 
+describe("AddFundsScreen with the app store", () => {
+  const packs = [
+    { id: "small", views: 1000, days: 3, storeProductId: "boost_1k" },
+    { id: "big", views: 5000, days: 7, storeProductId: "boost_5k" },
+    { id: "unsold", views: 9000, days: 7, storeProductId: "boost_9k" },
+  ];
+  const storeFunding = () =>
+    funding({
+      payWith: "STORE",
+      packs,
+      methods: [{ providerKey: "REVENUECAT", displayName: "RevenueCat", methods: ["IN_APP"], requiresManualVerification: false }],
+    } as never);
+
+  beforeEach(() => {
+    mockParams = { campaignId: "c1" };
+    mockApiClient.get.mockImplementation(() => Promise.resolve(storeFunding()));
+    mockStore.products = {
+      boost_1k: { identifier: "boost_1k", priceString: "£4.99" },
+      boost_5k: { identifier: "boost_5k", priceString: "£19.99" },
+    };
+  });
+
+  it("sells the packs the store has, at the store's price, and waits for the server", async () => {
+    mockStore.purchase.mockResolvedValue(true);
+    mockApiClient.post.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith("/confirm") ? { paymentId: "p1", status: "SUCCEEDED" } : checkout({ providerKey: "REVENUECAT" })),
+    );
+    await mount(<AddFundsScreen />);
+
+    expect(await screen.findByText("Buy for £19.99")).toBeTruthy();
+    expect(screen.queryByText("9,000 views")).toBeNull();
+    expect(screen.queryByLabelText("Amount (GBP)")).toBeNull();
+    await fireEvent.press(screen.getByText("1,000 views"));
+    await fireEvent.press(screen.getByLabelText("Buy for £4.99"));
+
+    expect(await screen.findByText("Funds added")).toBeTruthy();
+    expect(mockApiClient.post).toHaveBeenCalledWith(
+      "/api/v1/ads/campaigns/c1/deposits",
+      expect.objectContaining({ packId: "small", providerKey: "REVENUECAT", idempotencyKey: "attempt-1" }),
+      AUTH,
+    );
+    expect(mockStore.purchase).toHaveBeenCalledWith(mockStore.products.boost_1k);
+  });
+
+  it("goes back to the packs when the store sheet is closed", async () => {
+    mockStore.purchase.mockResolvedValue(false);
+    mockApiClient.post.mockResolvedValue(checkout({ providerKey: "REVENUECAT" }));
+    await mount(<AddFundsScreen />);
+    await fireEvent.press(await screen.findByLabelText("Buy for £19.99"));
+    await waitFor(() => expect(mockStore.purchase).toHaveBeenCalled());
+    expect(await screen.findByLabelText("Buy for £19.99")).toBeTruthy();
+    expect(mockApiClient.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("never says a bought pack failed when only the check did", async () => {
+    mockStore.purchase.mockResolvedValue(true);
+    mockApiClient.post.mockImplementation((url: string) =>
+      url.endsWith("/confirm") ? Promise.reject(new Error("offline")) : Promise.resolve(checkout({ providerKey: "REVENUECAT" })),
+    );
+    await mount(<AddFundsScreen />);
+    await fireEvent.press(await screen.findByLabelText("Buy for £19.99"));
+    expect(await screen.findByText("Payment processing")).toBeTruthy();
+  });
+
+  it("says so when the store has nothing to sell", async () => {
+    mockStore.products = {};
+    await mount(<AddFundsScreen />);
+    expect(await screen.findByText(/App Store can't be reached right now/)).toBeTruthy();
+  });
+});
+
 describe("DepositTransferScreen", () => {
-  it("shows the transfer details and submits a proof", async () => {
-    mockParams = { paymentId: "p1", result: JSON.stringify(checkout()) };
-    mockApiClient.post.mockResolvedValue({ id: "pf1", status: "PENDING" });
+  it("settles a transfer the bank confirms", async () => {
+    mockParams = { paymentId: "p1" };
+    mockApiClient.get.mockResolvedValue({
+      paymentId: "p1",
+      status: "PENDING",
+      amount: 500,
+      currencyCode: "ETB",
+      paymentReference: "DSP-ABC",
+      accounts: [{ bank: "TELEBIRR", bankName: "telebirr", accountName: "Diasporum", accountNumber: "0911000000" }],
+      proof: null,
+    });
+    mockApiClient.post.mockResolvedValue({ id: "pf1", status: "VERIFIED", check: "VERIFIED" });
     await mount(<DepositTransferScreen />);
 
-    expect(screen.getByText("Transfer to account 123")).toBeTruthy();
-    expect(screen.getByText("DSP-ABC")).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("Submit for verification"));
-    expect(await screen.findByText("Enter your transfer reference or attach a receipt photo.")).toBeTruthy();
-
-    await fireEvent.changeText(screen.getByLabelText("Transfer reference"), "TX-1");
-    await fireEvent.press(screen.getByLabelText("Submit for verification"));
-    await waitFor(() =>
-      expect(mockApiClient.post).toHaveBeenCalledWith(
-        "/api/v1/me/billing/payments/p1/proofs",
-        { proofReference: "TX-1", mediaObjectId: undefined, notes: undefined },
-        AUTH,
-      ),
-    );
-    expect(await screen.findAllByText("Waiting for verification")).not.toHaveLength(0);
+    await fireEvent.changeText(await screen.findByLabelText("Transaction reference"), "TX-1");
+    await fireEvent.press(screen.getByLabelText("Check my transfer"));
+    expect(await screen.findByText("The payment is confirmed and the funds are on your campaign's budget.")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Back to billing"));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/(app)/ads/billing");
   });
 });
 

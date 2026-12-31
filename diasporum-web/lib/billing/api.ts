@@ -1,6 +1,16 @@
 import "server-only";
 import { apiFetch } from "@/lib/api/server";
-import type { BusinessPlan, PaymentProofView, Plan, PriceInput, ProofStatus } from "./types";
+import type {
+  BusinessPlan,
+  CountryPaymentMethods,
+  LocalPlatform,
+  PaymentMethodsView,
+  PaymentProofView,
+  Plan,
+  PriceInput,
+  ProofStatus,
+  TransferAccount,
+} from "./types";
 
 const ROOT = "/admin/billing";
 
@@ -48,7 +58,7 @@ export function setBusinessPlan(
   });
 }
 
-/** `BillingCountryAdminController` — manual bank-transfer proofs (Premium and ad deposits). */
+/** `BillingCountryAdminController` — manual transfer proofs (Premium and ad deposits). */
 export function getPaymentProofs(status: ProofStatus): Promise<PaymentProofView[]> {
   return apiFetch<PaymentProofView[]>("/admin/billing/payment-proofs", { query: { status, limit: 100 } });
 }
@@ -68,5 +78,32 @@ export function rejectPaymentProof(proofId: string, reason: string): Promise<Pay
   return apiFetch<PaymentProofView>(`/admin/billing/payment-proofs/${encodeURIComponent(proofId)}/reject`, {
     method: "POST",
     body: { reason },
+  });
+}
+
+/** `PaymentMethodsAdminController` — which methods each country and platform uses, and the accounts. */
+export function getPaymentMethods(): Promise<PaymentMethodsView> {
+  return apiFetch<PaymentMethodsView>(`${ROOT}/payment-methods`);
+}
+
+export function setLocalPlatforms(countryId: string, platforms: LocalPlatform[]): Promise<CountryPaymentMethods> {
+  return apiFetch<CountryPaymentMethods>(`${ROOT}/payment-methods/${encodeURIComponent(countryId)}/platforms`, {
+    method: "PUT",
+    body: { platforms },
+  });
+}
+
+export function setTransferAccounts(countryId: string, accounts: TransferAccount[]): Promise<CountryPaymentMethods> {
+  return apiFetch<CountryPaymentMethods>(`${ROOT}/payment-methods/${encodeURIComponent(countryId)}/accounts`, {
+    method: "PUT",
+    body: { accounts },
+  });
+}
+
+/** Switches a payment provider on or off everywhere it is used. */
+export function setProviderActive(providerKey: string, active: boolean): Promise<unknown> {
+  return apiFetch<unknown>(`/admin/payments/providers/${encodeURIComponent(providerKey)}`, {
+    method: "PUT",
+    body: { active },
   });
 }

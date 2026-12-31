@@ -43,7 +43,7 @@ export const CONSOLE_SECTIONS: ConsoleSection[] = [
     icon: "ads",
     ready: true,
     api: "/admin/ads/rate-cards",
-    description: "Platform rate cards per country and charge model. Advertisers never set prices — these rates do.",
+    description: "Platform rate cards per country and charge model, and the boost packs sold through the app stores.",
   },
   {
     segment: "billing",
@@ -51,7 +51,7 @@ export const CONSOLE_SECTIONS: ConsoleSection[] = [
     icon: "billing",
     ready: true,
     api: "/admin/billing",
-    description: "What each plan includes, its limits and prices, and which plan a business is on.",
+    description: "What each plan includes, its limits and prices, which plan a business is on, and how members pay in each country.",
   },
   {
     segment: "moderation",

@@ -17,9 +17,9 @@ import { Purchases, useRevenueCat } from "@/core/revenuecat/revenuecat-provider"
 import { appAlert } from "@/shared/components/alert-host";
 import type { BillingOption, StoreRestoreResult } from "../types/billing-types";
 import { billingErrorCode, friendlyBillingMessage } from "../utils/billing-errors";
+import { STORE_PROVIDER_KEY } from "../utils/store";
 import { useBillingApi } from "./use-billing-api";
 
-export const STORE_PROVIDER_KEY = "REVENUECAT";
 const PREMIUM_ENTITLEMENT = "premium";
 
 export interface UseRestorePurchasesOptions {

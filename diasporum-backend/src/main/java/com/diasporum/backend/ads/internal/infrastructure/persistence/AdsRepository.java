@@ -397,6 +397,17 @@ public class AdsRepository {
                 campaignId);
     }
 
+    public void markBoost(UUID campaignId) {
+        jdbc.update("UPDATE ad_campaigns SET is_boost=true WHERE id=?", campaignId);
+    }
+
+    /** A boost promises days of running, so waiting for review or payment does not use them up. */
+    public void restartUnseenBoost(UUID campaignId) {
+        jdbc.update("UPDATE ad_campaigns SET starts_at=now(),ends_at=now()+(ends_at-starts_at) WHERE id=?"
+                + " AND is_boost AND total_impressions=0 AND status IN ('PENDING_REVIEW','PENDING_PAYMENT')",
+                campaignId);
+    }
+
     public void lockBoosts(UUID postId) {
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended('ad-boost:'||?::text,0))", rs -> {
         }, postId);

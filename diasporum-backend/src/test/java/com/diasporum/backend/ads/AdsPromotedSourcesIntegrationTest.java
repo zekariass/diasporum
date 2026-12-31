@@ -340,7 +340,7 @@ class AdsPromotedSourcesIntegrationTest {
     @Test
     void paidBoostIsAimedByAudienceAndWaitsForPayment() {
         UUID post = feedPost(advertiser, "COMMUNITY", etGb);
-        assertTrue(boosts.options(advertiser, post).paidAvailable());
+        assertFalse(boosts.options(advertiser, post).paidAvailable(), "no payment method is set up here");
         assertEquals("AD_BUDGET_REQUIRED",
                 code(() -> boosts.boost(advertiser, new BoostInput(post, "COUNTRY", false, null, 7))));
         assertEquals("AD_SCHEDULE_INVALID",
@@ -354,7 +354,6 @@ class AdsPromotedSourcesIntegrationTest {
         assertEquals("PENDING_PAYMENT", review.approve(admin, campaign.id()).status());
         review.deposit(admin, campaign.id(), 1000, "BANK-REF", "dep-" + campaign.id());
         assertEquals(Set.of(post), sourceIds(serve(viewerNgGb, ngGb)));
-        assertFalse(boosts.options(viewerEtGb, feedPost(viewerEtGb, "COMMUNITY", etGb)).paidAvailable());
     }
 
     @Test

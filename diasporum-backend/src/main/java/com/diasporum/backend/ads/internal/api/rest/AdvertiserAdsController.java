@@ -19,6 +19,7 @@ import com.diasporum.backend.ads.internal.domain.AdModels.LedgerEntryView;
 import com.diasporum.backend.ads.internal.domain.AdModels.MetricRow;
 import com.diasporum.backend.ads.internal.domain.AdModels.PlacementView;
 import com.diasporum.backend.ads.internal.domain.AdModels.PricingOfferView;
+import com.diasporum.backend.platform.ClientPlatform;
 import com.diasporum.backend.security.DiasporumUserPrincipal;
 import java.time.LocalDate;
 import java.util.List;
@@ -34,6 +35,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -58,8 +60,9 @@ public class AdvertiserAdsController {
     /** Audiences, price and the free allowance for boosting one of the caller's posts. */
     @GetMapping("/boosts/options")
     public BoostOptions boostOptions(@AuthenticationPrincipal DiasporumUserPrincipal p,
-            @RequestParam UUID postId) {
-        return boosts.options(p.userId(), postId);
+            @RequestParam UUID postId,
+            @RequestHeader(name = ClientPlatform.HEADER, required = false) String platform) {
+        return boosts.options(p.userId(), postId, platform);
     }
 
     @PostMapping("/boosts")
@@ -154,20 +157,23 @@ public class AdvertiserAdsController {
 
     /** What the caller can pay for the campaign in the app now, and with which methods. */
     @GetMapping("/campaigns/{id}/funding")
-    public FundingView funding(@AuthenticationPrincipal DiasporumUserPrincipal p, @PathVariable UUID id) {
-        return funding.funding(p.userId(), id);
+    public FundingView funding(@AuthenticationPrincipal DiasporumUserPrincipal p, @PathVariable UUID id,
+            @RequestHeader(name = ClientPlatform.HEADER, required = false) String platform) {
+        return funding.funding(p.userId(), id, platform);
     }
 
     /**
      * Starts an in-app deposit ("Add funds"). The deposit reaches the ledger only once the
      * payment is confirmed server-side: through {@code POST /me/billing/payments/{paymentId}/confirm}
-     * after a hosted checkout, or an admin verifying the transfer proof sent to
+     * after a hosted checkout or store purchase, or the transfer reference sent to
      * {@code POST /me/billing/payments/{paymentId}/proofs}.
      */
     @PostMapping("/campaigns/{id}/deposits")
     public ResponseEntity<DepositCheckoutView> deposit(@AuthenticationPrincipal DiasporumUserPrincipal p,
-            @PathVariable UUID id, @RequestBody DepositRequest body) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(funding.startDeposit(p.userId(), id, body));
+            @PathVariable UUID id, @RequestBody DepositRequest body,
+            @RequestHeader(name = ClientPlatform.HEADER, required = false) String platform) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(funding.startDeposit(p.userId(), id, body, platform));
     }
 
     /** The caller's in-app deposits and their payment state. */

@@ -55,6 +55,8 @@ const BILLING_ERROR_MESSAGES: Record<string, string> = {
     "Add a transfer reference or a receipt photo.",
   BILLING_PROOF_ALREADY_SUBMITTED:
     "You've already submitted proof for this payment. We're verifying it.",
+  BILLING_PROOF_LIMIT_REACHED:
+    "You've tried too many references for this payment. Our team is checking it.",
   MEDIA_NOT_FOUND:
     "We couldn't find the receipt you uploaded. Please try again.",
   MEDIA_NOT_USABLE_AS_RECEIPT: "That file can't be used as a receipt.",

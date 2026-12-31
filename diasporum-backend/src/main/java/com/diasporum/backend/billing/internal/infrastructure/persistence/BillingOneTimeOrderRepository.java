@@ -42,28 +42,41 @@ public class BillingOneTimeOrderRepository {
 
     /** What settlement needs to know about an order: what it buys and for whom. */
     public record PurposeOrder(UUID id, UUID userId, String status, String purpose,
-            UUID referenceId, BigDecimal totalAmount, String currencyCode, String providerKey) {
+            UUID referenceId, BigDecimal totalAmount, String currencyCode, String providerKey,
+            String storeProductId) {
     }
 
     public UUID insertOrder(UUID userId, UUID countryId, String currencyCode, BigDecimal amount,
             String providerKey, String purpose, UUID referenceId, String description,
-            String idempotencyKey) {
+            String idempotencyKey, String storeProductId) {
         return jdbc.queryForObject("INSERT INTO billing_orders(user_id,country_id,status,"
                         + "currency_code,subtotal_amount,total_amount,provider_key,purpose,"
-                        + "purpose_reference_id,description,idempotency_key)"
-                        + " VALUES(?,?,'PENDING',?,?,?,?,?,?,?,?) RETURNING id", UUID.class,
+                        + "purpose_reference_id,description,idempotency_key,store_product_id)"
+                        + " VALUES(?,?,'PENDING',?,?,?,?,?,?,?,?,?) RETURNING id", UUID.class,
                 userId, countryId, currencyCode, amount, amount, providerKey, purpose, referenceId,
-                description, idempotencyKey);
+                description, idempotencyKey, storeProductId);
+    }
+
+    /** The unpaid store purchase of the same thing: a member who cancelled in the store resumes it. */
+    public Optional<UUID> openStoreOrder(UUID userId, String purpose, UUID referenceId,
+            String storeProductId, BigDecimal amount, String currencyCode) {
+        return jdbc.query("SELECT o.id FROM billing_orders o JOIN billing_payments p ON p.order_id=o.id"
+                        + " WHERE o.user_id=? AND o.purpose=? AND o.purpose_reference_id=?"
+                        + " AND o.store_product_id=? AND o.total_amount=? AND o.currency_code=?"
+                        + " AND o.status='PENDING' AND p.status='PENDING' ORDER BY o.created_at DESC LIMIT 1",
+                (rs, i) -> rs.getObject("id", UUID.class), userId, purpose, referenceId,
+                storeProductId, amount, currencyCode).stream().findFirst();
     }
 
     public Optional<PurposeOrder> order(UUID orderId) {
         return jdbc.query("SELECT id,user_id,status,purpose,purpose_reference_id,total_amount,"
-                        + "currency_code,provider_key FROM billing_orders WHERE id=?",
+                        + "currency_code,provider_key,store_product_id FROM billing_orders WHERE id=?",
                 (rs, i) -> new PurposeOrder(rs.getObject("id", UUID.class),
                         rs.getObject("user_id", UUID.class), rs.getString("status"),
                         rs.getString("purpose"), rs.getObject("purpose_reference_id", UUID.class),
                         rs.getBigDecimal("total_amount"), rs.getString("currency_code").trim(),
-                        rs.getString("provider_key")), orderId).stream().findFirst();
+                        rs.getString("provider_key"), rs.getString("store_product_id")), orderId)
+                .stream().findFirst();
     }
 
     public List<PurchaseView> purchases(UUID userId, String purpose, int limit) {

@@ -10,7 +10,10 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -54,10 +57,16 @@ public class RevenueCatClient {
 
     public record Subscription(String productIdentifier, String purchaseDate, String expiresDate,
             String originalPurchaseDate, String store, boolean isSandbox,
-            String unsubscribeDetectedAt, String billingIssuesDetectedAt, String periodType) {}
+            String unsubscribeDetectedAt, String billingIssuesDetectedAt, String periodType,
+            String refundedAt) {}
 
+    /** A one-time purchase; {@code id} is RevenueCat's own and unique per purchase. */
+    public record OneTimeTransaction(String id, String purchaseDate, String store, boolean isSandbox) {}
+
+    /** {@code oneTimePurchases} are keyed by store product, oldest first. */
     public record Subscriber(Map<String, Entitlement> entitlements,
-            Map<String, Subscription> subscriptions) {}
+            Map<String, Subscription> subscriptions,
+            Map<String, List<OneTimeTransaction>> oneTimePurchases) {}
 
     public record SubscriberResponse(Subscriber subscriber) {}
 
@@ -128,11 +137,30 @@ public class RevenueCatClient {
                             text(v, "expires_date"), text(v, "original_purchase_date"),
                             text(v, "store"), bool(v, "is_sandbox"),
                             text(v, "unsubscribe_detected_at"),
-                            text(v, "billing_issues_detected_at"), text(v, "period_type")));
+                            text(v, "billing_issues_detected_at"), text(v, "period_type"),
+                            text(v, "refunded_at")));
                 }
             }
 
-            return Optional.of(new SubscriberResponse(new Subscriber(entitlements, subscriptions)));
+            Map<String, List<OneTimeTransaction>> oneTime = new LinkedHashMap<>();
+            JsonNode products = sub.path("non_subscriptions");
+            if (products.isObject()) {
+                for (var entry : products.properties()) {
+                    List<OneTimeTransaction> transactions = new ArrayList<>();
+                    for (JsonNode v : entry.getValue()) {
+                        if (text(v, "id") != null) {
+                            transactions.add(new OneTimeTransaction(text(v, "id"),
+                                    text(v, "purchase_date"), text(v, "store"), bool(v, "is_sandbox")));
+                        }
+                    }
+                    transactions.sort(Comparator.comparing(OneTimeTransaction::purchaseDate,
+                            Comparator.nullsLast(Comparator.naturalOrder())));
+                    oneTime.put(entry.getKey(), transactions);
+                }
+            }
+
+            return Optional.of(new SubscriberResponse(
+                    new Subscriber(entitlements, subscriptions, oneTime)));
         } catch (RuntimeException e) {
             throw new UnavailableException("unparseable body: " + e);
         }
