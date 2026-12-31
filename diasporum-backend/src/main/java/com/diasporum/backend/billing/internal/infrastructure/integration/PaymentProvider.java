@@ -70,8 +70,8 @@ public interface PaymentProvider {
 
     /**
      * {@link #retrieve} for a one-time purchase. The app stores report those per product rather
-     * than per payment, so the adapter is told what was bought and which of the store's
-     * transactions already paid for something else.
+     * than per payment, so the adapter is told what was bought, which of the store's transactions
+     * already paid for something else, and which were made in another attempt.
      */
     default java.util.Optional<PaymentConfirmation> retrieveOneTime(BillingPaymentView payment,
             OneTimePurchase purchase, Map<String, Object> providerConfig) {
@@ -79,7 +79,18 @@ public interface PaymentProvider {
     }
 
     record OneTimePurchase(java.util.UUID userId, String storeProductId,
-            java.util.function.Predicate<String> alreadyUsed) {
+            java.util.function.Predicate<String> alreadyUsed,
+            java.util.function.Predicate<java.time.Instant> madeForThisPayment) {
+    }
+
+    /**
+     * {@link #retrieve} for a subscription. An app store reports what the member holds rather than
+     * what a payment bought, so the adapter is told which store product this payment is for (null
+     * when the price names none).
+     */
+    default java.util.Optional<PaymentConfirmation> retrieveSubscription(BillingPaymentView payment,
+            String storeProductId, Map<String, Object> providerConfig) {
+        return retrieve(payment, providerConfig);
     }
 
     /** Requests a refund. Adapters that cannot refund return a rejection. */
@@ -106,7 +117,17 @@ public interface PaymentProvider {
 
     /** A normalized payment outcome. {@code status} matches billing_payments.status. */
     record PaymentConfirmation(String providerKey, String providerPaymentId, String status,
-            BigDecimal amount, String currencyCode, String failureCode, String failureMessage) {
+            BigDecimal amount, String currencyCode, String failureCode, String failureMessage,
+            StorePurchase storePurchase) {
+
+        public PaymentConfirmation(String providerKey, String providerPaymentId, String status,
+                BigDecimal amount, String currencyCode, String failureCode, String failureMessage) {
+            this(providerKey, providerPaymentId, status, amount, currencyCode, failureCode, failureMessage, null);
+        }
+    }
+
+    /** The app store's own record of a one-time purchase; either part may be unknown. */
+    record StorePurchase(String transactionId, java.time.Instant purchasedAt) {
     }
 
     /** A provider callback whose authenticity the caller already established. */

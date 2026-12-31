@@ -1,6 +1,7 @@
 package com.diasporum.backend.billing.internal.application;
 
 import com.diasporum.backend.billing.internal.domain.BillingModels.BillingPaymentView;
+import com.diasporum.backend.billing.internal.domain.BillingModels.PriceOption;
 import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProvider;
 import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProvider.PaymentConfirmation;
 import com.diasporum.backend.billing.internal.infrastructure.integration.PaymentProviderRegistry;
@@ -8,6 +9,7 @@ import com.diasporum.backend.billing.internal.infrastructure.integration.Revenue
 import com.diasporum.backend.billing.internal.infrastructure.persistence.BillingOneTimeOrderRepository;
 import com.diasporum.backend.billing.internal.infrastructure.persistence.BillingOneTimeOrderRepository.PurposeOrder;
 import com.diasporum.backend.billing.internal.infrastructure.persistence.BillingPurchaseRepository;
+import com.diasporum.backend.billing.internal.infrastructure.persistence.CountryBillingRepository;
 import com.diasporum.backend.payments.PaymentsApi;
 import java.util.Map;
 import java.util.Optional;
@@ -46,6 +48,7 @@ public class BillingPaymentConfirmationService {
 
     private final BillingPurchaseRepository purchases;
     private final BillingOneTimeOrderRepository orders;
+    private final CountryBillingRepository prices;
     /** Provider configuration is owned by the payments module (DB-A-2). */
     private final PaymentsApi payments;
     private final PaymentProviderRegistry registry;
@@ -54,10 +57,11 @@ public class BillingPaymentConfirmationService {
     private final TransactionTemplate tx;
 
     public BillingPaymentConfirmationService(BillingPurchaseRepository purchases,
-            BillingOneTimeOrderRepository orders, PaymentsApi payments, PaymentProviderRegistry registry,
+            BillingOneTimeOrderRepository orders, CountryBillingRepository prices, PaymentsApi payments, PaymentProviderRegistry registry,
             BillingOrderFulfilment fulfilment, ObjectMapper mapper, TransactionTemplate tx) {
         this.purchases = purchases;
         this.orders = orders;
+        this.prices = prices;
         this.payments = payments;
         this.registry = registry;
         this.fulfilment = fulfilment;
@@ -116,11 +120,20 @@ public class BillingPaymentConfirmationService {
         Map<String, Object> config = providerConfig(payment.providerKey());
         PurposeOrder order = payment.orderId() == null ? null : orders.order(payment.orderId()).orElse(null);
         if (order == null || "SUBSCRIPTION".equals(order.purpose())) {
-            return provider.retrieve(payment, config);
+            return provider.retrieveSubscription(payment, storeProductOf(payment), config);
         }
         return provider.retrieveOneTime(payment, new PaymentProvider.OneTimePurchase(order.userId(),
                 order.storeProductId(),
-                id -> purchases.paymentByProviderPaymentId(payment.providerKey(), id).isPresent()), config);
+                id -> purchases.paymentByProviderPaymentId(payment.providerKey(), id).isPresent(),
+                at -> orders.attemptOfStorePurchase(order.userId(), payment.providerKey(), order.storeProductId(), at)
+                        .filter(payment.id()::equals).isPresent()), config);
+    }
+
+    /** The store product the bought price names, or null. */
+    private String storeProductOf(BillingPaymentView payment) {
+        return Optional.ofNullable(payment.orderId()).flatMap(purchases::order)
+                .map(BillingPurchaseRepository.PaidOrder::planPriceId).flatMap(prices::purchasedPriceById)
+                .map(PriceOption::storeProductId).orElse(null);
     }
 
     private void settle(BillingPaymentView payment, PaymentConfirmation answer) {
@@ -147,6 +160,10 @@ public class BillingPaymentConfirmationService {
                         ? answer.providerPaymentId() : null;
                 if (purchases.markPaymentSucceeded(payment.id(), settledBy) == 0) {
                     return;
+                }
+                if (answer.storePurchase() != null) {
+                    purchases.recordStorePurchase(payment.id(), answer.storePurchase().transactionId(),
+                            answer.storePurchase().purchasedAt());
                 }
                 if (payment.orderId() != null) {
                     purchases.markOrderPaid(payment.orderId());

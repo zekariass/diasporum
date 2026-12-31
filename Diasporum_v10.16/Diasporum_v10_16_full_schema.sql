@@ -5211,6 +5211,7 @@ CREATE TABLE public.ad_campaigns (
     benefit_feature_key text,
     benefit_usage_id uuid,
     is_boost boolean DEFAULT false NOT NULL,
+    boost_pack_id uuid,
     CONSTRAINT ad_campaigns_budget_limit_minor_check CHECK (((budget_limit_minor IS NULL) OR (budget_limit_minor > 0))),
     CONSTRAINT ad_campaigns_campaign_kind_check CHECK (((campaign_kind)::text = ANY ((ARRAY['STANDARD'::character varying, 'COMMUNITY_SPONSORSHIP'::character varying, 'MARKETPLACE_AD'::character varying])::text[]))),
     CONSTRAINT ad_campaigns_check CHECK ((ends_at > starts_at)),
@@ -5880,6 +5881,7 @@ CREATE TABLE public.billing_payment_proofs (
     checked_at timestamp with time zone,
     verified_automatically boolean DEFAULT false NOT NULL,
     settled_reference text,
+    receipt_reference text,
     CONSTRAINT billing_payment_proofs_check CHECK (((status <> 'VERIFIED'::text) OR (verified_at IS NOT NULL))),
     CONSTRAINT billing_payment_proofs_status_check CHECK ((status = ANY (ARRAY['PENDING'::text, 'VERIFIED'::text, 'REJECTED'::text]))),
     CONSTRAINT ck_billing_payment_proofs_verified_by CHECK (((status <> 'VERIFIED'::text) OR (verified_by_user_id IS NOT NULL) OR verified_automatically))
@@ -5905,6 +5907,9 @@ CREATE TABLE public.billing_payments (
     settled_at timestamp with time zone,
     provider_checkout_url text,
     provider_checkout_expires_at timestamp with time zone,
+    last_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    store_transaction_id text,
+    store_purchased_at timestamp with time zone,
     CONSTRAINT billing_payments_amount_check CHECK ((amount >= (0)::numeric)),
     CONSTRAINT billing_payments_currency_code_check CHECK ((currency_code ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT billing_payments_status_check CHECK ((status = ANY (ARRAY['PENDING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'CANCELED'::text, 'PARTIALLY_REFUNDED'::text, 'REFUNDED'::text]))),
@@ -17701,6 +17706,13 @@ CREATE INDEX ix_ad_campaigns_billing_order ON public.ad_campaigns USING btree (b
 
 
 --
+-- Name: ix_ad_campaigns_boost_pack; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_ad_campaigns_boost_pack ON public.ad_campaigns USING btree (boost_pack_id) WHERE (boost_pack_id IS NOT NULL);
+
+
+--
 -- Name: ix_ad_campaigns_business_status; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -24043,6 +24055,14 @@ ALTER TABLE ONLY public.ad_campaigns
 
 ALTER TABLE ONLY public.ad_campaigns
     ADD CONSTRAINT ad_campaigns_billing_order_id_fkey FOREIGN KEY (billing_order_id) REFERENCES public.billing_orders(id) ON DELETE SET NULL;
+
+
+--
+-- Name: ad_campaigns ad_campaigns_boost_pack_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ad_campaigns
+    ADD CONSTRAINT ad_campaigns_boost_pack_id_fkey FOREIGN KEY (boost_pack_id) REFERENCES public.ad_boost_packs(id) ON DELETE SET NULL;
 
 
 --

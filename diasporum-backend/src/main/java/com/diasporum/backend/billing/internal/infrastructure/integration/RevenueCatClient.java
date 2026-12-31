@@ -25,8 +25,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * RevenueCat REST API client for server-to-server subscriber lookups.
- * Used by the reconcile job and by {@code retrieve()} to verify entitlement status
- * when a webhook is missed or needs confirmation.
+ * What it answers is what settles a store payment; webhooks only say whose account to look at.
  */
 @Component
 public class RevenueCatClient {
@@ -53,7 +52,18 @@ public class RevenueCatClient {
         return properties.configured();
     }
 
-    public record Entitlement(String productIdentifier, String purchaseDate, String expiresDate) {}
+    /** {@code gracePeriodExpiresDate}: the store keeps access open while it retries a failed payment. */
+    public record Entitlement(String productIdentifier, String purchaseDate, String expiresDate,
+            String gracePeriodExpiresDate) {
+
+        /** When access ends, or null when it never does. */
+        public Instant activeUntil() {
+            if (expiresDate == null) return null;
+            Instant expires = Instant.parse(expiresDate);
+            Instant grace = gracePeriodExpiresDate == null ? expires : Instant.parse(gracePeriodExpiresDate);
+            return grace.isAfter(expires) ? grace : expires;
+        }
+    }
 
     public record Subscription(String productIdentifier, String purchaseDate, String expiresDate,
             String originalPurchaseDate, String store, boolean isSandbox,
@@ -61,7 +71,8 @@ public class RevenueCatClient {
             String refundedAt) {}
 
     /** A one-time purchase; {@code id} is RevenueCat's own and unique per purchase. */
-    public record OneTimeTransaction(String id, String purchaseDate, String store, boolean isSandbox) {}
+    public record OneTimeTransaction(String id, String storeTransactionId, String purchaseDate, String store,
+            boolean isSandbox) {}
 
     /** {@code oneTimePurchases} are keyed by store product, oldest first. */
     public record Subscriber(Map<String, Entitlement> entitlements,
@@ -121,7 +132,7 @@ public class RevenueCatClient {
                     JsonNode v = entry.getValue();
                     entitlements.put(entry.getKey(), new Entitlement(
                             text(v, "product_identifier"), text(v, "purchase_date"),
-                            text(v, "expires_date")));
+                            text(v, "expires_date"), text(v, "grace_period_expires_date")));
                 }
             }
 
@@ -150,7 +161,7 @@ public class RevenueCatClient {
                     for (JsonNode v : entry.getValue()) {
                         if (text(v, "id") != null) {
                             transactions.add(new OneTimeTransaction(text(v, "id"),
-                                    text(v, "purchase_date"), text(v, "store"), bool(v, "is_sandbox")));
+                                    text(v, "store_transaction_id"), text(v, "purchase_date"), text(v, "store"), bool(v, "is_sandbox")));
                         }
                     }
                     transactions.sort(Comparator.comparing(OneTimeTransaction::purchaseDate,
@@ -166,12 +177,19 @@ public class RevenueCatClient {
         }
     }
 
-    public boolean hasActiveEntitlement(String appUserId, String entitlementId) {
-        return getSubscriber(appUserId).flatMap(r -> activeEntitlement(r, entitlementId))
-                .isPresent();
+    /** Google Play may name a subscription {@code productId:basePlanId}, or only its product. */
+    public static boolean sameProduct(String storeProduct, String ourProduct) {
+        if (storeProduct == null || ourProduct == null) return false;
+        return storeProduct.equals(ourProduct) || withoutPlan(storeProduct).equals(ourProduct)
+                || storeProduct.equals(withoutPlan(ourProduct));
     }
 
-    /** The entitlement when it is active now: no expiry (lifetime) or an expiry in the future. */
+    private static String withoutPlan(String product) {
+        int colon = product.indexOf(':');
+        return colon < 0 ? product : product.substring(0, colon);
+    }
+
+    /** The entitlement when it is active now: no expiry (lifetime) or an end in the future. */
     public static Optional<Entitlement> activeEntitlement(SubscriberResponse response,
             String entitlementId) {
         if (response == null || response.subscriber() == null
@@ -180,10 +198,9 @@ public class RevenueCatClient {
         }
         Entitlement ent = response.subscriber().entitlements().get(entitlementId);
         if (ent == null) return Optional.empty();
-        if (ent.expiresDate() == null) return Optional.of(ent);
         try {
-            return Instant.parse(ent.expiresDate()).isAfter(Instant.now())
-                    ? Optional.of(ent) : Optional.empty();
+            Instant until = ent.activeUntil();
+            return until == null || until.isAfter(Instant.now()) ? Optional.of(ent) : Optional.empty();
         } catch (RuntimeException e) {
             return Optional.empty();
         }

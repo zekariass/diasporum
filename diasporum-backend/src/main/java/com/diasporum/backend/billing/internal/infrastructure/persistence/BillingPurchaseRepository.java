@@ -144,8 +144,24 @@ public class BillingPurchaseRepository {
     }
 
     public int setProviderPaymentId(UUID paymentId, String providerPaymentId) {
-        return jdbc.update("UPDATE billing_payments SET provider_payment_id=? WHERE id=? AND status='PENDING'",
-                providerPaymentId, paymentId);
+        return jdbc.update("UPDATE billing_payments SET provider_payment_id=?,last_attempt_at=now()"
+                + " WHERE id=? AND status='PENDING'", providerPaymentId, paymentId);
+    }
+
+    public void recordStorePurchase(UUID paymentId, String transactionId, Instant purchasedAt) {
+        jdbc.update("UPDATE billing_payments SET store_transaction_id=?,store_purchased_at=? WHERE id=?",
+                transactionId, purchasedAt == null ? null : java.sql.Timestamp.from(purchasedAt), paymentId);
+    }
+
+    /** Claims a settled payment as REFUNDED, and its order. Returns 0 when it is not settled. */
+    public int markRefunded(UUID paymentId) {
+        int claimed = jdbc.update("UPDATE billing_payments SET status='REFUNDED' WHERE id=? AND status='SUCCEEDED'",
+                paymentId);
+        if (claimed > 0) {
+            jdbc.update("UPDATE billing_orders SET status='REFUNDED' WHERE id=(SELECT order_id FROM billing_payments"
+                    + " WHERE id=?)", paymentId);
+        }
+        return claimed;
     }
 
     /** Remembers the hosted checkout page a provider opened for a still-pending payment. */
@@ -183,11 +199,13 @@ public class BillingPurchaseRepository {
                 providerKey, limit);
     }
 
-    /** A user's payments with one provider that are still waiting to be settled, oldest first. */
-    /** Newest first: the latest attempt is the one that was bought. */
+    /**
+     * A user's payments with one provider that are still waiting to be settled. Newest attempt
+     * first: that is the one that was most likely bought.
+     */
     public List<UUID> pendingPaymentsOfUser(UUID userId, String providerKey) {
         return jdbc.queryForList("SELECT p.id FROM billing_payments p JOIN billing_orders o ON o.id=p.order_id "
-                + "WHERE o.user_id=? AND p.provider_key=? AND p.status='PENDING' ORDER BY p.created_at DESC",
+                + "WHERE o.user_id=? AND p.provider_key=? AND p.status='PENDING' ORDER BY p.last_attempt_at DESC",
                 UUID.class, userId, providerKey);
     }
 
@@ -268,9 +286,16 @@ public class BillingPurchaseRepository {
                 + " AND check_status IS NOT NULL", paymentId);
     }
 
-    public void recordProofCheck(UUID proofId, String status, String detail) {
+    /** {@code receiptReference}: what the receipt says, when one was found. */
+    public void recordProofCheck(UUID proofId, String status, String detail, String receiptReference) {
         jdbc.update("UPDATE billing_payment_proofs SET check_status=?,check_detail=?,checked_at=now(),"
-                + "check_attempts=check_attempts+1 WHERE id=?", status, detail, proofId);
+                + "check_attempts=check_attempts+1,receipt_reference=COALESCE(?,receipt_reference) WHERE id=?",
+                status, detail, receiptReference, proofId);
+    }
+
+    public Optional<String> receiptReference(UUID proofId) {
+        return jdbc.queryForList("SELECT receipt_reference FROM billing_payment_proofs WHERE id=?"
+                + " AND receipt_reference IS NOT NULL", String.class, proofId).stream().findFirst();
     }
 
     /** Proofs whose receipt may still turn up, waiting longer after each attempt. */
@@ -317,12 +342,14 @@ public class BillingPurchaseRepository {
         return count != null && count > 0;
     }
 
-    /** Claims a PENDING proof as VERIFIED. Returns 0 when already decided. */
-    public int verifyProof(UUID proofId, UUID adminUserId) {
+    /**
+     * Claims a PENDING proof as VERIFIED. Returns 0 when already decided. {@code settledReference}
+     * is unique, so one transfer pays once; null when there is no reference to go by.
+     */
+    public int verifyProof(UUID proofId, UUID adminUserId, String settledReference) {
         return jdbc.update("UPDATE billing_payment_proofs SET status='VERIFIED',"
-                + "verified_by_user_id=?,verified_at=now(),settled_reference=CASE WHEN bank IS NOT NULL"
-                + " AND proof_reference IS NOT NULL THEN bank||':'||upper(proof_reference) END"
-                + " WHERE id=? AND status='PENDING'", adminUserId, proofId);
+                + "verified_by_user_id=?,verified_at=now(),settled_reference=?"
+                + " WHERE id=? AND status='PENDING'", adminUserId, settledReference, proofId);
     }
 
     public int rejectProof(UUID proofId, UUID adminUserId, String reason) {
