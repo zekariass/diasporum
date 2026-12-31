@@ -270,7 +270,7 @@ export default function CampaignDetailScreen() {
             })}
           </Section>
 
-          <Section title="Billing" subtitle="The budget ledger is append-only." icon="card-outline" right={canFund ? <PillButton label={t("adFunds.entry")} icon="add" variant="outline" onPress={addFunds} /> : undefined}>
+          <Section title="Billing" subtitle="Payments and spend for this campaign" icon="card-outline" right={canFund ? <PillButton label={t("adFunds.entry")} icon="add" variant="outline" onPress={addFunds} /> : undefined}>
             {ledger.length === 0 ? <ThemedText style={TextStyles.body} themeColor="textSecondary">No transactions recorded yet.{c.status === "PENDING_PAYMENT" && !canFund ? " The Diasporum team will contact you with payment details." : ""}</ThemedText> : ledger.map((entry) => <InfoRow key={entry.id} label={`${LEDGER_LABELS[entry.entryType] ?? entry.entryType} · ${day(entry.createdAt)}${entry.reference ? ` · ${entry.reference}` : ""}${entry.reason ? ` — ${entry.reason}` : ""}`} value={formatMinor(entry.amountMinor, entry.currencyCode)} />)}
           </Section>
 

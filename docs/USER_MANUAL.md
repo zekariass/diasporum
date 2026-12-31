@@ -443,13 +443,13 @@ Open either from **+ Create → Promote** or **Settings → Advertising**. The f
 1. On your own post, tap **···** → **Boost**.
 2. Choose how to boost:
    - **Use your free boost**, included in Premium: about 2,000 views over 3 days, once a month by default.
-   - **Set your own budget**: choose an amount and **3 days**, **1 week** or **2 weeks**. This shows only where paid boosts are available.
+   - **Set your own budget**: choose an amount and **3 days**, **1 week** or **2 weeks**. This is switched off in the app for now.
 3. Choose who sees it: the community you posted in, everyone from your origin country, or everyone in your country of residence. The wider choices show only when they reach more than one community.
 4. Tap **Boost post**.
 
 While a boost to a wider audience runs, people outside the community can open the post and comment on it.
 
-Every boost is reviewed, usually within a few hours. A free boost then starts by itself; a paid one starts once you pay: open it in Ads Manager and tap **Add funds**. A post can have one boost at a time. If a free boost is rejected or never shown, you get it back.
+Every boost is reviewed, usually within a few hours. A free boost then starts by itself; a paid one, where those are switched on, starts once you pay with **Add funds** in Ads Manager. A post can have one boost at a time. If a free boost is rejected or never shown, you get it back.
 
 ### Ads Manager
 
@@ -474,7 +474,7 @@ On a campaign you can **Pause**, **Resume**, **Edit**, **Add ad**, **Withdraw fr
 
 ### Paying for ads
 
-The **Billing** page shows your deposits and spend. Once a campaign is approved, tap **Add funds** on it to pay with the methods offered in your billing country. A bank transfer counts once an admin has verified your proof of payment. Campaigns spend from that balance. On a business plan with included ad views, those pay first.
+The **Billing** page shows your deposits and spend. Paying inside the app is switched off for now, so the Diasporum team sends you payment details once a campaign is approved. Where it is switched on, tap **Add funds** on the campaign; a bank transfer counts once an admin has verified your proof of payment. Campaigns spend from that balance. On a business plan with included ad views, those pay first.
 
 ### What members see
 
@@ -630,7 +630,7 @@ Open **Plans and billing**. Changes apply right away, without a new app version,
 - **Prices**: add a monthly and a yearly price per country, or one for all other countries. For phones, enter the store product ID and set the same amount in App Store Connect and Google Play, because the store charges its own price. A warning shows when yearly is no cheaper than twelve months. To change a price, add the new one and retire the old one; people already paying keep the old price.
 - **Businesses → Who has what**: search a business, choose its plan and, if you like, its last day. Use this once a business has paid you.
 
-Members can pay for boosts and ads with their own money only when **Create ad campaign** (under **Reach**) is included in their plan. Switch it on for the **Free** plan too if everyone should be able to pay for boosts.
+Members can pay for boosts and ads with their own money only when **Create ad campaign** (under **Reach**) is included in their plan, and only in app versions where paying for ads is switched on (see `EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS`). Switch it on for the **Free** plan too if everyone should be able to pay for boosts.
 
 ### Admin tasks with no screen yet
 
@@ -720,6 +720,7 @@ Everything starting `EXPO_PUBLIC_` is built into the app and visible to anyone, 
 | `EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY` | App start | Paying for tickets by card |
 | `EXPO_PUBLIC_REVENUECAT_APPLE_API_KEY`, `_GOOGLE_API_KEY` | App start | In-app subscriptions |
 | `EXPO_PUBLIC_EXTERNAL_SUBSCRIPTION_CHECKOUT_PLATFORMS` | App start | Where ArifPay subscription checkout is offered; store rules may require `android` or empty |
+| `EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS` | App start | Where members can pay for ads and boosts in the app (`android,ios`). Empty = off, as Apple and Google require their own billing |
 | `EXPO_PUBLIC_SITE_URL` | App and build | Share links, and the website the app opens links from |
 | `EXPO_PUBLIC_SENTRY_DSN` | App start | Crash reports |
 | `EXPO_PUBLIC_EAS_PROJECT_ID` | Build | Project for push tokens (usually written by `eas init`) |
@@ -778,7 +779,7 @@ Feature switches in the app’s code (`src/core/config/feature-flags.ts`): `clip
 | No push notifications | Push needs a development or store build (not Expo Go) and push turned on on the server. |
 | Paid tickets don’t appear | Stripe is not configured on the server. |
 | Shop checkout shows no payment method | No payment routes are set for that country. |
-| Ads never go live | In MANUAL funding mode the campaign needs funds: the advertiser pays with **Add funds**, or an admin verifies the transfer under **Plans and billing → Payment proofs** or records a deposit through the admin API. |
+| Ads never go live | In MANUAL funding mode the campaign needs funds: the advertiser pays with **Add funds** (off unless `EXPO_PUBLIC_EXTERNAL_AD_FUNDING_PLATFORMS` is set), or an admin verifies the transfer under **Plans and billing → Payment proofs** or records a deposit through the admin API. |
 | Google ads don’t show | The switch is off, the viewer is a subscriber, the AdMob unit id is missing, or Google had no ad to fill. |
 | Links open the website, not the app | Set APPLE\_TEAM\_ID and the Android signing fingerprints on the web server, then make a new app build. |
 | Everyone is signed out after a server restart | The local profile uses temporary signing keys. Set fixed keys outside local. |

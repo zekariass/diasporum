@@ -120,7 +120,7 @@ export function TargetingEditor({ api, targets, labels, onChange, onLabel }: Pro
                         <ThemedText
                           style={[
                             styles.ruleMode,
-                            { color: excluded ? theme.error : theme.primaryDark },
+                            { color: excluded ? theme.error : theme.textOnBrandSubtle },
                           ]}
                         >
                           {excluded ? "Exclude" : "Include"}

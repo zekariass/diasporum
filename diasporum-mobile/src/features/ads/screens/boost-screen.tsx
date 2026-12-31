@@ -7,7 +7,7 @@
  */
 
 import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -29,6 +29,7 @@ import { BoostDurationPicker } from "../components/boost-duration-picker";
 import { ChoiceRow } from "../components/choice-row";
 import { useAdvertiserApi } from "../hooks/use-advertiser-api";
 import type { BoostAudienceKey, BoostOptions } from "../types/advertiser-types";
+import { inAppFundingEnabled } from "../utils/ad-funding";
 import { formatMinor, toMinor } from "../utils/ad-money";
 import { friendlyAdsMessage } from "../utils/ads-errors";
 import {
@@ -62,7 +63,7 @@ export default function BoostScreen() {
     try {
       const o = await api.boostOptions(postId);
       setOptions(o);
-      setPayment(boostPayments(o)[0] ?? null);
+      setPayment(boostPayments(o, inAppFundingEnabled(Platform.OS))[0] ?? null);
       setBudget(budgetPresets(o)[1]?.minor ?? "custom");
     } catch (e) {
       setLoadError(friendlyAdsMessage(e, t("boost.failed")));
@@ -168,7 +169,8 @@ export default function BoostScreen() {
     );
   }
 
-  const payments = boostPayments(options);
+  const canPayHere = inAppFundingEnabled(Platform.OS);
+  const payments = boostPayments(options, canPayHere);
   const usedUp = options.free.included && options.free.remaining === 0;
 
   return (
@@ -227,7 +229,7 @@ export default function BoostScreen() {
         {!options.free.included ? (
           <PremiumTeaser title={t("boost.teaserTitle")} body={t("boost.teaserBody")} />
         ) : null}
-        {!options.paidAvailable && !payments.length ? (
+        {canPayHere && !options.paidAvailable && !payments.length ? (
           <ThemedText style={TextStyles.secondary} themeColor="textSecondary">{t("boost.paidUnavailable")}</ThemedText>
         ) : null}
 
